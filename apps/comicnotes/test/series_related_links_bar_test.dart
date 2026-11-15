@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_link_icons.dart';
 import 'package:comicnotes/features/library/series_related_links_bar.dart';
@@ -43,6 +44,43 @@ void main() {
     icons: icons,
     bangumiId: bangumiId,
     inTable: inTable,
+  );
+
+  testWidgets(
+    'iPad shows saved link labels and opens original metadata links',
+    (tester) async {
+      store.add(_series, url: _firstUrl, label: '台版发行信息');
+      const channel = MethodChannel('comicnotes/platform');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final opened = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'openSeriesWebLink');
+        opened.add(call.arguments['url'] as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(body: bar(_series, bangumiId: 123)),
+        ),
+      );
+
+      final link = find.widgetWithText(TextButton, '台版发行信息');
+      expect(tester.getSize(link).height, greaterThanOrEqualTo(44));
+      expect(find.byTooltip('添加网页书签'), findsNothing);
+      await tester.tap(link);
+      await tester.tap(find.widgetWithText(TextButton, 'Bangumi'));
+      final publication = Uri.https('zh.wikipedia.org', '/wiki/漫畫');
+      expect(await openSeriesMetadataLink(publication), isTrue);
+      expect(opened, [
+        _firstUrl,
+        'https://bgm.tv/subject/123',
+        publication.toString(),
+      ]);
+      expect(store.linksFor(_series).single.url, _firstUrl);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets('list links open directly in both modes and can be hidden', (

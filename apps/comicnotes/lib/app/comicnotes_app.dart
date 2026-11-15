@@ -17,6 +17,7 @@ import 'dart:io';
 import 'dart:async';
 import 'package:path/path.dart' as p;
 
+import '../features/library/adaptive_library_navigation.dart';
 import '../features/library/library_screen.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
@@ -116,7 +117,8 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
-    if (defaultTargetPlatform == TargetPlatform.macOS) {
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
       final binding = WidgetsBinding.instance;
       binding.addObserver(this);
       if (binding.lifecycleState case final state?) {
@@ -136,6 +138,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     widget.readingProgressSync?.setPollingPaused(hidden);
     widget.nutstoreSync?.setPollingPaused(hidden);
     if (hidden) PaintingBinding.instance.imageCache.clear();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    PaintingBinding.instance.imageCache.clear();
   }
 
   void _syncNativeAppearance() {
@@ -247,58 +254,60 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           ),
         ),
         home: Builder(
-          builder: (context) => LibraryScreen(
-            onAccounts: widget.accounts == null
-                ? null
-                : () => showAccountPanel(
-                    context,
-                    widget.accounts!,
-                    cloud: widget.cloudAccounts,
-                  ),
-            onSettingsAccounts: widget.accounts == null
-                ? null
-                : () => showAccountPanel(
-                    context,
-                    widget.accounts!,
-                    cloud: widget.cloudAccounts,
-                    parentSettings: true,
-                  ),
-            onReconnectSource: widget.accounts == null
-                ? null
-                : (sourceId) => showAccountPanel(
-                    context,
-                    widget.accounts!,
-                    cloud: widget.cloudAccounts,
-                    reconnectSource: sourceId,
-                  ),
-            catalog: widget.catalog,
-            annotationStore: widget.annotationStore,
-            documentsDirectory: widget.documentsDirectory,
-            localStorage: widget.localStorage,
-            selectCbzPath: widget.selectCbzPath,
-            importCbz: widget.importCbz,
-            openDocument: _open,
-            openVolumeDocument: (id, token) => _open(id, cancellation: token),
-            chapterOpener: widget.chapterOpener != null
-                ? () => widget.chapterOpener!
-                : widget.openDocument == null &&
-                      widget.openVolumeDocument == null
-                ? _localOpener
-                : null,
-            sources: widget.sources,
-            offline: widget.offline,
-            downloadQueue: widget.downloadQueue,
-            preparations: widget.preparations,
-            appPreferences: _appPreferences,
-            readerPreferences: _readerPreferences,
-            readingStatistics: widget.readingStatistics,
-            personalReviews: widget.personalReviews,
-            readingProgressSync: widget.readingProgressSync,
-            baiduImportUpload: widget.baiduImportUpload,
-            nutstoreSync: widget.nutstoreSync,
-            agentSettings: widget.agentSettings,
-            agentResourceLinks: widget.agentResourceLinks,
-            buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+          builder: (context) => AdaptiveLibraryFrame(
+            child: LibraryScreen(
+              onAccounts: widget.accounts == null
+                  ? null
+                  : () => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                    ),
+              onSettingsAccounts: widget.accounts == null
+                  ? null
+                  : () => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                      parentSettings: true,
+                    ),
+              onReconnectSource: widget.accounts == null
+                  ? null
+                  : (sourceId) => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                      reconnectSource: sourceId,
+                    ),
+              catalog: widget.catalog,
+              annotationStore: widget.annotationStore,
+              documentsDirectory: widget.documentsDirectory,
+              localStorage: widget.localStorage,
+              selectCbzPath: widget.selectCbzPath,
+              importCbz: widget.importCbz,
+              openDocument: _open,
+              openVolumeDocument: (id, token) => _open(id, cancellation: token),
+              chapterOpener: widget.chapterOpener != null
+                  ? () => widget.chapterOpener!
+                  : widget.openDocument == null &&
+                        widget.openVolumeDocument == null
+                  ? _localOpener
+                  : null,
+              sources: widget.sources,
+              offline: widget.offline,
+              downloadQueue: widget.downloadQueue,
+              preparations: widget.preparations,
+              appPreferences: _appPreferences,
+              readerPreferences: _readerPreferences,
+              readingStatistics: widget.readingStatistics,
+              personalReviews: widget.personalReviews,
+              readingProgressSync: widget.readingProgressSync,
+              baiduImportUpload: widget.baiduImportUpload,
+              nutstoreSync: widget.nutstoreSync,
+              agentSettings: widget.agentSettings,
+              agentResourceLinks: widget.agentResourceLinks,
+              buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+            ),
           ),
         ),
       ),

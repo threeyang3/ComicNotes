@@ -1,18 +1,24 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import '../../platform/series_web_link.dart';
 import '../settings/app_preferences.dart';
 import 'bangumi_collection_panel.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'series_metadata.dart';
 
-Future<bool> openSeriesMetadataLink(Uri link) async =>
-    await const MethodChannel(
-      'comicnotes/platform',
-    ).invokeMethod<bool>('openMetadataLink', {'url': link.toString()}) ==
-    true;
+Future<bool> openSeriesMetadataLink(Uri link) async {
+  if (defaultTargetPlatform == TargetPlatform.iOS) {
+    return openSeriesWebLink(link.toString());
+  }
+  return await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<bool>('openMetadataLink', {'url': link.toString()}) ==
+      true;
+}
 
 class SeriesCredits extends StatelessWidget {
   const SeriesCredits({
@@ -236,10 +242,13 @@ enum SeriesMetadataAction {
 Future<void> openBangumiSubject(int id) async {
   final link = Uri.https('bgm.tv', '/subject/$id');
   try {
-    await openSeriesMetadataLink(link);
+    if (await openSeriesMetadataLink(link)) return;
   } on MissingPluginException {
-    await Clipboard.setData(ClipboardData(text: link.toString()));
+    // Copy the link when a native opener is unavailable.
+  } on PlatformException {
+    // Preserve access when the system rejects the opener.
   }
+  await Clipboard.setData(ClipboardData(text: link.toString()));
 }
 
 class BangumiSubjectLink extends StatelessWidget {
@@ -433,18 +442,31 @@ class SeriesPublicationStatus extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: model,
     builder: (context, _) {
-      final count = model.wikipedia?.publicationVolumeCount(seriesId);
-      if (count == null) return const SizedBox.shrink();
+      final service = model.wikipedia;
+      if (service == null) return const SizedBox.shrink();
+      final reference = service.reference(seriesId);
+      final count = reference?.range?.japaneseVolumeCount;
+      final touch = Theme.of(context).platform == TargetPlatform.iOS;
+      if (count == null &&
+          (!touch ||
+              (reference == null &&
+                  service.legacyReference(seriesId) == null &&
+                  service.moegirlLink(seriesId) == null))) {
+        return const SizedBox.shrink();
+      }
       return TextButton(
         onPressed: onPressed,
         style: TextButton.styleFrom(
           foregroundColor: CNPalette.of(context).textSecondary,
           alignment: Alignment.centerLeft,
           padding: EdgeInsets.zero,
-          minimumSize: const Size(0, 28),
+          minimumSize: touch ? const Size(44, 44) : const Size(0, 28),
+          visualDensity: touch ? VisualDensity.standard : null,
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
-        child: Text('$count 卷', semanticsLabel: '查看出版参考，$count 卷'),
+        child: count == null
+            ? const Text('出版参考')
+            : Text('$count 卷', semanticsLabel: '查看出版参考，$count 卷'),
       );
     },
   );

@@ -53,7 +53,7 @@ run_phase() {
   # Flutter normally uninstalls after each integration test. Preserve the
   # sandbox between phases; the EXIT trap removes this simulator entirely.
   local args=(test --no-pub --no-uninstall -d "$device" --reporter expanded
-    --dart-define=MANJIAN_CLOUD_AUTH_PREVIEW=true
+    --dart-define=MANJIAN_IPAD_PRIVATE_TEST=true
     --dart-define=MANJIAN_IPAD_SMOKE_RUN="$run"
     --dart-define=MANJIAN_IPAD_SMOKE_PHASE="$1"
     integration_test/ipad_reader_smoke_test.dart)
@@ -73,7 +73,8 @@ fail() {
 if [[ "$interrupt" == true ]]; then
   bundle=com.manjian.preview.ipad
   checkpoint=''
-  deadline=$((SECONDS + 240))
+  # Include a clean Xcode build and the simulator's test-runner attachment.
+  deadline=$((SECONDS + 420))
   run_phase interrupt
   while [[ ! -s "$checkpoint" ]]; do
     kill -0 "$test_pid" 2>/dev/null || fail 'The iPad test exited before writing a partial-download checkpoint.'

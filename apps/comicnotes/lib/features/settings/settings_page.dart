@@ -9,6 +9,15 @@ import 'settings_previews.dart';
 import 'settings_status.dart';
 import 'settings_status_card.dart';
 
+const _iPadFileOpeningHelp = SettingsItem(
+  'fileAssociations',
+  '在 iPad 上打开漫画',
+  'doc',
+  SettingsControl.action,
+  detail: '在“文件”中打开漫画，或从漫笺导入文件及文件夹。',
+  button: '查看方法…',
+);
+
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
     super.key,
@@ -111,14 +120,22 @@ class _SettingsPageState extends State<SettingsPage>
         final compact = bounds.maxWidth < 560;
         final query = _search.text.trim().toLowerCase();
         final category = SettingsCategory.values[_tabs.index];
-        final macOS = Theme.of(context).platform == TargetPlatform.macOS;
+        final platform = Theme.of(context).platform;
+        final macOS = platform == TargetPlatform.macOS;
         final statuses =
             widget.readStatuses?.call() ??
             const <String, List<SettingsStatus>>{};
         final visible = <(SettingsSection, List<SettingsItem>)>[];
         for (final section in settingsSections) {
           if (query.isEmpty && section.category != category) continue;
-          final items = section.items.where((item) {
+          final platformItems = platform == TargetPlatform.iOS
+              ? section.items.map(
+                  (item) => item.id == _iPadFileOpeningHelp.id
+                      ? _iPadFileOpeningHelp
+                      : item,
+                )
+              : section.items;
+          final items = platformItems.where((item) {
             if (!item.available || (item.id == 'liquidGlass' && !macOS)) {
               return false;
             }

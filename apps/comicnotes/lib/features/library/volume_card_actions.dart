@@ -16,44 +16,54 @@ class VolumeCardActions extends StatelessWidget {
   final Widget? details, readStatus, storage, selection, local;
 
   static const _controlSize = 30.0;
+  static const _touchSize = 44.0;
   static const _detailsSize = 22.0;
   static const _localSize = 14.0;
   static const _preferredGap = 6.0;
 
-  double get _controlHeight => compact ? _detailsSize : _controlSize;
+  List<({Widget? child, double height})> _slots({required bool touch}) {
+    final detailsHeight = touch ? _touchSize : _detailsSize;
+    final controlHeight = touch || compact ? detailsHeight : _controlSize;
+    return selection != null
+        ? [(child: selection, height: controlHeight)]
+        : [
+            // Keep the other controls in place as the details button appears.
+            if (reserveDetails || details != null)
+              (child: details, height: detailsHeight),
+            if (readStatus != null) (child: readStatus, height: controlHeight),
+            if (storage != null) (child: storage, height: controlHeight),
+            if (local != null) (child: local, height: _localSize),
+          ];
+  }
 
-  List<({Widget? child, double height})> get _slots => selection != null
-      ? [(child: selection, height: _controlHeight)]
-      : [
-          // Keep the other controls in place as the details button appears.
-          if (reserveDetails || details != null)
-            (child: details, height: _detailsSize),
-          if (readStatus != null) (child: readStatus, height: _controlHeight),
-          if (storage != null) (child: storage, height: _controlHeight),
-          if (local != null) (child: local, height: _localSize),
-        ];
-
-  double get minimumHeight =>
-      _slots.fold(0.0, (height, slot) => height + slot.height);
+  double minimumHeightFor(BuildContext context) => _slots(
+    touch: Theme.of(context).platform == TargetPlatform.iOS,
+  ).fold(0.0, (height, slot) => height + slot.height);
 
   @override
   Widget build(BuildContext context) {
-    final slots = _slots;
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final slots = _slots(touch: touch);
     if (slots.isEmpty) return const SizedBox.shrink();
+    final width = touch ? _touchSize : _controlSize;
     final gap = compact ? 2.0 : _preferredGap;
+    final minimumHeight = slots.fold(
+      0.0,
+      (height, slot) => height + slot.height,
+    );
     final height = minimumHeight + gap * (slots.length - 1);
     // The parent bounds the height, so spaceBetween reduces gaps before
     // there is any pressure on the fixed-size controls.
     return SizedBox(
-      key: const ValueKey('volume-card-actions'),
-      width: _controlSize,
+      width: width,
       height: height,
       child: Column(
+        key: const ValueKey('volume-card-actions'),
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           for (final slot in slots)
             SizedBox(
-              width: _controlSize,
+              width: width,
               height: slot.height,
               child: Center(child: slot.child),
             ),

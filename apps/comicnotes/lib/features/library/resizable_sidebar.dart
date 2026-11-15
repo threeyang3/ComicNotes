@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
-typedef ResizableSidebarBuilder = Widget Function(double width, bool collapsed);
+import 'adaptive_library_navigation.dart';
+
+typedef ResizableSidebarBuilder = Widget Function(double width, bool iconsOnly);
 
 /// Keeps the expanded width while collapse hides the complete navigation pane.
 /// An external toolbar owns the toggle; no hidden rail intercepts input/focus.
@@ -30,6 +32,8 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
   static const _iconsOnlyWidth = 64.0;
   double _width = CNLayout.sidebarWidth;
   bool _hovering = false, _dragging = false;
+  LibraryNavigationController? _navigation;
+  int _registration = 0;
 
   @override
   void initState() {
@@ -48,12 +52,40 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next = AdaptiveLibraryNavigation.maybeOf(context)?.controller;
+    if (!identical(_navigation, next)) {
+      _navigation?.uninstall(this);
+      _navigation = next;
+    }
+    _registerSidebar();
+  }
+
+  void _registerSidebar() {
+    if (_navigation == null) return;
+    final generation = ++_registration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && generation == _registration) {
+        _navigation?.install(this, widget.builder);
+      }
+    });
+  }
+
+  @override
   void didUpdateWidget(covariant ResizableSidebar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.collapsed || widget.iconsOnly) {
       _hovering = false;
       _dragging = false;
     }
+    _registerSidebar();
+  }
+
+  @override
+  void dispose() {
+    _navigation?.uninstall(this);
+    super.dispose();
   }
 
   void _save() {
@@ -71,6 +103,10 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
 
   @override
   Widget build(BuildContext context) {
+    if (AdaptiveLibraryNavigation.maybeOf(context)?.compact == true) {
+      // The drawer owns the visible sidebar while the workspace is narrow.
+      return const SizedBox(key: ValueKey('sidebar-adaptive-hidden'), width: 0);
+    }
     final maximum = math.max(
       _minimumWidth,
       math.min(_maximumWidth, MediaQuery.sizeOf(context).width - 320),
@@ -114,7 +150,7 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
                       children: [
                         SizedBox(
                           width: width,
-                          child: widget.builder(width, false),
+                          child: widget.builder(width, widget.iconsOnly),
                         ),
                         if (widget.iconsOnly)
                           const SizedBox(width: 8)

@@ -8,7 +8,10 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/scan_report.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/discovery/series_metadata_panel.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_panel.dart';
+import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/series_resource_overview.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -99,6 +102,7 @@ void main() {
         validateFirstPage: (_) async {},
       ),
       metadata: metadata,
+      wikipedia: WikipediaPublicationService(db),
     );
   }
 
@@ -282,6 +286,81 @@ void main() {
     expect(metadata.searches, 0);
     expect(remote.opens, 0);
     expect(remote.reads, 0);
+  });
+  testWidgets('iPad opens recorded publication evidence without a count', (
+    tester,
+  ) async {
+    const seriesId = SeriesId('sparse-publication-reference');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: seriesId, title: 'Series'),
+        publication: const Publication(
+          id: PublicationId('publication-sparse'),
+          seriesId: seriesId,
+          title: 'Volume 2',
+        ),
+        document: Document(
+          id: const DocumentId('file-sparse'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          platform: TargetPlatform.iOS,
+          visualDensity: VisualDensity.compact,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => SeriesPublicationStatus(
+              model: model,
+              seriesId: seriesId.value,
+              onPressed: () => showSeriesPublicationReferenceDialog(
+                context,
+                model: model,
+                seriesId: seriesId.value,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final reference = find.widgetWithText(TextButton, '出版参考');
+    expect(reference, findsNothing);
+    final sparse = WikipediaPublicationRange(
+      section: const ['出版書籍'],
+      headers: const ['日本', '發售日期'],
+      records: const [
+        WikipediaVolumeRecord(
+          volume: 2,
+          status: WikipediaVolumeStatus.released,
+          date: '2026-03-20',
+        ),
+      ],
+    );
+    final service = model.wikipedia!;
+    service.save(
+      seriesId.value,
+      WikipediaPublicationPreview(
+        page: const WikipediaPageIdentity(pageId: 1, title: 'Saved article'),
+        revision: 1,
+        fetchedAt: DateTime.utc(2026, 11, 15),
+        result: WikipediaPublicationParse(ranges: [sparse], reasons: []),
+      ),
+      range: sparse,
+    );
+    expect(service.publicationVolumeCount(seriesId.value), isNull);
+    model.changed();
+    await tester.pump();
+    expect(tester.getSize(reference).height, greaterThanOrEqualTo(44));
+    await tester.tap(reference);
+    await tester.pumpAndSettle();
+    expect(find.text('Saved article'), findsOneWidget);
+    await tester.tap(find.text('逐卷发行记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('2026-03-20'), findsOneWidget);
   });
   test(
     'distinct editions of a volume coexist while duplicate editions need review',

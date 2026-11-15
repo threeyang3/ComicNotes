@@ -1,10 +1,14 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_ipad/comicnotes_ipad.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -3255,8 +3259,11 @@ class NotesGalleryState extends State<NotesGallery> {
       await _exportEagle(items);
       return;
     }
-    final destination = await getDirectoryPath(confirmButtonText: '导出到此文件夹');
-    if (destination == null || !mounted) return;
+    final useFiles = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final destination = useFiles
+        ? null
+        : await getDirectoryPath(confirmButtonText: '导出到此文件夹');
+    if (!mounted || (!useFiles && destination == null)) return;
     setState(() {
       _exporting = true;
       _cancelExport = false;
@@ -3266,32 +3273,49 @@ class NotesGalleryState extends State<NotesGallery> {
       final titles = {
         for (final item in items) item.note.documentId.value: item.source,
       };
-      String path;
-      if (format == _ExportFormat.html) {
-        final result = await NoteHtmlExportService(resolveImage: _resolveImage)
-            .export(
-              destination: destination,
-              title: '漫笺笔记',
-              annotations: notes,
-              sourceTitles: titles,
-              isCancelled: () => !mounted || _cancelExport,
-            );
-        path = result.htmlPath;
-      } else {
-        final result =
-            await AnnotationExportService(resolveImage: _resolveImage).export(
-              destination: destination,
-              title: '漫笺笔记',
-              annotations: notes,
-              sourceTitles: titles,
-              isCancelled: () => !mounted || _cancelExport,
-            );
-        path = result.directory;
+      final stage = useFiles
+          ? await Directory.systemTemp.createTemp('manjian-notes-export-')
+          : null;
+      final String path;
+      try {
+        final output = stage?.path ?? destination!;
+        bool isCancelled() => !mounted || _cancelExport;
+        final String directory;
+        if (format == _ExportFormat.html) {
+          final result =
+              await NoteHtmlExportService(resolveImage: _resolveImage).export(
+                destination: output,
+                title: '漫笺笔记',
+                annotations: notes,
+                sourceTitles: titles,
+                isCancelled: isCancelled,
+              );
+          directory = result.directory;
+          path = result.htmlPath;
+        } else {
+          final result =
+              await AnnotationExportService(resolveImage: _resolveImage).export(
+                destination: output,
+                title: '漫笺笔记',
+                annotations: notes,
+                sourceTitles: titles,
+                isCancelled: isCancelled,
+              );
+          directory = result.directory;
+          path = directory;
+        }
+        if (useFiles &&
+            (isCancelled() ||
+                !await const IPadFileTransfer().exportDirectory(directory))) {
+          throw const AnnotationExportCancelled();
+        }
+      } finally {
+        if (stage != null) await stage.delete(recursive: true);
       }
       if (mounted) {
         _message(
           '已导出 ${items.length} 则笔记',
-          detail: path,
+          detail: useFiles ? '已存到所选位置' : path,
           kind: CNNoticeKind.success,
         );
       }

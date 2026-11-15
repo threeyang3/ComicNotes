@@ -21,7 +21,6 @@ enum OpenListAuthorizationStage { start, login, callback, exchange }
 
 final class OpenListAuthorizationException extends AccountException {
   const OpenListAuthorizationException(super.problem, this.stage);
-
   final OpenListAuthorizationStage stage;
 }
 
@@ -32,30 +31,37 @@ final class OpenListAuthorizationResult {
     required this.receivedAt,
     required this.expiresAt,
   });
-
   final String accessToken;
   final String refreshToken;
   final DateTime receivedAt;
   final DateTime? expiresAt;
-
   @override
   String toString() => 'OpenListAuthorizationResult(redacted)';
 }
 
-/// Each invocation is tied to one ephemeral WebKit session. The native
-/// presenter verifies the provider's OAuth state before returning the fragment.
+/// One ephemeral WebKit session per operation, with native OAuth-state checks.
 final class OpenListWebAuthorization {
-  const OpenListWebAuthorization() : _macInstall = false;
-  const OpenListWebAuthorization._forMacInstall() : _macInstall = true;
+  const OpenListWebAuthorization() : _hostInstall = false;
+  const OpenListWebAuthorization._forHostInstall() : _hostInstall = true;
 
   static const enabled = bool.fromEnvironment('MANJIAN_CLOUD_AUTH_PREVIEW');
+  static const privateIPadTestEnabled = bool.fromEnvironment(
+    'MANJIAN_IPAD_PRIVATE_TEST',
+  );
   static const localInstallEnabled =
       kDebugMode && bool.fromEnvironment('MANJIAN_CLOUD_AUTH_LOCAL_INSTALL');
   static const _channel = MethodChannel('comicnotes/web-authorization');
   static const _timeout = Duration(minutes: 5);
-  final bool _macInstall;
+  final bool _hostInstall;
 
+  /// Keep the established bootstrap API. Private iPad builds deliberately
+  /// opt in without activating the isolated cloud-preview data lifecycle.
   static Future<OpenListWebAuthorization?> forMacInstall() async {
+    if (Platform.isIOS) {
+      return privateIPadTestEnabled
+          ? const OpenListWebAuthorization._forHostInstall()
+          : null;
+    }
     if (!Platform.isMacOS) return null;
     return await _fromMacCapability('cloudAuthBetaAvailable') ??
         await forLocalInstall();
@@ -74,18 +80,18 @@ final class OpenListWebAuthorization {
         'comicnotes/platform',
       ).invokeMethod<bool>(method);
       if (available == true) {
-        return const OpenListWebAuthorization._forMacInstall();
+        return const OpenListWebAuthorization._forHostInstall();
       }
     } on PlatformException {
-      // A failed capability check must leave the app usable.
+      // Failed capabilities must not prevent local reading.
     } on MissingPluginException {
-      // Older native bundles do not expose this capability.
+      // Older hosts do not expose this capability.
     }
     return null;
   }
 
   bool get available =>
-      _macInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
+      _hostInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
 
   Future<OpenListAuthorizationResult> authorize(
     OpenListProvider provider,
@@ -103,9 +109,7 @@ final class OpenListWebAuthorization {
     try {
       final raw = await cancellation.wait(pending).timeout(_timeout);
       cancellation.throwIfCancelled();
-      if (raw == null) {
-        throw const AccountException(AccountProblem.cancelled);
-      }
+      if (raw == null) throw const AccountException(AccountProblem.cancelled);
       return parseCallback(raw, provider, receivedAt: DateTime.now().toUtc());
     } on TimeoutException {
       throw const AccountException(AccountProblem.timeout);
@@ -144,7 +148,7 @@ final class OpenListWebAuthorization {
     try {
       await _channel.invokeMethod<void>('cancel', {'sessionId': sessionId});
     } catch (_) {
-      // Cancellation is best effort. Native also enforces a session deadline.
+      // Native also enforces a deadline; never close a different session.
     }
   }
 
@@ -178,7 +182,6 @@ final class OpenListWebAuthorization {
       throw invalid;
     }
     if (body['message_err'] != null) {
-      // The broker forwards unstructured provider errors. Do not surface them.
       throw const OpenListAuthorizationException(
         AccountProblem.unavailable,
         OpenListAuthorizationStage.exchange,
@@ -195,7 +198,6 @@ final class OpenListWebAuthorization {
         ].any((key) => body[key] != null && body[key] != '')) {
       throw invalid;
     }
-
     final access = body['access_token'];
     final refresh = body['refresh_token'];
     if (!_validToken(access) || !_validToken(refresh)) throw invalid;

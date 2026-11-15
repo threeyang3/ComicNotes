@@ -446,77 +446,103 @@ void main() {
     },
   );
 
-  testWidgets('iPad author link filters with status and never opens the row', (
-    tester,
-  ) async {
-    _view(tester, const Size(390, 720));
-    final directory = Directory.systemTemp.createTempSync(
-      'manjian-author-ipad-',
-    );
-    addTearDown(() => directory.deleteSync(recursive: true));
-    final deps = (await tester.runAsync(
-      () => openAppDependencies(isolatedTestDirectory: directory),
-    ))!;
-    deps.preparations.setWindowHidden(true);
-    deps.nutstoreSync.setPollingPaused(true);
-    addTearDown(() {
-      deps.sources.dispose();
-      deps.downloadQueue.dispose();
-      deps.preparations.dispose();
-      deps.readingProgressSync.dispose();
-      deps.nutstoreSync.dispose();
-      deps.baiduImportUpload.dispose();
-      deps.accounts.dispose();
-      deps.agentSettings.dispose();
-      deps.readingStatistics.dispose();
-      deps.personalReviews.dispose();
-      deps.database.dispose();
-    });
-    addTearDown(() async {
+  testWidgets(
+    'iPad author link filters with status and never opens the row',
+    (tester) async {
+      _view(tester, const Size(390, 720));
+      final directory = Directory.systemTemp.createTempSync(
+        'manjian-author-ipad-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final deps = (await tester.runAsync(
+        () => openAppDependencies(isolatedTestDirectory: directory),
+      ))!;
+      deps.preparations.setWindowHidden(true);
+      deps.nutstoreSync.setPollingPaused(true);
+      addTearDown(() {
+        deps.sources.dispose();
+        deps.downloadQueue.dispose();
+        deps.preparations.dispose();
+        deps.readingProgressSync.dispose();
+        deps.nutstoreSync.dispose();
+        deps.baiduImportUpload.dispose();
+        deps.accounts.dispose();
+        deps.agentSettings.dispose();
+        deps.readingStatistics.dispose();
+        deps.personalReviews.dispose();
+        deps.appPreferences.dispose();
+        deps.readerPreferences.dispose();
+        deps.database.dispose();
+      });
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+      });
+      final a = _series('a', '甲的连载', '同一作者');
+      final b = _series('b', '甲的完结', '同一作者', completed: true);
+      final c = _series('c', '乙的连载', '其他作者');
+      for (final entry in [
+        _entry(a, 'a-unread'),
+        _entry(a, 'a-read', read: true),
+        _entry(b, 'b-unread'),
+        _entry(c, 'c-unread'),
+      ]) {
+        deps.catalog.add(entry);
+      }
+      var opens = 0;
+      deps.preparations.addListener(() {
+        if (deps.preparations.isReading) opens++;
+      });
+      await tester.pumpWidget(IPadComicNotesApp(dependencies: deps));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('打开导航'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CNSidebarItem, '全部'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(a.title).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('series-author-link')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到单本'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到列表视图'));
+      await tester.pumpAndSettle();
+      _expectDocuments(tester, true, ['a-unread', 'a-read', 'b-unread']);
+
+      final filter = find.byKey(const ValueKey('library-table-filters'));
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('publication-preset-ongoing')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('reading-preset-unread')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用筛选'));
+      await tester.pumpAndSettle();
+      _expectDocuments(tester, true, ['a-unread']);
+
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查找作者'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清空选择'));
+      await tester.tap(find.byKey(const ValueKey('author-filter-apply')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用筛选'));
+      await tester.pumpAndSettle();
+      _expectDocuments(tester, true, ['a-unread', 'c-unread']);
+      expect(opens, 0);
+      expect(
+        deps.catalog.browseDocument(const DocumentId('a-unread'))!.progress,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
-      await tester.pump();
-    });
-    final a = _series('a', '甲的连载', '同一作者');
-    final b = _series('b', '甲的完结', '同一作者', completed: true);
-    final c = _series('c', '乙的连载', '其他作者');
-    for (final entry in [
-      _entry(a, 'a-unread'),
-      _entry(a, 'a-read', read: true),
-      _entry(b, 'b-unread'),
-      _entry(c, 'c-unread'),
-    ]) {
-      deps.catalog.add(entry);
-    }
-    var opens = 0;
-    deps.preparations.addListener(() {
-      if (deps.preparations.isReading) opens++;
-    });
-    await tester.pumpWidget(IPadComicNotesApp(dependencies: deps));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('ipad-author:a-unread')));
-    await tester.pumpAndSettle();
-    expect(find.text('a-unread'), findsOneWidget);
-    expect(find.text('a-read'), findsOneWidget);
-    expect(find.text('b-unread'), findsOneWidget);
-    expect(find.text('c-unread'), findsNothing);
-    await _chooseStatus(tester, '筛选连载状态', '连载中');
-    await _chooseStatus(tester, '筛选阅读状态', '未读');
-    expect(find.text('a-unread'), findsOneWidget);
-    expect(find.text('a-read'), findsNothing);
-    expect(find.text('b-unread'), findsNothing);
-    await tester.tap(find.byTooltip('清除作者筛选'));
-    await tester.pumpAndSettle();
-    expect(find.text('a-unread'), findsOneWidget);
-    expect(find.text('c-unread'), findsOneWidget);
-    expect(opens, 0);
-    expect(
-      deps.catalog.browseDocument(const DocumentId('a-unread'))!.progress,
-      isNull,
-    );
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  });
+      await tester.pumpAndSettle();
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 }
 
 Series _series(
@@ -577,26 +603,6 @@ Future<void> _chooseAuthor(WidgetTester tester, String author) async {
     find.byKey(ValueKey('author-option:${libraryAuthorKey(author)}')),
   );
   await tester.tap(find.byKey(const ValueKey('author-filter-apply')));
-  await tester.pumpAndSettle();
-}
-
-Future<void> _chooseStatus(
-  WidgetTester tester,
-  String tooltip,
-  String label,
-) async {
-  await tester.tap(find.byTooltip(tooltip));
-  await tester.pumpAndSettle();
-  await tester.tap(
-    find
-        .ancestor(
-          of: find.text(label).last,
-          matching: find.byWidgetPredicate(
-            (widget) => widget is PopupMenuEntry,
-          ),
-        )
-        .first,
-  );
   await tester.pumpAndSettle();
 }
 

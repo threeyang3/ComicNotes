@@ -4,10 +4,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes/app/ipad_managed_imports.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/library/local_import_dialog.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
@@ -82,6 +84,147 @@ Future<List<String>> _managedFiles(String directory) async =>
       ..sort();
 
 void main() {
+  test(
+    'iOS container relocation preserves identities and app-owned imports',
+    () async {
+      final workspace = await _workspace();
+      const oldId = 'A1B2C3D4-0000-4555-8666-E9F012345678';
+      const newId = 'A1B2C3D4-1111-4555-8666-E9F012345678';
+      const otherId = 'A1B2C3D4-2222-4555-8666-E9F012345678';
+      String documents(String containerId, {String? root}) => p.join(
+        root ?? workspace.path,
+        'Containers',
+        'Data',
+        'Application',
+        containerId,
+        'Library',
+        'Application Support',
+        'documents',
+      );
+      final beforeRoot = documents(oldId);
+      final currentRoot = documents(newId);
+      final database = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(database);
+      addTearDown(catalog.close);
+      final annotations = SqliteAnnotationStore(database);
+      final replicas = SqliteDocumentStore(database);
+      final source = await _comic(p.join(workspace.path, '第一卷.cbz'));
+      final entry = (await LocalComicImporter(
+        catalog: catalog,
+        directory: beforeRoot,
+      ).importFile(source.path)).entry;
+      final id = entry.document.id;
+      final initialReplica = entry.replica!;
+      final pageId = catalog.pagesForDocument(id).first.id;
+      final now = DateTime.utc(2026, 11, 15);
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageId: pageId,
+          pageIndex: 0,
+          updatedAt: now,
+        ),
+      );
+      final note = Annotation(
+        id: 'relocated-note',
+        documentId: id,
+        publicationId: entry.publication.id,
+        pageId: pageId,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: '同一个页面',
+        createdAt: now,
+        updatedAt: now,
+      );
+      annotations.save(note);
+
+      await Directory(p.dirname(currentRoot)).create(recursive: true);
+      await Directory(beforeRoot).rename(currentRoot);
+      final after = p.join(
+        currentRoot,
+        p.relative(initialReplica.location, from: beforeRoot),
+      );
+      expect(await File(initialReplica.location).exists(), isFalse);
+      expect(await File(after).exists(), isTrue);
+
+      String candidate(String directory, String owner) =>
+          p.join(directory, owner, 'original.cbz');
+      const claimed = 'cbz-xYs721';
+      const collision = 'cbz-zZ1479';
+      const linkedDirectory = 'cbz-Zx9876';
+      const linkedFile = 'cbz-bA2210';
+      final negative = {
+        'offline-fixture': candidate(beforeRoot, 'cbz-xx1234'),
+        'external-sandbox': candidate(
+          documents(oldId, root: p.join(workspace.path, 'external')),
+          'cbz-aa1234',
+        ),
+        'external-flat': candidate(beforeRoot, 'custom-folder'),
+        'directory-link': candidate(beforeRoot, linkedDirectory),
+        'file-link': candidate(beforeRoot, linkedFile),
+        'current-claim': candidate(currentRoot, claimed),
+        'stale-claim': candidate(beforeRoot, claimed),
+        'collision-first': candidate(beforeRoot, collision),
+        'collision-second': candidate(documents(otherId), collision),
+        'unavailable-copy': candidate(beforeRoot, 'cbz-zz1234'),
+      };
+      for (final owner in [
+        'cbz-xx1234',
+        'cbz-aa1234',
+        'custom-folder',
+        claimed,
+        collision,
+      ]) {
+        await _file(candidate(currentRoot, owner));
+      }
+      final external = await _file(
+        p.join(workspace.path, 'outside', 'original.cbz'),
+      );
+      await Link(
+        p.join(currentRoot, linkedDirectory),
+      ).create(external.parent.path);
+      await Directory(p.join(currentRoot, linkedFile)).create();
+      await Link(candidate(currentRoot, linkedFile)).create(external.path);
+      for (final MapEntry(key: idString, value: location) in negative.entries) {
+        replicas.saveReplica(
+          DocumentReplica(
+            id: DocumentReplicaId(idString),
+            documentId: id,
+            sourceId: const SourceId('local'),
+            location: location,
+            kind: DocumentReplicaKind.managedLocal,
+            updatedAt: now,
+          ),
+        );
+      }
+      Map<String, Map<String, Object?>> rows() => {
+        for (final row in database.select('SELECT * FROM document_replicas'))
+          row['id'] as String: Map<String, Object?>.of(row),
+      };
+      final expected = rows();
+      expected[initialReplica.id.value]!['location'] = after;
+
+      relocateIPadManagedImports(database, catalog, currentRoot);
+      expect(rows(), expected);
+      relocateIPadManagedImports(database, catalog, currentRoot);
+      expect(rows(), expected, reason: 'Reopening is idempotent');
+      expect(annotations.forDocument(id).single.toJson(), note.toJson());
+      expect(catalog.browseDocument(id)?.progress?.pageId, pageId);
+      final reopened = await CbzDocument.open(
+        after,
+        id: id,
+        pageMap: catalog.pagesForDocument(id),
+        expectedFingerprint: entry.document.fingerprint,
+      );
+      try {
+        expect(reopened.pageAt(0).id, pageId);
+        expect(reopened.fingerprint, entry.document.fingerprint);
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
+
   testWidgets(
     'folder import preview stops after its current file and resumes the remaining selection',
     (tester) async {

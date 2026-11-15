@@ -53,6 +53,9 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     final links = _links;
     final bangumiId = widget.bangumiId;
     if (widget.inTable) return _tableIcons(links, bangumiId);
+    if (Theme.of(context).platform == TargetPlatform.iOS) {
+      return _readingLinks(links, bangumiId);
+    }
     final palette = CNPalette.of(context);
     return Wrap(
       spacing: 2,
@@ -82,6 +85,32 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
           ),
           onPressed: () => _edit(),
         ),
+      ],
+    );
+  }
+
+  Widget _readingLinks(List<SeriesRelatedLink> links, int? bangumiId) {
+    final style = TextButton.styleFrom(
+      minimumSize: const Size(44, 44),
+      visualDensity: VisualDensity.standard,
+    );
+    return Wrap(
+      spacing: 4,
+      children: [
+        if (bangumiId != null)
+          TextButton.icon(
+            onPressed: () => openBangumiSubject(bangumiId),
+            style: style,
+            icon: const BangumiSubjectIcon(),
+            label: const Text('Bangumi'),
+          ),
+        for (final link in links)
+          TextButton.icon(
+            onPressed: () => _open(link),
+            style: style,
+            icon: _siteIcon(link.uri),
+            label: Text(link.label ?? link.uri.host),
+          ),
       ],
     );
   }
@@ -198,7 +227,12 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
   }
 
   Future<void> _open(SeriesRelatedLink link) async {
-    if (await openSeriesWebLink(link.url)) return;
+    if (await openSeriesWebLink(link.url) || !mounted) return;
+    if (Theme.of(context).platform == TargetPlatform.iOS) {
+      await Clipboard.setData(ClipboardData(text: link.url));
+      _notify('无法打开网页，已复制网址。', kind: CNNoticeKind.error);
+      return;
+    }
     _notify('无法打开网页。可从书签菜单复制网址。', kind: CNNoticeKind.error);
   }
 

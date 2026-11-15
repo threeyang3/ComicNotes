@@ -1,10 +1,11 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
+import 'adaptive_library_navigation.dart';
 import 'library_macos_chrome.dart';
 
-/// One permanent row for window controls, sidebar, import and search.
-/// Native traffic lights are real AppKit buttons, never painted duplicates.
+/// Shared window controls, navigation, import and search with iPad touch targets.
 class LibraryWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
   const LibraryWindowToolbar({
@@ -26,16 +27,22 @@ class LibraryWindowToolbar extends StatelessWidget
   final Widget? search, trailing;
 
   @override
-  Size get preferredSize =>
-      const Size.fromHeight(CNCompactWindowToolbar.height);
+  Size get preferredSize => Size.fromHeight(
+    defaultTargetPlatform == TargetPlatform.iOS
+        ? 52
+        : CNCompactWindowToolbar.height,
+  );
 
   @override
   Widget build(BuildContext context) {
-    final native = CNCompactWindowToolbar.available;
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final navigation = AdaptiveLibraryNavigation.maybeOf(context);
+    final compact = navigation?.compact == true;
+    final native = !touch && CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
     final palette = CNPalette.of(context);
-    const buttonWidth = 27.0;
-    const buttonSize = Size(buttonWidth, 28);
+    final buttonWidth = touch ? 44.0 : 27.0;
+    final buttonSize = Size(buttonWidth, touch ? 44 : 28);
     final style = mac
         ? macLibraryIconStyle(context, size: buttonSize)
         : IconButton.styleFrom(
@@ -43,7 +50,10 @@ class LibraryWindowToolbar extends StatelessWidget
             fixedSize: buttonSize,
             minimumSize: buttonSize,
             padding: EdgeInsets.zero,
-            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: touch ? VisualDensity.standard : null,
+            tapTargetSize: touch
+                ? MaterialTapTargetSize.padded
+                : MaterialTapTargetSize.shrinkWrap,
           );
     Widget actionGroup(Widget child) => mac
         ? CNMacControlGroup(padding: EdgeInsets.zero, child: child)
@@ -59,11 +69,13 @@ class LibraryWindowToolbar extends StatelessWidget
             ),
             child: child,
           );
-    return Padding(
+    final toolbar = Padding(
       key: const ValueKey('library-window-toolbar'),
-      padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
+      padding: touch
+          ? const EdgeInsets.fromLTRB(8, 4, 8, 0)
+          : const EdgeInsets.fromLTRB(18, 8, 18, 0),
       child: SizedBox(
-        height: 36,
+        height: touch ? 48 : 36,
         child: Row(
           children: [
             if (native)
@@ -79,18 +91,29 @@ class LibraryWindowToolbar extends StatelessWidget
                   children: [
                     IconButton(
                       key: ValueKey(
-                        collapsed ? 'sidebar-expand' : 'sidebar-collapse',
+                        compact || collapsed
+                            ? 'sidebar-expand'
+                            : 'sidebar-collapse',
                       ),
-                      tooltip: collapsed ? '展开侧栏' : '收起侧栏',
+                      tooltip: compact
+                          ? '打开导航'
+                          : collapsed
+                          ? '展开侧栏'
+                          : '收起侧栏',
                       style: style,
-                      onPressed: onToggleSidebar,
-                      icon: const Icon(CupertinoIcons.sidebar_left, size: 16),
+                      onPressed: compact
+                          ? navigation!.controller.toggle
+                          : onToggleSidebar,
+                      icon: Icon(
+                        CupertinoIcons.sidebar_left,
+                        size: touch ? 22 : 16,
+                      ),
                     ),
                     CNPopupMenuButton<String>(
                       key: const ValueKey('library-import-menu'),
                       tooltip: '导入漫画',
                       style: style,
-                      icon: const Icon(CupertinoIcons.plus, size: 17),
+                      icon: Icon(CupertinoIcons.plus, size: touch ? 22 : 17),
                       position: mac ? PopupMenuPosition.under : null,
                       onSelected: (value) {
                         switch (value) {
@@ -145,7 +168,7 @@ class LibraryWindowToolbar extends StatelessWidget
                             : const Duration(milliseconds: 180),
                         curve: Curves.easeOutCubic,
                         width: search == null ? buttonWidth : fieldWidth,
-                        height: 32,
+                        height: touch ? 44 : 32,
                         clipBehavior: Clip.hardEdge,
                         decoration: const BoxDecoration(),
                         child: search != null
@@ -160,9 +183,9 @@ class LibraryWindowToolbar extends StatelessWidget
                                 tooltip: '搜索',
                                 onPressed: onSearch,
                                 style: style,
-                                icon: const Icon(
+                                icon: Icon(
                                   CupertinoIcons.search,
-                                  size: 16,
+                                  size: touch ? 21 : 16,
                                 ),
                               ),
                       );
@@ -176,5 +199,6 @@ class LibraryWindowToolbar extends StatelessWidget
         ),
       ),
     );
+    return touch ? SafeArea(bottom: false, child: toolbar) : toolbar;
   }
 }

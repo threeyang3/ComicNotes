@@ -824,12 +824,17 @@ class ReaderLauncher {
       }
       // Only the reader highlight uses the local page ID. The stored note,
       // attachment anchor and deep link retain their original identities.
-      final sourceAnnotation = alias
-          ? _highlightAliasedAnnotation(targetAnnotation, opened, id, page)
-          : targetAnnotation == null
-          ? null
-          : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
-                targetAnnotation;
+      final sourceAnnotation = switch (targetAnnotation) {
+        null => null,
+        final note
+            when alias ||
+                (targetIndex != null &&
+                    note.pageId.value != 'legacy-${note.pageIndex}' &&
+                    note.pageId != opened.pageAt(targetIndex).id) =>
+          _highlightLocalAnnotation(note, opened, id, targetIndex ?? page),
+        final note =>
+          annotations.where((n) => n.id == note.id).firstOrNull ?? note,
+      };
       final result = _ReaderVolume(
         entry: entry,
         document: opened,
@@ -922,21 +927,23 @@ class ReaderLauncher {
         '笔记来自其他文件版本，当前原作与收藏时的版本不一致，未跳转。已保存的摘录仍可在笔记工作区查看和导出。',
       );
     }
-    if (alias) {
-      final page = verifiedAliasedNotePage(
+    final stable = alias
+        ? -1
+        : document.documentPages.indexWhere((p) => p.id == annotation.pageId);
+    if (stable >= 0) return stable;
+    if (alias || annotation.pageId.value != 'legacy-${annotation.pageIndex}') {
+      final page = verifiedNotePageByIndex(
         annotation,
         document,
         expected,
         capturedFingerprint,
       );
       if (page != null) return page;
-      throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
+      if (alias) {
+        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的页面，未跳转。');
+      }
     }
     if (!requireVerifiedLegacy) return notePageIndex(document, annotation);
-    final stable = document.documentPages.indexWhere(
-      (p) => p.id == annotation.pageId,
-    );
-    if (stable >= 0) return stable;
     final legacy = (capturedFingerprint?.isNotEmpty ?? false)
         ? resolveLegacyNotePage(annotation, document)?.pageIndex
         : null;
@@ -944,7 +951,7 @@ class ReaderLauncher {
     throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
   }
 
-  Annotation _highlightAliasedAnnotation(
+  Annotation _highlightLocalAnnotation(
     Annotation note,
     ComicDocument document,
     DocumentId id,

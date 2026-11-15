@@ -1,7 +1,7 @@
 name: comicnotes
 description: "An independent comic library and annotation workspace."
 publish_to: 'none'
-version: 0.1.0+6
+version: 0.1.0+7
 resolution: workspace
 
 environment:
@@ -9,6 +9,8 @@ environment:
   flutter: '>=3.44.9'
 
 dependencies:
+  comicnotes_ipad:
+    path: ../../packages/comicnotes_ipad
   comicnotes_editorial_native:
     path: ../../packages/comicnotes_editorial_native
   comicnotes_source_baidu:

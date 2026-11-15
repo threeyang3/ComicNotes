@@ -107,9 +107,18 @@ class CNSidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    void select() {
+      if (touch) {
+        final scaffold = Scaffold.maybeOf(context);
+        if (scaffold != null && scaffold.isDrawerOpen) scaffold.closeDrawer();
+      }
+      onTap();
+    }
+
     final icon = Icon(
       this.icon,
-      size: 17,
+      size: touch ? 21 : 17,
       color: selected ? palette.textPrimary : palette.textSecondary,
     );
     if (compact) {
@@ -129,8 +138,11 @@ class CNSidebarItem extends StatelessWidget {
                 key: ValueKey('compact-sidebar-$label'),
                 borderRadius: CNRadius.item,
                 hoverColor: palette.hover,
-                onTap: onTap,
-                child: SizedBox(height: 36, child: Center(child: icon)),
+                onTap: select,
+                child: SizedBox(
+                  height: touch ? 44 : 36,
+                  child: Center(child: icon),
+                ),
               ),
             ),
           ),
@@ -153,12 +165,14 @@ class CNSidebarItem extends StatelessWidget {
         color: selected ? palette.selected : Colors.transparent,
         borderRadius: CNRadius.item,
         child: ListTile(
-          dense: true,
-          minTileHeight: 32,
-          minLeadingWidth: 18,
+          dense: !touch,
+          minTileHeight: touch ? 44 : 32,
+          minLeadingWidth: touch ? 24 : 18,
           horizontalTitleGap: 9,
           contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
-          visualDensity: const VisualDensity(vertical: -2),
+          visualDensity: touch
+              ? VisualDensity.standard
+              : const VisualDensity(vertical: -2),
           selected: selected,
           selectedTileColor: palette.selected,
           hoverColor: palette.hover,
@@ -182,7 +196,7 @@ class CNSidebarItem extends StatelessWidget {
                       badge!,
                       style: Theme.of(context).textTheme.labelMedium!,
                     )),
-          onTap: onTap,
+          onTap: select,
         ),
       ),
     );
@@ -365,7 +379,10 @@ class _CNPosterCardState extends State<CNPosterCard> {
               child: ExcludeSemantics(
                 child: AnimatedSwitcher(
                   duration: const Duration(milliseconds: 120),
-                  child: _coverHovered || _focused
+                  child:
+                      _coverHovered ||
+                          _focused ||
+                          Theme.of(context).platform == TargetPlatform.iOS
                       ? Container(
                           alignment: Alignment.bottomLeft,
                           padding: const EdgeInsets.fromLTRB(

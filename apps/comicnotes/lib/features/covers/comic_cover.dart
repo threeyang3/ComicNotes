@@ -310,12 +310,13 @@ class _LandscapeAwareArtwork extends StatefulWidget {
 
 class _LandscapeAwareArtworkState extends State<_LandscapeAwareArtwork> {
   ImageStream? _stream;
+  bool _listening = false;
   double? _aspectRatio;
   FileImage? _sampleSource;
   CoverEdgeColors? _edgeColors;
   late final ImageStreamListener _listener = ImageStreamListener(
     (frame, synchronous) {
-      _stream?.removeListener(_listener);
+      _stopListening();
       try {
         final image = frame.image;
         final aspect = image.width / image.height;
@@ -340,7 +341,7 @@ class _LandscapeAwareArtworkState extends State<_LandscapeAwareArtwork> {
       }
     },
     // Image below renders the placeholder for the same provider error.
-    onError: (_, _) => _stream?.removeListener(_listener),
+    onError: (_, _) => _stopListening(),
   );
 
   @override
@@ -364,14 +365,21 @@ class _LandscapeAwareArtworkState extends State<_LandscapeAwareArtwork> {
     // Share the resized image with Image instead of decoding the file again.
     final stream = widget.image.resolve(createLocalImageConfiguration(context));
     if (_stream?.key == stream.key) return;
-    _stream?.removeListener(_listener);
+    _stopListening();
     _stream = stream;
+    _listening = true;
     stream.addListener(_listener);
+  }
+
+  void _stopListening() {
+    if (!_listening) return;
+    _listening = false;
+    _stream!.removeListener(_listener);
   }
 
   @override
   void dispose() {
-    _stream?.removeListener(_listener);
+    _stopListening();
     super.dispose();
   }
 

@@ -3,17 +3,25 @@ import 'dart:io';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path_provider/path_provider.dart';
 
+import '../features/backup/library_backup.dart';
 import '../features/companions/companion_service.dart';
 import 'app_dependencies_base.dart' as base;
 export 'app_dependencies_base.dart' hide openAppDependencies;
 
-/// Preserve the established startup/backup/account lifecycle unchanged. The
-/// companion service is attached to this library only and performs no IO here.
+/// Attach companions without changing library identities or account stores.
 Future<base.AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
+  if (Platform.isIOS && isolatedTestDirectory == null) {
+    // The historical cloud preview flag skips base's normal restore lifecycle.
+    // Apply an explicitly prepared restore before any SQLite connection even
+    // for that old iPad build mode. Tests always use their injected directory.
+    final directory = await getApplicationSupportDirectory();
+    await LibraryBackup(directory.path).applyPendingRestore();
+  }
   final dependencies = await base.openAppDependencies(
     isolatedTestDirectory: isolatedTestDirectory,
     onOfflineRecovery: onOfflineRecovery,

@@ -4,8 +4,33 @@ import 'package:flutter/services.dart';
 
 Future<void> showFileAssociations(BuildContext context) => showDialog<void>(
   context: context,
-  builder: (_) => const _FileAssociations(),
+  builder: (context) => Theme.of(context).platform == TargetPlatform.iOS
+      ? const _IPadOpenFiles()
+      : const _FileAssociations(),
 );
+
+class _IPadOpenFiles extends StatelessWidget {
+  const _IPadOpenFiles();
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text('在 iPad 上打开漫画'),
+    content: const SizedBox(
+      width: 460,
+      child: Text(
+        '在“文件”中长按 CBZ、图片 EPUB 或 MOBI，选择“共享 → 漫笺预览”；'
+        '也可以使用漫笺顶栏的“＋”导入文件或文件夹。'
+        '导入后，原件和应用内的可读副本各自保留。',
+      ),
+    ),
+    actions: [
+      CNDialogAction.primary(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('完成'),
+      ),
+    ],
+  );
+}
 
 class _FileAssociations extends StatefulWidget {
   const _FileAssociations();

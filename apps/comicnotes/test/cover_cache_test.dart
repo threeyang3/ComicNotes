@@ -460,7 +460,13 @@ void main() {
         }
 
         expect(opens, customCover ? 0 : 1);
+        // Removing the last visible image after eviction can dispose the
+        // stream before the matte widget's own disposal runs.
+        tester.binding.imageCache.clear();
+        tester.binding.imageCache.clearLiveImages();
+        await tester.pump();
         await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
       },
     );
   }

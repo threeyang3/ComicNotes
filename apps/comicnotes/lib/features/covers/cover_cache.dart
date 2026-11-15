@@ -482,6 +482,10 @@ class CoverCache {
     bool stillNeeded() => _current(task);
     var document = task.document;
     if (document.needsPreparation) {
+      // Covers can be requested during sliver layout. Preparation may notify
+      // the library synchronously, so start it after that frame's layout.
+      await Future<void>.value();
+      if (!stillNeeded()) return null;
       final prepared = await _trace(
         'Cover document preparation',
         () => prepareDocument!(document.id),

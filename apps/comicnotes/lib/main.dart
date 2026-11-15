@@ -8,12 +8,11 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app/app_bootstrap.dart';
 import 'app/app_dependencies.dart';
-import 'app/comicnotes_app.dart';
 import 'app/ipad_comicnotes_app.dart';
 import 'app/local_error_log.dart';
+import 'app/workspace_app.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
-import 'features/library/series_related_links_bar.dart';
 import 'platform/openlist_web_authorization.dart';
 
 export 'app/comicnotes_app.dart';
@@ -43,40 +42,7 @@ Future<Widget> _initializeApp(
       unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
     });
   }
-  return ComicNotesApp(
-    catalog: dependencies.catalog,
-    appPreferences: dependencies.appPreferences,
-    readerPreferences: dependencies.readerPreferences,
-    readingStatistics: dependencies.readingStatistics,
-    personalReviews: dependencies.personalReviews,
-    accounts: dependencies.accounts,
-    cloudAccounts: dependencies.accounts.cloud,
-    readingProgressSync: dependencies.readingProgressSync,
-    baiduImportUpload: dependencies.baiduImportUpload,
-    nutstoreSync: dependencies.nutstoreSync,
-    agentSettings: dependencies.agentSettings,
-    agentResourceLinks: dependencies.agentResourceLinks,
-    annotationStore: dependencies.annotationStore,
-    documentsDirectory: dependencies.documentsDirectory,
-    localStorage: dependencies.localStorage,
-    buildSeriesRelatedLinks: (id, {bangumiId, inTable = false}) =>
-        SeriesRelatedLinksBar(
-          key: ValueKey(id),
-          seriesId: id,
-          store: dependencies.seriesRelatedLinks,
-          icons: dependencies.seriesLinkIcons,
-          bangumiId: bangumiId,
-          inTable: inTable,
-        ),
-    openDocument: (documentId) => dependencies.preparations.open(documentId),
-    openVolumeDocument: (documentId, cancellation) =>
-        dependencies.preparations.open(documentId, cancellation: cancellation),
-    chapterOpener: dependencies.openDocument,
-    sources: dependencies.sources,
-    preparations: dependencies.preparations,
-    offline: dependencies.offline,
-    downloadQueue: dependencies.downloadQueue,
-  );
+  return buildComicNotesWorkspace(dependencies);
 }
 
 String _startupError() {

@@ -976,9 +976,24 @@ void main() {
     expect(fixture.catalog.entries.single.progress, same(fixture.progress));
   });
 
-  testWidgets(
-    'a verified sync alias opens the local page and preserves the note anchor',
-    (tester) async {
+  for (final (name, useAlias, verifiedVersion) in const [
+    (
+      'a verified sync alias opens the local page and preserves the note anchor',
+      true,
+      true,
+    ),
+    (
+      'a synced note on the same document opens the verified local page despite a different page ID',
+      false,
+      true,
+    ),
+    (
+      'a synced note with a different page ID needs a verified version before jumping',
+      false,
+      false,
+    ),
+  ]) {
+    testWidgets(name, (tester) async {
       _viewport(tester);
       final db = sqlite3.openInMemory();
       final catalog = SqliteLibraryCatalog(db);
@@ -996,11 +1011,15 @@ void main() {
           fingerprint: reader.fingerprint,
         ),
       );
-      const peerId = DocumentId('remote-device-document');
       catalog.add(entry(reader.id));
       catalog.updateProgress(fixture.progress);
-      catalog.mergeLibraryEntries([entry(peerId)]);
-      expect(catalog.lookupDocumentAlias(peerId), reader.id);
+      final peerId = useAlias
+          ? const DocumentId('remote-device-document')
+          : reader.id;
+      if (useAlias) {
+        catalog.mergeLibraryEntries([entry(peerId)]);
+        expect(catalog.lookupDocumentAlias(peerId), reader.id);
+      }
       final note = Annotation.fromJson({
         ...fixture.note.toJson(),
         'documentId': peerId.value,
@@ -1009,7 +1028,7 @@ void main() {
         'source': AnnotationSourceSnapshot(
           seriesTitle: original.series.title,
           publicationTitle: original.publication.title,
-          fingerprint: reader.fingerprint,
+          fingerprint: verifiedVersion ? reader.fingerprint : null,
           format: 'cbz',
         ).toJson(),
       });
@@ -1033,21 +1052,36 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final open = tester.widget<ComicReaderScreen>(
-        find.byType(ComicReaderScreen),
-      );
       expect(openedIds, [reader.id]);
-      expect(open.initialPage, 1);
-      expect(open.sourceAnnotation?.pageId, const PageId('stable-1'));
-      expect(open.lookupOnly, isTrue);
+      final open = find.byType(ComicReaderScreen);
+      if (verifiedVersion) {
+        final screen = tester.widget<ComicReaderScreen>(open);
+        expect(screen.initialPage, 1);
+        expect(screen.sourceAnnotation?.documentId, reader.id);
+        expect(screen.sourceAnnotation?.pageId, const PageId('stable-1'));
+        expect(
+          screen.sourceAnnotation?.region?.toJson(),
+          note.region!.toJson(),
+        );
+        expect(screen.lookupOnly, isTrue);
+        expect(
+          find.byKey(const ValueKey('source-region-highlight')),
+          findsOneWidget,
+        );
+      } else {
+        expect(open, findsNothing);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(reader.closed, isTrue);
+        expect(reader.readPages, isEmpty);
+      }
       expect(store.noteForSync(note.id)?.toJson(), note.toJson());
       expect(
         catalog.summaryForDocument(reader.id)?.progress?.pageIndex,
         fixture.progress.pageIndex,
       );
       await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+    });
+  }
 
   testWidgets('annotation from another document is rejected before opening', (
     tester,

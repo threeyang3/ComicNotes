@@ -7,10 +7,8 @@ import '../documents/document_capabilities.dart';
 import 'download_queue.dart';
 
 bool supportsQueuedDownload(DocumentFormat format) => switch (format) {
-  DocumentFormat.cbz ||
-  DocumentFormat.epub ||
-  DocumentFormat.mobi ||
-  DocumentFormat.pdf => true,
+  DocumentFormat.cbz || DocumentFormat.epub || DocumentFormat.mobi => true,
+  DocumentFormat.pdf => DocumentCapabilities.all.pdf,
   _ => false,
 };
 
