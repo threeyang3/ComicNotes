@@ -4,6 +4,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'library_macos_chrome.dart';
+import 'series_volume_actions.dart';
 
 typedef SeriesVolumeSelectionControls = ({
   Widget? toggleButton,
@@ -105,6 +106,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     if (!_active && !widget.documents.any(_canSelect)) return null;
     final palette = CNPalette.of(context);
     final label = _active ? '退出多选' : '多选';
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return IconButton(
       tooltip: label,
       isSelected: _active,
@@ -113,6 +115,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
               context,
               active: _active,
               size: const Size.square(32),
+            )
+          : touch
+          ? seriesVolumeTouchStyle(
+              context,
+              foreground: _active ? palette.accent : palette.textSecondary,
             )
           : CNCompactWindowToolbar.buttonStyle(
               context,

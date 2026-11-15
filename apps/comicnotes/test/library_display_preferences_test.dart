@@ -4,12 +4,19 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/library/shelf_grid.dart';
+import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart' show OfflineFiles;
+import 'package:comicnotes_sources/testing/fake_remote_storage_source.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   void viewport(WidgetTester tester) {
@@ -19,7 +26,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
-  MemoryLibraryCatalog catalog() {
+  MemoryLibraryCatalog catalog({SourceId? firstRemoteSource}) {
     final series = Series(
       id: const SeriesId('display-series'),
       title: '布局验证作品',
@@ -40,6 +47,15 @@ void main() {
             format: DocumentFormat.cbz,
             pageCount: 20,
           ),
+          replica: number == 1 && firstRemoteSource != null
+              ? DocumentReplica(
+                  id: const DocumentReplicaId('first-remote'),
+                  documentId: const DocumentId('d1'),
+                  sourceId: firstRemoteSource,
+                  locator: SourceLocator('/first.cbz'),
+                  kind: DocumentReplicaKind.remote,
+                )
+              : null,
         ),
     ]);
   }
@@ -206,6 +222,117 @@ void main() {
       );
       expect(tester.takeException(), isNull);
     },
+  );
+
+  testWidgets(
+    'iPad keeps compact volume cards and reachable actions across layouts',
+    (tester) async {
+      viewport(tester);
+      tester.view.physicalSize = const Size(810, 1080);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library);
+      addTearDown(preferences.dispose);
+      final remote = FakeRemoteStorageSource();
+      final data = catalog(firstRemoteSource: remote.id);
+      final storage = Directory.systemTemp.createTempSync('ipad-volume-cards-');
+      addTearDown(() => storage.deleteSync(recursive: true));
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final documents = MemoryDocumentStore(
+        documents: data.entries.map((entry) => entry.document),
+        replicas: data.entries.map((entry) => entry.replica).nonNulls,
+      );
+      final offline = OfflineCoordinator(
+        store: SqliteOfflineStore(database),
+        documents: documents,
+        replicas: documents,
+        registry: SourceRegistry([remote]),
+        files: OfflineFiles(storage.path),
+        usage: ReplicaUsage(),
+        validateImage: (_) async {},
+      );
+      final queue = DownloadQueue(
+        store: SqliteDownloadQueueStore(database),
+        offline: offline,
+        readingActivity: const AlwaysStoppedAnimation(false),
+        isReading: () => true,
+        inspect: (_, _, _) async {},
+      );
+      addTearDown(queue.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: data,
+          appPreferences: preferences,
+          offline: offline,
+          downloadQueue: queue,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNPosterCard && widget.title == '布局验证作品',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final scrollView = find.descendant(
+        of: find.byKey(const ValueKey('series-detail-scrollbar')),
+        matching: find.byType(CustomScrollView),
+      );
+      expect(
+        tester.getTopLeft(scrollView).dy,
+        greaterThanOrEqualTo(
+          tester.getBottomLeft(find.byType(CNGlassAppBar).last).dy,
+        ),
+      );
+      const document = DocumentId('d1');
+      final first = find.byKey(const ValueKey(document));
+      Finder inFirst(Finder target) =>
+          find.descendant(of: first, matching: target);
+      final more = inFirst(find.byTooltip('本卷更多操作'));
+      expect(tester.getSize(first).height, lessThan(96));
+      expect(tester.getSize(more), const Size.square(44));
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('标为已读'));
+      await tester.pumpAndSettle();
+      expect(
+        data.entries
+            .firstWhere((entry) => entry.document.id == document)
+            .isRead,
+        isTrue,
+      );
+      expect(inFirst(find.textContaining('已读')), findsOneWidget);
+
+      preferences.setSeriesVolumeLayout(SeriesVolumeLayout.gallerySmall);
+      await tester.pumpAndSettle();
+      final cover = inFirst(find.byKey(const ValueKey('series-gallery-cover')));
+      expect(cover, findsOneWidget);
+      expect(inFirst(find.text('第 1 卷')), findsOneWidget);
+      final poster = tester.getSize(cover);
+      expect(
+        poster.width / poster.height,
+        closeTo(CNLayout.posterAspectRatio, .01),
+      );
+      expect(tester.getSize(more), const Size.square(44));
+      final download = inFirst(find.byTooltip('加入队列'));
+      final target = tester.getRect(download);
+      expect(target.size, const Size.square(44));
+      await tester.tapAt(Offset(target.left + 2, target.center.dy));
+      await tester.pumpAndSettle();
+      expect(queue.itemFor(document)?.state, DownloadQueueState.waiting);
+
+      tester.view.physicalSize = const Size(360, 850);
+      preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(first);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(more), const Size.square(44));
+      expect(more.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets(

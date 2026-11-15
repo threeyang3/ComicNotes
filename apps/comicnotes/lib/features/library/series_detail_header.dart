@@ -16,6 +16,7 @@ import 'library_macos_chrome.dart';
 import 'series_cover.dart';
 import 'publication_status.dart';
 import 'series_resource_overview.dart';
+import 'series_volume_actions.dart';
 import 'volume_display_name.dart';
 
 class SeriesDetailHeader extends StatelessWidget {
@@ -33,7 +34,11 @@ class SeriesDetailHeader extends StatelessWidget {
   });
 
   static double actionHeight(BuildContext context) =>
-      usesMacLibraryChrome(context) ? 36 : 42;
+      usesMacLibraryChrome(context)
+      ? 36
+      : Theme.of(context).platform == TargetPlatform.iOS
+      ? 44
+      : 42;
 
   final SeriesSummary summary;
   final VoidCallback? onContinue;
@@ -48,6 +53,7 @@ class SeriesDetailHeader extends StatelessWidget {
   Widget _wantToReadAction(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
     if (compact) {
       return CNGlass(
@@ -55,7 +61,14 @@ class SeriesDetailHeader extends StatelessWidget {
         child: IconButton(
           tooltip: tooltip,
           color: wantToRead ? palette.accent : null,
-          style: mac ? macLibraryIconStyle(context, active: wantToRead) : null,
+          style: mac
+              ? macLibraryIconStyle(context, active: wantToRead)
+              : touch
+              ? seriesVolumeTouchStyle(
+                  context,
+                  foreground: wantToRead ? palette.accent : null,
+                )
+              : null,
           onPressed: onToggleWantToRead,
           icon: const Icon(CupertinoIcons.bookmark, size: 17),
         ),
@@ -112,6 +125,7 @@ class SeriesDetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
@@ -136,7 +150,7 @@ class SeriesDetailHeader extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 440;
-        final compactActions = constraints.maxWidth < 500;
+        final compactActions = touch || constraints.maxWidth < 500;
         final readingAction = reading == null
             ? null
             : _SeriesReadingAction(
@@ -175,7 +189,9 @@ class SeriesDetailHeader extends StatelessWidget {
                     child: Text(
                       series.title,
                       style: TextStyle(
-                        fontSize: compact ? 24 : (mac ? 28 : 30),
+                        fontSize: touch
+                            ? (compact ? 22 : 26)
+                            : (compact ? 24 : (mac ? 28 : 30)),
                         height: 1.18,
                         fontWeight: FontWeight.w700,
                         color: palette.textPrimary,
@@ -208,7 +224,7 @@ class SeriesDetailHeader extends StatelessWidget {
                   seriesId: summary.series.id.value,
                 ),
               ),
-            const SizedBox(height: 10),
+            SizedBox(height: touch ? 8 : 10),
             if (compactActions && constraints.maxWidth >= 260)
               Row(
                 spacing: 8,
@@ -355,6 +371,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final series = summary.series;
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final sources = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -399,7 +416,9 @@ class SeriesDetailCoverRail extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final coverWidth = compact
-            ? math.max(112.0, constraints.maxWidth / 3)
+            ? (touch
+                  ? (constraints.maxWidth * .27).clamp(76.0, 126.0)
+                  : math.max(112.0, constraints.maxWidth / 3))
             : double.infinity;
         final cover = GestureDetector(
           behavior: HitTestBehavior.opaque,
@@ -430,13 +449,17 @@ class SeriesDetailCoverRail extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   cover,
-                  const SizedBox(width: 12),
+                  SizedBox(width: touch ? 10 : 12),
                   Expanded(child: details),
                 ],
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [cover, const SizedBox(height: 10), details],
+                children: [
+                  cover,
+                  SizedBox(height: touch ? 8 : 10),
+                  details,
+                ],
               );
       },
     );
@@ -468,6 +491,7 @@ class _LocalReadingStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     if (editions.isEmpty) return const SizedBox.shrink();
     final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final entries = editions.expand((edition) => edition.entries);
     final versions = <String>{};
     final labelsByDisplay = <String, String>{};
@@ -479,12 +503,12 @@ class _LocalReadingStatus extends StatelessWidget {
       }
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 10),
+      padding: EdgeInsets.only(top: touch ? 10 : 16, bottom: touch ? 6 : 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Divider(height: 1, color: palette.separator),
-          const SizedBox(height: 10),
+          SizedBox(height: touch ? 7 : 10),
           Wrap(
             spacing: 5,
             runSpacing: 4,

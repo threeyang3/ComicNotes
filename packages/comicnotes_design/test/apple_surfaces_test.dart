@@ -401,46 +401,222 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
-  testWidgets(
-    'iPad retains Cupertino menus and confirmations without activity leaks',
-    (tester) async {
-      var selected = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => CNPopupMenuButton<int>(
-                tooltip: '操作',
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 0, enabled: false, child: Text('暂不可用')),
-                  PopupMenuItem(value: 1, child: Text('确认删除')),
-                ],
-                onSelected: (_) async => selected = await cnConfirm(
-                  context,
-                  title: '删除？',
-                  message: '保留阅读记录。',
-                  confirm: '删除',
-                  destructive: true,
-                ),
+  testWidgets('narrow iOS retains Cupertino menus and confirmations', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var selected = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => CNPopupMenuButton<int>(
+              tooltip: '操作',
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 0, enabled: false, child: Text('暂不可用')),
+                PopupMenuItem(value: 1, child: Text('确认删除')),
+              ],
+              onSelected: (_) async => selected = await cnConfirm(
+                context,
+                title: '删除？',
+                message: '保留阅读记录。',
+                confirm: '删除',
+                destructive: true,
               ),
             ),
           ),
         ),
-      );
-      await tester.tap(find.byTooltip('操作'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CupertinoActionSheet), findsOneWidget);
-      await tester.tap(find.text('确认删除'));
-      await tester.pumpAndSettle();
-      expect(find.byType(CupertinoAlertDialog), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
-      await tester.tap(find.text('删除'));
-      await tester.pumpAndSettle();
-      expect(selected, isTrue);
-      expect(CNModalActivity.active.value, isFalse);
-    },
-  );
+      ),
+    );
+    await tester.tap(find.byTooltip('操作'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoActionSheet), findsOneWidget);
+    await tester.tap(find.text('确认删除'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CupertinoAlertDialog), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(selected, isTrue);
+    expect(CNModalActivity.active.value, isFalse);
+  });
+
+  testWidgets('a regular iPad menu stays by its trigger with touch rows', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(810, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const trigger = ValueKey('menu-trigger');
+    const checked = ValueKey('checked-choice');
+    const disabled = ValueKey('disabled-choice');
+    const enabled = ValueKey('enabled-choice');
+    int? selected;
+    var itemTaps = 0;
+    var cancellations = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: Align(
+            alignment: const Alignment(.8, -.65),
+            child: CNPopupMenuButton<int>(
+              key: trigger,
+              tooltip: '阅读布局',
+              onSelected: (value) => selected = value,
+              onCanceled: () => cancellations++,
+              itemBuilder: (_) => [
+                CNCheckedMenuItem(
+                  key: checked,
+                  value: 0,
+                  checked: true,
+                  child: const Text('单页'),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                  key: disabled,
+                  value: 1,
+                  enabled: false,
+                  height: 32,
+                  child: Text('不可用'),
+                ),
+                PopupMenuItem(
+                  key: enabled,
+                  value: 2,
+                  height: 32,
+                  onTap: () => itemTaps++,
+                  child: const Row(
+                    children: [Icon(CupertinoIcons.book), Text('双页')],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final anchor = tester.getRect(find.byKey(trigger));
+    await tester.tap(find.byKey(trigger));
+    await tester.pumpAndSettle();
+    final firstRow = tester.getRect(find.byKey(checked));
+    expect(find.byType(CupertinoActionSheet), findsNothing);
+    expect(find.byType(PopupMenuDivider), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.checkmark), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.book), findsOneWidget);
+    expect(firstRow.top, inInclusiveRange(anchor.bottom, anchor.bottom + 8));
+    expect(firstRow.right, closeTo(anchor.right, 1));
+    for (final row in [checked, disabled, enabled]) {
+      final size = tester.getSize(find.byKey(row));
+      expect(size.width, lessThanOrEqualTo(300));
+      expect(size.height, greaterThanOrEqualTo(44));
+    }
+    expect(CNModalActivity.active.value, isTrue);
+    await tester.tap(find.byKey(disabled));
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+    expect(CNModalActivity.active.value, isTrue);
+    await tester.tap(find.byKey(enabled));
+    await tester.pumpAndSettle();
+    expect(selected, 2);
+    expect(itemTaps, 1);
+    expect(cancellations, 0);
+    expect(CNModalActivity.active.value, isFalse);
+
+    await tester.tap(find.byKey(trigger));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cancellations, 1);
+    expect(itemTaps, 1);
+    expect(CNModalActivity.active.value, isFalse);
+  });
+
+  testWidgets('iPad dialog keeps 44 point actions above the keyboard', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(810, 1080);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 380);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    late BuildContext owner;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(1.5)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) {
+              owner = context;
+              return const SizedBox.expand();
+            },
+          ),
+        ),
+      ),
+    );
+
+    const details = ValueKey('storage-details');
+    var resetCalls = 0;
+    final result = showDialog<bool>(
+      context: owner,
+      builder: (context) => CNDialog(
+        title: const Text('本机存储'),
+        content: SizedBox(
+          key: details,
+          width: 560,
+          child: Column(
+            children: [
+              for (var index = 1; index <= 60; index++) Text('第 $index 卷'),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => resetCalls++,
+            child: const Text('清理旧的缓存文件…'),
+          ),
+          CNDialogAction.primary(
+            onPressed: () => Navigator.pop(context, true),
+            autofocus: true,
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final button in [find.byType(FilledButton), find.byType(TextButton)]) {
+      expect(tester.getSize(button).height, greaterThanOrEqualTo(44));
+    }
+    final footer = tester.getRect(find.widgetWithText(TextButton, '完成'));
+    expect(footer.bottom, lessThanOrEqualTo(700));
+    expect(tester.getSize(find.byKey(details)).width, lessThan(560));
+    final contents = find.byType(SingleChildScrollView);
+    final firstVolume = tester.getTopLeft(find.text('第 1 卷'));
+    await tester.drag(contents, const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('第 1 卷')).dy, lessThan(firstVolume.dy));
+    expect(tester.getRect(find.widgetWithText(TextButton, '完成')), footer);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(await result, isTrue);
+    expect(resetCalls, 0);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('routed dropdown distinguishes null selection from dismissal', (
     tester,

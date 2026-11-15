@@ -46,15 +46,15 @@ class CNDialogFrame extends StatelessWidget {
   }
 }
 
-/// Shared desktop sheet proportions. Long forms scroll above a persistent
-/// action row; actions wrap automatically in narrow windows.
+/// Long forms scroll above a persistent action row. Actions wrap in narrow
+/// windows.
 class CNDialog extends StatelessWidget {
   const CNDialog({
     super.key,
     required this.title,
     this.content,
     this.actions = const [],
-    this.maxWidth = 560,
+    this.maxWidth = _defaultMaxWidth,
     this.scrollable = true,
     this.constraints,
     this.insetPadding = const EdgeInsets.symmetric(
@@ -73,6 +73,8 @@ class CNDialog extends StatelessWidget {
   final BoxConstraints? constraints;
   final EdgeInsets insetPadding;
   final EdgeInsetsGeometry? titlePadding, contentPadding, actionsPadding;
+
+  static const _defaultMaxWidth = 560.0;
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +99,7 @@ class CNDialog extends StatelessWidget {
     final palette = CNPalette.of(context);
     final classic = palette.skin == CNSkin.classic;
     final dark = palette.dark;
-    final highContrast = mac && MediaQuery.highContrastOf(context);
+    final highContrast = MediaQuery.highContrastOf(context);
     final surface = !classic
         ? palette.surfaceElevated
         : mac
@@ -122,8 +124,12 @@ class CNDialog extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: titlePadding ?? const EdgeInsets.fromLTRB(20, 18, 20, 14),
-          child: mac && title is Text
+          padding:
+              titlePadding ??
+              (mac
+                  ? const EdgeInsets.fromLTRB(20, 18, 20, 14)
+                  : const EdgeInsets.fromLTRB(16, 14, 16, 10)),
+          child: title is Text
               ? Semantics(header: true, child: heading)
               : heading,
         ),
@@ -131,7 +137,10 @@ class CNDialog extends StatelessWidget {
           Flexible(
             child: Padding(
               padding:
-                  contentPadding ?? const EdgeInsets.fromLTRB(20, 0, 20, 16),
+                  contentPadding ??
+                  (mac
+                      ? const EdgeInsets.fromLTRB(20, 0, 20, 16)
+                      : const EdgeInsets.fromLTRB(16, 0, 16, 10)),
               child: scrollable
                   ? SingleChildScrollView(child: content)
                   : content,
@@ -145,26 +154,36 @@ class CNDialog extends StatelessWidget {
             Padding(
               padding:
                   actionsPadding ??
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: OverflowBar(
-                alignment: MainAxisAlignment.end,
-                overflowAlignment: OverflowBarAlignment.end,
-                spacing: 8,
-                overflowSpacing: 8,
-                children: actions,
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              child: Theme(
+                data: _touchActionTheme(theme),
+                child: OverflowBar(
+                  alignment: MainAxisAlignment.end,
+                  overflowAlignment: OverflowBarAlignment.end,
+                  spacing: 8,
+                  overflowSpacing: 4,
+                  children: actions,
+                ),
               ),
             ),
           ],
       ],
     );
     return Dialog(
-      constraints: constraints ?? BoxConstraints(maxWidth: maxWidth),
+      constraints:
+          constraints ??
+          BoxConstraints(
+            maxWidth: mac || maxWidth != _defaultMaxWidth ? maxWidth : 464,
+            maxHeight: mac || !scrollable ? double.infinity : 620,
+          ),
       insetPadding: insetPadding,
       backgroundColor: mac ? Colors.transparent : surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(mac ? 22 : 12),
-        side: mac ? BorderSide.none : BorderSide(color: border, width: .5),
+        borderRadius: BorderRadius.circular(mac ? 22 : 16),
+        side: mac
+            ? BorderSide.none
+            : BorderSide(color: border, width: highContrast ? 1 : .5),
       ),
       clipBehavior: Clip.antiAlias,
       child: mac
@@ -210,6 +229,24 @@ class CNDialog extends StatelessWidget {
       ),
     );
   }
+}
+
+ThemeData _touchActionTheme(ThemeData theme) {
+  const touchSize = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(44, 44)),
+    visualDensity: VisualDensity.standard,
+  );
+  return theme.copyWith(
+    textButtonTheme: TextButtonThemeData(
+      style: touchSize.merge(theme.textButtonTheme.style),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: touchSize.merge(theme.outlinedButtonTheme.style),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: touchSize.merge(theme.filledButtonTheme.style),
+    ),
+  );
 }
 
 ThemeData _macFormTheme(ThemeData theme, CNPalette palette, bool highContrast) {
@@ -313,13 +350,18 @@ class CNDialogAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Theme.of(context).platform == TargetPlatform.macOS) {
+    final platform = Theme.of(context).platform;
+    if (platform == TargetPlatform.macOS) {
       return FilledButton(
         onPressed: onPressed,
         autofocus: autofocus,
         child: child,
       );
     }
-    return TextButton(onPressed: onPressed, child: child);
+    return TextButton(
+      onPressed: onPressed,
+      autofocus: platform == TargetPlatform.iOS && autofocus,
+      child: child,
+    );
   }
 }

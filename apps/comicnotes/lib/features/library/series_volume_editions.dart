@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'edition_tags.dart';
 import 'library_macos_chrome.dart';
+import 'series_volume_actions.dart';
 
 /// The labels shown on a file are also its searchable version attributes.
 class SeriesEditionFilter {
@@ -192,6 +193,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final active = !selected.isAll;
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return KeyedSubtree(
       key: ValueKey(selected),
       child: Semantics(
@@ -206,6 +208,15 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                   context,
                   size: const Size.square(32),
                   active: active,
+                )
+              : touch
+              ? seriesVolumeTouchStyle(
+                  context,
+                  foreground: active ? palette.accent : palette.textSecondary,
+                ).copyWith(
+                  backgroundColor: WidgetStatePropertyAll(
+                    active ? palette.selected : Colors.transparent,
+                  ),
                 )
               : IconButton.styleFrom(
                   fixedSize: const Size.square(32),

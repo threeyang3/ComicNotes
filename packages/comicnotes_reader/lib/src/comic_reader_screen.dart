@@ -893,6 +893,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
   bool get _isNativeMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  bool get _isNativeIPad =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   bool get _supportsNativeSharing =>
       !kIsWeb &&
       (defaultTargetPlatform == TargetPlatform.macOS ||
@@ -3213,11 +3215,11 @@ Shift + ↑ / ↓  左转／右转当前页
   bool get _canTapForFocusMode =>
       !_annotationMode && _canCapture && !_leavingReader;
 
-  bool get _canTapPageTurn =>
+  bool _canTapPageTurn(PointerDeviceKind kind) =>
       _canTapForFocusMode &&
       _zoomScale <= 1.01 &&
       _layout != ReaderLayout.continuous &&
-      !_usesSpreads;
+      (!_usesSpreads || (_isNativeIPad && kind == PointerDeviceKind.touch));
 
   bool _isControlTapZone(Offset point, {bool includeEdges = true}) {
     if (includeEdges &&
@@ -3321,9 +3323,8 @@ Shift + ↑ / ↓  左转／右转当前页
     }
     _clearRecentControlTap();
     if (!_isPageTurnZone(started, includeEdges: includeEdges)) return;
-    if (!_canTapPageTurn) {
-      // Spreads, zoomed pages, and the continuous canvas have no side tap
-      // turns. A click there can also recover hidden controls.
+    if (!_canTapPageTurn(event.kind)) {
+      // A side tap can still recover the controls when turning is unavailable.
       if (_focusMode) _revealControlsFromTap();
       return;
     }
@@ -3644,6 +3645,7 @@ Shift + ↑ / ↓  左转／右转当前页
     required bool liveGlass,
   }) {
     final palette = CNPalette.of(context);
+    final iPad = _isNativeIPad;
     final toolbarButton = compact
         ? CNCompactWindowToolbar.buttonStyle(
             context,
@@ -3656,7 +3658,7 @@ Shift + ↑ / ↓  左转／右转当前页
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        fontSize: 13,
+        fontSize: iPad ? 15 : 13,
         fontWeight: FontWeight.w600,
         color: palette.textPrimary,
       ),
@@ -3688,7 +3690,7 @@ Shift + ↑ / ↓  左转／右转当前页
         ),
       _annotationMenu(toolbarButton),
       _shareMenu(toolbarButton),
-      if (!compact) const SizedBox(width: 12),
+      if (!compact) SizedBox(width: iPad ? 4 : 12),
     ];
     final PreferredSizeWidget toolbar;
     if (compact) {
@@ -3702,33 +3704,59 @@ Shift + ↑ / ↓  左转／右转当前页
         liveGlassActions: _layout == ReaderLayout.continuous,
       );
     } else {
-      toolbar = CNGlassAppBar(
-        leadingBackground: false,
-        child: AppBar(
-          leading: BackButton(onPressed: _closeReader),
-          backgroundColor: Colors.transparent,
-          foregroundColor: palette.textPrimary,
-          titleSpacing: 20,
-          centerTitle: true,
-          title: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              heading,
-              if (widget.subtitle case final String subtitle
-                  when subtitle.isNotEmpty) ...[
-                const SizedBox(height: 3),
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11, color: palette.textSecondary),
-                ),
-              ],
+      final bar = AppBar(
+        leading: BackButton(onPressed: _closeReader),
+        toolbarHeight: iPad ? 52 : null,
+        leadingWidth: iPad ? 48 : null,
+        backgroundColor: iPad
+            ? palette.surfaceElevated.withValues(alpha: .96)
+            : Colors.transparent,
+        surfaceTintColor: iPad ? Colors.transparent : null,
+        systemOverlayStyle: iPad
+            ? (palette.dark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark)
+            : null,
+        foregroundColor: palette.textPrimary,
+        titleSpacing: iPad ? 6 : 20,
+        centerTitle: !iPad,
+        title: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: iPad
+              ? CrossAxisAlignment.start
+              : CrossAxisAlignment.center,
+          children: [
+            heading,
+            if (widget.subtitle case final String subtitle
+                when subtitle.isNotEmpty) ...[
+              SizedBox(height: iPad ? 1 : 3),
+              Text(
+                subtitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, color: palette.textSecondary),
+              ),
             ],
-          ),
-          actions: actions,
+          ],
         ),
+        actions: actions,
       );
+      toolbar = iPad
+          ? PreferredSize(
+              preferredSize: bar.preferredSize,
+              child: IconButtonTheme(
+                data: IconButtonThemeData(
+                  style: IconButton.styleFrom(
+                    iconSize: 20,
+                    minimumSize: const Size.square(44),
+                    padding: EdgeInsets.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                ),
+                child: bar,
+              ),
+            )
+          : CNGlassAppBar(leadingBackground: false, child: bar);
     }
     return PreferredSize(
       preferredSize: toolbar.preferredSize,
@@ -3929,7 +3957,7 @@ Shift + ↑ / ↓  左转／右转当前页
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: compactToolbar ? 64 : 100,
+                    height: compactToolbar || _isNativeIPad ? 64 : 100,
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(

@@ -3,6 +3,15 @@ import 'package:flutter/material.dart';
 
 import 'library_macos_chrome.dart';
 
+ButtonStyle seriesVolumeTouchStyle(BuildContext context, {Color? foreground}) =>
+    CNCompactWindowToolbar.buttonStyle(
+      context,
+      foregroundColor: foreground,
+    ).copyWith(
+      minimumSize: const WidgetStatePropertyAll(Size.square(44)),
+      fixedSize: const WidgetStatePropertyAll(Size.square(44)),
+    );
+
 class SeriesVolumeActions<T> extends StatelessWidget {
   const SeriesVolumeActions({
     super.key,
@@ -39,8 +48,10 @@ class SeriesVolumeActions<T> extends StatelessWidget {
   Widget _chaptersButton(BuildContext context, VoidCallback showChapters) {
     const key = ValueKey('series-chapters-action');
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     // Use a labelled tooltip when the text button would crowd the toolbar.
     final showLabel =
+        !touch &&
         MediaQuery.sizeOf(context).width >= 1100 &&
         MediaQuery.textScalerOf(context).scale(13) <= 17;
     if (showLabel) {
@@ -66,6 +77,8 @@ class SeriesVolumeActions<T> extends StatelessWidget {
       onPressed: showChapters,
       style: mac
           ? macLibraryIconStyle(context, size: const Size.square(32))
+          : touch
+          ? seriesVolumeTouchStyle(context)
           : CNCompactWindowToolbar.buttonStyle(context),
       icon: const Icon(CupertinoIcons.book, size: 17),
     );
@@ -92,13 +105,16 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return CNPopupMenuButton<T>(
       tooltip: tooltip,
       initialValue: initialValue,
       padding: EdgeInsets.zero,
-      position: mac ? PopupMenuPosition.under : null,
+      position: mac || touch ? PopupMenuPosition.under : null,
       style: mac
           ? macLibraryIconStyle(context, size: const Size.square(32))
+          : touch
+          ? seriesVolumeTouchStyle(context)
           : IconButton.styleFrom(
               fixedSize: const Size.square(32),
               minimumSize: const Size.square(32),

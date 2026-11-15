@@ -2996,6 +2996,54 @@ void main() {
     });
   }
 
+  testWidgets(
+    'iPad side taps turn whole spreads and stay disabled while zoomed',
+    (tester) async {
+      await _setViewport(tester);
+      final changed = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(8, portrait: true),
+            initialPage: 1,
+            preferences: const ReaderPreferences(
+              doublePage: true,
+              direction: 'rightToLeft',
+            ),
+            onPageChanged: changed.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      expect(find.text('2-3 / 8'), findsOneWidget);
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final left = Offset(bounds.left + 30, bounds.center.dy);
+      final right = Offset(bounds.right - 30, bounds.center.dy);
+
+      await tester.tapAt(left);
+      await tester.pumpAndSettle();
+      expect(changed.last, 3);
+      expect(find.text('4-5 / 8'), findsOneWidget);
+      await tester.tapAt(right);
+      await tester.pumpAndSettle();
+      expect(changed.last, 1);
+
+      await tester.tapAt(bounds.center);
+      await tester.pump(kDoubleTapMinTime);
+      await tester.tapAt(bounds.center);
+      await tester.pumpAndSettle();
+      await tester.tapAt(left);
+      await tester.pumpAndSettle();
+      expect(changed, [3, 1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   for (final (effect, previewKey) in [
     ('curl', 'reader-page-curl'),
     ('slide', 'reader-drag-page-slide'),
