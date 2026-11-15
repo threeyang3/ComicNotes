@@ -1,6 +1,7 @@
 import Foundation
 #if os(macOS)
 import AppKit
+import Darwin
 import FlutterMacOS
 #else
 import Flutter
@@ -142,7 +143,14 @@ final class ICloudDriveSync: NSObject {
 
   private var iCloudRoot: URL {
     #if os(macOS)
-    let home = NSHomeDirectoryForUser(NSUserName()) ?? NSHomeDirectory()
+    // Foundation's home can point into the app sandbox. CloudDocs lives
+    // beneath the login account's home, as recorded in the user database.
+    let home: String
+    if let accountHome = getpwuid(getuid())?.pointee.pw_dir {
+      home = String(cString: accountHome)
+    } else {
+      home = NSHomeDirectoryForUser(NSUserName()) ?? NSHomeDirectory()
+    }
     #else
     let home = "/var/mobile"
     #endif
@@ -153,7 +161,20 @@ final class ICloudDriveSync: NSObject {
   private func selectedDirectory(_ url: URL) throws -> URL {
     let directory = url.resolvingSymlinksInPath().standardizedFileURL
     let cloud = iCloudRoot.resolvingSymlinksInPath().standardizedFileURL
-    guard url.isFileURL, directory.path.hasPrefix(cloud.path + "/") else {
+    let selectedComponents = directory.pathComponents
+    let cloudComponents = cloud.pathComponents
+    guard url.isFileURL, selectedComponents.count > cloudComponents.count,
+          selectedComponents.starts(with: cloudComponents) else {
+      #if os(macOS)
+      // Log provider ancestry only; omit user-directory and selection names.
+      let provider = ["Library", "Mobile Documents", "com~apple~CloudDocs"]
+      let selectedProvider = selectedComponents.indices.contains { index in
+        selectedComponents[index...].starts(with: provider)
+      }
+      NSLog("Manjian iCloud folder refused: selected CloudDocs ancestry=%@, expected root suffix=%@, selected depth=%ld, expected depth=%ld",
+        selectedProvider ? "present" : "absent", cloudComponents.suffix(3).joined(separator: "/"),
+        selectedComponents.count, cloudComponents.count)
+      #endif
       throw Failure.notICloudFolder
     }
     let attrs = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
