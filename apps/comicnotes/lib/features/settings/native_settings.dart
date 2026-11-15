@@ -20,11 +20,13 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onBangumi,
     this.onKindle,
     this.onReadingSync,
+    this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onLibraryFolders,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
@@ -48,7 +50,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
-  final VoidCallback? onFileAssociations;
+  final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -66,11 +68,13 @@ class NativeSettingsController with WidgetsBindingObserver {
     'backup': onBackup,
     'notes': onNotes,
     'readingSync': onReadingSync,
+    'icloudDriveSync': onICloudDriveSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,
     'nutstoreSyncNow': onNutstoreSyncNow,
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
+    'libraryFolders': onLibraryFolders,
     'fileAssociations': onFileAssociations,
   };
 

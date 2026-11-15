@@ -432,6 +432,14 @@ const settingsSections = <SettingsSection>[
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
     SettingsItem(
+      'icloudDriveSync',
+      'iCloud Drive 同步',
+      'icloud',
+      SettingsControl.action,
+      detail: '同步 Mac 和 iPad 的书库、阅读进度、图文笔记。',
+      button: '管理 iCloud Drive 同步…',
+    ),
+    SettingsItem(
       'nutstoreSync',
       '坚果云同步',
       'arrow.triangle.2.circlepath',
@@ -468,6 +476,14 @@ const settingsSections = <SettingsSection>[
         SettingsControl.action,
         detail: '设置上传目录，查看任务。',
         button: '管理上传…',
+      ),
+      SettingsItem(
+        'libraryFolders',
+        '资料文件夹',
+        'folder',
+        SettingsControl.action,
+        detail: '分别选择漫画下载位置和可直接打开的 Markdown 笔记目录。',
+        button: '管理资料文件夹…',
       ),
       SettingsItem(
         'localStorage',

@@ -9,6 +9,34 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v35 retains default paths for downloads created before v35', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    db.execute('ALTER TABLE offline_operations DROP COLUMN location_id');
+    db.userVersion = 34;
+    db.execute('''INSERT INTO documents
+      (id,format,page_count,fingerprint,created_at,updated_at)
+      VALUES ('book','cbz',1,'fingerprint','2026-11-16','2026-11-16')''');
+    db.execute('''INSERT INTO offline_operations
+      (id,document_id,source_replica_id,source_id,fingerprint,page_map,size,
+       phase,written,digest,owns_stage,owns_final,updated_at)
+      VALUES ('installed','book','remote','cloud','fingerprint','[]',100,
+              'completed',100,'digest',0,1,'2026-11-16')''');
+
+    migrateComicNotesDatabase(db);
+    migrateComicNotesDatabase(db);
+
+    final saved = SqliteOfflineStore(db).latest(const DocumentId('book'))!;
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(saved.locationId, isNull);
+    expect(saved.phase, OfflinePhase.completed);
+    expect(saved.ownsFinal, isTrue);
+    expect(saved.target, 'objects/installed.cbz');
+    expect(saved.digest, 'digest');
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   test(
     'v29 adds empty activity tables without changing library or annotations',
     () {

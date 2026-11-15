@@ -26,11 +26,13 @@ class SettingsPage extends StatefulWidget {
     this.onAccounts,
     this.onBangumi,
     this.onReadingSync,
+    this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onLibraryFolders,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
@@ -46,7 +48,7 @@ class SettingsPage extends StatefulWidget {
       onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
-  final VoidCallback? onFileAssociations;
+  final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -71,11 +73,13 @@ class _SettingsPageState extends State<SettingsPage>
     'accounts': widget.onAccounts,
     'bangumi': widget.onBangumi,
     'readingSync': widget.onReadingSync,
+    'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
     'nutstoreSyncNow': widget.onNutstoreSyncNow,
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
+    'libraryFolders': widget.onLibraryFolders,
     'fileAssociations': widget.onFileAssociations,
     'backup': widget.onBackup,
     'notes': widget.onNotes,

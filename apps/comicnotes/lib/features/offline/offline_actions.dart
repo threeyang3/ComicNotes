@@ -86,7 +86,9 @@ class _OfflineActionsState extends State<OfflineActions> {
                   'busy' => '已有下载或清理操作，请稍后重试',
                   'inUse' => '请先关闭正在打开或阅读的文档',
                   'alreadyLocal' => '已有本地副本，可以本地阅读',
-                  'queueStorage' => downloadQueueReason(e.code),
+                  'queueStorage' ||
+                  'storageUnavailable' ||
+                  'storageUnsupported' => downloadQueueReason(e.code),
                   _ => '操作未完成，请检查来源或本地文件',
                 }
               : '操作未完成，请稍后重试',

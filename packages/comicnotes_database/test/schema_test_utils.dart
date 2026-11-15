@@ -1,8 +1,12 @@
 import 'package:sqlite3/sqlite3.dart';
 
-/// Remove the current companion schema before rewinding a test fixture to a
-/// pre-v32 database version.
+/// Remove the schema additions after v31 when rewinding a current fixture.
 void dropCompanionSchema(Database database) {
+  if (database
+      .select('PRAGMA table_info(offline_operations)')
+      .any((column) => column['name'] == 'location_id')) {
+    database.execute('ALTER TABLE offline_operations DROP COLUMN location_id');
+  }
   if (database.userVersion >= 34) {
     database.execute('ALTER TABLE publications DROP COLUMN full_title');
     database.execute(

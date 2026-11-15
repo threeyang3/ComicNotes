@@ -8,6 +8,7 @@ import 'package:comicnotes/features/offline/download_queue_ui.dart';
 import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -135,7 +136,7 @@ class _ControlledData implements RandomAccessDataSource {
 }
 
 class FaultFiles extends OfflineFiles {
-  FaultFiles(super.root);
+  FaultFiles(super.root, {super.resolveLocation});
   String fault = '';
   Future<void> Function()? afterMove, beforeWrite;
   @override
@@ -257,6 +258,8 @@ class OfflineFixture {
   late OfflineCoordinator coordinator;
   late SourceSession session;
   var usage = ReplicaUsage();
+  final locations = <String, String>{};
+  String? activeLocationId;
   late LibraryEntry entry;
   Future<void> init() async {
     final temporary = await Directory.systemTemp.createTemp('f4a-');
@@ -307,7 +310,10 @@ class OfflineFixture {
 
   void openDb({String? offlineRoot}) {
     usage = ReplicaUsage();
-    files = FaultFiles(offlineRoot ?? '${dir.path}/offline');
+    files = FaultFiles(
+      offlineRoot ?? '${dir.path}/offline',
+      resolveLocation: (id) async => locations[id],
+    );
     db = sqlite3.open('${dir.path}/library.sqlite');
     catalog = SqliteLibraryCatalog(db);
     documents = SqliteDocumentStore(db);
@@ -322,6 +328,7 @@ class OfflineFixture {
       validateImage: checkImage,
       catalog: catalog,
       blockSize: 65536,
+      activeLocationId: () => activeLocationId,
     );
   }
 
@@ -356,6 +363,7 @@ class OfflineFixture {
     sources: registry,
     usage: usage,
     offline: store,
+    offlineFiles: files,
   ).execute(id ?? entry.document.id);
   List<Object?> identity({bool legacyNames = false}) => [
     for (final t in [
@@ -399,6 +407,175 @@ void main() {
     await f.init();
   });
   tearDown(() => f.close());
+  const location = '1e3a6368-98bc-438b-bc40-dcac61f0ed22';
+
+  test(
+    'downloads keep their original folder after changing the default',
+    () async {
+      final chosen = await Directory('${f.dir.path}/chosen').create();
+      f.locations[location] = chosen.path;
+      f.activeLocationId = location;
+      f.files.beforeWrite = () async => f.activeLocationId = null;
+
+      final external = await f.download();
+      expect(external.phase, OfflinePhase.completed);
+      expect(external.locationId, location);
+      expect(external.target, startsWith('locations/$location/objects/'));
+      final original = await f.files.path(external.target);
+      expect(
+        original,
+        startsWith('${chosen.path}/Manjian Downloads/$location/'),
+      );
+      expect(await File(original).readAsBytes(), f.remote.bytes);
+
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      final id = f.entry.document.id;
+      expect(f.store.latest(id)!.locationId, location);
+      final opened = await f.open();
+      await opened.close();
+
+      final source = StreamedRemote(remoteArchive(count: 2));
+      final next = await f.registerStreamed(source);
+      final downloaded = await f.coordinator.download(next.document.id);
+      expect(downloaded.phase, OfflinePhase.completed);
+      expect(downloaded.locationId, isNull);
+      expect(downloaded.target, startsWith('objects/'));
+
+      await f.coordinator.remove(id);
+      expect(await File(original).exists(), isFalse);
+      expect(await f.files.length(downloaded.target), downloaded.size);
+    },
+  );
+
+  test(
+    'unavailable custom location preserves ownership and reopens after reauthorization',
+    () async {
+      final chosen = await Directory('${f.dir.path}/chosen').create();
+      f.locations[location] = chosen.path;
+      f.activeLocationId = location;
+      final downloaded = await f.download();
+      final original = File(await f.files.path(downloaded.target));
+      final id = f.entry.document.id;
+
+      f.locations.remove(location);
+      // A live authorization failure is temporary, including when offline.
+      f.registry.unregister(f.remote.id);
+      await expectLater(
+        f.open(),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.offline,
+          ),
+        ),
+      );
+
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      final retained = f.store.latest(id)!;
+      expect(retained.phase, OfflinePhase.completed);
+      expect(retained.ownsFinal, isTrue);
+      expect(retained.error, 'storageUnavailable');
+      expect(await original.readAsBytes(), f.remote.bytes);
+      expect(await Directory(f.files.root).exists(), isFalse);
+      expect(
+        () => f.coordinator.download(id),
+        throwsA(
+          isA<OfflineException>().having(
+            (e) => e.code,
+            'code',
+            'storageUnavailable',
+          ),
+        ),
+      );
+
+      f.locations[location] = chosen.path;
+      await f.coordinator.recover();
+      expect(f.store.latest(id)!.error, isNull);
+      expect(
+        f.documents
+            .replicasForDocument(id)
+            .singleWhere((replica) => replica.id == retained.replicaId)
+            .availability,
+        DocumentAvailability.available,
+      );
+      final opened = await f.open();
+      await opened.close();
+    },
+  );
+
+  test('custom publication preserves an unexpected existing target', () async {
+    final chosen = await Directory('${f.dir.path}/chosen').create();
+    f.locations[location] = chosen.path;
+    f.activeLocationId = location;
+    f.files.fault = 'collision';
+
+    final operation = await f.download();
+    expect(operation.phase, OfflinePhase.cleanupRequired);
+    expect(operation.ownsFinal, isFalse);
+    expect(
+      await File(await f.files.path(operation.target)).readAsString(),
+      'unknown',
+    );
+    expect(await f.files.length(operation.staging), isNull);
+  });
+
+  test(
+    'recovery recognizes an exclusive rename committed before the database update',
+    () async {
+      final chosen = await Directory('${f.dir.path}/chosen').create();
+      f.locations[location] = chosen.path;
+      final document = f.entry.document;
+      final bytes = f.remote.bytes;
+      final operation = OfflineOperation(
+        id: 'a1a117a7-413f-4649-8df8-a95c11da65f1',
+        locationId: location,
+        documentId: document.id,
+        sourceId: f.remote.id,
+        sourceReplicaId: f.entry.replica!.id,
+        fingerprint: document.fingerprint!,
+        pageMap: pageMapSignature(document.pages),
+        size: bytes.length,
+        written: bytes.length,
+        digest: sha256.convert(bytes).toString(),
+        phase: OfflinePhase.publishing,
+        ownsStage: true,
+      );
+      final exclusive = f.files.movesStagingOnPublish(operation.target);
+      final writer = await f.files.create(operation.staging);
+      await writer.write(bytes);
+      await writer.flush();
+      await writer.close();
+      f.store.save(operation);
+      await f.files.publish(operation.staging, operation.target);
+      expect(
+        await f.files.length(operation.staging),
+        exclusive ? isNull : bytes.length,
+      );
+
+      f.db.dispose();
+      f.openDb();
+      await f.coordinator.recover();
+      final published = f.store.latest(document.id)!;
+      if (!exclusive) {
+        expect(published.phase, OfflinePhase.cleanupRequired);
+        expect(await f.files.length(published.target), bytes.length);
+        return;
+      }
+      expect(published.phase, OfflinePhase.completed);
+      expect(published.locationId, location);
+      expect(published.ownsFinal, isTrue);
+      expect(published.ownsStage, isFalse);
+      expect(await f.files.length(published.target), bytes.length);
+      final reader = await f.open();
+      await reader.close();
+    },
+  );
+
   test(
     'whole-file stream prepares a Range-less CBZ under the registered ID',
     () async {

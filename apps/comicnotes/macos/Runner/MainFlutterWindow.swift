@@ -234,6 +234,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var glassDisplayObserver: NSObjectProtocol?
   private var glassPowerObserver: NSObjectProtocol?
   private var localFileAccess: MacFileAccess?
+  private var libraryFolders: LibraryFolders?
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
   private var quarkAuthorization: QuarkAuthorizationWindow?
@@ -250,6 +251,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
   private var readerWindowChannel: FlutterMethodChannel?
+  private var iCloudDriveSync: ICloudDriveSync?
   private var readerGestures: ManjianReaderGestures?
   private var openListAuthorization: OpenListAuthorizationWindow?
   private var readerSharePicker: NSSharingServicePicker?
@@ -325,6 +327,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     let progressChannel = FlutterMethodChannel(name: "comicnotes/reading-progress-sync", binaryMessenger: flutterViewController.engine.binaryMessenger)
     progressChannel.setMethodCallHandler { [weak self] call, result in
       readingProgressSync.handle(call, window: self?.livePanel?.window ?? self?.attachedSheet ?? self, result: result)
+    }
+    iCloudDriveSync = ICloudDriveSync(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
+      NSApp.keyWindow ?? self
+    }
+    libraryFolders = LibraryFolders(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
+      self?.livePanel?.window ?? NSApp.keyWindow ?? self?.attachedSheet ?? self
     }
     let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     self.readerWindowChannel = readerWindowChannel

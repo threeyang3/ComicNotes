@@ -13,6 +13,8 @@ import '../features/sources/remote_preparation_controller.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/notes_sync_data.dart';
+import '../features/sync/icloud_drive_sync.dart';
+import '../features/sync/portable_library_archive.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/notes/note_attachments.dart';
 import '../features/upload/baidu_import_upload.dart';
@@ -45,6 +47,7 @@ import 'ipad_managed_imports.dart';
 import 'library_startup.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
+import '../platform/library_folder_locations.dart';
 import '../platform/openlist_web_authorization.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -72,6 +75,9 @@ class AppDependencies {
     required this.readingProgressSync,
     required this.baiduImportUpload,
     required this.nutstoreSync,
+    this.icloudDriveSync,
+    this.libraryFolders,
+    this.portableArchive,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
     required this.agent,
@@ -97,6 +103,9 @@ class AppDependencies {
   final ReadingProgressSyncController readingProgressSync;
   final BaiduImportUploadController baiduImportUpload;
   final NutstoreSyncController nutstoreSync;
+  final ICloudDriveSyncController? icloudDriveSync;
+  final LibraryFolderLocations? libraryFolders;
+  final PortableLibraryArchive? portableArchive;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
   final AgentLibraryService agent;
@@ -111,6 +120,7 @@ class AppDependencies {
 
 Future<AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
+  bool enableICloudDriveSyncForTesting = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   final cloudPreview = OpenListWebAuthorization.enabled;
@@ -216,9 +226,44 @@ Future<AppDependencies> openAppDependencies({
   final noteAttachments = NoteAttachments(
     p.join(directory.path, 'note-attachments'),
   );
+  final discoveryStore = DiscoveryStore(
+    database,
+    onOrganizationChanged: catalog.organizationDidChange,
+  );
+  final seriesRelatedLinks = SeriesRelatedLinksStore(
+    database,
+    onChanged: catalog.organizationDidChange,
+  );
+  final libraryFolders = !isolated && (Platform.isMacOS || Platform.isIOS)
+      ? LibraryFolderLocations()
+      : null;
+  await libraryFolders?.restore();
+  final portableArchive = libraryFolders == null
+      ? null
+      : PortableLibraryArchive(
+          localDirectory: Directory(p.join(directory.path, 'portable-library')),
+          catalog: catalog,
+          notes: annotationStore,
+          attachments: noteAttachments,
+          links: seriesRelatedLinks,
+          discovery: discoveryStore,
+          folders: libraryFolders,
+        );
+  if (portableArchive != null) {
+    libraryFolders!.addListener(() {
+      if (!libraryFolders.busy) portableArchive.scheduleLocal();
+    });
+    portableArchive.scheduleLocal();
+  }
+  final notesSync = NotesSyncData(
+    store: annotationStore,
+    attachments: noteAttachments,
+  );
+  ICloudDriveSyncController? icloudDriveSync;
   final nutstoreSync = NutstoreSyncController(
     settings: File(p.join(directory.path, 'nutstore-sync.json')),
-    notes: NotesSyncData(store: annotationStore, attachments: noteAttachments),
+    notes: notesSync,
+    canUseBackend: () => icloudDriveSync?.blocksNutstore != true,
     catalog: catalog,
     accounts: accounts.accounts.records,
     registry: sources,
@@ -226,27 +271,61 @@ Future<AppDependencies> openAppDependencies({
     onAccountsMerged: accounts.cloud.runtimeChanged,
     quarkAccountSyncEnabled: quarkEnabled,
   );
+  if ((!isolated || enableICloudDriveSyncForTesting) &&
+      (Platform.isMacOS || Platform.isIOS)) {
+    icloudDriveSync = ICloudDriveSyncController(
+      settings: File(
+        p.join(directory.path, ICloudDriveSyncController.settingsFileName),
+      ),
+      notes: notesSync,
+      catalog: catalog,
+      accounts: accounts.accounts.records,
+      registry: sources,
+      nutstore: nutstoreSync,
+      onLibraryMerged: baiduImportUpload.reconcile,
+      onAccountsMerged: accounts.cloud.runtimeChanged,
+      quarkAccountSyncEnabled: quarkEnabled,
+      portableArchive: portableArchive,
+    );
+  }
+  void scheduleSync() {
+    nutstoreSync.schedule();
+    icloudDriveSync?.schedule();
+    portableArchive?.scheduleLocal();
+  }
+
+  if (icloudDriveSync != null || portableArchive != null) {
+    annotationStore.onChanged = scheduleSync;
+  }
+  if (portableArchive != null) {
+    catalog.chapterDirectoryChanges.listen(
+      (_) => portableArchive.scheduleLocal(),
+    );
+  }
   final progressChanged = catalog.onLocalProgressChanged;
   final libraryChanged = catalog.onLocalLibraryChanged;
   catalog.onLocalProgressChanged = () {
     progressChanged?.call();
-    nutstoreSync.schedule();
+    scheduleSync();
   };
   catalog.onLocalLibraryChanged = () {
     libraryChanged?.call();
-    nutstoreSync.schedule();
+    scheduleSync();
   };
-  nutstoreSync.addListener(
-    () => readingProgressSync.setNutstoreActive(nutstoreSync.wasConfigured),
+  void protectLegacySync() => readingProgressSync.setNutstoreActive(
+    nutstoreSync.wasConfigured || icloudDriveSync?.enabled == true,
   );
+  nutstoreSync.addListener(protectLegacySync);
+  icloudDriveSync?.addListener(protectLegacySync);
   var iCloudRevision = readingProgressSync.revision;
   readingProgressSync.addListener(() {
     if (iCloudRevision == readingProgressSync.revision) return;
     iCloudRevision = readingProgressSync.revision;
-    nutstoreSync.schedule();
+    scheduleSync();
   });
-  accounts.addListener(nutstoreSync.schedule);
+  accounts.addListener(scheduleSync);
   await nutstoreSync.restore();
+  await icloudDriveSync?.restore();
   final accountActivity = Listenable.merge([accounts, accounts.cloud]);
   bool requiresReauthorization(SourceAccount row) =>
       row.provider == '115' &&
@@ -274,7 +353,11 @@ Future<AppDependencies> openAppDependencies({
     documents: documents,
     replicas: documents,
     registry: sources,
-    files: OfflineFiles(p.join(offlineRoot, 'offline')),
+    files: OfflineFiles(
+      p.join(offlineRoot, 'offline'),
+      resolveLocation: libraryFolders?.resolveDownload,
+    ),
+    activeLocationId: () => libraryFolders?.activeDownloadId,
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,
@@ -289,6 +372,7 @@ Future<AppDependencies> openAppDependencies({
     sources: sources,
     usage: usage,
     offline: offline.store,
+    offlineFiles: offline.files,
     persistentCache: persistentCache,
   );
   final importer = AddRemotePublication(
@@ -340,10 +424,6 @@ Future<AppDependencies> openAppDependencies({
       (row) => row.id == id && requiresReauthorization(row),
     ),
   )..recover();
-  final discoveryStore = DiscoveryStore(
-    database,
-    onOrganizationChanged: catalog.organizationDidChange,
-  );
   final bangumiAccount = BangumiAccount(
     credentials: const KeychainCredentialStore(),
   );
@@ -424,10 +504,6 @@ Future<AppDependencies> openAppDependencies({
   unawaited(accounts.restore());
   if (!isolated) unawaited(bangumiAccount.restore());
   unawaited(readingProgressSync.restore());
-  final seriesRelatedLinks = SeriesRelatedLinksStore(
-    database,
-    onChanged: catalog.organizationDidChange,
-  );
   final agentLinks = StreamController<Uri>.broadcast();
   final readerPreferences = ReaderPreferencesStore(
     file: File(p.join(directory.path, 'reader-preferences.json')),
@@ -531,6 +607,9 @@ Future<AppDependencies> openAppDependencies({
     readingProgressSync: readingProgressSync,
     baiduImportUpload: baiduImportUpload,
     nutstoreSync: nutstoreSync,
+    icloudDriveSync: icloudDriveSync,
+    libraryFolders: libraryFolders,
+    portableArchive: portableArchive,
     seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
       Directory(cachePath(StorageCacheKind.linkIcons)),

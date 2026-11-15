@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 34;
+const comicNotesSchemaVersion = 35;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -74,6 +74,23 @@ void migrateComicNotesDatabase(Database database) {
       );
       database.execute(
         'ALTER TABLE documents ADD COLUMN original_filename TEXT',
+      );
+    });
+    version = 34;
+  }
+  if (version == 34) {
+    _migrate(database, 35, () {
+      database.execute(
+        '''ALTER TABLE offline_operations ADD COLUMN location_id TEXT
+        CHECK(location_id IS NULL OR (
+          length(location_id) = 36
+          AND substr(location_id, 9, 1) = '-'
+          AND substr(location_id, 14, 1) = '-'
+          AND substr(location_id, 19, 1) = '-'
+          AND substr(location_id, 24, 1) = '-'
+          AND length(replace(location_id, '-', '')) = 32
+          AND location_id NOT GLOB '*[^0-9a-f-]*'
+        ))''',
       );
     });
   }
