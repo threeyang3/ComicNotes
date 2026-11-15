@@ -31,6 +31,8 @@ import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/icloud_drive_sync.dart';
+import '../features/sync/portable_library_archive.dart';
+import '../platform/library_folder_locations.dart';
 import '../features/sync/nutstore_sync.dart';
 import '../features/upload/baidu_import_upload.dart';
 
@@ -60,6 +62,8 @@ class ComicNotesApp extends StatefulWidget {
     this.baiduImportUpload,
     this.nutstoreSync,
     this.icloudDriveSync,
+    this.libraryFolders,
+    this.portableArchive,
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
@@ -90,6 +94,8 @@ class ComicNotesApp extends StatefulWidget {
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
   final ICloudDriveSyncController? icloudDriveSync;
+  final LibraryFolderLocations? libraryFolders;
+  final PortableLibraryArchive? portableArchive;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
@@ -309,6 +315,8 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               baiduImportUpload: widget.baiduImportUpload,
               nutstoreSync: widget.nutstoreSync,
               icloudDriveSync: widget.icloudDriveSync,
+              libraryFolders: widget.libraryFolders,
+              portableArchive: widget.portableArchive,
               agentSettings: widget.agentSettings,
               agentResourceLinks: widget.agentResourceLinks,
               buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,

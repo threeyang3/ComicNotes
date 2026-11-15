@@ -478,6 +478,14 @@ const settingsSections = <SettingsSection>[
         button: '管理上传…',
       ),
       SettingsItem(
+        'libraryFolders',
+        '资料文件夹',
+        'folder',
+        SettingsControl.action,
+        detail: '分别选择漫画下载位置和可直接打开的 Markdown 笔记目录。',
+        button: '管理资料文件夹…',
+      ),
+      SettingsItem(
         'localStorage',
         '空间占用与缓存',
         'externaldrive',

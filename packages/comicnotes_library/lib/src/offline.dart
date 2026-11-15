@@ -66,6 +66,7 @@ class OfflineOperation {
     required this.fingerprint,
     required this.pageMap,
     required this.size,
+    this.locationId,
     this.revision,
     this.phase = OfflinePhase.preparing,
     this.written = 0,
@@ -79,11 +80,13 @@ class OfflineOperation {
   final DocumentReplicaId sourceReplicaId;
   final SourceId sourceId;
   final int size, written;
-  final String? revision, digest, error;
+  final String? revision, digest, error, locationId;
   final OfflinePhase phase;
   final bool ownsStage, ownsFinal;
-  String get staging => 'staging/$id.part';
-  String get target => 'objects/$id.cbz';
+  String get _locationPrefix =>
+      locationId == null ? '' : 'locations/$locationId/';
+  String get staging => '${_locationPrefix}staging/$id.part';
+  String get target => '${_locationPrefix}objects/$id.cbz';
   DocumentReplicaId get replicaId => DocumentReplicaId('offline-$id');
   bool get terminal => const [
     OfflinePhase.completed,
@@ -112,6 +115,7 @@ class OfflineOperation {
     fingerprint: fingerprint ?? this.fingerprint,
     pageMap: pageMap ?? this.pageMap,
     size: size ?? this.size,
+    locationId: locationId,
     revision: revision ?? this.revision,
     phase: phase ?? this.phase,
     written: written ?? this.written,
@@ -136,4 +140,6 @@ abstract interface class OfflineStore {
   void finishDelete(OfflineOperation operation);
   void missing(OfflineOperation operation);
   void quarantine(OfflineOperation operation);
+  void locationUnavailable(OfflineOperation operation);
+  void locationRestored(OfflineOperation operation);
 }

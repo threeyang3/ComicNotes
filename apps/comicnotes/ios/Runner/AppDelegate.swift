@@ -6,6 +6,7 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
   SFSafariViewControllerDelegate {
   private var localFileAccess: IPadFileAccess?
+  private var libraryFolders: LibraryFolders?
   private var iCloudDriveSync: ICloudDriveSync?
   private var authorization: IPadWebAuthorization?
   private var quarkAuthorization: IPadQuarkAuthorization?
@@ -16,6 +17,9 @@ import UIKit
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     let messenger = engineBridge.applicationRegistrar.messenger()
     localFileAccess = IPadFileAccess(messenger: messenger)
+    libraryFolders = LibraryFolders(messenger: messenger) { [weak self] in
+      self?.authorizationPresenter()
+    }
     iCloudDriveSync = ICloudDriveSync(messenger: messenger) { [weak self] in
       self?.authorizationPresenter()
     }

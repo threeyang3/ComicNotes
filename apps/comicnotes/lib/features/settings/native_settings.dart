@@ -26,6 +26,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onLibraryFolders,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
@@ -49,7 +50,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
-  final VoidCallback? onFileAssociations, onICloudDriveSync;
+  final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -73,6 +74,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'nutstoreSyncNow': onNutstoreSyncNow,
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
+    'libraryFolders': onLibraryFolders,
     'fileAssociations': onFileAssociations,
   };
 

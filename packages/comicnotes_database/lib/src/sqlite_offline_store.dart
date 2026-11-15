@@ -17,6 +17,7 @@ class SqliteOfflineStore implements OfflineStore {
     fingerprint: r['fingerprint'] as String,
     pageMap: r['page_map'] as String,
     size: r['size'] as int,
+    locationId: r['location_id'] as String?,
     revision: r['revision'] as String?,
     phase: OfflinePhase.values.byName(r['phase'] as String),
     written: r['written'] as int,
@@ -61,8 +62,8 @@ class SqliteOfflineStore implements OfflineStore {
   @override
   void save(OfflineOperation o) => db.execute(
     '''INSERT INTO offline_operations
-    (id,document_id,source_replica_id,source_id,fingerprint,page_map,size,revision,phase,written,digest,owns_stage,owns_final,error,updated_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
+    (id,document_id,source_replica_id,source_id,fingerprint,page_map,size,revision,phase,written,digest,owns_stage,owns_final,error,updated_at,location_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
     phase=excluded.phase,written=excluded.written,digest=excluded.digest,size=excluded.size,revision=excluded.revision,
     owns_stage=excluded.owns_stage,owns_final=excluded.owns_final,error=excluded.error,updated_at=excluded.updated_at''',
     [
@@ -81,6 +82,7 @@ class SqliteOfflineStore implements OfflineStore {
       o.ownsFinal ? 1 : 0,
       o.error,
       DateTime.now().toUtc().toIso8601String(),
+      o.locationId,
     ],
   );
   void _transaction(void Function() action) {
@@ -100,12 +102,14 @@ class SqliteOfflineStore implements OfflineStore {
         check();
         final store = SqliteDocumentStore(db);
         final document = store.documentById(o.documentId);
+        final current = latest(o.documentId);
         if (document == null ||
             document.fingerprint != o.fingerprint ||
             document.pageCount != document.pages.length ||
             pageMapSignature(document.pages) != o.pageMap ||
-            latest(o.documentId)?.id != o.id ||
-            latest(o.documentId)?.phase != OfflinePhase.publishing) {
+            current?.id != o.id ||
+            current?.locationId != o.locationId ||
+            current?.phase != OfflinePhase.publishing) {
           throw const OfflineException('versionChanged');
         }
         store.saveReplica(
@@ -149,6 +153,18 @@ class SqliteOfflineStore implements OfflineStore {
     _unavailable(o, DocumentAvailability.unavailable);
     save(o.change(phase: OfflinePhase.quarantined, error: 'inspectionFailed'));
   });
+  @override
+  void locationUnavailable(OfflineOperation o) => _transaction(() {
+    _unavailable(o, DocumentAvailability.offline);
+    save(o.change(error: 'storageUnavailable'));
+  });
+
+  @override
+  void locationRestored(OfflineOperation o) => _transaction(() {
+    _unavailable(o, DocumentAvailability.available);
+    save(o.change());
+  });
+
   @override
   void missing(OfflineOperation o) => _transaction(() {
     _unavailable(o, DocumentAvailability.missing);

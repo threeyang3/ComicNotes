@@ -21,6 +21,8 @@ Widget buildComicNotesWorkspace(
   baiduImportUpload: dependencies.baiduImportUpload,
   nutstoreSync: dependencies.nutstoreSync,
   icloudDriveSync: dependencies.icloudDriveSync,
+  libraryFolders: dependencies.libraryFolders,
+  portableArchive: dependencies.portableArchive,
   agentSettings: iPad ? null : dependencies.agentSettings,
   agentResourceLinks: iPad ? null : dependencies.agentResourceLinks,
   annotationStore: dependencies.annotationStore,

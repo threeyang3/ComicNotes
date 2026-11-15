@@ -29,10 +29,12 @@ final class OpenDocumentUseCase {
     this.persistentCache,
     this.usage,
     this.offline,
+    this.offlineFiles,
   });
 
   final ReplicaUsage? usage;
   final OfflineStore? offline;
+  final OfflineFiles? offlineFiles;
   final DocumentStore documents;
   final DocumentReplicaStore replicas;
   final LibraryCatalog pageMaps;
@@ -69,8 +71,12 @@ final class OpenDocumentUseCase {
       final source = _storage(replica);
       try {
         if (source is LocalStorageSource) {
+          final locator = await _authorizedLocator(
+            replica,
+            offline?.latest(id),
+          );
           for (final path in localMangaTagCompanionBases(
-            replica.location,
+            locator.value,
             format: format.name,
             origins: _origins(id, source),
           )) {
@@ -80,9 +86,9 @@ final class OpenDocumentUseCase {
             );
             if (json == null) continue;
             // Check original-location companions against the managed copy.
-            final digest = path == replica.location
+            final digest = path == locator.value
                 ? null
-                : (await sha256.bind(File(replica.location).openRead()).first)
+                : (await sha256.bind(File(locator.value).openRead()).first)
                       .toString();
             final info = parseMangaTagMetadata(
               json,
@@ -243,6 +249,27 @@ final class OpenDocumentUseCase {
     return candidates;
   }
 
+  bool _isExternalDownload(DocumentReplica replica, OfflineOperation? owned) =>
+      owned?.locationId != null && owned?.replicaId == replica.id;
+
+  Future<SourceLocator> _authorizedLocator(
+    DocumentReplica replica,
+    OfflineOperation? owned,
+  ) async {
+    if (!_isExternalDownload(replica, owned)) return replica.locator;
+    try {
+      final path = await offlineFiles?.path(owned!.target);
+      if (path != replica.location) throw const OfflineLocationUnavailable();
+      return SourceLocator(path!);
+    } on OfflineLocationUnavailable {
+      throw const SourceException(
+        kind: SourceErrorKind.offline,
+        message: 'The authorized download folder is unavailable',
+        retryable: true,
+      );
+    }
+  }
+
   StorageSource _storage(DocumentReplica replica) {
     if (replica.kind == DocumentReplicaKind.remote &&
         !sources.contains(replica.sourceId)) {
@@ -306,11 +333,13 @@ final class OpenDocumentUseCase {
           : null;
       RandomAccessDataSource raw;
       String? before;
+      final owned = offline?.latest(documentId);
       try {
+        final locator = await _authorizedLocator(replica, owned);
         if (chaptersOnly) {
           before = await chapterSourceVersionForReplica(
             storage,
-            replica.locator,
+            locator,
             format: document.format,
             origins: origins,
             cancellation: cancellation,
@@ -318,7 +347,7 @@ final class OpenDocumentUseCase {
           _checkSource(storage, cancellation);
         }
         raw = await storage.openRandomAccess(
-          replica.locator,
+          locator,
           cancellation: cancellation,
         );
         if (chaptersOnly && replica.kind == DocumentReplicaKind.remote) {
@@ -335,6 +364,25 @@ final class OpenDocumentUseCase {
         companion?.dispose();
         release();
         cancellation?.throwIfCancelled();
+        if (_isExternalDownload(replica, owned) &&
+            (error.kind == SourceErrorKind.offline ||
+                error.kind == SourceErrorKind.unavailable ||
+                error.kind == SourceErrorKind.notFound)) {
+          if (!chaptersOnly) offline!.locationUnavailable(owned!);
+          candidates.remove(replica);
+          if (!candidates.any(
+            (candidate) =>
+                candidate.availability == DocumentAvailability.available &&
+                sources.contains(candidate.sourceId),
+          )) {
+            throw const SourceException(
+              kind: SourceErrorKind.offline,
+              message: 'The authorized download is unavailable',
+              retryable: true,
+            );
+          }
+          continue;
+        }
         if (error.kind != SourceErrorKind.notFound) rethrow;
         candidates.remove(replica);
         if (replica.kind == DocumentReplicaKind.remote) {
@@ -358,7 +406,6 @@ final class OpenDocumentUseCase {
               cachedAt: replica.cachedAt,
             ),
           );
-          final owned = offline?.latest(documentId);
           if (owned?.replicaId == replica.id) offline!.missing(owned!);
         }
         if (candidates.isEmpty) rethrow;

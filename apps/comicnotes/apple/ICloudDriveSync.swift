@@ -80,7 +80,7 @@ final class ICloudDriveSync: NSObject {
         self.defaults.removeObject(forKey: Self.bookmarkKey)
         return nil
       }
-    case "list", "read", "mkdir", "write", "move", "delete":
+    case "list", "read", "mkdir", "write", "move", "delete", "replaceIfMatches":
       run(result) {
         try self.withFolder { try self.operate(call, in: $0) }
       }
@@ -280,6 +280,16 @@ final class ICloudDriveSync: NSObject {
       }
       guard bytes.data.count <= Self.maximumBytes else { throw Failure.tooLarge }
       return try write(bytes.data, to: path, in: root, createOnly: createOnly)
+    case "replaceIfMatches":
+      let path = try Self.relativePath(args?["path"])
+      guard let expected = args?["expected"] as? FlutterStandardTypedData,
+            let replacement = args?["replacement"] as? FlutterStandardTypedData else {
+        throw Failure.invalidArguments
+      }
+      guard expected.data.count <= Self.maximumBytes, replacement.data.count <= Self.maximumBytes else {
+        throw Failure.tooLarge
+      }
+      return try replaceIfMatches(path, in: root, expected: expected.data, replacement: replacement.data)
     case "move":
       let from = try Self.relativePath(args?["from"])
       let to = try Self.relativePath(args?["to"])
@@ -375,18 +385,41 @@ final class ICloudDriveSync: NSObject {
     if entry.legacyPlaceholder { try checkAvailable(entry) }
     guard !entry.directory else { throw Failure.invalidEntry }
     if let size = entry.size, size > maxBytes { throw Failure.tooLarge }
-    return try coordinatedRead(entry.url) { url in
-      let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
-      guard values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.invalidEntry }
-      let handle = try FileHandle(forReadingFrom: url)
-      defer { try? handle.close() }
-      var bytes = Data()
-      while let chunk = try handle.read(upToCount: min(1024 * 1024, maxBytes + 1 - bytes.count)),
-            !chunk.isEmpty {
-        bytes.append(chunk)
-        guard bytes.count <= maxBytes else { throw Failure.tooLarge }
+    return try coordinatedRead(entry.url) { try self.readBytes(at: $0, maxBytes: maxBytes) }
+  }
+
+  private func readBytes(at url: URL, maxBytes: Int) throws -> Data {
+    let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+    guard values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.invalidEntry }
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var bytes = Data()
+    while let chunk = try handle.read(upToCount: min(1024 * 1024, maxBytes + 1 - bytes.count)),
+          !chunk.isEmpty {
+      bytes.append(chunk)
+      guard bytes.count <= maxBytes else { throw Failure.tooLarge }
+    }
+    return bytes
+  }
+
+  private func replaceIfMatches(_ path: [String], in root: URL, expected: Data, replacement: Data) throws -> Bool {
+    guard let name = path.last, let parent = try directory(Array(path.dropLast()), in: root) else { return false }
+    return try coordinatedWrite(parent) { directory in
+      guard let current = try self.child(named: name, in: directory) else { return false }
+      try self.checkAvailable(current)
+      // Coordinate the child too. A coordinator on a plain parent directory
+      // doesn't serialize writes with editors coordinating individual files.
+      return try self.coordinatedWrite(current.url) { target in
+        do {
+          guard try self.readBytes(at: target, maxBytes: expected.count) == expected else { return false }
+        } catch Failure.tooLarge {
+          return false
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+          return false
+        }
+        try replacement.write(to: target, options: .atomic)
+        return true
       }
-      return bytes
     }
   }
 

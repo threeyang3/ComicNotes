@@ -81,6 +81,9 @@ import '../automation/agent_settings_panel.dart';
 import '../sync/reading_progress_sync.dart';
 import '../sync/reading_progress_sync_panel.dart';
 import '../sync/icloud_drive_sync.dart';
+import '../sync/portable_library_archive.dart';
+import '../../platform/library_folder_locations.dart';
+import '../settings/library_folders_panel.dart';
 import '../sync/icloud_drive_sync_panel.dart';
 import '../sync/nutstore_sync.dart';
 import '../sync/nutstore_sync_panel.dart';
@@ -161,6 +164,8 @@ class LibraryScreen extends StatefulWidget {
     this.baiduImportUpload,
     this.nutstoreSync,
     this.icloudDriveSync,
+    this.libraryFolders,
+    this.portableArchive,
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
@@ -177,6 +182,8 @@ class LibraryScreen extends StatefulWidget {
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
   final ICloudDriveSyncController? icloudDriveSync;
+  final LibraryFolderLocations? libraryFolders;
+  final PortableLibraryArchive? portableArchive;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final LibraryCatalog catalog;
@@ -324,6 +331,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : () => showLocalStoragePanel(context, storage);
   }
 
+  VoidCallback? get _openLibraryFolders {
+    final folders = widget.libraryFolders;
+    final archive = widget.portableArchive;
+    if (folders == null || archive == null) return null;
+    return () => _manageRemoteFolders(
+      () => showLibraryFoldersPanel(
+        context,
+        folders,
+        archive,
+        iCloudFolder: widget.icloudDriveSync?.enabled == true
+            ? widget.icloudDriveSync?.folderName
+            : null,
+        downloadLocationChanged: () async {
+          if (widget.downloadQueue?.running == true) return;
+          try {
+            await widget.offline?.recover();
+          } on OfflineException catch (error) {
+            if (error.code != 'busy' && mounted) {
+              _showMessage('暂时无法重新检查已有下载。');
+            }
+          }
+          if (mounted) setState(() {});
+        },
+      ),
+    );
+  }
+
   bool _managingRemoteFolders = false;
 
   Future<void> _manageRemoteFolders(Future<void> Function() show) async {
@@ -370,6 +404,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onNutstoreSyncNow: _syncNutstoreNow,
         onAgentSettings: _openAgentSettings,
         onLocalStorage: _openLocalStorage,
+        onLibraryFolders: _openLibraryFolders,
         onFileAssociations: _useNativeSettings
             ? () => showFileAssociations(context)
             : null,
@@ -1228,6 +1263,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onNutstoreSyncNow: _syncNutstoreNow,
                         onAgentSettings: _openAgentSettings,
                         onLocalStorage: _openLocalStorage,
+                        onLibraryFolders: _openLibraryFolders,
                         onFileAssociations:
                             defaultTargetPlatform == TargetPlatform.iOS
                             ? () => showFileAssociations(context)

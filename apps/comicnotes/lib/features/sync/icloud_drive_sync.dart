@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -9,9 +10,9 @@ import 'package:flutter/services.dart';
 
 import 'notes_sync_data.dart';
 import 'nutstore_sync.dart';
+import 'portable_library_archive.dart';
 
-/// Keeps authorization and settings local to the device. The shared sync engine
-/// writes only its normal manifests and assets into the selected folder.
+/// Uses the selected folder for sync data and the readable library files.
 class ICloudDriveSyncController extends ChangeNotifier {
   ICloudDriveSyncController({
     required File settings,
@@ -23,8 +24,10 @@ class ICloudDriveSyncController extends ChangeNotifier {
     VoidCallback? onLibraryMerged,
     VoidCallback? onAccountsMerged,
     bool quarkAccountSyncEnabled = false,
+    PortableLibraryArchive? portableArchive,
     MethodChannel channel = const MethodChannel('comicnotes/icloud-drive-sync'),
-  }) : _nutstore = nutstore {
+  }) : _nutstore = nutstore,
+       _portableArchive = portableArchive {
     _folder = _ICloudDriveFolder(
       channel,
       onAccessLost: () {
@@ -53,6 +56,9 @@ class ICloudDriveSyncController extends ChangeNotifier {
   static const settingsFileName = 'icloud-sync.json';
 
   final NutstoreSyncController _nutstore;
+  final PortableLibraryArchive? _portableArchive;
+  DateTime? _archivedSync;
+  int _scopeEpoch = 0;
   late final _ICloudDriveFolder _folder;
   late final WebDavStorageSource _source;
   late final NutstoreSyncController _engine;
@@ -96,6 +102,7 @@ class ICloudDriveSyncController extends ChangeNotifier {
 
   Future<void> chooseFolder() async {
     if (!canChooseFolder) return;
+    _scopeEpoch++;
     _authorizing = true;
     _authorizationError = null;
     _changed();
@@ -147,6 +154,7 @@ class ICloudDriveSyncController extends ChangeNotifier {
 
   Future<void> disable() async {
     if (!enabled || busy) return;
+    _scopeEpoch++;
     _authorizationError = null;
     await _engine.disable();
   }
@@ -156,7 +164,32 @@ class ICloudDriveSyncController extends ChangeNotifier {
   void setPollingPaused(bool paused) => _engine.setPollingPaused(paused);
 
   void _changed() {
-    if (!_disposed) notifyListeners();
+    if (_disposed) return;
+    final target = _engine.target;
+    final success = _engine.lastSuccessfulSyncAt;
+    final archive = _portableArchive;
+    if (archive != null &&
+        folderName != null &&
+        target != null &&
+        success != null &&
+        success != _archivedSync &&
+        !_engine.busy) {
+      _archivedSync = success;
+      final epoch = _scopeEpoch;
+      bool stillAuthorized() =>
+          !_disposed && enabled && folderName != null && epoch == _scopeEpoch;
+      final output = _folder.restrictedTo(stillAuthorized);
+      archive.scheduleLocal();
+      unawaited(
+        archive.refreshCloud(
+          output,
+          output.replaceIfMatches,
+          target.deviceId,
+          stillAuthorized: stillAuthorized,
+        ),
+      );
+    }
+    notifyListeners();
   }
 
   @override
@@ -171,9 +204,21 @@ class ICloudDriveSyncController extends ChangeNotifier {
 }
 
 final class _ICloudDriveFolder implements SyncFolderAccess {
-  const _ICloudDriveFolder(this._channel, {required this.onAccessLost});
+  const _ICloudDriveFolder(
+    this._channel, {
+    required this.onAccessLost,
+    bool Function()? stillAuthorized,
+  }) : _stillAuthorized = stillAuthorized;
   final MethodChannel _channel;
   final VoidCallback onAccessLost;
+  final bool Function()? _stillAuthorized;
+
+  _ICloudDriveFolder restrictedTo(bool Function() stillAuthorized) =>
+      _ICloudDriveFolder(
+        _channel,
+        onAccessLost: onAccessLost,
+        stillAuthorized: stillAuthorized,
+      );
 
   Future<String?> choose() => _name('choose');
   Future<String?> status() => _name('status');
@@ -234,6 +279,16 @@ final class _ICloudDriveFolder implements SyncFolderAccess {
   @override
   Future<bool> delete(List<String> path) => _perform('delete', path);
 
+  Future<bool> replaceIfMatches(
+    List<String> path,
+    Uint8List expected,
+    Uint8List replacement,
+  ) => _perform('replaceIfMatches', {
+    'path': path,
+    'expected': expected,
+    'replacement': replacement,
+  });
+
   Future<bool> _perform(String method, Object arguments) async =>
       await _invoke<bool>(method, arguments) ??
       (throw const SourceException(
@@ -243,6 +298,13 @@ final class _ICloudDriveFolder implements SyncFolderAccess {
       ));
 
   Future<T?> _invoke<T>(String method, Object arguments) async {
+    if (_stillAuthorized?.call() == false) {
+      throw const SourceException(
+        kind: SourceErrorKind.unauthorized,
+        message: 'The portable output folder changed',
+        retryable: false,
+      );
+    }
     try {
       return await _channel.invokeMethod<T>(method, arguments);
     } on PlatformException catch (error) {

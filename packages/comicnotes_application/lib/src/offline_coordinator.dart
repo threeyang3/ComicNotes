@@ -54,6 +54,7 @@ class OfflineCoordinator {
     this.inspector = const DefaultDocumentFactory(),
     this.catalog,
     this.validateFormat,
+    this.activeLocationId,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize);
   }
@@ -68,6 +69,7 @@ class OfflineCoordinator {
   final DocumentInspector inspector;
   final LibraryCatalog? catalog;
   final void Function(DocumentFormat)? validateFormat;
+  final String? Function()? activeLocationId;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
   Future<OfflineOperation>? _running;
@@ -106,8 +108,13 @@ class OfflineCoordinator {
       throw const OfflineException('busy');
     }
     final prior = status(id);
+    if (prior?.error == 'storageUnavailable' &&
+        (prior!.ownsFinal || !prior.terminal)) {
+      throw const OfflineException('storageUnavailable');
+    }
     if (prior != null && !prior.terminal)
       throw const OfflineException('cleanupRequired');
+    final locationId = activeLocationId?.call();
     _active = id;
     final cancel = _cancellation = CancellationController();
     // Assign the future before starting work or notifying listeners.
@@ -115,7 +122,7 @@ class OfflineCoordinator {
     _running = result.future;
     () async {
       try {
-        result.complete(await _download(id, sourceReplica, cancel));
+        result.complete(await _download(id, sourceReplica, cancel, locationId));
       } catch (e, st) {
         result.completeError(e, st);
       } finally {
@@ -132,6 +139,7 @@ class OfflineCoordinator {
     DocumentId id,
     DocumentReplicaId? requested,
     CancellationController cancel,
+    String? locationId,
   ) async {
     final document = documents.documentById(id);
     if (document == null ||
@@ -207,8 +215,9 @@ class OfflineCoordinator {
     }
 
     try {
-      operation = OfflineOperation(
+      final draft = OfflineOperation(
         id: generateUuidV4(),
+        locationId: locationId,
         documentId: id,
         sourceReplicaId: replica.id,
         sourceId: replica.sourceId,
@@ -216,7 +225,14 @@ class OfflineCoordinator {
         pageMap: pageMapSignature(document.pages),
         size: 0,
       );
-      update(operation!);
+      if (locationId != null) {
+        try {
+          await files.path(draft.staging);
+        } on OfflineLocationUnavailable {
+          throw const OfflineException('storageUnavailable');
+        }
+      }
+      update(draft);
       check();
       final before = await binding.source.stat(
         replica.locator,
@@ -405,14 +421,17 @@ class OfflineCoordinator {
         throw const OfflineException('versionChanged');
       update(operation!.change(phase: OfflinePhase.publishing));
       check();
+      final movesStaging = files.movesStagingOnPublish(operation!.target);
       await files.publish(operation!.staging, operation!.target);
-      operation = operation!.change(ownsFinal: true);
+      operation = operation!.change(ownsFinal: true, ownsStage: !movesStaging);
       update(operation!);
       check();
-      await files.delete(operation!.staging);
-      operation = operation!.change(ownsStage: false);
-      update(operation!);
-      check();
+      if (operation!.ownsStage) {
+        await files.delete(operation!.staging);
+        operation = operation!.change(ownsStage: false);
+        update(operation!);
+        check();
+      }
       final path = await files.path(operation!.target);
       check();
       if (prepared case final verified?) {
@@ -456,6 +475,7 @@ class OfflineCoordinator {
       }
       final code = switch (error) {
         OfflineException(:final code) => code,
+        OfflineLocationUnavailable() => 'storageUnavailable',
         SourceException(:final kind) => kind.name,
         AccountException(
           problem: AccountProblem.needsReauth || AccountProblem.repairRequired,
@@ -466,8 +486,11 @@ class OfflineCoordinator {
                 problem == AccountProblem.timeout =>
           problem.name,
         FileSystemException(osError: OSError(errorCode: 28)) => 'diskFull',
-        FileSystemException(osError: OSError(errorCode: 1 || 13)) =>
+        FileSystemException(osError: OSError(errorCode: 1 || 13 || 30)) =>
           'permissionDenied',
+        FileSystemException(osError: OSError(errorCode: 18 || 45 || 95))
+            when o.locationId != null =>
+          'storageUnsupported',
         _ => 'ioOrValidation',
       };
       final ended = o.change(
@@ -539,9 +562,9 @@ class OfflineCoordinator {
     }
 
     final path = await files.path(o.target);
-    if (replica.location != path) {
-      // A moved app container keeps the relative target and SQLite metadata.
-      // Prove the current target before updating the old absolute locator.
+    if (replica.location != path || o.error == 'storageUnavailable') {
+      // Match the content before rebinding after a container move or after
+      // a selected folder has become accessible again.
       final expected = o.digest;
       if (!o.ownsFinal ||
           replica.kind != DocumentReplicaKind.managedLocal ||
@@ -566,7 +589,33 @@ class OfflineCoordinator {
         ),
       );
     }
+    if (o.error == 'storageUnavailable') store.locationRestored(o);
     usage.clearQuarantine(o.replicaId);
+  }
+
+  Future<bool> _recoverExclusivePublication(OfflineOperation o) async {
+    if (o.phase != OfflinePhase.publishing ||
+        !o.ownsStage ||
+        o.ownsFinal ||
+        !files.movesStagingOnPublish(o.target) ||
+        await files.length(o.staging) != null) {
+      return false;
+    }
+    final length = await files.length(o.target);
+    if (length == null) return false;
+    // Exclusive rename removed the stage. Reconcile only an exact final copy
+    // of the verified download. Otherwise preserve the ambiguous artifact.
+    if (length != o.size ||
+        o.digest == null ||
+        await _recoveryDigest(o, null) != o.digest) {
+      throw const OfflineException('unknownArtifact');
+    }
+    store.publish(
+      o.change(ownsStage: false, ownsFinal: true),
+      await files.path(o.target),
+      () {},
+    );
+    return true;
   }
 
   Future<String> _recoveryDigest(
@@ -644,6 +693,7 @@ class OfflineCoordinator {
               unlock();
             }
           } else if (!o.terminal || o.ownsStage || o.ownsFinal) {
+            if (await _recoverExclusivePublication(o)) continue;
             await _clean(o);
             store.save(
               o.change(
@@ -653,10 +703,20 @@ class OfflineCoordinator {
               ),
             );
           }
-        } catch (_) {
+        } catch (error) {
           // Keep deletion intent for idempotent removal; all other uncertainty
           // remains non-readable and blocks a new attempt for this document.
           try {
+            if (error is OfflineLocationUnavailable ||
+                (o.locationId != null && error is FileSystemException)) {
+              if (o.phase == OfflinePhase.completed) {
+                store.locationUnavailable(o);
+              } else {
+                // Preserve file ownership and any deletion intent.
+                store.save(o.change(error: 'storageUnavailable'));
+              }
+              continue;
+            }
             if (o.phase == OfflinePhase.completed) {
               store.quarantine(o);
               continue;
@@ -705,6 +765,8 @@ class OfflineCoordinator {
       store.finishDelete(o);
       usage.clearQuarantine(o.replicaId);
       _notify();
+    } on OfflineLocationUnavailable {
+      throw const OfflineException('storageUnavailable');
     } finally {
       unlock?.call();
       _deleting.remove(id);

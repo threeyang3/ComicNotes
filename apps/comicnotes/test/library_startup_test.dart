@@ -296,6 +296,7 @@ Database _v29(String path) {
       fingerprint TEXT,
       page_count INTEGER NOT NULL
     );
+    CREATE TABLE offline_operations (id TEXT PRIMARY KEY NOT NULL);
     PRAGMA user_version=29;
   ''');
   return database;

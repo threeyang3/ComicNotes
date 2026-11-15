@@ -126,7 +126,7 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
                 _sizeRow('应用程序', bytes),
               _sizeRow('资料库与设置', usage.libraryBytes),
               _sizeRow('导入的漫画', usage.importedBytes),
-              _sizeRow('离线下载的漫画', usage.offlineBytes),
+              _sizeRow('应用目录内的漫画下载', usage.offlineBytes),
               _sizeRow('笔记附件', usage.notesBytes),
               const Divider(height: 24),
             ],

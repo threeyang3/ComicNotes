@@ -234,6 +234,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var glassDisplayObserver: NSObjectProtocol?
   private var glassPowerObserver: NSObjectProtocol?
   private var localFileAccess: MacFileAccess?
+  private var libraryFolders: LibraryFolders?
   private var authorizationSession: ASWebAuthenticationSession?
   private var authorizationGeneration = UUID()
   private var quarkAuthorization: QuarkAuthorizationWindow?
@@ -329,6 +330,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
     iCloudDriveSync = ICloudDriveSync(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
       NSApp.keyWindow ?? self
+    }
+    libraryFolders = LibraryFolders(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
+      self?.livePanel?.window ?? NSApp.keyWindow ?? self?.attachedSheet ?? self
     }
     let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     self.readerWindowChannel = readerWindowChannel
