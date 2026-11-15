@@ -514,6 +514,8 @@ class NutstoreSyncController extends ChangeNotifier {
         _outbound?.cancel();
         message = _forbiddenMessage;
         await _saveSyncStatus(current);
+      } else if (folderSource != null && error.message == 'cloud_pending') {
+        message = 'iCloud Drive 正在下载同步文件，请稍后重试。';
       } else {
         message = switch (error.kind) {
           SourceErrorKind.unauthorized =>

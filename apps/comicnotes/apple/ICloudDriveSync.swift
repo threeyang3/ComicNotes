@@ -224,9 +224,12 @@ final class ICloudDriveSync: NSObject {
       do {
         value = try operation()
       } catch let error as Failure {
-        value = error.reply
+        let reply = error.reply
+        NSLog("Manjian iCloud operation paused: %@", reply.code)
+        value = reply
       } catch {
         let issue = error as NSError
+        NSLog("Manjian iCloud file operation failed: %@ / %ld", issue.domain, issue.code)
         value = FlutterError(code: "folder_io", message: "同步文件暂时无法读写，请检查 iCloud Drive。",
           details: ["domain": issue.domain, "code": issue.code])
       }
@@ -240,7 +243,13 @@ final class ICloudDriveSync: NSObject {
     case "list":
       let path = try Self.relativePath(call.arguments, allowRoot: true)
       guard let directory = try directory(path, in: root) else { return nil }
-      return try coordinatedRead(directory) { try self.children(in: $0).map(\.reply) }
+      let entries = try coordinatedRead(directory) { try self.children(in: $0) }
+      let placeholders = entries.filter(\.legacyPlaceholder)
+      for entry in placeholders {
+        try files.startDownloadingUbiquitousItem(at: entry.url)
+      }
+      if !placeholders.isEmpty { throw Failure.cloudPending }
+      return entries.map(\.reply)
     case "read":
       let path = try Self.relativePath(args?["path"])
       guard let max = args?["maxBytes"] as? Int, (0...Self.maximumBytes).contains(max) else {
@@ -293,6 +302,7 @@ final class ICloudDriveSync: NSObject {
     let directory: Bool
     let size: Int?
     let pending: Bool
+    let legacyPlaceholder: Bool
 
     var reply: [String: Any] {
       var result: [String: Any] = ["name": url.lastPathComponent, "directory": directory]
@@ -313,7 +323,8 @@ final class ICloudDriveSync: NSObject {
       guard Self.safeComponent(name), filter == nil || filter == name else { continue }
       if placeholder {
         if matches[name] == nil {
-          matches[name] = Entry(url: directory.appendingPathComponent(name), directory: false, size: nil, pending: true)
+          matches[name] = Entry(url: directory.appendingPathComponent(name), directory: false, size: nil,
+            pending: true, legacyPlaceholder: true)
         }
         continue
       }
@@ -325,7 +336,7 @@ final class ICloudDriveSync: NSObject {
       let isDirectory = values.isDirectory == true
       let size = isDirectory ? nil : values.fileSize
       matches[name] = Entry(url: url, directory: isDirectory, size: size,
-        pending: values.ubiquitousItemDownloadingStatus == .notDownloaded)
+        pending: values.ubiquitousItemDownloadingStatus == .notDownloaded, legacyPlaceholder: false)
     }
     return matches.values.sorted { $0.url.lastPathComponent < $1.url.lastPathComponent }
   }
@@ -359,7 +370,9 @@ final class ICloudDriveSync: NSObject {
           let entry = try coordinatedRead(parent, { try self.child(named: name, in: $0) }) else { return nil }
     // Some providers report permission denied when asked to coordinate a
     // nonexistent child. Checking the existing parent distinguishes absence.
-    try checkAvailable(entry)
+    // A coordinated read can hydrate a visible File Provider item on demand.
+    // Only a legacy placeholder lacks a concrete file item to coordinate.
+    if entry.legacyPlaceholder { try checkAvailable(entry) }
     guard !entry.directory else { throw Failure.invalidEntry }
     if let size = entry.size, size > maxBytes { throw Failure.tooLarge }
     return try coordinatedRead(entry.url) { url in
