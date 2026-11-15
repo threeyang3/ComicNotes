@@ -4,6 +4,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart' show ShelfGlyph;
+import 'edition_tags.dart';
+import 'volume_display_name.dart';
 
 extension ShelfGlyphIcon on ShelfGlyph {
   IconData get icon => switch (this) {
@@ -319,16 +321,23 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                 final row = rows[index], entry = row.value.first;
                 final title = Text(
                   widget.singleBooks
-                      ? '${entry.series.title} · ${entry.publication.title}'
+                      ? volumeDisplayName(
+                          entry,
+                          includeSeries: true,
+                          includeVolumeTitle: true,
+                        )
                       : entry.series.title,
                 );
-                final subtitle = Text(
-                  widget.singleBooks
-                      ? entry.edition ??
-                            entry.document.title ??
-                            entry.document.format.name
-                      : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
-                );
+                final tags = widget.singleBooks
+                    ? editionLabelsForEntry(entry)
+                    : const <String>[];
+                final subtitle = tags.isNotEmpty
+                    ? EditionTags.labels(tags)
+                    : Text(
+                        widget.singleBooks
+                            ? entry.document.title ?? entry.document.format.name
+                            : '当前列表显示 ${row.value.length} 个文件 · 操作整个系列',
+                      );
                 return widget.selectionFixed
                     ? ListTile(title: title, subtitle: subtitle)
                     : CNCheckboxListTile(

@@ -12,7 +12,8 @@ import 'baidu_read_budget.dart';
 final class BaiduRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   BaiduRandomAccessDataSource({
     required this.sourceId,
     required this.fsid,
@@ -29,6 +30,8 @@ final class BaiduRandomAccessDataSource
   bool _closed = false;
   int? _size;
   String? _revision;
+  Future<String?>? _initialRevision;
+  bool _initialRevisionPinned = false;
 
   @override
   String get identifier => 'baidu:${sourceId.value}:file:$fsid';
@@ -52,8 +55,34 @@ final class BaiduRandomAccessDataSource
     // PDF opens need a current version, not a link cached by an earlier book.
     await downloadLinks.invalidate(fsid);
     final link = await downloadLinks.link(fsid);
+    _ensureOpen();
+    if (_initialRevisionPinned &&
+        (link.size != _size || link.revision != _revision)) {
+      throw const SourceException(
+        kind: SourceErrorKind.integrity,
+        message: 'Remote file changed during reading',
+        retryable: false,
+      );
+    }
     _size = link.size;
     return _revision = link.revision;
+  }
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _ensureOpen();
+    final revision = await (_initialRevision ??= () async {
+      // A download URL can outlive a prior open. Refresh metadata once before
+      // permitting any persistent byte-cache hit, then reuse the new link.
+      final value = await contentRevision();
+      _ensureOpen();
+      _initialRevisionPinned = true;
+      return value != null && RegExp(r'^[a-fA-F0-9]{32}$').hasMatch(value)
+          ? 'md5:${value.toLowerCase()}'
+          : null;
+    }());
+    _ensureOpen();
+    return revision;
   }
 
   @override

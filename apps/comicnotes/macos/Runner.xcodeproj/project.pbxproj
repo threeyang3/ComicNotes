@@ -28,6 +28,8 @@
 		D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */; };
 		F3C000000000000000000005 /* ManjianReadingProgressSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000006; };
 		F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000004; };
+		F3C00000000000000000012D /* ManjianBookInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C00000000000000000012E; };
+		F3C00000000000000000012B /* ManjianKindleImages.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C00000000000000000012C; };
 		F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3C000000000000000000002; };
 		331C80D8294CF71000263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C80D7294CF71000263BE5 /* RunnerTests.swift */; };
 		335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */; };
@@ -80,6 +82,8 @@
 		D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = QuarkWebFlow.swift; path = ../../apple/QuarkWebFlow.swift; sourceTree = "<group>"; };
 		F3C000000000000000000006 /* ManjianReadingProgressSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianReadingProgressSync.swift; sourceTree = "<group>"; };
 		F3C000000000000000000004 /* ManjianSettingsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianSettingsWindow.swift; sourceTree = "<group>"; };
+		F3C00000000000000000012E /* ManjianBookInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianBookInspector.swift; sourceTree = "<group>"; };
+		F3C00000000000000000012C /* ManjianKindleImages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ManjianKindleImages.swift; sourceTree = "<group>"; };
 		F3C000000000000000000002 /* ComicNotesKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicNotesKeychain.swift; sourceTree = "<group>"; };
 		0FDFC7E9957FAC80A166DB67 /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		13A674F86F5DA06A9B9F452D /* Pods_RunnerTests.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_RunnerTests.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -215,6 +219,8 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				F3C000000000000000000006 /* ManjianReadingProgressSync.swift */,
 				F3C000000000000000000004 /* ManjianSettingsWindow.swift */,
+				F3C00000000000000000012E /* ManjianBookInspector.swift */,
+				F3C00000000000000000012C /* ManjianKindleImages.swift */,
 				F3C00000000000000000000A /* ManjianCloudProviderMark.swift */,
 				F3C000000000000000000002 /* ComicNotesKeychain.swift */,
 				F3C000000000000000000008 /* QuarkAuthorizationWindow.swift */,
@@ -473,6 +479,8 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				F3C000000000000000000005 /* ManjianReadingProgressSync.swift in Sources */,
 				F3C000000000000000000003 /* ManjianSettingsWindow.swift in Sources */,
+				F3C00000000000000000012D /* ManjianBookInspector.swift in Sources */,
+				F3C00000000000000000012B /* ManjianKindleImages.swift in Sources */,
 				F3C000000000000000000009 /* ManjianCloudProviderMark.swift in Sources */,
 				F3C000000000000000000001 /* ComicNotesKeychain.swift in Sources */,
 				F3C000000000000000000007 /* QuarkAuthorizationWindow.swift in Sources */,

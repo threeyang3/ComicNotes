@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_appearance.dart';
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNLiquidGlassScope, CNNativeGlass;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -90,6 +92,43 @@ void main() {
       preferences.setTheme(ThemeMode.dark);
       await tester.pumpAndSettle();
       expect(calls, ['dark', 'light', 'system']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'app startup and preference edits update the Liquid Glass scope and bridge',
+    (tester) async {
+      const glassChannel = MethodChannel('comicnotes/native-glass');
+      final previousCapability = CNNativeGlass.available;
+      CNNativeGlass.available = true;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(glassChannel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        CNNativeGlass.available = previousCapability;
+        messenger.setMockMethodCallHandler(glassChannel, null);
+      });
+      final preferences = AppPreferencesStore()..setLiquidGlass(true);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          appPreferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scope = find.byType(CNLiquidGlassScope);
+      expect(tester.widget<CNLiquidGlassScope>(scope).enabled, isTrue);
+      preferences.setTheme(ThemeMode.light);
+      preferences.setLiquidGlass(false);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CNLiquidGlassScope>(scope).enabled, isFalse);
+      expect(calls.map((call) => call.method), everyElement('setEnabled'));
+      expect(calls.map((call) => call.arguments), [true, false]);
+      await tester.pumpWidget(const SizedBox.shrink());
       expect(tester.takeException(), isNull);
     },
   );

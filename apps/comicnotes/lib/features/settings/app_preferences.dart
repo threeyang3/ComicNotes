@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
-import 'package:flutter/foundation.dart' show mapEquals, setEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
@@ -33,13 +33,19 @@ enum SeriesRatingSource { community, personal }
 
 enum SeriesReadingStatusSource { local, bangumi }
 
+enum SeriesVolumeCountMode { allEditions, largestEdition }
+
 enum SeriesVolumeLayout {
   adaptive('双列卡片'),
   comfortable('单列卡片'),
-  compact('紧凑列表');
+  compact('紧凑列表'),
+  gallerySmall('画廊 · 小封面', 104),
+  galleryMedium('画廊 · 中封面', 144),
+  galleryLarge('画廊 · 大封面', 192);
 
-  const SeriesVolumeLayout(this.label);
+  const SeriesVolumeLayout(this.label, [this.galleryCoverWidth]);
   final String label;
+  final double? galleryCoverWidth;
 }
 
 enum SeriesInfoPosition {
@@ -55,8 +61,7 @@ enum NoteGalleryLayout {
   grid('网格'),
   masonry('瀑布流 · 等宽'),
   masonryHeight('瀑布流 · 等高'),
-  list('列表'),
-  series('按系列');
+  list('列表');
 
   const NoteGalleryLayout(this.label);
   final String label;
@@ -76,14 +81,28 @@ enum CommunityTagVisibility {
   };
 }
 
+enum CommunityTagLimit {
+  five(5),
+  eight(8),
+  ten(10),
+  fifteen(15),
+  twenty(20),
+  all(null);
+
+  const CommunityTagLimit(this.maximum);
+  final int? maximum;
+}
+
 class AppPreferences {
   const AppPreferences({
     this.theme = ThemeMode.system,
     this.skin = CNSkin.classic,
+    this.liquidGlass = false,
     this.volumeReadingStyle = VolumeReadingStyle.buttons,
     this.shelfIcons = const {},
     this.startupPage = AppStartupPage.home,
     this.communityTagVisibility = CommunityTagVisibility.automatic,
+    this.communityTagLimit = CommunityTagLimit.five,
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
@@ -91,12 +110,17 @@ class AppPreferences {
     this.homeCoverWidth = 160,
     this.showHomeComicTitles = true,
     this.homeProgressStyle = HomeProgressStyle.bar,
+    this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
+    this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
     this.sidebarCollapsed = false,
+    this.sidebarIconsOnly = false,
+    this.readerControlsAutoHideSeconds = defaultReaderControlsAutoHideSeconds,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
+    this.noteGalleryGroupByWork = false,
     this.noteGalleryCardWidth = 280,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
@@ -104,31 +128,44 @@ class AppPreferences {
     this.singleBookColumnStyles = const {},
     this.seriesColumnWidths = const {},
     this.singleBookColumnWidths = const {},
+    this.seriesColumnOrder = const [],
+    this.singleBookColumnOrder = const [],
+    this.libraryPreviewWidth = 0,
+    this.automaticCacheLimitMiB = 0,
   });
 
   final ThemeMode theme;
   final CNSkin skin;
+  final bool liquidGlass;
   final VolumeReadingStyle volumeReadingStyle;
   final Map<String, ShelfGlyph> shelfIcons;
   final AppStartupPage startupPage;
   final CommunityTagVisibility communityTagVisibility;
+  final CommunityTagLimit communityTagLimit;
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
   final bool showPublicationStatusOnCovers;
   static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
   static const seriesPageSizes = [10, 20, 50, 100];
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
+  static const readerControlsAutoHideChoices = [2, 3, 5, 10];
+  static const defaultReaderControlsAutoHideSeconds = 3;
 
   final double libraryCoverWidth;
   final double homeCoverWidth;
   final bool showHomeComicTitles;
   final HomeProgressStyle homeProgressStyle;
+  final SeriesVolumeCountMode seriesVolumeCountMode;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
+  final SeriesVolumeLayout alternateSeriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
   final bool sidebarCollapsed;
+  final bool sidebarIconsOnly;
+  final int readerControlsAutoHideSeconds;
   final NoteGalleryLayout noteGalleryLayout;
+  final bool noteGalleryGroupByWork;
   final double noteGalleryCardWidth;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
@@ -136,14 +173,19 @@ class AppPreferences {
   final Map<String, LibraryColumnStyle> singleBookColumnStyles;
   final Map<String, double> seriesColumnWidths;
   final Map<String, double> singleBookColumnWidths;
+  final List<String> seriesColumnOrder, singleBookColumnOrder;
+  final double libraryPreviewWidth;
+  final int automaticCacheLimitMiB;
 
   AppPreferences copyWith({
     ThemeMode? theme,
     CNSkin? skin,
+    bool? liquidGlass,
     VolumeReadingStyle? volumeReadingStyle,
     Map<String, ShelfGlyph>? shelfIcons,
     AppStartupPage? startupPage,
     CommunityTagVisibility? communityTagVisibility,
+    CommunityTagLimit? communityTagLimit,
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
@@ -151,23 +193,32 @@ class AppPreferences {
     double? homeCoverWidth,
     bool? showHomeComicTitles,
     HomeProgressStyle? homeProgressStyle,
+    SeriesVolumeCountMode? seriesVolumeCountMode,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
+    SeriesVolumeLayout? alternateSeriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
     bool? sidebarCollapsed,
+    bool? sidebarIconsOnly,
+    int? readerControlsAutoHideSeconds,
     NoteGalleryLayout? noteGalleryLayout,
+    bool? noteGalleryGroupByWork,
     double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
+    double? libraryPreviewWidth,
+    int? automaticCacheLimitMiB,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
+    liquidGlass: liquidGlass ?? this.liquidGlass,
     volumeReadingStyle: volumeReadingStyle ?? this.volumeReadingStyle,
     shelfIcons: shelfIcons ?? this.shelfIcons,
     startupPage: startupPage ?? this.startupPage,
     communityTagVisibility:
         communityTagVisibility ?? this.communityTagVisibility,
+    communityTagLimit: communityTagLimit ?? this.communityTagLimit,
     seriesRatingSource: seriesRatingSource ?? this.seriesRatingSource,
     seriesReadingStatusSource:
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
@@ -177,14 +228,22 @@ class AppPreferences {
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
+    seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
+    alternateSeriesVolumeLayout:
+        alternateSeriesVolumeLayout ?? this.alternateSeriesVolumeLayout,
     seriesDescriptionPosition:
         seriesDescriptionPosition ?? this.seriesDescriptionPosition,
     seriesResourceOverviewPosition:
         seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+    sidebarIconsOnly: sidebarIconsOnly ?? this.sidebarIconsOnly,
+    readerControlsAutoHideSeconds:
+        readerControlsAutoHideSeconds ?? this.readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
+    noteGalleryGroupByWork:
+        noteGalleryGroupByWork ?? this.noteGalleryGroupByWork,
     noteGalleryCardWidth: noteGalleryCardWidth ?? this.noteGalleryCardWidth,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
@@ -193,19 +252,27 @@ class AppPreferences {
     seriesColumnWidths: seriesColumnWidths ?? this.seriesColumnWidths,
     singleBookColumnWidths:
         singleBookColumnWidths ?? this.singleBookColumnWidths,
+    seriesColumnOrder: seriesColumnOrder,
+    singleBookColumnOrder: singleBookColumnOrder,
+    libraryPreviewWidth: libraryPreviewWidth ?? this.libraryPreviewWidth,
+    automaticCacheLimitMiB:
+        automaticCacheLimitMiB ?? this.automaticCacheLimitMiB,
   );
 
   AppPreferences _withLibraryColumns(
     bool singleBooks,
     Set<String>? columns,
     Map<String, LibraryColumnStyle>? styles,
+    List<String>? order,
   ) => AppPreferences(
     theme: theme,
     skin: skin,
+    liquidGlass: liquidGlass,
     volumeReadingStyle: volumeReadingStyle,
     shelfIcons: shelfIcons,
     startupPage: startupPage,
     communityTagVisibility: communityTagVisibility,
+    communityTagLimit: communityTagLimit,
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
@@ -213,12 +280,17 @@ class AppPreferences {
     homeCoverWidth: homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles,
     homeProgressStyle: homeProgressStyle,
+    seriesVolumeCountMode: seriesVolumeCountMode,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
+    alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed,
+    sidebarIconsOnly: sidebarIconsOnly,
+    readerControlsAutoHideSeconds: readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout,
+    noteGalleryGroupByWork: noteGalleryGroupByWork,
     noteGalleryCardWidth: noteGalleryCardWidth,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
@@ -230,6 +302,14 @@ class AppPreferences {
         : singleBookColumnStyles,
     seriesColumnWidths: seriesColumnWidths,
     singleBookColumnWidths: singleBookColumnWidths,
+    seriesColumnOrder: singleBooks
+        ? seriesColumnOrder
+        : order ?? seriesColumnOrder,
+    singleBookColumnOrder: singleBooks
+        ? order ?? singleBookColumnOrder
+        : singleBookColumnOrder,
+    libraryPreviewWidth: libraryPreviewWidth,
+    automaticCacheLimitMiB: automaticCacheLimitMiB,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
@@ -243,6 +323,7 @@ class AppPreferences {
             .where((value) => value.name == json['skin'])
             .firstOrNull ??
         CNSkin.classic,
+    liquidGlass: json['liquidGlass'] == true,
     volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
         ? VolumeReadingStyle.tinted
         : VolumeReadingStyle.buttons,
@@ -259,6 +340,11 @@ class AppPreferences {
         (json['showCommunityTagsWithPersonal'] == true
             ? CommunityTagVisibility.alwaysShow
             : CommunityTagVisibility.automatic),
+    communityTagLimit:
+        CommunityTagLimit.values
+            .where((value) => value.name == json['communityTagLimit'])
+            .firstOrNull ??
+        CommunityTagLimit.five,
     seriesRatingSource: json['seriesRatingSource'] == 'personal'
         ? SeriesRatingSource.personal
         : SeriesRatingSource.community,
@@ -275,12 +361,20 @@ class AppPreferences {
     homeProgressStyle: json['homeProgressStyle'] == 'percentage'
         ? HomeProgressStyle.percentage
         : HomeProgressStyle.bar,
+    seriesVolumeCountMode: json['seriesVolumeCountMode'] == 'largestEdition'
+        ? SeriesVolumeCountMode.largestEdition
+        : SeriesVolumeCountMode.allEditions,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
     seriesVolumeLayout:
         SeriesVolumeLayout.values
             .where((value) => value.name == json['seriesVolumeLayout'])
             .firstOrNull ??
         SeriesVolumeLayout.adaptive,
+    alternateSeriesVolumeLayout:
+        SeriesVolumeLayout.values
+            .where((value) => value.name == json['alternateSeriesVolumeLayout'])
+            .firstOrNull ??
+        SeriesVolumeLayout.galleryMedium,
     seriesDescriptionPosition: _readInfoPosition(
       json['seriesDescriptionPosition'],
     ),
@@ -288,11 +382,19 @@ class AppPreferences {
       json['seriesResourceOverviewPosition'],
     ),
     sidebarCollapsed: json['sidebarCollapsed'] == true,
+    sidebarIconsOnly: json['sidebarIconsOnly'] == true,
+    readerControlsAutoHideSeconds: _readReaderControlsAutoHideSeconds(
+      json['readerControlsAutoHideSeconds'],
+    ),
     noteGalleryLayout:
         NoteGalleryLayout.values
             .where((value) => value.name == json['noteGalleryLayout'])
             .firstOrNull ??
         NoteGalleryLayout.grid,
+    noteGalleryGroupByWork: switch (json['noteGalleryGroupByWork']) {
+      final bool value => value,
+      _ => json['noteGalleryLayout'] == 'series',
+    },
     noteGalleryCardWidth: _readNoteCardWidth(json['noteGalleryCardWidth']),
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
@@ -302,6 +404,13 @@ class AppPreferences {
     singleBookColumnStyles: _readColumnStyles(json['singleBookColumnStyles']),
     seriesColumnWidths: _readColumnWidths(json['seriesColumnWidths']),
     singleBookColumnWidths: _readColumnWidths(json['singleBookColumnWidths']),
+    seriesColumnOrder: _readColumnOrder(json['seriesColumnOrder']),
+    singleBookColumnOrder: _readColumnOrder(json['singleBookColumnOrder']),
+    libraryPreviewWidth: _readPreviewWidth(json['libraryPreviewWidth']),
+    automaticCacheLimitMiB: switch (json['automaticCacheLimitMiB']) {
+      final int limit when limit >= 0 => limit,
+      _ => 0,
+    },
   );
 
   static double _readCoverWidth(Object? value) =>
@@ -339,6 +448,17 @@ class AppPreferences {
     }
     return Map.unmodifiable(widths);
   }
+
+  static List<String> _readColumnOrder(Object? value) => value is List
+      ? List.unmodifiable(
+          value.whereType<String>().where((id) => id.isNotEmpty).toSet(),
+        )
+      : const [];
+
+  static double _readPreviewWidth(Object? value) =>
+      value is num && value.isFinite && value > 0
+      ? value.clamp(160.0, 400.0).toDouble()
+      : 0;
 
   static Set<String>? _readVisibleColumns(Object? value) =>
       value is List && value.every((id) => id is String && id.isNotEmpty)
@@ -396,14 +516,21 @@ class AppPreferences {
     });
   }
 
+  static int _readReaderControlsAutoHideSeconds(Object? value) =>
+      value is int && readerControlsAutoHideChoices.contains(value)
+      ? value
+      : defaultReaderControlsAutoHideSeconds;
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     'skin': skin.name,
+    'liquidGlass': liquidGlass,
     'volumeReadingStyle': volumeReadingStyle.name,
     if (shelfIcons.isNotEmpty)
       'shelfIcons': shelfIcons.map((id, icon) => MapEntry(id, icon.name)),
     'startupPage': startupPage.name,
     'communityTagVisibility': communityTagVisibility.name,
+    'communityTagLimit': communityTagLimit.name,
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
@@ -411,12 +538,17 @@ class AppPreferences {
     'homeCoverWidth': homeCoverWidth,
     'showHomeComicTitles': showHomeComicTitles,
     'homeProgressStyle': homeProgressStyle.name,
+    'seriesVolumeCountMode': seriesVolumeCountMode.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
+    'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
     'sidebarCollapsed': sidebarCollapsed,
+    'sidebarIconsOnly': sidebarIconsOnly,
+    'readerControlsAutoHideSeconds': readerControlsAutoHideSeconds,
     'noteGalleryLayout': noteGalleryLayout.name,
+    'noteGalleryGroupByWork': noteGalleryGroupByWork,
     'noteGalleryCardWidth': noteGalleryCardWidth,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
@@ -429,6 +561,12 @@ class AppPreferences {
     if (seriesColumnWidths.isNotEmpty) 'seriesColumnWidths': seriesColumnWidths,
     if (singleBookColumnWidths.isNotEmpty)
       'singleBookColumnWidths': singleBookColumnWidths,
+    if (seriesColumnOrder.isNotEmpty) 'seriesColumnOrder': seriesColumnOrder,
+    if (singleBookColumnOrder.isNotEmpty)
+      'singleBookColumnOrder': singleBookColumnOrder,
+    if (libraryPreviewWidth > 0) 'libraryPreviewWidth': libraryPreviewWidth,
+    if (automaticCacheLimitMiB > 0)
+      'automaticCacheLimitMiB': automaticCacheLimitMiB,
   };
 }
 
@@ -455,8 +593,11 @@ class AppPreferencesStore extends ChangeNotifier {
   AppPreferences _value = const AppPreferences();
   AppPreferences get value => _value;
 
+  void applySettings(AppPreferences value) => _save(value);
+
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
+  void setLiquidGlass(bool value) => _save(_value.copyWith(liquidGlass: value));
   void setVolumeReadingStyle(VolumeReadingStyle value) =>
       _save(_value.copyWith(volumeReadingStyle: value));
   void setShelfIcon(String id, ShelfGlyph value) {
@@ -473,6 +614,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(startupPage: value));
   void setCommunityTagVisibility(CommunityTagVisibility value) =>
       _save(_value.copyWith(communityTagVisibility: value));
+  void setCommunityTagLimit(CommunityTagLimit value) =>
+      _save(_value.copyWith(communityTagLimit: value));
   void setSeriesRatingSource(SeriesRatingSource value) =>
       _save(_value.copyWith(seriesRatingSource: value));
   void setSeriesReadingStatusSource(SeriesReadingStatusSource value) =>
@@ -489,19 +632,56 @@ class AppPreferencesStore extends ChangeNotifier {
   void setLibraryCoverWidth(double value) => _save(
     _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
   );
+  void setSeriesVolumeCountMode(SeriesVolumeCountMode value) =>
+      _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
-  void setSeriesVolumeLayout(SeriesVolumeLayout value) =>
-      _save(_value.copyWith(seriesVolumeLayout: value));
+  void setSeriesVolumeLayout(SeriesVolumeLayout value) {
+    final current = _value.seriesVolumeLayout;
+    final switchingView =
+        (current.galleryCoverWidth == null) !=
+        (value.galleryCoverWidth == null);
+    _save(
+      _value.copyWith(
+        seriesVolumeLayout: value,
+        alternateSeriesVolumeLayout: switchingView ? current : null,
+      ),
+    );
+  }
+
+  void toggleSeriesVolumeView() {
+    final current = _value.seriesVolumeLayout;
+    final alternate = _value.alternateSeriesVolumeLayout;
+    final gallery = current.galleryCoverWidth != null;
+    final isOtherView = gallery != (alternate.galleryCoverWidth != null);
+    setSeriesVolumeLayout(
+      isOtherView
+          ? alternate
+          : gallery
+          ? SeriesVolumeLayout.adaptive
+          : SeriesVolumeLayout.galleryMedium,
+    );
+  }
+
   void setSeriesDescriptionPosition(SeriesInfoPosition value) =>
       _save(_value.copyWith(seriesDescriptionPosition: value));
   void setSeriesResourceOverviewPosition(SeriesInfoPosition value) =>
       _save(_value.copyWith(seriesResourceOverviewPosition: value));
   void setSidebarCollapsed(bool value) =>
       _save(_value.copyWith(sidebarCollapsed: value));
+  void setSidebarIconsOnly(bool value) =>
+      _save(_value.copyWith(sidebarIconsOnly: value));
+  void setReaderControlsAutoHideSeconds(int value) => _save(
+    _value.copyWith(
+      readerControlsAutoHideSeconds:
+          AppPreferences._readReaderControlsAutoHideSeconds(value),
+    ),
+  );
   void setNoteGalleryLayout(NoteGalleryLayout value) =>
       _save(_value.copyWith(noteGalleryLayout: value));
+  void setNoteGalleryGroupByWork(bool value) =>
+      _save(_value.copyWith(noteGalleryGroupByWork: value));
   void setNoteGalleryCardWidth(double value) => _save(
     _value.copyWith(
       noteGalleryCardWidth: AppPreferences._readNoteCardWidth(value),
@@ -511,11 +691,13 @@ class AppPreferencesStore extends ChangeNotifier {
     required bool singleBooks,
     required Set<String>? columns,
     Map<String, LibraryColumnStyle>? styles,
+    List<String>? order,
   }) => _save(
     _value._withLibraryColumns(
       singleBooks,
       columns == null ? null : Set.unmodifiable(columns),
       styles == null ? null : AppPreferences._normalizeColumnStyles(styles),
+      order == null ? null : AppPreferences._readColumnOrder(order),
     ),
   );
 
@@ -531,13 +713,26 @@ class AppPreferencesStore extends ChangeNotifier {
     );
   }
 
+  void setLibraryPreviewWidth(double width) => _save(
+    _value.copyWith(
+      libraryPreviewWidth: AppPreferences._readPreviewWidth(width),
+    ),
+  );
+
+  void setAutomaticCacheLimitMiB(int value) {
+    RangeError.checkNotNegative(value, 'value');
+    _save(_value.copyWith(automaticCacheLimitMiB: value));
+  }
+
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
         next.skin == _value.skin &&
+        next.liquidGlass == _value.liquidGlass &&
         next.volumeReadingStyle == _value.volumeReadingStyle &&
         mapEquals(next.shelfIcons, _value.shelfIcons) &&
         next.startupPage == _value.startupPage &&
         next.communityTagVisibility == _value.communityTagVisibility &&
+        next.communityTagLimit == _value.communityTagLimit &&
         next.seriesRatingSource == _value.seriesRatingSource &&
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         next.showPublicationStatusOnCovers ==
@@ -546,13 +741,20 @@ class AppPreferencesStore extends ChangeNotifier {
         next.homeCoverWidth == _value.homeCoverWidth &&
         next.showHomeComicTitles == _value.showHomeComicTitles &&
         next.homeProgressStyle == _value.homeProgressStyle &&
+        next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
+        next.alternateSeriesVolumeLayout ==
+            _value.alternateSeriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&
         next.seriesResourceOverviewPosition ==
             _value.seriesResourceOverviewPosition &&
         next.sidebarCollapsed == _value.sidebarCollapsed &&
+        next.sidebarIconsOnly == _value.sidebarIconsOnly &&
+        next.readerControlsAutoHideSeconds ==
+            _value.readerControlsAutoHideSeconds &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&
+        next.noteGalleryGroupByWork == _value.noteGalleryGroupByWork &&
         next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
@@ -562,7 +764,11 @@ class AppPreferencesStore extends ChangeNotifier {
         mapEquals(next.seriesColumnStyles, _value.seriesColumnStyles) &&
         mapEquals(next.singleBookColumnStyles, _value.singleBookColumnStyles) &&
         mapEquals(next.seriesColumnWidths, _value.seriesColumnWidths) &&
-        mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths)) {
+        mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths) &&
+        listEquals(next.seriesColumnOrder, _value.seriesColumnOrder) &&
+        listEquals(next.singleBookColumnOrder, _value.singleBookColumnOrder) &&
+        next.libraryPreviewWidth == _value.libraryPreviewWidth &&
+        next.automaticCacheLimitMiB == _value.automaticCacheLimitMiB) {
       return;
     }
     if (file case final target?) {

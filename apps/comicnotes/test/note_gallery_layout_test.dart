@@ -186,7 +186,11 @@ void main() {
   ) async {
     _viewport(tester, const Size(800, 600));
     final items = [for (var i = 0; i < 8; i++) _item('note-$i')];
-    Future<void> mount(NoteGalleryLayout layout, double width) async {
+    Future<void> mount(
+      NoteGalleryLayout layout,
+      double width, {
+      bool groupByWork = false,
+    }) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -194,6 +198,7 @@ void main() {
               items: items,
               layout: layout,
               cardWidth: width,
+              groupByWork: groupByWork,
               itemBuilder: _tile,
             ),
           ),
@@ -213,13 +218,13 @@ void main() {
     expect(large, greaterThan(small));
     tester.view.physicalSize = const Size(320, 600);
     for (final layout in NoteGalleryLayout.values) {
-      await mount(layout, 280);
-      expect(tester.takeException(), isNull);
-      final tile = tester.getRect(find.byKey(const ValueKey('tile-note-0')));
-      expect(tile.left, greaterThanOrEqualTo(0));
-      expect(tile.right, lessThanOrEqualTo(320));
-      if (layout == NoteGalleryLayout.series) {
-        expect(find.text('本页 8 则'), findsOneWidget);
+      for (final grouped in [false, true]) {
+        await mount(layout, 280, groupByWork: grouped);
+        expect(tester.takeException(), isNull);
+        final tile = tester.getRect(find.byKey(const ValueKey('tile-note-0')));
+        expect(tile.left, greaterThanOrEqualTo(0));
+        expect(tile.right, lessThanOrEqualTo(320));
+        expect(find.text('本页 8 则'), grouped ? findsOneWidget : findsNothing);
       }
     }
     await tester.pumpWidget(const SizedBox());
@@ -260,41 +265,53 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('series headings and cards are lazy for many small groups', (
-    tester,
-  ) async {
-    _viewport(tester, const Size(640, 420));
-    final items = [
-      for (var i = 0; i < 48; i++)
-        _item(
-          'note-$i',
-          seriesId: 'series-$i',
-          title: '作品 ${i.toString().padLeft(2, '0')}',
-        ),
-    ];
-    final built = <AnnotationId>{};
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: NoteGalleryLayoutView(
-            items: items,
-            layout: NoteGalleryLayout.series,
-            cardWidth: 220,
-            itemBuilder: (context, item, metrics) {
-              built.add(item.note.id);
-              return _tile(context, item, metrics);
-            },
+  for (final layout in NoteGalleryLayout.values) {
+    testWidgets('grouped ${layout.name} builds nearby cards only', (
+      tester,
+    ) async {
+      _viewport(tester, const Size(640, 420));
+      final items = [
+        for (var i = 0; i < 48; i++)
+          _item(
+            'note-$i',
+            seriesId: 'series-$i',
+            title: '作品 ${i.toString().padLeft(2, '0')}',
+          ),
+      ];
+      final built = <AnnotationId>{};
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NoteGalleryLayoutView(
+              items: items,
+              layout: layout,
+              groupByWork: true,
+              cardWidth: 160,
+              controller: controller,
+              itemBuilder: (context, item, metrics) {
+                built.add(item.note.id);
+                return _tile(context, item, metrics);
+              },
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(built.length, lessThan(10));
-    expect(find.text('作品 47'), findsNothing);
-    expect(find.text('本页 1 则'), findsWidgets);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox());
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(built.length, lessThan(10));
+      expect(find.text('本页 1 则').hitTestable(), findsWidgets);
+      expect(find.text('作品 47').hitTestable(), findsNothing);
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('tile-note-47')),
+        520,
+        maxScrolls: 60,
+      );
+      expect(find.text('作品 47').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
 }
 
 Uint8List _pngHeader(int width, int height) {

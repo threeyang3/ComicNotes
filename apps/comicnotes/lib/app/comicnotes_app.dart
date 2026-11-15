@@ -1,35 +1,36 @@
-import 'dart:async';
-import 'dart:io';
-
-import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import '../features/library/series_related_links_bar.dart';
+import '../features/folders/folder_settings_scope.dart';
+import '../features/editorial/editorial_quick_access.dart';
+import '../features/sources/remote_preparation_controller.dart';
+import '../features/offline/download_queue.dart';
+import '../features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
+import '../features/sources/sources_controller.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'dart:io';
+import 'dart:async';
 import 'package:path/path.dart' as p;
 
+import '../features/library/adaptive_library_navigation.dart';
+import '../features/library/library_screen.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/automation/agent_settings.dart';
-import '../features/documents/local_document_factory.dart';
-import '../features/editorial/editorial_quick_access.dart';
-import '../features/folders/folder_settings_scope.dart';
-import '../features/library/adaptive_library_navigation.dart';
-import '../features/library/library_screen.dart';
-import '../features/offline/download_queue.dart';
-import '../features/reader/reader_preferences_store.dart';
-import '../features/reading_stats/reading_statistics_store.dart';
-import '../features/reviews/personal_review_store.dart';
 import '../features/settings/app_preferences.dart';
 import '../features/settings/local_storage_service.dart';
 import '../features/settings/native_appearance.dart';
-import '../features/sources/remote_preparation_controller.dart';
-import '../features/sources/sources_controller.dart';
-import '../features/sync/nutstore_sync.dart';
+import '../features/reader/reader_preferences_store.dart';
+import '../features/reading_stats/reading_statistics_store.dart';
+import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
+import '../features/sync/nutstore_sync.dart';
 import '../features/upload/baidu_import_upload.dart';
 
 class ComicNotesApp extends StatefulWidget {
@@ -69,9 +70,11 @@ class ComicNotesApp extends StatefulWidget {
   final String? documentsDirectory;
   final LocalStorageService? localStorage;
   final Future<String?> Function()? selectCbzPath;
-  final Future<ImportedComicDocument> Function(String, String, DocumentId)? importCbz;
+  final Future<ImportedComicDocument> Function(String, String, DocumentId)?
+  importCbz;
   final Future<ComicDocument> Function(DocumentId)? openDocument;
-  final Future<ComicDocument> Function(DocumentId, CancellationToken)? openVolumeDocument;
+  final Future<ComicDocument> Function(DocumentId, CancellationToken)?
+  openVolumeDocument;
   final OpenDocumentUseCase? chapterOpener;
   final SourcesController? sources;
   final OfflineCoordinator? offline;
@@ -86,21 +89,27 @@ class ComicNotesApp extends StatefulWidget {
   final NutstoreSyncController? nutstoreSync;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
-  final Widget Function(SeriesId)? buildSeriesRelatedLinks;
+  final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
 
   @override
   State<ComicNotesApp> createState() => _ComicNotesAppState();
 }
 
-class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserver {
+class _ComicNotesAppState extends State<ComicNotesApp>
+    with WidgetsBindingObserver {
   File? _preferenceFile(String name) => widget.documentsDirectory == null
-      ? null : File(p.join(p.dirname(widget.documentsDirectory!), name));
-  late final _appPreferences = widget.appPreferences ??
+      ? null
+      : File(p.join(p.dirname(widget.documentsDirectory!), name));
+
+  late final _appPreferences =
+      widget.appPreferences ??
       AppPreferencesStore(file: _preferenceFile('app-preferences.json'));
-  late final _readerPreferences = widget.readerPreferences ??
+  late final _readerPreferences =
+      widget.readerPreferences ??
       ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
+  bool? _nativeLiquidGlass;
   bool _windowHidden = false;
 
   @override
@@ -108,16 +117,21 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
-    // iPad must not lose the lifecycle handling from its former simple shell.
-    final binding = WidgetsBinding.instance;
-    binding.addObserver(this);
-    if (binding.lifecycleState case final state?) didChangeAppLifecycleState(state);
+    if (defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
+      final binding = WidgetsBinding.instance;
+      binding.addObserver(this);
+      if (binding.lifecycleState case final state?) {
+        didChangeAppLifecycleState(state);
+      }
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.detached) return;
-    final hidden = state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (_windowHidden == hidden) return;
     _windowHidden = hidden;
     widget.preparations?.setWindowHidden(hidden);
@@ -128,20 +142,51 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
 
   @override
   void didHaveMemoryPressure() {
-    // Do not dispose live reader handles or erase persistent download data.
     PaintingBinding.instance.imageCache.clear();
   }
 
   void _syncNativeAppearance() {
+    final liquidGlass = _appPreferences.value.liquidGlass;
+    if (_nativeLiquidGlass != liquidGlass) {
+      _nativeLiquidGlass = liquidGlass;
+      unawaited(
+        CNNativeGlass.setEnabled(liquidGlass).catchError((
+          Object error,
+          StackTrace stack,
+        ) {
+          FlutterError.reportError(
+            FlutterErrorDetails(
+              exception: error,
+              stack: stack,
+              library: 'comicnotes appearance',
+              context: ErrorDescription(
+                'while updating the native Liquid Glass preference',
+              ),
+            ),
+          );
+        }),
+      );
+    }
     final theme = _appPreferences.value.theme;
     if (theme == _nativeTheme) return;
     _nativeTheme = theme;
-    unawaited(_nativeAppearance.setTheme(theme).catchError((Object error, StackTrace stack) {
-      FlutterError.reportError(FlutterErrorDetails(
-        exception: error, stack: stack, library: 'comicnotes appearance',
-        context: ErrorDescription('while updating the native app appearance'),
-      ));
-    }));
+    unawaited(
+      _nativeAppearance.setTheme(theme).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        FlutterError.reportError(
+          FlutterErrorDetails(
+            exception: error,
+            stack: stack,
+            library: 'comicnotes appearance',
+            context: ErrorDescription(
+              'while updating the native app appearance',
+            ),
+          ),
+        );
+      }),
+    );
   }
 
   @override
@@ -154,7 +199,10 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
     super.dispose();
   }
 
-  Future<ComicDocument> _open(DocumentId id, {CancellationToken? cancellation}) {
+  Future<ComicDocument> _open(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) {
     if (cancellation != null && widget.openVolumeDocument != null) {
       return widget.openVolumeDocument!(id, cancellation);
     }
@@ -165,14 +213,22 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
   OpenDocumentUseCase _localOpener() {
     final store = MemoryDocumentStore(
       documents: widget.catalog.entries.map((e) => e.document),
-      replicas: widget.catalog.entries.map((e) => e.replica).whereType<DocumentReplica>(),
+      replicas: widget.catalog.entries
+          .map((e) => e.replica)
+          .whereType<DocumentReplica>(),
     );
-    return OpenDocumentUseCase(factory: const LocalDocumentFactory(),
-      documents: store, replicas: store, pageMaps: widget.catalog,
-      sources: SourceRegistry([const LocalStorageSource()]));
+    return OpenDocumentUseCase(
+      factory: const LocalDocumentFactory(),
+      documents: store,
+      replicas: store,
+      pageMaps: widget.catalog,
+      sources: SourceRegistry([const LocalStorageSource()]),
+    );
   }
 
-  void _editorialChanged() { if (mounted) setState(() {}); }
+  void _editorialChanged() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -186,42 +242,74 @@ class _ComicNotesAppState extends State<ComicNotesApp> with WidgetsBindingObserv
         theme: CNTheme.light(skin: _appPreferences.value.skin),
         darkTheme: CNTheme.dark(skin: _appPreferences.value.skin),
         themeMode: _appPreferences.value.theme,
-        builder: (context, child) => EditorialAccessScope(
-          catalog: widget.catalog, openDocument: _open, onChanged: _editorialChanged,
-          child: child ?? const SizedBox.shrink(),
-        ),
-        home: Builder(builder: (context) => AdaptiveLibraryFrame(
-          child: LibraryScreen(
-            onAccounts: widget.accounts == null ? null : () => showAccountPanel(
-                context, widget.accounts!, cloud: widget.cloudAccounts),
-            onReconnectSource: widget.accounts == null ? null : (sourceId) => showAccountPanel(
-                context, widget.accounts!, cloud: widget.cloudAccounts, reconnectSource: sourceId),
-            catalog: widget.catalog,
-            annotationStore: widget.annotationStore,
-            documentsDirectory: widget.documentsDirectory,
-            localStorage: widget.localStorage,
-            selectCbzPath: widget.selectCbzPath,
-            importCbz: widget.importCbz,
-            openDocument: _open,
-            openVolumeDocument: (id, token) => _open(id, cancellation: token),
-            chapterOpener: widget.chapterOpener != null ? () => widget.chapterOpener!
-                : widget.openDocument == null && widget.openVolumeDocument == null ? _localOpener : null,
-            sources: widget.sources,
-            offline: widget.offline,
-            downloadQueue: widget.downloadQueue,
-            preparations: widget.preparations,
-            appPreferences: _appPreferences,
-            readerPreferences: _readerPreferences,
-            readingStatistics: widget.readingStatistics,
-            personalReviews: widget.personalReviews,
-            readingProgressSync: widget.readingProgressSync,
-            baiduImportUpload: widget.baiduImportUpload,
-            nutstoreSync: widget.nutstoreSync,
-            agentSettings: widget.agentSettings,
-            agentResourceLinks: widget.agentResourceLinks,
-            buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+        builder: (context, child) => CNLiquidGlassScope(
+          enabled: _appPreferences.value.liquidGlass,
+          child: CNNoticeTheme(
+            child: EditorialAccessScope(
+              catalog: widget.catalog,
+              openDocument: _open,
+              onChanged: _editorialChanged,
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
-        )),
+        ),
+        home: Builder(
+          builder: (context) => AdaptiveLibraryFrame(
+            child: LibraryScreen(
+              onAccounts: widget.accounts == null
+                  ? null
+                  : () => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                    ),
+              onSettingsAccounts: widget.accounts == null
+                  ? null
+                  : () => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                      parentSettings: true,
+                    ),
+              onReconnectSource: widget.accounts == null
+                  ? null
+                  : (sourceId) => showAccountPanel(
+                      context,
+                      widget.accounts!,
+                      cloud: widget.cloudAccounts,
+                      reconnectSource: sourceId,
+                    ),
+              catalog: widget.catalog,
+              annotationStore: widget.annotationStore,
+              documentsDirectory: widget.documentsDirectory,
+              localStorage: widget.localStorage,
+              selectCbzPath: widget.selectCbzPath,
+              importCbz: widget.importCbz,
+              openDocument: _open,
+              openVolumeDocument: (id, token) => _open(id, cancellation: token),
+              chapterOpener: widget.chapterOpener != null
+                  ? () => widget.chapterOpener!
+                  : widget.openDocument == null &&
+                        widget.openVolumeDocument == null
+                  ? _localOpener
+                  : null,
+              sources: widget.sources,
+              offline: widget.offline,
+              downloadQueue: widget.downloadQueue,
+              preparations: widget.preparations,
+              appPreferences: _appPreferences,
+              readerPreferences: _readerPreferences,
+              readingStatistics: widget.readingStatistics,
+              personalReviews: widget.personalReviews,
+              readingProgressSync: widget.readingProgressSync,
+              baiduImportUpload: widget.baiduImportUpload,
+              nutstoreSync: widget.nutstoreSync,
+              agentSettings: widget.agentSettings,
+              agentResourceLinks: widget.agentResourceLinks,
+              buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
+            ),
+          ),
+        ),
       ),
     ),
   );

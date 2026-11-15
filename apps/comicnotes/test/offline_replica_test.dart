@@ -357,7 +357,7 @@ class OfflineFixture {
     usage: usage,
     offline: store,
   ).execute(id ?? entry.document.id);
-  List<Object?> identity() => [
+  List<Object?> identity({bool legacyNames = false}) => [
     for (final t in [
       'series',
       'publications',
@@ -371,7 +371,18 @@ class OfflineFixture {
         t,
         db
             .select('SELECT * FROM $t ORDER BY 1')
-            .map((r) => r.values.toList())
+            .map(
+              (row) => [
+                for (final column in row.keys)
+                  if (!legacyNames ||
+                      !const {
+                        'full_title',
+                        'custom_display_title',
+                        'original_filename',
+                      }.contains(column))
+                    row[column],
+              ],
+            )
             .toList(),
       ],
   ];
@@ -552,21 +563,13 @@ void main() {
       ),
     );
     expect(find.byTooltip('加入队列'), findsOneWidget);
-    await tester.tap(find.byTooltip('加入队列'));
-    await tester.pumpAndSettle();
-    expect(f.coordinator.active, isNull);
-    expect(
-      queue.itemFor(f.entry.document.id)?.state,
-      DownloadQueueState.waiting,
-    );
-    expect(find.text('开始队列'), findsOneWidget);
     await tester.runAsync(() async {
       final completed = queuedState(
         queue,
         f.entry.document.id,
         DownloadQueueState.completed,
       );
-      queue.start();
+      await tester.tap(find.byTooltip('加入队列'));
       await completed.timeout(const Duration(seconds: 8));
     });
     await tester.pumpAndSettle();

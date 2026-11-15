@@ -1,31 +1,34 @@
-import 'reader_drag_turn.dart';
-import 'package:comicnotes_documents/comicnotes_documents.dart';
-import 'package:comicnotes_annotations/comicnotes_annotations.dart';
-import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderImage, ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
 import 'reader_core.dart';
-import 'reader_preferences.dart';
-import 'reader_navigator.dart';
-import 'reader_page_cache.dart';
-import 'reader_preview_cache.dart';
+import 'reader_drag_turn.dart';
 import 'reader_image.dart';
-import 'reader_page_rotation.dart';
-import 'reader_share_image.dart';
+import 'reader_image_geometry.dart';
+import 'reader_navigator.dart';
+import 'reader_opening_indicator.dart';
+import 'reader_page_cache.dart';
 import 'reader_page_curl.dart';
+import 'reader_page_rotation.dart';
 import 'reader_page_slide.dart';
+import 'reader_preferences.dart';
+import 'reader_preview_cache.dart';
+import 'reader_share_image.dart';
+import 'reader_slider.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -77,6 +80,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.subtitle,
     this.onPageChanged,
     this.onPageFrameReady,
+    this.showOpeningIndicator = false,
+    this.onCancelOpening,
     this.openPageClock,
     this.onProgressChanged,
     this.annotations = const [],
@@ -86,11 +91,14 @@ class ComicReaderScreen extends StatefulWidget {
     this.onEditDocument,
     this.onRegionCreated,
     this.createAnnotation,
+    this.createSpreadAnnotation,
+    this.onSpreadImageCaptured,
     this.onSaveAnnotation,
     this.onQuickAnnotationSaved,
     this.annotationEditorBuilder,
     this.confirmDiscardAnnotation,
     this.preferences = const ReaderPreferences(),
+    this.controlsAutoHideSeconds = 3,
     this.onPreferencesChanged,
     this.onSetDefaults,
     this.onResetPreferences,
@@ -112,6 +120,9 @@ class ComicReaderScreen extends StatefulWidget {
   });
 
   final ReaderPreferences preferences;
+
+  /// Inactivity before controls revealed by tapping the page are hidden.
+  final int controlsAutoHideSeconds;
   final ValueChanged<ReaderPreferences>? onPreferencesChanged, onSetDefaults;
   final ReaderPreferences Function()? onResetPreferences;
   final Map<PageId, ReaderPageRotation> pageRotations;
@@ -129,6 +140,10 @@ class ComicReaderScreen extends StatefulWidget {
   final ValueChanged<bool>? onReadingPausedChanged;
   final ReaderFullscreenSession? fullscreenSession;
   final ComicDocument document;
+
+  /// Show opening feedback until the initial viewport renders or fails.
+  final bool showOpeningIndicator;
+  final VoidCallback? onCancelOpening;
   final String? title;
   final String? subtitle;
   final int initialPage;
@@ -176,6 +191,21 @@ class ComicReaderScreen extends StatefulWidget {
     AnnotationKind kind,
   )?
   createAnnotation;
+
+  /// Spread notes use an ordinary note anchor plus the two visual page crops.
+  final Annotation Function(
+    int pageIndex,
+    PageId pageId,
+    NormalizedRect? region,
+    AnnotationKind kind,
+    AnnotationSpreadCapture spread,
+  )?
+  createSpreadAnnotation;
+
+  /// Gives the host the composed PNG before the draft opens. A null payload
+  /// releases it after the draft is saved, discarded, or the reader closes.
+  final void Function(AnnotationId noteId, Uint8List? png)?
+  onSpreadImageCaptured;
   final Future<void> Function(Annotation)? onSaveAnnotation;
 
   /// Presents an optional non-modal naming prompt after a quick capture has
@@ -201,11 +231,8 @@ class ComicReaderScreen extends StatefulWidget {
 }
 
 class _ComicReaderScreenState extends State<ComicReaderScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late int _page = widget.initialPage.clamp(
-    0,
-    widget.document.pages.length - 1,
-  );
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  late int _page = widget.initialPage.clamp(0, widget.document.pageCount - 1);
   ({int? fromPage, int page, Stopwatch clock})? _pageTiming;
   final _readerImages = ReaderImageScope();
   late final ReaderPageCache _pageCache = ReaderPageCache(
@@ -218,12 +245,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void initState() {
     super.initState();
-    CNModalActivity.active.addListener(_publishReadingPause);
+    _openingPagePending = widget.showOpeningIndicator;
+    CNModalActivity.active.addListener(_modalActivityChanged);
     _pageReveal = AnimationController(
       vsync: this,
       value: 1,
       duration: const Duration(milliseconds: 150),
     )..addStatusListener(_pageRevealStatusChanged);
+    _trackpadHomePull = AnimationController.unbounded(vsync: this);
     WidgetsBinding.instance.addObserver(this);
     _applyPreferences(widget.preferences);
     if (widget.onPageFrameReady != null) {
@@ -236,15 +265,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final lifecycle = WidgetsBinding.instance.lifecycleState;
     _applicationActive =
         lifecycle == null || lifecycle == AppLifecycleState.resumed;
+    _listenForTrackpadHomeGestures();
     _updateReadAheadPause();
     _pageCache.focus(_pagesFor(_page));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _lookupOnly) return;
-      widget.onProgressChanged?.call(
-        _page,
-        _pagesFor(_page).contains(widget.document.pageCount - 1),
+    if (!_canCancelOpening) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reportInitialProgress(),
       );
-    });
+    }
+  }
+
+  void _reportInitialProgress() {
+    if (!mounted || _lookupOnly || _leavingReader) return;
+    widget.onProgressChanged?.call(
+      _page,
+      _pagesFor(_page).contains(widget.document.pageCount - 1),
+    );
   }
 
   @override
@@ -257,8 +293,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _pageReveal.isAnimating)) {
       _stopPageTurn();
     }
-    // Resume after a popup closes even if the pointer has stopped moving.
-    if (ModalRoute.isCurrentOf(context) != false) _scheduleHoverHide();
+    _scheduleControlsHide();
   }
 
   @override
@@ -272,6 +307,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if ((oldWidget.onReturnHome != null) != (widget.onReturnHome != null)) {
+      _listenForTrackpadHomeGestures();
+    }
+    if (_tapRevealedControls &&
+        oldWidget.controlsAutoHideSeconds != widget.controlsAutoHideSeconds) {
+      _cancelControlsHide();
+    }
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
       if (_volumeBusy) _stopPageTurn();
       _updateReadAheadPause();
@@ -294,7 +336,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _applicationActive = state == AppLifecycleState.resumed;
+    if (!_applicationActive) {
+      _pointersDown.clear();
+      _clearPageTap();
+      _clearRecentControlTap();
+      _lastPageTapAt = null;
+      _lastPageTapPosition = null;
+      _cancelTrackpadHomeGesture(immediately: true);
+    }
     if (!_applicationActive && mounted) setState(_stopPageTurn);
+    _scheduleControlsHide();
     _updateReadAheadPause();
   }
 
@@ -343,6 +394,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Duration? _lastPageTapAt;
   Offset? _lastPageTapPosition;
   bool _pageTapMoved = false;
+  _ReaderControlTap? _recentControlTap;
+  Timer? _doubleTapTimer;
   int _nativePanelDepth = 0;
   bool? _reportedReadingPaused;
   bool _readingPauseScheduled = false;
@@ -358,6 +411,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
   bool get _canCapture => _canChangeVolume && _draft == null;
+  bool get _supportsSpreadCapture =>
+      widget.createSpreadAnnotation != null &&
+      widget.onSpreadImageCaptured != null;
+  bool get _showsSpreadCapture =>
+      _supportsSpreadCapture && _pagesFor(_page).length == 2;
+  String get _captureHint {
+    final target = _showsSpreadCapture ? '框选单页或跨两页的画面' : '框选画面';
+    return _quickCapture
+        ? '拖动${target}后直接收藏 · 按 Esc 取消选区'
+        : '拖动$target，在侧栏记录笔记 · 按 Esc 取消选区';
+  }
+
   bool get _hasVolumeEnd =>
       widget.showVolumeEnd ||
       widget.onNextVolume != null ||
@@ -391,6 +456,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _reportPage(int page) {
+    if (_canCancelOpening || _leavingReader) return;
     if (_lookupOnly) {
       widget.onLookupPageChanged?.call();
       return;
@@ -424,7 +490,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       return;
     }
-    final draft = create(pageIndex, _pageIdAt(pageIndex), region, kind);
+    await _presentCapture(
+      create(pageIndex, _pageIdAt(pageIndex), region, kind),
+    );
+  }
+
+  Future<void> _presentCapture(Annotation draft) async {
+    final kind = draft.kind;
     final saveImmediately =
         (kind == AnnotationKind.region && _quickCapture) ||
         kind == AnnotationKind.bookmark;
@@ -440,9 +512,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     } catch (_) {
       if (!mounted) return;
       setState(() => _savingCapture = false);
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('未能保存，已保留选区。请在侧栏重试。')));
+        const CNNotice(title: '未能保存，已保留选区。请在侧栏重试。', kind: CNNoticeKind.error),
+      );
       return;
     }
     if (!mounted) return;
@@ -468,16 +541,150 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面'),
-        duration: const Duration(seconds: 2),
+    cnShowNotice(
+      context,
+      CNNotice(
+        title: kind == AnnotationKind.bookmark ? '已添加页面书签' : '已收藏画面',
+        kind: CNNoticeKind.success,
       ),
+      fallbackDuration: const Duration(seconds: 2),
     );
   }
 
+  Future<void> _captureWholeSpread() async {
+    final pages = _pagesFor(_page);
+    if (!_canCapture || !_supportsSpreadCapture || pages.length != 2) return;
+    final sizes = <Size>[];
+    for (final page in pages) {
+      final size = _geometryFor(page)?.fullGlobalBounds.size;
+      if (size == null || size.isEmpty) {
+        _showSpreadCaptureError();
+        return;
+      }
+      sizes.add(size);
+    }
+    final height = math.max(sizes.first.height, sizes.last.height);
+    var x = 0.0;
+    final parts = <_SpreadCrop>[];
+    for (final (index, size) in sizes.indexed) {
+      parts.add((
+        page: pages[index],
+        source: NormalizedRect(0, 0, 1, 1),
+        destination: Rect.fromLTWH(
+          x,
+          (height - size.height) / 2,
+          size.width,
+          size.height,
+        ),
+      ));
+      x += size.width;
+    }
+    await _captureSpread(parts, kind: AnnotationKind.pageNote);
+  }
+
+  Future<void> _captureSpreadSelection(
+    BuildContext selectionContext,
+    List<int> pages,
+    NormalizedRect selection,
+  ) async {
+    if (!_canCapture || !listEquals(pages, _pagesFor(_page))) return;
+    final box = selectionContext.findRenderObject();
+    final viewport = _viewportBox;
+    if (box is! RenderBox || viewport == null) return;
+    final global = readerSelectionBounds(
+      selection,
+      box: box,
+      viewport: viewport,
+    );
+    if (global.isEmpty) return;
+    final parts = <_SpreadCrop>[];
+    for (final page in pages) {
+      final geometry = _geometryFor(page);
+      if (geometry == null) {
+        _showSpreadCaptureError();
+        return;
+      }
+      final destination = global.intersect(geometry.globalBounds);
+      if (destination.isEmpty) continue;
+      final region = geometry.sourceRegionFor(destination);
+      if (region != null) {
+        parts.add((page: page, source: region, destination: destination));
+      }
+    }
+    if (parts.length == 1) {
+      final part = parts.single;
+      await _capture(part.page, part.source);
+    } else if (parts.length == 2) {
+      await _captureSpread(parts, kind: AnnotationKind.region);
+    }
+  }
+
+  Future<void> _captureSpread(
+    List<_SpreadCrop> parts, {
+    required AnnotationKind kind,
+  }) async {
+    final create = widget.createSpreadAnnotation;
+    final deliver = widget.onSpreadImageCaptured;
+    if (!_canCapture || create == null || deliver == null) return;
+    final primary = parts.firstWhere((part) => part.page == _page);
+    final bounds = parts.first.destination.expandToInclude(
+      parts.last.destination,
+    );
+    AnnotationSpreadPage pagePart(_SpreadCrop part) => AnnotationSpreadPage(
+      pageId: _pageIdAt(part.page),
+      pageIndex: part.page,
+      region: part.source,
+      quarterTurns: _rotationFor(part.page).quarterTurns,
+      placement: NormalizedRect.between(
+        NormalizedPoint(
+          (part.destination.left - bounds.left) / bounds.width,
+          (part.destination.top - bounds.top) / bounds.height,
+        ),
+        NormalizedPoint(
+          (part.destination.right - bounds.left) / bounds.width,
+          (part.destination.bottom - bounds.top) / bounds.height,
+        ),
+      ),
+    );
+    final spread = AnnotationSpreadCapture(
+      left: pagePart(parts.first),
+      right: pagePart(parts.last),
+      aspectRatio: bounds.width / bounds.height,
+    );
+    setState(() => _savingCapture = true);
+    final Annotation draft;
+    try {
+      final bytes = await Future.wait(
+        parts.map((part) => _bytesForPage(part.page)),
+      );
+      if (!mounted) return;
+      final png = await encodeReaderSpreadCapture(bytes, spread);
+      if (!mounted) return;
+      draft = create(
+        primary.page,
+        _pageIdAt(primary.page),
+        kind == AnnotationKind.region ? primary.source : null,
+        kind,
+        spread,
+      );
+      deliver(draft.id, png);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _savingCapture = false);
+      _showSpreadCaptureError();
+      return;
+    }
+    await _presentCapture(draft);
+  }
+
+  void _showSpreadCaptureError() => cnShowNotice(
+    context,
+    const CNNotice(title: '未能获取双页画面，请等页面加载后重试。', kind: CNNoticeKind.error),
+  );
+
   void _savedAnnotation(Annotation note) {
     if (!_savingCapture) _preservePosition();
+    _releaseSpreadImage(note);
     setState(() {
       _annotations.removeWhere((value) => value.id == note.id);
       _annotations.add(note);
@@ -487,8 +694,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _focusNode.requestFocus();
   }
 
+  void _releaseSpreadImage(Annotation draft) {
+    if (draft.spread != null)
+      widget.onSpreadImageCaptured?.call(draft.id, null);
+  }
+
   Future<void> _closeReader({VoidCallback? onClose}) async {
-    if (_savingCapture) return;
+    if (_savingCapture || _leavingReader) return;
     final route = ModalRoute.of(context);
     if (_volumeBusy) widget.onCancelVolume?.call();
     if (_draft != null &&
@@ -497,6 +709,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
     if (!mounted || route?.isCurrent == false) return;
     _pauseReadAheadForExit();
+    if (_canCancelOpening) widget.onCancelOpening?.call();
     setState(() => _allowClose = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || route?.isCurrent == false) return;
@@ -514,18 +727,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _updateReadAheadPause();
   }
 
-  bool get _readingPaused =>
+  bool get _readerInteractionBlocked =>
       _annotationMode ||
       _draft != null ||
       _savingCapture ||
       _sharingPage ||
       _editorialOpen ||
-      _pageTiming != null ||
-      _pageTurnFrame != null ||
       _volumeBusy ||
       _leavingReader ||
       CNModalActivity.active.value ||
       _nativePanelDepth > 0;
+
+  bool get _readingPaused =>
+      _readerInteractionBlocked ||
+      _pageTiming != null ||
+      _pageTurnFrame != null;
 
   void _reportReadingPause() {
     if (widget.onReadingPausedChanged == null ||
@@ -544,6 +760,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!mounted || _reportedReadingPaused == _readingPaused) return;
     _reportedReadingPaused = _readingPaused;
     widget.onReadingPausedChanged?.call(_readingPaused);
+  }
+
+  void _modalActivityChanged() {
+    if (CNModalActivity.active.value) {
+      _clearPageTap();
+      _clearRecentControlTap();
+      _cancelTrackpadHomeGesture(immediately: true);
+    }
+    _publishReadingPause();
+    if (mounted) _scheduleControlsHide();
   }
 
   Future<String?> _showNativePanel(CNNativePanel panel) async {
@@ -567,6 +793,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           excluding: _volumeBusy,
           child: builder(context, draft, () {
             _preservePosition();
+            _releaseSpreadImage(draft);
             setState(() => _draft = null);
             _focusNode.requestFocus();
           }, _savedAnnotation),
@@ -628,6 +855,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               ]
         ..sort();
   int _spreadRevision = 0;
+  ({(ComicReadingDirection, bool, int) key, ReaderLayoutEngine engine})?
+  _spreadLayout;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
   final _viewportKey = GlobalKey();
   final _pagedImages = <int, GlobalKey>{};
@@ -636,34 +865,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   // unzoomed page cannot put that point at the center of the viewport.
   _ReaderAnchor? _heldAnchor, _pendingAnchor, _lastAnchor;
   bool _restoreScheduled = false, _restoringScroll = false;
-  late final List<PageReference> _pageReferences = [
-    for (var index = 0; index < widget.document.pageCount; index++)
-      PageReference(
-        documentId: widget.document.id,
-        pageId: _pageIdAt(index),
-        pageIndex: index,
-      ),
-  ];
   int? _scrubPage;
   final _transform = TransformationController();
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
+  late ReaderTone _tone;
   bool _focusMode = false;
   bool _hoverControls = false;
-  bool _pointerInControls = false;
-  bool _mouseDown = false;
-  Timer? _hoverHideTimer;
-  bool get _controlsVisible => !_focusMode || _hoverControls;
+  bool _tapRevealedControls = false;
+  bool _pointerAtEdge = false;
+  final _hoveredControlRegions = <bool>{};
+  final _pointersDown = <int>{};
+  Timer? _controlsHideTimer;
+  bool get _controlsVisible =>
+      !_focusMode || _hoverControls || _tapRevealedControls;
   bool _sharingPage = false;
   final _shareToolbar = GlobalKey();
   late final _fullscreen =
       widget.fullscreenSession ?? ReaderFullscreenSession();
   static const _readerShare = MethodChannel('comicnotes/reader-share');
   static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
-  bool get _supportsFullscreen =>
+  bool get _isNativeMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
-  Offset _doubleTapPosition = Offset.zero;
-  bool _doubleTapIncludesEdges = false;
 
   ReaderPreferences get _preferences => ReaderPreferences(
     fit: _fit.name,
@@ -674,6 +897,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     swapSplitHalves: _swapSplitHalves,
     coverAlone: _coverAlone,
     brightness: _brightness,
+    tone: _tone,
     turnEffect: _turnEffect.name,
   );
   void _applyPreferences(ReaderPreferences value) {
@@ -689,6 +913,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _swapSplitHalves = value.swapSplitHalves;
     _coverAlone = value.coverAlone;
     _brightness = value.brightness;
+    _tone = value.tone;
     _turnEffect = ReaderTurnEffect.values.byName(value.turnEffect);
   }
 
@@ -762,10 +987,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _focusNode.requestFocus();
   }
 
-  int _spreadStart(int page) =>
-      _layoutEngine.pageAtPosition(_layoutEngine.positionForPage(page));
+  int _spreadStart(int page) => _layoutEngine.spreadStartForPage(page);
 
   void _zoom(double scale, {Offset? anchor}) {
+    if (scale > 1.01) _cancelTrackpadHomeGesture();
     _stopPageTurn();
     _forgetAnchor();
     final target = scale.clamp(1.0, 4.0);
@@ -876,6 +1101,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _changeDisplay(VoidCallback change, {bool savePreferences = true}) {
+    _cancelTrackpadHomeGesture(immediately: true);
     _stopPageTurn(resumeReadAhead: false);
     _preservePosition();
     final previousPage = _page;
@@ -913,8 +1139,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Map<int, GlobalKey> get _imageKeys =>
       _layout == ReaderLayout.continuous ? _continuousImages : _pagedImages;
 
-  _ReaderImageGeometry? _geometryFor(int page) =>
-      _ReaderImageGeometry.from(_imageKeys[page]?.currentContext);
+  ReaderImageGeometry? _geometryFor(int page) {
+    final box = _imageKeys[page]?.currentContext?.findRenderObject();
+    final painter = box is RenderCustomPaint ? box.painter : null;
+    return ReaderImageGeometry.fromRenderObject(
+      box,
+      split: painter is _SplitHalfPainter
+          ? (half: painter.half, rotation: painter.rotation)
+          : null,
+    );
+  }
 
   Offset? get _viewportCenter {
     final viewport = _viewportBox;
@@ -1079,6 +1313,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
     final panel = CNNativePanel(
       title: _navigatorTitle,
+      glassBackground: true,
+      dismissOnOutsideClick: true,
       items: [
         {
           'type': 'navigator',
@@ -1138,11 +1374,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         'max': 1.0,
         'value': _brightness,
       },
-      {'label': '仅调整阅读画面，不改变系统亮度。'},
+      {
+        'type': 'choice',
+        'id': 'tone',
+        'label': '页面色调',
+        'value': _tone.name,
+        'options': [
+          for (final tone in ReaderTone.values)
+            {'value': tone.name, 'label': tone.label},
+        ],
+      },
       {'label': 'G 章节目录 · ＋ / － 缩放 · 0 重置 · F 沉浸阅读'},
     ];
     panel = CNNativePanel(
       title: '画面调整',
+      glassBackground: true,
+      dismissOnOutsideClick: true,
       items: items(),
       onAction: (id, value) async {
         if (!mounted) {
@@ -1159,6 +1406,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _zoom(1);
           case 'brightness':
             _setReadingBrightness((value as num).toDouble());
+          case 'tone':
+            _setReadingTone(ReaderTone.values.byName(value as String));
         }
         await panel.update(items());
       },
@@ -1170,6 +1419,154 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _setReadingBrightness(double value) {
     setState(() => _brightness = value.clamp(.2, 1));
     _savePreferences();
+  }
+
+  void _setReadingTone(ReaderTone tone) {
+    if (_tone == tone) return;
+    setState(() {
+      _stopPageTurn();
+      _tone = tone;
+    });
+    _savePreferences();
+  }
+
+  ColorFilter? get _toneFilter => switch (_tone) {
+    ReaderTone.original => null,
+    ReaderTone.paper => const ColorFilter.matrix([
+      0.96,
+      0,
+      0,
+      0,
+      6,
+      0,
+      0.91,
+      0,
+      0,
+      5,
+      0,
+      0,
+      0.83,
+      0,
+      3,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+    ReaderTone.kindle => const ColorFilter.matrix([
+      0.205,
+      0.689,
+      0.070,
+      0,
+      8,
+      0.203,
+      0.682,
+      0.069,
+      0,
+      7,
+      0.195,
+      0.656,
+      0.066,
+      0,
+      6,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]),
+  };
+
+  Widget _tonePage(Widget page) => switch (_toneFilter) {
+    final filter? => ColorFiltered(colorFilter: filter, child: page),
+    null => page,
+  };
+
+  Widget _toneChoices(VoidCallback refresh) => Wrap(
+    spacing: 8,
+    runSpacing: 4,
+    children: [
+      for (final tone in ReaderTone.values)
+        ChoiceChip(
+          avatar: CircleAvatar(
+            radius: 7,
+            backgroundColor: switch (tone) {
+              ReaderTone.original => Colors.white,
+              ReaderTone.paper => const Color(0xFFFAEDD7),
+              ReaderTone.kindle => const Color(0xFFFEFAF0),
+            },
+          ),
+          label: Text(tone.label),
+          selected: _tone == tone,
+          showCheckmark: false,
+          onSelected: (_) {
+            _setReadingTone(tone);
+            refresh();
+          },
+        ),
+    ],
+  );
+
+  Widget _readingBrightnessSlider(VoidCallback refresh) => readerSliderOverlay(
+    Slider(
+      value: _brightness,
+      min: .2,
+      max: 1,
+      divisions: 16,
+      label: '${(_brightness * 100).round()}%',
+      onChanged: (value) {
+        _setReadingBrightness(value);
+        refresh();
+      },
+    ),
+  );
+
+  Future<void> _openReadingBrightness() async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.transparent,
+      builder: (context) => StatefulBuilder(
+        builder: (context, refresh) => CNDialog(
+          maxWidth: 340,
+          title: const Text('亮度与色调'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Icon(CupertinoIcons.sun_max, size: 18),
+                  Text('${(_brightness * 100).round()}%'),
+                ],
+              ),
+              _readingBrightnessSlider(() => refresh(() {})),
+              const Divider(height: 24),
+              const Text('页面色调', style: TextStyle(fontSize: 13)),
+              const SizedBox(height: 6),
+              _toneChoices(() => refresh(() {})),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: _brightness == 1
+                  ? null
+                  : () {
+                      _setReadingBrightness(1);
+                      refresh(() {});
+                    },
+              child: const Text('恢复 100%'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (mounted) _focusNode.requestFocus();
   }
 
   Future<void> _openPictureTools() => CNNativeForms.available
@@ -1245,23 +1642,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                         '阅读亮度  ${(_brightness * 100).round()}%',
                         style: const TextStyle(fontSize: 13),
                       ),
-                      _readerSliderOverlay(
-                        Slider(
-                          value: _brightness,
-                          min: .2,
-                          max: 1,
-                          divisions: 16,
-                          label: '${(_brightness * 100).round()}%',
-                          onChanged: (value) {
-                            _setReadingBrightness(value);
-                            refresh(() {});
-                          },
-                        ),
-                      ),
-                      const Text(
-                        '只调整阅读画面，不改变系统亮度。',
-                        style: TextStyle(fontSize: 11),
-                      ),
+                      _readingBrightnessSlider(() => refresh(() {})),
+                      const Divider(),
+                      const Text('页面色调', style: TextStyle(fontSize: 13)),
+                      _toneChoices(() => refresh(() {})),
                       const Divider(),
                       const Text('''G  章节目录
 ＋ / －  缩放    0  重置
@@ -1295,108 +1679,190 @@ Shift + ↑ / ↓  左转／右转当前页
     padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
     icon: Icon(CupertinoIcons.book, size: toolbarButton == null ? null : 14),
     onSelected: _selectLayoutAction,
-    itemBuilder: (_) => [
-      CNCheckedMenuItem(
-        value: 'horizontal',
+    constraints: const BoxConstraints(minWidth: 204, maxWidth: 288),
+    itemBuilder: _readingLayoutItems,
+  );
+
+  List<PopupMenuEntry<Object>> _readingLayoutItems(BuildContext menuContext) {
+    final theme = Theme.of(menuContext);
+    final showHeadings = const {
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+    }.contains(theme.platform);
+    const divider = PopupMenuDivider(height: 7);
+
+    PopupMenuItem<Object> heading(String label) => PopupMenuItem<Object>(
+      enabled: false,
+      height: 22,
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 0),
+      child: Semantics(
+        header: true,
+        child: Text(
+          label,
+          style: TextStyle(
+            color: theme.colorScheme.onSurfaceVariant,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+
+    return [
+      if (showHeadings) heading('翻页方式'),
+      _readingLayoutItem(
+        'horizontal',
+        '水平翻页',
+        CupertinoIcons.arrow_left_right,
         checked: _layout == ReaderLayout.horizontal,
-        child: const Text('水平翻页'),
       ),
-      CNCheckedMenuItem(
-        value: 'vertical',
+      _readingLayoutItem(
+        'vertical',
+        '垂直翻页',
+        CupertinoIcons.arrow_up_down,
         checked: _layout == ReaderLayout.vertical,
-        child: const Text('垂直翻页'),
       ),
-      CNCheckedMenuItem(
-        value: 'continuous',
+      _readingLayoutItem(
+        'continuous',
+        '连续滚动',
+        CupertinoIcons.rectangle_grid_1x2,
         checked: _layout == ReaderLayout.continuous,
-        child: const Text('连续滚动'),
       ),
-      const PopupMenuDivider(height: 8),
-      CNCheckedMenuItem(
-        value: 'ltr',
+      divider,
+      if (showHeadings) heading('阅读方向'),
+      _readingLayoutItem(
+        'ltr',
+        '从左向右',
+        CupertinoIcons.arrow_right,
         checked: _direction == ComicReadingDirection.leftToRight,
-        child: const Text('从左向右'),
       ),
-      CNCheckedMenuItem(
-        value: 'rtl',
+      _readingLayoutItem(
+        'rtl',
+        '从右向左',
+        CupertinoIcons.arrow_left,
         checked: _direction == ComicReadingDirection.rightToLeft,
-        child: const Text('从右向左'),
       ),
-      const PopupMenuDivider(height: 8),
-      CNCheckedMenuItem(
-        value: 'single',
+      divider,
+      if (showHeadings) heading('页面显示'),
+      _readingLayoutItem(
+        'single',
+        '单页',
+        CupertinoIcons.doc,
         checked: !_doublePage,
-        child: const Text('单页'),
       ),
-      CNCheckedMenuItem(
-        value: 'double',
+      _readingLayoutItem(
+        'double',
+        '双页',
+        CupertinoIcons.book,
         checked: _doublePage,
-        child: const Text('双页'),
       ),
       if (_usesSpreads) ...[
-        PopupMenuItem(
-          height: 30,
-          value: 'pairPrevious',
+        _readingLayoutItem(
+          'pairPrevious',
+          '双页配对前移一页',
+          CupertinoIcons.arrow_left_to_line,
           enabled: _spreadStart(_page) > 0,
-          child: const Text('双页配对前移一页'),
         ),
-        PopupMenuItem(
-          height: 30,
-          value: 'pairNext',
+        _readingLayoutItem(
+          'pairNext',
+          '双页配对后移一页',
+          CupertinoIcons.arrow_right_to_line,
           enabled: _spreadStart(_page) + 1 < widget.document.pageCount,
-          child: const Text('双页配对后移一页'),
         ),
       ],
-      CNCheckedMenuItem(
-        value: 'cover',
+      divider,
+      _readingLayoutItem(
+        'cover',
+        '双页时封面独立',
+        CupertinoIcons.bookmark,
         checked: _coverAlone,
-        child: const Text('双页时封面独立（关闭以错位配对）'),
       ),
-      CNCheckedMenuItem(
-        value: 'split',
+      _readingLayoutItem(
+        'split',
+        '宽页分半阅读',
+        CupertinoIcons.scissors,
         checked: _splitWidePages,
-        child: const Text('宽页分半阅读'),
       ),
       if (_splitWidePages)
-        CNCheckedMenuItem(
-          value: 'swapSplit',
+        _readingLayoutItem(
+          'swapSplit',
+          '裁剪后左右调换',
+          CupertinoIcons.arrow_2_squarepath,
           checked: _swapSplitHalves,
-          child: const Text('裁剪后左右调换'),
         ),
-      const PopupMenuDivider(height: 8),
+      divider,
+      if (showHeadings) heading('阅读预设'),
       for (final preset in ReaderPreset.values)
-        CNCheckedMenuItem(
-          value: preset,
-          checked: preset.matches(_preferences),
-          child: Text(preset.label),
-        ),
-      const PopupMenuDivider(height: 8),
-      const PopupMenuItem(
-        height: 30,
-        value: 'turnEffect',
-        child: Text('翻页动画…'),
+        _readingLayoutItem(preset, preset.label, switch (preset) {
+          ReaderPreset.manga => CupertinoIcons.book_fill,
+          ReaderPreset.leftToRight => CupertinoIcons.book,
+          ReaderPreset.webtoon => CupertinoIcons.list_bullet,
+        }, checked: preset.matches(_preferences)),
+      divider,
+      if (showHeadings) heading('调整与设置'),
+      _readingLayoutItem(
+        'turnEffect',
+        '翻页动画…',
+        CupertinoIcons.rectangle_on_rectangle,
       ),
-      const PopupMenuItem(height: 30, value: 'picture', child: Text('画面调整…')),
+      _readingLayoutItem(
+        'picture',
+        '画面调整…',
+        CupertinoIcons.slider_horizontal_3,
+      ),
       if (widget.onEditDocument != null)
-        const PopupMenuItem(
-          height: 30,
-          value: 'editorial',
-          child: Text('整理章节、资料与文字识别…'),
-        ),
+        _readingLayoutItem('editorial', '章节、资料与文字识别…', CupertinoIcons.doc_text),
       if (widget.onSetDefaults != null)
-        const PopupMenuItem(
-          height: 30,
-          value: 'defaults',
-          child: Text('将当前设置设为全局默认'),
-        ),
+        _readingLayoutItem('defaults', '设为全局默认', CupertinoIcons.star),
       if (widget.onResetPreferences != null)
-        const PopupMenuItem(
-          height: 30,
-          value: 'reset',
-          child: Text('本系列恢复继承设置'),
+        _readingLayoutItem(
+          'reset',
+          '本系列恢复继承设置',
+          CupertinoIcons.arrow_counterclockwise,
         ),
-    ],
-  );
+    ];
+  }
+
+  PopupMenuItem<Object> _readingLayoutItem(
+    Object value,
+    String label,
+    IconData icon, {
+    bool? checked,
+    bool enabled = true,
+  }) {
+    final child = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(width: 18, child: Icon(icon, size: 14)),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+        ),
+      ],
+    );
+    if (checked != null) {
+      return CNCheckedMenuItem<Object>(
+        value: value,
+        checked: checked,
+        enabled: enabled,
+        child: child,
+      );
+    }
+    return PopupMenuItem<Object>(
+      value: value,
+      enabled: enabled,
+      height: 32,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(width: 22),
+          Flexible(child: child),
+        ],
+      ),
+    );
+  }
 
   void _selectLayoutAction(Object action) {
     if (_volumeBusy) return;
@@ -1415,9 +1881,10 @@ Shift + ↑ / ↓  左转／右转当前页
         return;
       case 'defaults':
         widget.onSetDefaults?.call(_preferences);
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('已设为全局默认')));
+          const CNNotice(title: '已设为全局默认', kind: CNNoticeKind.success),
+        );
         return;
       case 'reset':
         if (widget.onResetPreferences?.call() case final defaults?) {
@@ -1581,6 +2048,8 @@ Shift + ↑ / ↓  左转／右转当前页
         _toggleAnnotationSelection(quick: false);
       case _ReaderCapture.page:
         unawaited(_capture(_page, null, kind: AnnotationKind.pageNote));
+      case _ReaderCapture.spread:
+        unawaited(_captureWholeSpread());
       case _ReaderCapture.bookmark:
         unawaited(_capture(_page, null, kind: AnnotationKind.bookmark));
       case _ReaderCapture.cancel:
@@ -1616,7 +2085,8 @@ Shift + ↑ / ↓  左转／右转当前页
       icon: Icon(CupertinoIcons.pencil, size: iconSize, color: accent),
       itemBuilder: (_) => [
         for (final action in _ReaderCapture.values)
-          if (action != _ReaderCapture.cancel || _annotationMode)
+          if ((action != _ReaderCapture.cancel || _annotationMode) &&
+              (action != _ReaderCapture.spread || _showsSpreadCapture))
             CNCheckedMenuItem(
               value: action,
               checked:
@@ -1648,10 +2118,191 @@ Shift + ↑ / ↓  左转／右转当前页
 
   Offset _trackpadPan = Offset.zero;
   bool _trackpadCanTurn = false;
+  static const _trackpadHomeThreshold = 80.0;
+  late final AnimationController _trackpadHomePull;
+  ReaderLayout? _trackpadHomeLayout;
+  bool _trackpadHomePullsDown = true;
+  bool _trackpadHomeDirectionLocked = false;
+  bool _trackpadHomeCompleting = false;
+  StreamSubscription<Object?>? _trackpadHomeSubscription;
+  static const _trackpadChannel = OptionalMethodChannel(
+    'comicnotes/reader-gestures',
+  );
+  static final StreamController<Object?> _trackpadEvents =
+      StreamController<Object?>.broadcast(
+        onListen: () {
+          _trackpadChannel.setMethodCallHandler((call) async {
+            if (call.method == 'gesture') _trackpadEvents.add(call.arguments);
+          });
+          unawaited(_trackpadChannel.invokeMethod<void>('setListening', true));
+        },
+        onCancel: () {
+          _trackpadChannel.setMethodCallHandler(null);
+          unawaited(_trackpadChannel.invokeMethod<void>('setListening', false));
+        },
+      );
+
+  void _listenForTrackpadHomeGestures() {
+    if (_isNativeMacOS && widget.onReturnHome != null) {
+      _trackpadHomeSubscription ??= _trackpadEvents.stream.listen(
+        _handleTrackpadHomeGesture,
+      );
+    } else {
+      _cancelTrackpadHomeGesture(immediately: true);
+      unawaited(_trackpadHomeSubscription?.cancel());
+      _trackpadHomeSubscription = null;
+    }
+  }
+
+  bool get _canReturnHomeWithTrackpad =>
+      mounted &&
+      _applicationActive &&
+      !_readerInteractionBlocked &&
+      !_openingPagePending &&
+      !_fullscreen._opening &&
+      _zoomScale <= 1.01 &&
+      _scrubPage == null &&
+      _pointersDown.isEmpty &&
+      !_textInputFocused &&
+      ModalRoute.isCurrentOf(context) != false;
+
+  void _handleTrackpadHomeGesture(Object? event) {
+    if (event case {'phase': 'began', 'x': final num x, 'y': final num y}) {
+      if (_trackpadHomeCompleting) return;
+      _cancelTrackpadHomeGesture(immediately: true);
+      if (!_canReturnHomeWithTrackpad) return;
+      final box = _viewportBox;
+      final point = Offset(x.toDouble(), y.toDouble());
+      if (box != null &&
+          (Offset.zero & box.size).contains(box.globalToLocal(point))) {
+        _trackpadHomeLayout = _layout;
+        _trackpadHomePullsDown = _layout == ReaderLayout.horizontal;
+      }
+      return;
+    }
+    if (_trackpadHomeLayout == null) return;
+    if (_trackpadHomeLayout != _layout || !_canReturnHomeWithTrackpad) {
+      _cancelTrackpadHomeGesture();
+      return;
+    }
+    switch (event) {
+      case {'phase': 'changed', 'dx': final num dx, 'dy': final num dy}:
+        final distance = (_trackpadHomePullsDown ? dy : dx).toDouble();
+        final cross = (_trackpadHomePullsDown ? dx : dy).abs();
+        if (!distance.isFinite || !cross.isFinite) return;
+        if (!_trackpadHomeDirectionLocked) {
+          if (distance <= -36 ||
+              (cross >= 36 && cross > distance.abs() * 1.5)) {
+            _cancelTrackpadHomeGesture();
+            return;
+          }
+          // Give a short diagonal or backward start room to settle into the
+          // return direction. Only take over paging once the pull is clear.
+          if (distance < 8 || distance < cross * 1.25) {
+            if (_trackpadHomePull.value != 0) _trackpadHomePull.value = 0;
+            return;
+          }
+          if (distance >= 24) {
+            _trackpadHomeDirectionLocked = true;
+            _trackpadCanTurn = false;
+          }
+        } else if (cross >= 48 && cross > distance.abs() * 1.8) {
+          _cancelTrackpadHomeGesture();
+          return;
+        }
+        final overshoot = math.max(0.0, distance - _trackpadHomeThreshold);
+        final offset =
+            distance.clamp(0.0, _trackpadHomeThreshold) +
+            math.min(overshoot * .32, 60);
+        if (_trackpadHomePull.value != offset) _trackpadHomePull.value = offset;
+      case {'phase': 'ended'}:
+        final returnHome = widget.onReturnHome;
+        if (returnHome != null &&
+            _trackpadHomePull.value >= _trackpadHomeThreshold) {
+          _trackpadHomeLayout = null;
+          _trackpadHomeDirectionLocked = false;
+          unawaited(_completeTrackpadHomeGesture(returnHome));
+        } else {
+          _cancelTrackpadHomeGesture();
+        }
+      case {'phase': 'cancelled'}:
+        _cancelTrackpadHomeGesture();
+    }
+  }
+
+  void _cancelTrackpadHomeGesture({bool immediately = false}) {
+    _trackpadHomeLayout = null;
+    _trackpadHomeDirectionLocked = false;
+    _trackpadHomeCompleting = false;
+    if (_trackpadHomePull.value == 0) return;
+    if (immediately || MediaQuery.disableAnimationsOf(context)) {
+      _trackpadHomePull.value = 0;
+    } else {
+      _trackpadHomePull.animateTo(
+        0,
+        duration: const Duration(milliseconds: 190),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  Future<void> _completeTrackpadHomeGesture(VoidCallback returnHome) async {
+    _trackpadHomeCompleting = true;
+    try {
+      if (!MediaQuery.disableAnimationsOf(context)) {
+        await _trackpadHomePull
+            .animateTo(
+              _trackpadHomeThreshold + 76,
+              duration: const Duration(milliseconds: 135),
+              curve: Curves.easeInCubic,
+            )
+            .orCancel;
+      }
+      if (_canReturnHomeWithTrackpad) {
+        await _closeReader(onClose: returnHome);
+      }
+    } on TickerCanceled {
+      return;
+    } finally {
+      if (mounted && !_leavingReader && _trackpadHomeCompleting) {
+        _cancelTrackpadHomeGesture();
+      }
+    }
+  }
+
+  Widget _trackpadHomeTransition(Widget child) => AnimatedBuilder(
+    animation: _trackpadHomePull,
+    child: child,
+    builder: (context, child) {
+      final distance = _trackpadHomePull.value;
+      final down = _trackpadHomePullsDown;
+      return ClipRect(
+        clipBehavior: distance > 0 ? Clip.hardEdge : Clip.none,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (distance > 0)
+              _TrackpadHomeIndicator(
+                down: down,
+                distance: distance,
+                progress: (distance / _trackpadHomeThreshold).clamp(0, 1),
+              ),
+            Transform.translate(
+              key: const ValueKey('reader-return-surface'),
+              offset: down ? Offset(0, distance) : Offset(distance, 0),
+              transformHitTests: false,
+              child: child,
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   void _trackpadStart(PointerPanZoomStartEvent event) {
     _trackpadPan = Offset.zero;
     _trackpadCanTurn =
+        !_trackpadHomeDirectionLocked &&
         !_annotationMode &&
         _zoomScale <= 1.01 &&
         _layout != ReaderLayout.continuous;
@@ -1692,6 +2343,9 @@ Shift + ↑ / ↓  左转／右转当前页
   bool _isDragStart(Offset position) =>
       (Offset.zero & _viewportSize).contains(position);
 
+  static double _tapMovementTolerance(PointerDeviceKind kind) =>
+      kind == PointerDeviceKind.mouse ? 12 : kTouchSlop;
+
   void _startRawPageTurnCandidate(PointerDownEvent event) {
     if (!_canStartInteractiveTurn || !_isDragStart(event.localPosition)) return;
     _rawPageTurnPointer = event.pointer;
@@ -1711,7 +2365,7 @@ Shift + ↑ / ↓  左转／右转当前页
       _updateInteractiveTurnAt(delta);
       return;
     }
-    if (delta.distance < ReaderDragTurn.slop) return;
+    if (delta.distance <= _tapMovementTolerance(event.kind)) return;
     if (!ReaderDragTurn.followsAxis(delta, _turnAxis) ||
         !_beginInteractiveTurn(start)) {
       _rawPageTurnPointer = null;
@@ -1756,15 +2410,17 @@ Shift + ↑ / ↓  左转／右转当前页
       }
       _viewportSize = constraints.biggest;
       _scheduleRestore();
-      return Listener(
+      final viewport = Listener(
         key: const ValueKey('reader-trackpad'),
+        behavior: HitTestBehavior.opaque,
         onPointerDown: (event) {
-          _focusImage(event);
           if (event.buttons != kPrimaryButton || _pageTapPointer != null) {
             _pageTapMoved = true;
+            _clearRecentControlTap();
             _cancelRawPageTurn();
             return;
           }
+          _focusImage(event);
           _pageTapPointer = event.pointer;
           _pageTapStart = event.localPosition;
           _pageTapStartedAt = event.timeStamp;
@@ -1773,8 +2429,11 @@ Shift + ↑ / ↓  左转／右转当前页
         },
         onPointerMove: (event) {
           if (event.pointer != _pageTapPointer || _pageTapStart == null) return;
-          if ((event.localPosition - _pageTapStart!).distance > 8) {
+          if (!_pageTapMoved &&
+              (event.localPosition - _pageTapStart!).distance >
+                  _tapMovementTolerance(event.kind)) {
             _pageTapMoved = true;
+            _clearRecentControlTap();
           }
           _updateRawPageTurn(event);
         },
@@ -1786,6 +2445,7 @@ Shift + ↑ / ↓  左转／右转当前页
           if (event.pointer == _pageTapPointer) {
             _cancelRawPageTurn();
             _clearPageTap();
+            _clearRecentControlTap();
           }
         },
         onPointerSignal: (_) {
@@ -1794,26 +2454,8 @@ Shift + ↑ / ↓  左转／右转当前页
         onPointerPanZoomStart: _trackpadStart,
         onPointerPanZoomUpdate: _trackpadUpdate,
         onPointerPanZoomEnd: _trackpadEnd,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: _canTapForFocusMode ? _handleReaderTap : null,
-          onDoubleTapDown: _annotationMode
-              ? null
-              : (details) {
-                  _doubleTapPosition = details.localPosition;
-                  _doubleTapIncludesEdges =
-                      details.kind == PointerDeviceKind.mouse;
-                },
-          onDoubleTap: _annotationMode
-              ? null
-              : () {
-                  if (!_isControlTapZone(
-                    _doubleTapPosition,
-                    includeEdges: _doubleTapIncludesEdges,
-                  ))
-                    return;
-                  _zoom(_zoomScale > 1.01 ? 1 : 2, anchor: _doubleTapPosition);
-                },
+        child: Semantics(
+          onTap: _canTapForFocusMode ? _toggleControlsFromTap : null,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -1851,6 +2493,13 @@ Shift + ↑ / ↓  左转／右转当前页
           ),
         ),
       );
+      return _isNativeMacOS
+          ? GestureDetector(
+              onSecondaryTapUp: (details) =>
+                  unawaited(_showClickedPageMenu(details.globalPosition)),
+              child: viewport,
+            )
+          : viewport;
     },
   );
 
@@ -1861,8 +2510,7 @@ Shift + ↑ / ↓  左转／右转当前页
     bool animate = false,
     bool fromScroll = false,
   }) {
-    if (page < 0 || page >= widget.document.pages.length || page == _page)
-      return;
+    if (page < 0 || page >= widget.document.pageCount || page == _page) return;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
     final slide = _effectiveTurnEffect == ReaderTurnEffect.slide;
@@ -2066,6 +2714,7 @@ Shift + ↑ / ↓  左转／右转当前页
             image: image,
             half: split.half,
             rotation: split.rotation,
+            colorFilter: _toneFilter,
           ).paint(canvas, source.box.size);
         } else {
           final box = source.box as RenderImage;
@@ -2076,6 +2725,7 @@ Shift + ↑ / ↓  左转／右转当前页
             scale: box.scale,
             fit: box.fit,
             alignment: box.alignment.resolve(box.textDirection),
+            colorFilter: _toneFilter,
             filterQuality: FilterQuality.low,
           );
         }
@@ -2410,6 +3060,7 @@ Shift + ↑ / ↓  左转／右转当前页
       _rawPageTurnStart = null;
       _rawPageTurnVelocity = null;
       _pageTapMoved = true;
+      _clearRecentControlTap();
     }
     if (_interactivePageTurn) _restoreDragViewport();
     _turnGeneration++;
@@ -2516,24 +3167,24 @@ Shift + ↑ / ↓  左转／右转当前页
 
   bool get _usesSpreads => _doublePage && _layout != ReaderLayout.continuous;
 
-  ReaderLayoutEngine get _layoutEngine => ReaderLayoutEngine(
-    direction: _direction == ComicReadingDirection.leftToRight
-        ? ReadingDirection.ltr
-        : ReadingDirection.rtl,
-    mode: _usesSpreads ? ReaderPageMode.double : ReaderPageMode.single,
-    coverAlone: _coverAlone,
-    standalonePages: _standalonePages,
-  );
-
-  List<int> _pagesFor(int page) {
-    return [
-      for (final reference in _layoutEngine.pagesFor(
-        _pageReferences,
-        ReaderPosition(page),
-      ))
-        reference.pageIndex,
-    ];
+  ReaderLayoutEngine get _layoutEngine {
+    if (!_usesSpreads) return const ReaderLayoutEngine();
+    final key = (_direction, _coverAlone, _spreadRevision);
+    final cached = _spreadLayout;
+    if (cached != null && cached.key == key) return cached.engine;
+    final layout = ReaderLayoutEngine.indexedSpreads(
+      direction: _direction == ComicReadingDirection.leftToRight
+          ? ReadingDirection.ltr
+          : ReadingDirection.rtl,
+      coverAlone: _coverAlone,
+      standalonePages: _standalonePages,
+    );
+    _spreadLayout = (key: key, engine: layout);
+    return layout;
   }
+
+  List<int> _pagesFor(int page) =>
+      _layoutEngine.pageIndicesFor(page, pageCount: widget.document.pageCount);
 
   int get _displayCount =>
       _layoutEngine.displayCount(widget.document.pageCount);
@@ -2583,34 +3234,90 @@ Shift + ↑ / ↓  左转／右转当前页
           (point.dy >= _viewportSize.height * .14 &&
               point.dy <= _viewportSize.height * .86));
 
-  void _handleReaderTap(TapUpDetails details) {
-    if (!_isControlTapZone(
-      details.localPosition,
-      includeEdges: details.kind == PointerDeviceKind.mouse,
-    ))
+  void _toggleControlsFromTap() {
+    if (!_focusMode || _tapRevealedControls) {
+      _setFocusMode(true);
+    } else {
+      _revealControlsFromTap();
+    }
+  }
+
+  void _revealControlsFromTap() {
+    if (!_tapRevealedControls) setState(() => _tapRevealedControls = true);
+    _cancelControlsHide();
+    _scheduleControlsHide();
+  }
+
+  void _handleControlTap(Offset position, PointerDeviceKind kind) {
+    final first = _recentControlTap;
+    _clearRecentControlTap();
+    if (first != null &&
+        first.kind == kind &&
+        (position - first.position).distance <= kDoubleTapSlop) {
+      // The first click has already acted without a delay. A second nearby
+      // click completes a zoom, leaving the toolbar as it was before the pair.
+      _cancelControlsHide();
+      setState(() {
+        _focusMode = first.focusMode;
+        _tapRevealedControls = first.revealed;
+        _hoverControls = first.hovered;
+      });
+      _zoom(_zoomScale > 1.01 ? 1 : 2, anchor: position);
+      _scheduleControlsHide();
       return;
-    _setFocusMode(!_focusMode);
+    }
+    final before = (
+      position: position,
+      kind: kind,
+      focusMode: _focusMode,
+      revealed: _tapRevealedControls,
+      hovered: _hoverControls,
+    );
+    _toggleControlsFromTap();
+    _recentControlTap = before;
+    _doubleTapTimer = Timer(kDoubleTapTimeout, _clearRecentControlTap);
+  }
+
+  void _clearRecentControlTap() {
+    _doubleTapTimer?.cancel();
+    _doubleTapTimer = null;
+    _recentControlTap = null;
   }
 
   void _finishPageTap(PointerUpEvent event) {
+    if (event.pointer != _pageTapPointer) return;
     final started = _pageTapStart;
     final startedAt = _pageTapStartedAt;
-    final timestamp = event.timeStamp;
-    final tracked = event.pointer == _pageTapPointer;
     final moved = _pageTapMoved;
     _clearPageTap();
-    if (!tracked ||
-        moved ||
+    if (moved ||
         started == null ||
         startedAt == null ||
+        (event.localPosition - started).distance >
+            _tapMovementTolerance(event.kind) ||
         event.timeStamp - startedAt > const Duration(milliseconds: 600) ||
-        !_isPageTurnZone(
-          started,
-          includeEdges: event.kind == PointerDeviceKind.mouse,
-        )) {
+        !_applicationActive ||
+        !_canTapForFocusMode ||
+        _nativePanelDepth != 0 ||
+        CNModalActivity.active.value ||
+        ModalRoute.isCurrentOf(context) == false) {
+      _clearRecentControlTap();
       return;
     }
-    if (!_canTapPageTurn) return;
+    final includeEdges = event.kind == PointerDeviceKind.mouse;
+    if (_isControlTapZone(started, includeEdges: includeEdges)) {
+      _handleControlTap(started, event.kind);
+      return;
+    }
+    _clearRecentControlTap();
+    if (!_isPageTurnZone(started, includeEdges: includeEdges)) return;
+    if (!_canTapPageTurn) {
+      // Spreads, zoomed pages, and the continuous canvas have no side tap
+      // turns. A click there can also recover hidden controls.
+      if (_focusMode) _revealControlsFromTap();
+      return;
+    }
+    final timestamp = event.timeStamp;
     if (_lastPageTapAt case final previous?
         when timestamp - previous < kDoubleTapTimeout &&
             _lastPageTapPosition != null &&
@@ -2634,68 +3341,86 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   void _setFocusMode(bool active) {
-    if (active == _focusMode) return;
-    _hoverHideTimer?.cancel();
+    _clearRecentControlTap();
+    if (active == _focusMode && !_tapRevealedControls) return;
+    _cancelControlsHide();
     setState(() {
       _focusMode = active;
       _hoverControls = false;
-      _pointerInControls = false;
+      _tapRevealedControls = false;
+      _hoveredControlRegions.clear();
       _scrubPage = null;
     });
     _focusNode.requestFocus();
   }
 
-  void _scheduleHoverHide() {
-    if (!_hoverControls ||
-        _pointerInControls ||
-        _mouseDown ||
-        (_hoverHideTimer?.isActive ?? false)) {
+  bool get _controlsHideBlocked =>
+      !_applicationActive ||
+      _pointerAtEdge ||
+      _hoveredControlRegions.isNotEmpty ||
+      _pointersDown.isNotEmpty ||
+      _annotationMode ||
+      !_canCapture ||
+      _sharingPage ||
+      _editorialOpen ||
+      _nativePanelDepth > 0 ||
+      CNModalActivity.active.value ||
+      ModalRoute.isCurrentOf(context) == false;
+
+  void _cancelControlsHide() {
+    _controlsHideTimer?.cancel();
+    _controlsHideTimer = null;
+  }
+
+  void _scheduleControlsHide() {
+    if (!_hoverControls && !_tapRevealedControls) return;
+    if (_controlsHideBlocked) {
+      _cancelControlsHide();
       return;
     }
-    _hoverHideTimer = Timer(const Duration(milliseconds: 350), () {
-      _hoverHideTimer = null;
-      // A menu/dialog still needs the toolbar that owns its pending action.
-      if (!mounted ||
-          _pointerInControls ||
-          _mouseDown ||
-          CNModalActivity.active.value ||
-          ModalRoute.isCurrentOf(context) == false) {
-        return;
-      }
+    if (_controlsHideTimer != null) return;
+    final delay = _tapRevealedControls
+        ? Duration(seconds: widget.controlsAutoHideSeconds)
+        : const Duration(milliseconds: 350);
+    _controlsHideTimer = Timer(delay, () {
+      _controlsHideTimer = null;
+      if (!mounted || _controlsHideBlocked) return;
       setState(() {
         _hoverControls = false;
+        _tapRevealedControls = false;
         _scrubPage = null;
       });
     });
   }
 
   void _hoverAtReaderEdge(PointerEvent event, Size size) {
-    if (event.kind != PointerDeviceKind.mouse || event.buttons != 0) return;
-    _mouseDown = false;
-    if (!_focusMode) return;
+    if (event.kind != PointerDeviceKind.mouse) return;
     final y = event.localPosition.dy;
-    if (_canTapForFocusMode && (y <= 24 || y >= size.height - 24)) {
-      _hoverHideTimer?.cancel();
+    _pointerAtEdge =
+        event.buttons == 0 &&
+        _canTapForFocusMode &&
+        (y <= 24 || y >= size.height - 24);
+    if (_focusMode && _pointerAtEdge) {
       // Mouse movement within an edge must not rebuild the reader per pixel.
       if (!_hoverControls) setState(() => _hoverControls = true);
-    } else {
-      _scheduleHoverHide();
     }
+    _scheduleControlsHide();
   }
 
-  Widget _hoverControlsSurface(Widget child) => MouseRegion(
-    onEnter: (event) {
-      if (event.kind != PointerDeviceKind.mouse) return;
-      _pointerInControls = true;
-      _hoverHideTimer?.cancel();
-    },
-    onExit: (event) {
-      if (event.kind != PointerDeviceKind.mouse) return;
-      _pointerInControls = false;
-      _scheduleHoverHide();
-    },
-    child: child,
-  );
+  Widget _hoverControlsSurface(Widget child, {required bool top}) =>
+      MouseRegion(
+        onEnter: (event) {
+          if (event.kind != PointerDeviceKind.mouse) return;
+          _hoveredControlRegions.add(top);
+          _cancelControlsHide();
+        },
+        onExit: (event) {
+          if (event.kind != PointerDeviceKind.mouse) return;
+          _hoveredControlRegions.remove(top);
+          _scheduleControlsHide();
+        },
+        child: child,
+      );
 
   Widget _readerMouseRegion(Widget child) => KeyboardListener(
     focusNode: _focusNode,
@@ -2705,21 +3430,26 @@ Shift + ↑ / ↓  左转／右转当前页
       builder: (context, constraints) => MouseRegion(
         onEnter: (event) => _hoverAtReaderEdge(event, constraints.biggest),
         onHover: (event) => _hoverAtReaderEdge(event, constraints.biggest),
-        onExit: (_) => _scheduleHoverHide(),
+        onExit: (_) {
+          _pointerAtEdge = false;
+          _scheduleControlsHide();
+        },
         child: Listener(
           onPointerDown: (event) {
-            if (event.kind != PointerDeviceKind.mouse) return;
-            _mouseDown = true;
-            _hoverHideTimer?.cancel();
+            _cancelTrackpadHomeGesture();
+            _pointersDown.add(event.pointer);
+            _cancelControlsHide();
           },
-          onPointerUp: (event) =>
-              _hoverAtReaderEdge(event, constraints.biggest),
+          onPointerUp: (event) {
+            _pointersDown.remove(event.pointer);
+            _hoverAtReaderEdge(event, constraints.biggest);
+            _scheduleControlsHide();
+          },
           onPointerCancel: (event) {
-            if (event.kind != PointerDeviceKind.mouse) return;
-            _mouseDown = false;
-            _scheduleHoverHide();
+            _pointersDown.remove(event.pointer);
+            _scheduleControlsHide();
           },
-          child: child,
+          child: _trackpadHomeTransition(child),
         ),
       ),
     ),
@@ -2746,9 +3476,10 @@ Shift + ↑ / ↓  左转／右转当前页
     } catch (_) {
       if (!mounted || intent != fullscreen._intent) return;
       _setFocusMode(false);
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('无法进入全屏，请重试。')));
+        const CNNotice(title: '无法进入全屏，请重试。', kind: CNNoticeKind.error),
+      );
     } finally {
       fullscreen._opening = false;
     }
@@ -2759,18 +3490,21 @@ Shift + ↑ / ↓  左转／右转当前页
       await _fullscreen._exit();
     } catch (_) {
       if (!mounted || _leavingReader) return;
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('无法退出全屏，请使用系统全屏按钮。')));
+        const CNNotice(title: '无法退出全屏，请使用系统全屏按钮。', kind: CNNoticeKind.error),
+      );
     }
   }
 
-  void _handleKey(KeyEvent event) {
+  bool get _textInputFocused {
     final focused = FocusManager.instance.primaryFocus?.context;
-    if (focused?.widget is EditableText ||
-        focused?.findAncestorWidgetOfExactType<EditableText>() != null) {
-      return;
-    }
+    return focused?.widget is EditableText ||
+        focused?.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  void _handleKey(KeyEvent event) {
+    if (_textInputFocused) return;
     if (event is! KeyDownEvent ||
         CNModalActivity.active.value ||
         ModalRoute.of(context)?.isCurrent == false)
@@ -2789,12 +3523,17 @@ Shift + ↑ / ↓  左转／右转当前页
         return;
       }
     }
+    if (_canCancelOpening) {
+      if (event.logicalKey == LogicalKeyboardKey.escape)
+        unawaited(_closeReader());
+      return;
+    }
     switch (event.logicalKey) {
       case LogicalKeyboardKey.keyG:
         if (!_volumeBusy) unawaited(_openNavigator());
         return;
       case LogicalKeyboardKey.keyF:
-        if (!_volumeBusy) _setFocusMode(!_focusMode);
+        if (!_volumeBusy) _setFocusMode(!_focusMode || _tapRevealedControls);
         return;
       case LogicalKeyboardKey.keyN:
         if (widget.createAnnotation != null) {
@@ -2812,7 +3551,7 @@ Shift + ↑ / ↓  左转／右转当前页
           if (!_fullscreen._ownsFullscreen && !_fullscreen._opening) return;
         }
         _setFocusMode(false);
-        if (_supportsFullscreen) unawaited(_exitFullscreen());
+        if (_isNativeMacOS) unawaited(_exitFullscreen());
         if (_annotationMode) setState(() => _annotationMode = false);
         return;
       case LogicalKeyboardKey.equal:
@@ -2843,20 +3582,25 @@ Shift + ↑ / ↓  左转／右转当前页
     } else if (key == LogicalKeyboardKey.home) {
       _setPage(0);
     } else if (key == LogicalKeyboardKey.end) {
-      _setPage(widget.document.pages.length - 1);
+      _setPage(widget.document.pageCount - 1);
     }
   }
 
   @override
   void dispose() {
-    CNModalActivity.active.removeListener(_publishReadingPause);
+    CNModalActivity.active.removeListener(_modalActivityChanged);
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_trackpadHomeSubscription?.cancel());
+    if (_draft case final draft?) _releaseSpreadImage(draft);
     if (widget.fullscreenSession == null) _fullscreen.close();
     _sourceHighlightTimer?.cancel();
-    _hoverHideTimer?.cancel();
+    _cancelControlsHide();
+    _clearRecentControlTap();
     _leavingReader = true;
+    if (_canCancelOpening) widget.onCancelOpening?.call();
     _releasePageTurn();
     _pageReveal.dispose();
+    _trackpadHomePull.dispose();
     _transform.dispose();
     _focusNode.dispose();
     _pageController.dispose();
@@ -2884,7 +3628,11 @@ Shift + ↑ / ↓  左转／右转当前页
     super.dispose();
   }
 
-  PreferredSizeWidget _readerToolbar(String title, bool compact) {
+  PreferredSizeWidget _readerToolbar(
+    String title,
+    bool compact, {
+    required bool liveGlass,
+  }) {
     final palette = CNPalette.of(context);
     final toolbarButton = compact
         ? CNCompactWindowToolbar.buttonStyle(
@@ -2911,8 +3659,14 @@ Shift + ↑ / ↓  左转／右转当前页
         icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
       ),
       _readingLayoutMenu(toolbarButton),
+      IconButton(
+        tooltip: '亮度与色调',
+        onPressed: _volumeBusy ? null : _openReadingBrightness,
+        style: toolbarButton,
+        icon: Icon(CupertinoIcons.sun_max, size: iconSize),
+      ),
       _rotationMenu(toolbarButton),
-      if (_supportsFullscreen)
+      if (_isNativeMacOS)
         IconButton(
           tooltip: '全屏沉浸',
           onPressed: _volumeBusy ? null : _enterFullscreenFocus,
@@ -2933,6 +3687,9 @@ Shift + ↑ / ↓  左转／右转当前页
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
+        // Paged reading reserves its live material for the scrubber.
+        glassActionsEnabled: liveGlass,
+        liveGlassActions: _layout == ReaderLayout.continuous,
       );
     } else {
       toolbar = CNGlassAppBar(
@@ -2966,22 +3723,31 @@ Shift + ↑ / ↓  左转／右转当前页
     }
     return PreferredSize(
       preferredSize: toolbar.preferredSize,
-      child: _hoverControlsSurface(toolbar),
+      child: _hoverControlsSurface(toolbar, top: true),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     _reportReadingPause();
-    final current = widget.document.pages[_page];
+    _scheduleControlsHide();
+    final current = widget.document.pageAt(_page);
     final compactToolbar = CNCompactWindowToolbar.available;
     final background = _readerBackground;
+    // The foreground menu or sheet can use the glass surface while it is open.
+    final liveGlass =
+        ModalRoute.isCurrentOf(context) != false && _nativePanelDepth == 0;
     // Continuous pages are built lazily; group regions by stable identity once
     // instead of matching every annotation against every page in the book.
     final pageRegions = <PageId, List<NormalizedRect>>{};
     for (final annotation in [..._annotations, if (_draft != null) _draft!]) {
       if (annotation.region case final region?) {
-        (pageRegions[annotation.pageId] ??= []).add(region);
+        if (annotation.spread case final spread?) {
+          (pageRegions[spread.left.pageId] ??= []).add(spread.left.region);
+          (pageRegions[spread.right.pageId] ??= []).add(spread.right.region);
+        } else {
+          (pageRegions[annotation.pageId] ??= []).add(region);
+        }
       }
     }
     return PopScope(
@@ -2999,7 +3765,11 @@ Shift + ↑ / ↓  左转／右转当前页
           extendBodyBehindAppBar: true,
           backgroundColor: background,
           appBar: _controlsVisible
-              ? _readerToolbar(widget.title ?? current.name, compactToolbar)
+              ? _readerToolbar(
+                  widget.title ?? current.name,
+                  compactToolbar,
+                  liveGlass: liveGlass,
+                )
               : null,
           body: _withAnnotationEditor(
             Stack(
@@ -3099,12 +3869,19 @@ Shift + ↑ / ↓  左转／右转当前页
                                           pages: pages,
                                           builder: (context, pageSnapshot, retry) {
                                             if (pageSnapshot.hasError) {
+                                              _settleOpening(
+                                                pages,
+                                                failed: true,
+                                              );
                                               return _pageFailure(
                                                 pageSnapshot.error,
                                                 retry,
                                               );
                                             }
                                             if (!pageSnapshot.hasData) {
+                                              if (_openingPagePending) {
+                                                return const SizedBox.shrink();
+                                              }
                                               return const Center(
                                                 child:
                                                     CircularProgressIndicator(),
@@ -3178,15 +3955,20 @@ Shift + ↑ / ↓  左转／右转当前页
                               borderRadius: CNRadius.control,
                               child: _volumeEnd(),
                             ),
-                          _PageScrubber(
+                          ReaderPageScrubber(
+                            glass:
+                                liveGlass && _layout != ReaderLayout.continuous,
                             previews: _previewCache,
                             rotationFor: (page) =>
                                 _rotationFor(page).quarterTurns,
                             page: _scrubPage ?? _page,
                             pageLabel: _scrubPage == null
                                 ? _pageLabel
-                                : '${_scrubPage! + 1} / ${widget.document.pages.length}',
-                            direction: _direction,
+                                : '${_scrubPage! + 1} / ${widget.document.pageCount}',
+                            doublePage: _usesSpreads,
+                            splitWidePages: _splitWidePages,
+                            rightToLeft:
+                                _direction == ComicReadingDirection.rightToLeft,
                             showVolumeControls:
                                 widget.onPreviousVolume != null ||
                                 widget.onNextVolume != null ||
@@ -3208,7 +3990,7 @@ Shift + ↑ / ↓  左转／右转当前页
                             onNext: _atLastStep && !_hasVolumeEnd
                                 ? null
                                 : _nextReadingStep,
-                            pageCount: widget.document.pages.length,
+                            pageCount: widget.document.pageCount,
                             onChanged: (page) =>
                                 setState(() => _scrubPage = page),
                             onChangeEnd: (page) {
@@ -3218,9 +4000,16 @@ Shift + ↑ / ↓  左转／右转当前页
                           ),
                         ],
                       ),
+                      top: false,
                     ),
                   ),
                 ],
+                if (_openingPagePending && !_volumeBusy)
+                  ReaderOpeningIndicator(
+                    title: widget.title,
+                    onCancel: _canCancelOpening ? _closeReader : null,
+                    blockBackground: _canCancelOpening,
+                  ),
                 if (_lookupOnly || _annotationMode || _volumeBusy)
                   Positioned(
                     top: 0,
@@ -3264,9 +4053,7 @@ Shift + ↑ / ↓  左转／右转当前页
                               child: Padding(
                                 padding: const EdgeInsets.all(8),
                                 child: Text(
-                                  _quickCapture
-                                      ? '拖动框选画面后直接收藏 · 按 Esc 取消选区'
-                                      : '拖动框选画面，在侧栏记录笔记 · 按 Esc 取消选区',
+                                  _captureHint,
                                   style: TextStyle(
                                     fontSize: 12,
                                     color: CNPalette.of(context).textSecondary,
@@ -3428,6 +4215,131 @@ Shift + ↑ / ↓  左转／右转当前页
     ),
   );
 
+  bool get _canOpenPageContextMenu =>
+      mounted &&
+      _isNativeMacOS &&
+      _applicationActive &&
+      !_readerInteractionBlocked &&
+      !_openingPagePending &&
+      !_fullscreen._opening &&
+      !_interactivePageTurn &&
+      _pageTurnFrame == null &&
+      _animatedPosition == null &&
+      _scrubPage == null &&
+      _pageTapPointer == null &&
+      !_trackpadHomeDirectionLocked &&
+      !_trackpadHomeCompleting &&
+      ModalRoute.isCurrentOf(context) != false;
+
+  Future<void> _showClickedPageMenu(Offset point) async {
+    if (!_canOpenPageContextMenu) return;
+    final pages = _layout == ReaderLayout.continuous
+        ? _continuousImages.keys
+        : _pagesFor(_page);
+    for (final page in pages) {
+      if (_geometryFor(page)?.containsGlobal(point) ?? false) {
+        await _openPageContextMenu(page, point);
+        return;
+      }
+    }
+  }
+
+  Future<void> _openPageContextMenu(int page, Offset point) async {
+    if (!_canOpenPageContextMenu ||
+        page < 0 ||
+        page >= widget.document.pageCount) {
+      return;
+    }
+    final canSaveNotes =
+        widget.createAnnotation != null && widget.onSaveAnnotation != null;
+    final action = await cnShowMenu<_ReaderPageAction>(
+      context: context,
+      globalPosition: point,
+      semanticLabel: '第 ${page + 1} 页操作',
+      items: [
+        _pageActionItem(
+          _ReaderPageAction.export,
+          CupertinoIcons.square_arrow_down,
+        ),
+        if (canSaveNotes) ...[
+          const PopupMenuDivider(height: 8),
+          if (widget.annotationEditorBuilder != null)
+            _pageActionItem(_ReaderPageAction.note, CupertinoIcons.doc_text),
+          _pageActionItem(_ReaderPageAction.bookmark, CupertinoIcons.bookmark),
+        ],
+      ],
+    );
+    if (!_canOpenPageContextMenu) return;
+    switch (action) {
+      case _ReaderPageAction.export:
+        await _exportPageImage(page);
+      case _ReaderPageAction.note:
+        await _capture(page, null, kind: AnnotationKind.pageNote);
+      case _ReaderPageAction.bookmark:
+        await _capture(page, null, kind: AnnotationKind.bookmark);
+      case null:
+        break;
+    }
+  }
+
+  PopupMenuItem<_ReaderPageAction> _pageActionItem(
+    _ReaderPageAction action,
+    IconData icon,
+  ) => PopupMenuItem(
+    value: action,
+    child: Row(
+      children: [
+        Icon(icon, size: 16),
+        const SizedBox(width: 10),
+        Text(action.label),
+      ],
+    ),
+  );
+
+  Future<void> _exportPageImage(int page) async {
+    if (!_canOpenPageContextMenu ||
+        page < 0 ||
+        page >= widget.document.pageCount) {
+      return;
+    }
+    final rotation = _rotationFor(page).quarterTurns;
+    final title = String.fromCharCodes(
+      (widget.title ?? '')
+          .replaceAll(RegExp(r'[/\\:\x00-\x1f\x7f]'), ' ')
+          .trim()
+          .runes
+          .take(45),
+    );
+    final filename = '${title.isEmpty ? '漫画' : title} · 第 ${page + 1} 页.png';
+    setState(() => _sharingPage = true);
+    try {
+      // A visible half still belongs to the original, unsplit source page.
+      final bytes = await _bytesForPage(page);
+      if (!mounted || _leavingReader || _volumeBusy) return;
+      final png = await encodeReaderShareImage(
+        [bytes],
+        quarterTurns: [rotation],
+      );
+      if (!mounted ||
+          _leavingReader ||
+          _volumeBusy ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      final saved = await _readerShare.invokeMethod<bool>('exportPageImage', {
+        'png': png,
+        'filename': filename,
+      });
+      if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
+    } on PlatformException catch (error) {
+      _shareMessage(error.message ?? '无法导出页面图片，请重试。', CNNoticeKind.error);
+    } catch (_) {
+      _shareMessage('无法导出页面图片，请重试。', CNNoticeKind.error);
+    } finally {
+      if (mounted) setState(() => _sharingPage = false);
+    }
+  }
+
   Widget _shareMenu(
     ButtonStyle? toolbarButton,
   ) => CNPopupMenuButton<_ReaderShareAction>(
@@ -3441,7 +4353,7 @@ Shift + ↑ / ↓  左转／右转当前页
       size: toolbarButton == null ? null : 14,
     ),
     itemBuilder: (_) => [
-      if (_supportsFullscreen) ...[
+      if (_isNativeMacOS) ...[
         _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
         _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
         const PopupMenuDivider(height: 8),
@@ -3492,7 +4404,7 @@ Shift + ↑ / ↓  左转／右转当前页
           ? _shareNotes(pages)
           : null;
       if (text == '') {
-        _shareMessage('所选页面没有可分享的文字笔记。');
+        _shareMessage('所选页面没有可分享的文字笔记。', CNNoticeKind.info);
         return;
       }
       final bytes = await Future.wait(pages.map(_bytesForPage));
@@ -3530,17 +4442,17 @@ Shift + ↑ / ↓  左转／右转当前页
           });
         case _ReaderShareAction.photos:
           await _readerShare.invokeMethod<void>('saveToPhotos', {'png': png});
-          _shareMessage('已存入相册。');
+          _shareMessage('已存入相册。', CNNoticeKind.success);
         case _ReaderShareAction.copy:
           await _imageClipboard.invokeMethod<void>('writeImage', {'png': png});
-          _shareMessage('已复制漫画图片。');
+          _shareMessage('已复制漫画图片。', CNNoticeKind.success);
         case _ReaderShareAction.preview:
           break;
       }
     } on PlatformException catch (error) {
-      _shareMessage(error.message ?? '无法完成此操作，请重试。');
+      _shareMessage(error.message ?? '无法完成此操作，请重试。', CNNoticeKind.error);
     } catch (_) {
-      _shareMessage('无法处理漫画图片，请重试。');
+      _shareMessage('无法处理漫画图片，请重试。', CNNoticeKind.error);
     } finally {
       if (mounted) setState(() => _sharingPage = false);
     }
@@ -3579,11 +4491,9 @@ Shift + ↑ / ↓  左转／右转当前页
     return sections.join('\n\n');
   }
 
-  void _shareMessage(String message) {
+  void _shareMessage(String message, CNNoticeKind kind) {
     if (!mounted || _leavingReader) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    cnShowNotice(context, CNNotice(title: message, kind: kind));
   }
 
   Future<void> _viewFullPage(List<int> pages) async {
@@ -3592,59 +4502,64 @@ Shift + ↑ / ↓  左转／右转当前页
     await showDialog<void>(
       context: context,
       // Keep the original viewport and its draft mounted behind the preview.
-      builder: (context) => Dialog(
+      builder: (context) => CNDialog(
         key: const ValueKey('reader-full-page-preview'),
-        insetPadding: const EdgeInsets.all(24),
-        child: Column(
+        insetPadding: const EdgeInsets.all(32),
+        constraints: const BoxConstraints(maxWidth: 1040, maxHeight: 780),
+        scrollable: false,
+        titlePadding: const EdgeInsets.fromLTRB(18, 10, 12, 8),
+        contentPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        title: Row(
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                tooltip: '关闭整页预览',
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.close),
-              ),
-            ),
-            Expanded(
-              child: FutureBuilder<List<Uint8List>>(
-                future: bytes,
-                builder: (_, snapshot) {
-                  if (snapshot.hasError) {
-                    return Center(child: Text(_pageError(snapshot.error)));
-                  }
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  return InteractiveViewer(
-                    maxScale: 5,
-                    child: Row(
-                      textDirection: TextDirection.ltr,
-                      children: [
-                        for (var index = 0; index < pages.length; index++)
-                          Expanded(
-                            child: Center(
-                              child: RotatedBox(
-                                quarterTurns: _rotationFor(
-                                  pages[index],
-                                ).quarterTurns,
-                                child: Image(
-                                  image: _readerImages.image(
-                                    snapshot.data![index],
-                                    width: width,
-                                  ),
-                                  fit: BoxFit.contain,
-                                  filterQuality: FilterQuality.medium,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
+            const Expanded(child: Text('整页预览')),
+            IconButton(
+              tooltip: '关闭整页预览',
+              style: CNCompactWindowToolbar.buttonStyle(context),
+              onPressed: () => Navigator.pop(context),
+              icon: const Icon(CupertinoIcons.xmark, size: 14),
             ),
           ],
+        ),
+        content: SizedBox(
+          width: 1040,
+          height: 720,
+          child: FutureBuilder<List<Uint8List>>(
+            future: bytes,
+            builder: (_, snapshot) {
+              if (snapshot.hasError) {
+                return Center(child: Text(_pageError(snapshot.error)));
+              }
+              if (!snapshot.hasData) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              return InteractiveViewer(
+                maxScale: 5,
+                child: Row(
+                  textDirection: TextDirection.ltr,
+                  children: [
+                    for (var index = 0; index < pages.length; index++)
+                      Expanded(
+                        child: Center(
+                          child: RotatedBox(
+                            quarterTurns: _rotationFor(
+                              pages[index],
+                            ).quarterTurns,
+                            child: Image(
+                              image: _readerImages.image(
+                                snapshot.data![index],
+                                width: width,
+                              ),
+                              fit: BoxFit.contain,
+                              filterQuality: FilterQuality.medium,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
         ),
       ),
     );
@@ -3681,7 +4596,11 @@ Shift + ↑ / ↓  左转／右转当前页
 
   Widget _sourceHighlight(int page, {bool split = false}) {
     final note = widget.sourceAnnotation;
-    final region = note?.region;
+    final primary = note != null && _annotationMatchesPage(note, page);
+    final region = note?.kind != AnnotationKind.region
+        ? null
+        : note?.spread?.pageFor(_pageIdAt(page))?.region ??
+              (primary ? note.region : null);
     final activeSplit =
         split &&
         _splitWidePages &&
@@ -3691,8 +4610,7 @@ Shift + ↑ / ↓  左转／右转当前页
     if (!_sourceHighlightVisible ||
         note == null ||
         region == null ||
-        note.documentId != widget.document.id ||
-        !_annotationMatchesPage(note, page)) {
+        note.documentId != widget.document.id) {
       return const SizedBox.shrink();
     }
     final regions = _displayRegions(page, [region], split: activeSplit);
@@ -3702,7 +4620,8 @@ Shift + ↑ / ↓  左转／右转当前页
       child: IgnorePointer(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            if (!_sourceHighlightStarted &&
+            if (primary &&
+                !_sourceHighlightStarted &&
                 constraints.maxWidth > 0 &&
                 constraints.maxHeight > 0) {
               _sourceHighlightStarted = true;
@@ -3723,10 +4642,14 @@ Shift + ↑ / ↓  左转／右转当前页
                   height:
                       constraints.maxHeight * (visible.bottom - visible.top),
                   child: Semantics(
-                    key: const ValueKey('source-region-highlight'),
+                    key: ValueKey(
+                      primary
+                          ? 'source-region-highlight'
+                          : 'source-region-highlight-companion',
+                    ),
                     label: '笔记来源选区',
                     child: DecoratedBox(
-                      key: _sourceRegionKey,
+                      key: primary ? _sourceRegionKey : null,
                       decoration: BoxDecoration(
                         color: const Color(0xffffc54b).withValues(alpha: .22),
                         border: Border.all(
@@ -3750,11 +4673,11 @@ Shift + ↑ / ↓  左转／右转当前页
     final first = pages.reduce((a, b) => a < b ? a : b);
     final last = pages.reduce((a, b) => a > b ? a : b);
     if (_splitWidePages && _currentPageIsWide && pages.length == 1) {
-      return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pages.length}';
+      return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pageCount}';
     }
     return pages.length == 1
-        ? '${pages.first + 1} / ${widget.document.pages.length}'
-        : '${first + 1}-${last + 1} / ${widget.document.pages.length}';
+        ? '${pages.first + 1} / ${widget.document.pageCount}'
+        : '${first + 1}-${last + 1} / ${widget.document.pageCount}';
   }
 
   void _updateContinuousPage() {
@@ -3781,36 +4704,55 @@ Shift + ↑ / ↓  左转／右转当前页
     List<int> pages,
     List<Uint8List> bytes,
     Map<PageId, List<NormalizedRect>> pageRegions,
-  ) => Row(
-    mainAxisSize: MainAxisSize.min,
-    // The layout engine already supplies pages in physical left-to-right order.
-    textDirection: TextDirection.ltr,
-    children: [
-      for (var index = 0; index < pages.length; index++)
-        Flexible(
-          child: Stack(
-            fit: StackFit.passthrough,
-            children: [
-              _pageVisual(bytes[index], pages.length, pages[index]),
-              Positioned.fill(
-                child: AnnotationCanvas(
-                  enabled: _annotationMode && !_volumeBusy,
-                  regions: _displayRegions(
-                    pages[index],
-                    pageRegions[_pageIdAt(pages[index])] ?? const [],
-                  ),
-                  onRegionCreated: (region) => _capture(
-                    pages[index],
-                    _regionOnSourcePage(pages[index], region),
+  ) {
+    final spreadSelection = pages.length == 2 && _supportsSpreadCapture;
+    final strip = Row(
+      mainAxisSize: MainAxisSize.min,
+      // The layout engine already supplies pages in physical left-to-right order.
+      textDirection: TextDirection.ltr,
+      children: [
+        for (final (index, page) in pages.indexed)
+          Flexible(
+            child: Stack(
+              fit: StackFit.passthrough,
+              children: [
+                _pageVisual(bytes[index], pages.length, page),
+                Positioned.fill(
+                  child: AnnotationCanvas(
+                    enabled:
+                        !spreadSelection && _annotationMode && !_volumeBusy,
+                    regions: _displayRegions(
+                      page,
+                      pageRegions[_pageIdAt(page)] ?? const [],
+                    ),
+                    onRegionCreated: (region) =>
+                        _capture(page, _regionOnSourcePage(page, region)),
                   ),
                 ),
-              ),
-              _sourceHighlight(pages[index], split: true),
-            ],
+                _sourceHighlight(page, split: true),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (!spreadSelection || !_annotationMode || !_canCapture) return strip;
+    return Stack(
+      children: [
+        strip,
+        Positioned.fill(
+          child: Builder(
+            builder: (context) => AnnotationCanvas(
+              key: const ValueKey('reader-spread-selection'),
+              enabled: true,
+              dragStartBehavior: DragStartBehavior.down,
+              onRegionCreated: (region) =>
+                  _captureSpreadSelection(context, pages, region),
+            ),
           ),
         ),
-    ],
-  );
+      ],
+    );
+  }
 
   List<NormalizedRect> _displayRegions(
     int page,
@@ -3848,18 +4790,17 @@ Shift + ↑ / ↓  左转／右转当前页
     return _rotationFor(page).toSourceRect(display);
   }
 
-  double get _splitSourceStart {
-    final firstIsLeft =
-        (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
-    final halfIsLeft = _splitHalf == 0 ? firstIsLeft : !firstIsLeft;
-    return halfIsLeft ? 0 : .5;
-  }
+  bool get _firstSplitHalfIsLeft =>
+      (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
+
+  int _splitHalfFromLeft(int readingHalf) =>
+      _firstSplitHalfIsLeft ? readingHalf : 1 - readingHalf;
+
+  double get _splitSourceStart => _splitHalfFromLeft(_splitHalf) / 2;
 
   int _halfFor(double originalX) {
     if ((originalX - .5).abs() < 1e-6) return _splitHalf;
-    final firstIsLeft =
-        (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
-    return (originalX < .5) == firstIsLeft ? 0 : 1;
+    return (originalX < .5) == _firstSplitHalfIsLeft ? 0 : 1;
   }
 
   void _onPageAspectRatioDetected(int page, double ratio) {
@@ -3917,33 +4858,40 @@ Shift + ↑ / ↓  左转／右转当前页
         !_usesSpreads &&
         pageCount == 1 &&
         _layout != ReaderLayout.continuous) {
-      return _SplitWidePageImage(
-        imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-        imageProvider: _readerImages.image(bytes, width: cacheWidth),
-        rotation: rotation,
-        fit: _fit.boxFit,
-        direction: _direction,
-        swapHalves: _swapSplitHalves,
-        half: _interactivePageTurn && pageIndex == _interactivePreviewPage
-            ? (_interactivePreviewHalf ?? _splitHalf)
-            : _splitHalf,
-        onAspectRatioChanged: (ratio) =>
-            _onPageAspectRatioDetected(pageIndex, ratio),
-        onPaintReady: () => _onPagePaintReady(pageIndex),
+      final readingHalf =
+          _interactivePageTurn && pageIndex == _interactivePreviewPage
+          ? (_interactivePreviewHalf ?? _splitHalf)
+          : _splitHalf;
+      return _tonePage(
+        _SplitWidePageImage(
+          imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+          imageProvider: _readerImages.image(bytes, width: cacheWidth),
+          rotation: rotation,
+          fit: _fit.boxFit,
+          halfFromLeft: _splitHalfFromLeft(readingHalf),
+          onAspectRatioChanged: (ratio) =>
+              _onPageAspectRatioDetected(pageIndex, ratio),
+          onPaintReady: () => _onPagePaintReady(pageIndex),
+          onPaintFailed: () => _settleOpening([pageIndex], failed: true),
+          showLoadingIndicator: !_openingPagePending,
+        ),
       );
     }
-    return RotatedBox(
-      quarterTurns: rotation.quarterTurns,
-      child: Image(
-        image: _readerImages.image(bytes, width: cacheWidth),
-        key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-        fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
-        excludeFromSemantics: true,
-        filterQuality: FilterQuality.medium,
-        frameBuilder: (_, child, frame, _) {
-          if (frame != null) _onPagePaintReady(pageIndex);
-          return child;
-        },
+    return _tonePage(
+      RotatedBox(
+        quarterTurns: rotation.quarterTurns,
+        child: Image(
+          image: _readerImages.image(bytes, width: cacheWidth),
+          key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
+          fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
+          excludeFromSemantics: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, error, _) => _pageImageFailure(pageIndex, error),
+          frameBuilder: (_, child, frame, _) {
+            if (frame != null) _onPagePaintReady(pageIndex);
+            return child;
+          },
+        ),
       ),
     );
   }
@@ -3956,7 +4904,35 @@ Shift + ↑ / ↓  左转／右转当前页
           _ => fit,
         };
 
+  late bool _openingPagePending;
+  final _openingPainted = <int>{};
+  bool get _canCancelOpening =>
+      _openingPagePending && widget.onCancelOpening != null;
+
+  void _settleOpening(List<int> pages, {bool failed = false}) {
+    if (!_openingPagePending) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_openingPagePending || _leavingReader) return;
+      final visible = _layout == ReaderLayout.continuous
+          ? [_page]
+          : _pagesFor(_page);
+      if (!failed) _openingPainted.addAll(pages);
+      if (!visible.every(_openingPainted.contains) &&
+          !(failed && pages.any(visible.contains))) {
+        return;
+      }
+      if (!failed && _canCancelOpening) _reportInitialProgress();
+      setState(() => _openingPagePending = false);
+    });
+  }
+
+  Widget _pageImageFailure(int page, Object error) {
+    _settleOpening([page], failed: true);
+    return Center(child: Text(_pageError(error), textAlign: TextAlign.center));
+  }
+
   void _onPagePaintReady(int page) {
+    if (_openingPagePending) _settleOpening([page]);
     final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -3984,6 +4960,7 @@ Shift + ↑ / ↓  左转／右转当前页
     if (timing == null || timing.page != page || _page != page) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
+          _leavingReader ||
           _page != page ||
           !identical(_pageTiming?.clock, timing.clock)) {
         return;
@@ -4002,13 +4979,16 @@ Shift + ↑ / ↓  左转／右转当前页
     final physics = _zoomScale > 1.01
         ? const NeverScrollableScrollPhysics()
         : null;
+    // Short placeholders can mount pages that will end up offscreen after
+    // the opening image is decoded. Keep the target's slot and scroll anchor.
+    final limitOpeningPages = _canCancelOpening && !_sourceCentered;
     if (!_sourceCentered && _continuousOrigin == 0) {
       return ListView.builder(
         key: const ValueKey(0),
         controller: _continuousController,
         padding: EdgeInsets.zero,
         physics: physics,
-        itemCount: widget.document.pageCount,
+        itemCount: limitOpeningPages ? 1 : widget.document.pageCount,
         itemBuilder: (_, index) => _continuousItem(index, pageRegions),
       );
     }
@@ -4026,14 +5006,17 @@ Shift + ↑ / ↓  左转／右转当前页
           SliverList(
             delegate: SliverChildBuilderDelegate(
               (_, index) => _continuousItem(origin - index - 1, pageRegions),
-              childCount: origin,
+              childCount: limitOpeningPages ? 0 : origin,
             ),
           ),
         SliverList(
           key: _sourceCenterKey,
           delegate: SliverChildBuilderDelegate(
             (_, index) => _continuousItem(origin + index, pageRegions),
-            childCount: widget.document.pageCount - origin,
+            // Keep the next page available for an immediate forward scroll.
+            childCount: limitOpeningPages
+                ? math.min(2, widget.document.pageCount - origin)
+                : widget.document.pageCount - origin,
           ),
         ),
       ],
@@ -4048,15 +5031,19 @@ Shift + ↑ / ↓  左转／右转当前页
     cache: _pageCache,
     pages: [index],
     builder: (context, snapshot, retry) {
-      if (!snapshot.hasData)
+      if (!snapshot.hasData) {
+        if (snapshot.hasError) _settleOpening([index], failed: true);
         return SizedBox(
           height: 240,
           child: Center(
             child: snapshot.hasError
                 ? _pageFailure(snapshot.error, retry)
+                : _openingPagePending
+                ? null
                 : const CircularProgressIndicator(),
           ),
         );
+      }
       final page = _continuousPage(index, snapshot.data!.single, pageRegions);
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
       return Column(
@@ -4066,7 +5053,7 @@ Shift + ↑ / ↓  左转／右转当前页
             _volumeEnd(),
             SizedBox(
               height:
-                  _PageScrubber.overlayHeight +
+                  ReaderPageScrubber.overlayHeight +
                   MediaQuery.paddingOf(context).bottom,
             ),
           ],
@@ -4089,40 +5076,44 @@ Shift + ↑ / ↓  左转／右转当前页
             final rotation = _rotationFor(page);
             return Stack(
               children: [
-                RotatedBox(
-                  quarterTurns: rotation.quarterTurns,
-                  child: Image(
-                    image: _readerImages.image(
-                      bytes,
-                      width: _cacheWidth(context),
+                _tonePage(
+                  RotatedBox(
+                    quarterTurns: rotation.quarterTurns,
+                    child: Image(
+                      image: _readerImages.image(
+                        bytes,
+                        width: _cacheWidth(context),
+                      ),
+                      key: _continuousImages.putIfAbsent(page, GlobalKey.new),
+                      fit: _fitForRotation(
+                        BoxFit.fitWidth,
+                        rotation.quarterTurns,
+                      ),
+                      excludeFromSemantics: true,
+                      width: rotation.quarterTurns.isEven
+                          ? double.infinity
+                          : null,
+                      height: rotation.quarterTurns.isOdd
+                          ? constraints.maxWidth
+                          : null,
+                      filterQuality: FilterQuality.medium,
+                      errorBuilder: (_, error, _) =>
+                          _pageImageFailure(page, error),
+                      frameBuilder: (context, child, frame, synchronous) {
+                        final ready = frame != null;
+                        if (page == widget.document.pageCount - 1 &&
+                            _hasVolumeEnd &&
+                            ready != _continuousLastImageReady) {
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted && ready != _continuousLastImageReady) {
+                              setState(() => _continuousLastImageReady = ready);
+                            }
+                          });
+                        }
+                        if (ready) _onPagePaintReady(page);
+                        return child;
+                      },
                     ),
-                    key: _continuousImages.putIfAbsent(page, GlobalKey.new),
-                    fit: _fitForRotation(
-                      BoxFit.fitWidth,
-                      rotation.quarterTurns,
-                    ),
-                    excludeFromSemantics: true,
-                    width: rotation.quarterTurns.isEven
-                        ? double.infinity
-                        : null,
-                    height: rotation.quarterTurns.isOdd
-                        ? constraints.maxWidth
-                        : null,
-                    filterQuality: FilterQuality.medium,
-                    frameBuilder: (context, child, frame, synchronous) {
-                      final ready = frame != null;
-                      if (page == widget.document.pageCount - 1 &&
-                          _hasVolumeEnd &&
-                          ready != _continuousLastImageReady) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && ready != _continuousLastImageReady) {
-                            setState(() => _continuousLastImageReady = ready);
-                          }
-                        });
-                      }
-                      if (ready) _onPagePaintReady(page);
-                      return child;
-                    },
                   ),
                 ),
                 Positioned.fill(
@@ -4258,6 +5249,15 @@ class _ViewportPageBytesState extends State<_ViewportPageBytes> {
   );
 }
 
+enum _ReaderPageAction {
+  export('导出此页图片…'),
+  note('整页笔记'),
+  bookmark('页面书签');
+
+  const _ReaderPageAction(this.label);
+  final String label;
+}
+
 enum _ReaderShareAction {
   image('分享图片…'),
   notes('分享图片和笔记…'),
@@ -4284,6 +5284,7 @@ enum _ReaderCapture {
   quick('收藏画面'),
   region('画面笔记', shortcut: 'N'),
   page('整页笔记', shortcut: 'P'),
+  spread('双页整页笔记'),
   bookmark('页面书签'),
   cancel('退出批注模式');
 
@@ -4307,100 +5308,79 @@ enum ReaderFit {
   };
 }
 
+class _TrackpadHomeIndicator extends StatelessWidget {
+  const _TrackpadHomeIndicator({
+    required this.down,
+    required this.distance,
+    required this.progress,
+  });
+
+  final bool down;
+  final double distance;
+  final double progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final ready = progress >= 1;
+    final color = ready ? palette.accent : palette.textPrimary;
+    final center = math.min(distance / 2, 58.0);
+    final size = math.min(distance * .63, 32.0);
+    return IgnorePointer(
+      child: ColoredBox(
+        color: palette.canvas,
+        child: Align(
+          alignment: down ? Alignment.topCenter : Alignment.centerLeft,
+          child: Padding(
+            padding: down
+                ? EdgeInsets.only(top: center - size / 2)
+                : EdgeInsets.only(left: center - size / 2),
+            child: SizedBox.square(
+              dimension: size,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  CircularProgressIndicator(
+                    key: const ValueKey('reader-return-progress'),
+                    value: progress,
+                    color: color,
+                    backgroundColor: palette.textSecondary.withValues(
+                      alpha: .24,
+                    ),
+                    strokeWidth: math.min(size / 5, 2.5),
+                    strokeCap: StrokeCap.round,
+                    semanticsLabel: ready ? '松手返回主页' : '返回主页',
+                  ),
+                  ExcludeSemantics(
+                    child: Icon(
+                      ready ? Icons.check_rounded : Icons.home_outlined,
+                      color: color,
+                      size: size * .52,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 enum ReaderLayout { horizontal, vertical, continuous }
 
 enum ComicReadingDirection { leftToRight, rightToLeft }
 
 typedef _ReaderAnchor = ({int page, PageId id, Offset point});
-
-class _ReaderImageGeometry {
-  const _ReaderImageGeometry(
-    this.box,
-    this.source,
-    this.destination, {
-    this.rotation,
-  });
-
-  final RenderBox box;
-  final Rect source;
-  final Rect destination;
-  final ReaderPageRotation? rotation;
-
-  static _ReaderImageGeometry? from(BuildContext? context) {
-    final box = context?.findRenderObject();
-    if (box is! RenderBox ||
-        !box.attached ||
-        !box.hasSize ||
-        box.size.isEmpty) {
-      return null;
-    }
-    final painter = box is RenderCustomPaint ? box.painter : null;
-    if (painter is _SplitHalfPainter) {
-      return _ReaderImageGeometry(
-        box,
-        Rect.fromLTWH(painter.half / 2, 0, .5, 1),
-        Offset.zero & box.size,
-        rotation: painter.rotation,
-      );
-    }
-    if (box is! RenderImage || box.image == null) return null;
-    final image = box.image!;
-    final size = Size(image.width / box.scale, image.height / box.scale);
-    final fitted = applyBoxFit(box.fit ?? BoxFit.scaleDown, size, box.size);
-    final alignment = box.alignment.resolve(box.textDirection);
-    final source = alignment.inscribe(fitted.source, Offset.zero & size);
-    return _ReaderImageGeometry(
-      box,
-      Rect.fromLTWH(
-        source.left / size.width,
-        source.top / size.height,
-        source.width / size.width,
-        source.height / size.height,
-      ),
-      alignment.inscribe(fitted.destination, Offset.zero & box.size),
-    );
-  }
-
-  Rect get globalBounds => Rect.fromPoints(
-    box.localToGlobal(destination.topLeft),
-    box.localToGlobal(destination.bottomRight),
-  );
-
-  Offset pointAt(Offset global) {
-    final local = box.globalToLocal(global);
-    final display = NormalizedPoint(
-      source.left +
-          source.width *
-              ((local.dx - destination.left) / destination.width).clamp(
-                0.0,
-                1.0,
-              ),
-      source.top +
-          source.height *
-              ((local.dy - destination.top) / destination.height).clamp(
-                0.0,
-                1.0,
-              ),
-    );
-    final sourcePoint = rotation?.toSourcePoint(display) ?? display;
-    return Offset(sourcePoint.x, sourcePoint.y);
-  }
-
-  Offset globalAt(Offset point) {
-    final sourcePoint = NormalizedPoint(point.dx, point.dy);
-    final display = rotation?.toDisplayPoint(sourcePoint) ?? sourcePoint;
-    return box.localToGlobal(
-      Offset(
-        destination.left +
-            destination.width *
-                ((display.x - source.left) / source.width).clamp(0.0, 1.0),
-        destination.top +
-            destination.height *
-                ((display.y - source.top) / source.height).clamp(0.0, 1.0),
-      ),
-    );
-  }
-}
+typedef _ReaderControlTap = ({
+  Offset position,
+  PointerDeviceKind kind,
+  bool focusMode,
+  bool revealed,
+  bool hovered,
+});
+typedef _SpreadCrop = ({int page, NormalizedRect source, Rect destination});
 
 class _SplitWidePageImage extends StatefulWidget {
   const _SplitWidePageImage({
@@ -4408,22 +5388,22 @@ class _SplitWidePageImage extends StatefulWidget {
     required this.imageProvider,
     required this.rotation,
     required this.fit,
-    required this.direction,
-    required this.half,
-    required this.swapHalves,
+    required this.halfFromLeft,
     required this.onAspectRatioChanged,
     required this.onPaintReady,
+    required this.onPaintFailed,
+    required this.showLoadingIndicator,
   });
 
   final GlobalKey imageKey;
   final ImageProvider imageProvider;
   final ReaderPageRotation rotation;
   final BoxFit fit;
-  final ComicReadingDirection direction;
-  final int half;
-  final bool swapHalves;
+  final int halfFromLeft;
   final ValueChanged<double> onAspectRatioChanged;
   final VoidCallback onPaintReady;
+  final VoidCallback onPaintFailed;
+  final bool showLoadingIndicator;
 
   @override
   State<_SplitWidePageImage> createState() => _SplitWidePageImageState();
@@ -4486,8 +5466,10 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
     final image = _image;
     if (image == null) {
       if (_failed) {
+        widget.onPaintFailed();
         return const Center(child: Icon(Icons.broken_image_outlined));
       }
+      if (!widget.showLoadingIndicator) return const SizedBox.shrink();
       return const Center(child: CircularProgressIndicator());
     }
     widget.onPaintReady();
@@ -4517,11 +5499,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
               quarterTurns: turns,
               sourceAspectRatio: image.width / image.height,
             ),
-            half:
-                (widget.direction == ComicReadingDirection.leftToRight) !=
-                    widget.swapHalves
-                ? widget.half
-                : 1 - widget.half,
+            half: widget.halfFromLeft,
           ),
         ),
       ),
@@ -4534,7 +5512,10 @@ class _SplitHalfPainter extends CustomPainter {
     required this.image,
     required this.half,
     required this.rotation,
+    this.colorFilter,
   });
+
+  final ColorFilter? colorFilter;
 
   final ui.Image image;
   final int half;
@@ -4563,7 +5544,9 @@ class _SplitHalfPainter extends CustomPainter {
     canvas.drawImage(
       image,
       Offset.zero,
-      Paint()..filterQuality = FilterQuality.medium,
+      Paint()
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = colorFilter,
     );
     canvas.restore();
   }
@@ -4572,363 +5555,8 @@ class _SplitHalfPainter extends CustomPainter {
   bool shouldRepaint(_SplitHalfPainter oldDelegate) =>
       oldDelegate.image != image ||
       oldDelegate.half != half ||
+      oldDelegate.colorFilter != colorFilter ||
       oldDelegate.rotation.quarterTurns != rotation.quarterTurns;
-}
-
-class _PageScrubber extends StatefulWidget {
-  static const barHeight = 38.0;
-  static const barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
-  static double get overlayHeight => barHeight + barPadding.vertical;
-
-  const _PageScrubber({
-    required this.previews,
-    required this.rotationFor,
-    required this.page,
-    required this.pageCount,
-    required this.onChanged,
-    required this.onChangeEnd,
-    required this.pageLabel,
-    required this.direction,
-    required this.onPrevious,
-    required this.onNext,
-    required this.showVolumeControls,
-    this.onPreviousVolume,
-    this.onNextVolume,
-    this.onChooseVolume,
-    this.previousVolumeTitle,
-    this.nextVolumeTitle,
-  });
-
-  final ReaderPreviewCache previews;
-  final int Function(int page) rotationFor;
-  final String pageLabel;
-  final ComicReadingDirection direction;
-  final VoidCallback? onPrevious, onNext;
-  final bool showVolumeControls;
-  final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
-  final String? previousVolumeTitle, nextVolumeTitle;
-  final int page;
-  final int pageCount;
-  final ValueChanged<int> onChanged;
-  final ValueChanged<int> onChangeEnd;
-
-  @override
-  State<_PageScrubber> createState() => _PageScrubberState();
-}
-
-// Keep the Material value indicator in the slider's semantics subtree while
-// the Navigator animates the reader route (flutter/flutter#190357).
-Widget _readerSliderOverlay(Slider slider) => Overlay.wrap(
-  alwaysSizeToContent: true,
-  clipBehavior: Clip.none,
-  child: slider,
-);
-
-class _PageScrubberState extends State<_PageScrubber> {
-  final _barStack = GlobalKey();
-  final _slider = GlobalKey();
-  Timer? _debounce;
-  int? _previewPage;
-  ui.Image? _previewImage;
-  ReaderPreviewRequest? _request;
-  bool _previewFailed = false;
-  bool _dragging = false;
-
-  bool get _rightToLeft =>
-      widget.direction == ComicReadingDirection.rightToLeft;
-
-  double _trackFraction(double fraction) =>
-      _rightToLeft ? 1 - fraction : fraction;
-
-  void _preview(double? value) {
-    final page = value?.round().clamp(0, widget.pageCount - 1);
-    if (_previewPage == page) return;
-    _debounce?.cancel();
-    _releasePreview();
-    setState(() {
-      _previewPage = page;
-      _previewFailed = false;
-      _previewImage = page == null ? null : widget.previews.cached(page);
-    });
-    if (page != null && _previewImage == null) {
-      _debounce = Timer(const Duration(milliseconds: 40), _loadPreview);
-    }
-  }
-
-  void _releasePreview() {
-    _request?.dispose();
-    _request = null;
-    _previewImage?.dispose();
-    _previewImage = null;
-  }
-
-  Future<void> _loadPreview() async {
-    final page = _previewPage;
-    if (page == null || !mounted) return;
-    final request = _request = widget.previews.request(page);
-    try {
-      final image = await request.future;
-      if (mounted && identical(_request, request) && _previewPage == page) {
-        setState(() => _previewImage = image);
-      } else {
-        image.dispose();
-      }
-    } catch (_) {
-      if (mounted && identical(_request, request) && _previewPage == page) {
-        setState(() => _previewFailed = true);
-      }
-    } finally {
-      request.dispose();
-      if (identical(_request, request)) _request = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _releasePreview();
-    super.dispose();
-  }
-
-  Widget _buildPreview(BuildContext context) {
-    final box = _slider.currentContext?.findRenderObject() as RenderBox?;
-    final bar = _barStack.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || bar == null || !bar.hasSize) {
-      return const SizedBox.shrink();
-    }
-    final origin = box.localToGlobal(Offset.zero);
-    final barOrigin = bar.localToGlobal(Offset.zero);
-    final width = MediaQuery.sizeOf(context).width;
-    final fraction = widget.pageCount > 1
-        ? (_previewPage ?? 0) / (widget.pageCount - 1)
-        : 0.0;
-    final trackInset = (box.size.width / 2).clamp(0.0, 24.0);
-    final left =
-        (origin.dx +
-                trackInset +
-                _trackFraction(fraction) * (box.size.width - 2 * trackInset) -
-                70)
-            .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
-    return Positioned(
-      left: left - barOrigin.dx,
-      top: (origin.dy - 214).clamp(8.0, double.infinity) - barOrigin.dy,
-      child: IgnorePointer(
-        child: Material(
-          elevation: 10,
-          borderRadius: BorderRadius.circular(12),
-          color: Theme.of(context).colorScheme.surface,
-          child: SizedBox(
-            width: 140,
-            height: 202,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
-                      child: _previewImage != null
-                          ? RotatedBox(
-                              quarterTurns: widget.rotationFor(
-                                _previewPage ?? widget.page,
-                              ),
-                              child: RawImage(
-                                image: _previewImage,
-                                key: ValueKey('reader-preview-$_previewPage'),
-                                fit: BoxFit.contain,
-                              ),
-                            )
-                          : Center(
-                              child: _previewFailed
-                                  ? const Text(
-                                      '预览不可用',
-                                      style: TextStyle(fontSize: 11),
-                                    )
-                                  : const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '第 ${(_previewPage ?? 0) + 1} / ${widget.pageCount} 页',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _volumeButton(
-    String tooltip,
-    IconData icon,
-    VoidCallback? onPressed, {
-    String? title,
-  }) => Semantics(
-    hint: title,
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 38),
-    ),
-  );
-
-  // The hover preview can paint above the bar without joining the route overlay.
-  @override
-  Widget build(BuildContext context) => Stack(
-    key: _barStack,
-    clipBehavior: Clip.none,
-    children: [
-      MouseRegion(
-        onExit: (_) {
-          if (!_dragging) _preview(null);
-        },
-        onHover: (event) {
-          if (_dragging) return;
-          final box = _slider.currentContext?.findRenderObject() as RenderBox?;
-          if (box == null) return;
-          final local = box.globalToLocal(event.position);
-          if (!box.size.contains(local)) {
-            _preview(null);
-            return;
-          }
-          final fraction =
-              ((local.dx - 24) /
-                      (box.size.width - 48).clamp(1, double.infinity))
-                  .clamp(0.0, 1.0);
-          _preview(_trackFraction(fraction) * (widget.pageCount - 1));
-        },
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: widget.showVolumeControls ? 560 : 480,
-              ),
-              child: Padding(
-                padding: _PageScrubber.barPadding,
-                child: CNGlass(
-                  useNative: false,
-                  child: SizedBox(
-                    height: _PageScrubber.barHeight,
-                    child: Row(
-                      children: [
-                        if (widget.showVolumeControls) ...[
-                          _volumeButton(
-                            '选择卷册',
-                            CupertinoIcons.collections,
-                            widget.onChooseVolume,
-                          ),
-                          _volumeButton(
-                            '上一卷',
-                            Icons.skip_previous_rounded,
-                            widget.onPreviousVolume,
-                            title: widget.previousVolumeTitle,
-                          ),
-                          const VerticalDivider(
-                            width: 6,
-                            indent: 9,
-                            endIndent: 9,
-                          ),
-                        ],
-                        IconButton(
-                          tooltip: '上一页',
-                          onPressed: widget.onPrevious,
-                          icon: Icon(
-                            widget.direction ==
-                                    ComicReadingDirection.leftToRight
-                                ? CupertinoIcons.chevron_left
-                                : CupertinoIcons.chevron_right,
-                          ),
-                        ),
-                        Expanded(
-                          child: Directionality(
-                            textDirection: _rightToLeft
-                                ? TextDirection.rtl
-                                : TextDirection.ltr,
-                            child: _readerSliderOverlay(
-                              CNPreviewSlider(
-                                key: _slider,
-                                onPreview: _preview,
-                                min: 0,
-                                max: (widget.pageCount - 1).toDouble(),
-                                divisions: widget.pageCount > 1
-                                    ? widget.pageCount - 1
-                                    : null,
-                                value: widget.page.toDouble().clamp(
-                                  0,
-                                  (widget.pageCount - 1).toDouble(),
-                                ),
-                                label:
-                                    '${widget.page + 1} / ${widget.pageCount}',
-                                onChanged: (value) {
-                                  _dragging = true;
-                                  _preview(value);
-                                  widget.onChanged(value.round());
-                                },
-                                onChangeEnd: (value) {
-                                  _dragging = false;
-                                  _preview(null);
-                                  widget.onChangeEnd(value.round());
-                                },
-                              ),
-                            ),
-                          ),
-                        ),
-                        Text(
-                          widget.pageLabel,
-                          style: Theme.of(context).textTheme.labelMedium!
-                              .copyWith(
-                                fontFeatures: [FontFeature.tabularFigures()],
-                                color: CNPalette.of(context).textSecondary,
-                              ),
-                        ),
-                        IconButton(
-                          tooltip: '下一页',
-                          onPressed: widget.onNext,
-                          icon: Icon(
-                            widget.direction ==
-                                    ComicReadingDirection.leftToRight
-                                ? CupertinoIcons.chevron_right
-                                : CupertinoIcons.chevron_left,
-                          ),
-                        ),
-                        if (widget.showVolumeControls) ...[
-                          const VerticalDivider(
-                            width: 6,
-                            indent: 9,
-                            endIndent: 9,
-                          ),
-                          _volumeButton(
-                            '下一卷',
-                            Icons.skip_next_rounded,
-                            widget.onNextVolume,
-                            title: widget.nextVolumeTitle,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      if (_previewPage != null) _buildPreview(context),
-    ],
-  );
 }
 
 class _InteractivePageFramePreview extends StatelessWidget {

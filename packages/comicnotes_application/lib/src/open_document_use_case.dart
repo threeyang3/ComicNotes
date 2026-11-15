@@ -1,9 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'chapter_source_version.dart';
 import 'document_factory.dart';
+import 'remote_document_cache.dart';
 import 'remote_library.dart' show SourceBinding;
 import 'replica_resolver.dart';
 import 'source_registry.dart';
@@ -18,8 +24,9 @@ final class OpenDocumentUseCase {
     required this.sources,
     this.resolver = const ReplicaResolver(),
     this.factory = const DefaultDocumentFactory(),
-    this.remoteCacheBlockSize = 256 * 1024,
-    this.remoteCacheMaxBytes = 32 * 1024 * 1024,
+    this.remoteCacheBlockSize = defaultRemoteCacheBlockSize,
+    this.remoteCacheMaxBytes = defaultRemoteCacheMaxBytes,
+    this.persistentCache,
     this.usage,
     this.offline,
   });
@@ -34,6 +41,7 @@ final class OpenDocumentUseCase {
   final DocumentFactory factory;
   final int remoteCacheBlockSize;
   final int remoteCacheMaxBytes;
+  final PersistentRangeCache? persistentCache;
 
   Future<ComicDocument> execute(
     DocumentId documentId, {
@@ -44,6 +52,105 @@ final class OpenDocumentUseCase {
     cancellation: cancellation,
     includeSidecar: includeSidecar,
   )).$1;
+
+  /// Reads a same-name companion without requesting any remote comic bytes.
+  Future<ComicInfo?> readMangaTagMetadata(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) async {
+    final document = _document(id);
+    final format = document.format;
+    final candidates = _candidates(id);
+    while (_hasAvailable(candidates)) {
+      cancellation?.throwIfCancelled();
+      final replica = resolver.resolve(candidates);
+      candidates.remove(replica);
+      if (!sources.contains(replica.sourceId)) continue;
+      final source = _storage(replica);
+      try {
+        if (source is LocalStorageSource) {
+          for (final path in localMangaTagCompanionBases(
+            replica.location,
+            format: format.name,
+            origins: _origins(id, source),
+          )) {
+            final json = await readLocalMangaTagSidecar(
+              path,
+              requireRead: true,
+            );
+            if (json == null) continue;
+            // Check original-location companions against the managed copy.
+            final digest = path == replica.location
+                ? null
+                : (await sha256.bind(File(replica.location).openRead()).first)
+                      .toString();
+            final info = parseMangaTagMetadata(
+              json,
+              format: format.name,
+              fileSha256: digest,
+            );
+            cancellation?.throwIfCancelled();
+            if (info != null) return info;
+          }
+        } else {
+          SourceLocator? companion;
+          final stat = await source.stat(
+            replica.locator,
+            cancellation: cancellation,
+          );
+          final fingerprint = document.fingerprint;
+          final parts = fingerprint?.split(':');
+          if (parts != null &&
+              parts.length == 3 &&
+              parts.first == 'pdf-range-v1' &&
+              stat.revision != null &&
+              sha256.convert(utf8.encode(stat.revision!)).toString() !=
+                  parts.last) {
+            throw const SourceException(
+              kind: SourceErrorKind.integrity,
+              message: 'The registered remote PDF was replaced',
+              retryable: false,
+            );
+          }
+          final before = await chapterSourceVersionForReplica(
+            source,
+            replica.locator,
+            format: format,
+            comicStat: stat,
+            cancellation: cancellation,
+            onRemoteCompanionLocated: (locator) => companion = locator,
+          );
+          if (before == null || companion == null) continue;
+          final json = await readRemoteMangaTagSidecar(
+            source,
+            replica.locator,
+            cancellation: cancellation,
+            requireRead: true,
+            locatedCompanion: (locator: companion),
+          );
+          final after = await chapterSourceVersionForReplica(
+            source,
+            replica.locator,
+            format: format,
+            cancellation: cancellation,
+          );
+          _checkSource(source, cancellation);
+          if (before != after) {
+            throw const SourceException(
+              kind: SourceErrorKind.integrity,
+              message: 'Comic or companion changed while reading metadata',
+              retryable: true,
+            );
+          }
+          if (json != null)
+            return parseMangaTagMetadata(json, format: format.name);
+        }
+      } on SourceException catch (error) {
+        if (error.kind != SourceErrorKind.notFound) rethrow;
+      }
+    }
+    return null;
+  }
 
   /// Stat the first readable replica without opening the comic or companion.
   Future<String?> chapterSourceVersion(
@@ -187,6 +294,16 @@ final class OpenDocumentUseCase {
           ? _origins(documentId, storage)
           : const <String>[];
       final release = usage?.acquire(replica.id) ?? () {};
+      // Metadata/parent discovery does not depend on the archive's download
+      // link. Start it before opening that link, not only before index parsing.
+      final companion =
+          includeSidecar &&
+              !chaptersOnly &&
+              replica.kind == DocumentReplicaKind.remote &&
+              (document.format == DocumentFormat.cbz ||
+                  document.format == DocumentFormat.epub)
+          ? _CompanionRead(storage, replica.locator, cancellation)
+          : null;
       RandomAccessDataSource raw;
       String? before;
       try {
@@ -215,6 +332,7 @@ final class OpenDocumentUseCase {
           }
         }
       } on SourceException catch (error, stackTrace) {
+        companion?.dispose();
         release();
         cancellation?.throwIfCancelled();
         if (error.kind != SourceErrorKind.notFound) rethrow;
@@ -246,6 +364,7 @@ final class OpenDocumentUseCase {
         if (candidates.isEmpty) rethrow;
         continue;
       } catch (_) {
+        companion?.dispose();
         release();
         rethrow;
       }
@@ -260,6 +379,7 @@ final class OpenDocumentUseCase {
           chaptersOnly: chaptersOnly,
           chapterVersion: before,
           origins: origins,
+          sidecar: companion?.future,
         );
         return (
           LeasedDocument(
@@ -273,6 +393,8 @@ final class OpenDocumentUseCase {
       } catch (_) {
         release();
         rethrow;
+      } finally {
+        companion?.dispose();
       }
     }
   }
@@ -287,14 +409,19 @@ final class OpenDocumentUseCase {
     required bool chaptersOnly,
     required String? chapterVersion,
     required Iterable<String> origins,
+    required Future<String?>? sidecar,
   }) async {
     var input = raw;
     try {
       if (replica.kind == DocumentReplicaKind.remote) {
-        input = CachedRandomAccessDataSource(
+        input = cacheRemoteDocumentSource(
           raw,
+          sourceId: storage.id,
+          locator: replica.locator,
           blockSize: remoteCacheBlockSize,
           maxCachedBytes: remoteCacheMaxBytes,
+          cancellation: cancellation,
+          persistentCache: persistentCache,
         );
       }
       cancellation?.throwIfCancelled();
@@ -307,33 +434,8 @@ final class OpenDocumentUseCase {
     final session = storage is SessionBoundSource
         ? (storage as SessionBoundSource).session
         : null;
-    // CBZ and EPUB both have independent archive-index and companion IO. Begin
-    // them together, not EPUB's sibling lookup only after parsing its package.
-    // Keep the sidecar awaited: silently dropping it could change reading
-    // direction, metadata or chapters. Strict TOC refresh remains sequential.
-    final parallelCompanion =
-        includeSidecar &&
-        !chaptersOnly &&
-        replica.kind == DocumentReplicaKind.remote &&
-        (document.format == DocumentFormat.cbz ||
-            document.format == DocumentFormat.epub);
-    final sidecarCancellation = parallelCompanion
-        ? CancellationController()
-        : null;
-    final stopOnCancel = sidecarCancellation == null
-        ? null
-        : cancellation?.onCancel(sidecarCancellation.cancel);
-    final stopOnDisconnect = sidecarCancellation == null
-        ? null
-        : session?.cancellation.onCancel(sidecarCancellation.cancel);
-    final sidecar = sidecarCancellation == null
-        ? null
-        : readRemoteMangaTagSidecar(
-            storage,
-            replica.locator,
-            cancellation: sidecarCancellation.token,
-          );
-    sidecar?.ignore();
+    // Still await the companion: dropping it would change metadata or chapters.
+    // Strict table-of-contents refresh keeps its existing sequential checks.
     ComicDocument? opened;
     try {
       // The factory owns input after this call, including its failure cleanup.
@@ -405,10 +507,39 @@ final class OpenDocumentUseCase {
         await opened?.close();
       } catch (_) {}
       rethrow;
-    } finally {
-      sidecarCancellation?.cancel();
-      stopOnCancel?.call();
-      stopOnDisconnect?.call();
     }
+  }
+}
+
+final class _CompanionRead {
+  _CompanionRead(
+    StorageSource storage,
+    SourceLocator locator,
+    CancellationToken? cancellation,
+  ) {
+    _stopOnCancel = cancellation?.onCancel(_cancellation.cancel);
+    if (storage is SessionBoundSource) {
+      _stopOnDisconnect = (storage as SessionBoundSource).session.cancellation
+          .onCancel(_cancellation.cancel);
+    }
+    future = readRemoteMangaTagSidecar(
+      storage,
+      locator,
+      cancellation: _cancellation.token,
+    );
+    // Opening the archive can fail first. The companion retains ownership of
+    // any late response and closes it in its own finally block after cancel.
+    future.ignore();
+  }
+
+  final _cancellation = CancellationController();
+  late final Future<String?> future;
+  void Function()? _stopOnCancel;
+  void Function()? _stopOnDisconnect;
+
+  void dispose() {
+    _cancellation.cancel();
+    _stopOnCancel?.call();
+    _stopOnDisconnect?.call();
   }
 }

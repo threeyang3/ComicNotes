@@ -347,69 +347,80 @@ class _SourcesScreenState extends State<SourcesScreen> {
                     ),
                   ),
                 ),
-                if (model.discovery != null)
-                  CNGlass(
-                    background: false,
-                    child: CNPopupMenuButton<String>(
-                      tooltip: '漫画目录',
-                      icon: const Icon(
-                        CupertinoIcons.folder_badge_plus,
-                        size: 20,
-                      ),
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'add',
-                          enabled: hasDirectoryBinding && model.path.isNotEmpty,
-                          child: const Text('添加为漫画目录'),
-                        ),
-                        const PopupMenuItem(
-                          value: 'manage',
-                          child: Text('管理漫画目录'),
-                        ),
-                      ],
-                      onSelected: (action) {
-                        if (!context.mounted) return;
-                        final discovery = model.discovery!;
-                        String? root;
-                        if (action == 'add') {
-                          final binding = model.browsingBinding;
-                          if (binding == null || model.path.isEmpty) return;
-                          root = discovery
-                              .add(
-                                binding.source.id.value,
-                                model.path.last.locator.value,
-                                model.path.last.name,
-                              )
-                              .id;
-                        }
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => DiscoveryScreen(
-                              controller: discovery,
-                              initialRoot: root,
-                              onOpenSeries: widget.onOpenSeries,
-                              onManageAccounts: widget.onSettings,
-                            ),
+                CNMacControlGroup(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (model.discovery != null)
+                        CNPopupMenuButton<String>(
+                          tooltip: '漫画目录',
+                          icon: const Icon(
+                            CupertinoIcons.folder_badge_plus,
+                            size: 20,
                           ),
-                        );
-                      },
-                    ),
+                          itemBuilder: (_) => [
+                            PopupMenuItem(
+                              value: 'add',
+                              enabled:
+                                  hasDirectoryBinding && model.path.isNotEmpty,
+                              child: const Text('添加为漫画目录'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'manage',
+                              child: Text('管理漫画目录'),
+                            ),
+                          ],
+                          onSelected: (action) {
+                            if (!context.mounted) return;
+                            final discovery = model.discovery!;
+                            String? root;
+                            if (action == 'add') {
+                              final binding = model.browsingBinding;
+                              if (binding == null || model.path.isEmpty) return;
+                              root = discovery
+                                  .add(
+                                    binding.source.id.value,
+                                    model.path.last.locator.value,
+                                    model.path.last.name,
+                                  )
+                                  .id;
+                            }
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => DiscoveryScreen(
+                                  controller: discovery,
+                                  initialRoot: root,
+                                  onOpenSeries: widget.onOpenSeries,
+                                  onManageAccounts: widget.onSettings,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      if (sources.isNotEmpty && widget.onSettings != null)
+                        IconButton(
+                          tooltip: '管理网盘账号',
+                          onPressed: model.adding ? null : widget.onSettings,
+                          icon: const Icon(
+                            Icons.manage_accounts_outlined,
+                            size: 20,
+                          ),
+                        ),
+                      IconButton(
+                        tooltip: '刷新目录',
+                        onPressed: !hasDirectoryBinding || model.adding
+                            ? null
+                            : () {
+                                _navigate();
+                                model.refresh();
+                              },
+                        icon: const Icon(
+                          CupertinoIcons.arrow_clockwise,
+                          size: 19,
+                        ),
+                      ),
+                    ],
                   ),
-                if (sources.isNotEmpty && widget.onSettings != null)
-                  IconButton(
-                    tooltip: '管理网盘账号',
-                    onPressed: model.adding ? null : widget.onSettings,
-                    icon: const Icon(Icons.manage_accounts_outlined, size: 20),
-                  ),
-                IconButton(
-                  tooltip: '刷新目录',
-                  onPressed: !hasDirectoryBinding || model.adding
-                      ? null
-                      : () {
-                          _navigate();
-                          model.refresh();
-                        },
-                  icon: const Icon(CupertinoIcons.arrow_clockwise, size: 19),
                 ),
               ],
             ),

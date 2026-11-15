@@ -1,4 +1,3 @@
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -77,14 +76,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('下一步'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('自定义').last);
-      await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(find.text('请输入自定义版本'), findsOneWidget);
+      expect(find.text('请选择或输入版本标签，或选择未指定。'), findsOneWidget);
       expect(catalog.entries.map((entry) => entry.edition).toSet(), {'台版'});
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
 
       await openBatchPicker();
       await tester.tap(find.byKey(const ValueKey('edition-pick-file-1')));
@@ -95,24 +92,38 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(find.byType(CNDropdownButtonFormField<String>), findsOneWidget);
+      expect(find.byKey(const ValueKey('edition-custom-tags')), findsOneWidget);
       expect(catalog.entries.map((entry) => entry.edition).toSet(), {'台版'});
-      await tester.tap(find.byType(CNDropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      expect(find.text('连载版'), findsOneWidget);
-      await tester.tap(find.text('民间版').last);
+      expect(find.text('连载'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('edition-preset-民间')));
+      await tester.tap(find.byKey(const ValueKey('edition-preset-彩版')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(
         catalog.entries
-            .where((entry) => entry.edition == '民间版')
+            .where((entry) => entry.edition == '彩版 · 民间版')
             .map((entry) => entry.document.id),
         [const DocumentId('file-1'), const DocumentId('file-2')],
       );
       expect(
         catalog.entries.where((entry) => entry.edition == '台版'),
         hasLength(10),
+      );
+
+      await openBatchPicker();
+      await tester.tap(find.byKey(const ValueKey('edition-pick-file-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下一步'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('edition-clear')));
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        catalog.entries
+            .where((entry) => entry.edition == null && entry.editionIsManual)
+            .map((entry) => entry.document.id),
+        [const DocumentId('file-1')],
       );
     },
   );

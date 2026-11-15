@@ -30,56 +30,37 @@ class SeriesCredits extends StatelessWidget {
     final author = this.author?.trim() ?? '';
     final publisher = this.publisher?.trim() ?? '';
     if (author.isEmpty && publisher.isEmpty) return const SizedBox.shrink();
+    final authorCredit = _SeriesCredit.author(author);
     return Padding(
       padding: const EdgeInsets.only(bottom: CNSpace.xxs),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final both = author.isNotEmpty && publisher.isNotEmpty;
-          final publisherIconOnly = both && constraints.maxWidth < 150;
-          final publisherWidth = both
-              ? (constraints.maxWidth * .38).clamp(56.0, 140.0).toDouble()
-              : constraints.maxWidth;
-          final authorCredit = onBrowseAuthor == null
-              ? _SeriesCredit.author(author)
-              : TextButton(
-                  key: const ValueKey('series-author-link'),
-                  onPressed: () => onBrowseAuthor!(author),
-                  style: TextButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    minimumSize: const Size(0, 26),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    alignment: Alignment.centerLeft,
-                  ),
-                  child: _SeriesCredit.author(author),
-                );
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (author.isNotEmpty)
-                Flexible(
-                  fit: FlexFit.loose,
-                  child: KeyedSubtree(
-                    key: const ValueKey('series-author'),
-                    child: authorCredit,
-                  ),
-                ),
-              if (both) const SizedBox(width: CNSpace.xs),
-              if (publisher.isNotEmpty)
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: publisherIconOnly ? 20 : publisherWidth,
-                  ),
-                  child: KeyedSubtree(
-                    key: const ValueKey('series-publisher'),
-                    child: _SeriesCredit.publisher(
-                      publisher,
-                      showText: !publisherIconOnly,
+      child: Wrap(
+        spacing: CNSpace.xs,
+        runSpacing: CNSpace.xxs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (author.isNotEmpty)
+            KeyedSubtree(
+              key: const ValueKey('series-author'),
+              child: onBrowseAuthor == null
+                  ? authorCredit
+                  : TextButton(
+                      key: const ValueKey('series-author-link'),
+                      onPressed: () => onBrowseAuthor!(author),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 3),
+                        minimumSize: const Size(0, 26),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        alignment: Alignment.centerLeft,
+                      ),
+                      child: authorCredit,
                     ),
-                  ),
-                ),
-            ],
-          );
-        },
+            ),
+          if (publisher.isNotEmpty)
+            KeyedSubtree(
+              key: const ValueKey('series-publisher'),
+              child: _SeriesCredit.publisher(publisher),
+            ),
+        ],
       ),
     );
   }
@@ -89,19 +70,16 @@ class _SeriesCredit extends StatelessWidget {
   const _SeriesCredit.author(this.value)
     : _label = '作者',
       _icon = CupertinoIcons.person_crop_circle,
-      _emphasized = true,
-      _showText = true;
+      _emphasized = true;
 
-  const _SeriesCredit.publisher(this.value, {required bool showText})
+  const _SeriesCredit.publisher(this.value)
     : _label = '出版社',
       _icon = CupertinoIcons.book,
-      _emphasized = false,
-      _showText = showText;
+      _emphasized = false;
 
   final String value, _label;
   final IconData _icon;
   final bool _emphasized;
-  final bool _showText;
 
   @override
   Widget build(BuildContext context) {
@@ -129,25 +107,19 @@ class _SeriesCredit extends StatelessWidget {
               color: _emphasized ? palette.accent : palette.textSecondary,
             ),
           ),
-          if (_showText) ...[
-            const SizedBox(width: CNSpace.xxs),
-            Flexible(
-              child: Text(
-                value,
-                maxLines: _emphasized ? null : 1,
-                overflow: _emphasized
-                    ? TextOverflow.visible
-                    : TextOverflow.ellipsis,
-                semanticsLabel: '$_label，$value',
-                style: CNTypography.bodySecondary.copyWith(
-                  color: _emphasized
-                      ? palette.textPrimary
-                      : palette.textSecondary,
-                  fontWeight: _emphasized ? FontWeight.w600 : FontWeight.w400,
-                ),
+          const SizedBox(width: CNSpace.xxs),
+          Flexible(
+            child: Text(
+              value,
+              semanticsLabel: '$_label，$value',
+              style: CNTypography.bodySecondary.copyWith(
+                color: _emphasized
+                    ? palette.textPrimary
+                    : palette.textSecondary,
+                fontWeight: _emphasized ? FontWeight.w600 : FontWeight.w400,
               ),
             ),
-          ],
+          ),
         ],
       ),
     );
@@ -209,10 +181,26 @@ enum SeriesMetadataAction {
               : null,
         );
         if (selected != null && context.mounted) {
-          await model.bindMetadata(seriesId, selected);
+          final applied = await model.bindMetadata(seriesId, selected);
+          if (!context.mounted || applied == null) return;
+          _showResult(
+            context,
+            applied: applied,
+            title: '已匹配 Bangumi 资料',
+            detail: selected.title,
+            error: model.error ?? '匹配未完成，请重试。',
+          );
         }
       case refresh:
-        await model.refreshMetadata(seriesId);
+        final applied = await model.refreshMetadata(seriesId);
+        if (!context.mounted || applied == null) return;
+        _showResult(
+          context,
+          applied: applied,
+          title: '在线资料已刷新',
+          detail: title,
+          error: model.error ?? '在线资料刷新失败，请稍后重试。',
+        );
       case restoreDescription:
         model.restoreOnlineDescription(seriesId);
       case unlink:
@@ -225,6 +213,64 @@ enum SeriesMetadataAction {
         if (confirmed && context.mounted) model.removeMetadata(seriesId);
     }
   }
+
+  void _showResult(
+    BuildContext context, {
+    required bool applied,
+    required String title,
+    required String detail,
+    required String error,
+  }) {
+    if (Theme.of(context).platform != TargetPlatform.macOS) return;
+    cnShowNotice(
+      context,
+      CNNotice(
+        title: applied ? title : error,
+        detail: applied ? detail : null,
+        kind: applied ? CNNoticeKind.success : CNNoticeKind.error,
+      ),
+    );
+  }
+}
+
+Future<void> openBangumiSubject(int id) async {
+  final link = Uri.https('bgm.tv', '/subject/$id');
+  try {
+    await openSeriesMetadataLink(link);
+  } on MissingPluginException {
+    await Clipboard.setData(ClipboardData(text: link.toString()));
+  }
+}
+
+class BangumiSubjectLink extends StatelessWidget {
+  const BangumiSubjectLink({super.key, required this.id});
+
+  final int id;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: '打开 Bangumi 条目',
+    onPressed: () => openBangumiSubject(id),
+    style: IconButton.styleFrom(
+      minimumSize: const Size.square(30),
+      fixedSize: const Size.square(30),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    icon: const BangumiSubjectIcon(),
+  );
+}
+
+class BangumiSubjectIcon extends StatelessWidget {
+  const BangumiSubjectIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    'assets/series_links/bangumi.png',
+    width: 16,
+    height: 16,
+    excludeFromSemantics: true,
+  );
 }
 
 class SeriesMetadataPanel extends StatelessWidget {
@@ -244,15 +290,6 @@ class SeriesMetadataPanel extends StatelessWidget {
   final ValueChanged<String>? onBrowseAuthor;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
-
-  Future<void> _openSource(Map<String, dynamic> data) async {
-    final link = 'https://bgm.tv/subject/${data['id']}';
-    try {
-      await openSeriesMetadataLink(Uri.parse(link));
-    } on MissingPluginException {
-      await Clipboard.setData(ClipboardData(text: link));
-    }
-  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -352,22 +389,8 @@ class SeriesMetadataPanel extends StatelessWidget {
                   )
                 else
                   ?rating,
-                IconButton(
-                  tooltip: '打开 Bangumi 条目',
-                  onPressed: () => _openSource(data),
-                  style: IconButton.styleFrom(
-                    minimumSize: const Size.square(30),
-                    fixedSize: const Size.square(30),
-                    padding: EdgeInsets.zero,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  icon: Image.asset(
-                    'assets/series_links/bangumi.png',
-                    width: 16,
-                    height: 16,
-                    excludeFromSemantics: true,
-                  ),
-                ),
+                if (data['id'] case final int id when id > 0)
+                  BangumiSubjectLink(id: id),
               ],
               ?relatedLinks,
             ],
@@ -555,7 +578,7 @@ class SeriesMetadataTagsPanel extends StatelessWidget {
         account: model.bangumiAccount,
         subjectId: subjectId is int ? subjectId : null,
         communityTags: tags is List
-            ? tags.whereType<String>().take(8).toList(growable: false)
+            ? tags.whereType<String>().toList(growable: false)
             : const [],
         appPreferences: appPreferences,
       );

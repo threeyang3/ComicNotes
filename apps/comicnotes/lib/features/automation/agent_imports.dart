@@ -1,22 +1,29 @@
 part of 'agent_library_service.dart';
 
 extension _AgentImports on AgentLibraryService {
-  SourceAccount _account(String sourceId, String accountId) {
+  SourceAccount _account(
+    String sourceId,
+    String accountId, {
+    String? provider,
+  }) {
     final row = accounts
         .all()
         .where((row) => row.id.value == sourceId)
         .firstOrNull;
-    if (row == null || row.provider != 'baidu' || row.accountId != accountId) {
+    if (row == null ||
+        row.accountId != accountId ||
+        (provider != null && row.provider != provider) ||
+        !_agentCloudProviders.contains(row.provider)) {
       throw const AgentToolException(
         'account_mismatch',
-        'Choose an authorized Baidu source and its matching accountId from list_sources.',
+        'Choose a connected source and its matching accountId from list_sources.',
         statusCode: 409,
       );
     }
     if (!_isConnected(row)) {
       throw const AgentToolException(
         'source_unavailable',
-        'Connect the selected Baidu account in Manjian.',
+        'Connect the selected cloud account in Manjian.',
         statusCode: 409,
       );
     }
@@ -25,12 +32,10 @@ extension _AgentImports on AgentLibraryService {
 
   Future<_Json> _previewImports(_Json args) async {
     final provider = _text(args, 'provider');
-    if (provider != null && provider != 'baidu') {
-      throw _invalid('This version supports Baidu account files.');
-    }
     final sourceId = _requiredText(args, 'sourceId');
     final accountId = _requiredText(args, 'accountId');
-    final account = _account(sourceId, accountId);
+    final account = _account(sourceId, accountId, provider: provider);
+    final baidu = account.provider == 'baidu';
     final binding = SourceBinding(registry, registry.require(account.id));
     final cancellation = CancellationController().token;
     final defaults = args['defaults'] == null
@@ -49,7 +54,7 @@ extension _AgentImports on AgentLibraryService {
           _boolean(args, 'recursive') ??
           (throw _invalid('Declare whether the directory scan is recursive.'));
       final visited = <String>{};
-      final pending = [_remotePath(directory)];
+      final pending = [baidu ? _remotePath(directory) : directory];
       while (pending.isNotEmpty) {
         final path = pending.removeLast();
         if (!visited.add(path)) continue;
@@ -61,12 +66,16 @@ extension _AgentImports on AgentLibraryService {
         try {
           final entries = await const BrowseDirectory().execute(
             binding,
-            BaiduLocator.directory(path),
+            baidu ? BaiduLocator.directory(path) : SourceLocator(path),
             cancellation: cancellation,
           );
           for (final item in entries) {
             if (item.kind == SourceEntryKind.directory) {
-              if (recursive) pending.add(_remotePath(item.locator.value));
+              if (recursive) {
+                pending.add(
+                  baidu ? _remotePath(item.locator.value) : item.locator.value,
+                );
+              }
             } else if (remoteDocumentFormat(item.name) != null) {
               if (files.length == 500) {
                 complete = false;
@@ -74,11 +83,14 @@ extension _AgentImports on AgentLibraryService {
                 break;
               }
               files.add({
-                'fsid': BaiduLocator.fsid(item.locator),
                 'name': item.name,
-                'path':
-                    item.path ??
-                    (path == '/' ? '/${item.name}' : '$path/${item.name}'),
+                if (baidu) ...{
+                  'fsid': BaiduLocator.fsid(item.locator),
+                  'path':
+                      item.path ??
+                      (path == '/' ? '/${item.name}' : '$path/${item.name}'),
+                } else
+                  'locator': item.locator.value,
               });
             }
           }
@@ -100,14 +112,11 @@ extension _AgentImports on AgentLibraryService {
     final listings = <String, List<SourceEntry>>{};
     for (final (index, file) in files.indexed) {
       try {
-        final evidence = await _verifyFile(
-          binding,
-          file,
-          cancellation,
-          listings,
-        );
-        final fsid = evidence['fsid'] as String;
-        if (!seen.add(fsid)) {
+        final evidence = baidu
+            ? await _verifyFile(binding, file, cancellation, listings)
+            : await _verifyCloudFile(binding, file, cancellation);
+        final locator = _importLocator(evidence);
+        if (!seen.add(locator.value)) {
           items.add({
             'index': index,
             'state': 'skipped',
@@ -116,7 +125,9 @@ extension _AgentImports on AgentLibraryService {
           });
           continue;
         }
-        final existing = _findAccountDocument(account, fsid);
+        final existing = baidu
+            ? _findAccountDocument(account, evidence['fsid'] as String)
+            : catalog.findRemoteSummary(account.id, locator);
         final organization = _importOrganization(
           {...defaults, ...file},
           evidence,
@@ -150,12 +161,18 @@ extension _AgentImports on AgentLibraryService {
         });
       } on RemoteImportException catch (error) {
         items.add({'index': index, 'state': 'blocked', 'code': error.code});
+      } on ArgumentError {
+        items.add({
+          'index': index,
+          'state': 'blocked',
+          'code': 'invalid_locator',
+        });
       }
     }
     final payload = <String, Object?>{
       'sourceId': sourceId,
       'accountId': accountId,
-      'provider': 'baidu',
+      'provider': account.provider,
       'scope': directory == null ? 'explicit_files' : 'directory',
       'complete': complete,
       'discoveryErrors': discoveryErrors,
@@ -166,12 +183,76 @@ extension _AgentImports on AgentLibraryService {
     return {'planId': planId, 'libraryId': _libraryId, ...payload};
   }
 
+  SourceLocator _importLocator(_Json evidence) => switch (evidence['fsid']) {
+    final String fsid => BaiduLocator.file(fsid),
+    _ => SourceLocator(evidence['locator'] as String),
+  };
+
+  Future<_Json> _verifyCloudFile(
+    SourceBinding binding,
+    _Json file,
+    CancellationToken cancellation,
+  ) async {
+    final locator = SourceLocator(_requiredText(file, 'locator', max: 4096));
+    if (file.containsKey('path') || file.containsKey('fsid')) {
+      throw _invalid('Use a cloud locator from browse_source.');
+    }
+    binding.check(cancellation);
+    final stat = await binding.source.stat(locator, cancellation: cancellation);
+    binding.check(cancellation);
+    final name = stat.name ?? _text(file, 'name', max: 4096);
+    final format = name == null ? null : remoteDocumentFormat(name);
+    if (stat.kind != SourceEntryKind.file ||
+        stat.locator != locator ||
+        format == null ||
+        stat.size == null ||
+        stat.size! <= 0) {
+      throw const AgentToolException(
+        'unsupported_file',
+        'The source did not return a supported comic for this file.',
+      );
+    }
+    final revision = stat.revision;
+    if (revision == null || revision.isEmpty) {
+      throw const AgentToolException(
+        'version_unavailable',
+        'The source did not return a file revision. Use the import window to review the file.',
+      );
+    }
+    final size = _integer(file, 'size', min: 1);
+    final expected = _text(file, 'revision', max: 1024);
+    final modified = stat.modifiedAt?.toUtc().toIso8601String();
+    final expectedTime = _text(file, 'modifiedAt', max: 64);
+    if ((size != null && size != stat.size) ||
+        (expected != null && revision != expected) ||
+        (expectedTime != null &&
+            DateTime.tryParse(expectedTime)?.toUtc().toIso8601String() !=
+                modified)) {
+      throw const AgentToolException(
+        'version_changed',
+        'The cloud file differs from the selected version.',
+        statusCode: 409,
+      );
+    }
+    return {
+      'locator': locator.value,
+      'name': name,
+      'size': stat.size,
+      'format': format.name,
+      'revision': revision,
+      'modifiedAt': modified,
+    };
+  }
+
   Future<_Json> _verifyFile(
     SourceBinding binding,
     _Json file,
     CancellationToken cancellation,
     Map<String, List<SourceEntry>> listings,
   ) async {
+    if (file.containsKey('locator')) {
+      throw _invalid('Use a Baidu fsid or exact path.');
+    }
     var fsid = _text(file, 'fsid', max: 20);
     final path = _text(file, 'path', max: 4096);
     if (path != null) _remotePath(path);
@@ -301,6 +382,7 @@ extension _AgentImports on AgentLibraryService {
           ? null
           : newSeries.putIfAbsent(newTitle, generateUuidV4),
       'volumeNumber': _integer(input, 'volumeNumber', min: 0, max: 1000000),
+      if (input.containsKey('title')) 'manualTitle': true,
       if (input.containsKey('edition'))
         'edition': _text(input, 'edition', max: 200),
       'shelfIds': shelves,
@@ -372,7 +454,11 @@ extension _AgentImports on AgentLibraryService {
     final (id, start) = catalog.commitOrganizationChanges(() {
       final prior = _bindRequest(requestId, planId);
       if (prior != null) return (prior, false);
-      _account(plan['sourceId'] as String, plan['accountId'] as String);
+      _account(
+        plan['sourceId'] as String,
+        plan['accountId'] as String,
+        provider: plan['provider'] as String?,
+      );
       final id = generateUuidV4();
       _saveOperation(id, planId, 'import', const {});
       for (final raw in plan['items'] as List) {
@@ -561,34 +647,50 @@ extension _AgentImports on AgentLibraryService {
   ) async {
     final sourceId = plan['sourceId'] as String;
     final accountId = plan['accountId'] as String;
-    final account = _account(sourceId, accountId);
+    final provider = plan['provider'] as String? ?? 'baidu';
+    final account = _account(sourceId, accountId, provider: provider);
     final binding = SourceBinding(registry, registry.require(account.id));
     final evidence = _object(item['source']);
-    final fsid = evidence['fsid'] as String;
-    final actual = await _verifyFile(
-      binding,
-      {
-        'fsid': fsid,
-        'size': evidence['size'],
-        'revision': evidence['revision'],
-        'modifiedAt': evidence['modifiedAt'],
-      },
-      cancellation,
-      {},
-    );
+    final fsid = evidence['fsid'] as String?;
+    final actual = fsid == null
+        ? await _verifyCloudFile(binding, evidence, cancellation)
+        : await _verifyFile(
+            binding,
+            {
+              'fsid': fsid,
+              'size': evidence['size'],
+              'revision': evidence['revision'],
+              'modifiedAt': evidence['modifiedAt'],
+            },
+            cancellation,
+            {},
+          );
     if (actual['format'] != evidence['format']) {
       throw const RemoteImportException('versionChanged');
     }
-    _account(sourceId, accountId);
+    _account(sourceId, accountId, provider: provider);
     binding.check(cancellation);
     final organization = _object(item['organization']);
-    final existing = _findAccountDocument(account, fsid);
+    final locator = _importLocator(evidence);
+    final existing = fsid == null
+        ? catalog.findRemoteSummary(account.id, locator)
+        : _findAccountDocument(account, fsid);
     if (item['existingDocumentId'] != null &&
         item['existingDocumentId'] != existing?.document.id.value) {
       throw _stale('The matched document changed after preview.');
     }
     if (existing != null) {
-      _checkExistingVersion(accountId, fsid, evidence, existing);
+      if (fsid != null) {
+        _checkExistingVersion(accountId, fsid, evidence, existing);
+      } else if (existing.document.expectedRemoteRevision !=
+              evidence['revision'] ||
+          existing.document.expectedRemoteSize != evidence['size']) {
+        throw const AgentToolException(
+          'existing_version_unverified',
+          'Existing comic has different version evidence.',
+          statusCode: 409,
+        );
+      }
       catalog.commitOrganizationChanges(() {
         _recordRegistration(
           id,
@@ -617,7 +719,7 @@ extension _AgentImports on AgentLibraryService {
     final registration = await importer.register(
       binding: binding,
       entry: SourceEntry(
-        locator: BaiduLocator.file(fsid),
+        locator: locator,
         name: evidence['name'] as String,
         kind: SourceEntryKind.file,
         size: evidence['size'] as int,
@@ -626,6 +728,7 @@ extension _AgentImports on AgentLibraryService {
       title: organization['title'] as String,
       originalTitle: evidence['name'] as String,
       volumeNumber: organization['volumeNumber'] as int?,
+      manualTitle: organization['manualTitle'] == true,
       seriesId: series == null ? null : SeriesId(series),
       newSeriesTitle: organization['newSeriesTitle'] as String?,
       newSeriesId: newSeriesId == null ? null : SeriesId(newSeriesId),
@@ -644,12 +747,14 @@ extension _AgentImports on AgentLibraryService {
         for (final shelf in shelves) {
           catalog.setDocumentOnShelf(ShelfId(shelf), entry.document.id, true);
         }
-        database.execute(
-          '''INSERT INTO agent_import_versions(account_id,fsid,document_id,evidence)
-          VALUES (?,?,?,?) ON CONFLICT(account_id,fsid) DO UPDATE SET
-            document_id=excluded.document_id, evidence=excluded.evidence''',
-          [accountId, fsid, entry.document.id.value, jsonEncode(evidence)],
-        );
+        if (fsid != null) {
+          database.execute(
+            '''INSERT INTO agent_import_versions(account_id,fsid,document_id,evidence)
+            VALUES (?,?,?,?) ON CONFLICT(account_id,fsid) DO UPDATE SET
+              document_id=excluded.document_id, evidence=excluded.evidence''',
+            [accountId, fsid, entry.document.id.value, jsonEncode(evidence)],
+          );
+        }
         _recordRegistration(
           id,
           index,

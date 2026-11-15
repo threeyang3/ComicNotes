@@ -13,7 +13,7 @@
 | 手工封面与已采纳的元数据封面 | `organization-covers/`、`metadata-covers/` 及数据库引用 | 不将全部 metadata-covers 当作可丢缓存；完整备份保存已引用部分 |
 | 全局／阅读偏好、保存的笔记视图、外部发布回执、侧栏宽度 | support 下的 JSON／文本，`LibraryBackup._files` 与各设置类 | 保留人工值；新增默认值只补缺失项 |
 | 坚果云同步配置、设备标识、自动化开关 | `nutstore-sync.json`、`agent-enabled` 及 SQLite 状态 | 更新不重新初始化设备身份，不自动打开本机接口 |
-| 可重建缓存 | **仅** `covers/`、`remote-pdf-cache/`、`series-link-icons/`（`StorageCacheKind`） | 必要时可重建；下载副本和笔记图片不属于这三类 |
+| 可重建缓存 | **仅** `covers/`、`remote-pdf-cache/`、`remote-range-cache/`、`series-link-icons/`（`StorageCacheKind`） | 必要时可重建；下载副本和笔记图片不属于这些缓存 |
 | 网盘／Bangumi／本机 Agent 凭据 | macOS Keychain，`ComicNotesKeychain.swift`、`KeychainCredentialStore` | 安装包与普通备份不含凭据；无法读取时保留来源和内容，提供原来源重授 |
 | 外部漫画原件、系统文件访问授权、安全书签、旧 iCloud 路径授权 | 文件原位置与平台文件／同步桥，不全部位于 support 中 | 不能靠 SQLite 对照证明保留；实机另验访问与重新关联，不能复制另一用户的授权 |
 | 升级恢复点 | 新增 `upgrade-recovery/` | 数据库专用快照，非整库备份；本轮不自动删除或恢复 |

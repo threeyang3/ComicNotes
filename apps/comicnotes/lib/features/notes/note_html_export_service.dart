@@ -5,8 +5,10 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'note_export_directory.dart';
 import 'note_export_service.dart';
 import 'note_source_link.dart';
+import 'note_sources.dart';
 
 class NoteHtmlExportResult {
   const NoteHtmlExportResult({
@@ -54,127 +56,111 @@ class NoteHtmlExportService {
     if (!_safeExportId.hasMatch(exportId)) {
       throw ArgumentError('Invalid export identity');
     }
-    final root = Directory(destination).absolute;
-    if (!await root.exists()) {
-      throw FileSystemException(
-        'Export destination does not exist',
-        destination,
-      );
-    }
     final name = AnnotationExportService.filename(title);
-    final output = p.join(root.path, '$name-html-$exportId');
-    if (await FileSystemEntity.type(output, followLinks: false) !=
-        FileSystemEntityType.notFound) {
-      throw FileSystemException(
-        'Export destination is already occupied',
-        output,
-      );
-    }
-    final staging = await root.createTemp('.comicnotes-html-export-');
-    var committed = false;
-    final warnings = <String>{};
-    final htmlName = '$name.html';
-    try {
-      final file = File(p.join(staging.path, htmlName));
-      await file.writeAsString(_header(title, notes.length));
-      for (final note in notes) {
-        check();
-        final block = StringBuffer();
-        var pageIndex = note.pageIndex;
-        String? imageData;
-        String? warning;
-        if (note.kind != AnnotationKind.bookmark) {
-          final resolved = await resolveImage(note);
+    return publishNoteExportDirectory(
+      destination: destination,
+      directoryName: '$name-html-$exportId',
+      stagingPrefix: '.comicnotes-html-export-',
+      write: (staging, output) async {
+        final warnings = <String>{};
+        final htmlName = '$name.html';
+        final file = File(p.join(staging.path, htmlName));
+        await file.writeAsString(_header(title, notes.length));
+        for (final note in notes) {
           check();
-          if (resolved.bytes.length > 256 * 1024 * 1024) {
-            throw const FormatException('图片超过 256 MiB 的导出读取上限');
+          final block = StringBuffer();
+          var pageIndex = note.pageIndex;
+          String? imageData;
+          String? warning;
+          if (note.kind != AnnotationKind.bookmark) {
+            final resolved = await resolveImage(note);
+            check();
+            if (resolved.bytes.length > 256 * 1024 * 1024) {
+              throw const FormatException('图片超过 256 MiB 的导出读取上限');
+            }
+            if (resolved.provenance?['pageIndex'] case final int page) {
+              pageIndex = page;
+            }
+            final pixels = await cropAnnotationImage(note, resolved);
+            check();
+            imageData = base64Encode(pixels);
+            warning = resolved.warning;
+            if (resolved.quality == AnnotationImageQuality.displayCache) {
+              warning ??= '图片来自导入或渲染缓存';
+            }
+            if (warning != null) warnings.add(warning);
           }
-          if (resolved.provenance?['pageIndex'] case final int page) {
-            pageIndex = page;
-          }
-          final pixels = await cropAnnotationImage(note, resolved);
-          check();
-          imageData = base64Encode(pixels);
-          warning = resolved.warning;
-          if (resolved.quality == AnnotationImageQuality.displayCache) {
-            warning ??= '图片来自导入或渲染缓存';
-          }
-          if (warning != null) warnings.add(warning);
-        }
-        final identity = _escape.convert(note.id.value);
-        block.writeln(
-          '<article id="note-$identity" data-annotation-id="$identity">',
-        );
-        block.writeln(
-          '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note.kind) : note.title)}</h2>',
-        );
-        if (imageData != null) {
+          final identity = _escape.convert(note.id.value);
           block.writeln(
-            '<figure><img src="data:image/png;base64,$imageData" '
-            'alt="${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}"></figure>',
+            '<article id="note-$identity" data-annotation-id="$identity">',
           );
-        }
-        if (note.body.isNotEmpty) {
-          block.writeln('<p class="body">${_escape.convert(note.body)}</p>');
-        }
-        if (note.tags.isNotEmpty) {
-          block.writeln('<ul class="tags" aria-label="标签">');
-          for (final tag in note.tags) {
-            block.writeln('<li>${_escape.convert(tag)}</li>');
+          block.writeln(
+            '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note.kind) : note.title)}</h2>',
+          );
+          if (imageData != null) {
+            block.writeln(
+              '<figure><img src="data:image/png;base64,$imageData" '
+              'alt="${noteExportImageLabel(note)}"></figure>',
+            );
           }
-          block.writeln('</ul>');
+          if (note.body.isNotEmpty) {
+            block.writeln('<p class="body">${_escape.convert(note.body)}</p>');
+          }
+          if (note.tags.isNotEmpty) {
+            block.writeln('<ul class="tags" aria-label="标签">');
+            for (final tag in note.tags) {
+              block.writeln('<li>${_escape.convert(tag)}</li>');
+            }
+            block.writeln('</ul>');
+          }
+          final source =
+              sourceTitles[note.documentId.value] ?? note.documentId.value;
+          block.writeln('<dl>');
+          block.writeln('<dt>出处</dt><dd>${_escape.convert(source)}</dd>');
+          if (note.spread case final spread?) {
+            block.writeln('<dt>页面</dt><dd>${capturedSpreadLabel(spread)}</dd>');
+          } else if (pageIndex != null) {
+            block.writeln('<dt>页面</dt><dd>第 ${pageIndex + 1} 页</dd>');
+          }
+          block.writeln(
+            '<dt>文档 ID</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
+          );
+          block.writeln(
+            '<dt>页面 ID</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
+          );
+          block.writeln('<dt>笔记 ID</dt><dd>$identity</dd>');
+          block.writeln(
+            '<dt>整理状态</dt><dd>${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}</dd>',
+          );
+          block.writeln(
+            '<dt>更新时间</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
+            '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
+          );
+          block.writeln('</dl>');
+          block.writeln(
+            '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">回到原作</a></p>',
+          );
+          if (warning != null) {
+            block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
+          }
+          block.writeln('</article>');
+          await file.writeAsString(block.toString(), mode: FileMode.append);
         }
-        final source =
-            sourceTitles[note.documentId.value] ?? note.documentId.value;
-        block.writeln('<dl>');
-        block.writeln('<dt>出处</dt><dd>${_escape.convert(source)}</dd>');
-        if (pageIndex != null) {
-          block.writeln('<dt>页面</dt><dd>第 ${pageIndex + 1} 页</dd>');
-        }
-        block.writeln(
-          '<dt>文档 ID</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
+        check();
+        await file.writeAsString(
+          '</main></body></html>\n',
+          mode: FileMode.append,
+          flush: true,
         );
-        block.writeln(
-          '<dt>页面 ID</dt><dd>${_escape.convert(note.pageId.value)}</dd>',
+        check();
+        return NoteHtmlExportResult(
+          directory: output,
+          htmlPath: p.join(output, htmlName),
+          annotationCount: notes.length,
+          warnings: List.unmodifiable(warnings),
         );
-        block.writeln('<dt>笔记 ID</dt><dd>$identity</dd>');
-        block.writeln(
-          '<dt>整理状态</dt><dd>${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}</dd>',
-        );
-        block.writeln(
-          '<dt>更新时间</dt><dd><time datetime="${note.updatedAt.toUtc().toIso8601String()}">'
-          '${note.updatedAt.toUtc().toIso8601String()}</time></dd>',
-        );
-        block.writeln('</dl>');
-        block.writeln(
-          '<p><a href="${_escape.convert(NoteSourceLink.fromAnnotation(note).uri.toString())}">回到原作</a></p>',
-        );
-        if (warning != null) {
-          block.writeln('<p class="warning">${_escape.convert(warning)}</p>');
-        }
-        block.writeln('</article>');
-        await file.writeAsString(block.toString(), mode: FileMode.append);
-      }
-      check();
-      await file.writeAsString(
-        '</main></body></html>\n',
-        mode: FileMode.append,
-        flush: true,
-      );
-      check();
-      await staging.rename(output);
-      committed = true;
-      return NoteHtmlExportResult(
-        directory: output,
-        htmlPath: p.join(output, htmlName),
-        annotationCount: notes.length,
-        warnings: List.unmodifiable(warnings),
-      );
-    } finally {
-      if (!committed && await staging.exists()) {
-        await staging.delete(recursive: true);
-      }
-    }
+      },
+    );
   }
 
   static String _kind(AnnotationKind kind) => switch (kind) {

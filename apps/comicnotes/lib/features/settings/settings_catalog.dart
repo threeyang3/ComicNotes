@@ -1,5 +1,6 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
-import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNNativeGlass, CNPalette, CNSkin;
 import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
@@ -7,6 +8,16 @@ import 'app_preferences.dart';
 import 'settings_category.dart';
 
 enum SettingsControl { choice, toggle, slider, action }
+
+const libraryVisualSettings = {
+  'libraryCoverWidth',
+  'homeCoverWidth',
+  'showHomeComicTitles',
+  'homeProgressStyle',
+  'showPublicationStatusOnCovers',
+  'seriesVolumeLayout',
+  'volumeReadingStyle',
+};
 
 /// The Dart and AppKit presenters consume this same catalogue. Identifiers,
 /// accepted values, scope descriptions and labels must not drift by platform.
@@ -23,6 +34,8 @@ class SettingsItem {
   final String id, title, symbol, detail, button;
   final SettingsControl control;
   final Map<String, String> options;
+  bool get available => id != 'liquidGlass' || CNNativeGlass.available;
+
   Map<String, Object?> toMessage() => {
     'id': id,
     'title': title,
@@ -30,11 +43,33 @@ class SettingsItem {
     'kind': control.name,
     'detail': detail,
     'button': button,
+    if (libraryVisualSettings.contains(id)) 'preview': true,
     if (control == SettingsControl.choice)
       'options': [
         for (final entry in options.entries)
-          {'value': entry.key, 'label': entry.value},
+          {
+            'value': entry.key,
+            'label': entry.value,
+            if (id == 'skin')
+              ..._skinPreviewMessage(CNSkin.values.byName(entry.key)),
+          },
       ],
+  };
+}
+
+Map<String, String> _skinPreviewMessage(CNSkin skin) {
+  String hex(Color color) => color.toARGB32().toRadixString(16).substring(2);
+  final light = CNPalette.forSkin(skin, dark: false);
+  final dark = CNPalette.forSkin(skin, dark: true);
+  return {
+    'lightCanvas': hex(light.canvas),
+    'lightSidebar': hex(light.sidebar),
+    'lightPanel': hex(light.surfaceElevated),
+    'lightAccent': hex(light.accent),
+    'darkCanvas': hex(dark.canvas),
+    'darkSidebar': hex(dark.sidebar),
+    'darkPanel': hex(dark.surfaceElevated),
+    'darkAccent': hex(dark.accent),
   };
 }
 
@@ -54,7 +89,10 @@ class SettingsSection {
     'category': category.name,
     'title': title,
     'description': description,
-    'items': items.map((item) => item.toMessage()).toList(),
+    'items': [
+      for (final item in items)
+        if (item.available) item.toMessage(),
+    ],
   };
 }
 
@@ -83,7 +121,17 @@ const settingsSections = <SettingsSection>[
           'moss': '苔绿',
           'lavender': '藤紫',
           'rose': '晚霞',
+          'graphite': '石墨',
+          'lagoon': '青瓷',
+          'persimmon': '柿红',
         },
+      ),
+      SettingsItem(
+        'liquidGlass',
+        '液态玻璃',
+        'rectangle.on.rectangle',
+        SettingsControl.toggle,
+        detail: '为浮动工具栏、阅读控件和短通知使用液态玻璃。',
       ),
       SettingsItem(
         'startupPage',
@@ -130,6 +178,12 @@ const settingsSections = <SettingsSection>[
         options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
       ),
       SettingsItem(
+        'sidebarIconsOnly',
+        '侧栏只显示图标',
+        'sidebar.left',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
         'homeCoverWidth',
         '主页封面尺寸',
         'rectangle.portrait',
@@ -163,6 +217,13 @@ const settingsSections = <SettingsSection>[
         options: {'local': '漫笺阅读记录', 'bangumi': 'Bangumi 收藏'},
       ),
       SettingsItem(
+        'seriesVolumeCountMode',
+        '库内卷数统计',
+        'number',
+        SettingsControl.choice,
+        options: {'allEditions': '累计所有版本', 'largestEdition': '取卷数最多的版本'},
+      ),
+      SettingsItem(
         'communityTagVisibility',
         '社区标签',
         'tag',
@@ -172,6 +233,21 @@ const settingsSections = <SettingsSection>[
           'alwaysShow': '始终显示',
           'alwaysHide': '始终隐藏',
         },
+      ),
+      SettingsItem(
+        'communityTagLimit',
+        'Bangumi 社区标签数量',
+        'tag',
+        SettingsControl.choice,
+        options: {
+          'five': '5 个',
+          'eight': '8 个',
+          'ten': '10 个',
+          'fifteen': '15 个',
+          'twenty': '20 个',
+          'all': '全部',
+        },
+        detail: '限制作品详情中显示的 Bangumi 社区标签数量。',
       ),
     ],
     description: '主页和书库共用封面尺寸，修改后立即生效并在下次启动时保留。',
@@ -193,7 +269,14 @@ const settingsSections = <SettingsSection>[
         '卷册布局',
         'rectangle.grid.1x2',
         SettingsControl.choice,
-        options: {'adaptive': '双列卡片', 'comfortable': '单列卡片', 'compact': '紧凑列表'},
+        options: {
+          'adaptive': '双列卡片',
+          'comfortable': '单列卡片',
+          'compact': '紧凑列表',
+          'gallerySmall': '画廊 · 小封面',
+          'galleryMedium': '画廊 · 中封面',
+          'galleryLarge': '画廊 · 大封面',
+        },
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -271,6 +354,16 @@ const settingsSections = <SettingsSection>[
     ],
     description: '默认值只用于未单独设置偏好的作品；系列与文件夹的专属设置继续优先。',
   ),
+  SettingsSection('readerControls', SettingsCategory.reading, '阅读工具栏', [
+    SettingsItem(
+      'readerControlsAutoHideSeconds',
+      '工具栏自动隐藏',
+      'timer',
+      SettingsControl.choice,
+      options: {'2': '2 秒', '3': '3 秒', '5': '5 秒', '10': '10 秒'},
+      detail: '点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
+    ),
+  ]),
   SettingsSection(
     'pages',
     SettingsCategory.reading,
@@ -296,6 +389,13 @@ const settingsSections = <SettingsSection>[
         SettingsControl.toggle,
       ),
       SettingsItem(
+        'reader.tone',
+        '页面色调',
+        'paintpalette',
+        SettingsControl.choice,
+        options: {'original': '原色', 'paper': '暖纸', 'kindle': '仿 Kindle'},
+      ),
+      SettingsItem(
         'reader.brightness',
         '画面亮度',
         'sun.max',
@@ -311,7 +411,7 @@ const settingsSections = <SettingsSection>[
       'cloud',
       SettingsControl.action,
       detail: '连接网盘，在「网盘来源」浏览漫画。',
-      button: '管理网盘账号…',
+      button: '管理网盘账号',
     ),
     SettingsItem(
       'bangumi',
@@ -319,7 +419,15 @@ const settingsSections = <SettingsSection>[
       'star',
       SettingsControl.action,
       detail: '查看收藏、个人标签和追读进度。',
-      button: '管理 Bangumi…',
+      button: '管理 Bangumi',
+    ),
+    SettingsItem(
+      'kindle',
+      '发送到 Kindle',
+      'paperplane',
+      SettingsControl.action,
+      detail: '使用 QQ 邮箱授权码发送漫画 EPUB。',
+      button: '配置发件',
     ),
   ]),
   SettingsSection('sync', SettingsCategory.data, '同步与迁移', [
@@ -366,7 +474,7 @@ const settingsSections = <SettingsSection>[
         '空间占用与缓存',
         'externaldrive',
         SettingsControl.action,
-        detail: '清理缓存不等于删除下载漫画或笔记。',
+        detail: '查看存储占用、设置自动缓存上限或手动清理缓存。',
         button: '管理存储…',
       ),
     ],
@@ -423,35 +531,76 @@ class SettingsMutations {
 
   Object? value(String id) {
     if (id.startsWith('reader.')) {
-      final key = id.substring(7);
-      return reader.defaults.toJson()[key] ??
-          (key == 'direction' ? 'document' : null);
+      return _readerValues()[id.substring(7)];
     }
-    return switch (id) {
-      'appearance' => app.value.theme.name,
-      'skin' => app.value.skin.name,
-      'volumeReadingStyle' => app.value.volumeReadingStyle.name,
-      'startupPage' => app.value.startupPage.name,
-      'communityTagVisibility' => app.value.communityTagVisibility.name,
-      'libraryCoverWidth' => app.value.libraryCoverWidth.toInt().toString(),
-      'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
-      'showHomeComicTitles' => app.value.showHomeComicTitles,
-      'homeProgressStyle' => app.value.homeProgressStyle.name,
-      'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
-      'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
-      'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
-      'seriesResourceOverviewPosition' =>
-        app.value.seriesResourceOverviewPosition.name,
-      'seriesReadingStatusSource' => app.value.seriesReadingStatusSource.name,
-      'showPublicationStatusOnCovers' =>
-        app.value.showPublicationStatusOnCovers,
-      _ => null,
+    // Choice widgets use string keys, including options with numeric values.
+    return switch ((id, _appValue(app.value, id))) {
+      ('libraryCoverWidth' || 'homeCoverWidth', final double width) =>
+        width.toInt().toString(),
+      (
+        'readerControlsAutoHideSeconds' || 'seriesVolumesPerPage',
+        final int count,
+      ) =>
+        count.toString(),
+      (_, final value) => value,
     };
   }
 
+  Map<String, Object?> snapshotValues() {
+    final preferences = app.value;
+    return {
+      for (final section in settingsSections)
+        for (final item in section.items)
+          if (item.control != SettingsControl.action &&
+              !item.id.startsWith('reader.'))
+            item.id: _appValue(preferences, item.id),
+      'reader': _readerValues(),
+    };
+  }
+
+  Map<String, Object?> _readerValues() {
+    final defaults = reader.defaults;
+    return {
+      ...defaults.toJson(),
+      'direction': defaults.direction ?? 'document',
+    };
+  }
+
+  static Object? _appValue(
+    AppPreferences preferences,
+    String id,
+  ) => switch (id) {
+    'appearance' => preferences.theme.name,
+    'skin' => preferences.skin.name,
+    'liquidGlass' => preferences.liquidGlass,
+    'sidebarIconsOnly' => preferences.sidebarIconsOnly,
+    'readerControlsAutoHideSeconds' =>
+      preferences.readerControlsAutoHideSeconds,
+    'volumeReadingStyle' => preferences.volumeReadingStyle.name,
+    'startupPage' => preferences.startupPage.name,
+    'communityTagVisibility' => preferences.communityTagVisibility.name,
+    'communityTagLimit' => preferences.communityTagLimit.name,
+    'libraryCoverWidth' => preferences.libraryCoverWidth,
+    'homeCoverWidth' => preferences.homeCoverWidth,
+    'showHomeComicTitles' => preferences.showHomeComicTitles,
+    'homeProgressStyle' => preferences.homeProgressStyle.name,
+    'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+    'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
+    'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
+    'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
+    'seriesResourceOverviewPosition' =>
+      preferences.seriesResourceOverviewPosition.name,
+    'seriesReadingStatusSource' => preferences.seriesReadingStatusSource.name,
+    'showPublicationStatusOnCovers' =>
+      preferences.showPublicationStatusOnCovers,
+    _ => null,
+  };
+
   void change(String id, Object? value) {
     final spec = settingFor(id);
-    if (spec == null || spec.control == SettingsControl.action) {
+    if (spec == null ||
+        !spec.available ||
+        spec.control == SettingsControl.action) {
       throw const FormatException('无法识别的设置');
     }
     Object? normalized = value;
@@ -496,6 +645,12 @@ class SettingsMutations {
         app.setTheme(ThemeMode.values.byName(normalized as String));
       case 'skin':
         app.setSkin(CNSkin.values.byName(normalized as String));
+      case 'liquidGlass':
+        app.setLiquidGlass(normalized as bool);
+      case 'sidebarIconsOnly':
+        app.setSidebarIconsOnly(normalized as bool);
+      case 'readerControlsAutoHideSeconds':
+        app.setReaderControlsAutoHideSeconds(int.parse(normalized as String));
       case 'volumeReadingStyle':
         app.setVolumeReadingStyle(
           VolumeReadingStyle.values.byName(normalized as String),
@@ -506,6 +661,10 @@ class SettingsMutations {
         app.setCommunityTagVisibility(
           CommunityTagVisibility.values.byName(normalized as String),
         );
+      case 'communityTagLimit':
+        app.setCommunityTagLimit(
+          CommunityTagLimit.values.byName(normalized as String),
+        );
       case 'libraryCoverWidth':
         app.setLibraryCoverWidth(double.parse(normalized as String));
       case 'homeCoverWidth':
@@ -515,6 +674,10 @@ class SettingsMutations {
       case 'homeProgressStyle':
         app.setHomeProgressStyle(
           HomeProgressStyle.values.byName(normalized as String),
+        );
+      case 'seriesVolumeCountMode':
+        app.setSeriesVolumeCountMode(
+          SeriesVolumeCountMode.values.byName(normalized as String),
         );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));

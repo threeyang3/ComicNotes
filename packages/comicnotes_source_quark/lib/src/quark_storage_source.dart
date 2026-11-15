@@ -38,6 +38,7 @@ final class QuarkStorageSource
     session.cancellation.onCancel(() {
       _index.clear();
       _lastParents.clear();
+      _metadataRequests.clear();
       _api.close();
     });
   }
@@ -49,6 +50,10 @@ final class QuarkStorageSource
   @override
   final SourceSession session;
   final QuarkApi _api;
+  late final _metadataRequests = InFlightSourceRequests<String, _QuarkItem>(
+    (fid, cancellation) =>
+        _api._run(cancellation, (token) => _loadStat(fid, token)),
+  );
 
   static const rangeUnsupported = SourceException(
     kind: SourceErrorKind.rangeUnsupported,
@@ -143,7 +148,7 @@ final class QuarkStorageSource
     final directory = QuarkLocator.directoryId(locator);
     final fid = file ?? directory;
     if (fid == null) throw _badResponse;
-    final item = await _stat(fid, token);
+    final item = await _metadataRequests.run(fid, token);
     if (item.isFile != (file != null)) throw _badResponse;
     final entry = _entry(item);
     return SourceStat(
@@ -157,7 +162,7 @@ final class QuarkStorageSource
     );
   });
 
-  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) =>
+  Future<_QuarkItem> _loadStat(String fid, CancellationToken cancellation) =>
       _api._inFileStage(QuarkFileStage.metadata, () async {
         try {
           final item = await _api._stat(fid, cancellation);
@@ -228,7 +233,7 @@ final class QuarkStorageSource
   ) async {
     final fid = QuarkLocator.fileId(locator);
     if (fid == null) throw _badResponse;
-    final item = await _stat(fid, cancellation);
+    final item = await _metadataRequests.run(fid, cancellation);
     if (!item.isFile || item.size == null) throw _badResponse;
     return item;
   }
@@ -271,12 +276,13 @@ final class QuarkStorageSource
     CancellationToken? cancellation,
   }) async* {
     final (token, dispose) = _api._operation(cancellation);
+    _QuarkRandomAccess? file;
     try {
       await _api._ensureBound(token);
       final item = await _file(locator, token);
       final size = item.size!;
       if (size == 0) return;
-      final file = _QuarkRandomAccess(this, item);
+      file = _QuarkRandomAccess(this, item);
       final clock = onReadSample == null ? null : (Stopwatch()..start());
       var requests = 0;
       final (link, response) = await file._openResponse(
@@ -334,10 +340,15 @@ final class QuarkStorageSource
         }
       } finally {
         await response.close();
-        await file.close();
       }
     } finally {
-      dispose();
+      // Link acquisition/renewal can still be pending when its caller leaves.
+      // Close its owning reader even if no response was returned yet.
+      try {
+        await file?.close();
+      } finally {
+        dispose();
+      }
     }
   }
 }
@@ -345,7 +356,8 @@ final class QuarkStorageSource
 final class _QuarkRandomAccess
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   _QuarkRandomAccess(
     this._source,
     this._item, {
@@ -372,6 +384,9 @@ final class _QuarkRandomAccess
   final void Function(QuarkReadSample)? _observe;
   final _lifetime = CancellationController();
   _QuarkLink? _cachedLink;
+  Future<_QuarkLink>? _pendingLink;
+  Future<String?>? _initialRevision;
+  bool _linkNeedsValidation = false;
   String? _etag;
   String? _md5;
 
@@ -406,8 +421,29 @@ final class _QuarkRandomAccess
         ':${preview.mtime ?? ''}:${_md5 ?? ''}';
   });
 
+  @override
+  Future<String?> initialContentRevision() => _api._run(_lifetime.token, (
+    token,
+  ) async {
+    // The preview endpoint does not establish that its md5 describes the
+    // rendered representation rather than the original PDF.
+    if (_preview != null) return null;
+    // The stat endpoint supplies only mtime. The fresh link response can carry
+    // a content digest; retain that link for the first actual cache miss.
+    final revision = await (_initialRevision ??= () async {
+      final link = await _getLink(token, ranged: true);
+      final digest = link.md5;
+      return digest == null ? null : 'md5:$digest';
+    }());
+    token.throwIfCancelled();
+    return revision;
+  });
+
   Future<void> _checkCurrentVersion(CancellationToken cancellation) async {
-    final current = await _source._stat(_item.fid, cancellation);
+    final current = await _source._metadataRequests.run(
+      _item.fid,
+      cancellation,
+    );
     if (!current.isFile ||
         current.size != _item.size ||
         current.revision != _item.revision) {
@@ -512,8 +548,10 @@ final class _QuarkRandomAccess
     var response = await request(link);
     if (const {401, 403, 404, 410}.contains(response.statusCode)) {
       await response.close();
-      if (identical(link, _cachedLink)) _cachedLink = null;
-      await _checkCurrentVersion(cancellation);
+      if (identical(link, _cachedLink)) {
+        _cachedLink = null;
+        _linkNeedsValidation = true;
+      }
       link = await _getLink(cancellation, ranged: range != null);
       response = await request(link);
     }
@@ -524,8 +562,31 @@ final class _QuarkRandomAccess
     CancellationToken cancellation, {
     required bool ranged,
   }) async {
+    cancellation.throwIfCancelled();
     final cached = _cachedLink;
     if (cached != null) return cached;
+    var pending = _pendingLink;
+    if (pending == null) {
+      // Page requests share both link creation and renewal. Bind that work to
+      // this open document, so cancelling one page only stops its own wait.
+      late final Future<_QuarkLink> created;
+      created = _api
+          ._run(_lifetime.token, (token) async {
+            if (_linkNeedsValidation) await _checkCurrentVersion(token);
+            return _loadLink(token, ranged: ranged);
+          })
+          .whenComplete(() {
+            if (identical(_pendingLink, created)) _pendingLink = null;
+          });
+      _pendingLink = pending = created;
+    }
+    return cancellation.wait(pending);
+  }
+
+  Future<_QuarkLink> _loadLink(
+    CancellationToken cancellation, {
+    required bool ranged,
+  }) async {
     final preview = _preview;
     final _QuarkLink next;
     if (preview == null) {
@@ -547,17 +608,20 @@ final class _QuarkRandomAccess
       }
     }
     if ((next.size != null && next.size != _size) ||
-        (_md5 != null && next.md5 != null && next.md5 != _md5)) {
+        (_md5 != null && next.md5 != _md5)) {
       throw _changed;
     }
+    cancellation.throwIfCancelled();
     _md5 ??= next.md5;
-    return _cachedLink ??= next;
+    _linkNeedsValidation = false;
+    return _cachedLink = next;
   }
 
   @override
   Future<void> close() async {
     _lifetime.cancel();
     _cachedLink = null;
+    _pendingLink = null;
     _etag = null;
     _md5 = null;
   }

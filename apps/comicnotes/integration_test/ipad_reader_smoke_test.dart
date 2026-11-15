@@ -4,10 +4,14 @@ import 'dart:io';
 
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/ipad_comicnotes_app.dart';
+import 'package:comicnotes/features/accounts/account_sheet.dart';
 import 'package:comicnotes/features/documents/document_capabilities.dart';
+import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
@@ -125,6 +129,10 @@ void main() {
         deps.baiduImportUpload.dispose();
         deps.accounts.dispose();
         deps.agentSettings.dispose();
+        deps.readingStatistics.dispose();
+        deps.personalReviews.dispose();
+        deps.appPreferences.dispose();
+        deps.readerPreferences.dispose();
         deps.sources.registry.unregister(source.id);
         await tester.pump();
         deps.database.dispose();
@@ -173,6 +181,40 @@ void main() {
           await tester.pump(const Duration(milliseconds: 50));
         }
         await tester.pump();
+      }
+
+      Future<void> selectDestination(String label) async {
+        final navigation = find.byTooltip('打开导航').hitTestable();
+        if (navigation.evaluate().isNotEmpty) {
+          await tester.tap(navigation);
+          await tester.pumpAndSettle();
+        }
+        final item = find.widgetWithText(CNSidebarItem, label).hitTestable();
+        await tester.ensureVisible(item);
+        await tester.tap(item);
+        await tester.pumpAndSettle();
+      }
+
+      Future<void> showSeries(LibraryEntry entry) async {
+        await selectDestination('全部');
+        final switchToSeries = find.byTooltip('切换到系列');
+        if (switchToSeries.evaluate().isNotEmpty) {
+          await tester.tap(switchToSeries);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.widgetWithText(CNPosterCard, entry.series.title));
+        await tester.pumpAndSettle();
+      }
+
+      Finder volumeRow(LibraryEntry entry) => find.widgetWithText(
+        ListTile,
+        volumeDisplayName(entry, includeVolumeTitle: true),
+      );
+
+      Future<void> openDownloadQueue() async {
+        await selectDestination('已下载');
+        await tester.tap(find.byTooltip('下载队列'));
+        await tester.pumpAndSettle();
       }
 
       DocumentReplica verifyDownload(AppDependencies deps, DocumentId id) {
@@ -238,21 +280,37 @@ void main() {
         );
         await keychain.write(credentialRef, renewed);
         final first = await launch(seed: true);
-        await tester.tap(find.byTooltip('网盘账号'));
+        await selectDestination('网盘来源');
+        await tester.tap(find.byTooltip('管理网盘账号'));
         await tester.pumpAndSettle();
-        expect(find.text('iPad fixture'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AccountSheet),
+            matching: find.text('iPad fixture'),
+          ),
+          findsOneWidget,
+        );
         await tester.tap(find.text('关闭'));
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('浏览网盘'));
-        await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(TextButton, 'iPad fixture'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Folder'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Volume.cbz'));
         await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, '新系列标题'),
+          'iPad fixture series',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, '卷册标题'),
+          'iPad fixture volume',
+        );
         await tester.tap(find.text('加入书库'));
+        await tester.pumpAndSettle();
+        final imported = first.catalog.entries.single;
+        await tester.tap(volumeRow(imported));
         await tester.pumpAndSettle();
         expect(find.byType(ComicReaderScreen), findsOneWidget);
         final entry = first.catalog.entries.single;
@@ -297,21 +355,22 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
 
-        await tester.tap(find.text('书库'));
+        await showSeries(entry);
+        await tester.ensureVisible(volumeRow(entry));
+        await tester.tap(find.byTooltip('加入队列'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('管理本机下载'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('加入队列'));
-        await tester.pumpAndSettle();
+        expect(first.downloadQueue.running, isTrue);
         expect(
           first.downloadQueue.itemFor(entry.document.id)?.state,
-          DownloadQueueState.waiting,
+          isIn([
+            DownloadQueueState.waiting,
+            DownloadQueueState.active,
+            DownloadQueueState.completed,
+          ]),
         );
-        await tester.tap(find.text('完成'));
+        await tester.pageBack();
         await tester.pumpAndSettle();
-        await tester.tap(find.text('下载'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('继续队列'));
+        await openDownloadQueue();
         if (interrupting) {
           final id = entry.document.id;
           await pumpUntil(() => (first.offline.status(id)?.written ?? 0) > 0);
@@ -386,19 +445,19 @@ void main() {
         expect(item?.state, DownloadQueueState.waiting);
         expect(item?.reason, 'interrupted');
         expect(restored.downloadQueue.running, isFalse);
-        await tester.tap(find.text('下载'));
-        await tester.pumpAndSettle();
+        await openDownloadQueue();
         expect(find.textContaining('上次下载中断'), findsOneWidget);
         await tester.tap(find.text('继续队列'));
         final downloaded = await finishDownload(restored, id);
         expect(downloaded.id.value, isNot('offline-$priorOperation'));
-        await tester.tap(find.text('书库'));
+        await tester.pageBack();
         await tester.pumpAndSettle();
       } else {
         expect(verifyDownload(restored, entry.document.id).id.value, replicaId);
       }
-      expect(find.textContaining('上次读到第 2 页'), findsOneWidget);
-      await tester.tap(find.byTooltip('网盘账号'));
+      expect(entry.progress?.pageIndex, 1);
+      await selectDestination('网盘来源');
+      await tester.tap(find.byTooltip('管理网盘账号'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('断开连接'));
       await pumpUntil(
@@ -414,8 +473,13 @@ void main() {
       expect(await keychain.read(credentialRef), isNull);
       await tester.tap(find.text('关闭'));
       await tester.pumpAndSettle();
+      await showSeries(entry);
+      expect(
+        find.descendant(of: volumeRow(entry), matching: find.text('第 2 / 3 页')),
+        findsOneWidget,
+      );
       final requests = (source.opens, source.reads, source.stats, source.lists);
-      await tester.tap(find.widgetWithText(ListTile, entry.publication.title));
+      await tester.tap(volumeRow(entry));
       await tester.pumpAndSettle();
       final reader = tester.widget<ComicReaderScreen>(
         find.byType(ComicReaderScreen),
@@ -455,11 +519,8 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('网盘'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('书库'));
-      await tester.pumpAndSettle();
-      final pdfRow = find.widgetWithText(ListTile, '从 Mac 同步的 PDF');
+      await showSeries(entry);
+      final pdfRow = volumeRow(restored.catalog.browseDocument(pdfId)!);
       expect(pdfRow, findsOneWidget);
       expect(
         find.text(DocumentCapabilities.ipadPdfUnavailable),
@@ -467,12 +528,8 @@ void main() {
       );
       expect(tester.widget<ListTile>(pdfRow).onTap, isNull);
       expect(
-        tester
-            .widget<IconButton>(
-              find.descendant(of: pdfRow, matching: find.byType(IconButton)),
-            )
-            .onPressed,
-        isNull,
+        find.descendant(of: pdfRow, matching: find.byType(OfflineActions)),
+        findsNothing,
       );
       await expectLater(
         restored.preparations.open(pdfId),

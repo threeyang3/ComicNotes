@@ -1,12 +1,16 @@
+import 'dart:ui' show SemanticsRole;
+
 import 'package:flutter/cupertino.dart'
     show
         CupertinoActionSheet,
         CupertinoActionSheetAction,
         showCupertinoModalPopup;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-import 'glass.dart' show CNCheckedMenuItem;
+import 'glass.dart' show CNCheckedMenuItem, CNLiquidGlass, CNLiquidGlassScope;
 import 'modal_activity.dart';
+import 'native_glass.dart';
 
 final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
@@ -171,37 +175,289 @@ Future<T?> cnShowMenu<T>({
       final overlay = navigator.overlay?.context.findRenderObject();
       if (overlay is! RenderBox || !overlay.attached || !overlay.hasSize)
         return null;
-      final selected = await showMenu<T>(
-        context: context,
-        items: _desktopEntries(context, items),
-        initialValue: initialValue,
-        semanticLabel: semanticLabel,
-        useRootNavigator: useRootNavigator,
-        requestFocus: requestFocus ?? true,
-        elevation: elevation,
-        shadowColor: shadowColor,
-        surfaceTintColor: surfaceTintColor,
-        shape: shape,
-        menuPadding: menuPadding,
-        color: color,
-        constraints: constraints,
-        clipBehavior: clipBehavior,
-        routeSettings: routeSettings,
-        popUpAnimationStyle: platform == TargetPlatform.macOS
-            ? AnimationStyle.noAnimation
-            : popUpAnimationStyle,
-        position:
-            position ??
-            RelativeRect.fromSize(
-              overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
-              overlay.size,
-            ),
-      );
+      final anchor =
+          position ??
+          RelativeRect.fromSize(
+            overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
+            overlay.size,
+          );
+      final entries = _desktopEntries(context, items);
+      final mac = platform == TargetPlatform.macOS;
+      final selected = mac && !kIsWeb && CNNativeGlass.available
+          ? await navigator.push<T>(
+              _MacMenuRoute(
+                position: anchor,
+                entries: entries,
+                initialValue: initialValue,
+                label:
+                    semanticLabel ??
+                    MaterialLocalizations.of(context).popupMenuLabel,
+                barrierLabel: MaterialLocalizations.of(
+                  context,
+                ).menuDismissLabel,
+                capturedThemes: InheritedTheme.capture(
+                  from: context,
+                  to: navigator.context,
+                ),
+                menuPadding: menuPadding,
+                constraints: constraints,
+                shadowColor: shadowColor,
+                elevation: elevation,
+                color: color,
+                surfaceTintColor: surfaceTintColor,
+                shape: shape,
+                clipBehavior: clipBehavior,
+                settings: routeSettings,
+                requestFocus: requestFocus ?? true,
+              ),
+            )
+          : await showMenu<T>(
+              context: context,
+              items: entries,
+              initialValue: initialValue,
+              semanticLabel: semanticLabel,
+              useRootNavigator: useRootNavigator,
+              requestFocus: requestFocus ?? true,
+              elevation: elevation,
+              shadowColor: shadowColor,
+              surfaceTintColor: surfaceTintColor,
+              shape: shape,
+              menuPadding: menuPadding,
+              color: color,
+              constraints: constraints,
+              clipBehavior: clipBehavior,
+              routeSettings: routeSettings,
+              popUpAnimationStyle: mac
+                  ? AnimationStyle.noAnimation
+                  : popUpAnimationStyle,
+              position: anchor,
+            );
       return context.mounted ? selected : null;
     });
   } finally {
     if (identical(_menuOwners[navigator], owner)) _menuOwners[navigator] = null;
   }
+}
+
+class _MacMenuRoute<T> extends PopupRoute<T> {
+  _MacMenuRoute({
+    required this.position,
+    required this.entries,
+    required this.initialValue,
+    required this.label,
+    required this.barrierLabel,
+    required this.capturedThemes,
+    required this.menuPadding,
+    required this.constraints,
+    required this.shadowColor,
+    required this.elevation,
+    required this.color,
+    required this.surfaceTintColor,
+    required this.shape,
+    required this.clipBehavior,
+    super.settings,
+    super.requestFocus,
+  }) : super(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop);
+
+  final RelativeRect position;
+  final List<PopupMenuEntry<T>> entries;
+  final T? initialValue;
+  final String label;
+  final CapturedThemes capturedThemes;
+  final EdgeInsetsGeometry? menuPadding;
+  final BoxConstraints? constraints;
+  final Color? shadowColor;
+  final double? elevation;
+  final Color? color, surfaceTintColor;
+  final ShapeBorder? shape;
+  final Clip clipBehavior;
+  final _initialItem = GlobalKey();
+
+  @override
+  final String barrierLabel;
+
+  @override
+  Color? get barrierColor => null;
+
+  @override
+  bool get barrierDismissible => true;
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  void install() {
+    super.install();
+    if (initialValue == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_initialItem.currentContext case final context?) {
+        Scrollable.ensureVisible(context);
+      }
+    });
+  }
+
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) {
+    final selectedIndex = initialValue == null
+        ? -1
+        : entries.indexWhere((item) => item.represents(initialValue));
+    return CustomSingleChildLayout(
+      delegate: _MacMenuPlacement(
+        position,
+        MediaQuery.paddingOf(context),
+        Directionality.of(context),
+      ),
+      child: capturedThemes.wrap(
+        Builder(
+          builder: (context) {
+            final popup = PopupMenuTheme.of(context);
+            final theme = Theme.of(context);
+            final prefersGlass = CNLiquidGlassScope.isEnabled(context);
+            final oldColor =
+                color ??
+                popup.color ??
+                (theme.useMaterial3
+                    ? theme.colorScheme.surfaceContainer
+                    : theme.cardColor);
+            final oldTint = surfaceTintColor ?? popup.surfaceTintColor;
+            final oldShape =
+                shape ??
+                popup.shape ??
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(
+                    theme.useMaterial3 ? 4 : 2,
+                  ),
+                );
+            const radius = 14.0;
+            const corners = BorderRadius.all(Radius.circular(radius));
+            final edge =
+                (theme.brightness == Brightness.dark
+                        ? Colors.white
+                        : Colors.black)
+                    .withValues(alpha: .20);
+            final depth =
+                elevation ??
+                popup.elevation ??
+                (theme.useMaterial3 ? 3.0 : 8.0);
+            return ValueListenableBuilder(
+              valueListenable: CNNativeGlass.systemAllowsGlass,
+              builder: (context, allowed, child) {
+                final active = prefersGlass && allowed;
+                return Material(
+                  type: MaterialType.card,
+                  animationDuration: Duration.zero,
+                  elevation: depth,
+                  color: active ? Colors.transparent : oldColor,
+                  surfaceTintColor: active ? Colors.transparent : oldTint,
+                  shadowColor:
+                      shadowColor ??
+                      popup.shadowColor ??
+                      theme.colorScheme.shadow,
+                  shape: active
+                      ? RoundedRectangleBorder(
+                          borderRadius: corners,
+                          side: BorderSide(color: edge, width: .6),
+                        )
+                      : oldShape,
+                  clipBehavior: active ? Clip.antiAlias : clipBehavior,
+                  child: child,
+                );
+              },
+              child: CNLiquidGlass(
+                radius: radius,
+                // Material restores the original fill at its original opacity.
+                child: ConstrainedBox(
+                  constraints:
+                      constraints ??
+                      const BoxConstraints(minWidth: 112, maxWidth: 280),
+                  child: IntrinsicWidth(
+                    stepWidth: 56,
+                    child: Semantics(
+                      role: SemanticsRole.menu,
+                      scopesRoute: true,
+                      namesRoute: true,
+                      explicitChildNodes: true,
+                      label: label,
+                      child: SingleChildScrollView(
+                        padding:
+                            menuPadding ??
+                            popup.menuPadding ??
+                            const EdgeInsets.symmetric(vertical: 8),
+                        child: ListBody(
+                          children: [
+                            for (var index = 0; index < entries.length; index++)
+                              if (index == selectedIndex)
+                                ColoredBox(
+                                  key: _initialItem,
+                                  color: Theme.of(context).highlightColor,
+                                  child: entries[index],
+                                )
+                              else
+                                entries[index],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _MacMenuPlacement extends SingleChildLayoutDelegate {
+  const _MacMenuPlacement(this.position, this.padding, this.direction);
+
+  final RelativeRect position;
+  final EdgeInsets padding;
+  final TextDirection direction;
+
+  EdgeInsets get _insets => padding + const EdgeInsets.all(8);
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints.loose(constraints.biggest).deflate(_insets);
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final insets = _insets;
+    final growLeft =
+        position.left > position.right ||
+        position.left == position.right && direction == TextDirection.rtl;
+    final x = growLeft
+        ? size.width - position.right - childSize.width
+        : position.left;
+    return Offset(
+      x.clamp(
+        insets.left,
+        (size.width - childSize.width - insets.right).clamp(
+          insets.left,
+          double.infinity,
+        ),
+      ),
+      position.top.clamp(
+        insets.top,
+        (size.height - childSize.height - insets.bottom).clamp(
+          insets.top,
+          double.infinity,
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRelayout(_MacMenuPlacement oldDelegate) =>
+      position != oldDelegate.position ||
+      padding != oldDelegate.padding ||
+      direction != oldDelegate.direction;
 }
 
 class CNPopupMenuButton<T> extends PopupMenuButton<T> {

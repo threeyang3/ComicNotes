@@ -102,6 +102,113 @@ void main() {
   );
 
   testWidgets(
+    'largest-edition count updates the gallery, table ordering, and preview',
+    (tester) async {
+      viewport(tester);
+      final directory = Directory.systemTemp.createTempSync(
+        'volume-count-preference-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/app-preferences.json');
+      final preferences = AppPreferencesStore(file: file)
+        ..setStartupPage(AppStartupPage.library);
+      addTearDown(preferences.dispose);
+      final multi = Series(id: const SeriesId('multi'), title: '多版本作品');
+      final single = Series(id: const SeriesId('single'), title: '单版本作品');
+      LibraryEntry volume(Series series, int number, String edition) {
+        final id = '${series.id.value}-$edition-$number';
+        return LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId(id),
+            seriesId: series.id,
+            title: '第 $number 卷',
+            number: number,
+          ),
+          document: Document(
+            id: DocumentId(id),
+            format: DocumentFormat.cbz,
+            pageCount: 20,
+          ),
+          edition: edition,
+        );
+      }
+
+      await tester.pumpWidget(
+        ComicNotesApp(
+          appPreferences: preferences,
+          catalog: MemoryLibraryCatalog([
+            for (var number = 1; number <= 11; number++) ...[
+              volume(multi, number, '台版'),
+              volume(multi, number, '民间 · 彩版'),
+            ],
+            for (var number = 1; number <= 15; number++)
+              volume(single, number, '日版'),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('共 22 卷'), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到列表视图'));
+      await tester.pumpAndSettle();
+      final multipleEditions = find.byKey(ValueKey<Object>(multi.id));
+      final oneEdition = find.byKey(ValueKey<Object>(single.id));
+      Finder count(String text) =>
+          find.descendant(of: multipleEditions, matching: find.text(text));
+      await tester.tap(find.text('库内卷数'));
+      await tester.pumpAndSettle();
+      expect(count('22'), findsOneWidget);
+      expect(
+        tester.getTopLeft(oneEdition).dy,
+        lessThan(tester.getTopLeft(multipleEditions).dy),
+      );
+      await tester.tap(find.text('多版本作品'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 350));
+      expect(find.text('22 卷'), findsOneWidget);
+
+      preferences.setSeriesVolumeCountMode(
+        SeriesVolumeCountMode.largestEdition,
+      );
+      await tester.pumpAndSettle();
+      expect(count('11'), findsOneWidget);
+      expect(find.text('11 卷'), findsOneWidget);
+      expect(
+        tester.getTopLeft(multipleEditions).dy,
+        lessThan(tester.getTopLeft(oneEdition).dy),
+      );
+      await tester.tap(find.byTooltip('切换到画廊视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('共 11 卷'), findsOneWidget);
+      await tester.tap(find.text('主页').first);
+      await tester.pumpAndSettle();
+      expect(find.text('11 卷'), findsOneWidget);
+
+      final reopened = AppPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      expect(
+        reopened.value.seriesVolumeCountMode,
+        SeriesVolumeCountMode.largestEdition,
+      );
+      await tester.tap(find.text('设置').first);
+      await tester.pumpAndSettle();
+      final mode = find.byKey(
+        const ValueKey('setting-series-volume-count-mode'),
+      );
+      await tester.ensureVisible(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('累计所有版本').last);
+      await tester.pumpAndSettle();
+      expect(
+        preferences.value.seriesVolumeCountMode,
+        SeriesVolumeCountMode.allEditions,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'detail keeps the current volume when changing page size and layout',
     (tester) async {
       viewport(tester);
@@ -143,6 +250,28 @@ void main() {
       preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
       await tester.pumpAndSettle();
       expect(tester.getSize(first).height, lessThan(comfortableHeight));
+      await tester.tap(find.byTooltip('切换到卷册画廊'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences.value.seriesVolumeLayout,
+        SeriesVolumeLayout.galleryMedium,
+      );
+      expect(find.byKey(const ValueKey('series-gallery-cover')), findsWidgets);
+      await tester.tap(find.byTooltip('卷册显示设置'));
+      await tester.pumpAndSettle();
+      expect(find.text('紧凑列表'), findsNothing);
+      await tester.tap(find.text('画廊 · 大封面'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到卷册列表'));
+      await tester.pumpAndSettle();
+      expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.compact);
+      expect(find.byKey(const ValueKey('series-gallery-cover')), findsNothing);
+      await tester.tap(find.byTooltip('切换到卷册画廊'));
+      await tester.pumpAndSettle();
+      expect(
+        preferences.value.seriesVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
       expect(find.text('1 / 2'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

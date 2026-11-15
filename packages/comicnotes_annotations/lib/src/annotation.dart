@@ -69,6 +69,117 @@ class AnnotationStyle {
       );
 }
 
+/// One source page in a double-page capture. Its region is in unrotated
+/// source coordinates; the optional placement is relative to the saved image.
+class AnnotationSpreadPage {
+  AnnotationSpreadPage({
+    required this.pageId,
+    required this.pageIndex,
+    required this.region,
+    this.quarterTurns = 0,
+    this.placement,
+  }) {
+    if (pageIndex < 0 || quarterTurns < 0 || quarterTurns > 3) {
+      throw ArgumentError('Invalid captured page index or rotation');
+    }
+  }
+
+  final PageId pageId;
+  final int pageIndex;
+  final NormalizedRect region;
+  final int quarterTurns;
+  final NormalizedRect? placement;
+
+  factory AnnotationSpreadPage.fromJson(Map<String, Object?> json) =>
+      AnnotationSpreadPage(
+        pageId: asPageId(json['pageId']!),
+        pageIndex: json['pageIndex'] as int,
+        region: NormalizedRect.fromJson(
+          Map<String, Object?>.from(json['region'] as Map),
+        ),
+        quarterTurns: json['quarterTurns'] as int? ?? 0,
+        placement: switch (json['placement']) {
+          final Map value => NormalizedRect.fromJson(
+            Map<String, Object?>.from(value),
+          ),
+          _ => null,
+        },
+      );
+
+  Map<String, Object?> toJson() => {
+    'pageId': pageId.value,
+    'pageIndex': pageIndex,
+    'region': region.toJson(),
+    'quarterTurns': quarterTurns,
+    if (placement case final rect?) 'placement': rect.toJson(),
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is AnnotationSpreadPage &&
+      other.pageId == pageId &&
+      other.pageIndex == pageIndex &&
+      other.region == region &&
+      other.quarterTurns == quarterTurns &&
+      other.placement == placement;
+
+  @override
+  int get hashCode =>
+      Object.hash(pageId, pageIndex, region, quarterTurns, placement);
+}
+
+/// One capture containing two consecutive source pages in visual order.
+class AnnotationSpreadCapture {
+  AnnotationSpreadCapture({
+    required this.left,
+    required this.right,
+    this.aspectRatio,
+  }) {
+    final ratio = aspectRatio;
+    if (left.pageId == right.pageId ||
+        (left.pageIndex - right.pageIndex).abs() != 1 ||
+        (ratio != null && (!ratio.isFinite || ratio <= 0))) {
+      throw ArgumentError('Invalid two-page capture');
+    }
+  }
+
+  final AnnotationSpreadPage left, right;
+  final double? aspectRatio;
+
+  AnnotationSpreadPage? pageFor(PageId id) => left.pageId == id
+      ? left
+      : right.pageId == id
+      ? right
+      : null;
+
+  factory AnnotationSpreadCapture.fromJson(Map<String, Object?> json) =>
+      AnnotationSpreadCapture(
+        left: AnnotationSpreadPage.fromJson(
+          Map<String, Object?>.from(json['left'] as Map),
+        ),
+        right: AnnotationSpreadPage.fromJson(
+          Map<String, Object?>.from(json['right'] as Map),
+        ),
+        aspectRatio: (json['aspectRatio'] as num?)?.toDouble(),
+      );
+
+  Map<String, Object?> toJson() => {
+    'left': left.toJson(),
+    'right': right.toJson(),
+    if (aspectRatio case final ratio?) 'aspectRatio': ratio,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is AnnotationSpreadCapture &&
+      other.left == left &&
+      other.right == right &&
+      other.aspectRatio == aspectRatio;
+
+  @override
+  int get hashCode => Object.hash(left, right, aspectRatio);
+}
+
 class Annotation {
   Annotation({
     required Object id,
@@ -85,6 +196,7 @@ class Annotation {
     required this.createdAt,
     required this.updatedAt,
     this.region,
+    this.spread,
     this.style = const AnnotationStyle(),
     Iterable<String> tags = const [],
     this.coordinateSpaceVersion = 1,
@@ -97,6 +209,15 @@ class Annotation {
        tags = _normalizeTags(tags) {
     if ((kind == AnnotationKind.region) != (region != null)) {
       throw ArgumentError('Only region annotations can contain a rectangle');
+    }
+    if (spread case final capture?) {
+      final anchor = capture.pageFor(this.pageId);
+      if (kind == AnnotationKind.bookmark ||
+          anchor == null ||
+          anchor.pageIndex != pageIndex ||
+          (region != null && anchor.region != region)) {
+        throw ArgumentError('The annotation must anchor to one captured page');
+      }
     }
     if (coordinateSpaceVersion < 1) {
       throw ArgumentError.value(
@@ -120,6 +241,7 @@ class Annotation {
   final DateTime createdAt;
   final DateTime updatedAt;
   final NormalizedRect? region;
+  final AnnotationSpreadCapture? spread;
   final AnnotationStyle style;
   final List<String> tags;
   final int coordinateSpaceVersion;
@@ -149,6 +271,11 @@ class Annotation {
         : NormalizedRect.fromJson(
             Map<String, Object?>.from(json['region'] as Map),
           ),
+    spread: json['spread'] == null
+        ? null
+        : AnnotationSpreadCapture.fromJson(
+            Map<String, Object?>.from(json['spread'] as Map),
+          ),
     style: json['style'] == null
         ? const AnnotationStyle()
         : AnnotationStyle.fromJson(
@@ -160,6 +287,9 @@ class Annotation {
     createdAt: DateTime.parse(json['createdAt'] as String),
     updatedAt: DateTime.parse(json['updatedAt'] as String),
   );
+
+  bool includesPage(PageId page) =>
+      pageId == page || spread?.pageFor(page) != null;
 
   static List<String> _normalizeTags(Iterable<String> values) {
     final normalized =
@@ -191,6 +321,7 @@ class Annotation {
     'deletedAt': deletedAt?.toUtc().toIso8601String(),
     'source': source?.toJson(),
     'region': region?.toJson(),
+    if (spread case final capture?) 'spread': capture.toJson(),
     'style': style.toJson(),
     'tags': tags,
     'coordinateSpaceVersion': coordinateSpaceVersion,

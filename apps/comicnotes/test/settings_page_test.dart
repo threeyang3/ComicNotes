@@ -6,6 +6,8 @@ import 'package:comicnotes/features/backup/backup_sheet.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/local_storage_panel.dart';
+import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
@@ -16,6 +18,90 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('storage settings can set and remove the automatic cache cap', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(820, 740));
+    final preferences = AppPreferencesStore();
+    final reader = ReaderPreferencesStore();
+    addTearDown(preferences.dispose);
+    addTearDown(reader.dispose);
+    final storage = _StoragePanelFixture(preferences);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => SettingsPage(
+              appPreferences: preferences,
+              readerPreferences: reader,
+              initialCategory: SettingsCategory.data,
+              onLocalStorage: () => showLocalStoragePanel(context, storage),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final manageStorage = find.text('管理存储…');
+    await tester.ensureVisible(manageStorage);
+    await tester.tap(manageStorage);
+    await tester.pumpAndSettle();
+    final limit = find.byKey(const ValueKey('automatic-cache-limit'));
+    expect(find.text('不限总量'), findsOneWidget);
+    await tester.tap(limit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 GiB'));
+    await tester.pumpAndSettle();
+    expect(preferences.value.automaticCacheLimitMiB, 2048);
+    expect(find.text('2 GiB'), findsOneWidget);
+    await tester.tap(limit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('不限总量'));
+    await tester.pumpAndSettle();
+    expect(preferences.value.automaticCacheLimitMiB, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Liquid Glass can be toggled in supported macOS settings', (
+    tester,
+  ) async {
+    final previousCapability = CNNativeGlass.available;
+    addTearDown(() => CNNativeGlass.available = previousCapability);
+    _viewport(tester, const Size(720, 660));
+    final app = AppPreferencesStore();
+    final reader = ReaderPreferencesStore();
+    addTearDown(app.dispose);
+    addTearDown(reader.dispose);
+    Widget settingsFor(TargetPlatform platform) => MaterialApp(
+      key: ValueKey(platform),
+      theme: CNTheme.light().copyWith(platform: platform),
+      home: Scaffold(
+        body: SettingsPage(appPreferences: app, readerPreferences: reader),
+      ),
+    );
+    final toggle = find.byKey(const ValueKey('setting-liquidGlass'));
+    CNNativeGlass.available = false;
+    await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
+    expect(toggle, findsNothing);
+    CNNativeGlass.available = true;
+    await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
+    expect(toggle, findsNothing);
+    await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('液态玻璃'), findsOneWidget);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(app.value.liquidGlass, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.value.liquidGlass, isFalse);
+  });
+
   testWidgets('narrow settings show live summaries without opening a panel', (
     tester,
   ) async {
@@ -227,7 +313,7 @@ void main() {
 
       final groups = ['同步与迁移', '文件与存储', '备份与恢复', '自动化'].map(find.text).toList();
       expect(groups.first.hitTestable(), findsOneWidget);
-      expect(find.text('管理网盘账号…'), findsNothing);
+      expect(find.text('管理网盘账号'), findsNothing);
       for (var index = 1; index < groups.length; index++) {
         expect(
           tester.getTopLeft(groups[index - 1]).dy,
@@ -253,8 +339,8 @@ void main() {
       }
       await _tab(tester, '账号');
       expect(find.text('同步与迁移'), findsNothing);
-      await tester.tap(find.text('管理网盘账号…'));
-      await tester.tap(find.text('管理 Bangumi…'));
+      await tester.tap(find.text('管理网盘账号'));
+      await tester.tap(find.text('管理 Bangumi'));
       expect(opened, [...dataActions.values, 'accounts', 'bangumi']);
       expect(tester.takeException(), isNull);
     },
@@ -301,6 +387,8 @@ void main() {
         app.value.communityTagVisibility,
         CommunityTagVisibility.alwaysHide,
       );
+      await _choose(tester, 'community-tag-limit', '15 个');
+      expect(app.value.communityTagLimit, CommunityTagLimit.fifteen);
       await _choose(tester, 'series-reading-status-source', 'Bangumi 收藏');
       expect(
         app.value.seriesReadingStatusSource,
@@ -439,6 +527,27 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
+  );
+}
+
+class _StoragePanelFixture extends LocalStorageService {
+  _StoragePanelFixture(AppPreferencesStore preferences)
+    : super(
+        supportDirectory: Directory.systemTemp,
+        activities: const {},
+        readCacheLimitMiB: () => preferences.value.automaticCacheLimitMiB,
+        writeCacheLimitMiB: preferences.setAutomaticCacheLimitMiB,
+      );
+
+  @override
+  Future<LocalStorageUsage> measure() async => LocalStorageUsage(
+    installationBytes: null,
+    libraryBytes: 0,
+    importedBytes: 0,
+    offlineBytes: 0,
+    notesBytes: 0,
+    cacheBytes: const {},
+    incomplete: false,
   );
 }
 

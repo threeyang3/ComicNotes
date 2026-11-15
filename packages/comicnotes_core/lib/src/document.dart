@@ -26,11 +26,18 @@ enum DocumentAvailability {
 
 enum DownloadState { queued, downloading, completed, failed, cancelled }
 
+String? normalizePublicationFullTitle(String? title) {
+  final value = title?.trim();
+  return value == null || value.isEmpty ? null : value;
+}
+
 class Publication {
   const Publication({
     required this.id,
     required this.seriesId,
     required this.title,
+    this.fullTitle,
+    this.hasDisplayTitle = false,
     this.type = PublicationType.volume,
     this.number,
     this.sortOrder = 0,
@@ -42,6 +49,10 @@ class Publication {
   final SeriesId seriesId;
   final PublicationType type;
   final String title;
+  final bool hasDisplayTitle;
+
+  /// Custom full name. A null value follows the original filename.
+  final String? fullTitle;
   final int? number;
   final int sortOrder;
   final DateTime? releaseDate;
@@ -54,6 +65,7 @@ class Document {
     required this.format,
     required this.pageCount,
     this.title,
+    this.originalFilename,
     this.fingerprint,
     this.preparationError,
     this.expectedRemoteSize,
@@ -69,6 +81,7 @@ class Document {
   final DocumentId id;
   final DocumentFormat format;
   final String? title;
+  final String? originalFilename;
 
   /// Zero means a registered remote document awaiting inspection.
   final int pageCount;

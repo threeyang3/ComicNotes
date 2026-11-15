@@ -855,6 +855,9 @@ void main() {
     db.execute('DROP INDEX IF EXISTS documents_companion_identity');
     db.execute('DROP TABLE IF EXISTS document_companion_publications');
     db.execute('DROP TABLE IF EXISTS document_companion_identities');
+    db.execute('ALTER TABLE publications DROP COLUMN full_title');
+    db.execute('ALTER TABLE publications DROP COLUMN custom_display_title');
+    db.execute('ALTER TABLE documents DROP COLUMN original_filename');
     db.execute('PRAGMA user_version=4');
     db.execute(
       "INSERT INTO documents (id,format,title,page_count,fingerprint,created_at,updated_at) VALUES ('document','cbz','fixture',1,NULL,'2026-01-01','2026-01-01')",

@@ -6,7 +6,8 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
-import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNNativeGlass, CNSkin;
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -79,9 +80,11 @@ void main() {
     final first = calls.single.arguments as Map;
     expect(first['appearance'], 'system');
     expect(first['skin'], 'classic');
+    expect(first['liquidGlass'], isFalse);
     expect(first['volumeReadingStyle'], 'buttons');
     expect(first['startupPage'], 'home');
     expect(first['communityTagVisibility'], 'automatic');
+    expect(first['communityTagLimit'], 'five');
     expect(first['seriesReadingStatusSource'], 'local');
     expect(first['showPublicationStatusOnCovers'], isTrue);
     expect(first['libraryCoverWidth'], 160);
@@ -101,6 +104,7 @@ void main() {
     await change('appearance', 'dark');
     await change('startupPage', 'lastRead');
     await change('communityTagVisibility', 'alwaysHide');
+    await change('communityTagLimit', 'all');
     await change('seriesReadingStatusSource', 'bangumi');
     await change('showPublicationStatusOnCovers', false);
     expect(await controller!.show(), isTrue);
@@ -110,17 +114,59 @@ void main() {
     expect(snapshot['appearance'], 'dark');
     expect(snapshot['startupPage'], 'lastRead');
     expect(snapshot['communityTagVisibility'], 'alwaysHide');
+    expect(snapshot['communityTagLimit'], 'all');
     expect(snapshot['seriesReadingStatusSource'], 'bangumi');
     expect(snapshot['showPublicationStatusOnCovers'], isFalse);
     final reopened = AppPreferencesStore(file: app.file);
     addTearDown(reopened.dispose);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
+    expect(reopened.value.communityTagLimit, CommunityTagLimit.all);
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,
     );
   });
+
+  test(
+    'native toggle is capability gated and returns its persisted value',
+    () async {
+      final originalCapability = CNNativeGlass.available;
+      addTearDown(() => CNNativeGlass.available = originalCapability);
+      CNNativeGlass.available = false;
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      List<Object?> ids(Map<dynamic, dynamic> snapshot) =>
+          (snapshot['sections'] as List)
+              .expand((section) => section['items'] as List)
+              .map((item) => item['id'] as Object?)
+              .toList();
+      expect(await controller!.show(), isTrue);
+      expect(ids(calls.last.arguments as Map), isNot(contains('liquidGlass')));
+      await expectLater(
+        change('liquidGlass', true),
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'invalid_setting',
+          ),
+        ),
+      );
+      CNNativeGlass.available = true;
+      expect(await controller!.show(), isTrue);
+      expect(ids(calls.last.arguments as Map), contains('liquidGlass'));
+      final enabled = await change('liquidGlass', true);
+      expect(enabled['liquidGlass'], isTrue);
+      final restored = AppPreferencesStore(file: app.file);
+      addTearDown(restored.dispose);
+      expect(restored.value.liquidGlass, isTrue);
+      final disabled = await change('liquidGlass', false);
+      expect(disabled['liquidGlass'], isFalse);
+    },
+  );
 
   test('native library display choices survive reopening', () async {
     controller = NativeSettingsController(
@@ -132,10 +178,13 @@ void main() {
     await change('libraryCoverWidth', 240);
     await change('homeCoverWidth', 128);
     await change('showHomeComicTitles', false);
+    await change('sidebarIconsOnly', true);
+    await change('readerControlsAutoHideSeconds', '5');
     await change('homeProgressStyle', 'percentage');
+    await change('seriesVolumeCountMode', 'largestEdition');
     await change('seriesVolumesPerPage', 50);
-    await change('seriesVolumeLayout', 'comfortable');
-    await change('skin', 'fjord');
+    await change('seriesVolumeLayout', 'galleryLarge');
+    await change('skin', 'lagoon');
     await change('volumeReadingStyle', 'tinted');
     app.setShelfIcon('mystery', ShelfGlyph.moon);
     app.setShelfIcon('finished', ShelfGlyph.star);
@@ -146,10 +195,22 @@ void main() {
     expect(saved['libraryCoverWidth'], 240);
     expect(saved['homeCoverWidth'], 128);
     expect(saved['showHomeComicTitles'], isFalse);
+    expect(saved['sidebarIconsOnly'], isTrue);
+    expect(saved['readerControlsAutoHideSeconds'], 5);
     expect(saved['homeProgressStyle'], 'percentage');
+    expect(saved['seriesVolumeCountMode'], 'largestEdition');
     expect(saved['seriesVolumesPerPage'], 50);
-    expect(saved['seriesVolumeLayout'], 'comfortable');
-    expect(saved['skin'], 'fjord');
+    expect(saved['seriesVolumeLayout'], 'galleryLarge');
+    expect(saved['skin'], 'lagoon');
+    final options =
+        (saved['sections'] as List)
+                .expand((section) => section['items'] as List)
+                .singleWhere((item) => item['id'] == 'skin')['options']
+            as List;
+    final lagoon = options.singleWhere((item) => item['value'] == 'lagoon');
+    expect(lagoon['label'], '青瓷');
+    expect(lagoon['lightCanvas'], 'eaf5f3');
+    expect(lagoon['darkCanvas'], '172729');
     expect(saved['volumeReadingStyle'], 'tinted');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
     expect(saved['seriesResourceOverviewPosition'], 'hidden');
@@ -158,10 +219,16 @@ void main() {
     expect(restored.value.libraryCoverWidth, 240);
     expect(restored.value.homeCoverWidth, 128);
     expect(restored.value.showHomeComicTitles, isFalse);
+    expect(restored.value.sidebarIconsOnly, isTrue);
+    expect(restored.value.readerControlsAutoHideSeconds, 5);
     expect(restored.value.homeProgressStyle, HomeProgressStyle.percentage);
+    expect(
+      restored.value.seriesVolumeCountMode,
+      SeriesVolumeCountMode.largestEdition,
+    );
     expect(restored.value.seriesVolumesPerPage, 50);
-    expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
-    expect(restored.value.skin, CNSkin.fjord);
+    expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.galleryLarge);
+    expect(restored.value.skin, CNSkin.lagoon);
     expect(restored.value.theme, ThemeMode.system);
     expect(restored.value.volumeReadingStyle, VolumeReadingStyle.tinted);
     expect(restored.value.shelfIcons, {'mystery': ShelfGlyph.moon});

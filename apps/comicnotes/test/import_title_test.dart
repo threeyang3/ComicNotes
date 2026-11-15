@@ -2,6 +2,26 @@ import 'package:comicnotes/features/library/import_title.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('explicit volume after a part preserves the series and subtitle', () {
+    final title = ImportTitle.parse('电锯人 第1部 第11卷 加油！鏈鋸人！.pdf');
+    expect(title.series, '电锯人');
+    expect(title.number, 11);
+    expect(title.publication, '第 11 卷 · 加油！鏈鋸人！');
+    expect(ImportTitle.parse('电锯人 第1部.pdf').number, isNull);
+  });
+
+  test(
+    'distinguishes a CJK volume subtitle from a free-form English title',
+    () {
+      final cjk = ImportTitle.parse('作品 第02卷 风之声[单页].cbz');
+      expect(cjk.number, 2);
+      expect(cjk.publication, '第 2 卷 · 风之声');
+      final english = ImportTitle.parse('Volume 1 Japanese edition.cbz');
+      expect(english.number, isNull);
+      expect(english.series, 'Volume 1 Japanese edition');
+    },
+  );
+
   test('local paths and scans use the catalog beyond the immediate folder', () {
     final known = {'风之谷'}.contains;
     for (final title in [

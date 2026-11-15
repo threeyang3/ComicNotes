@@ -45,7 +45,9 @@ final class OpenListWebAuthorization {
   const OpenListWebAuthorization._forHostInstall() : _hostInstall = true;
 
   static const enabled = bool.fromEnvironment('MANJIAN_CLOUD_AUTH_PREVIEW');
-  static const privateIPadTestEnabled = bool.fromEnvironment('MANJIAN_IPAD_PRIVATE_TEST');
+  static const privateIPadTestEnabled = bool.fromEnvironment(
+    'MANJIAN_IPAD_PRIVATE_TEST',
+  );
   static const localInstallEnabled =
       kDebugMode && bool.fromEnvironment('MANJIAN_CLOUD_AUTH_LOCAL_INSTALL');
   static const _channel = MethodChannel('comicnotes/web-authorization');
@@ -56,10 +58,13 @@ final class OpenListWebAuthorization {
   /// opt in without activating the isolated cloud-preview data lifecycle.
   static Future<OpenListWebAuthorization?> forMacInstall() async {
     if (Platform.isIOS) {
-      return privateIPadTestEnabled ? const OpenListWebAuthorization._forHostInstall() : null;
+      return privateIPadTestEnabled
+          ? const OpenListWebAuthorization._forHostInstall()
+          : null;
     }
     if (!Platform.isMacOS) return null;
-    return await _fromMacCapability('cloudAuthBetaAvailable') ?? await forLocalInstall();
+    return await _fromMacCapability('cloudAuthBetaAvailable') ??
+        await forLocalInstall();
   }
 
   static Future<OpenListWebAuthorization?> forLocalInstall() async {
@@ -67,10 +72,16 @@ final class OpenListWebAuthorization {
     return _fromMacCapability('cloudAuthLocalInstallAvailable');
   }
 
-  static Future<OpenListWebAuthorization?> _fromMacCapability(String method) async {
+  static Future<OpenListWebAuthorization?> _fromMacCapability(
+    String method,
+  ) async {
     try {
-      final available = await const MethodChannel('comicnotes/platform').invokeMethod<bool>(method);
-      if (available == true) return const OpenListWebAuthorization._forHostInstall();
+      final available = await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<bool>(method);
+      if (available == true) {
+        return const OpenListWebAuthorization._forHostInstall();
+      }
     } on PlatformException {
       // Failed capabilities must not prevent local reading.
     } on MissingPluginException {
@@ -79,13 +90,16 @@ final class OpenListWebAuthorization {
     return null;
   }
 
-  bool get available => _hostInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
+  bool get available =>
+      _hostInstall || (enabled && (Platform.isMacOS || Platform.isIOS));
 
   Future<OpenListAuthorizationResult> authorize(
     OpenListProvider provider,
     CancellationToken cancellation,
   ) async {
-    if (!available) throw const AccountException(AccountProblem.configurationRequired);
+    if (!available) {
+      throw const AccountException(AccountProblem.configurationRequired);
+    }
     cancellation.throwIfCancelled();
     final sessionId = generateUuidV4();
     final pending = _channel.invokeMethod<String>('start', {
@@ -104,17 +118,27 @@ final class OpenListWebAuthorization {
         'denied' => const AccountException(AccountProblem.denied),
         'timeout' => const AccountException(AccountProblem.timeout),
         'callback_invalid' => const OpenListAuthorizationException(
-            AccountProblem.protocol, OpenListAuthorizationStage.callback),
+          AccountProblem.protocol,
+          OpenListAuthorizationStage.callback,
+        ),
         'callback_unavailable' => const OpenListAuthorizationException(
-            AccountProblem.unavailable, OpenListAuthorizationStage.callback),
+          AccountProblem.unavailable,
+          OpenListAuthorizationStage.callback,
+        ),
         'login_unavailable' => const OpenListAuthorizationException(
-            AccountProblem.unavailable, OpenListAuthorizationStage.login),
+          AccountProblem.unavailable,
+          OpenListAuthorizationStage.login,
+        ),
         _ => const OpenListAuthorizationException(
-            AccountProblem.unavailable, OpenListAuthorizationStage.start),
+          AccountProblem.unavailable,
+          OpenListAuthorizationStage.start,
+        ),
       };
     } on MissingPluginException {
       throw const OpenListAuthorizationException(
-          AccountProblem.unavailable, OpenListAuthorizationStage.start);
+        AccountProblem.unavailable,
+        OpenListAuthorizationStage.start,
+      );
     } finally {
       unawaited(_close(sessionId));
     }
@@ -134,40 +158,67 @@ final class OpenListWebAuthorization {
     required DateTime receivedAt,
   }) {
     const invalid = OpenListAuthorizationException(
-        AccountProblem.protocol, OpenListAuthorizationStage.callback);
+      AccountProblem.protocol,
+      OpenListAuthorizationStage.callback,
+    );
     final uri = Uri.tryParse(raw);
-    if (uri == null || uri.scheme != 'https' || uri.host != 'api.oplist.org' ||
-        uri.port != 443 || uri.userInfo.isNotEmpty || uri.path != '/' ||
-        uri.hasQuery || uri.fragment.isEmpty || uri.fragment.length > 32768) {
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host != 'api.oplist.org' ||
+        uri.port != 443 ||
+        uri.userInfo.isNotEmpty ||
+        uri.path != '/' ||
+        uri.hasQuery ||
+        uri.fragment.isEmpty ||
+        uri.fragment.length > 32768) {
       throw invalid;
     }
     final Map<String, dynamic> body;
     try {
       final base64 = Uri.decodeComponent(uri.fragment);
-      body = jsonDecode(utf8.decode(base64Decode(base64))) as Map<String, dynamic>;
-    } catch (_) { throw invalid; }
+      body =
+          jsonDecode(utf8.decode(base64Decode(base64))) as Map<String, dynamic>;
+    } catch (_) {
+      throw invalid;
+    }
     if (body['message_err'] != null) {
       throw const OpenListAuthorizationException(
-          AccountProblem.unavailable, OpenListAuthorizationStage.exchange);
+        AccountProblem.unavailable,
+        OpenListAuthorizationStage.exchange,
+      );
     }
     if (body['driver_txt'] != provider.driver ||
-        (body['server_use'] != null && body['server_use'] != 'true' && body['server_use'] != true) ||
-        ['client_uid', 'client_key', 'secret_key'].any((key) => body[key] != null && body[key] != '')) {
+        (body['server_use'] != null &&
+            body['server_use'] != 'true' &&
+            body['server_use'] != true) ||
+        [
+          'client_uid',
+          'client_key',
+          'secret_key',
+        ].any((key) => body[key] != null && body[key] != '')) {
       throw invalid;
     }
     final access = body['access_token'];
     final refresh = body['refresh_token'];
     if (!_validToken(access) || !_validToken(refresh)) throw invalid;
     final seconds = body['expires_in'];
-    if (seconds != null && (seconds is! int || seconds <= 0 || seconds > 315360000)) throw invalid;
+    if (seconds != null &&
+        (seconds is! int || seconds <= 0 || seconds > 315360000)) {
+      throw invalid;
+    }
     return OpenListAuthorizationResult(
       accessToken: access as String,
       refreshToken: refresh as String,
       receivedAt: receivedAt,
-      expiresAt: seconds == null ? null : receivedAt.add(Duration(seconds: seconds as int)),
+      expiresAt: seconds == null
+          ? null
+          : receivedAt.add(Duration(seconds: seconds as int)),
     );
   }
 
-  static bool _validToken(Object? value) => value is String && value.isNotEmpty &&
-      value.length <= 4096 && !value.codeUnits.any((unit) => unit <= 32 || unit >= 127);
+  static bool _validToken(Object? value) =>
+      value is String &&
+      value.isNotEmpty &&
+      value.length <= 4096 &&
+      !value.codeUnits.any((unit) => unit <= 32 || unit >= 127);
 }

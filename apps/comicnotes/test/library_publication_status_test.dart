@@ -86,7 +86,7 @@ void main() {
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
       app.setShowPublicationStatusOnCovers(true);
@@ -96,7 +96,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
 
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await _selectFilter(tester, '筛选连载状态', '连载中');
       expect(find.byType(PublicationStatusBadge), findsNothing);
@@ -217,12 +217,10 @@ void main() {
         await tester.tap(find.text('全部').first);
         await tester.pumpAndSettle();
         if (singleBooks) {
-          await tester.tap(find.text('单本'));
+          await tester.tap(find.byTooltip('切换到单本'));
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.byTooltip('书库选项'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('切换列表'));
+        await tester.tap(find.byTooltip('切换到列表视图'));
         await tester.pumpAndSettle();
         _expectDocuments(tester, singleBooks, [
           'ongoing-unread',
@@ -303,9 +301,21 @@ Future<void> _selectFilter(
   String tooltip,
   String label,
 ) async {
-  await tester.tap(find.byTooltip(tooltip));
+  await tester.tap(find.byKey(const ValueKey('library-table-filters')));
   await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last);
+  final preset = switch ((tooltip, label)) {
+    ('筛选阅读状态', '全部状态') => 'reading-preset-all',
+    ('筛选阅读状态', '未读') => 'reading-preset-unread',
+    ('筛选阅读状态', '已读完') => 'reading-preset-completed',
+    ('筛选连载状态', '全部连载状态') => 'publication-preset-all',
+    ('筛选连载状态', '连载中') => 'publication-preset-ongoing',
+    ('筛选连载状态', '已完结') => 'publication-preset-completed',
+    ('筛选连载状态', '连载状态未知') => 'publication-preset-unknown',
+    _ => throw StateError('Unexpected filter: $tooltip $label'),
+  };
+  await tester.tap(find.byKey(ValueKey(preset)));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('应用筛选'));
   await tester.pumpAndSettle();
 }
 

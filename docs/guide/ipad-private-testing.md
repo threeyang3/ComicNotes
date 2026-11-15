@@ -1,6 +1,6 @@
 # iPad 完整工作区：个人设备测试
 
-本轮以 main `73dea039f1ea95a8171729a422fdb6cb0f70454b` 为基线，在 PR #61 继续开发。目标是用户自己的 iPad；未进行正式分发、商店上架或 TestFlight 准备。
+PR #61 最初基于 main `73dea039` 开发，2026-11-15 在本机同步至 `5dfac510`。目标是用户自己的 iPad；未进行正式分发、商店上架或 TestFlight 准备。
 
 ## 核心变化
 
@@ -50,6 +50,10 @@ bash tools/check_ipad_workspace.sh check
 # 上述检查后，用 Xcode SDK 编译模拟器版本
 bash tools/check_ipad_workspace.sh simulator
 
+# 在一次性 iPad 模拟器运行跨进程验收
+bash tools/run_manjian_ipad_restart.sh com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
+bash tools/run_manjian_ipad_restart.sh --interrupt com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
+
 # 检查真机目标是否可编译（不签名、不安装）
 bash tools/check_ipad_workspace.sh device-build
 
@@ -58,7 +62,7 @@ flutter devices
 bash tools/run_ipad_private.sh <你的iPad设备ID>
 ```
 
-`flutter pub get` 和 iOS 构建需要按本机环境更新插件注册与 CocoaPods 锁文件；不要手工编造生成文件。新增代码的 Dart formatter、analyzer 和 Apple 类型检查仍需本机完成。
+`flutter pub get` 和 iOS 构建需要按本机环境更新插件注册与 CocoaPods 锁文件；不要手工编造生成文件。验收使用 Flutter 3.44.9。记录见 [iPad 工作区验证](../validation/ipad-workspace-20261113.md)。
 
 ## 本轮没有宣称完成的功能
 

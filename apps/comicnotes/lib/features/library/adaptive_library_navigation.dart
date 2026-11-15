@@ -5,8 +5,12 @@ import 'package:flutter/material.dart';
 /// Presentation only: LibraryScreen still owns destinations, shelf selection,
 /// draft confirmation and preferences. The drawer renders its existing rail.
 class AdaptiveLibraryNavigation extends InheritedWidget {
-  const AdaptiveLibraryNavigation({super.key, required this.controller,
-    required this.compact, required super.child});
+  const AdaptiveLibraryNavigation({
+    super.key,
+    required this.controller,
+    required this.compact,
+    required super.child,
+  });
   final LibraryNavigationController controller;
   final bool compact;
 
@@ -38,8 +42,8 @@ class LibraryNavigationController extends ChangeNotifier {
     // Unmount can happen inside a frame; never rebuild the parent then.
   }
 
-  Widget sidebar(double width) => _sidebar?.call(width, false) ??
-      const Center(child: Text('正在准备导航…'));
+  Widget sidebar(double width) =>
+      _sidebar?.call(width, false) ?? const Center(child: Text('正在准备导航…'));
 
   void toggle() {
     final scaffold = scaffoldKey.currentState;
@@ -73,42 +77,77 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
   final _navigation = LibraryNavigationController();
   bool? _compact;
   @override
-  void dispose() { _navigation.dispose(); super.dispose(); }
+  void dispose() {
+    _navigation.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     if (Theme.of(context).platform != TargetPlatform.iOS) return widget.child;
-    return LayoutBuilder(builder: (context, constraints) {
-      final compact = constraints.maxWidth < AdaptiveLibraryFrame.compactBreakpoint;
-      if (_compact != compact) {
-        _compact = compact;
-        if (!compact) WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _compact == false) _navigation.close();
-        });
-      }
-      final drawerWidth = math.min(310.0, math.max(0.0, constraints.maxWidth - 48));
-      return AdaptiveLibraryNavigation(controller: _navigation, compact: compact,
-        child: Scaffold(
-          key: _navigation.scaffoldKey,
-          // The workspace Scaffold owns keyboard avoidance. Resizing both
-          // scaffolds would subtract the keyboard twice in a split window.
-          resizeToAvoidBottomInset: false,
-          drawerEnableOpenDragGesture: compact,
-          drawer: Drawer(width: drawerWidth,
-            child: SafeArea(child: ListenableBuilder(listenable: _navigation,
-              builder: (context, _) => Column(children: [
-                Padding(padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
-                  child: Row(children: [
-                    const Expanded(child: Text('漫笺',
-                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600))),
-                    IconButton(tooltip: '收起导航', onPressed: _navigation.close,
-                      icon: const Icon(Icons.close)),
-                  ])),
-                Expanded(child: _navigation.sidebar(drawerWidth)),
-              ])))),
-          body: SafeArea(top: false, child: widget.child),
-        ),
-      );
-    });
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact =
+            constraints.maxWidth < AdaptiveLibraryFrame.compactBreakpoint;
+        if (_compact != compact) {
+          _compact = compact;
+          if (!compact) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _compact == false) _navigation.close();
+            });
+          }
+        }
+        final drawerWidth = math.min(
+          310.0,
+          math.max(0.0, constraints.maxWidth - 48),
+        );
+        return AdaptiveLibraryNavigation(
+          controller: _navigation,
+          compact: compact,
+          child: Scaffold(
+            key: _navigation.scaffoldKey,
+            // The workspace Scaffold owns keyboard avoidance. Resizing both
+            // scaffolds would subtract the keyboard twice in a split window.
+            resizeToAvoidBottomInset: false,
+            drawerEnableOpenDragGesture: compact,
+            drawer: Drawer(
+              width: drawerWidth,
+              child: SafeArea(
+                child: ListenableBuilder(
+                  listenable: _navigation,
+                  builder: (context, _) => Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                '漫笺',
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '收起导航',
+                              onPressed: _navigation.close,
+                              icon: const Icon(Icons.close),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(child: _navigation.sidebar(drawerWidth)),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            body: SafeArea(top: false, child: widget.child),
+          ),
+        );
+      },
+    );
   }
 }

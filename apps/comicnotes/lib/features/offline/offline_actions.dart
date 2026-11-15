@@ -101,7 +101,7 @@ class _OfflineActionsState extends State<OfflineActions> {
     final candidates = model.remoteCandidates(id);
     final source = await chooseDownloadSource(context, queue, candidates);
     if (!mounted || (candidates.length > 1 && source == null)) return;
-    showDownloadEnqueueSummary(context, queue, [
+    finishDownloadEnqueue(context, queue, [
       queue.enqueue(id, sourceReplica: source),
     ]);
   });
@@ -149,9 +149,7 @@ class _OfflineActionsState extends State<OfflineActions> {
     final item = queue?.itemFor(widget.documentId);
     final active = item?.state == DownloadQueueState.active;
     final waiting = item?.state == DownloadQueueState.waiting;
-    final retryable =
-        item?.state == DownloadQueueState.needsAttention ||
-        item?.state == DownloadQueueState.cancelled;
+    final retryable = item?.canRetry ?? false;
     final transfer = active ? activeDownloadStatus(queue!, item!) : null;
     final fraction = downloadFraction(transfer);
     final local = model.replicas

@@ -18,6 +18,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
+    this.onKindle,
     this.onReadingSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -40,7 +41,8 @@ class NativeSettingsController with WidgetsBindingObserver {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
+  final FutureOr<void> Function()? onAccounts, onBangumi, onKindle;
+  final VoidCallback? onBackup, onNotes, onReadingSync;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
@@ -49,6 +51,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   final VoidCallback? onFileAssociations;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
+  late final _settings = SettingsMutations(appPreferences, readerPreferences);
   final MethodChannel _channel;
   final String _bridgeId = generateUuidV4();
   int _revision = 0;
@@ -59,6 +62,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   Map<String, VoidCallback?> get _actions => {
     'accounts': onAccounts,
     'bangumi': onBangumi,
+    'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,
     'readingSync': onReadingSync,
@@ -74,30 +78,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     final dispatcher = WidgetsBinding.instance.platformDispatcher;
     final access = dispatcher.accessibilityFeatures;
     return {
-      'appearance': appPreferences.value.theme.name,
-      'skin': appPreferences.value.skin.name,
-      'volumeReadingStyle': appPreferences.value.volumeReadingStyle.name,
-      'startupPage': appPreferences.value.startupPage.name,
-      'communityTagVisibility':
-          appPreferences.value.communityTagVisibility.name,
-      'libraryCoverWidth': appPreferences.value.libraryCoverWidth,
-      'homeCoverWidth': appPreferences.value.homeCoverWidth,
-      'showHomeComicTitles': appPreferences.value.showHomeComicTitles,
-      'homeProgressStyle': appPreferences.value.homeProgressStyle.name,
-      'seriesVolumesPerPage': appPreferences.value.seriesVolumesPerPage,
-      'seriesVolumeLayout': appPreferences.value.seriesVolumeLayout.name,
-      'seriesDescriptionPosition':
-          appPreferences.value.seriesDescriptionPosition.name,
-      'seriesResourceOverviewPosition':
-          appPreferences.value.seriesResourceOverviewPosition.name,
-      'seriesReadingStatusSource':
-          appPreferences.value.seriesReadingStatusSource.name,
-      'showPublicationStatusOnCovers':
-          appPreferences.value.showPublicationStatusOnCovers,
-      'reader': {
-        ...readerPreferences.defaults.toJson(),
-        'direction': readerPreferences.defaults.direction ?? 'document',
-      },
+      ..._settings.snapshotValues(),
       'actions': {
         for (final entry in _actions.entries)
           if (entry.value != null ||
@@ -191,7 +172,16 @@ class NativeSettingsController with WidgetsBindingObserver {
       if (callback == null) {
         throw PlatformException(code: 'unavailable', message: '此操作当前不可用');
       }
-      callback();
+      switch (args['id']) {
+        case 'accounts':
+          await onAccounts?.call();
+        case 'bangumi':
+          await onBangumi?.call();
+        case 'kindle':
+          await onKindle?.call();
+        default:
+          callback();
+      }
       return null;
     }
     if (call.method != 'change') throw MissingPluginException();
@@ -200,10 +190,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       if (args is! Map || args['key'] is! String) {
         throw const FormatException('设置参数无效');
       }
-      SettingsMutations(
-        appPreferences,
-        readerPreferences,
-      ).change(args['key'] as String, args['value']);
+      _settings.change(args['key'] as String, args['value']);
       final values = _values();
       _sent = jsonEncode(values);
       _currentSnapshot = _stamp(values);

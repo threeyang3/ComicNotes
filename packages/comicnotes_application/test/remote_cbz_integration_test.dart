@@ -308,12 +308,16 @@ final class _GatedSiblingSource extends SessionStorageSource {
     String suffix, {
     CancellationToken? cancellation,
   }) async {
-    requestsAtLookup.complete(remote.requestCount);
+    if (!requestsAtLookup.isCompleted) {
+      requestsAtLookup.complete(remote.requestCount);
+    }
     final released = releaseLookup.future;
     try {
       await (cancellation?.wait(released) ?? released);
     } finally {
-      lookupCancelled.complete(cancellation?.isCancelled ?? false);
+      if (!lookupCancelled.isCompleted) {
+        lookupCancelled.complete(cancellation?.isCancelled ?? false);
+      }
     }
     return super.siblingWithSuffix(file, suffix, cancellation: cancellation);
   }

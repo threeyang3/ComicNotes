@@ -5,6 +5,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import 'publication_names.dart';
 import 'volume_display_name.dart';
 
 /// Keeps the caller's visible order; editions of one volume share one title.
@@ -46,10 +47,27 @@ class _BatchTitleEditor extends StatefulWidget {
 }
 
 class _BatchTitleEditorState extends State<_BatchTitleEditor> {
-  late final _titles = [
+  static const _ruleDecoration = InputDecoration(
+    isDense: true,
+    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+  );
+  static const _ruleValueStyle = TextStyle(fontSize: 13);
+
+  late final _initialTitles = [
     for (final entry in widget.entries)
-      TextEditingController(text: entry.publication.title),
+      volumeDisplayName(entry, includeVolumeTitle: true),
   ];
+  late final _titles = [
+    for (final title in _initialTitles) TextEditingController(text: title),
+  ];
+  late final _fullTitles = [
+    for (final entry in widget.entries)
+      TextEditingController(text: entry.publication.fullTitle ?? ''),
+  ];
+  late final _filenames = widget.entries.map(originalVolumeFilename).toList();
+  late final _filenameHints = widget.entries
+      .map(volumeNameFromFilename)
+      .toList();
   final _prefix = TextEditingController(text: '第 ');
   late final _start = TextEditingController(
     text: '${widget.entries.first.publication.number ?? 1}',
@@ -58,16 +76,23 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
   var _digits = 1;
   String? _error;
   String? _ruleError;
+  String? _filenameResult;
 
   @override
   void dispose() {
-    for (final controller in [..._titles, _prefix, _start, _suffix]) {
+    for (final controller in [
+      ..._titles,
+      ..._fullTitles,
+      _prefix,
+      _start,
+      _suffix,
+    ]) {
       controller.dispose();
     }
     super.dispose();
   }
 
-  void _generate() {
+  void _generateSequence() {
     final start = int.tryParse(_start.text.trim());
     if (start == null || start < 0 || start > 999999) {
       setState(() => _ruleError = '请输入 0–999999 之间的起始序号');
@@ -80,11 +105,37 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     setState(() {
       _ruleError = null;
       _error = null;
+      _filenameResult = null;
+    });
+  }
+
+  void _generateFromFilenames({bool useSequenceFormat = false}) {
+    var skipped = 0;
+    for (var index = 0; index < _titles.length; index++) {
+      final hint = _filenameHints[index];
+      if (hint == null || (useSequenceFormat && hint.number == null)) {
+        skipped++;
+        continue;
+      }
+      final number = hint.number?.toString().padLeft(_digits, '0');
+      _titles[index].text = useSequenceFormat
+          ? '${_prefix.text}$number${_suffix.text}'
+          : hint.publication;
+    }
+    setState(() {
+      _ruleError = null;
+      _error = null;
+      _filenameResult = skipped == 0
+          ? null
+          : useSequenceFormat
+          ? '$skipped 卷的文件名缺失、卷号无法识别或与书库不符，保留当前草稿。'
+          : '$skipped 卷的文件名缺失或卷号与书库不符，保留当前草稿。';
     });
   }
 
   void _save() {
     final changes = <PublicationId, PublicationTitleChange>{};
+    final fullTitles = <PublicationId, PublicationFullTitleChange>{};
     for (var index = 0; index < widget.entries.length; index++) {
       final title = _titles[index].text.trim();
       if (title.isEmpty) {
@@ -92,19 +143,30 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         return;
       }
       final publication = widget.entries[index].publication;
-      if (title != publication.title) {
+      if (title != _initialTitles[index]) {
         changes[publication.id] = (
           title: title,
           expectedTitle: publication.title,
         );
       }
+      final fullTitle = _fullTitles[index].text.trim();
+      if (fullTitle != (publication.fullTitle ?? '')) {
+        fullTitles[publication.id] = (
+          title: fullTitle,
+          expectedTitle: publication.fullTitle,
+        );
+      }
     }
-    if (changes.isEmpty) {
+    if (changes.isEmpty && fullTitles.isEmpty) {
       Navigator.pop(context, false);
       return;
     }
     try {
-      widget.catalog.savePublicationTitles(changes);
+      widget.catalog.savePublicationTitles(
+        changes,
+        fullTitles: fullTitles,
+        useAsDisplayTitles: true,
+      );
       Navigator.pop(context, true);
     } on StateError catch (error) {
       setState(() => _error = error.message);
@@ -115,6 +177,24 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     }
   }
 
+  Widget _labeledRule(String label, Widget field) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ExcludeSemantics(
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.labelMedium!.copyWith(
+            color: CNPalette.of(context).textSecondary,
+          ),
+        ),
+      ),
+      const SizedBox(height: CNSpace.xxs),
+      MergeSemantics(
+        child: Semantics(label: label, child: field),
+      ),
+    ],
+  );
+
   Widget _rules() => ExpansionTile(
     tilePadding: EdgeInsets.zero,
     childrenPadding: const EdgeInsets.only(bottom: 12),
@@ -124,20 +204,29 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     title: const Text('按序号生成'),
     children: [
       Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-prefix'),
-              controller: _prefix,
-              decoration: const InputDecoration(labelText: '前缀'),
+            child: _labeledRule(
+              '前缀',
+              TextField(
+                key: const ValueKey('batch-title-prefix'),
+                controller: _prefix,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration,
+              ),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-suffix'),
-              controller: _suffix,
-              decoration: const InputDecoration(labelText: '后缀'),
+            child: _labeledRule(
+              '后缀',
+              TextField(
+                key: const ValueKey('batch-title-suffix'),
+                controller: _suffix,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration,
+              ),
             ),
           ),
         ],
@@ -147,41 +236,56 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: TextField(
-              key: const ValueKey('batch-title-start'),
-              controller: _start,
-              keyboardType: TextInputType.number,
-              decoration: InputDecoration(
-                labelText: '起始序号',
-                errorText: _ruleError,
+            child: _labeledRule(
+              '起始序号',
+              TextField(
+                key: const ValueKey('batch-title-start'),
+                controller: _start,
+                keyboardType: TextInputType.number,
+                style: _ruleValueStyle,
+                decoration: _ruleDecoration.copyWith(errorText: _ruleError),
               ),
             ),
           ),
           const SizedBox(width: 12),
           Expanded(
-            child: CNDropdownButtonFormField<int>(
-              value: _digits,
-              decoration: const InputDecoration(labelText: '序号格式'),
-              items: [
-                for (var digits = 1; digits <= 4; digits++)
-                  DropdownMenuItem(
-                    value: digits,
-                    child: Text('1'.padLeft(digits, '0')),
-                  ),
-              ],
-              onChanged: (value) => setState(() => _digits = value ?? 1),
+            child: _labeledRule(
+              '序号格式',
+              CNDropdownButtonFormField<int>(
+                value: _digits,
+                isExpanded: true,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyMedium?.merge(_ruleValueStyle),
+                decoration: _ruleDecoration,
+                items: [
+                  for (var digits = 1; digits <= 4; digits++)
+                    DropdownMenuItem(
+                      value: digits,
+                      child: Text('1'.padLeft(digits, '0')),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _digits = value ?? 1),
+              ),
             ),
           ),
         ],
       ),
       const SizedBox(height: 8),
-      Align(
-        alignment: Alignment.centerRight,
-        child: TextButton.icon(
-          onPressed: _generate,
-          icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
-          label: const Text('生成预览'),
-        ),
+      Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 8,
+        children: [
+          TextButton(
+            onPressed: () => _generateFromFilenames(useSequenceFormat: true),
+            child: const Text('套用到文件名卷号'),
+          ),
+          TextButton.icon(
+            onPressed: _generateSequence,
+            icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+            label: const Text('生成预览'),
+          ),
+        ],
       ),
     ],
   );
@@ -192,8 +296,8 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
     final multipleSeries =
         widget.entries.map((entry) => entry.series.id).toSet().length > 1;
     final listHeight = math.min(
-      widget.entries.length * 88.0,
-      (MediaQuery.sizeOf(context).height * .42).clamp(88.0, 350.0),
+      widget.entries.length * 134.0,
+      (MediaQuery.sizeOf(context).height * .47).clamp(120.0, 385.0),
     );
     return CNDialog(
       maxWidth: 650,
@@ -201,7 +305,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
         children: [
           Expanded(child: Text('批量修改卷名 · ${widget.entries.length} 卷')),
           Tooltip(
-            message: '按下方预览列表顺序生成，可逐项修改。卷号和原始文件名保持不变。',
+            message: '显示名称用于书库。全名留空时使用原始文件名。生成后可逐项修改。',
             child: Icon(
               Icons.info_outline,
               size: 17,
@@ -222,30 +326,40 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                 child: Text(notice),
               ),
             _rules(),
-            Row(
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
               children: [
-                Expanded(
-                  child: Text(
-                    '原卷名 → 新卷名',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: palette.textSecondary,
-                    ),
-                  ),
+                TextButton.icon(
+                  onPressed: _generateFromFilenames,
+                  icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+                  label: const Text('按文件名生成'),
                 ),
                 IconButton(
                   tooltip: '恢复原卷名',
                   onPressed: () {
                     for (var index = 0; index < _titles.length; index++) {
-                      _titles[index].text =
-                          widget.entries[index].publication.title;
+                      _titles[index].text = _initialTitles[index];
+                      _fullTitles[index].text =
+                          widget.entries[index].publication.fullTitle ?? '';
                     }
-                    setState(() => _error = null);
+                    setState(() {
+                      _error = null;
+                      _filenameResult = null;
+                    });
                   },
                   icon: const Icon(Icons.restore, size: 18),
                 ),
               ],
             ),
+            if (_filenameResult case final result?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  result,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             SizedBox(
               height: listHeight,
               child: ListView.builder(
@@ -253,10 +367,34 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                 itemCount: widget.entries.length,
                 itemBuilder: (context, index) {
                   final entry = widget.entries[index];
-                  final original = volumeDisplayName(
-                    entry,
-                    includeSeries: multipleSeries,
-                    includeVolumeTitle: true,
+                  final filename = _filenames[index];
+                  final source = [
+                    if (multipleSeries) entry.series.title,
+                    filename ?? '无原始文件名 · ${entry.publication.title}',
+                  ].join(' · ');
+                  final title = TextField(
+                    key: ValueKey('batch-title-${entry.publication.id.value}'),
+                    controller: _titles[index],
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: '显示名称',
+                      errorText:
+                          _error != null && _titles[index].text.trim().isEmpty
+                          ? '请输入卷名'
+                          : null,
+                    ),
+                  );
+                  final fullTitle = TextField(
+                    key: ValueKey(
+                      'batch-full-title-${entry.publication.id.value}',
+                    ),
+                    controller: _fullTitles[index],
+                    decoration: InputDecoration(
+                      isDense: true,
+                      labelText: '全名',
+                      floatingLabelBehavior: FloatingLabelBehavior.always,
+                      hintText: filename ?? defaultPublicationFullName(entry),
+                    ),
                   );
                   return Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -264,9 +402,9 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Tooltip(
-                          message: original,
+                          message: source,
                           child: Text(
-                            original,
+                            source,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -276,20 +414,24 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        TextField(
-                          key: ValueKey(
-                            'batch-title-${entry.publication.id.value}',
-                          ),
-                          controller: _titles[index],
-                          decoration: InputDecoration(
-                            isDense: true,
-                            hintText: '新卷名',
-                            errorText:
-                                _error != null &&
-                                    _titles[index].text.trim().isEmpty
-                                ? '请输入卷名'
-                                : null,
-                          ),
+                        LayoutBuilder(
+                          builder: (context, constraints) =>
+                              constraints.maxWidth >= 420
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: title),
+                                    const SizedBox(width: 12),
+                                    Expanded(child: fullTitle),
+                                  ],
+                                )
+                              : Column(
+                                  children: [
+                                    title,
+                                    const SizedBox(height: 8),
+                                    fullTitle,
+                                  ],
+                                ),
                         ),
                       ],
                     ),

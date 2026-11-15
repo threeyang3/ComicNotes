@@ -1,7 +1,9 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import 'edition_tags.dart' show withoutEditionTagSuffix;
 import 'import_title.dart';
+import 'publication_names.dart';
 
 int? confirmedVolumeNumber(Publication publication) =>
     publication.type == PublicationType.volume ? publication.number : null;
@@ -20,6 +22,11 @@ String volumeDisplayName(
   bool includeVolumeTitle = false,
 }) {
   final title = entry.publication.title;
+  if (includeVolumeTitle && entry.publication.hasDisplayTitle) {
+    return includeSeries && title != entry.series.title
+        ? '${entry.series.title} · $title'
+        : title;
+  }
   final number = volumeNumber(entry);
   if (includeVolumeTitle && number != null) {
     final subtitle = _specificVolumeTitle(entry, number);
@@ -39,7 +46,7 @@ String volumeDisplayName(
 }
 
 String? _specificVolumeTitle(LibraryEntry entry, int number) {
-  final title = entry.publication.title.trim();
+  final title = withoutEditionTagSuffix(entry.publication.title.trim());
   final parsed = ImportTitle.parse(title);
   final subtitle = _parsedVolumeSubtitle(parsed, number);
   if (subtitle != null) return subtitle;
@@ -57,10 +64,13 @@ String? _specificVolumeTitle(LibraryEntry entry, int number) {
 
   // Older imports can have a generated publication label and still retain
   // the source filename. Use it only when it identifies this same volume.
-  final filename = entry.document.title;
+  final filename = originalVolumeFilename(entry) ?? entry.document.title;
   return filename == null
       ? null
-      : _parsedVolumeSubtitle(ImportTitle.parse(filename), number);
+      : _parsedVolumeSubtitle(
+          ImportTitle.parse(withoutEditionTagSuffix(filename)),
+          number,
+        );
 }
 
 String? _parsedVolumeSubtitle(ImportTitle title, int number) {

@@ -5,6 +5,7 @@ import '../editorial/editorial_session.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
+import '../notes/note_sources.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -25,11 +26,12 @@ import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
-import '../notes/note_previews.dart' show notePageIndex;
+import '../notes/note_previews.dart' show notePageIndex, readNoteSourceImage;
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
 import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
+import '../settings/app_preferences.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -39,10 +41,12 @@ class ReaderLauncher {
     this.openVolumeDocument,
     this.openMobiByPage,
     this.preferences,
+    this.appPreferences,
     this.attachments,
     this.readingStatistics,
   });
   final ReaderPreferencesStore? preferences;
+  final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
   final ReadingStatisticsStore? readingStatistics;
   final LibraryCatalog catalog;
@@ -60,6 +64,7 @@ class ReaderLauncher {
     DocumentId id, {
     bool Function()? isCurrent,
     ValueChanged<bool>? onLoading,
+    CancellationController? openingCancellation,
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
@@ -78,7 +83,10 @@ class ReaderLauncher {
       targetPageIndex == null ||
           (!fromStart && targetAnnotation == null && targetPageId == null),
     );
-    bool active() => context.mounted && (isCurrent?.call() ?? true);
+    bool active() =>
+        context.mounted &&
+        !(openingCancellation?.token.isCancelled ?? false) &&
+        (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
       if (active() && (targetPageId != null || targetAnnotation != null)) {
@@ -97,8 +105,12 @@ class ReaderLauncher {
     String? loadingLabel;
     final remembered = <PublicationId, DocumentId>{};
     final failed = <PublicationId>{};
-    var loading = true;
-    onLoading?.call(true);
+    var loading = false;
+    void beginLoading() {
+      loading = true;
+      onLoading?.call(true);
+    }
+
     void finishLoading() {
       if (!loading) return;
       loading = false;
@@ -345,6 +357,7 @@ class ReaderLauncher {
     }
 
     try {
+      beginLoading();
       final viewport = MediaQuery.sizeOf(context);
       volume = await prepareWithRecovery(
         context,
@@ -356,18 +369,17 @@ class ReaderLauncher {
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
           targetPageIndex: targetPageIndex,
-          onOpened: finishLoading,
           restart: fromStart,
           viewport: viewport,
+          cancellation: openingCancellation?.token,
+          preflight: false,
         ),
         isActive: active,
         beforeRecovery: finishLoading,
-        beforeRetry: () {
-          loading = true;
-          onLoading?.call(true);
-        },
+        beforeRetry: beginLoading,
       );
       if (volume == null || !context.mounted || !active()) return;
+      final initialVolume = volume;
       final navigator = Navigator.of(context);
       final route = MaterialPageRoute<void>(
         builder: (_) => StatefulBuilder(
@@ -401,6 +413,8 @@ class ReaderLauncher {
             return _readerScreen(
               readerContext,
               current,
+              showOpeningIndicator: identical(current, initialVolume),
+              onCancelOpening: openingCancellation?.cancel,
               isCurrentVolume: () =>
                   identical(volume, current) &&
                   !switching &&
@@ -494,10 +508,12 @@ class ReaderLauncher {
         navigator.pop();
         return true;
       });
+      finishLoading();
       final closed = navigator.push<void>(route);
       onReaderShown?.call();
       await closed;
     } catch (error) {
+      finishLoading();
       if (context.mounted && active()) {
         final latest = _entry(id);
         if (latest != null &&
@@ -620,20 +636,13 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
-    VoidCallback? onOpened,
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
+    bool preflight = true,
   }) async {
     final id = entry.document.id;
-    final openClock =
-        quarkExperimentEnabled &&
-            (entry.document.format == DocumentFormat.cbz ||
-                entry.document.format == DocumentFormat.epub ||
-                entry.document.format == DocumentFormat.mobi ||
-                entry.document.format == DocumentFormat.pdf)
-        ? (Stopwatch()..start())
-        : null;
+    final openClock = Stopwatch()..start();
     ComicDocument? document;
     void ensureActive() {
       cancellation?.throwIfCancelled();
@@ -647,6 +656,7 @@ class ReaderLauncher {
     }
 
     try {
+      ensureActive();
       final alias =
           targetAnnotation != null &&
           targetAnnotation.documentId != id &&
@@ -671,7 +681,12 @@ class ReaderLauncher {
             ? await openVolumeDocument!(id, cancellation)
             : await openDocument(id);
       }
-      onOpened?.call();
+      final documentReadyMilliseconds = openClock.elapsedMilliseconds;
+      final remoteOpenClock =
+          document is LeasedDocument &&
+              document.replicaKind == DocumentReplicaKind.remote
+          ? openClock
+          : null;
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
@@ -721,12 +736,12 @@ class ReaderLauncher {
                 .clamp(0, document.pageCount - 1)
                 .toInt();
       final quarkClock = switch (document) {
-        _ when preview != null => openClock,
+        _ when preview != null && quarkExperimentEnabled => openClock,
         LeasedDocument(
           replicaKind: DocumentReplicaKind.remote,
           replicaLocator: final locator?,
         )
-            when openClock != null &&
+            when quarkExperimentEnabled &&
                 (entry.document.format == DocumentFormat.cbz ||
                     entry.document.format == DocumentFormat.epub) &&
                 QuarkLocator.fileId(locator) != null =>
@@ -743,7 +758,7 @@ class ReaderLauncher {
               for (final page in document.documentPages)
                 if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
             ]..sort());
-      if (cancellation != null) {
+      if (cancellation != null && preflight) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
@@ -771,17 +786,30 @@ class ReaderLauncher {
           ? annotationStore.forDocument(entry.document.id.value)
           : const <Annotation>[];
       final annotations = <Annotation>[];
+      final pendingAttachmentMigrations = <Annotation>[];
       final attachmentStore = attachments;
       for (final annotation in storedAnnotations) {
         try {
           if (attachmentStore != null &&
               annotation.kind != AnnotationKind.bookmark) {
-            final migrated = await attachmentStore.migrateLegacyPage(
-              annotation,
-              opened,
-              store: annotationStore,
-            );
-            if (migrated != null) annotations.add(migrated);
+            if (annotation.spread != null) {
+              annotations.add(annotation);
+            } else if (annotation.pageId.value ==
+                'legacy-${annotation.pageIndex}') {
+              // An old anchor may conflict with the durable crop's source.json.
+              // Verify it before displaying a region on a stable page.
+              final migrated = await attachmentStore.migrateLegacyPage(
+                annotation,
+                opened,
+                store: annotationStore,
+              );
+              if (migrated != null) annotations.add(migrated);
+            } else {
+              // Modern notes already have stable page IDs. Repairing leftover
+              // attachment metadata does not need to hold up the first frame.
+              annotations.add(annotation);
+              pendingAttachmentMigrations.add(annotation);
+            }
           } else {
             final resolved = resolveLegacyNotePage(annotation, opened);
             if (resolved != null) annotationStore.save(resolved);
@@ -797,12 +825,7 @@ class ReaderLauncher {
       // Only the reader highlight uses the local page ID. The stored note,
       // attachment anchor and deep link retain their original identities.
       final sourceAnnotation = alias
-          ? Annotation.fromJson({
-              ...targetAnnotation.toJson(),
-              'documentId': id.value,
-              'pageId': opened.pageAt(page).id.value,
-              'pageIndex': page,
-            })
+          ? _highlightAliasedAnnotation(targetAnnotation, opened, id, page)
           : targetAnnotation == null
           ? null
           : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
@@ -814,14 +837,44 @@ class ReaderLauncher {
         preferences: readerPreferences,
         recordProgress: recordProgress,
         annotations: annotations,
+        pendingAttachmentMigrations: pendingAttachmentMigrations,
         sourceAnnotation: sourceAnnotation,
         quarkClock: quarkClock,
+        remoteOpenClock: remoteOpenClock,
+        documentReadyMilliseconds: documentReadyMilliseconds,
+        readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
       );
       document = null;
       return result;
     } finally {
       if (document != null) await _closeDocument(document);
+    }
+  }
+
+  Future<void> _migrateAttachmentsAfterFirstFrame(
+    _ReaderVolume volume,
+    bool Function() isCurrent,
+  ) async {
+    final attachmentStore = attachments;
+    if (attachmentStore == null || volume.attachmentMigrationStarted) return;
+    volume.attachmentMigrationStarted = true;
+    try {
+      for (final note in volume.pendingAttachmentMigrations) {
+        if (!isCurrent()) return;
+        try {
+          await attachmentStore.migrateLegacyPage(
+            note,
+            volume.document,
+            store: annotationStore,
+          );
+        } catch (_) {
+          // Repair is retryable on reopening or when this note is used. A
+          // failed attachment must never make the comic unreadable.
+        }
+      }
+    } finally {
+      volume.pendingAttachmentMigrations.clear();
     }
   }
 
@@ -891,6 +944,36 @@ class ReaderLauncher {
     throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
   }
 
+  Annotation _highlightAliasedAnnotation(
+    Annotation note,
+    ComicDocument document,
+    DocumentId id,
+    int page,
+  ) {
+    Map<String, Object?> localPage(AnnotationSpreadPage side) {
+      if (side.pageIndex >= document.pageCount) {
+        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的双页画面，未跳转。');
+      }
+      return {
+        ...side.toJson(),
+        'pageId': document.pageAt(side.pageIndex).id.value,
+      };
+    }
+
+    return Annotation.fromJson({
+      ...note.toJson(),
+      'documentId': id.value,
+      'pageId': document.pageAt(page).id.value,
+      'pageIndex': page,
+      if (note.spread case final spread?)
+        'spread': {
+          ...spread.toJson(),
+          'left': localPage(spread.left),
+          'right': localPage(spread.right),
+        },
+    });
+  }
+
   Widget _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
@@ -898,6 +981,8 @@ class ReaderLauncher {
     required ReaderFullscreenSession fullscreenSession,
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
     required Future<int?> Function(Annotation) onNavigateToAnnotation,
+    required bool showOpeningIndicator,
+    VoidCallback? onCancelOpening,
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
@@ -924,8 +1009,16 @@ class ReaderLauncher {
       }
     }
 
-    Future<void> saveAnnotation(Annotation note) =>
-        _saveAnnotation(entry, note, opened);
+    Future<void> saveAnnotation(Annotation note) async {
+      await _saveAnnotation(
+        entry,
+        note,
+        opened,
+        spreadImage: volume.spreadImages[note.id],
+      );
+      volume.spreadImages.remove(note.id);
+    }
+
     void saveProgress(int page, {bool? completed}) {
       if (preview != null ||
           !volume.recordProgress ||
@@ -950,6 +1043,7 @@ class ReaderLauncher {
 
     Widget buildScreen(
       ReadingActivityTracker? activity,
+      int controlsAutoHideSeconds,
     ) => NoteCapturePromptHost(
       key: volume.capturePromptKey,
       onInputFocusChanged: (focused) {
@@ -959,6 +1053,8 @@ class ReaderLauncher {
       child: ComicReaderScreen(
         key: ValueKey(entry.document.id),
         document: opened,
+        showOpeningIndicator: showOpeningIndicator,
+        onCancelOpening: onCancelOpening,
         chapterProvider: catalog is SqliteLibraryCatalog
             ? () => editorialReaderChapters(
                 catalog as SqliteLibraryCatalog,
@@ -993,6 +1089,7 @@ class ReaderLauncher {
             : null,
         fullscreenSession: fullscreenSession,
         preferences: volume.preferences,
+        controlsAutoHideSeconds: controlsAutoHideSeconds,
         pageRotations:
             preferences?.rotationsForDocument(entry.document.id.value) ??
             const {},
@@ -1046,9 +1143,23 @@ class ReaderLauncher {
             ? entry.publication.title
             : readerVolumeTitle(entry),
         initialPage: volume.page,
-        openPageClock: volume.quarkClock,
+        openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
         onPageFrameReady: (sample) {
           activity?.markFrameReady();
+          unawaited(
+            _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
+          );
+          if (sample.fromPage == null &&
+              volume.remoteOpenClock != null &&
+              !volume.openTimingReported) {
+            volume.openTimingReported = true;
+            debugPrint(
+              'Reader open format=${entry.document.format.name} '
+              'document_ms=${volume.documentReadyMilliseconds} '
+              'reader_ms=${volume.readerReadyMilliseconds} '
+              'first_frame_ms=${sample.elapsed.inMilliseconds}',
+            );
+          }
           if (!volume.rememberedAsLastRead &&
               context.mounted &&
               ModalRoute.of(context)?.isActive == true) {
@@ -1102,6 +1213,26 @@ class ReaderLauncher {
                 opened.fingerprint,
               )
             : null,
+        createSpreadAnnotation: preview == null
+            ? (page, pageId, region, kind, spread) => _createAnnotation(
+                entry,
+                page,
+                pageId,
+                region,
+                kind,
+                opened.fingerprint,
+                spread: spread,
+              )
+            : null,
+        onSpreadImageCaptured: preview == null
+            ? (noteId, bytes) {
+                if (bytes == null) {
+                  volume.spreadImages.remove(noteId);
+                } else {
+                  volume.spreadImages[noteId] = bytes;
+                }
+              }
+            : null,
         onSaveAnnotation: preview == null ? saveAnnotation : null,
         onQuickAnnotationSaved: preview == null
             ? (note, onRenamed, returnFocus) =>
@@ -1125,11 +1256,19 @@ class ReaderLauncher {
                 onCancel: onCancel,
                 onSaved: onSaved,
                 recentTags: annotationStore.recentTags(),
-                source:
-                    '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+                source: [
+                  entry.series.title,
+                  entry.publication.title,
+                  ?notePageLabel(note),
+                ].join(' · '),
                 preview: note.kind == AnnotationKind.bookmark
                     ? null
-                    : _AnnotationPreview(note: note, document: opened),
+                    : _AnnotationPreview(
+                        note: note,
+                        document: opened,
+                        spreadImage: volume.spreadImages[note.id],
+                        attachments: attachments,
+                      ),
               )
             : null,
         onProgressChanged: preview == null
@@ -1137,8 +1276,23 @@ class ReaderLauncher {
             : null,
       ),
     );
+    Widget buildWithPreferences(ReadingActivityTracker? activity) {
+      final store = appPreferences;
+      if (store == null) {
+        return buildScreen(
+          activity,
+          AppPreferences.defaultReaderControlsAutoHideSeconds,
+        );
+      }
+      return ListenableBuilder(
+        listenable: store,
+        builder: (context, _) =>
+            buildScreen(activity, store.value.readerControlsAutoHideSeconds),
+      );
+    }
+
     final statistics = readingStatistics;
-    if (statistics == null) return buildScreen(null);
+    if (statistics == null) return buildWithPreferences(null);
     return ReadingActivityScope(
       key: ValueKey('reading-activity-${entry.document.id.value}'),
       store: statistics,
@@ -1151,7 +1305,7 @@ class ReaderLauncher {
       ),
       readingEnabled: volume.recordProgress,
       loading: loadingLabel != null,
-      builder: (_, activity) => buildScreen(activity),
+      builder: (_, activity) => buildWithPreferences(activity),
     );
   }
 
@@ -1236,8 +1390,9 @@ class ReaderLauncher {
     PageId pageId,
     NormalizedRect? region,
     AnnotationKind kind,
-    String? fingerprint,
-  ) {
+    String? fingerprint, {
+    AnnotationSpreadCapture? spread,
+  }) {
     final now = DateTime.now().toUtc();
     return Annotation(
       id: 'annotation-${generateUuidV4()}',
@@ -1248,6 +1403,8 @@ class ReaderLauncher {
       kind: kind,
       title: kind == AnnotationKind.pageNote
           ? ''
+          : spread != null
+          ? '跨页截图 · ${capturedSpreadLabel(spread)}'
           : defaultCaptureTitle(
               kind: kind,
               pageIndex: pageIndex,
@@ -1255,6 +1412,7 @@ class ReaderLauncher {
             ),
       body: '',
       region: region,
+      spread: spread,
       createdAt: now,
       updatedAt: now,
       source: AnnotationSourceSnapshot(
@@ -1270,8 +1428,9 @@ class ReaderLauncher {
   Future<void> _saveAnnotation(
     LibraryEntry entry,
     Annotation note,
-    ComicDocument document,
-  ) async {
+    ComicDocument document, {
+    Uint8List? spreadImage,
+  }) async {
     final service = NoteService(annotationStore);
     final saved = note.source != null
         ? note
@@ -1289,24 +1448,33 @@ class ReaderLauncher {
       await service.save(saved);
       return;
     }
-    final page = notePageIndex(document, saved);
+    // A note can be edited before the background pass reaches it. Reconcile its
+    // existing attachment first, under the attachment store's normal lock.
+    final existing = annotationStore
+        .query(AnnotationQuery(annotationIds: [saved.id], limit: 1))
+        .firstOrNull;
+    if (existing != null) {
+      await attachments!.migrateLegacyPage(
+        existing,
+        document,
+        store: annotationStore,
+      );
+    }
+    final image =
+        await attachments!.read(saved) ??
+        await readNoteSourceImage(
+          document,
+          saved,
+          fromPdf: entry.document.format == DocumentFormat.pdf,
+          spreadImage: spreadImage,
+          provenance: {
+            'seriesTitle': entry.series.title,
+            'publicationTitle': entry.publication.title,
+          },
+        );
     await attachments!.commit(
       saved,
-      ResolvedAnnotationImage(
-        bytes: await document.readPage(page),
-        quality: entry.document.format == DocumentFormat.pdf
-            ? AnnotationImageQuality.displayCache
-            : AnnotationImageQuality.original,
-        warning: entry.document.format == DocumentFormat.pdf
-            ? '图片来自 PDF 页面渲染'
-            : null,
-        provenance: {
-          'seriesTitle': entry.series.title,
-          'publicationTitle': entry.publication.title,
-          'fingerprint': document.fingerprint,
-          'pageIndex': page,
-        },
-      ),
+      image,
       saveNote: () async {
         await service.save(saved);
       },
@@ -1324,8 +1492,12 @@ class _ReaderVolume {
     required this.preferences,
     required this.recordProgress,
     required this.annotations,
+    required this.pendingAttachmentMigrations,
     required this.sourceAnnotation,
     required this.quarkClock,
+    required this.remoteOpenClock,
+    required this.documentReadyMilliseconds,
+    required this.readerReadyMilliseconds,
     required this.preview,
   }) : completedReading = entry.progress?.completed == true;
 
@@ -1334,16 +1506,21 @@ class _ReaderVolume {
   final int page;
   final ReaderPreferences preferences;
   final List<Annotation> annotations;
+  final List<Annotation> pendingAttachmentMigrations;
   final Annotation? sourceAnnotation;
   final Stopwatch? quarkClock;
+  final Stopwatch? remoteOpenClock;
+  final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
+  final spreadImages = <AnnotationId, Uint8List>{};
   bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;
   bool rememberedAsLastRead = false;
+  bool attachmentMigrationStarted = false, openTimingReported = false;
 
   Future<void> closeIfUnhanded() async {
     if (!handedToReader) await _closeDocument(document);
@@ -1372,9 +1549,16 @@ class ReaderSourceUnavailable implements Exception {
 }
 
 class _AnnotationPreview extends StatefulWidget {
-  const _AnnotationPreview({required this.note, required this.document});
+  const _AnnotationPreview({
+    required this.note,
+    required this.document,
+    this.spreadImage,
+    this.attachments,
+  });
   final Annotation note;
   final ComicDocument document;
+  final Uint8List? spreadImage;
+  final NoteAttachments? attachments;
 
   @override
   State<_AnnotationPreview> createState() => _AnnotationPreviewState();
@@ -1383,13 +1567,19 @@ class _AnnotationPreview extends StatefulWidget {
 class _AnnotationPreviewState extends State<_AnnotationPreview> {
   late final Future<Uint8List> _image = _load();
 
-  Future<Uint8List> _load() async => cropAnnotationImage(
-    widget.note,
-    ResolvedAnnotationImage(
-      bytes: await widget.document.readPage(widget.note.pageIndex!),
-      quality: AnnotationImageQuality.original,
-    ),
-  );
+  Future<Uint8List> _load() async {
+    if (widget.spreadImage case final image?) return image;
+    final saved = await widget.attachments?.read(widget.note);
+    if (saved != null) return saved.bytes;
+    final resolved = await readNoteSourceImage(
+      widget.document,
+      widget.note,
+      fromPdf: false,
+    );
+    return resolved.alreadyCropped
+        ? resolved.bytes
+        : cropAnnotationImage(widget.note, resolved);
+  }
 
   @override
   Widget build(BuildContext context) => SizedBox(

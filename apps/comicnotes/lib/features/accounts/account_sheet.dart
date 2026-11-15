@@ -512,6 +512,7 @@ Future<void> showAccountPanel(
   AccountModel model, {
   CloudAccounts? cloud,
   SourceId? reconnectSource,
+  bool parentSettings = false,
 }) async {
   final general = reconnectSource == null;
   if (!general && (model.busy || cloud?.busy == true)) return;
@@ -697,6 +698,7 @@ Future<void> showAccountPanel(
   }
 
   panel = CNNativePanel(
+    parentSettings: parentSettings,
     title: '网盘账号',
     items: content(),
     onAction: (id, value) async {

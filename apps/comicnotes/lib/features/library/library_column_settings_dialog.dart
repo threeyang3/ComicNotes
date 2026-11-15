@@ -1,19 +1,27 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
 import 'library_columns.dart';
 
-Future<({Set<String>? columns, Map<String, LibraryColumnStyle> styles})?>
-showLibraryColumnSettings(
+typedef LibraryColumnSettings = ({
+  Set<String>? columns,
+  Map<String, LibraryColumnStyle> styles,
+  List<String> order,
+});
+
+Future<LibraryColumnSettings?> showLibraryColumnSettings(
   BuildContext context, {
   required bool singleBooks,
   required Set<String>? initialColumns,
   required Map<String, LibraryColumnStyle> initialStyles,
+  required List<String> initialOrder,
 }) {
-  final columns = singleBooks
+  final defaults = singleBooks
       ? LibraryListColumn.singleBook
       : LibraryListColumn.series;
+  final columns = LibraryListColumn.ordered(defaults, initialOrder);
   String columnLabel(LibraryListColumn column) =>
       singleBooks ? column.label : column.seriesLabel;
   final titleLabel = singleBooks ? '书名' : '作品';
@@ -25,95 +33,284 @@ showLibraryColumnSettings(
       };
   final styles = Map<String, LibraryColumnStyle>.of(initialStyles);
   var automatic = initialColumns == null;
-  return showDialog<
-    ({Set<String>? columns, Map<String, LibraryColumnStyle> styles})
-  >(
+  return showDialog<LibraryColumnSettings>(
     context: context,
     builder: (context) => StatefulBuilder(
       builder: (context, refresh) {
-        Widget styleButton(LibraryListColumn column, String label) =>
-            IconButton(
-              tooltip: '自定义$label',
-              icon: const Icon(Icons.edit_outlined, size: 17),
-              onPressed: () async {
-                final style = await showDialog<LibraryColumnStyle>(
-                  context: context,
-                  builder: (_) => _ColumnStyleDialog(
-                    column: column,
-                    label: label,
-                    initial: styles[column.name],
-                  ),
-                );
-                if (!context.mounted || style == null) return;
-                refresh(() {
-                  if (style.title == null && style.template == null) {
-                    styles.remove(column.name);
-                  } else {
-                    styles[column.name] = style;
-                  }
-                });
-              },
-            );
+        Widget styleButton(LibraryListColumn column, String label) => Semantics(
+          label: '自定义$label',
+          child: IconButton(
+            key: ValueKey('library-column-style-${column.name}'),
+            icon: const Icon(CupertinoIcons.pencil, size: 15),
+            style: CNCompactWindowToolbar.buttonStyle(context),
+            onPressed: () async {
+              final style = await showDialog<LibraryColumnStyle>(
+                context: context,
+                builder: (_) => _ColumnStyleDialog(
+                  column: column,
+                  label: label,
+                  initial: styles[column.name],
+                ),
+              );
+              if (!context.mounted || style == null) return;
+              refresh(() {
+                if (style.title == null && style.template == null) {
+                  styles.remove(column.name);
+                } else {
+                  styles[column.name] = style;
+                }
+              });
+            },
+          ),
+        );
 
         void apply({required bool auto}) => Navigator.pop(context, (
           columns: auto ? null : selected,
           styles: styles,
+          order: [for (final column in columns) column.name],
         ));
 
+        final palette = CNPalette.of(context);
+        final enabled = automatic
+            ? defaults.where((column) => column.showAutomatically).length
+            : defaults.where((column) => selected.contains(column.name)).length;
+        void useManualColumns() {
+          if (!automatic) return;
+          selected
+            ..clear()
+            ..addAll(
+              defaults
+                  .where((column) => column.showAutomatically)
+                  .map((column) => column.name),
+            );
+          automatic = false;
+        }
+
+        void changeMode(bool value) {
+          if (value == automatic) return;
+          refresh(() {
+            if (value) {
+              automatic = true;
+            } else {
+              useManualColumns();
+            }
+          });
+        }
+
+        void toggle(LibraryListColumn column, bool checked) => refresh(() {
+          useManualColumns();
+          if (checked) {
+            selected.add(column.name);
+          } else {
+            selected.remove(column.name);
+          }
+        });
+
+        final caption = TextStyle(fontSize: 11, color: palette.textSecondary);
+        Widget fieldName(LibraryListColumn column, String label) => Text(
+          styles[column.name]?.title ?? label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+        );
         return CNDialog(
-          maxWidth: 420,
+          maxWidth: 390,
           title: Text(singleBooks ? '单本栏目' : '系列栏目'),
           content: SizedBox(
-            width: 360,
+            width: 346,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                CNSwitchListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('按窗口宽度自动调整'),
-                  value: automatic,
-                  onChanged: (value) => refresh(() => automatic = value),
-                ),
-                const Divider(height: 12),
-                ListTile(
-                  dense: true,
-                  contentPadding: const EdgeInsets.only(left: 12),
-                  title: Text(
-                    styles[LibraryListColumn.title.name]?.title ?? titleLabel,
-                  ),
-                  subtitle: const Text('始终显示'),
-                  trailing: styleButton(LibraryListColumn.title, titleLabel),
-                ),
-                for (final column in columns)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: CNCheckboxListTile(
-                          dense: true,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(
-                            styles[column.name]?.title ?? columnLabel(column),
-                          ),
-                          subtitle: styles[column.name]?.title == null
-                              ? null
-                              : Text(columnLabel(column)),
-                          value: selected.contains(column.name),
-                          onChanged: (checked) => refresh(() {
-                            automatic = false;
-                            if (checked == true) {
-                              selected.add(column.name);
-                            } else {
-                              selected.remove(column.name);
-                            }
-                          }),
-                        ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '显示方式',
+                        style: caption.copyWith(fontWeight: FontWeight.w600),
                       ),
-                      styleButton(column, columnLabel(column)),
+                    ),
+                    CupertinoSlidingSegmentedControl<bool>(
+                      groupValue: automatic,
+                      children: const {
+                        true: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 9),
+                          child: Text('自动适配', style: TextStyle(fontSize: 12)),
+                        ),
+                        false: Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 9),
+                          child: Text('自定义', style: TextStyle(fontSize: 12)),
+                        ),
+                      },
+                      onValueChanged: (value) {
+                        if (value != null) changeMode(value);
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 5),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('拖动调整顺序', style: caption),
+                      Text(
+                        automatic
+                            ? '随窗口宽度调整'
+                            : '显示 ${enabled + 1} / ${defaults.length + 1} 列',
+                        style: caption,
+                      ),
                     ],
                   ),
+                ),
+                Material(
+                  color: palette.surfaceElevated,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: CNRadius.surface,
+                    side: BorderSide(color: palette.separator),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      SizedBox(
+                        height: 36,
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 32,
+                              child: Icon(
+                                CupertinoIcons.lock,
+                                size: 13,
+                                color: palette.textTertiary,
+                              ),
+                            ),
+                            const SizedBox(width: 28),
+                            Expanded(
+                              child: fieldName(
+                                LibraryListColumn.title,
+                                titleLabel,
+                              ),
+                            ),
+                            Text('始终显示', style: caption),
+                            const SizedBox(width: 4),
+                            styleButton(LibraryListColumn.title, titleLabel),
+                          ],
+                        ),
+                      ),
+                      Divider(
+                        height: 1,
+                        thickness: 1,
+                        color: palette.separator,
+                      ),
+                      SizedBox(
+                        height: columns.length * 34,
+                        child: ReorderableListView(
+                          primary: false,
+                          buildDefaultDragHandles: false,
+                          itemExtent: 34,
+                          onReorderItem: (oldIndex, newIndex) => refresh(() {
+                            columns.insert(
+                              newIndex,
+                              columns.removeAt(oldIndex),
+                            );
+                          }),
+                          children: [
+                            for (final (index, column) in columns.indexed)
+                              ColoredBox(
+                                key: ValueKey(
+                                  'library-column-option-${column.name}',
+                                ),
+                                color: index.isOdd
+                                    ? palette.sidebar.withValues(alpha: .35)
+                                    : Colors.transparent,
+                                child: Row(
+                                  children: [
+                                    ReorderableDragStartListener(
+                                      key: ValueKey(
+                                        'library-column-reorder-${column.name}',
+                                      ),
+                                      index: index,
+                                      // The dragged row is rebuilt in an Overlay.
+                                      // Flutter tooltips in a reparented row can
+                                      // mutate that Overlay during layout.
+                                      child: Semantics(
+                                        label: '拖动调整${columnLabel(column)}的位置',
+                                        child: MouseRegion(
+                                          cursor: SystemMouseCursors.grab,
+                                          child: SizedBox(
+                                            width: 32,
+                                            height: 34,
+                                            child: Icon(
+                                              Icons.drag_indicator,
+                                              size: 15,
+                                              color: palette.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Expanded(
+                                      child: MergeSemantics(
+                                        child: InkWell(
+                                          key: ValueKey(
+                                            'library-column-visible-${column.name}',
+                                          ),
+                                          onTap: () => toggle(
+                                            column,
+                                            !(automatic
+                                                ? column.showAutomatically
+                                                : selected.contains(
+                                                    column.name,
+                                                  )),
+                                          ),
+                                          child: Row(
+                                            children: [
+                                              SizedBox(
+                                                width: 28,
+                                                height: 34,
+                                                child: Checkbox.adaptive(
+                                                  value: automatic
+                                                      ? column.showAutomatically
+                                                      : selected.contains(
+                                                          column.name,
+                                                        ),
+                                                  onChanged: (value) => toggle(
+                                                    column,
+                                                    value == true,
+                                                  ),
+                                                  visualDensity:
+                                                      VisualDensity.compact,
+                                                  materialTapTargetSize:
+                                                      MaterialTapTargetSize
+                                                          .shrinkWrap,
+                                                ),
+                                              ),
+                                              Expanded(
+                                                child: fieldName(
+                                                  column,
+                                                  columnLabel(column),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    if (column ==
+                                        LibraryListColumn.relatedLinks)
+                                      const SizedBox(width: 30)
+                                    else
+                                      styleButton(column, columnLabel(column)),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),

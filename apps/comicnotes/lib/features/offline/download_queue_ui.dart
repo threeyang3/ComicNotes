@@ -7,10 +7,8 @@ import '../documents/document_capabilities.dart';
 import 'download_queue.dart';
 
 bool supportsQueuedDownload(DocumentFormat format) => switch (format) {
-  DocumentFormat.cbz ||
-  DocumentFormat.epub ||
-  DocumentFormat.mobi ||
-  DocumentFormat.pdf => true,
+  DocumentFormat.cbz || DocumentFormat.epub || DocumentFormat.mobi => true,
+  DocumentFormat.pdf => DocumentCapabilities.all.pdf,
   _ => false,
 };
 
@@ -109,7 +107,7 @@ Future<DocumentReplicaId?> chooseDownloadSource(
   );
 }
 
-void showDownloadEnqueueSummary(
+void finishDownloadEnqueue(
   BuildContext context,
   DownloadQueue queue,
   List<DownloadEnqueueResult> results, {
@@ -120,10 +118,11 @@ void showDownloadEnqueueSummary(
   for (final result in results) {
     counts.update(result, (count) => count + 1, ifAbsent: () => 1);
   }
-  final added = counts[DownloadEnqueueResult.added] ?? 0;
+  if (counts.containsKey(DownloadEnqueueResult.added)) queue.start();
+  final mac = Theme.of(context).platform == TargetPlatform.macOS;
   final details = [
     for (final (result, label) in [
-      (DownloadEnqueueResult.added, '新增排队'),
+      (DownloadEnqueueResult.added, mac ? '已排队' : '新增排队'),
       (DownloadEnqueueResult.alreadyLocal, '已有本机副本'),
       (DownloadEnqueueResult.alreadyQueued, '已在队列'),
       (DownloadEnqueueResult.needsSource, '来源需确认'),
@@ -131,6 +130,14 @@ void showDownloadEnqueueSummary(
     ])
       if (counts[result] case final count?) '$label $count 个',
   ];
+  if (mac) {
+    cnShowNotice(
+      context,
+      _downloadNotice(counts, failure, details),
+      replaceCurrent: true,
+    );
+    return;
+  }
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
     ..showSnackBar(
@@ -142,11 +149,60 @@ void showDownloadEnqueueSummary(
             if (failure != null) downloadQueueReason(failure),
           ].join(' '),
         ),
-        action: failure == null && added > 0 && !queue.running
-            ? SnackBarAction(label: '开始队列', onPressed: queue.start)
-            : null,
       ),
     );
+}
+
+CNNotice _downloadNotice(
+  Map<DownloadEnqueueResult, int> counts,
+  String? failure,
+  List<String> details,
+) {
+  if (failure == null && counts.length == 1) {
+    final MapEntry(key: result, value: count) = counts.entries.single;
+    return switch (result) {
+      DownloadEnqueueResult.added => CNNotice(
+        title: count == 1 ? '已加入下载队列' : '已将 $count 个文件加入下载队列',
+        kind: CNNoticeKind.download,
+      ),
+      DownloadEnqueueResult.alreadyLocal => CNNotice(
+        title: count == 1 ? '已有本机副本' : '$count 个文件已有本机副本',
+      ),
+      DownloadEnqueueResult.alreadyQueued => CNNotice(
+        title: count == 1 ? '已在下载队列' : '$count 个文件已在下载队列',
+      ),
+      DownloadEnqueueResult.needsSource => CNNotice(
+        title: count == 1 ? '下载来源需要确认' : '$count 个文件的下载来源需要确认',
+        detail: '请在下载队列中检查来源。',
+        kind: CNNoticeKind.warning,
+      ),
+      DownloadEnqueueResult.missingDocument => CNNotice(
+        title: count == 1 ? '文件不可用' : '$count 个文件不可用',
+        kind: CNNoticeKind.warning,
+      ),
+    };
+  }
+
+  final added = counts.containsKey(DownloadEnqueueResult.added);
+  final needsAttention =
+      counts.containsKey(DownloadEnqueueResult.needsSource) ||
+      counts.containsKey(DownloadEnqueueResult.missingDocument) ||
+      failure != null;
+  final (title, kind) = switch ((added, needsAttention)) {
+    (true, true) => ('部分文件需要检查', CNNoticeKind.warning),
+    (false, true) when failure != null => ('未能加入下载队列', CNNoticeKind.error),
+    (false, true) => ('有文件需要检查', CNNoticeKind.warning),
+    (true, false) => ('下载队列已更新', CNNoticeKind.download),
+    (false, false) => ('无需新增下载', CNNoticeKind.info),
+  };
+  return CNNotice(
+    title: title,
+    detail: [
+      if (details.isNotEmpty) '${details.join('，')}。',
+      if (failure != null) downloadQueueReason(failure),
+    ].join(' '),
+    kind: kind,
+  );
 }
 
 OfflineStatus? activeDownloadStatus(

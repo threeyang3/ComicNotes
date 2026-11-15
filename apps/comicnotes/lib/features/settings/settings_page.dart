@@ -5,8 +5,18 @@ import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
+import 'settings_previews.dart';
 import 'settings_status.dart';
 import 'settings_status_card.dart';
+
+const _iPadFileOpeningHelp = SettingsItem(
+  'fileAssociations',
+  '在 iPad 上打开漫画',
+  'doc',
+  SettingsControl.action,
+  detail: '在“文件”中打开漫画，或从漫笺导入文件及文件夹。',
+  button: '查看方法…',
+);
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -110,13 +120,25 @@ class _SettingsPageState extends State<SettingsPage>
         final compact = bounds.maxWidth < 560;
         final query = _search.text.trim().toLowerCase();
         final category = SettingsCategory.values[_tabs.index];
+        final platform = Theme.of(context).platform;
+        final macOS = platform == TargetPlatform.macOS;
         final statuses =
             widget.readStatuses?.call() ??
             const <String, List<SettingsStatus>>{};
         final visible = <(SettingsSection, List<SettingsItem>)>[];
         for (final section in settingsSections) {
           if (query.isEmpty && section.category != category) continue;
-          final items = section.items.where((item) {
+          final platformItems = platform == TargetPlatform.iOS
+              ? section.items.map(
+                  (item) => item.id == _iPadFileOpeningHelp.id
+                      ? _iPadFileOpeningHelp
+                      : item,
+                )
+              : section.items;
+          final items = platformItems.where((item) {
+            if (!item.available || (item.id == 'liquidGlass' && !macOS)) {
+              return false;
+            }
             if (item.control == SettingsControl.action &&
                 actions[item.id] == null &&
                 !const {
@@ -381,7 +403,18 @@ class _SettingsPageState extends State<SettingsPage>
               CNCheckedMenuItem(
                 value: option.key,
                 checked: option.key == value,
-                child: Text(option.value),
+                child: item.id == 'skin'
+                    ? Row(
+                        spacing: 8,
+                        children: [
+                          SkinSettingPreview(
+                            skin: CNSkin.values.byName(option.key),
+                            compact: true,
+                          ),
+                          Text(option.value),
+                        ],
+                      )
+                    : Text(option.value),
               ),
           ],
           child: Container(
@@ -443,34 +476,74 @@ class _SettingsPageState extends State<SettingsPage>
       children: [
         Icon(_symbol(item.symbol), size: 18),
         const SizedBox(width: 10),
-        Expanded(child: Text(item.title)),
+        Expanded(
+          child: item.detail.isEmpty
+              ? Text(item.title)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 3,
+                  children: [
+                    Text(item.title),
+                    Text(
+                      item.detail,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+        ),
       ],
     );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       child: LayoutBuilder(
-        builder: (context, bounds) =>
-            bounds.maxWidth < 380 && item.control != SettingsControl.toggle
-            ? Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  label,
-                  const SizedBox(height: 8),
-                  Align(alignment: Alignment.centerRight, child: control),
-                ],
-              )
-            : Row(
-                children: [
-                  Expanded(child: label),
-                  const SizedBox(width: 12),
-                  Flexible(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: control,
+        builder: (context, bounds) {
+          final Widget? preview = item.id == 'skin'
+              ? SkinSettingPreview(skin: CNSkin.values.byName(value as String))
+              : libraryVisualSettings.contains(item.id)
+              ? LibrarySettingPreview(item.id, value)
+              : null;
+          if (preview != null && bounds.maxWidth >= 450) {
+            return Row(
+              spacing: 12,
+              children: [
+                Expanded(child: label),
+                Flexible(child: control),
+                preview,
+              ],
+            );
+          }
+          final setting =
+              bounds.maxWidth < 380 && item.control != SettingsControl.toggle
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    label,
+                    const SizedBox(height: 8),
+                    Align(alignment: Alignment.centerRight, child: control),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: label),
+                    const SizedBox(width: 12),
+                    Flexible(
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: control,
+                      ),
                     ),
-                  ),
-                ],
-              ),
+                  ],
+                );
+          if (preview == null) return setting;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              setting,
+              Align(alignment: Alignment.centerRight, child: preview),
+            ],
+          );
+        },
       ),
     );
   }
@@ -486,6 +559,9 @@ class _SettingsPageState extends State<SettingsPage>
     'icloud.and.arrow.up' => Icons.cloud_upload_outlined,
     'externaldrive' => Icons.storage_outlined,
     'circle.lefthalf.filled' => Icons.contrast,
+    'rectangle.on.rectangle' => CupertinoIcons.rectangle_on_rectangle,
+    'sidebar.left' => CupertinoIcons.sidebar_left,
+    'timer' => Icons.timer_outlined,
     'house' => Icons.home_outlined,
     'star' => Icons.star_border,
     'tag' => Icons.label_outline,
@@ -506,11 +582,13 @@ class _SettingsPageState extends State<SettingsPage>
         'homeCoverWidth': 'home-cover-width',
         'showHomeComicTitles': 'home-comic-titles',
         'homeProgressStyle': 'home-progress-style',
+        'seriesVolumeCountMode': 'series-volume-count-mode',
         'seriesVolumesPerPage': 'series-page-size',
         'seriesVolumeLayout': 'series-volume-layout',
         'seriesDescriptionPosition': 'series-description-position',
         'seriesResourceOverviewPosition': 'series-resource-overview-position',
         'communityTagVisibility': 'community-tag-visibility',
+        'communityTagLimit': 'community-tag-limit',
         'seriesReadingStatusSource': 'series-reading-status-source',
         'showPublicationStatusOnCovers': 'cover-publication-status',
         'reader.doublePage': 'double-page',

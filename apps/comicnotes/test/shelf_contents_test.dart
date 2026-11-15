@@ -162,14 +162,14 @@ void main() {
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsNWidgets(2));
       await tester.tap(find.text('Favorite'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsOneWidget);
       expect(find.text('Series s · Volume b'), findsOneWidget);
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       expect(find.byType(CNPosterCard), findsOneWidget);
       expect(catalog.entriesOnShelf(const ShelfId('fav')), hasLength(1));

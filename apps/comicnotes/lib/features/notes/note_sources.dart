@@ -2,6 +2,20 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+String capturedSpreadLabel(AnnotationSpreadCapture spread) {
+  final left = spread.left.pageIndex + 1;
+  final right = spread.right.pageIndex + 1;
+  return left < right ? '第 $left–$right 页' : '第 $right–$left 页';
+}
+
+String? notePageLabel(Annotation note) => switch (note.spread) {
+  final spread? => capturedSpreadLabel(spread),
+  null => switch (note.pageIndex) {
+    final page? => '第 ${page + 1} 页',
+    null => null,
+  },
+};
+
 /// Display-only placeholder. It never registers or re-associates a document.
 LibraryEntry unavailableNoteSource(Annotation note) {
   final source = note.source;

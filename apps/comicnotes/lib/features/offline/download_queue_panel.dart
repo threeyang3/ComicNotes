@@ -3,21 +3,24 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import '../library/document_edition_editor.dart';
+import '../library/edition_tags.dart';
+import '../library/library_macos_chrome.dart';
 import '../library/volume_display_name.dart';
 import 'download_queue.dart';
 import 'download_queue_ui.dart';
 
-/// Content of the queue view inside the existing 已下载 library page.
+/// Download controls and queue entries shared by the desktop and iPad.
 class DownloadQueuePanel extends StatelessWidget {
   const DownloadQueuePanel({
     super.key,
     required this.queue,
     required this.catalog,
+    this.showTitle = true,
   });
 
   final DownloadQueue queue;
   final LibraryCatalog catalog;
+  final bool showTitle;
 
   @override
   Widget build(BuildContext context) {
@@ -35,11 +38,7 @@ class DownloadQueuePanel extends StatelessWidget {
       for (final item in items)
         if (item.state == DownloadQueueState.waiting) item.documentId,
     ];
-    final canClear = items.any(
-      (item) =>
-          item.state == DownloadQueueState.completed ||
-          item.state == DownloadQueueState.cancelled,
-    );
+    final canClear = items.any((item) => item.finished);
     final active = queue.active;
     final stateText = switch ((
       queue.running,
@@ -56,6 +55,31 @@ class DownloadQueuePanel extends StatelessWidget {
       (true, false, true, _) when queue.blockedByAccounts => '等待来源账号恢复',
       _ => '无活动下载',
     };
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      children: [
+        if (queue.running)
+          OutlinedButton(onPressed: queue.stop, child: const Text('停止后续任务'))
+        else
+          FilledButton(
+            onPressed: waiting.isEmpty && queue.problem != 'queueStorage'
+                ? null
+                : queue.start,
+            child: const Text('继续队列'),
+          ),
+        if (active != null)
+          TextButton(
+            onPressed: queue.cancelCurrent,
+            child: const Text('取消当前下载'),
+          ),
+        if (canClear)
+          TextButton(
+            onPressed: queue.clearFinished,
+            child: const Text('清除已结束记录'),
+          ),
+      ],
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -64,8 +88,10 @@ class DownloadQueuePanel extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 4),
+              if (showTitle) ...[
+                Text('下载队列', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 4),
+              ],
               Text('$stateText · ${waiting.length} 个文件等待'),
               if (queue.problem case final reason?)
                 Text(
@@ -73,35 +99,13 @@ class DownloadQueuePanel extends StatelessWidget {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (queue.running)
-                    OutlinedButton(
-                      onPressed: queue.stop,
-                      child: const Text('停止后续任务'),
-                    )
-                  else
-                    FilledButton(
-                      onPressed:
-                          waiting.isEmpty && queue.problem != 'queueStorage'
-                          ? null
-                          : queue.start,
-                      child: const Text('继续队列'),
-                    ),
-                  if (active != null)
-                    TextButton(
-                      onPressed: queue.cancelCurrent,
-                      child: const Text('取消当前下载'),
-                    ),
-                  if (canClear)
-                    TextButton(
-                      onPressed: queue.clearFinished,
-                      child: const Text('清除已结束记录'),
-                    ),
-                ],
-              ),
+              if (usesMacLibraryChrome(context))
+                CNMacControlGroup(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: actions,
+                )
+              else
+                actions,
             ],
           ),
         ),
@@ -165,7 +169,9 @@ class _DownloadQueueRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final itemId = item.documentId;
     final book = entry;
-    final edition = book == null ? null : fileEdition(book);
+    final editions = book == null
+        ? const <String>[]
+        : editionLabelsForEntry(book);
     final sourceId = item.sourceId;
     final status = item.state == DownloadQueueState.active
         ? activeDownloadStatus(queue, item)
@@ -185,12 +191,8 @@ class _DownloadQueueRow extends StatelessWidget {
             : '下载完成',
       DownloadQueueState.cancelled => '已取消',
     };
-    final retryable =
-        item.state == DownloadQueueState.needsAttention ||
-        item.state == DownloadQueueState.cancelled;
-    final removable =
-        item.state == DownloadQueueState.waiting ||
-        item.state == DownloadQueueState.needsAttention;
+    final retryable = item.canRetry;
+    final removable = item.canRemove;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
@@ -202,9 +204,14 @@ class _DownloadQueueRow extends StatelessWidget {
                 : volumeDisplayName(book, includeSeries: true),
             style: Theme.of(context).textTheme.titleSmall,
           ),
+          if (editions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: EditionTags.labels(editions),
+            ),
           Text(
             [
-              if (book != null) edition ?? '未指定版本',
+              if (book != null && editions.isEmpty) '未指定版本',
               if (sourceId != null) downloadSourceLabel(queue, sourceId),
               label,
               if (speed != null) downloadSpeedLabel(speed),

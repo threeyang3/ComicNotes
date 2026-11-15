@@ -180,6 +180,7 @@ void main() {
     (tester) async {
       const title = '山间列车';
       const volume = '第四卷 从山间车站一路回家';
+      const displayVolume = '第 4 卷 · 从山间车站一路回家';
       final data = summarizeSeries([
         _entry(
           'train',
@@ -194,7 +195,7 @@ void main() {
       final card = _key('home-reading:train');
       Finder inside(Finder child) => find.descendant(of: card, matching: child);
       final percent = inside(find.text('60%'));
-      final volumeName = inside(find.text(volume));
+      final volumeName = inside(find.text(displayVolume));
       Future<void> show(double width, {required bool showTitle}) async {
         await tester.pumpWidget(
           _app(
@@ -223,8 +224,8 @@ void main() {
       await show(128, showTitle: false);
       expect(find.text(title), findsNothing);
       expect(volumeName, findsNothing);
-      expect(inside(find.text('第四卷')), findsOneWidget);
-      expect(inside(find.byTooltip(volume)), findsOneWidget);
+      expect(inside(find.text('第 4 卷')), findsOneWidget);
+      expect(inside(find.byTooltip(displayVolume)), findsOneWidget);
       expect(percent, findsOneWidget);
       expect(
         tester.getTopRight(percent).dx,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:ui' as ui;
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
@@ -249,7 +250,7 @@ void main() {
                 sources: fixture.sources,
                 offline: fixture.offline,
                 downloadQueue: queue,
-                buildSeriesRelatedLinks: (_) =>
+                buildSeriesRelatedLinks: (_, {bangumiId, inTable = false}) =>
                     const SizedBox(key: relatedLinksKey, width: 30, height: 30),
               ),
             ),
@@ -499,7 +500,7 @@ void main() {
             find
                 .descendant(
                   of: find.byKey(const ValueKey(DocumentId('d3'))),
-                  matching: find.text('台版 · 180 页'),
+                  matching: find.text('180 页'),
                 )
                 .hitTestable(),
             findsOneWidget,
@@ -675,13 +676,23 @@ void main() {
         ('d', null),
         ('e', '自制全彩'),
       ]) {
+        final book = books.singleWhere((book) => book.id == pair.$1);
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text([?pair.$2, '10 页'].join(' · ')),
+            matching: find.text(book.read == null ? '10 页' : '第 2 / 10 页'),
           ),
           findsOneWidget,
         );
+        final editionTags = find.descendant(
+          of: row(pair.$1),
+          matching: find.byType(EditionTag),
+        );
+        if (pair.$2 == null) {
+          expect(editionTags, findsNothing);
+        } else {
+          expect(tester.widget<EditionTag>(editionTags).label, pair.$2);
+        }
       }
       expect(order(), ['a', 'b', 'd', 'c', 'e']);
       await tester.tap(find.byTooltip('卷册排序'));
@@ -1082,10 +1093,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(CNDropdownButtonFormField<String>));
-    await tester.pumpAndSettle();
-    expect(find.text('民间版'), findsOneWidget);
-    await tester.tap(find.text('连载版').last);
+    expect(find.byKey(const ValueKey('edition-preset-民间')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('edition-preset-台版')));
+    await tester.tap(find.byKey(const ValueKey('edition-preset-连载版')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -1441,6 +1451,66 @@ void main() {
     expect(fixture.identity(), before);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'series cover picker applies an alternate edition and restores automatic art',
+    (tester) async {
+      final original = entry();
+      final catalog = MemoryLibraryCatalog([
+        original,
+        LibraryEntry(
+          series: original.series,
+          publication: original.publication,
+          document: Document(
+            id: const DocumentId('alternate'),
+            format: DocumentFormat.cbz,
+            pageCount: 2,
+          ),
+          edition: '台版',
+        ),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('旧系列'));
+      await tester.pumpAndSettle();
+
+      Future<void> openPicker() async {
+        await tester.tap(find.byTooltip('作品更多操作'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('选择系列封面…'));
+        await tester.pumpAndSettle();
+      }
+
+      await openPicker();
+      final alternate = find.byKey(const ValueKey('series-cover:alternate'));
+      await tester.tap(alternate);
+      await tester.pumpAndSettle();
+      final selected = catalog.seriesSummaries.single;
+      expect(selected.series.coverUri, seriesCoverUri('alternate'));
+      expect(seriesCoverEntry(selected).document.id.value, 'alternate');
+      expect(firstSeriesEntry(selected).document.id.value, 'book');
+
+      await tester.tap(find.byTooltip('编辑系列'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(
+        catalog.findSeries(original.series.id)?.coverUri,
+        seriesCoverUri('alternate'),
+      );
+
+      await openPicker();
+      await tester.tap(find.text('恢复自动'));
+      await tester.pumpAndSettle();
+      expect(catalog.findSeries(original.series.id)?.coverUri, isNull);
+      expect(
+        seriesCoverEntry(catalog.seriesSummaries.single).document.id.value,
+        'book',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test(
     'chosen cover persists and missing volume falls back without changing reading order',

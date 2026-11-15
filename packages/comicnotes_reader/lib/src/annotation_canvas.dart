@@ -1,5 +1,6 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 
 class AnnotationCanvas extends StatefulWidget {
@@ -8,11 +9,13 @@ class AnnotationCanvas extends StatefulWidget {
     required this.enabled,
     this.regions = const [],
     this.onRegionCreated,
+    this.dragStartBehavior = DragStartBehavior.start,
   });
 
   final bool enabled;
   final List<NormalizedRect> regions;
   final ValueChanged<NormalizedRect>? onRegionCreated;
+  final DragStartBehavior dragStartBehavior;
 
   @override
   State<AnnotationCanvas> createState() => _AnnotationCanvasState();
@@ -26,6 +29,7 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
   Widget build(BuildContext context) {
     return GestureDetector(
       behavior: HitTestBehavior.translucent,
+      dragStartBehavior: widget.dragStartBehavior,
       onPanStart: widget.enabled
           ? (details) => _start = details.localPosition
           : null,
@@ -55,6 +59,12 @@ class _AnnotationCanvasState extends State<AnnotationCanvas> {
               if (draft != null) widget.onRegionCreated?.call(draft);
               setState(() {});
             }
+          : null,
+      onPanCancel: widget.enabled
+          ? () => setState(() {
+              _draft = null;
+              _start = null;
+            })
           : null,
       child: CustomPaint(
         painter: _AnnotationPainter(

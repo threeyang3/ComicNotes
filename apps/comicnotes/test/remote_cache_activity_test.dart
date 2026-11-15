@@ -15,14 +15,14 @@ import 'remote_format_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  late Directory cache;
+  late Directory workspace, cache;
   late DiskCacheActivity activity;
   late LocalDocumentFactory factory;
 
   setUp(() async {
-    final root = await Directory.systemTemp.createTemp('remote-cache-lease-');
-    addTearDown(() => root.delete(recursive: true));
-    cache = Directory('${root.path}/remote-pdf-cache');
+    workspace = await Directory.systemTemp.createTemp('remote-cache-lease-');
+    addTearDown(() => workspace.delete(recursive: true));
+    cache = Directory('${workspace.path}/remote-pdf-cache');
     activity = DiskCacheActivity();
     factory = LocalDocumentFactory(
       pdfCacheDirectory: cache.path,
@@ -73,6 +73,58 @@ void main() {
     await cached.close();
     expect(remote.opens, remote.closes);
     activity.beginCleanup()!();
+  });
+
+  test('oversized MOBI opens temporarily without growing the cache', () async {
+    final temporary = await Directory('${workspace.path}/temporary').create();
+    final bytes = Uint8List.fromList(mobiFixture());
+    final budget = DiskCacheBudget(
+      directory: workspace,
+      cacheDirectories: ['remote-pdf-cache'],
+      maxBytes: bytes.length - 1,
+    );
+    factory = LocalDocumentFactory(
+      pdfCacheDirectory: cache.path,
+      remoteCacheActivity: activity,
+      cacheBudget: budget,
+      temporaryDirectory: temporary,
+    );
+    final source = RemoteFixture(bytes);
+    final document = await open(source, DocumentFormat.mobi);
+    addTearDown(document.close);
+    expect(document.pageCount, greaterThan(0));
+    expect(await cache.exists(), isFalse);
+    expect(await temporary.list().length, 1);
+    expect(await document.readPage(0), isNotEmpty);
+    await document.close();
+    expect(await temporary.list().isEmpty, isTrue);
+    expect(source.opens, source.closes);
+  });
+
+  test('shared eviction cannot remove a MOBI while it is being read', () async {
+    final bytes = Uint8List.fromList(mobiFixture());
+    final budget = DiskCacheBudget(
+      directory: workspace,
+      cacheDirectories: ['remote-pdf-cache', 'covers'],
+      maxBytes: bytes.length,
+    );
+    factory = LocalDocumentFactory(
+      pdfCacheDirectory: cache.path,
+      remoteCacheActivity: activity,
+      cacheBudget: budget,
+    );
+    final covers = Directory('${workspace.path}/covers');
+    final reading = await open(RemoteFixture(bytes), DocumentFormat.mobi);
+    addTearDown(reading.close);
+    final cached = await Directory('${cache.path}/mobi').list().single as File;
+    expect(await cached.length(), bytes.length);
+    expect(await budget.reserve(covers, 1), isNull);
+    expect(await reading.readPage(0), isNotEmpty);
+    await reading.close();
+    final reservation = await budget.reserve(covers, 1);
+    expect(reservation, isNotNull);
+    expect(await cached.exists(), isFalse);
+    await reservation!.finish();
   });
 
   test('legacy PDF releases its cache after a source close failure', () async {

@@ -13,7 +13,10 @@ class ImportTitle {
 
   static String fileStem(String filename) => filename
       .trim()
-      .replaceFirst(RegExp(r'\.(cbz|pdf|epub|mobi)$', caseSensitive: false), '')
+      .replaceFirst(
+        RegExp(r'\.(cbz|cbr|pdf|epub|mobi)$', caseSensitive: false),
+        '',
+      )
       .trim();
 
   static String volumeLabel(int number) => '第 $number 卷';
@@ -102,7 +105,7 @@ class ImportTitle {
     if (result.number == null && isKnownSeries?.call(result.series) == true) {
       return result;
     }
-    final stem = fileStem(filename);
+    final stem = fileStem(_withoutFileLayoutTag(filename));
     final fileEditions = <String>[];
     final unlabelledStem = _stripEditions(stem, fileEditions);
     final remainder = _withoutSeriesPrefix(unlabelledStem, folder.series);
@@ -166,20 +169,33 @@ class ImportTitle {
         : result;
   }
 
+  static String _withoutFileLayoutTag(String name) => name.replaceFirst(
+    RegExp(r'\s*\[(?:单页|單頁|双页|雙頁)\](?=\.[a-zA-Z0-9]+$|$)'),
+    '',
+  );
+
   static ImportTitle parse(
     String filename, {
     bool Function(String)? isKnownSeries,
   }) {
     final original = filename.trim();
-    var title = fileStem(original);
+    var title = fileStem(_withoutFileLayoutTag(original));
     final stem = title;
     final labels = <String>[];
 
     title = _stripEditions(title, labels);
-    final volume = _explicitVolume.firstMatch(title);
+    // A part marker immediately before an explicit volume is not a volume
+    // number. A space after that volume can introduce a subtitle.
+    final partVolume = _partAndVolume.firstMatch(title);
+    final volume = partVolume ?? _explicitVolume.firstMatch(title);
+    final subtitle =
+        partVolume?.namedGroup('subtitle') ??
+        (partVolume == null ? volume?.group(3) : null);
     int? number;
     if (volume != null) {
-      number = _number(volume.group(1) ?? volume.group(2)!);
+      number = _number(
+        partVolume?.namedGroup('number') ?? volume.group(1) ?? volume.group(2)!,
+      );
       if (number != null) title = title.substring(0, volume.start).trim();
     } else {
       var suffix =
@@ -209,15 +225,20 @@ class ImportTitle {
     final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
     final publication = number == null
         ? series
-        : _publicationTitle(number, edition, volume?.group(3));
+        : _publicationTitle(number, edition, subtitle);
     return ImportTitle(series, publication, number, edition);
   }
 
   static final _explicitVolume = RegExp(
     r'(?:(?:第\s*|^|[\s._·-])([0-9０-９一二三四五六七八九十百零〇两]+)\s*[卷巻册冊]|'
     r'(?:^|[\s._·-])(?:vol(?:ume)?\.?|v)\s*([0-9０-９]+))'
-    r'(?:\s*(?:[·：:—–]|\s-\s)\s*(\S.*?))?\s*$',
+    r'(?:(?:\s*[·：:—–]\s*|\s+-\s+|(?<=[卷巻册冊])\s+)(\S.*?))?\s*$',
     caseSensitive: false,
+  );
+  static final _partAndVolume = RegExp(
+    r'\s+第\s*[0-9０-９一二三四五六七八九十百零〇两兩]+\s*部\s*'
+    r'第\s*(?<number>[0-9０-９一二三四五六七八九十百零〇两兩]+)\s*[卷巻册冊]'
+    r'(?:\s*(?:[·：:—–-]\s*|\s+)(?<subtitle>\S.*?))?\s*$',
   );
   static String _publicationTitle(
     int number,
@@ -304,6 +325,7 @@ class ImportTitle {
       '一': 1,
       '二': 2,
       '两': 2,
+      '兩': 2,
       '三': 3,
       '四': 4,
       '五': 5,

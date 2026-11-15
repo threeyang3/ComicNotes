@@ -17,13 +17,14 @@ class NotePopup<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const radius = BorderRadius.all(Radius.circular(6));
     final field = Container(
       height: 32,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: Theme.of(context).colorScheme.surface,
         border: Border.all(color: CNPalette.of(context).separator, width: .5),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: radius,
       ),
       child: Row(
         children: [
@@ -53,6 +54,7 @@ class NotePopup<T> extends StatelessWidget {
         const SizedBox(height: 4),
         CNPopupMenuButton<T>(
           tooltip: label,
+          borderRadius: radius,
           enabled: options.isNotEmpty,
           initialValue: value,
           onSelected: onSelected,

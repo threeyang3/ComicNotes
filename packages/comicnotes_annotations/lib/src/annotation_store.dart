@@ -10,13 +10,18 @@ abstract interface class AnnotationStore {
   /// A lightweight source directory, including trash. Exactly one note per
   /// document, preferring a saved series identity, then a source snapshot,
   /// latest edit and ID.
-  List<Annotation> sourceRepresentatives();
+  List<Annotation> sourceRepresentatives({
+    Iterable<AnnotationKind> kinds = const [],
+  });
   List<Annotation> query(AnnotationQuery query);
 
   /// Returns only the IDs, with the same filtering, order and pagination.
   List<AnnotationId> queryIds(AnnotationQuery query);
   int count(AnnotationQuery query);
-  List<String> recentTags({int limit = 24});
+  List<String> recentTags({
+    int limit = 24,
+    Iterable<AnnotationKind> kinds = const [],
+  });
   void save(Annotation annotation);
   void saveAll(Iterable<Annotation> annotations);
   void delete(Object annotationId);
@@ -33,9 +38,15 @@ class MemoryAnnotationStore implements AnnotationStore {
   final List<Annotation> _annotations;
 
   @override
-  List<Annotation> sourceRepresentatives() {
+  List<Annotation> sourceRepresentatives({
+    Iterable<AnnotationKind> kinds = const [],
+  }) {
+    final includedKinds = kinds.toSet();
     final representatives = <DocumentId, Annotation>{};
     for (final note in _annotations) {
+      if (includedKinds.isNotEmpty && !includedKinds.contains(note.kind)) {
+        continue;
+      }
       final current = representatives[note.documentId];
       final rank = _sourceRank(note);
       final currentRank = current == null ? -1 : _sourceRank(current);
@@ -77,11 +88,15 @@ class MemoryAnnotationStore implements AnnotationStore {
   int count(AnnotationQuery query) => _annotations.where(query.matches).length;
 
   @override
-  List<String> recentTags({int limit = 24}) {
+  List<String> recentTags({
+    int limit = 24,
+    Iterable<AnnotationKind> kinds = const [],
+  }) {
     if (limit < 0) throw ArgumentError.value(limit, 'limit');
+    final filter = AnnotationQuery(kinds: kinds);
     final recent = <String, DateTime>{};
     for (final note in _annotations) {
-      if (note.deletedAt != null) continue;
+      if (!filter.matches(note)) continue;
       for (final tag in note.tags) {
         if (recent[tag] == null || recent[tag]!.isBefore(note.updatedAt)) {
           recent[tag] = note.updatedAt;
@@ -122,7 +137,7 @@ class MemoryAnnotationStore implements AnnotationStore {
           (annotation) =>
               annotation.deletedAt == null &&
               annotation.documentId == asDocumentId(documentId) &&
-              annotation.pageId == asPageId(pageId),
+              annotation.includesPage(asPageId(pageId)),
         ),
       );
 

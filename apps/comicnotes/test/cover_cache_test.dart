@@ -72,6 +72,32 @@ void main() {
     });
   }
 
+  test(
+    'a versioned remote PDF cover fits in an atomic cache filename',
+    () async {
+      final covers = cache();
+      addTearDown(covers.dispose);
+      final fingerprint = 'pdf-range-v1:${'a' * 64}:${'b' * 64}';
+      final document = Document(
+        id: const DocumentId('f7172bcf-287c-4c86-ba3c-cdb0ee5ef5ef'),
+        format: DocumentFormat.pdf,
+        pageCount: 2,
+        fingerprint: fingerprint,
+      );
+      final artwork = img.encodePng(img.Image(width: 30, height: 40));
+      final file = await covers.storePrepared(
+        document,
+        artwork,
+        expectedGeneration: covers.generation,
+      );
+      expect(file, isNotNull);
+      expect(file!.uri.pathSegments.last.length, lessThan(100));
+      expect(await file.exists(), isTrue);
+      expect((await covers.load(document, cachedOnly: true))?.path, file.path);
+      expect(opens, 0);
+    },
+  );
+
   test('oversized cached covers are bounded locally while offline', () async {
     final first = cache();
     final file = (await first.load(record))!;
@@ -434,7 +460,13 @@ void main() {
         }
 
         expect(opens, customCover ? 0 : 1);
+        // Removing the last visible image after eviction can dispose the
+        // stream before the matte widget's own disposal runs.
+        tester.binding.imageCache.clear();
+        tester.binding.imageCache.clearLiveImages();
+        await tester.pump();
         await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
       },
     );
   }

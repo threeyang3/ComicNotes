@@ -12,15 +12,24 @@ Future<bool> editSeries(
   Series series, {
   Uri? onlineCover,
 }) async {
-  final entries = catalog.seriesSummaries
-      .firstWhere((summary) => summary.series.id == series.id)
-      .publications;
+  final summary = catalog.seriesSummaries.firstWhere(
+    (summary) => summary.series.id == series.id,
+  );
+  final currentCover = seriesCoverDocumentId(series.coverUri);
+  final entries = [
+    ...summary.publications,
+    if (!summary.publications.any(
+      (entry) => entry.document.id.value == currentCover,
+    ))
+      ...summary.documents.where(
+        (entry) => entry.document.id.value == currentCover,
+      ),
+  ];
   if (onlineCover?.scheme != 'file') onlineCover = null;
   final customCover =
       series.coverUri?.scheme == 'file' && series.coverUri != onlineCover
       ? series.coverUri
       : null;
-  final currentCover = seriesCoverDocumentId(series.coverUri);
   var selectedCover = entries.any((e) => e.document.id.value == currentCover)
       ? currentCover!
       : customCover != null

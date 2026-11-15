@@ -141,6 +141,205 @@ void main() {
   );
 
   testWidgets(
+    'macOS menu mounts one backdrop and keeps input after fallback and dismissal',
+    (tester) async {
+      final previous = CNNativeGlass.available;
+      final allowed = CNNativeGlass.systemAllowsGlass;
+      final previousAllowed = allowed.value;
+      CNNativeGlass.available = true;
+      allowed.value = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = previous;
+        allowed.value = previousAllowed;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(350, 360);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      late BuildContext context;
+      var callbacks = 0;
+      final preference = ValueNotifier(false);
+      addTearDown(preference.dispose);
+      final theme = CNTheme.dark().copyWith(platform: TargetPlatform.macOS);
+      final oldBackground = theme.popupMenuTheme.color;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          builder: (_, child) => ValueListenableBuilder(
+            valueListenable: preference,
+            child: child,
+            builder: (_, enabled, child) =>
+                CNLiquidGlassScope(enabled: enabled, child: child!),
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (owner) {
+                context = owner;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      Future<int?> open() => cnShowMenu<int>(
+        context: context,
+        globalPosition: const Offset(340, 345),
+        initialValue: 18,
+        items: [
+          for (var index = 0; index < 20; index++)
+            PopupMenuItem(
+              value: index,
+              onTap: () => callbacks++,
+              child: Text('卷册 $index'),
+            ),
+        ],
+      );
+
+      final selected = open();
+      await tester.pumpAndSettle();
+      final glass = find.byType(AppKitView);
+      final oldSurface = find.byWidgetPredicate(
+        (widget) => widget is Material && widget.color == oldBackground,
+      );
+      expect(glass, findsNothing);
+      expect(oldSurface, findsOneWidget);
+      final oldBounds = tester.getRect(oldSurface);
+      preference.value = true;
+      await tester.pumpAndSettle();
+      expect(glass, findsOneWidget);
+      expect(oldSurface, findsNothing);
+      final bounds = tester.getRect(glass);
+      expect(bounds, oldBounds);
+      expect(bounds.right, lessThanOrEqualTo(342));
+      expect(bounds.bottom, lessThanOrEqualTo(352));
+      final item = find.text('卷册 18').hitTestable();
+      expect(item, findsOneWidget);
+      allowed.value = false;
+      await tester.pumpAndSettle();
+      expect(glass, findsNothing);
+      expect(oldSurface, findsOneWidget);
+      expect(tester.getRect(oldSurface), oldBounds);
+      allowed.value = true;
+      await tester.pumpAndSettle();
+      preference.value = false;
+      await tester.pumpAndSettle();
+      expect(glass, findsNothing);
+      expect(oldSurface, findsOneWidget);
+      expect(item, findsOneWidget);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+      expect(await selected, 18);
+      expect(callbacks, 1);
+
+      preference.value = true;
+      final cancelled = open();
+      await tester.pumpAndSettle();
+      expect(glass, findsOneWidget);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+      expect(await cancelled, isNull);
+      expect(glass, findsNothing);
+      expect(callbacks, 1);
+      expect(CNModalActivity.active.value, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'open macOS dialog restores its original fill and retains the focused draft',
+    (tester) async {
+      final available = CNNativeGlass.available;
+      final allowed = CNNativeGlass.systemAllowsGlass;
+      final previousAllowed = allowed.value;
+      CNNativeGlass.available = true;
+      allowed.value = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = available;
+        allowed.value = previousAllowed;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final preference = ValueNotifier(true);
+      addTearDown(preference.dispose);
+      late BuildContext owner;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+          builder: (_, child) => ValueListenableBuilder(
+            valueListenable: preference,
+            child: child,
+            builder: (_, enabled, child) =>
+                CNLiquidGlassScope(enabled: enabled, child: child!),
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                owner = context;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      final result = showDialog<void>(
+        context: owner,
+        builder: (context) => CNDialog(
+          title: const Text('编辑资料'),
+          content: const TextField(autofocus: true),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final frame = find.byType(CNDialogFrame);
+      final glass = find.descendant(
+        of: frame,
+        matching: find.byType(AppKitView),
+      );
+      expect(glass, findsOneWidget);
+      final bounds = tester.getRect(frame);
+      await tester.enterText(find.byType(TextField), '未提交的内容');
+      final focus = FocusManager.instance.primaryFocus;
+      preference.value = false;
+      await tester.pumpAndSettle();
+      expect(glass, findsNothing);
+      expect(tester.getRect(frame), bounds);
+      final fill = find.descendant(
+        of: frame,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is DecoratedBox &&
+              widget.decoration is BoxDecoration &&
+              (widget.decoration as BoxDecoration).color ==
+                  const Color(0xFF252527),
+        ),
+      );
+      expect(fill, findsOneWidget);
+      expect(find.text('未提交的内容'), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus, same(focus));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await result;
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'native alert preserves false results and releases activity on errors',
     (tester) async {
       final requests = <Completer<int?>>[];
@@ -353,6 +552,73 @@ void main() {
     expect(segment, 1);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'macOS sheet wraps actions and only activates the focused choice',
+    (tester) async {
+      tester.view.physicalSize = const Size(380, 450);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var cleanupCalls = 0;
+      late BuildContext owner;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(1.35)),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) {
+                owner = context;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+
+      final result = showDialog<bool>(
+        context: owner,
+        builder: (context) => CNDialog(
+          title: const Text('本机存储'),
+          content: Column(
+            children: [
+              for (var index = 0; index < 45; index++) Text('漫画 $index'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => cleanupCalls++,
+              child: const Text('清理旧的缓存文件…'),
+            ),
+            TextButton(onPressed: null, child: const Text('扫描本机存储…')),
+            CNDialogAction.primary(
+              onPressed: () => Navigator.pop(context, true),
+              autofocus: true,
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      final cleanup = tester.getRect(find.text('清理旧的缓存文件…'));
+      final done = tester.getRect(find.text('完成'));
+      expect(done.top, greaterThan(cleanup.bottom));
+      expect(done.bottom, lessThan(450));
+      expect(find.byType(BackdropFilter), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(await result, isTrue);
+      expect(cleanupCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final dark in [false, true]) {
     testWidgets(

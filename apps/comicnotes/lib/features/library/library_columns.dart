@@ -9,7 +9,8 @@ enum LibraryListColumn {
   tags('题材', '冒险、奇幻'),
   edition('版本', '日文版'),
   format('格式', 'CBZ'),
-  file('文件', '已下载');
+  file('文件', '已下载'),
+  relatedLinks('相关链接', '');
 
   const LibraryListColumn(
     this.label,
@@ -49,20 +50,30 @@ enum LibraryListColumn {
   static final _fieldToken = RegExp(r'\{([^{}]+)\}');
 
   static const series = [
+    publicationStatus,
+    relatedLinks,
     author,
     volumes,
     recentPosition,
     progress,
     localFiles,
     tags,
-    publicationStatus,
   ];
   static const singleBook = [
+    publicationStatus,
+    relatedLinks,
     author,
     edition,
     format,
     progress,
     file,
-    publicationStatus,
   ];
+
+  static List<LibraryListColumn> ordered(
+    Iterable<LibraryListColumn> defaults,
+    List<String> order,
+  ) {
+    final remaining = {for (final column in defaults) column.name: column};
+    return [for (final id in order) ?remaining.remove(id), ...remaining.values];
+  }
 }

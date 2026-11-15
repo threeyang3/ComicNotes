@@ -19,47 +19,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
-  testWidgets(
-    'credits prioritize the author row before abbreviating publisher',
-    (tester) async {
-      const author = '许辰与一位名字较长的共同作者';
-      const publisher = '吉林美术出版社、湖南美术出版社';
-      await tester.pumpWidget(
-        const MaterialApp(
-          home: Scaffold(
-            body: Align(
-              alignment: Alignment.topLeft,
-              child: SizedBox(
-                width: 150,
-                child: SeriesCredits(author: author, publisher: publisher),
-              ),
+  testWidgets('long credits stay readable and retain the publisher tooltip', (
+    tester,
+  ) async {
+    const author = '许辰与一位名字较长的共同作者';
+    const publisher = '吉林美术出版社、湖南美术出版社';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 150,
+              child: SeriesCredits(author: author, publisher: publisher),
             ),
           ),
         ),
-      );
-      final authorText = find.text(author);
-      final publisherText = find.text(publisher);
-      expect(
-        (tester.getTopLeft(publisherText).dy - tester.getTopLeft(authorText).dy)
-            .abs(),
-        lessThan(5),
-      );
-      expect(tester.widget<Text>(authorText).maxLines, isNull);
-      expect(tester.widget<Text>(authorText).overflow, TextOverflow.visible);
-      expect(tester.widget<Text>(publisherText).maxLines, 1);
-      expect(
-        tester.widget<Text>(publisherText).overflow,
-        TextOverflow.ellipsis,
-      );
-      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
-      await mouse.addPointer();
-      await mouse.moveTo(tester.getCenter(publisherText));
-      await tester.pumpAndSettle();
-      expect(find.text('出版社\n$publisher'), findsOneWidget);
-      await mouse.removePointer();
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    final authorText = find.text(author);
+    final publisherText = find.text(publisher);
+    expect(
+      tester.getTopLeft(publisherText).dy,
+      greaterThan(tester.getBottomLeft(authorText).dy),
+    );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer();
+    await mouse.moveTo(tester.getCenter(publisherText));
+    await tester.pumpAndSettle();
+    expect(find.text('出版社\n$publisher'), findsOneWidget);
+    await mouse.removePointer();
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'community tag settings react to whether personal tags are present',
@@ -70,7 +61,7 @@ void main() {
         final value = await _signedInAccount(() {
           collectionRequests++;
           return {
-            'tags': ['甲', '乙'],
+            'tags': ['甲', '乙', '个人三', '个人四', '个人五', '个人六'],
             'vol_status': 3,
             'ep_status': 22,
             'type': status,
@@ -88,7 +79,7 @@ void main() {
           body: BangumiCollectionPanel(
             account: account,
             subjectId: 101,
-            communityTags: const ['甲', '社区特有'],
+            communityTags: const ['甲', '社区特有', '社区三', '社区四', '社区五', '社区六'],
             appPreferences: preferences,
           ),
         ),
@@ -114,6 +105,11 @@ void main() {
       preferences.setCommunityTagVisibility(CommunityTagVisibility.alwaysShow);
       await tester.pumpAndSettle();
       expect(find.text('社区特有'), findsOneWidget);
+      expect(find.text('个人六'), findsOneWidget);
+      expect(find.text('社区六'), findsNothing);
+      preferences.setCommunityTagLimit(CommunityTagLimit.all);
+      await tester.pumpAndSettle();
+      expect(find.text('社区六'), findsOneWidget);
       expect(
         tester.widget<Text>(find.text('甲').first).style!.color,
         firstColor,
@@ -155,6 +151,80 @@ void main() {
       expect(find.text('社区特有'), findsOneWidget);
     },
   );
+
+  testWidgets('series details display the chosen count in Bangumi tag order', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync('series-tags-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final preferences = AppPreferencesStore();
+    addTearDown(preferences.dispose);
+    final catalog = SqliteLibraryCatalog(db);
+    const seriesId = SeriesId('series');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: seriesId, title: 'Series'),
+        publication: Publication(
+          id: const PublicationId('volume'),
+          seriesId: seriesId,
+          title: 'Volume 1',
+        ),
+        document: Document(
+          id: const DocumentId('file'),
+          format: DocumentFormat.cbz,
+          pageCount: 1,
+        ),
+      ),
+    );
+    const tags = ['奇幻', '冒险', '群像', '公路', '友情', '战争', '人性', '音乐', '治愈'];
+    final store = DiscoveryStore(db);
+    store.applyMetadata(seriesId.value, {'id': 101, 'tags': tags});
+    final model = ComicDiscovery(
+      store: store,
+      registry: SourceRegistry([]),
+      catalog: catalog,
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (_) async {},
+      ),
+      metadata: BangumiMetadataProvider(store, directory.path),
+    );
+    addTearDown(model.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SeriesMetadataTagsPanel(
+            model: model,
+            seriesId: seriesId.value,
+            appPreferences: preferences,
+          ),
+        ),
+      ),
+    );
+
+    Iterable<String?> visibleTags() => tester
+        .widgetList<Text>(
+          find.byWidgetPredicate(
+            (widget) => widget is Text && tags.contains(widget.data),
+          ),
+        )
+        .map((widget) => widget.data);
+
+    expect(visibleTags(), tags.take(5));
+    preferences.setCommunityTagLimit(CommunityTagLimit.eight);
+    await tester.pump();
+    expect(visibleTags(), tags.take(8));
+    preferences.setCommunityTagLimit(CommunityTagLimit.all);
+    await tester.pump();
+    expect(visibleTags(), tags);
+    preferences.setCommunityTagVisibility(CommunityTagVisibility.alwaysHide);
+    await tester.pump();
+    expect(visibleTags(), isEmpty);
+    expect(store.metadata(seriesId.value)?['tags'], tags);
+  });
 
   testWidgets('series rating can use the cached personal score', (
     tester,

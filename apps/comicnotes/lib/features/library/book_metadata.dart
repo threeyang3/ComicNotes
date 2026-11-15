@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -10,10 +12,12 @@ import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
-import 'document_edition_editor.dart';
-import 'import_title.dart';
-import 'volume_display_name.dart';
+import '../folders/folder_settings_scope.dart';
 import 'book_file_paths.dart';
+import 'edition_tags.dart';
+import 'import_title.dart';
+import 'publication_names.dart';
+import 'volume_display_name.dart';
 
 export 'book_file_paths.dart';
 
@@ -96,17 +100,35 @@ Future<void> showBookMetadata(
   Future<List<BookFilePath>> Function()? loadFilePaths,
   VoidCallback? onEditEditorial,
 }) async {
+  final useNativeInspector = CNNativeForms.available;
+  if (useNativeInspector && _nativeInspectorOpen) return;
   final knownPaths = knownBookFilePaths(entry);
-  final embedded = _canReadEmbeddedMetadata(entry)
+  final readsEmbedded = _canReadEmbeddedMetadata(entry);
+  final embedded = readsEmbedded
       ? Future<ComicInfo?>.sync(
           () =>
               loadMetadata?.call(entry.document.id) ??
               _readBookMetadata(entry.document.id, openDocument),
         )
       : Future<ComicInfo?>.value();
-  final paths = Future<List<BookFilePath>>.sync(
-    () => loadFilePaths?.call() ?? knownPaths,
-  );
+  final paths = loadFilePaths == null
+      ? Future<List<BookFilePath>>.value(knownPaths)
+      : Future<List<BookFilePath>>.sync(loadFilePaths);
+  if (useNativeInspector) {
+    final nativeResult = await _showNativeBookInspector(
+      context,
+      entry,
+      embedded: readsEmbedded ? embedded : null,
+      resolvedPaths: loadFilePaths == null ? null : paths,
+      knownPaths: knownPaths,
+      covers: covers,
+      editable: onEditEditorial != null,
+    );
+    if (nativeResult != null || !context.mounted) {
+      if (nativeResult == true && context.mounted) onEditEditorial?.call();
+      return;
+    }
+  }
   final edit = await showDialog<bool>(
     context: context,
     builder: (context) => CNDialog(
@@ -149,42 +171,243 @@ Future<void> showBookMetadata(
   if (edit == true && context.mounted) onEditEditorial?.call();
 }
 
-class _BookMetadataContent extends StatelessWidget {
-  const _BookMetadataContent({
-    required this.entry,
-    required this.covers,
-    required this.info,
-    required this.loading,
-    required this.failed,
-    required this.paths,
-    required this.pathsLoading,
+const _inspectorChannel = MethodChannel('comicnotes/book-inspector');
+int _nextInspectorId = 0;
+bool _nativeInspectorOpen = false;
+
+Future<bool?> _showNativeBookInspector(
+  BuildContext context,
+  LibraryEntry entry, {
+  required Future<ComicInfo?>? embedded,
+  required Future<List<BookFilePath>>? resolvedPaths,
+  required List<BookFilePath> knownPaths,
+  required CoverCache? covers,
+  required bool editable,
+}) async {
+  final id = ++_nextInspectorId;
+  var open = true;
+  var metadataLoading = embedded != null;
+  var metadataFailed = false;
+  var pathsLoading = resolvedPaths != null;
+  var paths = knownPaths;
+  ComicInfo? info;
+  final coverUri = entry.publication.coverUri;
+  final coverPolicy = coverUri == null
+      ? FolderSettingsScope.maybeOf(context)?.coverFor(entry.document.id).name
+      : null;
+
+  Map<String, Object?> snapshot() => {
+    'id': id,
+    'editable': editable,
+    ..._BookDetails.from(entry, info).nativeSnapshot(
+      paths: paths,
+      pathsLoading: pathsLoading,
+      metadataLoading: metadataLoading,
+      metadataFailed: metadataFailed,
+    ),
+  };
+
+  Future<bool> sendCover(String path, {String? crop}) async {
+    if (!open) return false;
+    try {
+      return await _inspectorChannel.invokeMethod<bool>('cover', {
+            'id': id,
+            'path': path,
+            'crop': ?crop,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
+  Future<void> loadCover() async {
+    if (coverUri?.scheme == 'file') {
+      String? path;
+      try {
+        path = File.fromUri(coverUri!).path;
+      } on UnsupportedError {
+        // Some imported cover URIs cannot be represented as local paths.
+      } on ArgumentError {
+        // An invalid saved URI can still fall back to the cached cover.
+      }
+      if (path != null && await sendCover(path)) return;
+    }
+    if (!open) return;
+    final file = await covers?.load(entry.document, cachedOnly: true);
+    if (file != null) await sendCover(file.path, crop: coverPolicy);
+  }
+
+  Future<void> update() async {
+    if (!open) return;
+    try {
+      await _inspectorChannel.invokeMethod<void>('update', snapshot());
+    } on MissingPluginException {
+      // Older or test hosts use the Flutter inspector below.
+    }
+  }
+
+  _nativeInspectorOpen = true;
+  try {
+    return await CNModalActivity.during(() async {
+      final result = _inspectorChannel.invokeMethod<bool>('show', {
+        ...snapshot(),
+        if (entry.document.needsPreparation)
+          'preparation': entry.document.preparationError == null
+              ? '正在准备'
+              : '解析失败',
+      });
+      unawaited(
+        embedded?.then<void>(
+          (value) {
+            info = value;
+            metadataLoading = false;
+            return update();
+          },
+          onError: (Object _, StackTrace _) {
+            metadataLoading = false;
+            metadataFailed = true;
+            return update();
+          },
+        ),
+      );
+      unawaited(
+        resolvedPaths?.then<void>(
+          (value) {
+            paths = value;
+            pathsLoading = false;
+            return update();
+          },
+          onError: (Object _, StackTrace _) {
+            pathsLoading = false;
+            return update();
+          },
+        ),
+      );
+      unawaited(loadCover());
+      return await result ?? false;
+    });
+  } on MissingPluginException {
+    return null;
+  } finally {
+    open = false;
+    _nativeInspectorOpen = false;
+  }
+}
+
+const _metadataLoadingText = '正在读取书目信息…';
+const _metadataFailedText = '无法读取文件的书目信息。';
+const _pathsLoadingText = '正在读取文件路径…';
+const _pathsEmptyText = '暂无可用的文件路径';
+
+class _DetailSection {
+  const _DetailSection(
+    this.title, {
+    this.fields = const [],
+    this.wideFields = const [],
+    this.body,
   });
 
-  final LibraryEntry entry;
-  final CoverCache? covers;
-  final ComicInfo? info;
-  final bool loading;
-  final bool failed;
-  final List<BookFilePath> paths;
-  final bool pathsLoading;
+  final String title;
+  final List<(String, String?)> fields;
+  final List<(String, String?)> wideFields;
+  final String? body;
 
-  @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
+  List<(String, String)> get values => _knownFields(fields);
+  List<(String, String)> get wideValues => _knownFields(wideFields);
+
+  static List<(String, String)> _knownFields(List<(String, String?)> fields) =>
+      [
+        for (final (label, value) in fields)
+          if (_known(value) case final text?) (label, text),
+      ];
+
+  Map<String, Object?> toNative({
+    List<BookFilePath> paths = const [],
+    List<Map<String, Object?>> statuses = const [],
+  }) => {
+    'title': title,
+    'fields': [
+      for (final (label, value) in [...values, ...wideValues])
+        {'label': label, 'value': value},
+      for (final path in paths)
+        {'label': path.label, 'value': path.path, 'copy': true},
+    ],
+    'body': ?body,
+    'statuses': statuses,
+  };
+}
+
+class _BookDetails {
+  const _BookDetails({
+    required this.title,
+    required this.volumeTitle,
+    required this.author,
+    required this.original,
+    required this.badges,
+    required this.editionTags,
+    required this.file,
+    required this.otherSections,
+  });
+
+  final String title;
+  final String? volumeTitle;
+  final String? author;
+  final String? original;
+  final List<String> badges;
+  final List<String> editionTags;
+  final _DetailSection file;
+  final List<_DetailSection> otherSections;
+
+  Map<String, Object?> nativeSnapshot({
+    required List<BookFilePath> paths,
+    required bool pathsLoading,
+    required bool metadataLoading,
+    required bool metadataFailed,
+  }) => {
+    'title': title,
+    'subtitles': [?volumeTitle, ?original, ?author],
+    'badges': badges,
+    'editionTags': editionTags.map(nativeEditionTag).toList(growable: false),
+    'sections': [
+      file.toNative(
+        paths: paths,
+        statuses: [
+          if (pathsLoading || paths.isEmpty)
+            {
+              'text': pathsLoading ? _pathsLoadingText : _pathsEmptyText,
+              'loading': pathsLoading,
+            },
+          if (metadataLoading || metadataFailed)
+            {
+              'text': metadataLoading
+                  ? _metadataLoadingText
+                  : _metadataFailedText,
+              'loading': metadataLoading,
+            },
+        ],
+      ),
+      for (final section in otherSections)
+        if (section.values.isNotEmpty ||
+            section.wideValues.isNotEmpty ||
+            section.body != null)
+          section.toNative(),
+    ],
+  };
+
+  factory _BookDetails.from(LibraryEntry entry, ComicInfo? info) {
     final document = entry.document;
     final seriesTitle = entry.series.title;
     final volumeNumberHint = volumeNumber(entry);
     final number = volumeNumberHint ?? int.tryParse(info?.number ?? '');
     final volume = number == null ? null : ImportTitle.volumeLabel(number);
     final displayVolume = volumeDisplayName(entry, includeVolumeTitle: true);
+    final filename = originalVolumeFilename(entry);
     final volumeTitle = displayVolume == volume || displayVolume == seriesTitle
         ? null
         : volumeNumberHint != null && displayVolume.startsWith('$volume · ')
         ? displayVolume.substring(volume!.length + 3)
         : _distinct(displayVolume, [seriesTitle, volume]);
-    final edition = entry.editionIsManual
-        ? fileEdition(entry)
-        : _known(fileEdition(entry)) ?? _known(info?.edition);
     final author =
         _known(entry.series.author) ??
         _known(info?.writer) ??
@@ -210,6 +433,100 @@ class _BookMetadataContent extends StatelessWidget {
     ]);
     final knownTitles = [seriesTitle, volumeTitle, volume, fileTitle];
 
+    return _BookDetails(
+      title: seriesTitle,
+      volumeTitle: volumeTitle,
+      author: author,
+      original: original,
+      badges: [?volume],
+      editionTags: editionLabelsForEntry(
+        entry,
+        publisher: _known(info?.publisher),
+        fallbackEdition: _known(info?.edition),
+      ),
+      file: _DetailSection(
+        '文件与路径',
+        fields: [
+          ('位置', source),
+          ('格式', document.format.name.toUpperCase()),
+          ('页数', pageCount > 0 ? '$pageCount 页' : null),
+          ('文件大小', _fileSize(document.expectedRemoteSize)),
+          (
+            '目录',
+            (info?.chapters.length ?? 0) > 0
+                ? '${info!.chapters.length} 章'
+                : null,
+          ),
+        ],
+        wideFields: [
+          ('卷册全名', entry.publication.fullTitle ?? filename),
+          if (entry.publication.fullTitle != null) ('原始文件名', filename),
+          ('文件书名', fileTitle),
+          ('导入标题', _distinct(document.title, knownTitles)),
+        ],
+      ),
+      otherSections: [
+        _DetailSection(
+          '出版与创作',
+          fields: [
+            ('出版社', info?.publisher),
+            ('出版品牌', info?.imprint),
+            ('出版日期', _date(entry.publication.releaseDate ?? info?.releaseDate)),
+            ('原版出版', _date(info?.originalReleaseDate)),
+            ('绘者', _distinct(info?.penciller, [author])),
+            ('译者', info?.translator),
+            ('ISBN / EAN', info?.gtin),
+            ('语言', info?.languageIso),
+            ('原作语言', _distinct(info?.originalLanguageIso, [info?.languageIso])),
+          ],
+          wideFields: [('来源网址', info?.web)],
+        ),
+        if (description != null)
+          _DetailSection(summary != null ? '本卷简介' : '作品简介', body: description),
+        _DetailSection(
+          '阅读与书库',
+          fields: [
+            ('阅读状态', entry.isRead ? '已读' : '未读'),
+            (
+              '上次位置',
+              page == null
+                  ? null
+                  : pageCount > 0
+                  ? '第 ${math.min(page, pageCount)} / $pageCount 页'
+                  : '第 $page 页',
+            ),
+            ('最近阅读', _date(progress?.updatedAt.toLocal())),
+            ('入库日期', _date(document.createdAt.toLocal())),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _BookMetadataContent extends StatelessWidget {
+  const _BookMetadataContent({
+    required this.entry,
+    required this.covers,
+    required this.info,
+    required this.loading,
+    required this.failed,
+    required this.paths,
+    required this.pathsLoading,
+  });
+
+  final LibraryEntry entry;
+  final CoverCache? covers;
+  final ComicInfo? info;
+  final bool loading;
+  final bool failed;
+  final List<BookFilePath> paths;
+  final bool pathsLoading;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final details = _BookDetails.from(entry, info);
     return SingleChildScrollView(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -217,30 +534,15 @@ class _BookMetadataContent extends StatelessWidget {
           _BookIdentity(
             entry: entry,
             covers: covers,
-            volumeTitle: volumeTitle,
-            author: author,
-            original: original,
-            badges: [?volume, ?edition],
+            volumeTitle: details.volumeTitle,
+            author: details.author,
+            original: details.original,
+            badges: details.badges,
+            editionTags: details.editionTags,
           ),
           _MetadataSection(
-            title: '文件与路径',
-            fields: [
-              ('位置', source),
-              ('格式', document.format.name.toUpperCase()),
-              ('页数', pageCount > 0 ? '$pageCount 页' : null),
-              ('文件大小', _fileSize(document.expectedRemoteSize)),
-              (
-                '目录',
-                (info?.chapters.length ?? 0) > 0
-                    ? '${info!.chapters.length} 章'
-                    : null,
-              ),
-            ],
+            section: details.file,
             footer: _BookPaths(paths: paths, loading: pathsLoading),
-            wideFields: [
-              ('文件书名', fileTitle),
-              ('导入标题', _distinct(document.title, knownTitles)),
-            ],
           ),
           if (loading || failed)
             Padding(
@@ -253,7 +555,7 @@ class _BookMetadataContent extends StatelessWidget {
                   ],
                   Flexible(
                     child: Text(
-                      loading ? '正在读取书目信息…' : '无法读取文件的书目信息。',
+                      loading ? _metadataLoadingText : _metadataFailedText,
                       style: CNTypography.bodySecondary.copyWith(
                         color: palette.textSecondary,
                       ),
@@ -262,48 +564,8 @@ class _BookMetadataContent extends StatelessWidget {
                 ],
               ),
             ),
-          _MetadataSection(
-            title: '出版与创作',
-            fields: [
-              ('出版社', info?.publisher),
-              ('出版品牌', info?.imprint),
-              (
-                '出版日期',
-                _date(entry.publication.releaseDate ?? info?.releaseDate),
-              ),
-              ('原版出版', _date(info?.originalReleaseDate)),
-              ('绘者', _distinct(info?.penciller, [author])),
-              ('译者', info?.translator),
-              ('ISBN / EAN', info?.gtin),
-              ('语言', info?.languageIso),
-              (
-                '原作语言',
-                _distinct(info?.originalLanguageIso, [info?.languageIso]),
-              ),
-            ],
-            wideFields: [('来源网址', info?.web)],
-          ),
-          if (description != null)
-            _MetadataSection(
-              title: summary != null ? '本卷简介' : '作品简介',
-              body: description,
-            ),
-          _MetadataSection(
-            title: '阅读与书库',
-            fields: [
-              ('阅读状态', entry.isRead ? '已读' : '未读'),
-              (
-                '上次位置',
-                page == null
-                    ? null
-                    : pageCount > 0
-                    ? '第 ${math.min(page, pageCount)} / $pageCount 页'
-                    : '第 $page 页',
-              ),
-              ('最近阅读', _date(progress?.updatedAt.toLocal())),
-              ('入库日期', _date(document.createdAt.toLocal())),
-            ],
-          ),
+          for (final section in details.otherSections)
+            _MetadataSection(section: section),
         ],
       ),
     );
@@ -318,6 +580,7 @@ class _BookIdentity extends StatelessWidget {
     required this.author,
     required this.original,
     required this.badges,
+    required this.editionTags,
   });
 
   final LibraryEntry entry;
@@ -326,6 +589,7 @@ class _BookIdentity extends StatelessWidget {
   final String? author;
   final String? original;
   final List<String> badges;
+  final List<String> editionTags;
 
   @override
   Widget build(BuildContext context) {
@@ -374,12 +638,12 @@ class _BookIdentity extends StatelessWidget {
                       padding: const EdgeInsets.only(top: CNSpace.xxs),
                       child: SelectableText(line, style: secondary),
                     ),
-                  if (badges.isNotEmpty)
+                  if (badges.isNotEmpty || editionTags.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: CNSpace.xs),
                       child: Wrap(
-                        spacing: CNSpace.xs,
-                        runSpacing: CNSpace.xxs,
+                        spacing: 4,
+                        runSpacing: 4,
                         children: [
                           for (final badge in badges)
                             DecoratedBox(
@@ -400,6 +664,8 @@ class _BookIdentity extends StatelessWidget {
                                 ),
                               ),
                             ),
+                          for (final label in editionTags)
+                            EditionTag(label: label),
                         ],
                       ),
                     ),
@@ -414,30 +680,16 @@ class _BookIdentity extends StatelessWidget {
 }
 
 class _MetadataSection extends StatelessWidget {
-  const _MetadataSection({
-    required this.title,
-    this.fields = const [],
-    this.wideFields = const [],
-    this.body,
-    this.footer,
-  });
+  const _MetadataSection({required this.section, this.footer});
 
-  final String title;
-  final List<(String, String?)> fields;
-  final List<(String, String?)> wideFields;
-  final String? body;
+  final _DetailSection section;
   final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
-    final values = [
-      for (final (label, value) in fields)
-        if (_known(value) case final text?) (label, text),
-    ];
-    final wideValues = [
-      for (final (label, value) in wideFields)
-        if (_known(value) case final text?) (label, text),
-    ];
+    final values = section.values;
+    final wideValues = section.wideValues;
+    final body = section.body;
     if (values.isEmpty &&
         wideValues.isEmpty &&
         body == null &&
@@ -482,7 +734,7 @@ class _MetadataSection extends StatelessWidget {
     final heading = Semantics(
       header: true,
       child: Text(
-        title,
+        section.title,
         style: CNTypography.headline.copyWith(color: palette.textPrimary),
       ),
     );
@@ -496,7 +748,7 @@ class _MetadataSection extends StatelessWidget {
           heading,
           const SizedBox(height: CNSpace.sm),
           if (values.isNotEmpty || wideValues.isNotEmpty) grid,
-          if (body != null) SelectableText(body!, style: valueStyle),
+          if (body != null) SelectableText(body, style: valueStyle),
           ?footer,
         ],
       ),
@@ -555,7 +807,7 @@ class _BookPaths extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: CNSpace.sm),
             child: Text(
-              loading ? '正在读取文件路径…' : '暂无可用的文件路径',
+              loading ? _pathsLoadingText : _pathsEmptyText,
               style: CNTypography.bodySecondary.copyWith(
                 color: palette.textSecondary,
               ),

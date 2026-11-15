@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -134,7 +135,11 @@ class _OnlineMetadataReviewDialogState
     });
     final serial = _requestSerial;
     try {
-      final found = await _searcher.search(source, text);
+      final found = await _searcher.search(
+        source,
+        text,
+        volume: int.tryParse(hints.volume.trim()),
+      );
       if (!mounted || serial != _requestSerial) return;
       final ranked = rankOnlineMetadata(found, hints, scope: scope);
       setState(() {
@@ -250,6 +255,15 @@ class _OnlineMetadataReviewDialogState
   Widget _candidateList() {
     final palette = CNPalette.of(context);
     if (_busy) {
+      if (Theme.of(context).platform == TargetPlatform.macOS) {
+        return Center(
+          child: Semantics(
+            liveRegion: true,
+            label: '正在检索书目',
+            child: const CupertinoActivityIndicator(),
+          ),
+        );
+      }
       return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     }
     if (_matches.isEmpty) {
@@ -430,6 +444,48 @@ class _OnlineMetadataReviewDialogState
     ],
   );
 
+  Widget _lookupStatus(String message) {
+    final theme = Theme.of(context);
+    final palette = CNPalette.of(context);
+    final color = _hasError ? theme.colorScheme.error : palette.textSecondary;
+    final text = Text(
+      message,
+      maxLines: 3,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(color: color),
+    );
+    return Semantics(
+      liveRegion: true,
+      child: theme.platform == TargetPlatform.macOS
+          ? Container(
+              decoration: BoxDecoration(
+                color: _hasError
+                    ? color.withValues(alpha: .08)
+                    : palette.sidebar,
+                borderRadius: CNRadius.control,
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ExcludeSemantics(
+                    child: Icon(
+                      _hasError
+                          ? CupertinoIcons.exclamationmark_circle
+                          : CupertinoIcons.info,
+                      color: color,
+                      size: 15,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(child: text),
+                ],
+              ),
+            )
+          : text,
+    );
+  }
+
   Widget _controls() => Column(
     children: [
       Row(
@@ -571,22 +627,10 @@ class _OnlineMetadataReviewDialogState
                     label: Text('返回候选（${_matches.length}）'),
                   ),
                 ),
-              if (_message != null)
+              if (_message case final message?)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      _message!,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: _hasError
-                            ? Theme.of(context).colorScheme.error
-                            : CNPalette.of(context).textSecondary,
-                      ),
-                    ),
-                  ),
+                  child: _lookupStatus(message),
                 ),
               const Divider(height: 12),
               Expanded(

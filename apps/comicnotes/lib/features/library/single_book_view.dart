@@ -9,11 +9,13 @@ import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
 import 'book_metadata.dart';
 import 'document_edition_editor.dart';
+import 'edition_tags.dart';
 import 'library_context_menu.dart';
 import 'library_file_locations.dart';
 import 'library_resource_link_menu.dart';
 import 'library_columns.dart';
 import 'library_table.dart';
+import 'library_table_filters.dart';
 import 'shelf_grid.dart';
 import 'volume_display_name.dart';
 import 'publication_status.dart';
@@ -28,6 +30,7 @@ class SingleBookView extends StatelessWidget {
     this.onRenameVolume,
     this.onEditEditorial,
     this.onReview,
+    this.onSendToKindle,
     this.onRemark,
     this.onFolderSettings,
     required this.listView,
@@ -37,6 +40,14 @@ class SingleBookView extends StatelessWidget {
     this.columnWidths = const {},
     this.onColumnWidthsChanged,
     this.sortResetKey,
+    this.columnOrder = const [],
+    this.previewWidth = 0,
+    this.onPreviewWidthChanged,
+    this.tableKey,
+    this.tableFilters = const [],
+    this.onFilterColumn,
+    this.buildRelatedLinks,
+    this.buildLinkCell,
     this.covers,
     required this.onRead,
     required this.onShelves,
@@ -62,7 +73,7 @@ class SingleBookView extends StatelessWidget {
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
-  final ValueChanged<LibraryEntry>? onReview;
+  final ValueChanged<LibraryEntry>? onReview, onSendToKindle;
   final ValueChanged<LibraryEntry>? onRemark;
   final ValueChanged<LibraryEntry>? onFolderSettings;
   final List<LibraryEntry> entries;
@@ -73,6 +84,13 @@ class SingleBookView extends StatelessWidget {
   final Map<String, double> columnWidths;
   final ValueChanged<Map<String, double>>? onColumnWidthsChanged;
   final Object? sortResetKey;
+  final List<String> columnOrder;
+  final double previewWidth;
+  final ValueChanged<double>? onPreviewWidthChanged;
+  final GlobalKey<LibraryTableState<LibraryEntry>>? tableKey;
+  final List<LibraryTableFilter> tableFilters;
+  final ValueChanged<LibraryListColumn>? onFilterColumn;
+  final Widget? Function(SeriesId)? buildRelatedLinks, buildLinkCell;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead, onShelves, onDetails;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -138,10 +156,19 @@ class SingleBookView extends StatelessWidget {
           ),
         ),
         title: _title(entry),
-        subtitle: entry.series.author,
+        originalTitle: switch (entry.series.originalTitle?.trim()) {
+          final title?
+              when title.isNotEmpty && title != entry.series.title.trim() =>
+            title,
+          _ => null,
+        },
         description: entry.series.description,
+        relatedLinks: buildRelatedLinks?.call(entry.series.id),
         facts: [
-          if (fileEdition(entry) case final edition?) ('版本', edition),
+          if (entry.series.author case final author? when author.isNotEmpty)
+            ('作者', author),
+          if (editionLabelsForEntry(entry) case final tags when tags.isNotEmpty)
+            ('版本', tags.join(' · ')),
           if (entry.document.pageCount > 0)
             ('页数', '${entry.document.pageCount} 页'),
           ('进度', _progress(entry)),
@@ -184,6 +211,7 @@ class SingleBookView extends StatelessWidget {
   Widget build(BuildContext context) {
     if (listView) {
       return LibraryTable<LibraryEntry>(
+        key: tableKey,
         items: entries,
         itemId: (entry) => entry.document.id,
         batchSelection: batchSelection,
@@ -194,11 +222,20 @@ class SingleBookView extends StatelessWidget {
         columnWidths: columnWidths,
         onColumnWidthsChanged: onColumnWidthsChanged,
         sortResetKey: sortResetKey,
+        columnOrder: columnOrder,
+        previewWidth: previewWidth,
+        onPreviewWidthChanged: onPreviewWidthChanged,
+        filters: tableFilters,
+        onFilterColumn: onFilterColumn,
         columns: [
           LibraryTableColumn(
             column: LibraryListColumn.publicationStatus,
             width: 82,
             value: (entry) => entry.series.publicationStatus.label,
+          ),
+          LibraryTableColumn<LibraryEntry>.links(
+            (entry) =>
+                buildLinkCell?.call(entry.series.id) ?? const SizedBox.shrink(),
           ),
           LibraryTableColumn(
             column: LibraryListColumn.author,
@@ -208,9 +245,15 @@ class SingleBookView extends StatelessWidget {
           ),
           LibraryTableColumn(
             column: LibraryListColumn.edition,
-            width: 66,
+            width: 112,
             minTableWidth: 460,
             value: (entry) => fileEdition(entry) ?? '—',
+            buildValue: (entry) {
+              final tags = editionLabelsForEntry(entry);
+              return tags.isEmpty
+                  ? null
+                  : EditionTags.labels(tags, compact: true);
+            },
           ),
           LibraryTableColumn(
             column: LibraryListColumn.format,
@@ -247,9 +290,9 @@ class SingleBookView extends StatelessWidget {
 
     Widget item(BuildContext context, int index) {
       final entry = entries[index];
+      final editionTags = editionLabelsForEntry(entry);
       final selected = batchSelection?.contains(entry.document.id);
       final subtitle = [
-        ?fileEdition(entry),
         _progress(entry),
         if (downloaded.contains(entry.document.id)) '已下载',
         if (imported.contains(entry.document.id)) '本地导入',
@@ -285,6 +328,9 @@ class SingleBookView extends StatelessWidget {
             ),
             title: _title(entry),
             subtitle: subtitle,
+            metadata: editionTags.isEmpty
+                ? null
+                : EditionTags.labels(editionTags, compact: true),
             placeholderSeed: entry.document.id.value,
             onTap: selected == null
                 ? () => onDetails(entry)
@@ -294,9 +340,22 @@ class SingleBookView extends StatelessWidget {
       );
     }
 
+    final indices = {
+      for (final (index, entry) in entries.indexed) entry.document.id: index,
+    };
+    final textScaler = MediaQuery.textScalerOf(context);
+    final tagStyle = EditionTag.textStyle(context);
     return ShelfGrid(
       coverWidth: coverWidth,
+      metadataMinHeight:
+          entries.any((entry) => editionLabelsForEntry(entry).isNotEmpty)
+          ? 16 +
+                textScaler.scale(tagStyle.fontSize!) * tagStyle.height! +
+                textScaler.scale(12) * 1.5
+          : 24,
       itemCount: entries.length,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<DocumentId> ? indices[key.value] : null,
       itemBuilder: item,
     );
   }
@@ -336,6 +395,12 @@ class SingleBookView extends StatelessWidget {
           : CupertinoIcons.book,
       label: _unavailable(entry) ? '查看文件状态' : '打开阅读',
     ),
+    if (onSendToKindle != null && !_unavailable(entry))
+      libraryContextMenuItem(
+        value: 'sendKindle',
+        icon: CupertinoIcons.paperplane,
+        label: '发送到 Kindle…',
+      ),
     if (onToggleRead != null)
       libraryContextMenuItem(
         value: 'toggleRead',
@@ -446,6 +511,7 @@ class SingleBookView extends StatelessWidget {
 
   void _selectAction(BuildContext context, LibraryEntry entry, String value) {
     if (value == 'read') onRead(entry);
+    if (value == 'sendKindle') onSendToKindle?.call(entry);
     if (value == 'toggleRead') onToggleRead?.call(entry);
     if (value == 'wantToRead') onToggleWantToRead?.call(entry);
     if (value == 'shelves') onShelves(entry);

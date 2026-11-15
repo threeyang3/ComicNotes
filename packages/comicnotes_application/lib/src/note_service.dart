@@ -198,11 +198,13 @@ class NoteService {
 
   /// Counts refer to active notes. Recycled notes retain their own labels until
   /// restored, and never contribute to normal organization or suggestions.
-  Map<String, int> tagCounts() {
-    final count = store.count(AnnotationQuery());
+  Map<String, int> tagCounts({Iterable<AnnotationKind> kinds = const []}) {
+    final count = store.count(AnnotationQuery(kinds: kinds));
     if (count == 0) return const {};
     final result = <String, int>{};
-    for (final note in store.query(AnnotationQuery(limit: count))) {
+    for (final note in store.query(
+      AnnotationQuery(kinds: kinds, limit: count),
+    )) {
       for (final tag in note.tags) {
         result.update(tag, (count) => count + 1, ifAbsent: () => 1);
       }
@@ -214,7 +216,11 @@ class NoteService {
       mergeTags([source], target);
 
   /// Validate all resulting annotations before the store's atomic saveAll.
-  List<Annotation> mergeTags(Iterable<String> sources, String target) {
+  List<Annotation> mergeTags(
+    Iterable<String> sources,
+    String target, {
+    Iterable<AnnotationKind> kinds = const [],
+  }) {
     final from = sources
         .map((tag) => tag.trim())
         .where((tag) => tag.isNotEmpty)
@@ -224,11 +230,16 @@ class NoteService {
       throw ArgumentError.value(target, 'target', '标签须为 1 至 64 字');
     }
     if (from.isEmpty) return const [];
-    final query = AnnotationQuery(tags: from, tagMatch: AnnotationTagMatch.any);
+    final query = AnnotationQuery(
+      kinds: kinds,
+      tags: from,
+      tagMatch: AnnotationTagMatch.any,
+    );
     final count = store.count(query);
     if (count == 0) return const [];
     final current = store.query(
       AnnotationQuery(
+        kinds: kinds,
         tags: from,
         tagMatch: AnnotationTagMatch.any,
         limit: count,

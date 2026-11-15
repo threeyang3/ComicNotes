@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../documents/local_document_factory.dart';
+import '../library/import_title.dart';
 
 class MetadataSuggestion {
   const MetadataSuggestion(
@@ -733,6 +734,73 @@ Map<EditorialField, String?> comicInfoFields(ComicInfo? info) => {
     EditorialField.sourceLinks: info.web,
   },
 };
+
+/// One merge path for imports and existing books. The raw file name remains
+/// available as the full title and as evidence of a useful inferred subtitle.
+bool fillComicSourceMetadata(
+  SqliteLibraryCatalog catalog,
+  DocumentId id,
+  String fingerprint,
+  ComicInfo info, {
+  bool keepTitle = false,
+  bool keepNumber = false,
+}) {
+  final entry = catalog.summaryForDocument(id);
+  if (entry == null) return false;
+  final file = entry.document.originalFilename ?? entry.document.title ?? '';
+  final guessed = ImportTitle.forScan(file, entry.series.title);
+  final number = int.tryParse(info.number ?? '');
+  final fallbackTitle = entry.publication.title;
+  final inferredTitle =
+      fallbackTitle == file ||
+      fallbackTitle == ImportTitle.fileStem(file) ||
+      fallbackTitle == guessed.publication ||
+      (entry.publication.number != null &&
+          fallbackTitle == ImportTitle.volumeLabel(entry.publication.number!));
+  final fields = comicInfoFields(info);
+  if (keepNumber) fields.remove(EditorialField.number);
+  if (info.title?.trim().isNotEmpty == true) {
+    fields[EditorialField.title] = sourceVolumeTitle(
+      info,
+      series: info.series ?? entry.series.title,
+      guessed: guessed,
+      number: number ?? entry.publication.number,
+      fallback: fallbackTitle,
+    );
+  }
+  return catalog.fillSourceEditorial(
+    id,
+    fields,
+    fingerprint: fingerprint,
+    replaceInferredTitle: inferredTitle && !keepTitle,
+  );
+}
+
+String sourceVolumeTitle(
+  ComicInfo? info, {
+  required String series,
+  required ImportTitle guessed,
+  required int? number,
+  required String fallback,
+}) {
+  final title = ImportTitle.publicationTitle(
+    info?.title ?? fallback,
+    series: series,
+    number: number,
+    fallback: fallback,
+  );
+  if (number != null &&
+      guessed.number == number &&
+      title == ImportTitle.volumeLabel(number) &&
+      (' · ${guessed.publication}').contains(' · $title · ')) {
+    final prefix = guessed.edition == null ? '' : '${guessed.edition} · ';
+    return guessed.publication.startsWith(prefix)
+        ? guessed.publication.substring(prefix.length)
+        : guessed.publication;
+  }
+  return title;
+}
+
 String? editorialDate(DateTime? date) =>
     date?.toIso8601String().split('T').first;
 

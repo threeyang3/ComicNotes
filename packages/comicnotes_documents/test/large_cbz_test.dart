@@ -33,6 +33,8 @@ void main() {
       expect(document.pageCount, _pageCount);
       expect(document.fingerprint, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(source.bytesRead, lessThan(128 * 1024));
+      expect(source.reads, 1);
+      expect(source.bytesRead, 22 + 65535);
 
       // The PNG prefix plus padding exercises archive I/O and CRC validation.
       // It is deliberately not a benchmark of high-resolution image decoding.
@@ -99,6 +101,8 @@ void main() {
       );
       addTearDown(document.close);
       expect(document.pageCount, 1);
+      // The directory, ZIP64 locator and end record are already in the tail.
+      expect(source.reads, 1);
       final page = await document.readPage(0);
       expect(page.length, 2048);
       expect(Uint8List.sublistView(page, 0, _png.length), _png);
@@ -283,6 +287,7 @@ class _CountingSource implements RandomAccessDataSource {
   final LocalFileDataSource source;
   int bytesRead = 0;
   int largestRead = 0;
+  int reads = 0;
   int closes = 0;
   @override
   String get identifier => source.identifier;
@@ -292,6 +297,7 @@ class _CountingSource implements RandomAccessDataSource {
   Future<int> length() => source.length();
   @override
   Future<Uint8List> read(int offset, int maxLength) async {
+    reads++;
     final bytes = await source.read(offset, maxLength);
     bytesRead += bytes.length;
     largestRead = math.max(largestRead, bytes.length);

@@ -1,21 +1,74 @@
 import 'package:flutter/material.dart';
 
-/// Stable action alignment, with touch-sized slots rather than hover-only UI.
 class VolumeCardActions extends StatelessWidget {
-  const VolumeCardActions({super.key, this.horizontal = false,
-    this.details, this.readStatus, this.storage, this.selection});
-  final bool horizontal;
-  final Widget? details, readStatus, storage, selection;
+  const VolumeCardActions({
+    super.key,
+    this.reserveDetails = false,
+    this.compact = false,
+    this.details,
+    this.readStatus,
+    this.storage,
+    this.selection,
+    this.local,
+  });
+
+  final bool reserveDetails, compact;
+  final Widget? details, readStatus, storage, selection, local;
+
+  static const _controlSize = 30.0;
+  static const _touchSize = 44.0;
+  static const _detailsSize = 22.0;
+  static const _localSize = 14.0;
+  static const _preferredGap = 6.0;
+
+  List<({Widget? child, double height})> _slots({required bool touch}) {
+    final detailsHeight = touch ? _touchSize : _detailsSize;
+    final controlHeight = touch || compact ? detailsHeight : _controlSize;
+    return selection != null
+        ? [(child: selection, height: controlHeight)]
+        : [
+            // Keep the other controls in place as the details button appears.
+            if (reserveDetails || details != null)
+              (child: details, height: detailsHeight),
+            if (readStatus != null) (child: readStatus, height: controlHeight),
+            if (storage != null) (child: storage, height: controlHeight),
+            if (local != null) (child: local, height: _localSize),
+          ];
+  }
+
+  double minimumHeightFor(BuildContext context) => _slots(
+    touch: Theme.of(context).platform == TargetPlatform.iOS,
+  ).fold(0.0, (height, slot) => height + slot.height);
 
   @override
   Widget build(BuildContext context) {
     final touch = Theme.of(context).platform == TargetPlatform.iOS;
-    return Flex(key: const ValueKey('volume-card-actions'),
-      direction: horizontal ? Axis.horizontal : Axis.vertical,
-      mainAxisSize: MainAxisSize.min,
-      children: [for (final action in selection == null
-          ? [?details, ?readStatus, ?storage] : [selection!])
-        SizedBox(width: touch ? 44 : 32, child: action)],
+    final slots = _slots(touch: touch);
+    if (slots.isEmpty) return const SizedBox.shrink();
+    final width = touch ? _touchSize : _controlSize;
+    final gap = compact ? 2.0 : _preferredGap;
+    final minimumHeight = slots.fold(
+      0.0,
+      (height, slot) => height + slot.height,
+    );
+    final height = minimumHeight + gap * (slots.length - 1);
+    // The parent bounds the height, so spaceBetween reduces gaps before
+    // there is any pressure on the fixed-size controls.
+    return SizedBox(
+      width: width,
+      height: height,
+      child: Column(
+        key: const ValueKey('volume-card-actions'),
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final slot in slots)
+            SizedBox(
+              width: width,
+              height: slot.height,
+              child: Center(child: slot.child),
+            ),
+        ],
+      ),
     );
   }
 }

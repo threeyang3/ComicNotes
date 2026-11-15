@@ -67,7 +67,8 @@ class NoteAttachmentStatistics {
 }
 
 Annotation? resolveLegacyNotePage(Annotation note, ComicDocument document) {
-  if (note.pageIndex == null ||
+  if (note.spread != null ||
+      note.pageIndex == null ||
       note.pageId.value != 'legacy-${note.pageIndex}') {
     return null;
   }
@@ -139,6 +140,7 @@ class NoteAttachments {
     'documentId': note.documentId.value,
     'pageId': pageId ?? note.pageId.value,
     'region': note.toJson()['region'],
+    if (note.spread case final spread?) 'spread': spread.toJson(),
     'coordinateSpaceVersion': note.coordinateSpaceVersion,
   });
 
@@ -218,6 +220,7 @@ class NoteAttachments {
     ComicDocument document, {
     required AnnotationStore store,
   }) async {
+    if (note.spread != null) return note;
     final page = _stablePageAtSavedIndex(note, document);
     if (page == null) return note;
     final legacyId = 'legacy-${page.index}';

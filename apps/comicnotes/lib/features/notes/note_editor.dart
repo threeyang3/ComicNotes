@@ -3,10 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'note_controls.dart';
+import 'note_sources.dart';
 
 String noteTitle(Annotation note) {
   if (note.title.trim().isNotEmpty) return note.title;
   if (note.body.trim().isNotEmpty) return note.body;
+  if (note.spread != null) {
+    return note.kind == AnnotationKind.region ? '跨页截图' : '双页笔记';
+  }
   return switch (note.kind) {
     AnnotationKind.region => '画面收藏',
     AnnotationKind.pageNote => '整页笔记',
@@ -515,7 +519,7 @@ Future<Annotation?> editNote(BuildContext context, Annotation note) async {
   }
   final values = await CNNativeForms.show(
     title: '编辑笔记',
-    message: note.pageIndex == null ? '' : '第 ${note.pageIndex! + 1} 页',
+    message: notePageLabel(note) ?? '',
     fields: [
       {'id': 'title', 'label': '标题（可选）', 'value': note.title},
       {'id': 'body', 'label': '笔记正文', 'value': note.body, 'multiline': true},

@@ -23,6 +23,18 @@ class _LocalStoragePanel extends StatefulWidget {
 }
 
 class _LocalStoragePanelState extends State<_LocalStoragePanel> {
+  static const _limitPresetsMiB = [
+    0,
+    256,
+    512,
+    1024,
+    2048,
+    5120,
+    10240,
+    20480,
+    51200,
+  ];
+
   LocalStorageUsage? _usage;
   String? _message;
   bool _working = false;
@@ -33,13 +45,20 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
     unawaited(_refresh());
   }
 
-  Future<void> _refresh({StorageCacheKind? clear}) async {
+  Future<void> _refresh({StorageCacheKind? clear, int? limitMiB}) async {
     if (_working) return;
     setState(() {
       _working = true;
       _message = null;
     });
     String? message;
+    if (limitMiB != null) {
+      try {
+        await widget.storage.setAutomaticCacheLimitMiB(limitMiB);
+      } catch (_) {
+        message = '未能保存缓存上限。';
+      }
+    }
     if (clear != null) {
       try {
         message = switch (await widget.storage.clearCache(clear)) {
@@ -56,7 +75,7 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
       final usage = await widget.storage.measure();
       if (mounted) setState(() => _usage = usage);
     } catch (_) {
-      message = '暂时无法统计本机存储，请重试。';
+      message ??= '暂时无法统计本机存储，请重试。';
     } finally {
       if (mounted) {
         setState(() {
@@ -110,6 +129,12 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
               _sizeRow('离线下载的漫画', usage.offlineBytes),
               _sizeRow('笔记附件', usage.notesBytes),
               const Divider(height: 24),
+            ],
+            if (widget.storage.automaticCacheLimitMiB case final limit?) ...[
+              _cacheLimit(limit),
+              const SizedBox(height: 12),
+            ],
+            if (usage != null) ...[
               _sizeRow(
                 '可清理缓存',
                 usage.cacheBytes.values.fold(
@@ -156,6 +181,45 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
     );
   }
 
+  Widget _cacheLimit(int limit) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          const Expanded(child: Text('自动缓存上限')),
+          CNDropdownButton<int>(
+            key: const ValueKey('automatic-cache-limit'),
+            isDense: true,
+            value: limit,
+            onChanged: _working
+                ? null
+                : (value) {
+                    if (value != null && value != limit) {
+                      unawaited(_refresh(limitMiB: value));
+                    }
+                  },
+            items: [
+              for (final value in ({
+                ..._limitPresetsMiB,
+                limit,
+              }.toList()..sort()))
+                DropdownMenuItem(
+                  value: value,
+                  child: Text(_formatLimit(value)),
+                ),
+            ],
+          ),
+        ],
+      ),
+      Text(
+        '接近上限时优先清理最久未用的缓存。已导入和手动下载的漫画会保留。',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          color: CNPalette.of(context).textSecondary,
+        ),
+      ),
+    ],
+  );
+
   Widget _sizeRow(
     String label,
     int bytes, {
@@ -177,8 +241,15 @@ class _LocalStoragePanelState extends State<_LocalStoragePanel> {
 String _cacheLabel(StorageCacheKind kind) => switch (kind) {
   StorageCacheKind.covers => '漫画封面缩略图',
   StorageCacheKind.remoteDocuments => '网盘 PDF／MOBI 缓存',
+  StorageCacheKind.remoteRanges => '网盘漫画阅读缓存',
   StorageCacheKind.linkIcons => '作品链接图标',
 };
+
+String _formatLimit(int mib) => mib == 0
+    ? '不限总量'
+    : mib % 1024 == 0
+    ? '${mib ~/ 1024} GiB'
+    : '$mib MiB';
 
 String _formatBytes(int bytes) {
   if (bytes < 1024) return '$bytes B';

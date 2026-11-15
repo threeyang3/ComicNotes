@@ -133,6 +133,124 @@ void main() {
     });
   }
 
+  testWidgets(
+    'cancelable continuous opening mounts only its first page until ready',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final book = _DelayedDocument();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        book.finishAll();
+        await tester.pump();
+        imageCache.clear();
+        imageCache.clearLiveImages();
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: book,
+            preferences: const ReaderPreferences(layout: 'continuous'),
+            showOpeningIndicator: true,
+            onCancelOpening: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final list = find.byType(ListView);
+      int? itemCount() =>
+          tester.widget<ListView>(list).childrenDelegate.estimatedChildCount;
+      expect(book.started, [0]);
+      expect(itemCount(), 1);
+      expect(find.byType(ReaderOpeningIndicator), findsOneWidget);
+
+      book.finish(0);
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(Image), findsOneWidget);
+      await _decodeImages(tester);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ReaderOpeningIndicator), findsNothing);
+      expect(itemCount(), book.pageCount);
+      expect(book.started, contains(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('cancelable continuous resume keeps the opening page centered', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final book = _DelayedDocument();
+    final progress = <int>[];
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      book.finishAll();
+      await tester.pump();
+      imageCache.clear();
+      imageCache.clearLiveImages();
+    });
+
+    const targetPage = 2;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: book,
+          initialPage: targetPage,
+          preferences: const ReaderPreferences(layout: 'continuous'),
+          showOpeningIndicator: true,
+          onCancelOpening: () {},
+          onProgressChanged: (page, _) => progress.add(page),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final view = find.byType(CustomScrollView);
+    final scrollable = find.descendant(
+      of: view,
+      matching: find.byType(Scrollable),
+    );
+    ScrollPosition position() =>
+        tester.state<ScrollableState>(scrollable).position;
+    List<int?> itemCounts() => [
+      for (final sliver in tester.widget<CustomScrollView>(view).slivers)
+        if (sliver is SliverList) sliver.delegate.estimatedChildCount,
+    ];
+
+    final center = tester.widget<CustomScrollView>(view).center;
+    expect(center, isNotNull);
+    final originalPosition = position();
+    expect(originalPosition.pixels, 0);
+    expect(itemCounts(), [0, 2]);
+    expect(book.started, [targetPage, targetPage + 1]);
+    expect(progress, isEmpty);
+    expect(find.byType(ReaderOpeningIndicator), findsOneWidget);
+
+    book.finish(targetPage);
+    await tester.pump();
+    await tester.pump();
+    await _decodeImages(tester);
+    await tester.pump();
+
+    expect(find.byType(ReaderOpeningIndicator), findsNothing);
+    expect(itemCounts(), [targetPage, book.pageCount - targetPage]);
+    expect(tester.widget<CustomScrollView>(view).center, same(center));
+    expect(position(), same(originalPosition));
+    expect(position().pixels, 0);
+    expect(progress, [targetPage]);
+    expect(book.started, contains(targetPage + 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('fast continuous scrolling releases offscreen queued reads', (
     tester,
   ) async {

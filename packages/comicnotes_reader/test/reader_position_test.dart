@@ -536,6 +536,13 @@ void main() {
     expect(source.aspectRatio, closeTo(2, .01));
     expect(fitted.source, source / full.scale);
     expect(fitted.destination.aspectRatio, closeTo(2, .01));
+    await tester.tapAt(const Offset(12, 12));
+    await _settleImages(tester);
+    expect(preview, findsNothing);
+    expect(editing, same(draft));
+
+    await _choose(tester, '分享', '仅放大查看');
+    await _settleImages(tester);
     await tester.tap(find.byTooltip('关闭整页预览'));
     await _settleImages(tester);
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:sqlite3/sqlite3.dart';
@@ -15,6 +16,180 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 void main() {
+  test(
+    'opening a Baidu handle obtains fresh initial metadata exactly once',
+    () async {
+      final links = _FakeLinkProvider(8)..revision = '1' * 32;
+      final transport = _FakeTransport(Uint8List(8));
+      final source = BaiduNetdiskStorageSource(
+        credentials: StaticBaiduCredentialProvider('test'),
+        transport: transport,
+        downloadLinks: links,
+      );
+      addTearDown(source.dispose);
+      final input = await source.openRandomAccess(BaiduLocator.file('1'));
+      addTearDown(input.close);
+      expect(links.loads, 1);
+      expect(await input.initialContentRevision(), 'md5:${'1' * 32}');
+      expect(links.loads, 1);
+      expect(transport.rangeRequests, 0);
+      await input.read(0, 2);
+      expect(links.loads, 1);
+    },
+  );
+
+  test(
+    'Baidu open still reports missing files before parsing a document',
+    () async {
+      final links = _FakeLinkProvider(8)
+        ..linkError = const SourceException(
+          kind: SourceErrorKind.notFound,
+          message: 'Missing',
+          retryable: false,
+        );
+      final transport = _FakeTransport(Uint8List(8));
+      final source = BaiduNetdiskStorageSource(
+        credentials: StaticBaiduCredentialProvider('test'),
+        transport: transport,
+        downloadLinks: links,
+      );
+      addTearDown(source.dispose);
+      await expectLater(
+        source.openRandomAccess(BaiduLocator.file('1')),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.notFound,
+          ),
+        ),
+      );
+      expect(transport.rangeRequests, 0);
+    },
+  );
+
+  test(
+    'cancelling Baidu open discards a late initial metadata result',
+    () async {
+      final gate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      final links = _FakeLinkProvider(8)..gate = gate;
+      final transport = _FakeTransport(Uint8List(8));
+      final source = BaiduNetdiskStorageSource(
+        credentials: StaticBaiduCredentialProvider('test'),
+        transport: transport,
+        downloadLinks: links,
+      );
+      addTearDown(source.dispose);
+      final cancellation = CancellationController();
+      final pending = expectLater(
+        source.openRandomAccess(
+          BaiduLocator.file('1'),
+          cancellation: cancellation.token,
+        ),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      await links.started.future;
+      cancellation.cancel();
+      await pending;
+      gate.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(transport.rangeRequests, 0);
+    },
+  );
+
+  test('initial digest refreshes a prior link and pins this open', () async {
+    final links = _FakeLinkProvider(8)..revision = '1' * 32;
+    await links.link('1');
+    links.revision = '2' * 32;
+    final transport = _FakeTransport(Uint8List(8));
+    final input = BaiduRandomAccessDataSource(
+      sourceId: const SourceId('test'),
+      fsid: '1',
+      credentials: StaticBaiduCredentialProvider('test'),
+      downloadLinks: links,
+      transport: transport,
+    );
+    addTearDown(input.close);
+    final revision = 'md5:${'2' * 32}';
+    expect(
+      await Future.wait([
+        input.initialContentRevision(),
+        input.initialContentRevision(),
+      ]),
+      [revision, revision],
+    );
+    expect(links.invalidations, 1);
+    expect(transport.rangeRequests, 0);
+    await input.read(0, 2);
+    expect(links.invalidations, 1);
+    expect(transport.rangeRequests, 1);
+
+    links.revision = '3' * 32;
+    await expectLater(
+      input.contentRevision(),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.integrity,
+        ),
+      ),
+    );
+    expect(await input.initialContentRevision(), revision);
+    await expectLater(
+      input.read(2, 2),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.integrity,
+        ),
+      ),
+    );
+    expect(transport.rangeRequests, 1);
+    await input.close();
+    await expectLater(input.initialContentRevision(), throwsStateError);
+
+    final next = BaiduRandomAccessDataSource(
+      sourceId: const SourceId('test'),
+      fsid: '1',
+      credentials: StaticBaiduCredentialProvider('test'),
+      downloadLinks: links,
+      transport: transport,
+    );
+    addTearDown(next.close);
+    expect(await next.initialContentRevision(), 'md5:${'3' * 32}');
+    expect(next.identifier, input.identifier);
+  });
+
+  test('unverified Baidu revisions disable persistent byte reuse', () async {
+    for (final revision in [null, '', 'mtime:1748904000000', 'version-1']) {
+      final links = _FakeLinkProvider(8)..revision = revision;
+      final transport = _FakeTransport(Uint8List(8));
+      final input = BaiduRandomAccessDataSource(
+        sourceId: const SourceId('test'),
+        fsid: '1',
+        credentials: StaticBaiduCredentialProvider('test'),
+        downloadLinks: links,
+        transport: transport,
+      );
+      addTearDown(input.close);
+      expect(await input.initialContentRevision(), isNull);
+      expect(await input.initialContentRevision(), isNull);
+      expect(links.invalidations, 1);
+      expect(transport.rangeRequests, 0);
+    }
+  });
+
   test(
     'PDF revision refresh is forwarded through cache and rejects changed links',
     () async {
@@ -364,6 +539,10 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
 
   final int size;
   int invalidations = 0;
+  int loads = 0;
+  final started = Completer<void>();
+  Completer<void>? gate;
+  SourceException? linkError;
   final _links = <String, BaiduDownloadLink>{};
   String url = "https://cdn.example.test/file";
   String? revision;
@@ -374,16 +553,20 @@ final class _FakeLinkProvider implements BaiduDownloadLinkProvider {
     CancellationToken? cancellation,
   }) async {
     cancellation?.throwIfCancelled();
-    return _links.putIfAbsent(
-      fsid,
-      () => BaiduDownloadLink(
+    if (!started.isCompleted) started.complete();
+    await gate?.future;
+    final error = linkError;
+    if (error != null) throw error;
+    return _links.putIfAbsent(fsid, () {
+      loads++;
+      return BaiduDownloadLink(
         fsid: fsid,
         uri: Uri.parse(url),
         size: size,
         rawUrl: url,
         revision: revision,
-      ),
-    );
+      );
+    });
   }
 
   @override

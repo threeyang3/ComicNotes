@@ -112,13 +112,13 @@ class EditorialAccessScope extends InheritedWidget {
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              error is StateError
-                  ? error.message.toString()
-                  : '资料匹配未完成；请重新打开后核对，漫画原文件未修改。',
-            ),
+        cnShowNotice(
+          context,
+          CNNotice(
+            title: error is StateError
+                ? error.message.toString()
+                : '资料匹配未完成；请重新打开后核对，漫画原文件未修改。',
+            kind: CNNoticeKind.error,
           ),
         );
       }
@@ -138,7 +138,46 @@ class EditorialAccessScope extends InheritedWidget {
         );
       }
       // Merely opening or cancelling a lookup must not rebuild the library.
-      if (saved) _notifySaved();
+      if (saved) {
+        _notifySaved();
+        if (context.mounted &&
+            Theme.of(context).platform == TargetPlatform.macOS) {
+          cnShowNotice(
+            context,
+            const CNNotice(title: '匹配资料已保存到书库', kind: CNNoticeKind.success),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> openSeries(BuildContext context, SeriesId seriesId) async {
+    final library = catalog;
+    if (library is! SqliteLibraryCatalog) return;
+    final choice = await showDialog<EditorialVolumeChoice>(
+      context: context,
+      builder: (_) =>
+          EditorialVolumePicker(catalog: library, seriesId: seriesId),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice.batch.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => BatchChapterReviewDialog(
+          catalog: library,
+          ids: choice.batch,
+          openDocument: openDocument,
+          native: native ?? NativeEditorial(),
+          onSaved: _notifySaved,
+        ),
+      );
+    } else if (choice.id case final id?) {
+      if (choice.online) {
+        await match(context, id);
+      } else {
+        await edit(context, id);
+      }
     }
   }
 
@@ -163,35 +202,10 @@ class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
   bool _busy = false;
 
   Future<void> _open(EditorialAccessScope access) async {
-    final catalog = access.catalog;
-    if (_busy || catalog is! SqliteLibraryCatalog) return;
+    if (_busy || !access.supported) return;
     setState(() => _busy = true);
     try {
-      final choice = await showDialog<EditorialVolumeChoice>(
-        context: context,
-        builder: (_) =>
-            EditorialVolumePicker(catalog: catalog, seriesId: widget.seriesId),
-      );
-      if (!mounted || choice == null) return;
-      if (choice.batch.isNotEmpty) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (_) => BatchChapterReviewDialog(
-            catalog: catalog,
-            ids: choice.batch,
-            openDocument: access.openDocument,
-            native: access.native ?? NativeEditorial(),
-            onSaved: access._notifySaved,
-          ),
-        );
-      } else if (choice.id case final id?) {
-        if (choice.online) {
-          await access.match(context, id);
-        } else {
-          await access.edit(context, id);
-        }
-      }
+      await access.openSeries(context, widget.seriesId);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -257,7 +271,14 @@ class _MatchedMetadataSaveState extends State<_MatchedMetadataSave> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('${entry.series.title} · ${volumeDisplayName(entry)}'),
+            Text(
+              '${entry.series.title} · ${volumeDisplayName(entry)}',
+              style: Theme.of(context).platform == TargetPlatform.macOS
+                  ? CNTypography.headline.copyWith(
+                      color: CNPalette.of(context).textPrimary,
+                    )
+                  : null,
+            ),
             const SizedBox(height: 12),
             const Text('所选候选已加入本次草稿，尚未写入书库。保存不修改漫画或网盘文件，也不覆盖个人笔记与阅读进度。'),
             if (_saving)
@@ -268,9 +289,9 @@ class _MatchedMetadataSaveState extends State<_MatchedMetadataSave> {
             if (_error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: Text(
-                  _error!,
+                child: DefaultTextStyle.merge(
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  child: CNNotice(title: _error!, kind: CNNoticeKind.error),
                 ),
               ),
           ],

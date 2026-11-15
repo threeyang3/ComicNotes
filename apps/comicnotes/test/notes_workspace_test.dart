@@ -209,6 +209,7 @@ void main() {
       _viewport(tester);
       final store = _FailOnceStore([
         for (var index = 0; index < 50; index++) _note(index, tags: ['保留']),
+        _bookmark(tags: ['保留']),
       ]);
       Annotation? opened;
       await _mount(tester, store, onRead: (_, note) async => opened = note);
@@ -460,7 +461,7 @@ void main() {
             documentId: 'doc-$i',
             publicationId: 'volume-$i',
             pageId: 'page-$i',
-            kind: AnnotationKind.bookmark,
+            kind: AnnotationKind.pageNote,
             body: _title(i),
             source: i == 0 || i == 3
                 ? AnnotationSourceSnapshot(
@@ -548,8 +549,25 @@ void main() {
     'batch trash persists beyond snackbar and supports selected restore and permanent removal',
     (tester) async {
       _viewport(tester);
-      final store = MemoryAnnotationStore([_note(0), _note(1), _note(2)]);
+      final bookmark = _bookmark();
+      final recycledBookmark = _bookmark(
+        id: 'recycled-bookmark',
+        deletedAt: DateTime.utc(2025),
+      );
+      final store = MemoryAnnotationStore([
+        _note(0),
+        _note(1),
+        _note(2),
+        bookmark,
+        recycledBookmark,
+      ]);
       await _mount(tester, store);
+      expect(find.text('3 则笔记'), findsOneWidget);
+      expect(find.text(bookmark.title), findsNothing);
+      expect(
+        galleryNotes(MemoryLibraryCatalog(), store, bookmark.title),
+        isEmpty,
+      );
       await tester.tap(find.byTooltip('选择笔记'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).at(0));
@@ -559,10 +577,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('移入回收站'));
       await tester.pumpAndSettle();
-      expect(store.count(AnnotationQuery()), 1);
+      expect(store.count(AnnotationQuery()), 2);
       expect(
         store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
-        2,
+        3,
       );
       await tester.pump(const Duration(seconds: 8));
       await tester.pumpAndSettle();
@@ -578,10 +596,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('恢复所选'));
       await tester.pumpAndSettle();
-      expect(store.count(AnnotationQuery()), 2);
+      expect(store.count(AnnotationQuery()), 3);
       expect(
         store.count(AnnotationQuery(deletion: AnnotationDeletion.deleted)),
-        1,
+        2,
       );
       await tester.tap(find.byTooltip('选择笔记'));
       await tester.pumpAndSettle();
@@ -591,7 +609,23 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('永久删除'));
       await tester.pumpAndSettle();
-      expect(store.count(AnnotationQuery(deletion: AnnotationDeletion.all)), 2);
+      expect(store.count(AnnotationQuery(deletion: AnnotationDeletion.all)), 4);
+      expect(
+        store.forDocument('doc').map((note) => note.id),
+        contains(bookmark.id),
+      );
+      expect(
+        store
+            .query(
+              AnnotationQuery(
+                annotationIds: [recycledBookmark.id],
+                deletion: AnnotationDeletion.deleted,
+              ),
+            )
+            .single
+            .deletedAt,
+        recycledBookmark.deletedAt,
+      );
       expect(find.text('回收站为空'), findsOneWidget);
       await tester.tap(find.byTooltip('返回笔记'));
       await tester.pumpAndSettle();
@@ -607,6 +641,7 @@ void main() {
       final store = MemoryAnnotationStore([
         _note(0, tags: ['表情', '保留']),
         _note(1, tags: ['人物表情']),
+        _bookmark(tags: ['书签独有', '表情']),
       ]);
       await _mount(tester, store);
       await tester.tap(find.byTooltip('选择笔记'));
@@ -629,6 +664,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('标签管理…'));
       await tester.pumpAndSettle();
+      expect(find.widgetWithText(ActionChip, '书签独有（1）'), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('note-tag-search')),
         '人物',
@@ -657,6 +693,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.forPage('doc', 'page-0').single.tags, ['保留', '神态']);
       expect(store.forPage('doc', 'page-1').single.tags, ['神态']);
+      expect(store.forPage('doc', 'bookmark-page').single.tags, ['书签独有', '表情']);
       expect(tester.takeException(), isNull);
     },
   );
@@ -681,6 +718,74 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('workspace only prepares source data used by each query', (
+    tester,
+  ) async {
+    _viewport(tester);
+    const sourceCount = 1000;
+    final series = Series(id: const SeriesId('series'), title: 'Shared title');
+    final publication = Publication(
+      id: const PublicationId('volume'),
+      seriesId: series.id,
+      title: 'Volume',
+    );
+    final catalog = MemoryLibraryCatalog([
+      for (var index = 0; index < sourceCount; index++)
+        LibraryEntry(
+          series: series,
+          publication: publication,
+          document: Document(
+            id: DocumentId(index == 0 ? 'doc' : 'doc-$index'),
+            format: DocumentFormat.cbz,
+            pageCount: 60,
+          ),
+        ),
+    ]);
+    final store = _QuerySizeStore([
+      for (var index = 0; index < 60; index++) _note(index),
+    ]);
+    await _mount(tester, store, catalog: catalog);
+    expect(find.text('60 则笔记'), findsOneWidget);
+
+    ({int filters, int titleIds, int orderIds}) workFor(String text) {
+      final filters = Set<AnnotationQuery>.identity()
+        ..addAll(
+          [
+            ...store.counts,
+            ...store.queries,
+          ].where((query) => query.text == text && query.documentIds == null),
+        );
+      return (
+        filters: filters.length,
+        titleIds: filters.fold(
+          0,
+          (sum, query) => sum + query.sourceMatchDocumentIds.length,
+        ),
+        orderIds: filters.fold(
+          0,
+          (sum, query) => sum + query.documentOrder.length,
+        ),
+      );
+    }
+
+    final recent = workFor('');
+    await tester.enterText(
+      find.byKey(const ValueKey('note-search')),
+      ' SHARED TITLE ',
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('60 则笔记'), findsOneWidget);
+    expect(find.byTooltip('下一页结果'), findsOneWidget);
+    expect(
+      (recent, workFor('shared title')),
+      (
+        (filters: 1, titleIds: 0, orderIds: 0),
+        (filters: 1, titleIds: sourceCount, orderIds: 0),
+      ),
+    );
+  });
 
   if (capture) {
     for (final variant in ['light', 'dark', 'compact']) {
@@ -799,6 +904,23 @@ Future<void> _mount(
 
 String _title(int index) => '画面随记 ${index.toString().padLeft(2, '0')}';
 
+Annotation _bookmark({
+  String id = 'bookmark',
+  DateTime? deletedAt,
+  List<String> tags = const [],
+}) => Annotation(
+  id: id,
+  documentId: 'doc',
+  pageId: 'bookmark-page',
+  kind: AnnotationKind.bookmark,
+  body: '',
+  title: '仅用于定位的页面书签',
+  tags: tags,
+  deletedAt: deletedAt,
+  createdAt: DateTime.utc(2026, 11, 3),
+  updatedAt: DateTime.utc(2026, 11, 3),
+);
+
 Annotation _note(int index, {List<String> tags = const []}) => Annotation(
   id: 'note-$index',
   documentId: 'doc',
@@ -835,10 +957,19 @@ class _FailOnceStore extends MemoryAnnotationStore {
 
 class _QuerySizeStore extends MemoryAnnotationStore {
   _QuerySizeStore(super.seed);
-  final queryLimits = <int>[];
+  final counts = <AnnotationQuery>[];
+  final queries = <AnnotationQuery>[];
+  Iterable<int> get queryLimits => queries.map((query) => query.limit);
+
+  @override
+  int count(AnnotationQuery query) {
+    counts.add(query);
+    return super.count(query);
+  }
+
   @override
   List<Annotation> query(AnnotationQuery query) {
-    queryLimits.add(query.limit);
+    queries.add(query);
     return super.query(query);
   }
 }

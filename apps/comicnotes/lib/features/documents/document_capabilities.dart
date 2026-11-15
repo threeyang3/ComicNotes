@@ -27,6 +27,7 @@ class DocumentCapabilities {
 }
 
 class DocumentCapabilityException extends OfflineException {
-  const DocumentCapabilityException(this.message) : super('formatUnavailableOnDevice');
+  const DocumentCapabilityException(this.message)
+    : super('formatUnavailableOnDevice');
   final String message;
 }

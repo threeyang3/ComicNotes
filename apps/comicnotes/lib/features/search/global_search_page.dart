@@ -6,10 +6,13 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
+
+import '../library/edition_tags.dart';
 import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../library/publication_names.dart';
 import '../notes/note_editor.dart' show noteTitle;
 import 'global_search_controller.dart';
 
@@ -30,6 +33,8 @@ List<LibraryEntry> searchLibraryEntries(
       entry.series.originalTitle ?? '',
       entry.series.author ?? '',
       entry.publication.title,
+      publicationFullName(entry),
+      entry.document.originalFilename ?? '',
       entry.document.title ?? '',
       entry.edition ?? '',
       ...?tagsBySeries[entry.series.id.value],
@@ -437,9 +442,9 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     title: entry.series.title,
     subtitle: [
       entry.publication.title,
-      if (entry.edition != null) entry.edition!,
       if (entry.series.author != null) entry.series.author!,
     ].join(' · '),
+    editionLabels: editionLabelsForEntry(entry),
     onTap: _opening == null
         ? () => _open(
             'book:${entry.document.id.value}',
@@ -482,6 +487,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     required String title,
     required String subtitle,
     String? detail,
+    List<String> editionLabels = const [],
     required VoidCallback? onTap,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 2),
@@ -515,6 +521,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
+                    if (editionLabels.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      EditionTags.labels(editionLabels),
+                    ],
                     if (detail != null && detail.trim().isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(

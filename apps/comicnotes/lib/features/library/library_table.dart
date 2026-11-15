@@ -3,10 +3,14 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../settings/app_preferences.dart';
 import 'library_columns.dart';
 import 'library_context_menu.dart';
+import 'library_macos_chrome.dart';
+import 'library_table_filters.dart';
+import 'library_table_cells.dart';
 
 class LibraryTableColumn<T> {
   const LibraryTableColumn({
@@ -17,7 +21,19 @@ class LibraryTableColumn<T> {
     this.fields,
     this.label,
     this.sortValue,
-  });
+    this.buildValue,
+  }) : buildCell = null;
+
+  LibraryTableColumn.links(Widget Function(T) cell)
+    : column = LibraryListColumn.relatedLinks,
+      width = 100,
+      minTableWidth = 0,
+      value = ((_) => ''),
+      fields = null,
+      label = null,
+      sortValue = null,
+      buildValue = null,
+      buildCell = cell;
 
   final LibraryListColumn column;
   final double width, minTableWidth;
@@ -25,6 +41,8 @@ class LibraryTableColumn<T> {
   final Map<String, String> Function(T)? fields;
   final String? label;
   final Comparable? Function(T)? sortValue;
+  final Widget? Function(T)? buildValue;
+  final Widget Function(T)? buildCell;
 
   String formatValue(T item, String? template) {
     final raw = value(item);
@@ -41,17 +59,19 @@ class LibraryTablePreviewData {
   const LibraryTablePreviewData({
     required this.cover,
     required this.title,
-    this.subtitle,
+    this.originalTitle,
     this.description,
     required this.facts,
     required this.actions,
+    this.relatedLinks,
   });
 
   final Widget cover;
   final String title;
-  final String? subtitle, description;
+  final String? originalTitle, description;
   final List<(String, String)> facts;
   final List<Widget> actions;
+  final Widget? relatedLinks;
 }
 
 /// A list with a single cover preview, shared by series and individual books.
@@ -74,6 +94,11 @@ class LibraryTable<T> extends StatefulWidget {
     this.columnWidths = const {},
     this.onColumnWidthsChanged,
     this.sortResetKey,
+    this.columnOrder = const [],
+    this.filters = const [],
+    this.onFilterColumn,
+    this.previewWidth = 0,
+    this.onPreviewWidthChanged,
   });
 
   final List<T> items;
@@ -92,12 +117,17 @@ class LibraryTable<T> extends StatefulWidget {
   final Map<String, double> columnWidths;
   final ValueChanged<Map<String, double>>? onColumnWidthsChanged;
   final Object? sortResetKey;
+  final List<String> columnOrder;
+  final List<LibraryTableFilter> filters;
+  final ValueChanged<LibraryListColumn>? onFilterColumn;
+  final double previewWidth;
+  final ValueChanged<double>? onPreviewWidthChanged;
 
   @override
-  State<LibraryTable<T>> createState() => _LibraryTableState<T>();
+  LibraryTableState<T> createState() => LibraryTableState<T>();
 }
 
-class _LibraryTableState<T> extends State<LibraryTable<T>> {
+class LibraryTableState<T> extends State<LibraryTable<T>> {
   final _horizontalScroll = ScrollController();
   late Map<String, double> _columnWidths = Map.of(widget.columnWidths);
   Object? _selectedId;
@@ -105,6 +135,57 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
   bool _ascending = true;
   List<T>? _sortedItems;
   bool _dragChangedWidth = false;
+  late double _previewWidth = widget.previewWidth;
+  bool _resizingPreview = false;
+
+  LibraryTableColumn<T> get _titleColumn => LibraryTableColumn<T>(
+    column: LibraryListColumn.title,
+    label: widget.titleLabel,
+    width: 136,
+    value: widget.title,
+  );
+
+  Iterable<LibraryTableColumn<T>> get _allColumns => [
+    _titleColumn,
+    ...widget.columns,
+  ];
+
+  String _label(LibraryTableColumn<T> column) =>
+      widget.columnStyles[column.column.name]?.title ??
+      column.label ??
+      column.column.label;
+
+  List<LibraryFilterColumn> filterColumns() => [
+    for (final column in _allColumns)
+      if (column.buildCell == null)
+        (
+          column: column.column,
+          label: _label(column),
+          values: {
+            for (final item in widget.items) ?_sortableText(column.value(item)),
+          }.toList()..sort(_compareText),
+        ),
+  ];
+
+  List<T> _filteredItems() {
+    if (widget.filters.isEmpty) return widget.items;
+    final columns = {for (final column in _allColumns) column.column: column};
+    return widget.items
+        .where(
+          (item) => widget.filters.every((filter) {
+            final column = columns[filter.column];
+            if (column == null) return true;
+            final sortValue = column.sortValue?.call(item);
+            final number = sortValue is! num
+                ? null
+                : filter.column == LibraryListColumn.progress
+                ? (sortValue * 100).round()
+                : sortValue;
+            return filter.matches(column.value(item), number);
+          }),
+        )
+        .toList();
+  }
 
   @override
   void dispose() {
@@ -125,6 +206,9 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
     if (!mapEquals(oldWidget.columnWidths, widget.columnWidths)) {
       _columnWidths = Map.of(widget.columnWidths);
     }
+    if (oldWidget.previewWidth != widget.previewWidth && !_resizingPreview) {
+      _previewWidth = widget.previewWidth;
+    }
     if (_selectedId != null &&
         !widget.items.any((item) => widget.itemId(item) == _selectedId)) {
       _selectedId = null;
@@ -136,19 +220,19 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
     if (id != _selectedId) setState(() => _selectedId = id);
   }
 
-  List<T> _orderedItems(List<LibraryTableColumn<T>> columns) {
+  List<T> _orderedItems(List<LibraryTableColumn<T>> columns, List<T> items) {
     final sort = columns
         .where((column) => column.column == _sortColumn)
         .firstOrNull;
-    if (sort == null) return widget.items;
-    return _sortedItems ??= _sortItems(sort);
+    if (sort == null) return items;
+    return _sortedItems ??= _sortItems(sort, items);
   }
 
-  List<T> _sortItems(LibraryTableColumn<T> column) {
+  List<T> _sortItems(LibraryTableColumn<T> column, List<T> items) {
     final sortValue = column.sortValue;
     final template = widget.columnStyles[column.column.name]?.template;
     final keys = [
-      for (final (index, item) in widget.items.indexed)
+      for (final (index, item) in items.indexed)
         (
           index: index,
           item: item,
@@ -208,6 +292,10 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
     String label,
     double titleWidth,
   ) {
+    if (column.buildCell != null) {
+      _setColumnWidth(column.column, column.width, titleWidth);
+      return;
+    }
     final palette = CNPalette.of(context);
     final isTitle = column.column == LibraryListColumn.title;
     final template = widget.columnStyles[column.column.name]?.template;
@@ -254,8 +342,9 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
     final id = column.column;
     final isTitle = id == LibraryListColumn.title;
     final palette = CNPalette.of(context);
-    final label =
-        widget.columnStyles[id.name]?.title ?? column.label ?? id.label;
+    final mac = usesMacLibraryChrome(context);
+    final label = _label(column);
+    final sortable = column.buildCell == null;
     final sorted = _sortColumn == id;
     final direction = _ascending ? '升序' : '降序';
     final increase = _clampWidth(id, width + 16);
@@ -264,12 +353,20 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
     Future<void> showColumnMenu(Offset position) async {
       final action =
           await showLibraryContextMenu<_ColumnAction>(context, position, [
+            if (sortable &&
+                widget.onFilterColumn != null &&
+                widget.batchSelection == null)
+              libraryContextMenuItem(
+                value: _ColumnAction.filter,
+                icon: CupertinoIcons.line_horizontal_3_decrease,
+                label: '筛选此列…',
+              ),
             libraryContextMenuItem(
               value: _ColumnAction.fit,
               icon: CupertinoIcons.resize_h,
-              label: '适应内容宽度',
+              label: sortable ? '适应内容宽度' : '恢复默认宽度',
             ),
-            if (_columnWidths.containsKey(id.name))
+            if (sortable && _columnWidths.containsKey(id.name))
               libraryContextMenuItem(
                 value: _ColumnAction.reset,
                 icon: CupertinoIcons.arrow_counterclockwise,
@@ -278,6 +375,8 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
           ]);
       if (!context.mounted) return;
       switch (action) {
+        case _ColumnAction.filter:
+          if (widget.batchSelection == null) widget.onFilterColumn?.call(id);
         case _ColumnAction.fit:
           fit();
         case _ColumnAction.reset:
@@ -301,13 +400,22 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
           Expanded(
             child: Semantics(
               header: true,
-              button: true,
+              button: sortable,
               value: sorted ? direction : null,
-              hint: sorted ? '切换排序方向' : '按此列排序',
+              hint: !sortable
+                  ? null
+                  : sorted
+                  ? '切换排序方向'
+                  : '按此列排序',
               child: InkWell(
                 key: ValueKey('library-column-header-${id.name}'),
-                mouseCursor: SystemMouseCursors.click,
-                onTap: () => _sortBy(id),
+                canRequestFocus: !mac || sortable,
+                splashFactory: mac ? NoSplash.splashFactory : null,
+                focusColor: mac ? palette.accent.withValues(alpha: .24) : null,
+                mouseCursor: sortable
+                    ? SystemMouseCursors.click
+                    : SystemMouseCursors.basic,
+                onTap: sortable ? () => _sortBy(id) : null,
                 onSecondaryTapDown: (details) =>
                     showColumnMenu(details.globalPosition),
                 child: Padding(
@@ -319,7 +427,12 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                           label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _tableTextStyle(palette, header: true),
+                          style: _tableTextStyle(palette, header: true)
+                              .copyWith(
+                                color: mac && sorted
+                                    ? palette.textPrimary
+                                    : null,
+                              ),
                         ),
                       ),
                       if (sorted) ...[
@@ -330,7 +443,7 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                               : CupertinoIcons.chevron_down,
                           key: const ValueKey('library-column-sort-direction'),
                           size: 10,
-                          color: palette.textSecondary,
+                          color: mac ? palette.accent : palette.textSecondary,
                         ),
                       ],
                     ],
@@ -342,7 +455,7 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
           Semantics(
             label: '$label列宽',
             value: '${width.round()}',
-            hint: '双击适应内容宽度',
+            hint: sortable ? '双击适应内容宽度' : '双击恢复默认宽度',
             onTap: fit,
             increasedValue: increase > width ? '${increase.round()}' : null,
             decreasedValue: decrease < width ? '${decrease.round()}' : null,
@@ -354,7 +467,7 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
                 : null,
             child: ExcludeSemantics(
               child: Tooltip(
-                message: '拖动调整列宽，双击适应内容',
+                message: sortable ? '拖动调整列宽，双击适应内容' : '拖动调整列宽，双击恢复默认',
                 child: MouseRegion(
                   cursor: SystemMouseCursors.resizeLeftRight,
                   child: GestureDetector(
@@ -398,87 +511,194 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final selected = widget.items
+    final items = _filteredItems();
+    final selected = items
         .where((item) => widget.itemId(item) == _selectedId)
         .firstOrNull;
     final palette = CNPalette.of(context);
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border.all(color: palette.separator),
-          borderRadius: CNRadius.surface,
-        ),
-        child: ClipRRect(
-          borderRadius: CNRadius.surface,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 465;
-              final selecting = widget.batchSelection != null;
-              final preview = _LibraryPreview(
-                data: selecting || selected == null
-                    ? null
-                    : widget.preview(selected),
-                compact: !wide,
-              );
-              if (wide) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(child: _table(context)),
-                    if (!selecting) ...[
-                      const VerticalDivider(width: 1),
-                      SizedBox(
-                        width: (constraints.maxWidth * .29)
-                            .clamp(160, 252)
-                            .toDouble(),
-                        child: preview,
-                      ),
-                    ],
-                  ],
-                );
-              }
-              return Column(
-                children: [
-                  Expanded(child: _table(context)),
-                  if (!selecting && selected != null) ...[
-                    const Divider(height: 1),
-                    SizedBox(
-                      height: (constraints.maxHeight * .45)
-                          .clamp(0, 152)
-                          .toDouble(),
-                      child: preview,
-                    ),
-                  ],
-                ],
-              );
-            },
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.batchSelection case final selection?)
+            _selectAll(context, items, selection),
+          Expanded(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: palette.separator),
+                borderRadius: CNRadius.surface,
+              ),
+              child: ClipRRect(
+                borderRadius: CNRadius.surface,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final wide = constraints.maxWidth >= 465;
+                    final selecting = widget.batchSelection != null;
+                    final preview = _LibraryPreview(
+                      data: selecting || selected == null
+                          ? null
+                          : widget.preview(selected),
+                      compact: !wide,
+                    );
+                    if (wide) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _table(context, items)),
+                          if (!selecting)
+                            ..._widePreview(
+                              constraints.maxWidth,
+                              preview,
+                              palette,
+                            ),
+                        ],
+                      );
+                    }
+                    return Column(
+                      children: [
+                        Expanded(child: _table(context, items)),
+                        if (!selecting && selected != null) ...[
+                          const Divider(height: 1),
+                          SizedBox(
+                            height: (constraints.maxHeight * .45)
+                                .clamp(0, 152)
+                                .toDouble(),
+                            child: preview,
+                          ),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
 
-  Widget _table(BuildContext context) => LayoutBuilder(
+  Widget _selectAll(
+    BuildContext context,
+    List<T> items,
+    Set<Object> selection,
+  ) {
+    final ids = items.map(widget.itemId).toList();
+    final allSelected = ids.isNotEmpty && ids.every(selection.contains);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        onPressed: ids.isEmpty || widget.onToggleBatchItem == null
+            ? null
+            : () {
+                for (final id in ids) {
+                  if (selection.contains(id) == allSelected) {
+                    widget.onToggleBatchItem!(id);
+                  }
+                }
+              },
+        child: Text(allSelected ? '取消全选' : '全选'),
+      ),
+    );
+  }
+
+  List<Widget> _widePreview(
+    double available,
+    Widget preview,
+    CNPalette palette,
+  ) {
+    const minimum = 160.0;
+    final maximum = math.min(400.0, available - 245);
+    final defaultWidth = (available * .29).clamp(minimum, 252.0);
+    final width = (_previewWidth == 0 ? defaultWidth : _previewWidth).clamp(
+      minimum,
+      maximum,
+    );
+    void change(double value, {bool save = true}) {
+      setState(
+        () => _previewWidth = value == 0 ? 0 : value.clamp(minimum, maximum),
+      );
+      if (save) widget.onPreviewWidthChanged?.call(_previewWidth);
+    }
+
+    void finishDrag() {
+      if (!_resizingPreview) return;
+      _resizingPreview = false;
+      widget.onPreviewWidthChanged?.call(_previewWidth);
+    }
+
+    return [
+      Semantics(
+        label: '详情栏宽度',
+        value: '${width.round()}',
+        increasedValue: width < maximum
+            ? '${(width + 20).clamp(minimum, maximum).round()}'
+            : null,
+        decreasedValue: width > minimum
+            ? '${(width - 20).clamp(minimum, maximum).round()}'
+            : null,
+        hint: '双击恢复默认宽度',
+        onIncrease: width < maximum ? () => change(width + 20) : null,
+        onDecrease: width > minimum ? () => change(width - 20) : null,
+        onTap: () => change(0),
+        child: Tooltip(
+          message: '拖动调整详情栏宽度，双击恢复',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.resizeLeftRight,
+            child: GestureDetector(
+              key: const ValueKey('library-preview-resize'),
+              behavior: HitTestBehavior.opaque,
+              onDoubleTap: () => change(0),
+              onHorizontalDragStart: (_) {
+                _resizingPreview = true;
+                _previewWidth = width;
+              },
+              onHorizontalDragUpdate: (event) =>
+                  change(_previewWidth - event.delta.dx, save: false),
+              onHorizontalDragEnd: (_) => finishDrag(),
+              onHorizontalDragCancel: finishDrag,
+              child: SizedBox(
+                width: 8,
+                child: Center(
+                  child: ColoredBox(
+                    color: palette.separator,
+                    child: const SizedBox(width: 1, height: double.infinity),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      SizedBox(
+        key: const ValueKey('library-table-preview'),
+        width: width,
+        child: preview,
+      ),
+    ];
+  }
+
+  Widget _table(BuildContext context, List<T> filtered) => LayoutBuilder(
     builder: (context, constraints) {
       final palette = CNPalette.of(context);
+      final mac = usesMacLibraryChrome(context);
       final visibleColumns = widget.visibleColumns;
       final styles = widget.columnStyles;
       const leadingInset = 12.0;
       const menuWidth = 36.0;
-      const minimumTitleWidth = 136.0;
       final titleName = LibraryListColumn.title.name;
+      final byId = {for (final column in widget.columns) column.column: column};
       final columns = [
-        LibraryTableColumn<T>(
-          column: LibraryListColumn.title,
-          label: widget.titleLabel,
-          width: minimumTitleWidth,
-          value: widget.title,
-        ),
-        for (final column in widget.columns)
-          if (visibleColumns?.contains(column.column.name) ??
-              (column.column.showAutomatically &&
-                  constraints.maxWidth >= column.minTableWidth))
+        _titleColumn,
+        for (final id in LibraryListColumn.ordered(
+          byId.keys,
+          widget.columnOrder,
+        ))
+          if (byId[id] case final column?
+              when visibleColumns?.contains(id.name) ??
+                  (id.showAutomatically &&
+                      constraints.maxWidth >= column.minTableWidth))
             column,
       ];
       final widths = [
@@ -497,44 +717,71 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
       );
       final minimumWidth =
           fixedWidth +
-          (visibleColumns == null && !hasManualWidth ? 0.0 : widths.first);
+          (visibleColumns == null && !hasManualWidth ? 110.0 : widths.first);
       final tableWidth = math.max(constraints.maxWidth, minimumWidth);
       if (!_columnWidths.containsKey(titleName)) {
         widths[0] = tableWidth - fixedWidth;
       }
       final scrollsHorizontally = tableWidth > constraints.maxWidth;
-      final items = _orderedItems(columns);
+      final items = _orderedItems(columns, filtered);
       final itemIndices = {
         for (final (index, item) in items.indexed) widget.itemId(item): index,
       };
-      Widget row(T item) => Padding(
-        padding: const EdgeInsets.only(left: leadingInset),
-        child: Row(
-          children: [
-            for (final (index, column) in columns.indexed)
-              SizedBox(
-                width: widths[index],
-                child: Padding(
-                  padding: EdgeInsets.only(left: index == 0 ? 0 : 8, right: 8),
-                  child: _bodyCell(
-                    column.formatValue(
-                      item,
-                      styles[column.column.name]?.template,
-                    ),
-                    palette,
-                    primary: index == 0,
-                    styled: styles.containsKey(column.column.name),
-                  ),
-                ),
-              ),
-          ],
-        ),
+      Widget cell(T item, int index, {required bool selecting}) {
+        final column = columns[index];
+        final template = styles[column.column.name]?.template;
+        return SizedBox(
+          width: widths[index],
+          child: Padding(
+            padding: EdgeInsets.only(left: index == 0 ? 0 : 8, right: 8),
+            child: selecting && column.buildCell != null
+                ? const SizedBox.shrink()
+                : column.buildCell?.call(item) ??
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child:
+                            (template == null
+                                ? column.buildValue?.call(item)
+                                : null) ??
+                            libraryTableCell(
+                              column.column,
+                              column.formatValue(item, template),
+                              palette,
+                              textStyle: _tableTextStyle(
+                                palette,
+                                primary: index == 0,
+                              ),
+                              customTemplate: template != null,
+                            ),
+                      ),
+          ),
+        );
+      }
+
+      final linksIndex = columns.indexWhere(
+        (column) => column.buildCell != null,
       );
+
+      final rowBackground = mac ? palette.canvas : palette.surfaceElevated;
+      final evenRow = rowBackground;
+      final oddRow = Color.lerp(
+        rowBackground,
+        palette.sidebar,
+        mac ? .48 : .30,
+      );
+      final selectionTint = palette.accent.withValues(
+        alpha: mac ? (palette.dark ? .30 : .18) : (palette.dark ? .22 : .13),
+      );
+      final selectedRow = mac
+          ? Color.alphaBlend(selectionTint, rowBackground)
+          : selectionTint;
 
       final table = Column(
         children: [
           Material(
-            color: palette.sidebar,
+            color: mac
+                ? palette.sidebar
+                : Color.lerp(palette.surfaceElevated, palette.sidebar, .68),
             child: SizedBox(
               height: 32,
               child: Padding(
@@ -550,80 +797,134 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
           ),
           const Divider(height: 1),
           Expanded(
-            child: ListView.builder(
-              primary: false,
-              itemExtent: 34,
-              itemCount: items.length,
-              findChildIndexCallback: (key) =>
-                  key is ValueKey ? itemIndices[key.value] : null,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                final id = widget.itemId(item);
-                final batchSelected = widget.batchSelection?.contains(id);
-                final selecting = batchSelected != null;
-                final selected = batchSelected ?? id == _selectedId;
-                void showMenuAt(Offset point) {
-                  _select(item);
-                  widget.onContextMenu?.call(context, item, point);
-                }
+            child: items.isEmpty && widget.filters.isNotEmpty
+                ? const Center(child: Text('没有符合筛选条件的漫画'))
+                : ListView.builder(
+                    primary: false,
+                    itemExtent: 34,
+                    itemCount: items.length,
+                    findChildIndexCallback: (key) =>
+                        key is ValueKey ? itemIndices[key.value] : null,
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      final id = widget.itemId(item);
+                      final batchSelected = widget.batchSelection?.contains(id);
+                      final selecting = batchSelected != null;
+                      final selected = batchSelected ?? id == _selectedId;
+                      void showMenuAt(Offset point) {
+                        _select(item);
+                        widget.onContextMenu?.call(context, item, point);
+                      }
 
-                return Semantics(
-                  key: ValueKey(id),
-                  selected: selected,
-                  child: Material(
-                    color: selected
-                        ? palette.accent.withValues(
-                            alpha: palette.dark ? .22 : .13,
-                          )
-                        : index.isOdd
-                        ? palette.sidebar.withValues(alpha: .55)
-                        : Colors.transparent,
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: GestureDetector(
-                            onLongPressStart:
+                      Widget rowArea(Widget child, {bool primary = true}) {
+                        final area = GestureDetector(
+                          onLongPressStart:
+                              selecting || widget.onContextMenu == null
+                              ? null
+                              : (details) => showMenuAt(details.globalPosition),
+                          child: InkWell(
+                            canRequestFocus: !mac || primary,
+                            splashFactory: mac ? NoSplash.splashFactory : null,
+                            hoverColor: mac
+                                ? palette.textPrimary.withValues(alpha: .05)
+                                : null,
+                            focusColor: mac
+                                ? palette.accent.withValues(alpha: .24)
+                                : null,
+                            onTapDown: selecting ? null : (_) => _select(item),
+                            onTap: selecting
+                                ? () => widget.onToggleBatchItem?.call(id)
+                                : () => _select(item),
+                            onDoubleTap: selecting
+                                ? null
+                                : () => widget.onOpen(item),
+                            onSecondaryTapDown:
                                 selecting || widget.onContextMenu == null
                                 ? null
                                 : (details) =>
                                       showMenuAt(details.globalPosition),
-                            child: InkWell(
-                              onTapDown: selecting
-                                  ? null
-                                  : (_) => _select(item),
-                              onTap: selecting
-                                  ? () => widget.onToggleBatchItem?.call(id)
-                                  : () => _select(item),
-                              onDoubleTap: selecting
-                                  ? null
-                                  : () => widget.onOpen(item),
-                              onSecondaryTapDown:
-                                  selecting || widget.onContextMenu == null
-                                  ? null
-                                  : (details) =>
-                                        showMenuAt(details.globalPosition),
-                              child: row(item),
-                            ),
+                            child: child,
+                          ),
+                        );
+                        if (!mac || !primary || selecting) return area;
+                        return CallbackShortcuts(
+                          bindings: {
+                            const SingleActivator(
+                              LogicalKeyboardKey.enter,
+                            ): () =>
+                                widget.onOpen(item),
+                          },
+                          child: area,
+                        );
+                      }
+
+                      Widget cells(int start, int end) => Row(
+                        children: [
+                          if (start == 0) const SizedBox(width: leadingInset),
+                          for (var index = start; index < end; index++)
+                            cell(item, index, selecting: selecting),
+                        ],
+                      );
+
+                      return Semantics(
+                        key: ValueKey(id),
+                        selected: selected,
+                        child: Material(
+                          color: selected
+                              ? selectedRow
+                              : index.isOdd
+                              ? oddRow
+                              : evenRow,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (linksIndex < 0 || selecting)
+                                Expanded(
+                                  child: rowArea(cells(0, columns.length)),
+                                )
+                              else ...[
+                                rowArea(cells(0, linksIndex)),
+                                GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onLongPressStart: widget.onContextMenu == null
+                                      ? null
+                                      : (details) =>
+                                            showMenuAt(details.globalPosition),
+                                  onSecondaryTapDown:
+                                      widget.onContextMenu == null
+                                      ? null
+                                      : (details) =>
+                                            showMenuAt(details.globalPosition),
+                                  child: cell(
+                                    item,
+                                    linksIndex,
+                                    selecting: false,
+                                  ),
+                                ),
+                                Expanded(
+                                  child: rowArea(
+                                    cells(linksIndex + 1, columns.length),
+                                    primary: false,
+                                  ),
+                                ),
+                              ],
+                              SizedBox(
+                                width: 32,
+                                child: selecting
+                                    ? Checkbox.adaptive(
+                                        value: batchSelected,
+                                        onChanged: (_) =>
+                                            widget.onToggleBatchItem?.call(id),
+                                      )
+                                    : widget.menu(context, item),
+                              ),
+                              const SizedBox(width: 4),
+                            ],
                           ),
                         ),
-                        SizedBox(
-                          width: 32,
-                          child: selecting
-                              ? Checkbox.adaptive(
-                                  value: batchSelected,
-                                  onChanged: (_) =>
-                                      widget.onToggleBatchItem?.call(id),
-                                )
-                              : widget.menu(context, item),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ],
       );
@@ -645,10 +946,13 @@ class _LibraryTableState<T> extends State<LibraryTable<T>> {
   );
 }
 
-enum _ColumnAction { fit, reset }
+enum _ColumnAction { filter, fit, reset }
 
-double _minimumWidth(LibraryListColumn column) =>
-    column == LibraryListColumn.title ? 88 : 48;
+double _minimumWidth(LibraryListColumn column) => switch (column) {
+  LibraryListColumn.title => 88,
+  LibraryListColumn.relatedLinks => 62,
+  _ => 48,
+};
 
 double _clampWidth(LibraryListColumn column, double width) =>
     width.clamp(_minimumWidth(column), 900.0).toDouble();
@@ -694,28 +998,6 @@ TextStyle _tableTextStyle(
   color: primary && !header ? palette.textPrimary : palette.textSecondary,
 );
 
-Widget _bodyCell(
-  String value,
-  CNPalette palette, {
-  required bool primary,
-  required bool styled,
-}) {
-  final text = Text(
-    value,
-    maxLines: 1,
-    overflow: TextOverflow.ellipsis,
-    style: _tableTextStyle(palette, primary: primary),
-  );
-  return styled && value.isNotEmpty
-      ? Tooltip(
-          message: value,
-          triggerMode: TooltipTriggerMode.manual,
-          excludeFromSemantics: true,
-          child: text,
-        )
-      : text;
-}
-
 class _LibraryPreview extends StatelessWidget {
   const _LibraryPreview({required this.data, required this.compact});
 
@@ -747,19 +1029,30 @@ class _LibraryPreview extends StatelessWidget {
     final metadata = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          preview.title,
-          style: Theme.of(
-            context,
-          ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        if (preview.subtitle case final subtitle?)
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(
-              subtitle,
-              style: TextStyle(fontSize: 12, color: palette.textSecondary),
+        OverflowBar(
+          spacing: 8,
+          overflowSpacing: 3,
+          overflowAlignment: OverflowBarAlignment.center,
+          children: [
+            Text(
+              preview.title,
+              textAlign: TextAlign.center,
+              style: Theme.of(
+                context,
+              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
+            if (preview.originalTitle case final original?)
+              Text(
+                original,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 11, color: palette.textSecondary),
+              ),
+          ],
+        ),
+        if (preview.relatedLinks case final links?)
+          Padding(
+            padding: const EdgeInsets.only(top: 5, bottom: 3),
+            child: links,
           ),
         const SizedBox(height: 8),
         for (final (label, value) in preview.facts)
@@ -779,7 +1072,20 @@ class _LibraryPreview extends StatelessWidget {
                   ),
                 ),
                 Expanded(
-                  child: Text(value, style: const TextStyle(fontSize: 12)),
+                  child: libraryTableCell(
+                    LibraryListColumn.values
+                            .where(
+                              (column) =>
+                                  column.label == label ||
+                                  column.seriesLabel == label,
+                            )
+                            .firstOrNull ??
+                        LibraryListColumn.title,
+                    value,
+                    palette,
+                    textStyle: const TextStyle(fontSize: 12),
+                    wrapText: true,
+                  ),
                 ),
               ],
             ),

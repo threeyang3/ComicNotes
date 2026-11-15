@@ -95,11 +95,11 @@ Future<void> showNativeNoteFilters({
             {'label': '在笔记详情中选择「以此出处筛选」可指定页面。'},
       ],
       {'type': 'heading', 'label': '内容'},
-      choice('kind', '内容类型', current.kind, const {
+      choice('kind', '内容类型', current.kind, {
         'all': '全部类型',
         'region': '区域摘录',
         'pageNote': '整页笔记',
-        'bookmark': '页面书签',
+        if (current.kind == 'bookmark') 'bookmark': '旧视图的页面书签',
       }),
       choice('reviewStatus', '整理状态', current.reviewStatus, const {
         'all': '全部状态',
@@ -124,6 +124,7 @@ Future<void> showNativeNoteFilters({
 
   panel = CNNativePanel(
     title: '筛选笔记',
+    glassBackground: true,
     items: items(),
     onAction: (id, value) async {
       if (id == 'clear') {

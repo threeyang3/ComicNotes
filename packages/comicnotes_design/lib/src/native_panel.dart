@@ -7,10 +7,16 @@ class CNNativePanel {
     required this.title,
     required this.items,
     required this.onAction,
+    this.parentSettings = false,
+    this.glassBackground = false,
+    this.dismissOnOutsideClick = false,
   });
   final String title;
   List<Map<String, Object?>> items;
   final Future<void> Function(String id, Object? value) onAction;
+  final bool parentSettings;
+  final bool glassBackground;
+  final bool dismissOnOutsideClick;
   static const _channel = MethodChannel('comicnotes/panel');
   static CNNativePanel? _active;
   bool _open = false;
@@ -29,6 +35,9 @@ class CNNativePanel {
       return await _channel.invokeMethod<String>('show', {
         'title': title,
         'items': items,
+        if (parentSettings) 'parentSettings': true,
+        if (glassBackground) 'glassBackground': true,
+        if (dismissOnOutsideClick) 'dismissOnOutsideClick': true,
       });
     } finally {
       releaseModal();

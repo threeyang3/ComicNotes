@@ -176,7 +176,7 @@ void main() {
       await _mount(tester, fixture);
       await _goShelf(tester, '已下载');
       expect(_visibleFiles(tester), [fixture.entry.document.id]);
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
@@ -270,17 +270,15 @@ void main() {
     }
 
     await selectBoth();
-    await tester.tap(find.text('下载所选'));
-    await tester.pumpAndSettle();
-    expect(queue.items.map((item) => item.documentId), ids.reversed);
-    expect(find.byTooltip('多选'), findsOneWidget);
     final completed = Future.wait([
       for (final id in ids)
         queuedState(queue, id, DownloadQueueState.completed),
     ]);
-    queue.start();
+    await tester.tap(find.text('下载所选'));
     await driveWork(tester, completed);
     await tester.pumpAndSettle();
+    expect(queue.items.map((item) => item.documentId), ids.reversed);
+    expect(find.byTooltip('多选'), findsOneWidget);
     expect(find.byTooltip('已下载 · 离线可读'), findsNWidgets(2));
     expect(find.byTooltip('移除下载'), findsNothing);
 

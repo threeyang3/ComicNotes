@@ -58,6 +58,45 @@ void main() {
     }
   });
 
+  test('companion discovery overlaps obtaining the archive source', () async {
+    final source = _Remote(DocumentFormat.cbz)..gateArchive = true;
+    final factory = _Factory();
+    final open = _useCase(source, factory, DocumentFormat.cbz).execute(_id);
+    await source.archiveStarted.future;
+    final lookupsBeforeSourceReady = source.lookups;
+    source.releaseArchive.complete();
+    await factory.started.future;
+    factory.release.complete();
+    final document = await open;
+    try {
+      expect(lookupsBeforeSourceReady, 1);
+      expect(document.embeddedComicInfo?.writer, '侧车作者');
+    } finally {
+      await document.close();
+    }
+  });
+
+  test(
+    'failure obtaining the archive cancels its concurrent companion lookup',
+    () async {
+      final source = _Remote(DocumentFormat.cbz)
+        ..gateArchive = true
+        ..failArchive = true
+        ..gateCompanion = true;
+      final factory = _Factory();
+      final open = _useCase(source, factory, DocumentFormat.cbz).execute(_id);
+      final rejected = expectLater(open, throwsA(isA<SourceException>()));
+      await source.archiveStarted.future;
+      final lookupStarted = source.lookups;
+      source.releaseArchive.complete();
+      await rejected;
+      await source.companionFinished.future;
+      expect(lookupStarted, 1);
+      expect(source.companionToken?.isCancelled, isTrue);
+      expect(factory.started.isCompleted, isFalse);
+    },
+  );
+
   test(
     'cancelled parsing cancels companion work and closes the rejected document',
     () async {
@@ -129,6 +168,11 @@ class _Remote implements StorageSource, SiblingStorageSource {
   final inner = FakeRemoteStorageSource();
   int lookups = 0;
   CancellationToken? companionToken;
+  bool gateArchive = false, failArchive = false, gateCompanion = false;
+  final archiveStarted = Completer<void>();
+  final releaseArchive = Completer<void>();
+  final releaseCompanion = Completer<void>();
+  final companionFinished = Completer<void>();
   @override
   SourceId get id => inner.id;
   @override
@@ -149,16 +193,39 @@ class _Remote implements StorageSource, SiblingStorageSource {
   Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {
     CancellationToken? cancellation,
-  }) => inner.openRandomAccess(locator, cancellation: cancellation);
+  }) async {
+    if (locator == _locator && gateArchive) {
+      archiveStarted.complete();
+      await releaseArchive.future;
+      if (failArchive) {
+        throw const SourceException(
+          kind: SourceErrorKind.offline,
+          message: 'Source unavailable',
+          retryable: true,
+        );
+      }
+    }
+    return inner.openRandomAccess(locator, cancellation: cancellation);
+  }
+
   @override
   Future<SourceLocator?> siblingWithSuffix(
     SourceLocator file,
     String suffix, {
     CancellationToken? cancellation,
-  }) {
+  }) async {
     lookups++;
     companionToken = cancellation;
-    return inner.siblingWithSuffix(file, suffix, cancellation: cancellation);
+    try {
+      if (gateCompanion) await cancellation!.wait(releaseCompanion.future);
+      return await inner.siblingWithSuffix(
+        file,
+        suffix,
+        cancellation: cancellation,
+      );
+    } finally {
+      companionFinished.complete();
+    }
   }
 }
 

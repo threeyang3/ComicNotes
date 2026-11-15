@@ -29,6 +29,14 @@ final class Pan115StorageSource
   final SourceSession session;
   final Pan115Api _api;
   final Pan115Credentials _credentials;
+  late final _metadataRequests =
+      InFlightSourceRequests<SourceLocator, _Pan115Item>(
+        (locator, cancellation) => _run(
+          null,
+          (token) => _resolveFresh(locator, token),
+          reader: cancellation,
+        ),
+      );
 
   @override
   SourceCapabilities get capabilities => const SourceCapabilities(
@@ -103,7 +111,7 @@ final class Pan115StorageSource
         path: '/',
       );
     }
-    final item = await _resolve(locator, token);
+    final item = await _metadataRequests.run(locator, token);
     return SourceStat(
       locator: item.locator,
       kind: item.kind,
@@ -115,7 +123,7 @@ final class Pan115StorageSource
     );
   });
 
-  Future<_Pan115Item> _resolve(
+  Future<_Pan115Item> _resolveFresh(
     SourceLocator locator,
     CancellationToken token,
   ) async {
@@ -134,7 +142,7 @@ final class Pan115StorageSource
     SourceLocator locator,
     CancellationToken token,
   ) async {
-    final item = await _resolve(locator, token);
+    final item = await _metadataRequests.run(locator, token);
     if (!item.isFile) throw _protocol;
     if (item.sha == null || item.pickCode == null) throw _originalUnavailable;
     return item;
@@ -146,7 +154,7 @@ final class Pan115StorageSource
     String suffix, {
     CancellationToken? cancellation,
   }) => _run(cancellation, (token) async {
-    final item = await _resolve(file, token);
+    final item = await _metadataRequests.run(file, token);
     final parent = item.parent;
     if (!item.isFile || parent == null) return null;
     final name = '${item.name}$suffix';
@@ -163,11 +171,7 @@ final class Pan115StorageSource
     CancellationToken? cancellation,
   }) => _run(cancellation, (token) async {
     final item = await _file(locator, token);
-    final link = await _credentials._withToken(
-      token,
-      (access) => _api._link(item, access, token),
-    );
-    return _Pan115Reader(this, item, link);
+    return _Pan115Reader(this, item);
   });
 
   @override
@@ -176,13 +180,14 @@ final class Pan115StorageSource
     CancellationToken? cancellation,
   }) async* {
     final (token, stop) = _operation(cancellation);
+    _Pan115Reader? reader;
     try {
       final item = await _file(locator, token);
       final link = await _credentials._withToken(
         token,
         (access) => _api._link(item, access, token),
       );
-      final reader = _Pan115Reader(this, item, link);
+      reader = _Pan115Reader(this, item, link);
       final response = await reader._response(token);
       try {
         if (response.status != 200) throw _contentError(response.status);
@@ -209,10 +214,14 @@ final class Pan115StorageSource
         }
       } finally {
         await response.close();
-        await reader.close();
       }
     } finally {
-      stop();
+      // Cancellation during renewal must also stop the reader-owned request.
+      try {
+        await reader?.close();
+      } finally {
+        stop();
+      }
     }
   }
 
@@ -260,8 +269,9 @@ const _listingChanged = SourceException(
 final class _Pan115Reader
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
-  _Pan115Reader(this._source, this._item, this._link);
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
+  _Pan115Reader(this._source, this._item, [this._link]);
 
   final Pan115StorageSource _source;
   final _Pan115Item _item;
@@ -285,10 +295,17 @@ final class _Pan115Reader
 
   @override
   Future<String?> contentRevision() => _source._run(null, (token) async {
-    final current = await _source._resolve(_item.locator, token);
+    final current = await _source._metadataRequests.run(_item.locator, token);
     _compare(current);
     return _item.revision;
   }, reader: _lifetime.token);
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _lifetime.token.throwIfCancelled();
+    _source.session.check();
+    return _item.revision;
+  }
 
   @override
   Future<Uint8List> read(int offset, int maxLength) =>
@@ -355,6 +372,13 @@ final class _Pan115Reader
     CancellationToken token, {
     String? range,
   }) async {
+    if (_link == null) {
+      final loading = _linkRenewal ??= _loadLink(
+        revalidate: false,
+      ).whenComplete(() => _linkRenewal = null);
+      await token.wait(loading);
+    }
+    token.throwIfCancelled();
     final generation = _linkGeneration;
     final http = _source._api._http;
     final response = await http.content(_link!, token, range: range);
@@ -362,28 +386,31 @@ final class _Pan115Reader
     await response.close();
     token.throwIfCancelled();
     if (_linkGeneration == generation) {
-      final renewal = _linkRenewal ??= _renewLink().whenComplete(
-        () => _linkRenewal = null,
-      );
+      final renewal = _linkRenewal ??= _loadLink(
+        revalidate: true,
+      ).whenComplete(() => _linkRenewal = null);
       await token.wait(renewal);
     }
     token.throwIfCancelled();
     return http.content(_link!, token, range: range);
   }
 
-  // One link can be rejected by several page reads at once. Keep renewal
-  // bound to the reader and session so cancelling one read leaves it alive.
-  Future<void> _renewLink() => _source._run(null, (token) async {
-    final current = await _source._resolve(_item.locator, token);
-    _compare(current);
-    final link = await _source._credentials._withToken(
-      token,
-      (access) => _source._api._link(current, access, token),
-    );
-    token.throwIfCancelled();
-    _link = link;
-    _linkGeneration++;
-  }, reader: _lifetime.token);
+  // Cache hits need no signed link. Both first acquisition and renewal are
+  // shared by this reader, so cancelling one page leaves other reads alive.
+  Future<void> _loadLink({required bool revalidate}) =>
+      _source._run(null, (token) async {
+        final current = revalidate
+            ? await _source._metadataRequests.run(_item.locator, token)
+            : _item;
+        _compare(current);
+        final link = await _source._credentials._withToken(
+          token,
+          (access) => _source._api._link(current, access, token),
+        );
+        token.throwIfCancelled();
+        _link = link;
+        _linkGeneration++;
+      }, reader: _lifetime.token);
 
   @override
   Future<void> close() async {

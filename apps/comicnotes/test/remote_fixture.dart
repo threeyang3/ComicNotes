@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 import 'package:archive/archive.dart';
@@ -10,8 +11,17 @@ Uint8List remoteArchive({
   int count = 12,
   bool badImage = false,
   bool empty = false,
+  String? comicInfo,
 }) {
   final zip = Archive();
+  if (comicInfo != null) {
+    zip.addFile(
+      ArchiveFile.bytes(
+        'ComicInfo.xml',
+        Uint8List.fromList(utf8.encode(comicInfo)),
+      ),
+    );
+  }
   final random = Random(42);
   for (var i = 0; i < count; i++) {
     final image = img.Image(width: 256, height: 256);

@@ -7,7 +7,9 @@ import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 
+import 'note_export_directory.dart';
 import 'note_source_link.dart';
+import 'note_sources.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 // Adapted from fork/feat/annotation-poc annotation_export_service.dart.
@@ -107,118 +109,103 @@ class AnnotationExportService {
     if (!_safeId.hasMatch(exportId) || exportId.length > 64) {
       throw ArgumentError('Invalid export identity');
     }
-    final root = Directory(destination).absolute;
-    if (!await root.exists()) {
-      throw FileSystemException(
-        'Export destination does not exist',
-        destination,
-      );
-    }
     final name = filename(title);
-    final output = p.join(root.path, '$name-$exportId');
-    if (await FileSystemEntity.type(output, followLinks: false) !=
-        FileSystemEntityType.notFound) {
-      throw FileSystemException(
-        'Export destination is already occupied',
-        output,
-      );
-    }
-    final staging = await root.createTemp('.comicnotes-export-');
-    var committed = false;
-    try {
-      final assetDir = await Directory(p.join(staging.path, 'assets')).create();
-      final markdown = StringBuffer(
-        '# ${escapeAnnotationMarkdownInline(title)}\n\n',
-      );
-      final assets = <String, Object?>{},
-          blocks = <String, String>{},
-          warnings = <String>{};
-      for (final note in notes) {
+    return publishNoteExportDirectory(
+      destination: destination,
+      directoryName: '$name-$exportId',
+      stagingPrefix: '.comicnotes-export-',
+      write: (staging, output) async {
+        final assetDir = await Directory(
+          p.join(staging.path, 'assets'),
+        ).create();
+        final markdown = StringBuffer(
+          '# ${escapeAnnotationMarkdownInline(title)}\n\n',
+        );
+        final assets = <String, Object?>{},
+            blocks = <String, String>{},
+            warnings = <String>{};
+        for (final note in notes) {
+          check();
+          var resolvedPageIndex = note.pageIndex;
+          String? assetName;
+          String? warning;
+          if (note.kind != AnnotationKind.bookmark) {
+            final resolved = await resolveImage(note);
+            check();
+            if (resolved.provenance?['pageIndex'] case final int page) {
+              resolvedPageIndex = page;
+            }
+            if (resolved.bytes.length > 256 * 1024 * 1024) {
+              throw const FormatException(
+                'Image exceeds the 256 MiB export read limit',
+              );
+            }
+            warning = resolved.warning;
+            if (resolved.quality == AnnotationImageQuality.displayCache) {
+              warning ??= '来源为导入或渲染缓存，尚未关联原始文件';
+            }
+            if (warning != null) warnings.add(warning);
+            final pixels = await cropAnnotationImage(note, resolved);
+            check();
+            assetName = '${note.id.value}.png';
+            await File(
+              p.join(assetDir.path, assetName),
+            ).writeAsBytes(pixels, flush: true);
+            assets[note.id.value] = {
+              'path': 'assets/$assetName',
+              'sha256': sha256.convert(pixels).toString(),
+              'quality': resolved.quality.name,
+              'source': ?resolved.provenance,
+              'warning': ?warning,
+            };
+          }
+          final value =
+              '${annotationMarkdownMarker(note.id, start: true)}\n'
+              '${annotationMarkdownBody(note, pageIndex: resolvedPageIndex, sourceTitle: sourceTitles[note.documentId.value], assetPath: assetName == null ? null : 'assets/$assetName', warning: warning)}'
+              '${annotationMarkdownMarker(note.id, start: false)}\n';
+          blocks[note.id.value] = sha256.convert(utf8.encode(value)).toString();
+          markdown.writeln(value);
+        }
         check();
-        var resolvedPageIndex = note.pageIndex;
-        String? assetName;
-        String? warning;
-        if (note.kind != AnnotationKind.bookmark) {
-          final resolved = await resolveImage(note);
-          check();
-          if (resolved.provenance?['pageIndex'] case final int page) {
-            resolvedPageIndex = page;
+        final mdName = '$name.md';
+        await File(
+          p.join(staging.path, mdName),
+        ).writeAsString(markdown.toString(), flush: true);
+        await File(p.join(staging.path, 'manifest.json')).writeAsString(
+          const JsonEncoder.withIndent('  ').convert({
+            'format': 'manjian-notes-export',
+            'schemaVersion': 2,
+            'exportId': exportId,
+            'title': title,
+            'exportedAt': DateTime.now().toUtc().toIso8601String(),
+            'annotations': notes.map((n) => n.toJson()).toList(),
+            'sourceLinks': {
+              for (final note in notes)
+                note.id.value: NoteSourceLink.fromAnnotation(
+                  note,
+                ).uri.toString(),
+            },
+            'assets': assets,
+            'managedBlockHashes': blocks,
+          }),
+          flush: true,
+        );
+        check();
+        for (final entry in assets.values.cast<Map<String, Object?>>()) {
+          if (!await File(
+            p.join(staging.path, entry['path'] as String),
+          ).exists()) {
+            throw StateError('Missing staged image');
           }
-          if (resolved.bytes.length > 256 * 1024 * 1024) {
-            throw const FormatException(
-              'Image exceeds the 256 MiB export read limit',
-            );
-          }
-          warning = resolved.warning;
-          if (resolved.quality == AnnotationImageQuality.displayCache) {
-            warning ??= '来源为导入或渲染缓存，尚未关联原始文件';
-          }
-          if (warning != null) warnings.add(warning);
-          final pixels = await cropAnnotationImage(note, resolved);
-          check();
-          assetName = '${note.id.value}.png';
-          await File(
-            p.join(assetDir.path, assetName),
-          ).writeAsBytes(pixels, flush: true);
-          assets[note.id.value] = {
-            'path': 'assets/$assetName',
-            'sha256': sha256.convert(pixels).toString(),
-            'quality': resolved.quality.name,
-            'source': ?resolved.provenance,
-            'warning': ?warning,
-          };
         }
-        final value =
-            '${annotationMarkdownMarker(note.id, start: true)}\n'
-            '${annotationMarkdownBody(note, pageIndex: resolvedPageIndex, sourceTitle: sourceTitles[note.documentId.value], assetPath: assetName == null ? null : 'assets/$assetName', warning: warning)}'
-            '${annotationMarkdownMarker(note.id, start: false)}\n';
-        blocks[note.id.value] = sha256.convert(utf8.encode(value)).toString();
-        markdown.writeln(value);
-      }
-      check();
-      final mdName = '$name.md';
-      await File(
-        p.join(staging.path, mdName),
-      ).writeAsString(markdown.toString(), flush: true);
-      await File(p.join(staging.path, 'manifest.json')).writeAsString(
-        const JsonEncoder.withIndent('  ').convert({
-          'format': 'manjian-notes-export',
-          'schemaVersion': 2,
-          'exportId': exportId,
-          'title': title,
-          'exportedAt': DateTime.now().toUtc().toIso8601String(),
-          'annotations': notes.map((n) => n.toJson()).toList(),
-          'sourceLinks': {
-            for (final note in notes)
-              note.id.value: NoteSourceLink.fromAnnotation(note).uri.toString(),
-          },
-          'assets': assets,
-          'managedBlockHashes': blocks,
-        }),
-        flush: true,
-      );
-      check();
-      // The rename publishes the verified complete set, on the same filesystem.
-      for (final entry in assets.values.cast<Map<String, Object?>>()) {
-        if (!await File(
-          p.join(staging.path, entry['path'] as String),
-        ).exists()) {
-          throw StateError('Missing staged image');
-        }
-      }
-      await staging.rename(output);
-      committed = true;
-      return AnnotationExportResult(
-        directory: output,
-        markdownPath: p.join(output, mdName),
-        annotationCount: notes.length,
-        warnings: List.unmodifiable(warnings),
-      );
-    } finally {
-      if (!committed && await staging.exists()) {
-        await staging.delete(recursive: true);
-      }
-    }
+        return AnnotationExportResult(
+          directory: output,
+          markdownPath: p.join(output, mdName),
+          annotationCount: notes.length,
+          warnings: List.unmodifiable(warnings),
+        );
+      },
+    );
   }
 }
 
@@ -236,13 +223,15 @@ String annotationMarkdownBody(
   bool includeReviewStatus = true,
 }) {
   final body = StringBuffer();
+  final spread = note.spread;
+  final pageLabel = spread == null
+      ? '第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图'
+      : capturedSpreadLabel(spread);
   body.writeln(
-    '### ${note.title.trim().isEmpty ? _kind(note.kind) : escapeAnnotationMarkdownInline(note.title)} · 第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图',
+    '### ${note.title.trim().isEmpty ? _kind(note) : escapeAnnotationMarkdownInline(note.title)} · $pageLabel',
   );
   if (assetPath != null) {
-    body.writeln(
-      '![${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}]($assetPath)\n',
-    );
+    body.writeln('![${noteExportImageLabel(note)}]($assetPath)\n');
   }
   if (note.body.isNotEmpty) {
     final content = note.body.replaceAllMapped(
@@ -262,7 +251,7 @@ String annotationMarkdownBody(
     );
   }
   body.writeln(
-    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(note.pageId.value)}  ',
+    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(notePageIds(note))}  ',
   );
   body.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
   if (warning != null) {
@@ -271,9 +260,19 @@ String annotationMarkdownBody(
   return body.toString();
 }
 
-String _kind(AnnotationKind kind) => switch (kind) {
-  AnnotationKind.region => '区域批注',
-  AnnotationKind.pageNote => '整页笔记',
+String notePageIds(Annotation note) => switch (note.spread) {
+  final spread? => '${spread.left.pageId.value}、${spread.right.pageId.value}',
+  null => note.pageId.value,
+};
+
+String noteExportImageLabel(Annotation note) => switch (note.kind) {
+  AnnotationKind.region => note.spread == null ? '选区截图' : '跨页截图',
+  _ => note.spread == null ? '页面截图' : '双页截图',
+};
+
+String _kind(Annotation note) => switch (note.kind) {
+  AnnotationKind.region => note.spread == null ? '区域批注' : '跨页截图',
+  AnnotationKind.pageNote => note.spread == null ? '整页笔记' : '双页笔记',
   AnnotationKind.bookmark => '书签',
 };
 String escapeAnnotationMarkdownInline(String value) => value
@@ -286,6 +285,9 @@ Future<Uint8List> cropAnnotationImage(
 ) => Isolate.run(() => _crop(note, resolved));
 
 Uint8List _crop(Annotation note, ResolvedAnnotationImage resolved) {
+  if (note.spread != null && !resolved.alreadyCropped) {
+    throw const FormatException('双页笔记需要完整的双页截图');
+  }
   // Read dimensions before allocating the full image. Reject excessive input
   // explicitly instead of unexpectedly exhausting memory during export.
   final decoder = image.findDecoderForData(resolved.bytes);

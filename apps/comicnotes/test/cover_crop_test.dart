@@ -15,6 +15,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
@@ -318,6 +319,58 @@ void main() {
   );
 
   testWidgets(
+    'standard frame saves an off-center front cover without the wraparound',
+    (tester) async {
+      final root = (await tester.runAsync(workspace))!;
+      final wraparound = img.Image(width: 390, height: 210);
+      img.fill(wraparound, color: img.ColorRgb8(220, 25, 30));
+      img.fillRect(
+        wraparound,
+        x1: 212,
+        y1: 13,
+        x2: 337,
+        y2: 196,
+        color: img.ColorRgb8(25, 50, 220),
+      );
+      Uri? result;
+      await _openEditor(
+        tester,
+        root,
+        source: () async => Uint8List.fromList(img.encodePng(wraparound)),
+        onResult: (value) => result = value,
+      );
+      await _choosePreset(tester, 'standardCoverFrame');
+      final selection = find.byKey(const ValueKey('cover-crop-selection'));
+      final original = tester.getRect(find.byType(RawImage));
+      final initial = tester.getRect(selection);
+      final target = Offset(
+        original.left + original.width * (275 / 390),
+        original.center.dy,
+      );
+      await tester.drag(selection, target - initial.center);
+      await tester.pump();
+      expect(tester.getRect(selection).center.dx, closeTo(target.dx, .01));
+      await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
+      await _settleImageWork(tester);
+
+      expect(result, isNotNull);
+      final saved = img.decodePng(File.fromUri(result!).readAsBytesSync())!;
+      expect(
+        saved.width / saved.height,
+        closeTo(standardCoverAspectRatio, .005),
+      );
+      for (final (x, y) in [
+        (0, 0),
+        (0, saved.height - 1),
+        (saved.width - 1, 0),
+        (saved.width - 1, saved.height - 1),
+      ]) {
+        expect(saved.getPixel(x, y).b, 220);
+      }
+    },
+  );
+
+  testWidgets(
     'editor can return to the original comic and save a selected half',
     (tester) async {
       final root = (await tester.runAsync(workspace))!;
@@ -457,6 +510,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('series cover picker saves a managed copy of a local picture', (
+    tester,
+  ) async {
+    final root = (await tester.runAsync(workspace))!;
+    final documents = Directory('${root.path}/documents')..createSync();
+    final source = File('${root.path}/cover.png')..writeAsBytesSync(_spread());
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    final book = _entry('original', 1);
+    catalog.add(book);
+
+    const picker = MethodChannel('plugins.flutter.io/file_selector');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(picker, (call) async {
+      expect(call.method, 'openFile');
+      expect(call.arguments['multiple'], isFalse);
+      return [source.path];
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(picker, null));
+
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: catalog, documentsDirectory: documents.path),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(book.series.title));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('作品更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择系列封面…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选取图片…'));
+    await _settleImageWork(tester, until: find.byType(RawImage));
+    await _choosePreset(tester, 'rightHalf');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('cover-crop-save')));
+    await _settleImageWork(tester);
+    final saved = catalog.findSeries(book.series.id)!.coverUri!;
+    expect(saved, isNot(source.uri));
+    expect(
+      OrganizationCoverAssets(root).encode(saved.toString()),
+      startsWith('manjian-cover:'),
+    );
+    source.deleteSync();
+    final image = img.decodePng(File.fromUri(saved).readAsBytesSync())!;
+    expect(image.getPixel(75, 100).b.toInt(), 255);
+    expect(
+      catalog.browseDocument(book.document.id)!.publication.coverUri,
+      isNull,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'single-book menu saves, updates automatic series artwork, syncs, and restores the original',
     (tester) async {
@@ -494,7 +600,7 @@ void main() {
       );
       await tester.tap(find.text('全部').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
@@ -531,7 +637,7 @@ void main() {
             .coverDigests,
         contains(reference.substring('manjian-cover:'.length)),
       );
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await _settleImageWork(tester, until: artwork);
       expect(
         tester.widget<ComicCover>(find.byType(ComicCover)).seriesCover,
@@ -539,7 +645,7 @@ void main() {
       );
       expect(tester.widget<Image>(artwork).fit, BoxFit.contain);
       expect(catalog.findSeries(entry.series.id)!.coverUri, isNull);
-      await tester.tap(find.text('单本'));
+      await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
@@ -560,7 +666,7 @@ void main() {
         isEmpty,
       );
       expect(notifications, greaterThanOrEqualTo(2));
-      await tester.tap(find.text('系列'));
+      await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<ComicCover>(find.byType(ComicCover)).seriesCover,

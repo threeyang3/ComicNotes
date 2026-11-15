@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -13,9 +14,11 @@ List<int> _firstScreenPages(
   required ReaderPreferences preferences,
   List<int> standalonePages = const [],
 }) {
-  if (page < 0 || page >= document.pageCount) {
-    throw RangeError.range(page, 0, document.pageCount - 1, 'page');
+  final pageCount = document.pageCount;
+  if (page < 0 || page >= pageCount) {
+    throw RangeError.range(page, 0, pageCount - 1, 'page');
   }
+  // Start source reads in page order regardless of the visual reading direction.
   final layout = ReaderLayoutEngine(
     mode: preferences.doublePage && preferences.layout != 'continuous'
         ? ReaderPageMode.double
@@ -23,15 +26,7 @@ List<int> _firstScreenPages(
     coverAlone: preferences.coverAlone,
     standalonePages: standalonePages,
   );
-  final position = layout.positionForPage(page);
-  final start = layout.pageAtPosition(position);
-  return [
-    start,
-    if (layout.mode == ReaderPageMode.double &&
-        layout.pageAtPosition(position + 1) > start + 1 &&
-        start + 1 < document.pageCount)
-      start + 1,
-  ];
+  return layout.pageIndicesFor(page, pageCount: pageCount);
 }
 
 /// Prepare only the visible spread, with at most two operations in flight.
@@ -162,6 +157,22 @@ class PreparedVolumeDocument extends ComicDocument
 
   void _ensureOpen() {
     if (_closing != null) throw StateError('Prepared document is closed');
+    // Prepared bytes are outside the normal reader/source wrappers. Even a
+    // completed warm-up must respect a source session that was revoked later.
+    var inner = _inner;
+    while (true) {
+      if (inner is LeasedDocument) {
+        inner = inner.inner;
+      } else if (inner is SessionDocument) {
+        inner.session.check();
+        inner = inner.inner;
+      } else if (inner is PreparedVolumeDocument) {
+        inner._ensureOpen();
+        return;
+      } else {
+        return;
+      }
+    }
   }
 
   Future<Uint8List> _startRead(Object key, Future<Uint8List> Function() read) {

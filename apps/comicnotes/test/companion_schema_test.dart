@@ -30,12 +30,16 @@ void main() {
               .toList(),
       };
       migrateComicNotesDatabase(db);
-      expect(db.select('PRAGMA user_version').single['user_version'], 33);
+      expect(db.userVersion, comicNotesSchemaVersion);
       for (final table in tables) {
         expect(
           db
               .select('SELECT * FROM "$table"')
-              .map((r) => Map<String, Object?>.from(r))
+              .map(
+                (r) => {
+                  for (final key in before[table]!.first.keys) key: r[key],
+                },
+              )
               .toList(),
           before[table],
           reason: table,
@@ -51,16 +55,16 @@ void main() {
       db.execute("DELETE FROM documents WHERE id='existing'");
       expect(db.select('SELECT * FROM document_companion_identities'), isEmpty);
       migrateComicNotesDatabase(db);
-      expect(db.select('PRAGMA user_version').single['user_version'], 33);
+      expect(db.userVersion, comicNotesSchemaVersion);
     },
   );
 
   test('unknown future schema is neither downgraded nor rewritten', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);
-    db.execute('PRAGMA user_version=34');
+    db.userVersion = comicNotesSchemaVersion + 1;
     expect(() => migrateComicNotesDatabase(db), throwsStateError);
-    expect(db.select('PRAGMA user_version').single['user_version'], 34);
+    expect(db.userVersion, comicNotesSchemaVersion + 1);
   });
 
   test('failed v32 migration rolls back additions and leaves v31 usable', () {
@@ -87,6 +91,7 @@ void main() {
     () {
       final db = sqlite3.openInMemory();
       addTearDown(db.dispose);
+      legacy.migrateComicNotesDatabase(db);
       db.execute(
         'CREATE TABLE document_companion_identities (identity_json TEXT NOT NULL)',
       );

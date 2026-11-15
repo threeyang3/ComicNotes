@@ -19,8 +19,8 @@ void main() {
   late Directory temporary;
   setUp(() async {
     temporary = await Directory.systemTemp.createTemp('manjian-batch-cover-');
+    addTearDown(() => temporary.delete(recursive: true));
   });
-  tearDown(() => temporary.delete(recursive: true));
 
   test(
     'deduplicates publications and applies rules from original pixels',
@@ -67,6 +67,59 @@ void main() {
           catalog.browseDocument(first.document.id)!.document.id,
           first.document.id,
         );
+      }
+    },
+  );
+
+  test(
+    'a shared standard frame saves the matching pixels across shapes',
+    () async {
+      final spread = _entry('spread', 'volume-1');
+      final portrait = _entry('portrait', 'volume-2');
+      final entries = [spread, portrait];
+      final catalog = MemoryLibraryCatalog(entries);
+      final frame = StandardCoverFrame.fromCrop(
+        const Rect.fromLTWH(.69, .065, .20, .45),
+        const Size(300, 200),
+      );
+      final portraitSource = img.Image(width: 200, height: 300);
+      img.fill(portraitSource, color: img.ColorRgb8(255, 0, 0));
+      img.fillRect(
+        portraitSource,
+        x1: 94,
+        y1: 18,
+        x2: 185,
+        y2: 156,
+        color: img.ColorRgb8(0, 0, 255),
+      );
+      final result = await cropPublicationCovers(
+        catalog: catalog,
+        entries: entries,
+        preset: CoverCropPreset.standardCoverFrame,
+        standardFrame: frame,
+        applicationSupport: temporary,
+        loadOriginal: (entry) async => entry.document.id == spread.document.id
+            ? _spread()
+            : img.encodePng(portraitSource),
+      );
+      expect(result.saved, 2);
+      expect(result.failed, 0);
+      for (final (entry, width, height) in [
+        (spread, 60, 90),
+        (portrait, 90, 135),
+      ]) {
+        final uri = catalog
+            .browseDocument(entry.document.id)!
+            .publication
+            .coverUri!;
+        final output = img.decodePng(await File.fromUri(uri).readAsBytes())!;
+        expect((output.width, output.height), (width, height));
+        for (final x in [2, width - 3]) {
+          for (final y in [2, height - 3]) {
+            final pixel = output.getPixel(x, y);
+            expect((pixel.r, pixel.g, pixel.b), (0, 0, 255));
+          }
+        }
       }
     },
   );
@@ -235,6 +288,14 @@ void main() {
           throwsFormatException,
         );
         expect(
+          () => readBatchCoverCropSource(
+            cache,
+            entry,
+            preferCachedThumbnail: false,
+          ),
+          throwsFormatException,
+        );
+        expect(
           await readBatchCoverCropSource(cache, entry, useCurrentCover: true),
           source,
         );
@@ -276,6 +337,15 @@ void main() {
       expect(opens, 1);
       expect(await readBatchCoverCropSource(cache, entry), isNotEmpty);
       expect(opens, 1);
+      expect(
+        await readBatchCoverCropSource(
+          cache,
+          entry,
+          preferCachedThumbnail: false,
+        ),
+        source,
+      );
+      expect(opens, 2);
     },
   );
 
@@ -330,10 +400,28 @@ void main() {
       await tester.tap(find.text('当前封面'));
       await _settle(tester);
       expect(opens, 1);
+
+      final standard = find.byKey(
+        const ValueKey('batch-cover-standardCoverFrame'),
+      );
+      await tester.ensureVisible(standard);
+      await tester.tap(standard);
+      await _settle(tester);
+      final frame = find.byKey(const ValueKey('cover-crop-selection'));
+      await tester.ensureVisible(frame);
+      final beforeDrag = tester.getCenter(frame);
+      await tester.drag(frame, const Offset(44, 0));
+      await tester.pump();
+      expect(tester.getCenter(frame).dx, greaterThan(beforeDrag.dx));
+      expect(
+        catalog.browseDocument(entry.document.id)!.publication.coverUri,
+        custom.uri,
+      );
+
       final left = find.byKey(const ValueKey('batch-cover-leftHalf'));
       await tester.ensureVisible(left);
       await tester.tap(left);
-      await tester.pump();
+      await _settle(tester);
       final apply = find.byKey(const ValueKey('batch-cover-apply'));
       await tester.ensureVisible(apply);
       await tester.tap(apply);

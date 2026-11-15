@@ -12,13 +12,18 @@ class _LibraryCardHoverState extends State<LibraryCardHover> {
   bool _focused = false;
   @override
   Widget build(BuildContext context) => Focus(
-    canRequestFocus: false, skipTraversal: true,
+    canRequestFocus: false,
+    skipTraversal: true,
     onFocusChange: (focused) => setState(() => _focused = focused),
     child: MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
-      child: widget.builder(context,
-        _hovered || _focused || Theme.of(context).platform == TargetPlatform.iOS),
+      child: widget.builder(
+        context,
+        _hovered ||
+            _focused ||
+            Theme.of(context).platform == TargetPlatform.iOS,
+      ),
     ),
   );
 }

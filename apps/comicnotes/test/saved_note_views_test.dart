@@ -182,6 +182,36 @@ void main() {
     expect(find.text('已保存视图的来源范围暂不可用。可修改来源范围后更新视图。'), findsOneWidget);
   });
 
+  testWidgets('old bookmark-only views remain saved without including notes', (
+    tester,
+  ) async {
+    final entry = _entry('first', const SeriesId('work'));
+    final bookmark = Annotation.fromJson({
+      ..._note(entry, 'bookmarked page').toJson(),
+      'kind': AnnotationKind.bookmark.name,
+    });
+    final notes = MemoryAnnotationStore([
+      _note(entry, 'visible note'),
+      bookmark,
+    ]);
+    final saved = SavedNoteViews(file: viewsFile)
+      ..create(
+        '旧书签视图',
+        _filter(scope: NoteViewScope.all, kind: AnnotationKind.bookmark),
+      );
+    final originalViews = viewsFile.readAsStringSync();
+    await _mount(tester, notes, [entry], saved);
+    expect(find.text('1 则笔记'), findsOneWidget);
+    await _choose(tester, '已保存视图', '旧书签视图');
+    expect(find.text('0 则笔记'), findsOneWidget);
+    expect(find.text('页面书签可在阅读器的页面与笔记导航中查看。'), findsOneWidget);
+    expect(viewsFile.readAsStringSync(), originalViews);
+    expect(
+      notes.forDocument(entry.document.id).map((note) => note.id),
+      contains(bookmark.id),
+    );
+  });
+
   test(
     'full library backup restores saved filters along with the database',
     () async {
@@ -214,11 +244,12 @@ void main() {
 
 NoteViewFilter _filter({
   required NoteViewScope scope,
-  required ValueId identity,
+  ValueId? identity,
   PageId? page,
+  AnnotationKind kind = AnnotationKind.pageNote,
 }) => NoteViewFilter(
   range: (scope: scope, identity: identity, page: page),
-  kind: AnnotationKind.bookmark,
+  kind: kind,
   reviewStatus: AnnotationReviewStatus.inbox,
   tagMatch: AnnotationTagMatch.all,
   sort: AnnotationSort.updatedAt,
@@ -246,7 +277,7 @@ Annotation _note(LibraryEntry entry, String id, {String page = 'page'}) =>
       documentId: entry.document.id,
       publicationId: entry.publication.id,
       pageId: page,
-      kind: AnnotationKind.bookmark,
+      kind: AnnotationKind.pageNote,
       source: AnnotationSourceSnapshot(
         seriesTitle: entry.series.title,
         seriesId: entry.series.id,

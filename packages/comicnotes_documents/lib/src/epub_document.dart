@@ -24,6 +24,7 @@ class EpubComicDocument extends ComicDocument
     this._packagePath,
     this._targets,
     this._navigation,
+    this.embeddedComicInfo,
   );
   final ZipResourceArchive _archive;
   @override
@@ -39,8 +40,7 @@ class EpubComicDocument extends ComicDocument
   List<ComicChapter> get nativeChapters => _navigation.chapters;
 
   @override
-  ComicInfo? get embeddedComicInfo =>
-      nativeChapters.isEmpty ? null : ComicInfo(chapters: nativeChapters);
+  final ComicInfo? embeddedComicInfo;
   @override
   final bool rightToLeft;
 
@@ -111,146 +111,43 @@ class EpubComicDocument extends ComicDocument
             .map((item) => item.path),
         maxEntryBytes: _epubXmlLimit,
       );
-      final ordered = <String>[];
-      final logicalNames = <String>[];
-      final targets = <_EpubPageTarget>[];
-      for (final item in spineItems) {
-        final imagePaths = <String>[];
-        List<Set<String>> fragments = const [];
-        if (_imageTypes.contains(item.type)) {
-          imagePaths.add(item.path);
-        } else if (_pageMarkupTypes.contains(item.type)) {
-          final content = await xml(item.path);
-          final body =
-              _elements(content, 'body').firstOrNull ?? content.rootElement;
-          final images = _epubImages(body);
-          final visibleText = body.descendants
-              .whereType<XmlText>()
-              .where((t) {
-                final parent = t.parent;
-                return parent is! XmlElement ||
-                    !{'style', 'title', 'desc'}.contains(parent.name.local);
-              })
-              .map((t) => t.value)
-              .join()
-              .trim();
-          final composite = body.descendants.whereType<XmlElement>().any(
-            (e) => {
-              'script',
-              'video',
-              'audio',
-              'canvas',
-              'foreignObject',
-              'text',
-              'path',
-              'rect',
-              'polygon',
-            }.contains(e.name.local),
-          );
-          final separateBlocks =
-              images.length == 1 ||
-              images.every((image) {
-                final parent = image.parent;
-                return image.name.local == 'img' &&
-                    parent is XmlElement &&
-                    {'p', 'div'}.contains(parent.name.local) &&
-                    parent.parent == body &&
-                    parent.descendants
-                            .whereType<XmlElement>()
-                            .where((e) => e.name.local == 'img')
-                            .length ==
-                        1;
-              });
-          if (images.isEmpty ||
-              !separateBlocks ||
-              visibleText.isNotEmpty ||
-              composite) {
-            throw const ComicDocumentException(
-              '此 EPUB 含文字或复合版面；当前支持每页一张图片的漫画，暂不支持文字重排。',
-            );
-          }
-          for (final image in images) {
-            final href =
-                image.getAttribute('src') ??
-                image.getAttribute('href') ??
-                image.getAttribute(
-                  'href',
-                  namespace: 'http://www.w3.org/1999/xlink',
-                );
-            final imagePath = _resolve(item.path, href ?? '');
-            if (!manifest.values.any(
-              (resource) =>
-                  resource.path == imagePath &&
-                  _imageTypes.contains(resource.type),
-            )) {
-              throw const ComicDocumentException('EPUB 页面引用了不支持的图片资源。');
-            }
-            imagePaths.add(imagePath);
-          }
-          final ids = <String, int>{};
-          for (final node in _elements(content, '*')) {
-            final id = node.getAttribute('id');
-            if (id != null && id.isNotEmpty)
-              ids.update(id, (n) => n + 1, ifAbsent: () => 1);
-          }
-          fragments = images.length == 1
-              ? [ids.keys.where((id) => ids[id] == 1).toSet()]
-              : [
-                  for (final image in images)
-                    {
-                      for (final node in [
-                        image,
-                        if (image.parent case final XmlElement block) block,
-                      ])
-                        if (node.getAttribute('id') case final String id
-                            when ids[id] == 1)
-                          id,
-                    },
-                ];
-        } else {
-          throw ComicDocumentException('暂不支持此 EPUB 页面类型：${item.type}');
-        }
-        for (var image = 0; image < imagePaths.length; image++) {
-          archive.locator(imagePaths[image]);
-          ordered.add(imagePaths[image]);
-          logicalNames.add(
-            imagePaths.length == 1 ? item.path : '${item.path}#image-$image',
-          );
-          targets.add(
-            _EpubPageTarget(
-              path: item.path,
-              contentDocument: _pageMarkupTypes.contains(item.type),
-              image: imagePaths.length == 1 ? null : image,
-              fragments: fragments.isEmpty ? const {} : fragments[image],
-            ),
-          );
-        }
+      final imageResources = {
+        for (final item in manifest.values)
+          if (_imageTypes.contains(item.type)) item.path,
+      };
+      final pageSources = <_EpubSpinePage>[];
+      await for (final (item, markup) in _readSpineItems(archive, spineItems)) {
+        pageSources.addAll(_spinePages(archive, item, markup, imageResources));
       }
-      if (ordered.isEmpty)
+      if (pageSources.isEmpty) {
         throw const ComicDocumentException('EPUB 没有可阅读的漫画页。');
-      if (cover != null) archive.locator(cover);
+      }
+      final coverLocator = cover == null ? null : archive.locator(cover);
       final rtl = spine.getAttribute('page-progression-direction') == 'rtl';
-      final fingerprint =
-          'epub-v1:${sha256.convert(utf8.encode(jsonEncode([
-            rtl,
-            for (var i = 0; i < ordered.length; i++) [logicalNames[i], archive.locator(ordered[i]).toJson()],
-            if (cover != null) archive.locator(cover).toJson(),
-          ])))}';
+      final fingerprintInput = [
+        rtl,
+        for (final page in pageSources)
+          [page.logicalName, page.locator.toJson()],
+        if (coverLocator != null) coverLocator.toJson(),
+      ];
+      final digest = sha256.convert(utf8.encode(jsonEncode(fingerprintInput)));
+      final fingerprint = 'epub-v1:$digest';
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
         throw const ComicDocumentException('EPUB 内容或阅读顺序已改变，请重新导入。');
       }
       final saved = {for (final page in pageMap) page.pageIndex: page.id};
-      final pages = List<ComicPage>.generate(
-        ordered.length,
-        (index) => ComicPage(
-          id: saved[index] ?? PageId('${id.value}/epub/$index'),
-          index: index,
-          name: '第 ${index + 1} 页',
-          chapterResource: logicalNames[index],
-          size: archive.locator(ordered[index]).uncompressedSize,
-          locator: archive.locator(ordered[index]),
-        ),
-      );
+      final pages = [
+        for (final (index, page) in pageSources.indexed)
+          ComicPage(
+            id: saved[index] ?? PageId('${id.value}/epub/$index'),
+            index: index,
+            name: '第 ${index + 1} 页',
+            chapterResource: page.logicalName,
+            size: page.locator.uncompressedSize,
+            locator: page.locator,
+          ),
+      ];
+      final targets = [for (final page in pageSources) page.target];
       final navigation = await _readEpubNavigation(
         archive,
         package,
@@ -267,6 +164,7 @@ class EpubComicDocument extends ComicDocument
         packagePath,
         targets,
         navigation,
+        _epubComicInfo(package, navigation.chapters),
       );
     } catch (error) {
       await archive.close();
@@ -318,6 +216,158 @@ class EpubComicDocument extends ComicDocument
       .descendants
       .whereType<XmlElement>()
       .where((e) => name == '*' || e.name.local == name);
+
+  static Stream<(_Item, XmlDocument?)> _readSpineItems(
+    ZipResourceArchive archive,
+    List<_Item> items,
+  ) async* {
+    const batchSize = 3;
+    var offset = 0;
+    while (offset < items.length) {
+      final batch = <_Item>[];
+      var markupBytes = 0;
+      while (offset < items.length && batch.length < batchSize) {
+        final item = items[offset];
+        final bytes = _pageMarkupTypes.contains(item.type)
+            ? archive.locator(item.path).uncompressedSize
+            : 0;
+        if (batch.isNotEmpty && markupBytes + bytes > _epubXmlLimit) break;
+        batch.add(item);
+        markupBytes += bytes;
+        offset++;
+      }
+      // Interleaved XHTML/image ZIP layouts cannot be warmed as one range.
+      // Keep at most three markup documents in flight, with their combined
+      // declared bytes within the existing XML limit, and retain spine order.
+      // Future.wait drains every read before an error closes the archive, and
+      // the stream starts no later batch if validation or its consumer stops.
+      final markup = await Future.wait<XmlDocument?>([
+        for (final item in batch)
+          if (_pageMarkupTypes.contains(item.type))
+            _epubXml(archive, item.path)
+          else
+            Future<XmlDocument?>.value(null),
+      ]);
+      for (var index = 0; index < batch.length; index++) {
+        yield (batch[index], markup[index]);
+      }
+    }
+  }
+
+  static Iterable<_EpubSpinePage> _spinePages(
+    ZipResourceArchive archive,
+    _Item item,
+    XmlDocument? markup,
+    Set<String> imageResources,
+  ) sync* {
+    final imagePaths = <String>[];
+    List<Set<String>> fragments = const [];
+    final isMarkup = _pageMarkupTypes.contains(item.type);
+    if (_imageTypes.contains(item.type)) {
+      imagePaths.add(item.path);
+    } else if (isMarkup) {
+      final content = markup!;
+      final body =
+          _elements(content, 'body').firstOrNull ?? content.rootElement;
+      final images = _epubImages(body);
+      final visibleText = body.descendants
+          .whereType<XmlText>()
+          .where((t) {
+            final parent = t.parent;
+            return parent is! XmlElement ||
+                !{'style', 'title', 'desc'}.contains(parent.name.local);
+          })
+          .map((t) => t.value)
+          .join()
+          .trim();
+      final composite = body.descendants.whereType<XmlElement>().any(
+        (e) => {
+          'script',
+          'video',
+          'audio',
+          'canvas',
+          'foreignObject',
+          'text',
+          'path',
+          'rect',
+          'polygon',
+        }.contains(e.name.local),
+      );
+      final separateBlocks =
+          images.length == 1 ||
+          images.every((image) {
+            final parent = image.parent;
+            return image.name.local == 'img' &&
+                parent is XmlElement &&
+                {'p', 'div'}.contains(parent.name.local) &&
+                parent.parent == body &&
+                parent.descendants
+                        .whereType<XmlElement>()
+                        .where((e) => e.name.local == 'img')
+                        .length ==
+                    1;
+          });
+      if (images.isEmpty ||
+          !separateBlocks ||
+          visibleText.isNotEmpty ||
+          composite) {
+        throw const ComicDocumentException(
+          '此 EPUB 含文字或复合版面；当前支持每页一张图片的漫画，暂不支持文字重排。',
+        );
+      }
+      for (final image in images) {
+        final href =
+            image.getAttribute('src') ??
+            image.getAttribute('href') ??
+            image.getAttribute(
+              'href',
+              namespace: 'http://www.w3.org/1999/xlink',
+            );
+        final imagePath = _resolve(item.path, href ?? '');
+        if (!imageResources.contains(imagePath)) {
+          throw const ComicDocumentException('EPUB 页面引用了不支持的图片资源。');
+        }
+        imagePaths.add(imagePath);
+      }
+      final ids = <String, int>{};
+      for (final node in _elements(content, '*')) {
+        final id = node.getAttribute('id');
+        if (id != null && id.isNotEmpty)
+          ids.update(id, (n) => n + 1, ifAbsent: () => 1);
+      }
+      fragments = images.length == 1
+          ? [ids.keys.where((id) => ids[id] == 1).toSet()]
+          : [
+              for (final image in images)
+                {
+                  for (final node in [
+                    image,
+                    if (image.parent case final XmlElement block) block,
+                  ])
+                    if (node.getAttribute('id') case final String id
+                        when ids[id] == 1)
+                      id,
+                },
+            ];
+    } else {
+      throw ComicDocumentException('暂不支持此 EPUB 页面类型：${item.type}');
+    }
+
+    for (final (index, path) in imagePaths.indexed) {
+      final image = imagePaths.length == 1 ? null : index;
+      yield (
+        locator: archive.locator(path),
+        logicalName: image == null ? item.path : '${item.path}#image-$image',
+        target: _EpubPageTarget(
+          path: item.path,
+          contentDocument: isMarkup,
+          image: image,
+          fragments: fragments.isEmpty ? const {} : fragments[index],
+        ),
+      );
+    }
+  }
+
   static String _resolve(String base, String href) {
     final uri = Uri.parse(href);
     if (href.isEmpty ||
@@ -344,6 +394,66 @@ class EpubComicDocument extends ComicDocument
   };
   static const _pageMarkupTypes = {'application/xhtml+xml', 'image/svg+xml'};
 }
+
+ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
+  const dc = 'http://purl.org/dc/elements/1.1/';
+  const opf = 'http://www.idpf.org/2007/opf';
+  final metadata = package.rootElement.childElements
+      .where((element) => element.name.local == 'metadata')
+      .firstOrNull;
+  Iterable<XmlElement> fields(String name) =>
+      metadata?.findElements(name, namespace: dc) ?? const [];
+  String? value(XmlElement? element) {
+    final text = element?.innerText.trim();
+    return text == null || text.isEmpty ? null : text;
+  }
+
+  final roles = {
+    for (final meta in metadata?.childElements ?? const <XmlElement>[])
+      if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
+        if (meta.getAttribute('refines') case final String target)
+          target: meta.innerText.trim().toLowerCase(),
+  };
+  String? role(XmlElement creator) {
+    final id = creator.getAttribute('id');
+    return (id == null ? null : roles['#$id']) ??
+        creator.getAttribute('role', namespace: opf)?.trim().toLowerCase();
+  }
+
+  final creators = fields('creator').where((creator) => value(creator) != null);
+  final authors = creators.where((creator) => role(creator) == 'aut').toList();
+  final writer =
+      (authors.isNotEmpty
+              ? authors
+              : creators.where((creator) => role(creator) == null))
+          .map((creator) => value(creator)!)
+          .toSet()
+          .join('、');
+  final publisher = fields(
+    'publisher',
+  ).map(value).whereType<String>().firstOrNull;
+  final language = fields(
+    'language',
+  ).map(value).whereType<String>().firstOrNull;
+  if (writer.isEmpty &&
+      publisher == null &&
+      language == null &&
+      chapters.isEmpty) {
+    return null;
+  }
+  return ComicInfo(
+    writer: writer.isEmpty ? null : writer,
+    publisher: publisher,
+    languageIso: language,
+    chapters: chapters,
+  );
+}
+
+typedef _EpubSpinePage = ({
+  SourcePageLocator locator,
+  String logicalName,
+  _EpubPageTarget target,
+});
 
 class _Item {
   const _Item(this.path, this.type, this.properties);

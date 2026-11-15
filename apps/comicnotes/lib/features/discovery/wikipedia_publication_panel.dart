@@ -752,25 +752,76 @@ class _MoegirlPublicationLink extends StatelessWidget {
   final WikipediaPublicationService service;
   final String seriesId;
 
+  static const _title = '萌娘百科原文链接';
+  static const _fieldLabel = '萌娘百科条目链接';
+  static const _invalidLink = '请输入萌娘百科的官方条目链接。';
+
   Future<void> _edit(BuildContext context, Uri? previous) async {
+    final link = await _promptForLink(context, previous?.toString() ?? '');
+    if (!context.mounted || link == null) return;
+    service.setMoegirlLink(seriesId, link);
+    model.changed();
+  }
+
+  Future<Uri?> _promptForLink(BuildContext context, String draft) async {
+    if (CNNativeForms.available) {
+      var message = '';
+      try {
+        while (context.mounted) {
+          final result = await CNNativeForms.show(
+            title: _title,
+            message: message,
+            fields: [
+              {
+                'id': 'link',
+                'label': _fieldLabel,
+                'placeholder': 'https://zh.moegirl.org.cn/…',
+                'value': draft,
+                'required': true,
+              },
+            ],
+          );
+          if (result == null) return null;
+          draft = result['link'] as String? ?? '';
+          final link = parseMoegirlPublicationLink(draft);
+          if (link != null) return link;
+          message = _invalidLink;
+        }
+        return null;
+      } on MissingPluginException {
+        // Previews can use the same Flutter editor as other platforms.
+      } on PlatformException catch (error) {
+        if (context.mounted) {
+          cnShowNotice(
+            context,
+            CNNotice(
+              title: error.message ?? '无法打开链接编辑窗口。',
+              kind: CNNoticeKind.error,
+            ),
+          );
+        }
+        return null;
+      }
+    }
+    if (!context.mounted) return null;
     final form = GlobalKey<FormState>();
     Uri? entered;
-    final link = await showDialog<Uri>(
+    return showDialog<Uri>(
       context: context,
       builder: (context) => CNDialog(
-        title: const Text('萌娘百科原文链接'),
+        title: const Text(_title),
         content: SizedBox(
           width: 440,
           child: Form(
             key: form,
             child: TextFormField(
               autofocus: true,
-              initialValue: previous?.toString(),
+              initialValue: draft,
               keyboardType: TextInputType.url,
-              decoration: const InputDecoration(labelText: '萌娘百科条目链接'),
+              decoration: const InputDecoration(labelText: _fieldLabel),
               validator: (value) =>
                   parseMoegirlPublicationLink(value ?? '') == null
-                  ? '请输入萌娘百科的官方条目链接。'
+                  ? _invalidLink
                   : null,
               onSaved: (value) =>
                   entered = parseMoegirlPublicationLink(value ?? ''),
@@ -793,9 +844,6 @@ class _MoegirlPublicationLink extends StatelessWidget {
         ],
       ),
     );
-    if (!context.mounted || link == null) return;
-    service.setMoegirlLink(seriesId, link);
-    model.changed();
   }
 
   @override
@@ -1155,9 +1203,11 @@ Future<void> _openPublicationSource(BuildContext context, Uri uri) async {
   }
   await Clipboard.setData(ClipboardData(text: uri.toString()));
   if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(
-    context,
-  )?.showSnackBar(const SnackBar(content: Text('已复制原文链接。')));
+  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+    const SnackBar(
+      content: CNNotice(title: '已复制原文链接。', kind: CNNoticeKind.success),
+    ),
+  );
 }
 
 String _recordLabel(WikipediaVolumeRecord record) {

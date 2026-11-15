@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import '../covers/cover_cache.dart';
 import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
+import '../editorial/editorial_session.dart'
+    show fillComicSourceMetadata, sourceVolumeTitle;
 import 'import_title.dart';
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 
@@ -24,9 +26,12 @@ bool isLocalComicPath(String path) {
 
 String normalizedLocalComicPath(String path) => p.normalize(p.absolute(path));
 
-String? _taiwanEditionFromLanguage(String? language) =>
+String? _editionFromLanguage(String? language, DocumentFormat format) =>
     switch (language?.trim().replaceAll('_', '-').toLowerCase()) {
       'zh-tw' || 'zh-hant-tw' => '台版',
+      'ja' || 'ja-jp' || 'jpn' when format == DocumentFormat.epub => '日版',
+      'zh-hk' || 'zh-hant-hk' when format == DocumentFormat.epub => '港版',
+      'zh-cn' || 'zh-hans-cn' when format == DocumentFormat.epub => '简体版',
       _ => null,
     };
 
@@ -273,15 +278,25 @@ class LocalComicImporter {
       final fallback = number != guessed.number && number != null
           ? ImportTitle.volumeLabel(number)
           : guessed.publication;
-      final title = ImportTitle.publicationTitle(
-        overrideTitles && hint != null
-            ? hint.publication
-            : info?.title ?? fallback,
-        series: seriesTitle,
-        number: number,
-        fallback: fallback,
-      );
+      final title = overrideTitles && hint != null
+          ? ImportTitle.publicationTitle(
+              hint.publication,
+              series: seriesTitle,
+              number: number,
+              fallback: fallback,
+            )
+          : sourceVolumeTitle(
+              info,
+              series: seriesTitle,
+              guessed: guessed,
+              number: number,
+              fallback: fallback,
+            );
       final now = DateTime.now().toUtc();
+      final sourceEdition = info?.edition;
+      final edition = sourceEdition != null && sourceEdition.trim().length <= 80
+          ? normalizeDocumentEdition(sourceEdition)
+          : null;
       final entry = LibraryEntry(
         series: series,
         publication: Publication(
@@ -290,17 +305,19 @@ class LocalComicImporter {
           title: title,
           number: number,
           sortOrder: number ?? 0,
+          hasDisplayTitle: overrideTitles,
           releaseDate: info?.releaseDate,
         ),
         originLocations: [origin],
         edition:
-            normalizeDocumentEdition(info?.edition) ??
+            edition ??
             guessed.edition ??
-            _taiwanEditionFromLanguage(info?.languageIso),
+            _editionFromLanguage(info?.languageIso, format),
         document: Document(
           id: id,
           format: format,
           title: info?.title ?? p.basenameWithoutExtension(origin),
+          originalFilename: p.basename(origin),
           pageCount: pageCount,
           fingerprint: fingerprint,
           pages: pages,
@@ -316,16 +333,30 @@ class LocalComicImporter {
           updatedAt: now,
         ),
       );
-      final attached = catalog is SqliteLibraryCatalog
-          ? (catalog as SqliteLibraryCatalog).attachSyncedLocalFile(
-              entry,
-              target: reattachTo,
-            )
-          : null;
-      if (reattachTo != null && attached == null) {
-        throw const ComicDocumentException('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
+      DocumentId? attached;
+      if (catalog case final SqliteLibraryCatalog database) {
+        database.commitOrganizationChanges(() {
+          attached = database.attachSyncedLocalFile(entry, target: reattachTo);
+          if (reattachTo != null && attached == null) {
+            throw const ComicDocumentException('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
+          }
+          if (attached == null) database.add(entry);
+          if (info != null) {
+            fillComicSourceMetadata(
+              database,
+              attached ?? id,
+              fingerprint,
+              info,
+              keepTitle: overrideTitles,
+              keepNumber: overrideTitles,
+            );
+          }
+        });
+      } else if (reattachTo == null) {
+        catalog.add(entry);
+      } else {
+        throw const ComicDocumentException('无法重新绑定该文件。');
       }
-      if (attached == null) catalog.add(entry);
       committed = true;
       final actualId = attached ?? id;
       knownPaths[origin] = actualId;

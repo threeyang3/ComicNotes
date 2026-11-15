@@ -195,7 +195,7 @@ void main() {
   });
 
   testWidgets(
-    'card size and display layouts persist and series headings filter by identity',
+    'card size, layout and grouping persist and work headings filter by identity',
     (tester) async {
       _viewport(tester);
       final directory = Directory.systemTemp.createTempSync('notes-layout-');
@@ -229,12 +229,28 @@ void main() {
           restored.dispose();
         }
       }
+      expect(find.text('本页 3 则'), findsNothing);
+      final groupButton = find.byKey(const ValueKey('notes-group-by-work'));
+      await tester.tap(groupButton);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
+            .layout,
+        NoteGalleryLayout.list,
+      );
+      expect(
+        tester
+            .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
+            .groupByWork,
+        isTrue,
+      );
       expect(find.text('本页 3 则'), findsNWidgets(2));
       await tester.enterText(find.byKey(const ValueKey('note-search')), '笔记 0');
       await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       expect(find.text('1 则笔记'), findsOneWidget);
-      await tester.tap(find.text('查看整个系列'));
+      await tester.tap(find.text('查看全部笔记'));
       await tester.pumpAndSettle();
       expect(find.text('3 则笔记'), findsOneWidget);
       expect(find.byKey(const ValueKey('note-card-note-3')), findsNothing);
@@ -242,14 +258,20 @@ void main() {
       final reopened = AppPreferencesStore(file: file);
       addTearDown(reopened.dispose);
       expect(reopened.value.noteGalleryCardWidth, 160);
-      expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.series);
+      expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.list);
+      expect(reopened.value.noteGalleryGroupByWork, isTrue);
       await _mount(tester, store, preferences: reopened);
       expect(
         tester
             .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
-            .layout,
-        NoteGalleryLayout.series,
+            .groupByWork,
+        isTrue,
       );
+      await tester.tap(groupButton);
+      await tester.pumpAndSettle();
+      expect(reopened.value.noteGalleryGroupByWork, isFalse);
+      expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.list);
+      expect(find.text('本页 3 则'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -295,7 +317,7 @@ MemoryAnnotationStore _store() => MemoryAnnotationStore([
       documentId: index < 3 ? 'doc-a' : 'doc-b',
       pageId: 'page-$index',
       pageIndex: index,
-      kind: AnnotationKind.bookmark,
+      kind: AnnotationKind.pageNote,
       title: '笔记 $index',
       body: '正文 $index',
       createdAt: DateTime.utc(2026),

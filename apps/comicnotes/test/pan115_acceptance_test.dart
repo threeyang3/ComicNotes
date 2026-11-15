@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
+import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes/platform/openlist_web_authorization.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -293,13 +294,37 @@ void main() {
           note.toJson(),
         );
         final readsBeforeReopen = fixture.rangeReads;
+        final linksBeforeReopen = fixture.downloadLinkBearers.length;
+        final requestsBeforeReopen = fixture.requests.length;
         final renewedReader = await first.preparations.open(id);
         try {
           expect(sha256.convert(await renewedReader.readPage(1)), pageDigest);
         } finally {
           await renewedReader.close();
         }
+        expect(
+          fixture.requests.skip(requestsBeforeReopen),
+          contains('/open/folder/get_info'),
+        );
+        expect(fixture.lastFileApiBearer, 'Bearer $_replacementAccess');
+        expect(fixture.rangeReads, readsBeforeReopen);
+        expect(fixture.downloadLinkBearers, hasLength(linksBeforeReopen));
+
+        expect(
+          await first.localStorage.clearCache(StorageCacheKind.remoteRanges),
+          CacheCleanupResult.cleared,
+        );
+        final uncachedReader = await first.preparations.open(id);
+        try {
+          expect(sha256.convert(await uncachedReader.readPage(1)), pageDigest);
+        } finally {
+          await uncachedReader.close();
+        }
         expect(fixture.rangeReads, greaterThan(readsBeforeReopen));
+        expect(
+          fixture.downloadLinkBearers.length,
+          greaterThan(linksBeforeReopen),
+        );
         expect(fixture.downloadLinkBearers.last, 'Bearer $_replacementAccess');
         expect(fixture.wholeDownloads, 0);
 

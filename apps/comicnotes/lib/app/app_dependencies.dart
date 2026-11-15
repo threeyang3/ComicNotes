@@ -28,13 +28,15 @@ Future<base.AppDependencies> openAppDependencies({
   );
   final catalog = dependencies.catalog;
   if (catalog is SqliteLibraryCatalog) {
-    CompanionEnvironment.attach(CompanionEnvironment(
-      database: dependencies.database,
-      catalog: catalog,
-      registry: dependencies.sources.registry,
-      documents: SqliteDocumentStore(dependencies.database),
-      factory: dependencies.openDocument.factory,
-    ));
+    CompanionEnvironment.attach(
+      CompanionEnvironment(
+        database: dependencies.database,
+        catalog: catalog,
+        registry: dependencies.sources.registry,
+        documents: SqliteDocumentStore(dependencies.database),
+        factory: dependencies.openDocument.factory,
+      ),
+    );
   }
   return dependencies;
 }

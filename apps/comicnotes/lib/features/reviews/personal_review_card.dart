@@ -1,5 +1,6 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'personal_review.dart';
 import 'personal_review_store.dart';
@@ -77,6 +78,7 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
+          spacing: 6,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             if (rating != null)
@@ -99,21 +101,15 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
               IconButton(
                 tooltip: editTooltip,
                 onPressed: _edit,
-                color: palette.textSecondary,
-                iconSize: 17,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: const EdgeInsets.all(6),
-                icon: const Icon(Icons.rate_review_outlined),
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(CupertinoIcons.text_bubble, size: 16),
               ),
             if (widget.loadBangumi != null || hasSources)
               IconButton(
                 tooltip: '来源评价',
                 onPressed: _showSources,
-                color: palette.textSecondary,
-                iconSize: 17,
-                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                padding: const EdgeInsets.all(6),
-                icon: const Icon(Icons.cloud_download_outlined),
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(CupertinoIcons.cloud_download, size: 16),
               ),
           ],
         ),
@@ -396,13 +392,92 @@ Future<bool> showPersonalReviewEditor(
   required PersonalReviewStore store,
   required ReviewTarget target,
   required String title,
-}) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (_) =>
-          _PersonalReviewEditor(store: store, target: target, title: title),
-    ) ??
-    false;
+}) async {
+  if (CNNativeForms.available) {
+    try {
+      final previous = store.get(target);
+      final revision = previous?.revision ?? 0;
+      final canClear = previous != null && !previous.deleted;
+      var rating = previous?.rating?.toString() ?? '';
+      var comment = previous?.comment ?? '';
+      var message = '';
+      while (context.mounted) {
+        final values = await CNNativeForms.show(
+          title: '评价《$title》',
+          message: message,
+          submit: '保存评价',
+          secondaryAction: canClear ? '清除评价' : null,
+          fields: [
+            {
+              'id': 'rating',
+              'label': '我的评分（0–10）',
+              'help': '支持小数；留空表示未评分。',
+              'value': rating,
+            },
+            {
+              'id': 'comment',
+              'label': '我的短评',
+              'multiline': true,
+              'maxLength': 10000,
+              'value': comment,
+            },
+          ],
+        );
+        if (values == null || !context.mounted) return false;
+        try {
+          if (canClear && values['_secondary'] == true) {
+            store.clear(target, expectedRevision: revision);
+          } else {
+            rating = values['rating'] as String? ?? '';
+            comment = values['comment'] as String? ?? '';
+            final error = _ratingError(rating);
+            if (error != null) throw FormatException(error);
+            final score = rating.trim();
+            store.save(
+              target,
+              rating: score.isEmpty ? null : double.parse(score),
+              comment: comment,
+              expectedRevision: revision,
+            );
+          }
+          return true;
+        } catch (error) {
+          message = _reviewError(error);
+        }
+      }
+      return false;
+    } on MissingPluginException {
+      // A preview or older host can still use the in-app editor.
+    } on PlatformException catch (error) {
+      if (context.mounted) {
+        cnShowNotice(
+          context,
+          CNNotice(
+            title: error.message ?? _reviewError(error),
+            kind: CNNoticeKind.error,
+          ),
+        );
+      }
+      return false;
+    }
+  }
+  if (!context.mounted) return false;
+  return await showDialog<bool>(
+        context: context,
+        builder: (_) =>
+            _PersonalReviewEditor(store: store, target: target, title: title),
+      ) ??
+      false;
+}
+
+String? _ratingError(String? value) {
+  final text = value?.trim() ?? '';
+  if (text.isEmpty) return null;
+  final rating = double.tryParse(text);
+  return rating == null || !rating.isFinite || rating < 0 || rating > 10
+      ? '请输入 0–10 之间的数值。'
+      : null;
+}
 
 class _PersonalReviewEditor extends StatefulWidget {
   const _PersonalReviewEditor({
@@ -477,17 +552,7 @@ class _PersonalReviewEditorState extends State<_PersonalReviewEditor> {
                 labelText: '我的评分（0–10）',
                 helperText: '支持小数；留空表示未评分。',
               ),
-              validator: (value) {
-                if (value == null || value.trim().isEmpty) return null;
-                final number = double.tryParse(value.trim());
-                if (number == null ||
-                    !number.isFinite ||
-                    number < 0 ||
-                    number > 10) {
-                  return '请输入 0–10 之间的数值。';
-                }
-                return null;
-              },
+              validator: _ratingError,
             ),
             const SizedBox(height: 16),
             TextFormField(

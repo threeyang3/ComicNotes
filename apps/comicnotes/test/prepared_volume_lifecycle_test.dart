@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/reader/reader_volume_preparation.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -12,6 +13,40 @@ const _spread = ReaderPreferences(doublePage: true, coverAlone: false);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  for (final warming in [false, true]) {
+    test(
+      'prepared bytes respect source revocation (warming: $warming)',
+      () async {
+        final raw = _Document();
+        final session = SourceSession();
+        final inner = LeasedDocument(SessionDocument(raw, session), () {});
+        final prepared = warming
+            ? PreparedVolumeDocument.warming(
+                inner,
+                page: 0,
+                preferences: const ReaderPreferences(),
+              )
+            : PreparedVolumeDocument(inner, {0: _Document.bytes});
+        if (warming) {
+          raw.releaseAll();
+          await Future<void>.delayed(Duration.zero);
+        }
+        session.revoke();
+        await expectLater(
+          prepared.readPage(0),
+          throwsA(isA<SourceException>()),
+        );
+        await expectLater(
+          prepared.readCover(),
+          throwsA(isA<SourceException>()),
+        );
+        await prepared.close();
+        expect(raw.closes, 1);
+        expect(raw.reads, warming ? [0] : isEmpty);
+      },
+    );
+  }
 
   test(
     'warming reads only the visible spread and shares overlapping readers',
@@ -212,6 +247,34 @@ void main() {
         await prepared.close();
         expect(started, [0]);
         expect(inner.reads, [0]);
+      }
+    },
+  );
+
+  test(
+    'warming respects a known wide page and keeps source read order',
+    () async {
+      const preferences = ReaderPreferences(
+        doublePage: true,
+        coverAlone: false,
+        direction: 'rightToLeft',
+      );
+      for (final (page, expected) in [
+        (0, [0]),
+        (1, [1]),
+        (3, [2, 3]),
+      ]) {
+        final inner = _Document();
+        final prepared = PreparedVolumeDocument.warming(
+          inner,
+          page: page,
+          preferences: preferences,
+          standalonePages: const [1],
+        );
+        inner.releaseAll();
+        await prepared.close();
+        expect(inner.reads, expected);
+        expect(inner.pageListsBuilt, 0);
       }
     },
   );

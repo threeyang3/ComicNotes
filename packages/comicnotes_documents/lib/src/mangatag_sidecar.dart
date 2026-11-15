@@ -31,6 +31,25 @@ ComicInfo? parseMangaTagSidecar(
   ComicDocument document, {
   required String format,
   String? fileSha256,
+}) => _parseMangaTag(
+  json,
+  format: format,
+  fileSha256: fileSha256,
+  document: document,
+);
+
+/// Read bibliographic metadata without opening or indexing the comic.
+ComicInfo? parseMangaTagMetadata(
+  String json, {
+  required String format,
+  String? fileSha256,
+}) => _parseMangaTag(json, format: format, fileSha256: fileSha256);
+
+ComicInfo? _parseMangaTag(
+  String json, {
+  required String format,
+  String? fileSha256,
+  ComicDocument? document,
 }) {
   final Object? decoded;
   try {
@@ -45,7 +64,7 @@ ComicInfo? parseMangaTagSidecar(
     return null;
   }
 
-  final embedded = document.embeddedComicInfo;
+  final embedded = document?.embeddedComicInfo;
   final metadata = decoded['metadata'];
   final fields = decoded['fields'];
   if (metadata is! Map && fields is! Map && decoded['chapters'] is! List) {
@@ -81,6 +100,8 @@ ComicInfo? parseMangaTagSidecar(
         _date(field('original_publication_date')),
     chapters: embedded != null && embedded.chapters.isNotEmpty
         ? embedded.chapters
+        : document == null
+        ? const []
         : _chapters(decoded['chapters'], document.pages),
   );
 }

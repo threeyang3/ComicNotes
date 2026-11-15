@@ -1,4 +1,5 @@
 import 'package:comicnotes/features/library/library_window_toolbar.dart';
+import 'package:comicnotes/features/library/library_macos_chrome.dart';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
 import 'package:comicnotes/features/library/volume_card_actions.dart';
 import 'package:comicnotes/features/library/series_resource_overview.dart';
@@ -7,9 +8,142 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'macOS toolbar button uses a capsule and respects the group outline',
+    (tester) async {
+      const group = ValueKey('test-control-group');
+      const button = ValueKey('test-active-control');
+      var presses = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => CNMacControlGroup(
+                  key: group,
+                  liveGlass: false,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: button,
+                        style: macLibraryIconStyle(context, active: true),
+                        onPressed: () => presses++,
+                        icon: const Icon(Icons.checklist),
+                      ),
+                      IconButton(
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        onPressed: () {},
+                        icon: const Icon(Icons.tune),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final groupBounds = tester.getRect(find.byKey(group));
+      final buttonBounds = tester.getRect(find.byKey(button));
+      final buttonMaterial = tester.widget<Material>(
+        find.descendant(
+          of: find.byKey(button),
+          matching: find.byType(Material),
+        ),
+      );
+      expect(buttonMaterial.shape, isA<StadiumBorder>());
+      expect(buttonBounds.left - groupBounds.left, 2);
+      expect(buttonBounds.top - groupBounds.top, 2);
+      final outsideOutline = groupBounds.topLeft + const Offset(3, 3);
+      expect(buttonBounds.contains(outsideOutline), isTrue);
+      await tester.tapAt(outsideOutline);
+      expect(presses, 0);
+      await tester.tapAt(buttonBounds.center);
+      expect(presses, 1);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'window glass keeps the focused import menu and its callbacks',
+    (tester) async {
+      final originalAvailable = CNNativeGlass.available;
+      CNNativeGlass.available = true;
+      addTearDown(() => CNNativeGlass.available = originalAvailable);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          null,
+        ),
+      );
+      final enabled = ValueNotifier(false);
+      addTearDown(enabled.dispose);
+      var folderImports = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+          home: ValueListenableBuilder<bool>(
+            valueListenable: enabled,
+            builder: (context, useGlass, _) => CNLiquidGlassScope(
+              enabled: useGlass,
+              child: Scaffold(
+                appBar: LibraryWindowToolbar(
+                  collapsed: false,
+                  onToggleSidebar: () {},
+                  onImport: () {},
+                  onImportFolder: () => folderImports++,
+                  onAdd: () {},
+                  onSources: null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final importMenu = find.byTooltip('导入漫画');
+      final originalBounds = tester.getRect(importMenu);
+      expect(find.byType(AppKitView), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      final focusedImport = FocusManager.instance.primaryFocus;
+      expect(focusedImport, isNotNull);
+
+      enabled.value = true;
+      await tester.pumpAndSettle();
+      expect(tester.getRect(importMenu), originalBounds);
+      expect(
+        tester.widget<AppKitView>(find.byType(AppKitView)).viewType,
+        'comicnotes/glass-backdrop',
+      );
+      expect(FocusManager.instance.primaryFocus, same(focusedImport));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入本地文件夹…'));
+      await tester.pumpAndSettle();
+      expect(folderImports, 1);
+
+      enabled.value = false;
+      await tester.pumpAndSettle();
+      expect(find.byType(AppKitView), findsNothing);
+      expect(tester.getRect(importMenu), originalBounds);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets(
     'native window controls keep their row while sidebar completely hides',
     (tester) async {
@@ -71,35 +205,52 @@ void main() {
     },
   );
 
-  testWidgets('volume info/read/storage affordances share one vertical axis', (
+  testWidgets('volume action gaps shrink to fit while targets stay fixed', (
     tester,
   ) async {
     Widget action(String id) => IconButton(
       key: ValueKey(id),
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       onPressed: () {},
-      icon: const Icon(Icons.circle),
+      icon: const Icon(Icons.circle, size: 16),
     );
-    await tester.pumpWidget(
+    Future<void> show(double availableHeight) => tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Center(
-            child: VolumeCardActions(
-              details: action('info'),
-              readStatus: action('read'),
-              storage: action('download'),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: availableHeight),
+              child: VolumeCardActions(
+                details: action('info'),
+                readStatus: action('read'),
+                storage: action('download'),
+                local: const Icon(Icons.computer, key: ValueKey('local')),
+              ),
             ),
           ),
         ),
       ),
     );
-    final rects = [
-      for (final id in ['info', 'read', 'download'])
+    List<Rect> bounds() => [
+      for (final id in ['info', 'read', 'download', 'local'])
         tester.getRect(find.byKey(ValueKey(id))),
     ];
-    expect(rects[0].center.dx, rects[1].center.dx);
-    expect(rects[1].center.dx, rects[2].center.dx);
-    expect(rects[0].bottom, lessThanOrEqualTo(rects[1].top));
-    expect(rects[1].bottom, lessThanOrEqualTo(rects[2].top));
+    await show(130);
+    final roomy = bounds();
+    await show(99);
+    final tight = bounds();
+    for (var i = 0; i < tight.length; i++) {
+      expect(tight[i].center.dx, tight.first.center.dx);
+      expect(tight[i].size, roomy[i].size);
+      if (i == 0) continue;
+      final tightGap = tight[i].top - tight[i - 1].bottom;
+      final roomyGap = roomy[i].top - roomy[i - 1].bottom;
+      expect(tightGap, greaterThanOrEqualTo(0));
+      expect(tightGap, lessThan(roomyGap));
+    }
     expect(tester.takeException(), isNull);
   });
 

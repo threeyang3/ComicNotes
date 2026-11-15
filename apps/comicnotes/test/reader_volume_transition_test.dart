@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -12,6 +13,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,98 @@ import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('spread actions save one durable note with both visual pages', (
+    tester,
+  ) async {
+    final temporary = Directory.systemTemp.createTempSync('reader-spread-');
+    addTearDown(() => temporary.deleteSync(recursive: true));
+    final attachments = NoteAttachments(temporary.path);
+    final volume = _SpreadVolumeDocument();
+    final fixture = _Fixture([volume]);
+    final preferences = ReaderPreferencesStore()
+      ..save(
+        'series',
+        const ReaderPreferences(
+          doublePage: true,
+          coverAlone: false,
+          direction: 'rightToLeft',
+        ),
+      );
+    await fixture.mount(
+      tester,
+      attachments: attachments,
+      preferences: preferences,
+    );
+    await _pumpUntil(
+      tester,
+      () => preferences.lastReadDocumentId == volume.id.value,
+      'two-page viewport',
+    );
+
+    await _chooseReaderMenu(tester, '添加笔记', '双页整页笔记');
+    final body = find.byKey(const ValueKey('note-body'));
+    await _pumpUntil(tester, () => body.evaluate().isNotEmpty, 'spread draft');
+    await tester.enterText(body, '双页分镜');
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await _pumpUntil(
+      tester,
+      () => fixture.notes.forDocument(volume.id).length == 1,
+      'saved spread note',
+    );
+    await _pumpUntil(tester, () => body.evaluate().isEmpty, 'closed draft');
+    final whole = fixture.notes.forDocument(volume.id).single;
+    expect(whole.kind, AnnotationKind.pageNote);
+    expect(whole.body, '双页分镜');
+    expect(whole.spread?.left.pageId, volume.pageAt(1).id);
+    expect(whole.spread?.right.pageId, volume.pageAt(0).id);
+
+    await _chooseReaderMenu(tester, '添加笔记', '收藏画面');
+    final selection = find.byWidgetPredicate(
+      (widget) => widget is AnnotationCanvas && widget.enabled,
+    );
+    expect(selection, findsOneWidget);
+    final spreadBounds = tester.getRect(selection);
+    final inset = Offset(spreadBounds.width * .35, spreadBounds.height * .35);
+    final drag = await tester.startGesture(
+      spreadBounds.center - inset,
+      kind: PointerDeviceKind.mouse,
+    );
+    await drag.moveTo(spreadBounds.center);
+    await tester.pump();
+    await drag.moveTo(spreadBounds.center + inset);
+    await tester.pump();
+    await drag.up();
+    await _pumpUntil(
+      tester,
+      () => fixture.notes.forDocument(volume.id).length == 2,
+      'saved cross-page screenshot',
+    );
+    final crop = fixture.notes
+        .forDocument(volume.id)
+        .singleWhere((note) => note.kind == AnnotationKind.region);
+    expect(crop.spread?.left.pageId, volume.pageAt(1).id);
+    expect(crop.spread?.right.pageId, volume.pageAt(0).id);
+    for (final side in [crop.spread!.left, crop.spread!.right]) {
+      expect(side.region.right - side.region.left, inExclusiveRange(0, 1));
+    }
+
+    await tester.runAsync(() async {
+      for (final note in [whole, crop]) {
+        final saved = await attachments.read(note);
+        final bitmap = img.decodePng(saved!.bytes)!;
+        final left = bitmap.getPixel(bitmap.width ~/ 4, bitmap.height ~/ 2);
+        final right = bitmap.getPixel(
+          bitmap.width * 3 ~/ 4,
+          bitmap.height ~/ 2,
+        );
+        expect(left.b, greaterThan(left.r));
+        expect(right.r, greaterThan(right.b));
+      }
+    });
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'actual reading time excludes lookup, splits volumes and flushes on return home',
     (tester) async {
@@ -739,46 +833,83 @@ void main() {
     expect(fixture.progress(colored), isNull);
   });
 
-  testWidgets('volume picker defaults to the reading edition and changes it', (
-    tester,
-  ) async {
-    final first = _VolumeDocument('Volume 1', 1, edition: '台版');
-    final taiwanese = _VolumeDocument('taiwanese', 2, edition: '台版');
-    final japanese = _VolumeDocument('japanese', 2, edition: '日版');
-    final third = _VolumeDocument('third', 3, edition: '日版');
-    final fixture = _Fixture([first, taiwanese, japanese, third]);
-    final opened = <DocumentId>[];
-    await fixture.mount(
-      tester,
-      openVolumeDocument: (id, _) async {
-        opened.add(id);
-        return fixture.document(id);
-      },
-    );
+  testWidgets(
+    'volume picker defaults to the reading edition and changes it',
+    (tester) async {
+      const edition = '东立 · 台版 · 4K · 里歐貝萊';
+      final first = _VolumeDocument('Volume 1', 1, edition: edition);
+      final taiwanese = _VolumeDocument('taiwanese', 2, edition: edition);
+      final japanese = _VolumeDocument('japanese', 2, edition: '日版');
+      final third = _VolumeDocument('third', 3, edition: '日版');
+      final fixture = _Fixture([first, taiwanese, japanese, third]);
+      final opened = <DocumentId>[];
+      await fixture.mount(
+        tester,
+        openVolumeDocument: (id, _) async {
+          opened.add(id);
+          return fixture.document(id);
+        },
+      );
 
-    await tester.tap(find.byTooltip('选择卷册'));
-    await tester.pumpAndSettle();
-    final panel = find.byKey(const ValueKey('reader-volume-picker-panel'));
-    expect(find.text('选择卷册'), findsOneWidget);
-    expect(tester.getSize(panel).height, lessThan(340));
-    expect(find.text('当前阅读'), findsOneWidget);
-    expect(
-      find.descendant(of: panel, matching: find.textContaining('Volume 1')),
-      findsNothing,
-    );
-    expect(find.text('第 2 卷 · 台版'), findsOneWidget);
-    expect(find.text('其他版别'), findsOneWidget);
-    expect(find.text('第 3 卷 · 日版'), findsOneWidget);
-    expect(find.text('第 2 卷 · 日版'), findsNothing);
+      await tester.tap(find.byTooltip('选择卷册'));
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('reader-volume-picker-panel'));
+      Finder row(_VolumeDocument book) => find.byKey(ValueKey(book.id));
+      Finder rowText(_VolumeDocument book, String text) =>
+          find.descendant(of: row(book), matching: find.text(text));
+      expect(find.text('选择卷册'), findsOneWidget);
+      expect(tester.getSize(panel).height, lessThan(340));
+      expect(find.text('当前阅读'), findsOneWidget);
+      expect(
+        find.descendant(of: panel, matching: find.textContaining('Volume 1')),
+        findsNothing,
+      );
+      expect(find.text('其他版别'), findsOneWidget);
+      expect(rowText(taiwanese, '第 2 卷'), findsOneWidget);
+      expect(rowText(taiwanese, '台'), findsOneWidget);
+      expect(rowText(taiwanese, '4K'), findsOneWidget);
+      expect(rowText(third, '第 3 卷'), findsOneWidget);
+      expect(rowText(third, '日'), findsOneWidget);
+      expect(row(japanese), findsNothing);
 
-    await tester.tap(find.byKey(const ValueKey('reader-volume-edition')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('日版').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('第 2 卷 · 日版'));
-    await _waitForDocument(tester, japanese);
-    expect(opened, [japanese.id]);
-  });
+      final editionButton = find.byKey(const ValueKey('reader-volume-edition'));
+      final tagCenters = [
+        for (final tag in ['东立', '台', '4K', '里歐貝萊'])
+          tester
+              .getCenter(
+                find.descendant(of: editionButton, matching: find.text(tag)),
+              )
+              .dy,
+      ];
+      expect(tagCenters, everyElement(closeTo(tagCenters.first, .1)));
+
+      await tester.tapAt(const Offset(12, 12));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(opened, isEmpty);
+      await tester.tap(find.byTooltip('选择卷册'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(editionButton);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byWidgetPredicate((widget) => widget is CNCheckedMenuItem),
+          matching: find.text('日'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(rowText(japanese, '第 2 卷'), findsOneWidget);
+      expect(rowText(japanese, '日'), findsOneWidget);
+      await tester.tap(rowText(japanese, '第 2 卷'));
+      await _waitForDocument(tester, japanese);
+      expect(opened, [japanese.id]);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
 
   for (final decision in ['取消换卷', '放弃并继续', '保存后继续']) {
     testWidgets('draft choice $decision handles a failed switch', (
@@ -958,6 +1089,7 @@ class _Fixture {
     Size size = const Size(1400, 1000),
     ReaderPreferencesStore? preferences,
     ReadingStatisticsStore? readingStatistics,
+    NoteAttachments? attachments,
     VoidCallback? onReturnHome,
     Future<ComicDocument> Function(DocumentId, CancellationToken)?
     openVolumeDocument,
@@ -973,6 +1105,7 @@ class _Fixture {
       openVolumeDocument: openVolumeDocument,
       preferences: preferences,
       readingStatistics: readingStatistics,
+      attachments: attachments,
     );
     await tester.pumpWidget(
       MaterialApp(
@@ -1069,4 +1202,21 @@ class _VolumeDocument extends ComicDocument implements ComicInfoDocument {
 
   @override
   void close() => closes++;
+}
+
+class _SpreadVolumeDocument extends _VolumeDocument {
+  _SpreadVolumeDocument() : super('spread-note', 1);
+
+  @override
+  Future<Uint8List> readPage(int index) async {
+    await super.readPage(index);
+    final image = img.Image(width: 32, height: 48);
+    img.fill(
+      image,
+      color: index.isEven
+          ? img.ColorRgb8(205, 56, 44)
+          : img.ColorRgb8(42, 79, 208),
+    );
+    return img.encodePng(image);
+  }
 }

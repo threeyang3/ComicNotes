@@ -1,6 +1,6 @@
 # 漫笺 macOS Beta 发行准备
 
-**状态：已生成本机验收用 DMG 候选，尚不具备公开发布条件。** 候选使用 Ad Hoc 签名，未公证，未发布。
+macOS 私有测试包见 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)。测试包采用 Ad Hoc 签名，未经 Apple 公证。公开发布仍须完成下方验收。
 
 - [安装、更新与数据保护](INSTALL.zh-CN.md)：面向用户；发行时可随 DMG 附带。
 - [维护者构建步骤](BUILD.md)：干净工作区、临时签名、DMG 与校验清单。
@@ -12,4 +12,4 @@
 
 本轮保留 `com.example.comicnotes`、现有沙盒和 Keychain service。没有改名迁移用户资料，也没有覆盖维护者的 `Manjian-Test.app`。未来决定更换 Bundle ID、签名方案或沙盒模式，必须作为单独迁移项目；仅改应用显示名不等于更改数据身份。
 
-公开发布前必须人工确认版本范围、依赖许可、网盘授权可用范围和全部阻塞项。源码仓库保持私有；本轮不创建公开仓库、不上传 Release、不自动合并。
+源码和测试包通过私有仓库分发。公开发布前，维护者须确认版本范围、依赖许可和网盘授权可用范围，并完成验收表中的公开发布关卡。

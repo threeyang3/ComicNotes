@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/book_metadata.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -67,10 +69,15 @@ void main() {
 
     expect(find.text('正在读取书目信息…'), findsNothing);
     expect(find.text('书库卷名'), findsOneWidget);
-    expect(find.text('文件出版社'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is EditionTag && w.label == '文件出版社'),
+      findsOneWidget,
+    );
+    expect(find.text('文件出版社'), findsNWidgets(2));
     expect(find.text('手工作者'), findsOneWidget);
     expect(find.text('文件作者'), findsNothing);
-    expect(find.text('台版'), findsOneWidget);
+    expect(find.text('台'), findsOneWidget);
+    expect(find.byTooltip('台版'), findsOneWidget);
     expect(find.text('出版与创作'), findsOneWidget);
     expect(find.text('阅读与书库'), findsOneWidget);
     expect(find.text('第 3 / 10 页'), findsOneWidget);
@@ -83,6 +90,91 @@ void main() {
     expect(find.text('CBZ'), findsOneWidget);
     expect(find.text('2.5 MiB'), findsOneWidget);
   });
+
+  testWidgets(
+    'macOS file details update the open sheet and return to the editor',
+    (tester) async {
+      const channel = MethodChannel('comicnotes/book-inspector');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final sheet = Completer<bool>();
+      final metadata = Completer<ComicDocument>();
+      final paths = Completer<List<BookFilePath>>();
+      final calls = <MethodCall>[];
+      var edits = 0;
+      var metadataReads = 0;
+      var pathReads = 0;
+      messenger.setMockMethodCallHandler(channel, (call) {
+        calls.add(call);
+        if (call.method == 'show') return sheet.future;
+        return Future<Object?>.value();
+      });
+      addTearDown(() {
+        if (!sheet.isCompleted) sheet.complete(false);
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      await _show(
+        tester,
+        (_) {
+          metadataReads++;
+          return metadata.future;
+        },
+        loadFilePaths: () {
+          pathReads++;
+          return paths.future;
+        },
+        onEditEditorial: () => edits++,
+      );
+
+      await tester.tap(find.text('打开'));
+      await tester.pump();
+      expect(calls.map((call) => call.method), ['show']);
+      expect(metadataReads, 1);
+      expect(pathReads, 1);
+      expect(find.text('文件详情'), findsNothing);
+      expect(CNModalActivity.active.value, isTrue);
+      final open = calls.single.arguments as Map;
+      expect(open['title'], '书库系列');
+      expect(open['editable'], isTrue);
+      expect(open['subtitles'], containsAll(['书库卷名', '手工作者']));
+      final initialFile = (open['sections'] as List).first as Map;
+      expect(initialFile['statuses'], [
+        {'text': '正在读取文件路径…', 'loading': true},
+        {'text': '正在读取书目信息…', 'loading': true},
+      ]);
+
+      paths.complete(const [BookFilePath('网盘路径', '/漫画/卷 1.cbz')]);
+      final document = _MetadataDocument();
+      metadata.complete(document);
+      await tester.pump();
+
+      expect(calls.map((call) => call.method), ['show', 'update', 'update']);
+      final update = calls.last.arguments as Map;
+      expect(update['id'], open['id']);
+      final sections = update['sections'] as List;
+      final fields = (sections.first as Map)['fields'] as List;
+      final path = fields.cast<Map>().singleWhere((f) => f['copy'] == true);
+      expect(path, {'label': '网盘路径', 'value': '/漫画/卷 1.cbz', 'copy': true});
+      final publication = sections.cast<Map>().singleWhere(
+        (section) => section['title'] == '出版与创作',
+      );
+      final publisher = (publication['fields'] as List).cast<Map>().singleWhere(
+        (field) => field['label'] == '出版社',
+      );
+      expect(publisher['value'], '文件出版社');
+      final editionTags = (update['editionTags'] as List).cast<Map>();
+      expect(
+        {for (final tag in editionTags) tag['label']: tag['displayLabel']},
+        {'台版': '台', '文件出版社': '文件出版社'},
+      );
+      expect(document.closed, isTrue);
+      expect(edits, 0);
+      sheet.complete(true);
+      await tester.pump();
+      expect(edits, 1);
+      expect(CNModalActivity.active.value, isFalse);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 
   testWidgets('failed metadata load shows the catalog information', (
     tester,
@@ -240,6 +332,7 @@ Future<void> _show(
   Future<ComicDocument> Function(DocumentId) open, {
   LibraryEntry? book,
   Future<List<BookFilePath>> Function()? loadFilePaths,
+  VoidCallback? onEditEditorial,
 }) async {
   const seriesId = SeriesId('series');
   final entry =
@@ -286,6 +379,7 @@ Future<void> _show(
             entry,
             openDocument: open,
             loadFilePaths: loadFilePaths,
+            onEditEditorial: onEditEditorial,
           ),
           child: const Text('打开'),
         ),

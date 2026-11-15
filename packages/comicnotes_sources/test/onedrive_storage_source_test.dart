@@ -60,6 +60,58 @@ void main() {
         if (download != null) '@microsoft.graph.downloadUrl': download,
       };
 
+  test(
+    'initial revision reuses fresh metadata without resolving a download',
+    () async {
+      var revision = 'revision-a';
+      respond = (request) {
+        expect(request.uri.path, itemPath);
+        sendJson(request.response, volume(tag: revision));
+      };
+      final locator = OneDriveLocator.item(drive, 'volume');
+      final first = await source.openRandomAccess(locator);
+      addTearDown(first.close);
+      final initial = first as InitialSourceRevision;
+      expect(await initial.initialContentRevision(), 'revision-a');
+      expect(await initial.initialContentRevision(), 'revision-a');
+      expect(requests, hasLength(1));
+      await first.close();
+      await expectLater(
+        initial.initialContentRevision(),
+        throwsA(isA<SourceException>()),
+      );
+
+      revision = 'revision-b';
+      final second = await source.openRandomAccess(locator);
+      addTearDown(second.close);
+      expect(
+        await (second as InitialSourceRevision).initialContentRevision(),
+        'revision-b',
+      );
+      expect(second.identifier, first.identifier);
+      expect(requests, hasLength(2));
+    },
+  );
+
+  test('missing or weak OneDrive tags cannot authorize byte reuse', () async {
+    for (final tag in [null, '', ' ', 'W/"revision-a"']) {
+      respond = (request) {
+        final metadata = volume()..remove('cTag');
+        if (tag != null) metadata['eTag'] = tag;
+        sendJson(request.response, metadata);
+      };
+      final input = await source.openRandomAccess(
+        OneDriveLocator.item(drive, 'volume'),
+      );
+      addTearDown(input.close);
+      expect(
+        await (input as InitialSourceRevision).initialContentRevision(),
+        isNull,
+      );
+    }
+    expect(requests, hasLength(4));
+  });
+
   test('finds a sidecar by the file parent and exact sibling name', () async {
     respond = (request) {
       switch (request.uri.path) {

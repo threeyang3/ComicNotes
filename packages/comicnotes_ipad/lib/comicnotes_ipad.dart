@@ -11,18 +11,27 @@ class IPadFileTransfer {
 
   Future<bool> exportDirectory(String path) async {
     if (!path.startsWith('/') || path.contains('\u0000')) {
-      throw ArgumentError.value(path, 'path', 'Expected an absolute staged directory');
+      throw ArgumentError.value(
+        path,
+        'path',
+        'Expected an absolute staged directory',
+      );
     }
     return await _channel.invokeMethod<bool>('exportDirectory', path) ?? false;
   }
 
   Future<IPadImportedBackup?> importBackup() async {
-    final result = await _channel.invokeMapMethod<String, Object?>('importBackup');
+    final result = await _channel.invokeMapMethod<String, Object?>(
+      'importBackup',
+    );
     if (result == null) return null;
     final path = result['path'];
     final token = result['token'];
-    if (path is! String || !path.startsWith('/') || path.contains('\u0000') ||
-        token is! String || !RegExp(r'^[A-Za-z0-9-]{1,80}$').hasMatch(token)) {
+    if (path is! String ||
+        !path.startsWith('/') ||
+        path.contains('\u0000') ||
+        token is! String ||
+        !RegExp(r'^[A-Za-z0-9-]{1,80}$').hasMatch(token)) {
       throw const FormatException('Invalid staged backup response');
     }
     return IPadImportedBackup._(path, token, _channel);

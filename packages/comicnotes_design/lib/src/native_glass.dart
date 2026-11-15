@@ -1,4 +1,6 @@
-import 'dart:convert';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
@@ -9,6 +11,7 @@ class CNPreviewSlider extends Slider {
     super.key,
     required super.value,
     required super.onChanged,
+    super.onChangeStart,
     super.onChangeEnd,
     super.min,
     super.max,
@@ -22,16 +25,36 @@ class CNPreviewSlider extends Slider {
 /// Public AppKit surfaces for non-menu controls, after host capability probing.
 /// Menus deliberately remain Flutter widgets, including inside a glass group.
 abstract final class CNNativeGlass {
+  static const _host = MethodChannel('comicnotes/native-glass');
+
   static bool available = false;
+  static final systemAllowsGlass = ValueNotifier(true);
   static Future<void> initialize() async {
     try {
-      available =
-          await const MethodChannel(
-            'comicnotes/native-glass',
-          ).invokeMethod<bool>('available') ??
-          false;
+      available = await _host.invokeMethod<bool>('available') ?? false;
     } on MissingPluginException {
       available = false;
+    }
+    if (!available) return;
+    _host.setMethodCallHandler((call) async {
+      if (call.method == 'systemChanged' && call.arguments is bool) {
+        systemAllowsGlass.value = call.arguments as bool;
+      }
+    });
+    try {
+      systemAllowsGlass.value =
+          await _host.invokeMethod<bool>('systemAllowsGlass') ?? false;
+    } on MissingPluginException {
+      systemAllowsGlass.value = false;
+    }
+  }
+
+  static Future<void> setEnabled(bool enabled) async {
+    if (!available) return;
+    try {
+      await _host.invokeMethod<void>('setEnabled', enabled);
+    } on MissingPluginException {
+      // An older host only supports the original embedded controls.
     }
   }
 
@@ -174,6 +197,7 @@ abstract final class CNNativeGlass {
       width: flexible ? double.infinity : width,
       height: background ? 42 : 34,
       child: _NativeSurface(
+        key: ValueKey(background),
         items: items,
         callbacks: callbacks,
         radius: radius,
@@ -185,6 +209,7 @@ abstract final class CNNativeGlass {
 
 class _NativeSurface extends StatefulWidget {
   const _NativeSurface({
+    super.key,
     required this.items,
     required this.callbacks,
     required this.radius,
@@ -200,6 +225,7 @@ class _NativeSurface extends StatefulWidget {
 
 class _NativeSurfaceState extends State<_NativeSurface> {
   MethodChannel? channel;
+  bool _needsUpdate = false;
   Map<String, Object?> get params => {
     'items': widget.items,
     'radius': widget.radius,
@@ -209,8 +235,18 @@ class _NativeSurfaceState extends State<_NativeSurface> {
   @override
   void didUpdateWidget(covariant _NativeSurface oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (jsonEncode(oldWidget.items) != jsonEncode(widget.items)) {
-      _update();
+    final oldItems = oldWidget.items;
+    final items = widget.items;
+    if (oldWidget.radius != widget.radius ||
+        oldItems.length != items.length ||
+        items.indexed.any(
+          (entry) => !mapEquals(entry.$2, oldItems[entry.$1]),
+        )) {
+      if (channel == null) {
+        _needsUpdate = true;
+      } else {
+        unawaited(_update());
+      }
     }
   }
 
@@ -254,6 +290,10 @@ class _NativeSurfaceState extends State<_NativeSurface> {
         final id = args['id'];
         if (id is String) widget.callbacks[id]?.call(args['value']);
       });
+      if (_needsUpdate) {
+        _needsUpdate = false;
+        unawaited(_update());
+      }
     },
   );
 }

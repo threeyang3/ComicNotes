@@ -242,6 +242,15 @@ class ReaderPageCache {
       for (var distance = 1; distance <= behind; distance++)
         backwards ? last + distance : first - distance,
     ].where((page) => page >= 0 && page < pageCount).toList();
+    // Keep a running speculative read when the new position would queue it
+    // again. Memory trimming clears its speculative interest.
+    final activeReadAhead = _speculation;
+    if (!_readAheadPaused &&
+        activeReadAhead != null &&
+        activeReadAhead.speculative &&
+        candidates.contains(activeReadAhead.page)) {
+      activeReadAhead.generation = generation;
+    }
     // Focus is replaceable interest, not an explicit persistent get(). Acquire
     // the new group first so a shared page keeps its queued/in-flight read.
     final previous = _focusRequests;

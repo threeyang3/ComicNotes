@@ -41,11 +41,14 @@ class NotesSyncManifest {
       if (record.asset case final asset?) asset.digest,
   };
 
+  int get version =>
+      allVersions.any((record) => record.note.spread != null) ? 3 : 2;
+
   String encode() => jsonEncode(toJson());
 
   Map<String, Object?> toJson() => {
     'format': 'manjian-notes-sync',
-    'version': 2,
+    'version': version,
     'records': records.map((record) => record.toJson()).toList(),
     'conflicts': conflicts.map((record) => record.toJson()).toList(),
     'deleted': deletions.map((id) => id.value).toList()..sort(),
@@ -66,7 +69,7 @@ class NotesSyncManifest {
               }
           when (expectedVersion == null || version == expectedVersion) &&
               ((version == 1 && object.length == 4) ||
-                  (version == 2 &&
+                  ((version == 2 || version == 3) &&
                       object.length == 5 &&
                       object['conflicts'] is List<Object?>))) {
         final ids = <AnnotationId>{};
@@ -81,7 +84,7 @@ class NotesSyncManifest {
         }
         final variants = <String>{};
         final conflicts = <NotesSyncRecord>[];
-        if (version == 2) {
+        if (version >= 2) {
           for (final raw in object['conflicts'] as List<Object?>) {
             final record = NotesSyncRecord._fromJson(raw, version: version);
             if (!variants.add(record.key) ||
@@ -123,10 +126,13 @@ class NotesSyncRecord {
     final row = _object(raw, {
       'note',
       'image',
-      if (version == 2) ...{'content', 'trash'},
+      if (version >= 2) ...{'content', 'trash'},
     });
-    final value = _object(row['note'], _noteV1Fields);
-    if (value.length != _noteV1Fields.length) {
+    final value = _object(row['note'], {
+      ..._noteV1Fields,
+      if (version == 3) 'spread',
+    });
+    if (!_noteV1Fields.every(value.containsKey)) {
       throw const FormatException('Incomplete annotation');
     }
     _id(value['id']);
@@ -138,6 +144,7 @@ class NotesSyncRecord {
       throw const FormatException('Invalid annotation page index');
     }
     _validateV1Annotation(value);
+    if (value.containsKey('spread')) _validateSpread(value['spread']);
     final note = Annotation.fromJson(value);
     if (!note.style.strokeWidth.isFinite || !note.style.opacity.isFinite) {
       throw const FormatException('Invalid annotation');
@@ -235,6 +242,7 @@ class NotesSyncData {
   Future<NotesSyncManifest> snapshot({
     Iterable<NotesSyncManifest> previous = const [],
     required Future<void> Function(String sha256, Uint8List png) uploadAsset,
+    Future<Uint8List?> Function(String sha256)? recoverConflictAsset,
   }) async {
     final published = <String>{};
     final earlier = <AnnotationId, List<NotesSyncRecord>>{};
@@ -296,10 +304,21 @@ class NotesSyncData {
       // A conflict may have come from a previously selected sync directory.
       // Carry its content forward, and only publish an image that exists here.
       final image = await _readLocalAttachment(variant.note);
-      if (image != null &&
-          _isPng(image.bytes) &&
-          sha256.convert(image.bytes).toString() == asset.digest) {
-        await uploadAsset(asset.digest, image.bytes);
+      final local = image?.bytes;
+      var bytes =
+          local != null &&
+              _isPng(local) &&
+              sha256.convert(local).toString() == asset.digest
+          ? local
+          : null;
+      if (bytes == null && recoverConflictAsset != null) {
+        bytes = await recoverConflictAsset(asset.digest);
+        if (bytes == null) {
+          throw StateError('Missing saved conflict attachment');
+        }
+      }
+      if (bytes != null) {
+        await uploadAsset(asset.digest, bytes);
         published.add(asset.digest);
         outgoingVariants[variant.key] = variant;
       } else {
@@ -597,6 +616,26 @@ const _noteV1Fields = {
   'updatedAt',
 };
 
+const _rectangleFields = {'left', 'top', 'right', 'bottom'};
+
+void _validateSpread(Object? value) {
+  final spread = _object(value, {'left', 'right', 'aspectRatio'});
+  for (final side in ['left', 'right']) {
+    final page = _object(spread[side], {
+      'pageId',
+      'pageIndex',
+      'region',
+      'quarterTurns',
+      'placement',
+    });
+    _id(page['pageId']);
+    _object(page['region'], _rectangleFields);
+    if (page.containsKey('placement')) {
+      _object(page['placement'], _rectangleFields);
+    }
+  }
+}
+
 void _validateV1Annotation(Map<String, Object?> note) {
   final style = _object(note['style'], {'color', 'strokeWidth', 'opacity'});
   if (note['title'] is! String ||
@@ -609,7 +648,7 @@ void _validateV1Annotation(Map<String, Object?> note) {
     throw const FormatException('Invalid v1 annotation fields');
   }
   if (note['region'] != null) {
-    _object(note['region'], {'left', 'top', 'right', 'bottom'});
+    _object(note['region'], _rectangleFields);
   }
   if (note['source'] != null) {
     final source = _object(note['source'], {
@@ -663,6 +702,7 @@ bool _sameAnchor(Annotation a, Annotation b) =>
     a.pageIndex == b.pageIndex &&
     a.kind == b.kind &&
     a.region == b.region &&
+    a.spread == b.spread &&
     a.coordinateSpaceVersion == b.coordinateSpaceVersion &&
     a.createdAt.isAtSameMomentAs(b.createdAt) &&
     (a.source?.fingerprint == null ||
@@ -689,7 +729,7 @@ class NotesSyncConflict {
 
 List<NotesSyncRecord> _readVariants(String stored) =>
     (jsonDecode(stored) as List<Object?>)
-        .map((row) => NotesSyncRecord._fromJson(row, version: 2))
+        .map((row) => NotesSyncRecord._fromJson(row, version: 3))
         .toList();
 
 List<NotesSyncRecord> _variants(

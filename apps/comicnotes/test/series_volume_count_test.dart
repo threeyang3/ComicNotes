@@ -1,0 +1,81 @@
+import 'package:comicnotes/features/library/series_volume_count.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  final series = Series(id: const SeriesId('work'), title: '作品');
+  LibraryEntry entry(
+    String id,
+    int? number,
+    String? edition, {
+    String? copyOf,
+  }) => LibraryEntry(
+    series: series,
+    publication: Publication(
+      id: PublicationId(copyOf ?? id),
+      seriesId: series.id,
+      title: number == null ? '未编号作品' : '第 $number 卷',
+      number: number,
+    ),
+    document: Document(
+      id: DocumentId(id),
+      format: DocumentFormat.cbz,
+      pageCount: 200,
+    ),
+    edition: edition,
+  );
+
+  int largest(List<LibraryEntry> entries) => seriesVolumeCount(
+    summarizeSeries(entries).single,
+    SeriesVolumeCountMode.largestEdition,
+  );
+
+  test('counts the largest actual edition despite changing credits', () {
+    final summary = summarizeSeries([
+      for (var volume = 1; volume <= 11; volume++) ...[
+        entry(
+          'tw$volume',
+          volume,
+          '台版 · 东立 · ${volume == 1 ? '' : '电子版'} · 译者$volume',
+        ),
+        entry('color$volume', volume, '8K · milianaisu · 双页 · 彩版 · 民间'),
+      ],
+    ]).single;
+    expect(seriesVolumeCount(summary, SeriesVolumeCountMode.allEditions), 22);
+    expect(
+      seriesVolumeCount(summary, SeriesVolumeCountMode.largestEdition),
+      11,
+    );
+  });
+
+  test('counts registered slots and keeps competing formats separate', () {
+    expect(
+      largest([
+        entry('tw01', 1, '台版 · 单页 · 4K'),
+        entry('tw02', 2, '台版 · 单页 · 4K'),
+        entry('tw04', 4, '台版 · 单页 · 4K'),
+        entry('tw04copy', 4, '台版 · 单页 · 4K'),
+        entry('tw05', 5, '台版 · 双页 · 4K'),
+        entry('tw06', 6, '台版 · 双页 · 4K'),
+        entry('tw07', 7, '台版 · 单页 · 8K'),
+        entry('tw08', 8, '台版 · 单页 · ８Ｋ'),
+        entry('jp09', 9, '日版 · 电子版'),
+      ]),
+      3,
+    );
+  });
+
+  test('does not collapse different unnumbered publications', () {
+    expect(
+      largest([
+        entry('a', null, '台湾版 · 译者甲'),
+        entry('copy-a', null, '台版 · 译者乙', copyOf: 'a'),
+        entry('b', null, '台版 · 译者丙'),
+        entry('jp', null, '日版'),
+      ]),
+      2,
+    );
+  });
+}

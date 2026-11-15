@@ -12,6 +12,7 @@ import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -337,6 +338,8 @@ void main() {
         deps.agentSettings.dispose();
         deps.readingStatistics.dispose();
         deps.personalReviews.dispose();
+        deps.appPreferences.dispose();
+        deps.readerPreferences.dispose();
         deps.database.dispose();
       });
       addTearDown(() async {
@@ -348,19 +351,21 @@ void main() {
       deps.catalog.add(entry);
       await tester.pumpWidget(IPadComicNotesApp(dependencies: deps));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('添加漫画'));
+      await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
       expect(find.text('导入本地文件…'), findsOneWidget);
       expect(find.text('导入本地文件夹…'), findsOneWidget);
-      expect(find.text('手动创建条目…'), findsNothing);
+      expect(find.text('手动创建条目…'), findsOneWidget);
       await tester.tap(find.text('从网盘添加…'));
       await tester.pumpAndSettle();
       expect(find.byType(SourcesScreen), findsOneWidget);
-      await tester.tap(find.text('书库').last);
+      await tester.tap(find.widgetWithText(CNSidebarItem, '全部'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('作品操作'));
+      await tester.tap(find.text(entry.series.title).hitTestable());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('系列备注…'));
+      final addRemark = find.byTooltip('添加备注');
+      await tester.ensureVisible(addRemark);
+      await tester.tap(addRemark);
       await tester.pumpAndSettle();
       final remarkField = find.byKey(const ValueKey('library-remark-field'));
       final scope = tester
@@ -375,7 +380,9 @@ void main() {
         ),
         'iPad 系列记录',
       );
-      await tester.tap(find.byTooltip('作品操作'));
+      final volume = find.byType(ListTile).last;
+      await tester.ensureVisible(volume);
+      await tester.longPress(volume);
       await tester.pumpAndSettle();
       await tester.tap(find.text('所属文件夹设置…'));
       await tester.pumpAndSettle();
@@ -394,6 +401,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
+    variant: const TargetPlatformVariant({TargetPlatform.iOS}),
   );
 }
 

@@ -299,11 +299,7 @@ class DownloadQueue extends ChangeNotifier {
 
   void remove(DocumentId id) {
     final item = _items[id];
-    if (item == null ||
-        item.finished ||
-        item.state == DownloadQueueState.active) {
-      return;
-    }
+    if (item == null || !item.canRemove) return;
     _persist([], remove: [id]);
     _schedule();
   }
@@ -329,11 +325,7 @@ class DownloadQueue extends ChangeNotifier {
 
   void retry(DocumentId id, {DocumentReplicaId? sourceReplica}) {
     final item = _items[id];
-    if (item == null ||
-        (item.state != DownloadQueueState.needsAttention &&
-            item.state != DownloadQueueState.cancelled)) {
-      return;
-    }
+    if (item == null || !item.canRetry) return;
     final status = offline.status(id);
     final artifact = _protectedArtifact(status);
     if (artifact != null) {

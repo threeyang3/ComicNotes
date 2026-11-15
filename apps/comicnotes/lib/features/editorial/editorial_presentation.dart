@@ -326,7 +326,8 @@ Future<void> showEditorialHelp(BuildContext context, {required int section}) =>
           ],
         ),
         actions: [
-          TextButton(
+          CNDialogAction.primary(
+            autofocus: true,
             onPressed: () => Navigator.pop(context),
             child: const Text('明白了'),
           ),

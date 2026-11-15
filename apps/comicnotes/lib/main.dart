@@ -4,10 +4,12 @@ import 'dart:io';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'app/app_bootstrap.dart';
 import 'app/app_dependencies.dart';
 import 'app/ipad_comicnotes_app.dart';
+import 'app/local_error_log.dart';
 import 'app/workspace_app.dart';
 import 'features/accounts/cloud_accounts.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
@@ -17,7 +19,10 @@ export 'app/comicnotes_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(AppBootstrap(initialize: _initializeApp, errorMessage: _startupError()));
+  unawaited(LocalErrorLog().install(getApplicationCacheDirectory()));
+  runApp(
+    AppBootstrap(initialize: _initializeApp, errorMessage: _startupError()),
+  );
 }
 
 Future<Widget> _initializeApp(
@@ -25,11 +30,15 @@ Future<Widget> _initializeApp(
 ) async {
   await CNNativeGlass.initialize();
   await CNCompactWindowToolbar.initialize();
-  final dependencies = await openAppDependencies(onOfflineRecovery: onOfflineRecovery);
-  if (Platform.isIOS) return IPadComicNotesApp(dependencies: dependencies);
+  final dependencies = await openAppDependencies(
+    onOfflineRecovery: onOfflineRecovery,
+  );
+  if (Platform.isIOS) {
+    return IPadComicNotesApp(dependencies: dependencies);
+  }
   const previewBytes = int.fromEnvironment('MANJIAN_QUARK_PDF_PREVIEW_BYTES');
   if (quarkExperimentEnabled && previewBytes > 0) {
-    WidgetsFlutterBinding.ensureInitialized().addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
     });
   }

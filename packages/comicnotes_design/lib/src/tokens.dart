@@ -43,7 +43,10 @@ enum CNSkin {
   fjord,
   moss,
   lavender,
-  rose;
+  rose,
+  graphite,
+  lagoon,
+  persimmon;
 
   _SkinTones? _tones(bool dark) => switch ((this, dark)) {
     (classic, _) => null,
@@ -57,6 +60,12 @@ enum CNSkin {
     (lavender, true) => _skin(0xFF24202D, 0xFF30283D, 0xFF3B334B, 0xFFC5B1EF),
     (rose, false) => _skin(0xFFF8EFF2, 0xFFF0DFE6, 0xFFFFF8FA, 0xFF8B3D58),
     (rose, true) => _skin(0xFF2B2026, 0xFF382932, 0xFF45333D, 0xFFF3ADC3),
+    (graphite, false) => _skin(0xFFF3F3F3, 0xFFE6E6E6, 0xFFFCFCFC, 0xFF444444),
+    (graphite, true) => _skin(0xFF1D1D1D, 0xFF292929, 0xFF373737, 0xFFD0D0D0),
+    (lagoon, false) => _skin(0xFFEAF5F3, 0xFFD9EDE9, 0xFFF5FCFA, 0xFF07696F),
+    (lagoon, true) => _skin(0xFF172729, 0xFF213538, 0xFF2A4547, 0xFF82D9D4),
+    (persimmon, false) => _skin(0xFFF9EEE7, 0xFFF1DED1, 0xFFFFF7F0, 0xFF963C28),
+    (persimmon, true) => _skin(0xFF2B211D, 0xFF382923, 0xFF49352C, 0xFFF7B398),
   };
 }
 
@@ -84,6 +93,8 @@ class _CNSkinTheme extends ThemeExtension<_CNSkinTheme> {
 /// Semantic surfaces adapt to brightness; artwork retains its colors.
 class CNPalette {
   CNPalette._(this.dark, this.skin) : _colors = skin._tones(dark);
+  factory CNPalette.forSkin(CNSkin skin, {required bool dark}) =>
+      CNPalette._(dark, skin);
   final bool dark;
   final CNSkin skin;
   final _SkinTones? _colors;
@@ -95,6 +106,8 @@ class CNPalette {
     );
   }
 
+  Color get canvas =>
+      _colors?.canvas ?? (dark ? CNColors.canvas : const Color(0xFFFCFCFC));
   Color get sidebar =>
       _colors?.sidebar ?? (dark ? CNColors.sidebar : const Color(0xFFF1F1F3));
   Color get surfaceElevated =>
@@ -303,13 +316,14 @@ abstract final class CNTheme {
     final base = dark();
     const ink = Color(0xFF202024);
     const secondary = Color(0xFF64646B);
+    const surface = Colors.white;
     final theme = base.copyWith(
       brightness: Brightness.light,
       colorScheme: const ColorScheme.light(
         primary: Color(0xFF007AFF),
         onPrimary: Colors.white,
         secondary: Color(0xFF007AFF),
-        surface: Colors.white,
+        surface: surface,
         onSurface: ink,
         onSurfaceVariant: secondary,
         surfaceContainerLow: Color(0xFFF5F5F7),
@@ -317,6 +331,7 @@ abstract final class CNTheme {
         outline: Color(0xFFB8B8C0),
         outlineVariant: Color(0xFFE2E2E7),
       ),
+      canvasColor: surface, // Uncolored Material still uses this fallback.
       scaffoldBackgroundColor: const Color(0xFFFCFCFC),
       dividerColor: const Color(0xFFE2E2E7),
       dividerTheme: const DividerThemeData(

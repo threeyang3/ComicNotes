@@ -9,15 +9,19 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'remote_fixture.dart';
+
 void main() {
-  testWidgets('home scrolls beneath a fixed window search field', (
+  testWidgets('home scrolls beneath a fixed window search button', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(420, 650);
@@ -52,10 +56,10 @@ void main() {
       ComicNotesApp(catalog: catalog, appPreferences: prefs),
     );
     await tester.pumpAndSettle();
-    final field = find.byKey(const ValueKey('global-search-field'));
+    final search = find.byKey(const ValueKey('library-search-button'));
     final home = find.byKey(const ValueKey('library-home-scroll'));
     final title = find.byKey(const ValueKey('home-title'));
-    final fieldBounds = tester.getRect(field);
+    final searchBounds = tester.getRect(search);
     final titleY = tester.getTopLeft(title).dy;
     await tester.dragFrom(
       tester.getTopLeft(home) + const Offset(8, 400),
@@ -63,8 +67,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(title).dy, lessThan(titleY - 50));
-    expect(tester.getRect(field), fieldBounds);
-    expect(field.hitTestable(), findsOneWidget);
+    expect(tester.getRect(search), searchBounds);
+    expect(search.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -101,7 +105,7 @@ void main() {
         id: 'orphan',
         documentId: 'removed',
         pageId: 'original-page',
-        kind: AnnotationKind.bookmark,
+        kind: AnnotationKind.pageNote,
         title: '雨夜与月亮',
         body: '原作失联后继续整理',
         createdAt: DateTime.utc(2026),
@@ -126,6 +130,22 @@ void main() {
       expect(labels.first, '主页');
       expect(labels, isNot(contains('搜索')));
       final field = find.byKey(const ValueKey('global-search-field'));
+      final search = find.byKey(const ValueKey('library-search-button'));
+      final import = find.byKey(const ValueKey('library-import-menu'));
+      expect(find.byType(GlobalSearchPage), findsNothing);
+      expect(field, findsNothing);
+      final searchBounds = tester.getRect(search);
+      final sidebar = find.byKey(const ValueKey('sidebar-collapse'));
+      final sidebarBounds = tester.getRect(sidebar);
+      final importBounds = tester.getRect(import);
+      expect(sidebarBounds.width, lessThan(30));
+      expect(importBounds.left, sidebarBounds.right);
+      expect(searchBounds.left - importBounds.right, inInclusiveRange(0, 7));
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      expect(find.byType(GlobalSearchPage), findsOneWidget);
+      expect(tester.getRect(field).left, searchBounds.left);
+      expect(tester.getRect(field).width, greaterThan(searchBounds.width));
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('library-window-toolbar')),
@@ -135,7 +155,6 @@ void main() {
       );
       final position = tester.getTopLeft(field);
       final element = tester.element(field);
-      expect(find.byType(GlobalSearchPage), findsNothing);
       await tester.enterText(field, '月亮');
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsOneWidget);
@@ -166,8 +185,94 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsNothing);
+      expect(field, findsNothing);
+      expect(search, findsOneWidget);
+      await tester.tap(search);
+      await tester.pumpAndSettle();
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'search opens a page bookmark directly at the saved reader page',
+    (tester) async {
+      tester.view.physicalSize = const Size(1320, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final root = Directory.systemTemp.createTempSync(
+        'manjian-search-bookmark-',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      final file = '${root.path}/test.cbz';
+      File(file).writeAsBytesSync(remoteArchive(count: 3));
+      const id = DocumentId('bookmark-comic');
+      const seriesId = SeriesId('bookmark-series');
+      final original = (await tester.runAsync(
+        () => CbzDocument.open(file, id: id),
+      ))!;
+      addTearDown(original.close);
+      final savedPage = original.pageAt(2);
+      final catalog = MemoryLibraryCatalog([
+        LibraryEntry(
+          series: Series(id: seriesId, title: '查阅原作'),
+          publication: const Publication(
+            id: PublicationId('bookmark-volume'),
+            seriesId: seriesId,
+            title: '第 1 卷',
+          ),
+          document: Document(id: id, format: DocumentFormat.cbz, pageCount: 3),
+        ),
+      ]);
+      final note = Annotation(
+        id: 'search-bookmark',
+        documentId: id,
+        pageId: savedPage.id,
+        pageIndex: savedPage.index,
+        kind: AnnotationKind.bookmark,
+        body: '',
+        title: '仅用于定位的书签',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          annotationStore: MemoryAnnotationStore([note]),
+          openDocument: (_) async => original,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _searchShortcut(tester);
+      await tester.enterText(
+        find.byKey(const ValueKey('global-search-field')),
+        '仅用于定位',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('search-note-search-bookmark')),
+      );
+      final reader = find.byType(ComicReaderScreen);
+      for (var i = 0; i < 100 && reader.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(
+        reader,
+        findsOneWidget,
+        reason: tester
+            .widgetList<Text>(find.byType(Text))
+            .map((text) => text.data)
+            .whereType<String>()
+            .join('\n'),
+      );
+      expect(tester.widget<ComicReaderScreen>(reader).initialPage, 2);
+      expect(find.byType(NoteComposer), findsNothing);
+      expect(catalog.browseDocument(id)!.progress, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
@@ -182,7 +287,7 @@ void main() {
         id: 'note',
         documentId: 'removed',
         pageId: 'p',
-        kind: AnnotationKind.bookmark,
+        kind: AnnotationKind.pageNote,
         title: '草稿',
         body: '已保存',
         createdAt: DateTime.utc(2026),
@@ -251,7 +356,7 @@ void main() {
           id: 'native-draft',
           documentId: 'gone',
           pageId: 'p',
-          kind: AnnotationKind.bookmark,
+          kind: AnnotationKind.pageNote,
           body: '保存的感想',
           createdAt: DateTime.utc(2026),
           updatedAt: DateTime.utc(2026),
@@ -264,7 +369,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('global-search-field')));
+        await tester.tap(find.byKey(const ValueKey('library-search-button')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const ValueKey('global-search-field')),
@@ -326,7 +431,7 @@ void main() {
           id: 'rain-note',
           documentId: 'rain-book',
           pageId: 'page',
-          kind: AnnotationKind.bookmark,
+          kind: AnnotationKind.pageNote,
           title: '雨夜中的告别',
           body: '这一页的留白让告别显得很安静。',
           tags: ['构图', '情绪'],

@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'dart:collection';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'cancellation.dart';
+import 'persistent_range_cache.dart';
 import 'random_access_data_source.dart';
+import 'source_exception.dart';
 
 /// Bounded LRU block cache with shared loads and contiguous-miss coalescing.
-/// Only blocks intersecting the requested range are loaded. Batches remain at
-/// most four blocks and within cache capacity; cancellation is caller-local.
+/// Requests load only intersecting blocks. Batches fit within cache capacity,
+/// with at most four blocks per batch by default.
 final class CachedRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
@@ -17,6 +20,9 @@ final class CachedRandomAccessDataSource
     this._upstream, {
     this.blockSize = 256 * 1024,
     this.maxCachedBytes = 32 * 1024 * 1024,
+    this.persistentCache,
+    this.persistentIdentity,
+    CancellationToken? ownerCancellation,
   }) {
     if (blockSize <= 0) throw ArgumentError.value(blockSize, 'blockSize');
     if (maxCachedBytes < blockSize) {
@@ -26,18 +32,30 @@ final class CachedRandomAccessDataSource
         'Must hold at least one cache block',
       );
     }
+    _stopOnOwnerCancel = ownerCancellation?.onCancel(_lifetime.cancel);
   }
 
   final RandomAccessDataSource _upstream;
   final int blockSize;
   final int maxCachedBytes;
+  final PersistentRangeCache? persistentCache;
+  final String? persistentIdentity;
   final LinkedHashMap<int, Uint8List> _blocks = LinkedHashMap();
   final Map<int, Future<Uint8List>> _inFlight = {};
+  final _lifetime = CancellationController();
+  late final void Function()? _stopOnOwnerCancel;
   int _cachedBytes = 0;
   int? _length;
   Future<int>? _lengthInFlight;
   Future<void>? _closeFuture;
   bool _closed = false;
+  PersistentRangeCacheSession? _disk;
+
+  /// Counts compressed/source bytes, not decoded image memory or HTTP metadata.
+  int get persistentHitBytes => _disk?.hitBytes ?? 0;
+  int get persistentHitBlocks => _disk?.hitBlocks ?? 0;
+  int upstreamReadBytes = 0;
+  int upstreamReadRequests = 0;
 
   @override
   Future<String?> contentRevision() async {
@@ -62,17 +80,41 @@ final class CachedRandomAccessDataSource
     if (cached != null) return cached;
     final pending = _lengthInFlight;
     if (pending != null) return pending;
-    final task = Future<int>.sync(_upstream.length).then((value) {
-      _ensureOpen();
-      if (value < 0) throw StateError('Source returned a negative length');
-      return _length = value;
-    });
+    final task = _loadLength();
     _lengthInFlight = task;
     try {
       return await task;
     } finally {
       if (identical(_lengthInFlight, task)) _lengthInFlight = null;
     }
+  }
+
+  Future<int> _loadLength() async {
+    final cache = persistentCache;
+    final input = _upstream;
+    // Only this explicit capability promises a fresh, strong content version.
+    // Generic contentRevision() may contain an mtime or a reused link revision.
+    final revision = cache != null && input is InitialSourceRevision
+        ? await _lifetime.token.wait(input.initialContentRevision())
+        : null;
+    _ensureOpen();
+    final value = await input.length();
+    _ensureOpen();
+    if (value < 0) throw StateError('Source returned a negative length');
+    if (cache != null && revision != null && revision.isNotEmpty) {
+      final session = await cache.open(
+        identity: jsonEncode([persistentIdentity, input.identifier]),
+        revision: revision,
+        length: value,
+        blockSize: blockSize,
+      );
+      if (_closed) {
+        await session.close();
+        _ensureOpen();
+      }
+      _disk = session;
+    }
+    return _length = value;
   }
 
   @override
@@ -84,9 +126,13 @@ final class CachedRandomAccessDataSource
     int offset,
     int maxLength, {
     CancellationToken? cancellation,
+    int maxBlocksPerBatch = 4,
   }) async {
     _ensureOpen();
     cancellation?.throwIfCancelled();
+    if (maxBlocksPerBatch <= 0) {
+      throw ArgumentError.value(maxBlocksPerBatch, 'maxBlocksPerBatch');
+    }
     if (offset < 0 || maxLength < 0) {
       throw RangeError('Negative read range: offset=$offset length=$maxLength');
     }
@@ -104,12 +150,15 @@ final class CachedRandomAccessDataSource
     final output = Uint8List(targetLength);
     var written = 0;
     final lastBlock = (offset + targetLength - 1) ~/ blockSize;
+    final batchBlocks = math.min(
+      maxBlocksPerBatch,
+      maxCachedBytes ~/ blockSize,
+    );
     while (written < targetLength) {
       _ensureOpen();
       cancellation?.throwIfCancelled();
       final firstBlock = (offset + written) ~/ blockSize;
-      final count = math.min(4, maxCachedBytes ~/ blockSize);
-      final endBlock = math.min(lastBlock, firstBlock + count - 1);
+      final endBlock = math.min(lastBlock, firstBlock + batchBlocks - 1);
       final blocks = await _batch(firstBlock, endBlock, sourceLength);
       _ensureOpen();
       cancellation?.throwIfCancelled();
@@ -168,23 +217,64 @@ final class CachedRandomAccessDataSource
     int sourceLength,
   ) async {
     final first = loads.keys.first;
-    final start = first * blockSize;
-    final count =
-        math.min((loads.keys.last + 1) * blockSize, sourceLength) - start;
     try {
-      final bytes = await _upstream.readExact(start, count);
-      for (final entry in loads.entries) {
-        final begin = (entry.key - first) * blockSize;
-        final block = bytes.sublist(
-          begin,
-          math.min(begin + blockSize, bytes.length),
+      final disk = _disk;
+      final cached = disk == null
+          ? List<Uint8List?>.filled(loads.length, null)
+          : await Future.wait([
+              for (final index in loads.keys)
+                disk.read(
+                  index,
+                  math.min(blockSize, sourceLength - index * blockSize),
+                ),
+            ]);
+      _ensureOpen();
+      var index = first;
+      while (index <= loads.keys.last) {
+        final hit = cached[index - first];
+        if (hit != null) {
+          _insert(index, hit);
+          loads[index]!.complete(hit);
+          index++;
+          continue;
+        }
+        // Keep neighboring disk misses coalesced, just like memory misses.
+        final beginBlock = index;
+        while (index <= loads.keys.last && cached[index - first] == null) {
+          index++;
+        }
+        final start = beginBlock * blockSize;
+        final count = math.min(index * blockSize, sourceLength) - start;
+        _ensureOpen();
+        final bytes = await _upstream.readExact(
+          start,
+          count,
+          cancellation: _lifetime.token,
         );
-        _insert(entry.key, block);
-        entry.value.complete(block);
+        upstreamReadRequests++;
+        upstreamReadBytes += bytes.length;
+        final singleBlock = index == beginBlock + 1;
+        for (var block = beginBlock; block < index; block++) {
+          final begin = (block - beginBlock) * blockSize;
+          // readExact returns an owned buffer. Split larger reads so each
+          // cached block can be evicted without retaining the other blocks.
+          final bytesForBlock = singleBlock
+              ? bytes
+              : bytes.sublist(begin, math.min(begin + blockSize, bytes.length));
+          _insert(block, bytesForBlock);
+          if (!_closed) disk?.write(block, bytesForBlock);
+          loads[block]!.complete(bytesForBlock);
+        }
       }
     } catch (error, stack) {
+      final failure =
+          _closed &&
+              error is SourceException &&
+              error.kind == SourceErrorKind.cancelled
+          ? StateError('Data source is closed')
+          : error;
       for (final completion in loads.values) {
-        if (!completion.isCompleted) completion.completeError(error, stack);
+        if (!completion.isCompleted) completion.completeError(failure, stack);
       }
     } finally {
       for (final entry in loads.entries) {
@@ -214,6 +304,10 @@ final class CachedRandomAccessDataSource
     final completion = Completer<void>();
     _closeFuture = completion.future;
     _closed = true;
+    // Version initialization may be fetching a link. Stop this wait first so
+    // close reaches the owner transport instead of waiting for its timeout.
+    _stopOnOwnerCancel?.call();
+    _lifetime.cancel();
     unawaited(_finishClose(completion));
     return completion.future;
   }
@@ -229,14 +323,32 @@ final class CachedRandomAccessDataSource
       ]);
       _blocks.clear();
       _cachedBytes = 0;
-      await _upstream.close();
+      try {
+        await _disk?.close();
+      } finally {
+        await _upstream.close();
+      }
       completion.complete();
     } catch (error, stack) {
       completion.completeError(error, stack);
+    } finally {
+      try {
+        persistentCache?.onReadSummary?.call(
+          RangeCacheReadSummary(
+            versioned: _disk != null,
+            diskHitBytes: persistentHitBytes,
+            sourceReadBytes: upstreamReadBytes,
+            sourceReadRanges: upstreamReadRequests,
+          ),
+        );
+      } catch (_) {
+        // Optional diagnostics cannot change the reader's close result.
+      }
     }
   }
 
   void _ensureOpen() {
     if (_closed) throw StateError('Data source is closed');
+    _lifetime.token.throwIfCancelled();
   }
 }
