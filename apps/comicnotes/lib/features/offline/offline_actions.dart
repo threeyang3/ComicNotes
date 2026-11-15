@@ -60,6 +60,7 @@ class OfflineActions extends StatefulWidget {
     this.compact = false,
     this.iconOnly = false,
     this.showRemoveAction = true,
+    this.compactActionSize,
   });
   final OfflineCoordinator coordinator;
   final DownloadQueue? queue;
@@ -67,6 +68,7 @@ class OfflineActions extends StatefulWidget {
   final bool compact;
   final bool iconOnly;
   final bool showRemoveAction;
+  final double? compactActionSize;
   @override
   State<OfflineActions> createState() => _OfflineActionsState();
 }
@@ -230,6 +232,11 @@ class _OfflineActionsState extends State<OfflineActions> {
           message != null ||
           item != null ||
           (phase != null && phase != OfflinePhase.completed);
+      final buttonStyle = CNCompactWindowToolbar.buttonStyle(
+        context,
+        foregroundColor: CNPalette.of(context).accent,
+      );
+      final actionSize = widget.compactActionSize;
       return Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: [
@@ -249,10 +256,16 @@ class _OfflineActionsState extends State<OfflineActions> {
                   ? '$actionLabel · ${message ?? label}'
                   : actionLabel,
               onPressed: action,
-              style: CNCompactWindowToolbar.buttonStyle(
-                context,
-                foregroundColor: CNPalette.of(context).accent,
-              ),
+              style: actionSize == null
+                  ? buttonStyle
+                  : buttonStyle.copyWith(
+                      fixedSize: WidgetStatePropertyAll(
+                        Size.square(actionSize),
+                      ),
+                      minimumSize: WidgetStatePropertyAll(
+                        Size.square(actionSize),
+                      ),
+                    ),
               icon: Icon(actionIcon, size: 16),
             )
           else

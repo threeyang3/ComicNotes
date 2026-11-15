@@ -5138,6 +5138,7 @@ class _SeriesDetailScreen extends StatelessWidget {
 
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
+    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
     final buttonStyle = mac
         ? macLibraryIconStyle(context)
         : compactToolbar
@@ -5168,7 +5169,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     ];
     return Scaffold(
       primary: !compactToolbar,
-      extendBodyBehindAppBar: !mac || !compactToolbar,
+      extendBodyBehindAppBar: !iPad && (!mac || !compactToolbar),
       appBar: compactToolbar
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
@@ -5227,7 +5228,11 @@ class _SeriesDetailScreen extends StatelessWidget {
               builder: (context, constraints) {
                 final width = constraints.maxWidth.clamp(0.0, 960.0);
                 final compact = width < 650;
-                final railWidth = (width * .25).clamp(152.0, 208.0);
+                final railWidth = iPad
+                    ? (width * .21).clamp(124.0, 164.0)
+                    : (width * .25).clamp(152.0, 208.0);
+                final railInset = iPad ? 12.0 : 16.0;
+                final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
                 final header = SliverToBoxAdapter(
                   child: SeriesDetailHeader(
                     wantToRead: wantToRead,
@@ -5253,7 +5258,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                 final synopsis = SliverToBoxAdapter(
                   key: const ValueKey('series-description'),
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 8),
+                    padding: EdgeInsets.only(
+                      top: iPad ? 12 : 16,
+                      bottom: iPad ? 4 : 8,
+                    ),
                     child: SeriesSynopsis(description: description),
                   ),
                 );
@@ -5282,7 +5290,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                             ),
                           ),
                           child: Padding(
-                            padding: const EdgeInsets.only(right: 16),
+                            padding: EdgeInsets.only(right: railInset),
                             child: coverRail,
                           ),
                         ),
@@ -5334,28 +5342,22 @@ class _SeriesDetailScreen extends StatelessWidget {
                           builder: (context, constraints) {
                             if (preferences.seriesVolumeLayout.galleryCoverWidth
                                 case final target?) {
-                              const gap = 12.0;
+                              final gap = iPad ? 10.0 : 12.0;
+                              final targetWidth = iPad ? target * .88 : target;
                               final columns = math.max(
                                 1,
                                 ((constraints.crossAxisExtent + gap) /
-                                        (target + gap))
+                                        (targetWidth + gap))
                                     .floor(),
                               );
                               final width = math.min(
-                                target * 1.15,
+                                targetWidth * 1.15,
                                 (constraints.crossAxisExtent -
                                         gap * (columns - 1)) /
                                     columns,
                               );
                               final posterHeight =
                                   width / CNLayout.posterAspectRatio;
-                              // The iPad overlay can hold three 44 pt controls,
-                              // a local marker, and the reading progress insets.
-                              final coverHeight =
-                                  Theme.of(context).platform ==
-                                      TargetPlatform.iOS
-                                  ? math.max(posterHeight, 160.0)
-                                  : posterHeight;
                               final trailing =
                                   constraints.crossAxisExtent -
                                   width * columns -
@@ -5371,8 +5373,14 @@ class _SeriesDetailScreen extends StatelessWidget {
                                         crossAxisSpacing: gap,
                                         mainAxisSpacing: gap,
                                         mainAxisExtent:
-                                            coverHeight +
-                                            _volumeGalleryTagHeight(context),
+                                            posterHeight +
+                                            (iPad
+                                                ? _iPadGalleryCaptionHeight(
+                                                    context,
+                                                  )
+                                                : _volumeGalleryTagHeight(
+                                                    context,
+                                                  )),
                                       ),
                                   itemCount: visibleDocuments.length,
                                   findChildIndexCallback: (key) =>
@@ -5451,11 +5459,11 @@ class _SeriesDetailScreen extends StatelessWidget {
                         slivers: [
                           SliverPadding(
                             padding: EdgeInsets.fromLTRB(
-                              compact ? 16 : 24,
+                              contentInset,
                               mac && compactToolbar
                                   ? 12
                                   : MediaQuery.paddingOf(context).top,
-                              compact ? 16 : 24,
+                              contentInset,
                               32,
                             ),
                             sliver: compact
@@ -5463,7 +5471,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     slivers: [
                                       header,
                                       SliverPadding(
-                                        padding: const EdgeInsets.only(top: 16),
+                                        padding: EdgeInsets.only(
+                                          top: iPad ? 10 : 16,
+                                        ),
                                         sliver: rail,
                                       ),
                                       if (description.isNotEmpty &&
@@ -5490,14 +5500,14 @@ class _SeriesDetailScreen extends StatelessWidget {
                                 : SliverCrossAxisGroup(
                                     slivers: [
                                       SliverConstrainedCrossAxis(
-                                        maxExtent: railWidth + 16,
+                                        maxExtent: railWidth + railInset,
                                         sliver: rail,
                                       ),
                                       SliverCrossAxisExpanded(
                                         flex: 1,
                                         sliver: SliverPadding(
-                                          padding: const EdgeInsets.only(
-                                            left: 20,
+                                          padding: EdgeInsets.only(
+                                            left: iPad ? 14 : 20,
                                           ),
                                           sliver: SliverMainAxisGroup(
                                             slivers: [
@@ -5654,6 +5664,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   ) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
@@ -5694,6 +5705,8 @@ class _SeriesDetailScreen extends StatelessWidget {
           tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
           style: mac
               ? macLibraryIconStyle(context, size: const Size.square(32))
+              : touch
+              ? seriesVolumeTouchStyle(context)
               : CNCompactWindowToolbar.buttonStyle(context),
           onPressed: () =>
               saveDisplaySetting(appPreferences.toggleSeriesVolumeView),
@@ -5763,10 +5776,16 @@ class _SeriesDetailScreen extends StatelessWidget {
           IconButton(
             tooltip: '上一组卷册',
             padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 28, height: 32),
+            visualDensity: touch
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: touch
+                ? const BoxConstraints.tightFor(width: 44, height: 44)
+                : const BoxConstraints.tightFor(width: 28, height: 32),
             style: mac
                 ? macLibraryIconStyle(context, size: const Size(28, 32))
+                : touch
+                ? seriesVolumeTouchStyle(context)
                 : IconButton.styleFrom(
                     foregroundColor: palette.textSecondary,
                     hoverColor: palette.hover,
@@ -5779,10 +5798,16 @@ class _SeriesDetailScreen extends StatelessWidget {
           IconButton(
             tooltip: '下一组卷册',
             padding: EdgeInsets.zero,
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints.tightFor(width: 28, height: 32),
+            visualDensity: touch
+                ? VisualDensity.standard
+                : VisualDensity.compact,
+            constraints: touch
+                ? const BoxConstraints.tightFor(width: 44, height: 44)
+                : const BoxConstraints.tightFor(width: 28, height: 32),
             style: mac
                 ? macLibraryIconStyle(context, size: const Size(28, 32))
+                : touch
+                ? seriesVolumeTouchStyle(context)
                 : IconButton.styleFrom(
                     foregroundColor: palette.textSecondary,
                     hoverColor: palette.hover,
@@ -5849,7 +5874,7 @@ class _SeriesDetailScreen extends StatelessWidget {
               final compact = constraints.maxWidth < 560;
               final controlRow = controls(compact: compact);
               const key = ValueKey('series-volume-toolbar');
-              if (mac && constraints.maxWidth < 360) {
+              if ((mac || touch) && constraints.maxWidth < 360) {
                 return Column(
                   key: key,
                   spacing: 6,
@@ -5889,7 +5914,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                     onPressed: () =>
                         onEditionFilterChanged(const SeriesEditionFilter.all()),
                     style: TextButton.styleFrom(
-                      minimumSize: const Size(0, 26),
+                      minimumSize: Size(0, touch ? 44 : 26),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       textStyle: const TextStyle(fontSize: 11),
@@ -5908,6 +5933,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   Widget _shelfMenu(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final selectedShelves = seriesShelves.toSet();
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
@@ -5918,6 +5944,8 @@ class _SeriesDetailScreen extends StatelessWidget {
       style: compact
           ? (mac
                 ? macLibraryIconStyle(context)
+                : touch
+                ? seriesVolumeTouchStyle(context)
                 : CNCompactWindowToolbar.buttonStyle(context))
           : null,
       borderRadius: mac
@@ -5934,7 +5962,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         if (shelves.isNotEmpty) const PopupMenuDivider(height: 8),
         PopupMenuItem(
           value: onCreateShelf,
-          height: 30,
+          height: touch ? 44 : 30,
           padding: const EdgeInsets.symmetric(horizontal: 12),
           child: const Row(
             children: [
@@ -5998,18 +6026,21 @@ class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
   }
 
   @override
-  Widget build(BuildContext context) => RawScrollbar(
-    key: const ValueKey('series-detail-scrollbar'),
-    controller: _controller,
-    thumbVisibility: true,
-    interactive: true,
-    scrollbarOrientation: ScrollbarOrientation.right,
-    crossAxisMargin: 0,
-    mainAxisMargin: 4,
-    thickness: 6,
-    radius: const Radius.circular(3),
-    child: widget.builder(_controller),
-  );
+  Widget build(BuildContext context) {
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    return RawScrollbar(
+      key: const ValueKey('series-detail-scrollbar'),
+      controller: _controller,
+      thumbVisibility: !touch,
+      interactive: true,
+      scrollbarOrientation: ScrollbarOrientation.right,
+      crossAxisMargin: 0,
+      mainAxisMargin: 4,
+      thickness: touch ? 4 : 6,
+      radius: Radius.circular(touch ? 2 : 3),
+      child: widget.builder(_controller),
+    );
+  }
 }
 
 class _VolumePairKey extends ValueKey<DocumentId> {
@@ -6018,6 +6049,13 @@ class _VolumePairKey extends ValueKey<DocumentId> {
 
 double _volumeGalleryTagHeight(BuildContext context) =>
     MediaQuery.textScalerOf(context).scale(10.5) * 1.2 + 9;
+
+double _iPadGalleryCaptionHeight(BuildContext context) => math.max(
+  44,
+  _volumeGalleryTagHeight(context) +
+      MediaQuery.textScalerOf(context).scale(13) * 1.2 +
+      5,
+);
 
 class _SeriesVolumeRow extends StatelessWidget {
   final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
@@ -6099,6 +6137,7 @@ class _SeriesVolumeRow extends StatelessWidget {
 
   Widget _buildCard(BuildContext context, bool showDetails) {
     final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final fullTitle = publicationFullName(entry);
     final editions = editionLabelsForEntry(entry);
@@ -6124,7 +6163,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         ? (savedPage + 1).clamp(1, pageCount)
         : null;
     final details = [
-      if (tinted) readingStatus,
+      if (touch || tinted) readingStatus,
+      if (touch && !unavailable && (imported || downloaded)) '离线可读',
       if (currentPage == null && pageCount > 0) '$pageCount 页',
     ].join(' · ');
     final readColor = Theme.of(context).brightness == Brightness.dark
@@ -6143,8 +6183,8 @@ class _SeriesVolumeRow extends StatelessWidget {
     final coverHeight = compact
         ? 50.0
         : comfortable
-        ? 96.0
-        : 84.0;
+        ? (touch ? 86.0 : 96.0)
+        : (touch ? 74.0 : 84.0);
     const detailFontSize = 11.0;
     const detailLineHeight = 1.25;
     final detailStyle = TextStyle(
@@ -6159,22 +6199,18 @@ class _SeriesVolumeRow extends StatelessWidget {
                     : '准备页数与封面 · 点击优先打开')
               : '解析失败 · 点击重试')
         : null;
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
-    final detailsSize = Size.square(touch ? 44 : 22);
+    const detailsSize = Size.square(22);
     ButtonStyle actionStyle({Color? foregroundColor}) {
-      final style = CNCompactWindowToolbar.buttonStyle(
-        context,
-        foregroundColor: foregroundColor,
-      );
-      if (!touch) return style;
-      return style.copyWith(
-        fixedSize: const WidgetStatePropertyAll(Size.square(44)),
-        minimumSize: const WidgetStatePropertyAll(Size.square(44)),
-      );
+      return touch
+          ? seriesVolumeTouchStyle(context, foreground: foregroundColor)
+          : CNCompactWindowToolbar.buttonStyle(
+              context,
+              foregroundColor: foregroundColor,
+            );
     }
 
     final canShowDetails = selected == null && canShowBookMetadata(entry);
-    final metadataAction = showDetails && canShowDetails
+    final metadataAction = !touch && showDetails && canShowDetails
         ? SizedBox.square(
             dimension: detailsSize.width,
             child: IconButton(
@@ -6209,7 +6245,9 @@ class _SeriesVolumeRow extends StatelessWidget {
       selectedIcon: const Icon(CupertinoIcons.circle_filled, size: 14),
     );
     final Widget? storageAction;
-    if (showUpload) {
+    if (showUpload && touch) {
+      storageAction = null;
+    } else if (showUpload) {
       storageAction = onUpload != null
           ? IconButton(
               tooltip: '上传到百度网盘',
@@ -6241,6 +6279,7 @@ class _SeriesVolumeRow extends StatelessWidget {
         compact: true,
         iconOnly: true,
         showRemoveAction: false,
+        compactActionSize: touch ? 44 : null,
       );
     } else {
       storageAction = null;
@@ -6275,15 +6314,41 @@ class _SeriesVolumeRow extends StatelessWidget {
             child: child,
           )
         : child;
-    final trailingActions = VolumeCardActions(
-      reserveDetails: canShowDetails,
-      compact: compact,
-      details: decorateAction(metadataAction),
-      readStatus: tinted ? null : decorateAction(readAction),
-      storage: decorateAction(storageAction),
-      local: decorateAction(localMark),
-      selection: decorateAction(selectionMark),
-    );
+    final trailingActions = touch
+        ? VolumeCardActions(
+            horizontal: true,
+            details: CNPopupMenuButton<String>(
+              tooltip: '本卷更多操作',
+              padding: EdgeInsets.zero,
+              position: PopupMenuPosition.under,
+              style: actionStyle(),
+              icon: gallery
+                  ? DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: palette.surfaceElevated.withValues(alpha: .95),
+                        borderRadius: CNRadius.control,
+                      ),
+                      child: const SizedBox.square(
+                        dimension: 25,
+                        child: Icon(CupertinoIcons.ellipsis, size: 16),
+                      ),
+                    )
+                  : const Icon(CupertinoIcons.ellipsis, size: 18),
+              itemBuilder: _menuItems,
+              onSelected: (value) => _select(context, value),
+            ),
+            storage: gallery ? null : storageAction,
+            selection: decorateAction(selectionMark),
+          )
+        : VolumeCardActions(
+            reserveDetails: canShowDetails,
+            compact: compact,
+            details: decorateAction(metadataAction),
+            readStatus: tinted ? null : decorateAction(readAction),
+            storage: decorateAction(storageAction),
+            local: decorateAction(localMark),
+            selection: decorateAction(selectionMark),
+          );
     final cover = ComicCover(
       title: entry.publication.title,
       document: entry.document,
@@ -6309,18 +6374,27 @@ class _SeriesVolumeRow extends StatelessWidget {
                   onTap: onTap,
                 ),
               ),
-              SizedBox(
-                height: _volumeGalleryTagHeight(context),
-                child: Align(
-                  alignment: Alignment.bottomLeft,
-                  child: EditionTags.labels(editions, compact: true),
+              if (touch)
+                _iPadGalleryCaption(
+                  context,
+                  title: title,
+                  editions: editions,
+                  status: unavailable ? '暂不可读' : readingStatus,
+                  storageAction: selected == null ? storageAction : null,
+                )
+              else
+                SizedBox(
+                  height: _volumeGalleryTagHeight(context),
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    child: EditionTags.labels(editions, compact: true),
+                  ),
                 ),
-              ),
             ],
           )
         : LayoutBuilder(
             builder: (context, constraints) {
-              final verticalPadding = compact ? 3.0 : 6.0;
+              final verticalPadding = compact ? 3.0 : (touch ? 5.0 : 6.0);
               final minimumHeight = math.max(
                 coverHeight,
                 trailingActions.minimumHeightFor(context),
@@ -6361,12 +6435,14 @@ class _SeriesVolumeRow extends StatelessWidget {
                         constraints: BoxConstraints(minHeight: contentHeight),
                         child: Padding(
                           padding: EdgeInsets.only(
-                            top: compact ? 0 : 10,
-                            bottom: editions.isNotEmpty && !compact ? 4 : 0,
+                            top: compact || touch ? 0 : 10,
+                            bottom: editions.isNotEmpty && !compact && !touch
+                                ? 4
+                                : 0,
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: compact
+                            mainAxisAlignment: compact || touch
                                 ? MainAxisAlignment.center
                                 : MainAxisAlignment.spaceBetween,
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -6462,6 +6538,10 @@ class _SeriesVolumeRow extends StatelessWidget {
                                                 LibraryFileAvailability
                                                     .disconnected
                                             ? '暂不可读 · 来源账号未连接'
+                                            : touch
+                                            ? (entry.isSyncedOnly
+                                                  ? '已同步 · 此设备暂不可读'
+                                                  : '此设备暂不可读')
                                             : entry.originLocations.isNotEmpty
                                             ? '暂不可读 · ${entry.originLocations.first}'
                                             : entry.isSyncedOnly
@@ -6512,6 +6592,71 @@ class _SeriesVolumeRow extends StatelessWidget {
     );
   }
 
+  Widget _iPadGalleryCaption(
+    BuildContext context, {
+    required String title,
+    required List<String> editions,
+    required String status,
+    Widget? storageAction,
+  }) {
+    final palette = CNPalette.of(context);
+    return SizedBox(
+      height: _iPadGalleryCaptionHeight(context),
+      child: Row(
+        children: [
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.2,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          status,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            height: 1.2,
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                      if (editions.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        Flexible(
+                          flex: 2,
+                          child: EditionTags.labels(editions, compact: true),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (storageAction != null)
+            SizedBox.square(dimension: 44, child: Center(child: storageAction)),
+        ],
+      ),
+    );
+  }
+
   Widget _galleryCover(
     BuildContext context, {
     required String title,
@@ -6522,6 +6667,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required VoidCallback? onTap,
   }) {
     final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return Semantics(
       label: title,
       checked: selected,
@@ -6551,8 +6697,8 @@ class _SeriesVolumeRow extends StatelessWidget {
                   ),
                 ),
               PositionedDirectional(
-                top: 5,
-                end: 5,
+                top: touch ? 0 : 5,
+                end: touch ? 0 : 5,
                 bottom: progress == null ? 5 : 9,
                 child: Align(alignment: Alignment.topCenter, child: actions),
               ),
@@ -6598,6 +6744,8 @@ class _SeriesVolumeRow extends StatelessWidget {
         onEditEditorial?.call();
       case 'sendKindle':
         onSendToKindle?.call();
+      case 'uploadBaidu':
+        onUpload?.call();
       case 'bookMetadata':
         showBookMetadata(
           context,
@@ -6670,6 +6818,10 @@ class _SeriesVolumeRow extends StatelessWidget {
           ),
         if (canShowBookMetadata(entry))
           ('bookMetadata', '文件详情…', CupertinoIcons.info_circle),
+        if (Theme.of(context).platform == TargetPlatform.iOS &&
+            showUpload &&
+            onUpload != null)
+          ('uploadBaidu', '上传到百度网盘', CupertinoIcons.cloud_upload),
         if (remoteRelocationAction?.call(entry) case final relocation?)
           ('relocateRemote', relocation.label, CupertinoIcons.link),
       ])

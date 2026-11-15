@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 class VolumeCardActions extends StatelessWidget {
@@ -5,6 +7,7 @@ class VolumeCardActions extends StatelessWidget {
     super.key,
     this.reserveDetails = false,
     this.compact = false,
+    this.horizontal = false,
     this.details,
     this.readStatus,
     this.storage,
@@ -12,7 +15,7 @@ class VolumeCardActions extends StatelessWidget {
     this.local,
   });
 
-  final bool reserveDetails, compact;
+  final bool reserveDetails, compact, horizontal;
   final Widget? details, readStatus, storage, selection, local;
 
   static const _controlSize = 30.0;
@@ -36,9 +39,16 @@ class VolumeCardActions extends StatelessWidget {
           ];
   }
 
-  double minimumHeightFor(BuildContext context) => _slots(
-    touch: Theme.of(context).platform == TargetPlatform.iOS,
-  ).fold(0.0, (height, slot) => height + slot.height);
+  double minimumHeightFor(BuildContext context) => _minimumHeight(
+    _slots(touch: Theme.of(context).platform == TargetPlatform.iOS),
+  );
+
+  double _minimumHeight(List<({Widget? child, double height})> slots) =>
+      slots.fold(
+        0.0,
+        (height, slot) =>
+            horizontal ? math.max(height, slot.height) : height + slot.height,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -47,27 +57,28 @@ class VolumeCardActions extends StatelessWidget {
     if (slots.isEmpty) return const SizedBox.shrink();
     final width = touch ? _touchSize : _controlSize;
     final gap = compact ? 2.0 : _preferredGap;
-    final minimumHeight = slots.fold(
-      0.0,
-      (height, slot) => height + slot.height,
-    );
-    final height = minimumHeight + gap * (slots.length - 1);
+    const key = ValueKey('volume-card-actions');
+    final children = [
+      for (final slot in slots)
+        SizedBox(
+          width: width,
+          height: slot.height,
+          child: Center(child: slot.child),
+        ),
+    ];
+    if (horizontal) {
+      return Row(key: key, mainAxisSize: MainAxisSize.min, children: children);
+    }
+    final height = _minimumHeight(slots) + gap * (slots.length - 1);
     // The parent bounds the height, so spaceBetween reduces gaps before
     // there is any pressure on the fixed-size controls.
     return SizedBox(
       width: width,
       height: height,
       child: Column(
-        key: const ValueKey('volume-card-actions'),
+        key: key,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (final slot in slots)
-            SizedBox(
-              width: width,
-              height: slot.height,
-              child: Center(child: slot.child),
-            ),
-        ],
+        children: children,
       ),
     );
   }

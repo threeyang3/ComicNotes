@@ -1,3 +1,4 @@
+import 'dart:math' show min;
 import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/cupertino.dart'
@@ -13,6 +14,10 @@ import 'modal_activity.dart';
 import 'native_glass.dart';
 
 final _menuOwners = Expando<Object>('comicnotes-menu-owner');
+
+bool _hasRegularIOSMenuViewport(BuildContext context) =>
+    Theme.of(context).platform == TargetPlatform.iOS &&
+    MediaQuery.sizeOf(context).shortestSide >= 600;
 
 String _menuText(Widget? child, BuildContext context) {
   if (child is Text) return child.data ?? child.textSpan?.toPlainText() ?? '';
@@ -94,6 +99,42 @@ List<PopupMenuEntry<T>> _desktopEntries<T>(
   ];
 }
 
+List<PopupMenuEntry<T>> _tabletEntries<T>(List<PopupMenuEntry<T>> items) => [
+  for (final item in items)
+    if (item is CheckedPopupMenuItem<T> &&
+        item.height < 44 &&
+        item.runtimeType == CheckedPopupMenuItem<T>)
+      CheckedPopupMenuItem<T>(
+        key: item.key,
+        value: item.value,
+        checked: item.checked,
+        enabled: item.enabled,
+        onTap: item.onTap,
+        height: 44,
+        padding: item.padding,
+        labelTextStyle: item.labelTextStyle,
+        mouseCursor: item.mouseCursor,
+        child: item.child,
+      )
+    else if (item is PopupMenuItem<T> &&
+        item.height < 44 &&
+        {PopupMenuItem<T>, CNCheckedMenuItem<T>}.contains(item.runtimeType))
+      PopupMenuItem<T>(
+        key: item.key,
+        value: item.value,
+        enabled: item.enabled,
+        onTap: item.onTap,
+        height: 44,
+        padding: item.padding,
+        textStyle: item.textStyle,
+        labelTextStyle: item.labelTextStyle,
+        mouseCursor: item.mouseCursor,
+        child: item.child,
+      )
+    else
+      item,
+];
+
 /// Routes own input and focus. Do not call NSMenu.popUp across a platform
 /// channel: firstResponder restoration alone cannot repair consumed releases.
 Future<T?> cnShowMenu<T>({
@@ -127,7 +168,10 @@ Future<T?> cnShowMenu<T>({
       final supported = items.every(
         (item) => item is PopupMenuItem<T> || item is PopupMenuDivider,
       );
-      if (platform == TargetPlatform.iOS && supported) {
+      final anchoredTablet =
+          _hasRegularIOSMenuViewport(context) &&
+          (position != null || globalPosition != null);
+      if (platform == TargetPlatform.iOS && supported && !anchoredTablet) {
         final selected = await showCupertinoModalPopup<int>(
           context: context,
           useRootNavigator: useRootNavigator,
@@ -181,7 +225,20 @@ Future<T?> cnShowMenu<T>({
             overlay.globalToLocal(globalPosition ?? Offset.zero) & Size.zero,
             overlay.size,
           );
-      final entries = _desktopEntries(context, items);
+      final entries = anchoredTablet
+          ? _tabletEntries(items)
+          : _desktopEntries(context, items);
+      final popupConstraints = anchoredTablet
+          ? (constraints ?? const BoxConstraints(minWidth: 168, maxWidth: 300))
+                .enforce(
+                  BoxConstraints(
+                    maxHeight: min(
+                      540,
+                      MediaQuery.sizeOf(context).height * .72,
+                    ),
+                  ),
+                )
+          : constraints;
       final mac = platform == TargetPlatform.macOS;
       final selected = mac && !kIsWeb && CNNativeGlass.available
           ? await navigator.push<T>(
@@ -222,9 +279,13 @@ Future<T?> cnShowMenu<T>({
               shadowColor: shadowColor,
               surfaceTintColor: surfaceTintColor,
               shape: shape,
-              menuPadding: menuPadding,
+              menuPadding:
+                  menuPadding ??
+                  (anchoredTablet
+                      ? const EdgeInsets.symmetric(vertical: 4)
+                      : null),
               color: color,
-              constraints: constraints,
+              constraints: popupConstraints,
               clipBehavior: clipBehavior,
               routeSettings: routeSettings,
               popUpAnimationStyle: mac
@@ -515,20 +576,36 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
       if (entries.isEmpty || !mounted) return;
       final box = context.findRenderObject();
       if (box is! RenderBox || !box.attached || !box.hasSize) return;
-      final origin =
-          box.localToGlobal(
-            Offset(
-              0,
-              widget.position == PopupMenuPosition.over ? 0 : box.size.height,
+      final menuTop = widget.position == PopupMenuPosition.over
+          ? 0.0
+          : box.size.height;
+      final origin = box.localToGlobal(Offset(0, menuTop)) + widget.offset;
+      RelativeRect? position;
+      if (_hasRegularIOSMenuViewport(context)) {
+        final overlay = Navigator.of(
+          context,
+          rootNavigator: widget.useRootNavigator,
+        ).overlay?.context.findRenderObject();
+        if (overlay is RenderBox && overlay.attached && overlay.hasSize) {
+          final right =
+              box.localToGlobal(Offset(box.size.width, menuTop)) +
+              widget.offset;
+          position = RelativeRect.fromSize(
+            Rect.fromPoints(
+              overlay.globalToLocal(origin),
+              overlay.globalToLocal(right),
             ),
-          ) +
-          widget.offset;
+            overlay.size,
+          );
+        }
+      }
       widget.onOpened?.call();
       if (!mounted) return;
       value = await cnShowMenu<T>(
         context: context,
         items: entries,
         initialValue: widget.initialValue,
+        position: position,
         globalPosition: origin,
         semanticLabel: widget.tooltip,
         useRootNavigator: widget.useRootNavigator,
