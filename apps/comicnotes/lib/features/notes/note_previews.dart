@@ -283,7 +283,7 @@ class NoteThumbnails {
       final current = document.fingerprint;
       final captured = status.fingerprint ?? item.note.source?.fingerprint;
       final exactPage = aliased
-          ? verifiedAliasedNotePage(item.note, document, expected, captured) !=
+          ? verifiedNotePageByIndex(item.note, document, expected, captured) !=
                 null
           : document.documentPages.any((page) => page.id == item.note.pageId);
       return NoteSourceHealth(

@@ -78,9 +78,8 @@ Annotation? resolveLegacyNotePage(Annotation note, ComicDocument document) {
       : Annotation.fromJson({...note.toJson(), 'pageId': page.id.value});
 }
 
-/// The caller has already matched an existing content-verified catalog alias.
-/// Recheck the opened file and saved page before using a device-local page ID.
-int? verifiedAliasedNotePage(
+/// Verify the opened edition before resolving a saved index to a local page ID.
+int? verifiedNotePageByIndex(
   Annotation note,
   ComicDocument document,
   Document expected,
