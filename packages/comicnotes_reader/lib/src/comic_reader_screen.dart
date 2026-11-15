@@ -880,13 +880,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _controlsVisible =>
       !_focusMode || _hoverControls || _tapRevealedControls;
   bool _sharingPage = false;
-  final _shareToolbar = GlobalKey();
+  final _shareButtonKey = GlobalKey();
   late final _fullscreen =
       widget.fullscreenSession ?? ReaderFullscreenSession();
   static const _readerShare = MethodChannel('comicnotes/reader-share');
   static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
   bool get _isNativeMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  bool get _supportsNativeSharing =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   ReaderPreferences get _preferences => ReaderPreferences(
     fit: _fit.name,
@@ -3693,7 +3697,6 @@ Shift + ↑ / ↓  左转／右转当前页
       );
     } else {
       toolbar = CNGlassAppBar(
-        key: _shareToolbar,
         leadingBackground: false,
         child: AppBar(
           leading: BackButton(onPressed: _closeReader),
@@ -4343,7 +4346,7 @@ Shift + ↑ / ↓  左转／右转当前页
   Widget _shareMenu(
     ButtonStyle? toolbarButton,
   ) => CNPopupMenuButton<_ReaderShareAction>(
-    key: toolbarButton == null ? null : _shareToolbar,
+    key: _shareButtonKey,
     tooltip: '分享',
     enabled: !_volumeBusy && !_sharingPage,
     style: toolbarButton,
@@ -4353,7 +4356,7 @@ Shift + ↑ / ↓  左转／右转当前页
       size: toolbarButton == null ? null : 14,
     ),
     itemBuilder: (_) => [
-      if (_isNativeMacOS) ...[
+      if (_supportsNativeSharing) ...[
         _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
         _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
         const PopupMenuDivider(height: 8),
@@ -4424,16 +4427,10 @@ Shift + ↑ / ↓  左转／右转当前页
       switch (action) {
         case _ReaderShareAction.image:
         case _ReaderShareAction.notes:
-          final toolbar = _shareToolbar.currentContext?.findRenderObject();
-          final anchor = toolbar is RenderBox && toolbar.hasSize
-              ? toolbar.localToGlobal(
-                  CNCompactWindowToolbar.available
-                      ? toolbar.size.center(Offset.zero)
-                      : Offset(
-                          toolbar.size.width - 44,
-                          toolbar.size.height / 2,
-                        ),
-                )
+          final button = _shareButtonKey.currentContext?.findRenderObject();
+          final anchor =
+              button is RenderBox && button.attached && button.hasSize
+              ? button.localToGlobal(button.size.center(Offset.zero))
               : null;
           await _readerShare.invokeMethod<void>('shareImage', {
             'png': png,

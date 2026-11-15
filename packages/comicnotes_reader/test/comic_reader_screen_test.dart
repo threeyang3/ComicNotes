@@ -2279,7 +2279,7 @@ void main() {
     'reader shares original spread in visual order and saves one selected page',
     (tester) async {
       await _setViewport(tester);
-      CNCompactWindowToolbar.available = true;
+      CNCompactWindowToolbar.available = CNNativeForms.available;
       addTearDown(() => CNCompactWindowToolbar.available = false);
       const sharing = MethodChannel('comicnotes/reader-share');
       const clipboard = MethodChannel('comicnotes/image-clipboard');
@@ -2349,25 +2349,30 @@ void main() {
       Future<MethodCall> share(String action, String target) async {
         final count = calls.length;
         const forms = MethodChannel('comicnotes/forms');
-        messenger.setMockMethodCallHandler(forms, (call) async {
-          expect(call.method, 'alert');
-          final options = ((call.arguments as Map)['actions'] as List)
-              .cast<Map>();
-          expect(options.map((item) => item['label']), [
-            '左页（第 2 页）',
-            '右页（第 1 页）',
-            '双页合并',
-            '取消',
-          ]);
-          return options.singleWhere((item) => item['label'] == target)['id'];
-        });
-        addTearDown(() {
-          messenger.setMockMethodCallHandler(forms, null);
-        });
+        if (CNNativeForms.available) {
+          messenger.setMockMethodCallHandler(forms, (call) async {
+            expect(call.method, 'alert');
+            final options = ((call.arguments as Map)['actions'] as List)
+                .cast<Map>();
+            expect(options.map((item) => item['label']), [
+              '左页（第 2 页）',
+              '右页（第 1 页）',
+              '双页合并',
+              '取消',
+            ]);
+            return options.singleWhere((item) => item['label'] == target)['id'];
+          });
+          addTearDown(() => messenger.setMockMethodCallHandler(forms, null));
+        }
         await tester.tap(find.byTooltip('分享'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(action));
         await tester.pumpAndSettle();
+        if (!CNNativeForms.available) {
+          expect(find.text('选择漫画页面'), findsOneWidget);
+          await tester.tap(find.text(target));
+          await tester.pumpAndSettle();
+        }
         for (
           var attempt = 0;
           attempt < 100 && calls.length == count;
@@ -2396,6 +2401,10 @@ void main() {
       expect(spread.getPixel(0, 0).r, 10);
       expect(spread.getPixel(2, 0).r, 0);
 
+      final image = await share('分享图片…', '左页（第 2 页）');
+      expect(image.method, 'shareImage');
+      expect((image.arguments as Map).containsKey('text'), isFalse);
+
       final saved = await share('存入相册', '右页（第 1 页）');
       expect(saved.method, 'saveToPhotos');
       final right = img.decodePng(
@@ -2409,7 +2418,7 @@ void main() {
       )!;
       expect((left.width, left.height, left.getPixel(0, 0).r), (2, 4, 10));
     },
-    variant: TargetPlatformVariant({TargetPlatform.macOS}),
+    variant: TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.iOS}),
   );
 
   testWidgets(
