@@ -15,6 +15,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
   private var automaticAttempted = false
   private var readingCookies = false
   private var timeout: Timer?
+  private var glassButtons: ManjianGlassButtons?
   private var cookieStore: WKHTTPCookieStore { webView.configuration.websiteDataStore.httpCookieStore }
 
   init(confirmAccountManually: Bool,
@@ -62,7 +63,7 @@ final class QuarkAuthorizationWindow: NSObject, NSWindowDelegate, WKNavigationDe
     footer.translatesAutoresizingMaskIntoConstraints = false
     content.addSubview(webView)
     content.addSubview(footer)
-    ManjianGlassPlate.place(in: content, firstControl: cancel, lastControl: verifyButton)
+    glassButtons = ManjianGlassButtons([cancel, verifyButton])
     NSLayoutConstraint.activate([
       webView.topAnchor.constraint(equalTo: content.topAnchor),
       webView.leadingAnchor.constraint(equalTo: content.leadingAnchor),

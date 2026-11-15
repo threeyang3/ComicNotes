@@ -448,17 +448,19 @@ class _LocalReadingStatus extends StatelessWidget {
 
   final List<SeriesResourceEdition> editions;
 
-  String _status(SeriesResourceEdition edition) {
-    final total =
-        edition.registeredVolumes.length + edition.otherEntries.length;
-    final complete =
-        edition.completedVolumes.length +
-        edition.otherEntries.where((entry) => entry.isRead).length;
+  String _status(Iterable<LibraryEntry> entries) {
+    final total = {for (final entry in entries) entry.publication.id}.length;
+    final complete = {
+      for (final entry in entries)
+        if (entry.isRead) entry.publication.id,
+    }.length;
     if (complete == total) return '已读';
-    if (complete == 0 && !edition.entries.any((entry) => entry.isReading)) {
+    if (complete == 0 && !entries.any((entry) => entry.isReading)) {
       return '未读';
     }
-    final unit = edition.otherEntries.isEmpty ? '卷' : '项';
+    final unit = editions.any((edition) => edition.otherEntries.isNotEmpty)
+        ? '项'
+        : '卷';
     return '在读 · 已读 $complete / $total $unit';
   }
 
@@ -466,35 +468,39 @@ class _LocalReadingStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     if (editions.isEmpty) return const SizedBox.shrink();
     final palette = CNPalette.of(context);
+    final entries = editions.expand((edition) => edition.entries);
+    final versions = <String>{};
+    final labelsByDisplay = <String, String>{};
+    for (final entry in entries) {
+      final labels = editionLabelsForEntry(entry);
+      versions.add((labels.toList()..sort()).join(' · '));
+      for (final label in labels.isEmpty ? const ['未注明版本'] : labels) {
+        labelsByDisplay.putIfAbsent(editionTagDisplayLabel(label), () => label);
+      }
+    }
     return Padding(
-      padding: const EdgeInsets.only(top: 16, bottom: 6),
+      padding: const EdgeInsets.only(top: 16, bottom: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Divider(height: 1, color: palette.separator),
           const SizedBox(height: 10),
-          for (final edition in editions)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Wrap(
-                spacing: 5,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (editions.length > 1)
-                    for (final label in buildEditionLabels(
-                      edition.edition ?? '未注明版本',
-                    ))
-                      EditionTag(label: label),
-                  Text(
-                    _status(edition),
-                    style: CNTypography.bodySecondary.copyWith(
-                      color: palette.textSecondary,
-                    ),
-                  ),
-                ],
+          Wrap(
+            spacing: 5,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (versions.length > 1)
+                for (final label in labelsByDisplay.values)
+                  EditionTag(label: label),
+              Text(
+                _status(entries),
+                style: CNTypography.bodySecondary.copyWith(
+                  color: palette.textSecondary,
+                ),
               ),
-            ),
+            ],
+          ),
         ],
       ),
     );

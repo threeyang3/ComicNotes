@@ -143,7 +143,7 @@ void main() {
     Finder inCard(Finder matching) =>
         find.descendant(of: card, matching: matching);
     expect(inCard(find.text('第 5 卷')), findsOneWidget);
-    expect(inCard(find.text('日版')), findsOneWidget);
+    expect(inCard(find.text('日')), findsOneWidget);
     expect(inCard(find.text('10%')), findsOneWidget);
     expect(inCard(find.text('系列 67% · 3 卷')), findsOneWidget);
     expect(
@@ -162,7 +162,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('最近读到'), findsOneWidget);
     expect(find.text('第 5 卷 · 10%'), findsOneWidget);
-    expect(find.text('日版'), findsOneWidget);
+    expect(find.text('日'), findsOneWidget);
     expect(find.text('系列进度'), findsOneWidget);
     expect(find.text('67%'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -179,13 +179,13 @@ void main() {
     final now = DateTime.utc(2026, 11, 6);
     const tw = DocumentId('tw');
     const jp = DocumentId('jp');
-    const longTitle = '第 1 卷 · 漫长旅途';
+    const longTitle = '第 1 卷 · 漫长旅途的开端';
     final source = FakeRemoteStorageSource();
     final catalog = MemoryLibraryCatalog([
       for (final (id, edition, volume) in [
         (tw, '台版', 1),
         (jp, '日版', 1),
-        (const DocumentId('tw2'), '台版', 2),
+        (const DocumentId('tw2'), '台版 · 电子版', 2),
       ])
         LibraryEntry(
           series: series,
@@ -320,19 +320,33 @@ void main() {
     final card = tester.getRect(find.byKey(const ValueKey(tw)));
     expect(card.right - download.right, inInclusiveRange(4, 12));
     expect(download.center.dy, inInclusiveRange(cover.top, cover.bottom));
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: cover.center);
+    await tester.pumpAndSettle();
+    final info = tester.getRect(inVolume(tw, find.byTooltip('文件详情')));
+    final read = tester.getRect(inVolume(tw, find.byTooltip('标为已读')));
+    expect(info.center.dx, read.center.dx);
+    expect(info.bottom, lessThanOrEqualTo(read.top));
+    expect(read.bottom, lessThanOrEqualTo(download.top));
+    expect(tester.getRect(inVolume(tw, find.byTooltip('加入队列'))), download);
+    expect(tester.getRect(inVolume(tw, tags)), readTags);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
     expect(find.text('尚未下载'), findsNothing);
     expect(find.text('加入队列'), findsNothing);
     final header = find.byType(SeriesDetailCoverRail);
     Finder inHeader(String label) =>
         find.descendant(of: header, matching: find.text(label));
-    expect(inHeader('日版'), findsOneWidget);
-    expect(inHeader('未读'), findsOneWidget);
-    expect(inHeader('台版'), findsOneWidget);
+    expect(inHeader('日'), findsOneWidget);
+    expect(inHeader('台'), findsOneWidget);
+    expect(inHeader('电'), findsOneWidget);
+    expect(inHeader('未读'), findsNothing);
+    expect(inVolume(const DocumentId('tw2'), find.text('电')), findsOneWidget);
     expect(inHeader('在读 · 已读 0 / 2 卷'), findsOneWidget);
     await tester.tap(inVolume(tw, find.byTooltip('标为已读')));
     await tester.pumpAndSettle();
     expect(inHeader('在读 · 已读 1 / 2 卷'), findsOneWidget);
-    expect(inHeader('未读'), findsOneWidget);
+    expect(inHeader('未读'), findsNothing);
     expect(progressLabel, findsOneWidget);
     expect(catalog.browseDocument(tw)!.progress!.pageIndex, 122);
     await tester.tap(inVolume(tw, find.byTooltip('标为未读')));
@@ -346,19 +360,30 @@ void main() {
     final readButton = inVolume(tw, find.byTooltip('标为已读'));
     final cloudButton = inVolume(tw, find.byTooltip('加入队列'));
     expect(tester.widget<Text>(volumeTitle).maxLines, 1);
-    expect(tester.getCenter(readButton).dy, tester.getCenter(cloudButton).dy);
-    expect(
-      tester.getCenter(readButton).dx,
-      lessThan(tester.getCenter(cloudButton).dx),
-    );
-    expect(tester.getRect(readButton).right, tester.getRect(cloudButton).left);
-    expect(tester.getSize(readButton), const Size.square(30));
-    expect(tester.getSize(cloudButton), const Size.square(30));
-    expect(tester.getSize(find.byKey(const ValueKey(tw))).height, lessThan(86));
-    expect(
-      tester.getTopLeft(inVolume(tw, tags)).dy,
-      greaterThan(tester.getBottomLeft(progressLabel).dy),
-    );
+    final compactRead = tester.getRect(readButton);
+    final compactDownload = tester.getRect(cloudButton);
+    expect(compactRead.center.dx, compactDownload.center.dx);
+    expect(compactRead.bottom, lessThanOrEqualTo(compactDownload.top));
+    expect(compactRead.size, const Size(30, 22));
+    expect(compactDownload.size, const Size(30, 22));
+    final compactCard = find.byKey(const ValueKey(tw));
+    final compactHeight = tester.getSize(compactCard).height;
+    expect(compactHeight, lessThanOrEqualTo(74));
+    expect(compactHeight, lessThan(card.height - 20));
+    await mouse.addPointer(location: tester.getCenter(compactCard));
+    await tester.pumpAndSettle();
+    final compactInfo = tester.getRect(inVolume(tw, find.byTooltip('文件详情')));
+    expect(compactInfo.center.dx, compactRead.center.dx);
+    expect(compactInfo.bottom, lessThanOrEqualTo(compactRead.top));
+    expect(tester.getRect(readButton), compactRead);
+    expect(tester.getRect(cloudButton), compactDownload);
+    expect(tester.getSize(compactCard).height, compactHeight);
+    await mouse.removePointer();
+    await tester.pumpAndSettle();
+    final tagGap =
+        tester.getTopLeft(inVolume(tw, tags)).dy -
+        tester.getBottomLeft(progressLabel).dy;
+    expect(tagGap, inInclusiveRange(0, 8));
     double tagBottomInset(DocumentId id) =>
         tester.getRect(inVolume(id, find.byType(ListTile))).bottom -
         tester.getRect(inVolume(id, tags)).bottom;
@@ -423,11 +448,25 @@ void main() {
       expect(width, greaterThan(previousWidth));
       previousWidth = width;
     }
+    preferences.setSeriesVolumeLayout(SeriesVolumeLayout.gallerySmall);
+    preferences.setVolumeReadingStyle(VolumeReadingStyle.buttons);
+    await tester.pumpAndSettle();
+    final galleryDownload = tester.getRect(cloudButton);
+    await mouse.addPointer(location: tester.getCenter(galleryCover));
+    await tester.pumpAndSettle();
+    final galleryInfo = tester.getRect(inVolume(tw, find.byTooltip('文件详情')));
+    final galleryRead = tester.getRect(inVolume(tw, find.byTooltip('标为未读')));
+    expect(galleryInfo.center.dx, galleryDownload.center.dx);
+    expect(galleryRead.center.dx, galleryDownload.center.dx);
+    expect(galleryInfo.bottom, lessThanOrEqualTo(galleryRead.top));
+    expect(galleryRead.bottom, lessThanOrEqualTo(galleryDownload.top));
+    expect(tester.getRect(cloudButton), galleryDownload);
+    await mouse.removePointer();
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
 
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     await tester.pumpAndSettle();
-    expect(inHeader('日版'), findsNothing);
+    expect(inHeader('日'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -517,10 +556,16 @@ void main() {
     await mouse.addPointer(location: tester.getCenter(row));
     await tester.pumpAndSettle();
     final details = find.descendant(of: row, matching: find.byTooltip('文件详情'));
-    expect(tester.getCenter(details).dx, uploadCenter.dx);
-    expect(tester.getCenter(details).dy, lessThan(uploadCenter.dy));
-    expect(tester.getCenter(localMark).dx, uploadCenter.dx);
-    expect(tester.getCenter(localMark).dy, greaterThan(uploadCenter.dy));
+    final read = find.descendant(of: row, matching: find.byTooltip('标为已读'));
+    final bounds = [
+      for (final action in [details, read, icon, localMark])
+        tester.getRect(action),
+    ];
+    for (var i = 0; i < bounds.length; i++) {
+      expect(bounds[i].center.dx, uploadCenter.dx);
+      if (i == 0) continue;
+      expect(bounds[i].top, greaterThanOrEqualTo(bounds[i - 1].bottom));
+    }
     expect(tester.getCenter(icon), uploadCenter);
     await mouse.removePointer();
     await tester.tap(icon);
@@ -705,7 +750,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('切换到单本'));
     await tester.pumpAndSettle();
-    expect(find.text('台版'), findsOneWidget);
+    expect(find.text('台'), findsOneWidget);
     expect(find.text('5%'), findsOneWidget);
     expect(find.textContaining('CBZ'), findsNothing);
     await tester.tap(find.byTooltip('切换到系列'));

@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
 
-/// Keep the title width stable when the details button appears on hover.
 class VolumeCardActions extends StatelessWidget {
   const VolumeCardActions({
     super.key,
-    this.horizontal = false,
-    this.anchored = false,
+    this.reserveDetails = false,
+    this.compact = false,
     this.details,
     this.readStatus,
     this.storage,
@@ -13,45 +12,53 @@ class VolumeCardActions extends StatelessWidget {
     this.local,
   });
 
-  final bool horizontal, anchored;
+  final bool reserveDetails, compact;
   final Widget? details, readStatus, storage, selection, local;
-  static const anchoredHeight = 72.0;
+
+  static const _controlSize = 30.0;
+  static const _detailsSize = 22.0;
+  static const _localSize = 14.0;
+  static const _preferredGap = 6.0;
+
+  double get _controlHeight => compact ? _detailsSize : _controlSize;
+
+  List<({Widget? child, double height})> get _slots => selection != null
+      ? [(child: selection, height: _controlHeight)]
+      : [
+          // Keep the other controls in place as the details button appears.
+          if (reserveDetails || details != null)
+            (child: details, height: _detailsSize),
+          if (readStatus != null) (child: readStatus, height: _controlHeight),
+          if (storage != null) (child: storage, height: _controlHeight),
+          if (local != null) (child: local, height: _localSize),
+        ];
+
+  double get minimumHeight =>
+      _slots.fold(0.0, (height, slot) => height + slot.height);
 
   @override
   Widget build(BuildContext context) {
-    if (anchored && selection == null) {
-      return Row(
-        key: const ValueKey('volume-card-actions'),
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ?readStatus,
-          SizedBox(
-            width: 30,
-            height: anchoredHeight,
-            child: Stack(
-              alignment: Alignment.center,
-              clipBehavior: Clip.none,
-              children: [
-                ?storage,
-                if (details != null) Positioned(top: 0, child: details!),
-                if (local != null) Positioned(bottom: 1, child: local!),
-              ],
-            ),
-          ),
-        ],
-      );
-    }
-    return Flex(
+    final slots = _slots;
+    if (slots.isEmpty) return const SizedBox.shrink();
+    final gap = compact ? 2.0 : _preferredGap;
+    final height = minimumHeight + gap * (slots.length - 1);
+    // The parent bounds the height, so spaceBetween reduces gaps before
+    // there is any pressure on the fixed-size controls.
+    return SizedBox(
       key: const ValueKey('volume-card-actions'),
-      direction: horizontal ? Axis.horizontal : Axis.vertical,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final action
-            in selection == null
-                ? [?details, ?readStatus, ?storage]
-                : [selection!])
-          SizedBox(width: 32, child: action),
-      ],
+      width: _controlSize,
+      height: height,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final slot in slots)
+            SizedBox(
+              width: _controlSize,
+              height: slot.height,
+              child: Center(child: slot.child),
+            ),
+        ],
+      ),
     );
   }
 }

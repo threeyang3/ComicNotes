@@ -134,6 +134,7 @@ class NoteGalleryLayoutView extends StatelessWidget {
     required this.itemBuilder,
     this.controller,
     this.aspectRatioFor,
+    this.groupByWork = false,
     this.seriesIdentityFor,
     this.groupHeaderBuilder,
     this.cardFooterExtent = 144,
@@ -146,6 +147,7 @@ class NoteGalleryLayoutView extends StatelessWidget {
 
   final List<NoteGalleryItem> items;
   final NoteGalleryLayout layout;
+  final bool groupByWork;
   final double cardWidth, cardFooterExtent, spacing;
   final double Function(NoteGalleryItem item, double width)? footerExtentFor;
   final EdgeInsets padding;
@@ -168,7 +170,6 @@ class NoteGalleryLayoutView extends StatelessWidget {
         1.0,
         (available - spacing * (columns - 1)) / columns,
       );
-      final gridMetrics = _metrics(width, null);
       final indices = {
         for (var index = 0; index < items.length; index++)
           items[index].note.id: index,
@@ -176,14 +177,47 @@ class NoteGalleryLayoutView extends StatelessWidget {
       int? findIndex(Key key) =>
           key is ValueKey<AnnotationId> ? indices[key.value] : null;
 
-      if (layout == NoteGalleryLayout.list) {
-        final thumbnail = (cardWidth / 3).clamp(56.0, 120.0);
-        final metrics = NoteGalleryTileMetrics(
-          width: available,
-          previewHeight: thumbnail,
-          height: math.max(cardFooterExtent, thumbnail + 16),
-          isList: true,
+      final thumbnail = (cardWidth / 3).clamp(56.0, 120.0);
+      final listMetrics = layout == NoteGalleryLayout.list
+          ? NoteGalleryTileMetrics(
+              width: available,
+              previewHeight: thumbnail,
+              height: math.max(cardFooterExtent, thumbnail + 16),
+              isList: true,
+            )
+          : null;
+      if (groupByWork) {
+        final groups = groupNoteGalleryItems(
+          items,
+          seriesIdentityFor: seriesIdentityFor,
         );
+        if (layout == NoteGalleryLayout.grid || listMetrics != null) {
+          return _groupedRows(groups, columns, width, listMetrics);
+        }
+        return CustomScrollView(
+          key: PageStorageKey('note-work-${layout.name}'),
+          controller: controller,
+          slivers: [
+            SliverPadding(
+              padding: padding,
+              sliver: SliverMainAxisGroup(
+                slivers: [
+                  for (final group in groups)
+                    SliverMainAxisGroup(
+                      key: ValueKey(group.id),
+                      slivers: [
+                        SliverToBoxAdapter(child: _groupHeader(context, group)),
+                        _groupedMasonry(group.items, available, columns, width),
+                        SliverToBoxAdapter(child: SizedBox(height: spacing)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      }
+      if (listMetrics != null) {
         return ListView.builder(
           key: const PageStorageKey('note-list'),
           controller: controller,
@@ -191,11 +225,8 @@ class NoteGalleryLayoutView extends StatelessWidget {
           itemCount: items.length,
           findChildIndexCallback: findIndex,
           itemBuilder: (context, index) =>
-              _item(context, items[index], metrics),
+              _item(context, items[index], listMetrics),
         );
-      }
-      if (layout == NoteGalleryLayout.series) {
-        return _seriesView(context, columns, gridMetrics);
       }
       if (layout == NoteGalleryLayout.grid) {
         return ListView.builder(
@@ -234,62 +265,104 @@ class NoteGalleryLayoutView extends StatelessWidget {
           },
         );
       }
-      if (layout == NoteGalleryLayout.masonryHeight) {
-        final previewHeight = math.max(
-          64.0,
-          (math.min(cardWidth, available) - 16) * .75,
-        );
-        final widths = [
-          for (final item in items)
-            (_aspectRatio(item) * previewHeight + 16)
-                .clamp(math.min(108.0, available), available)
-                .toDouble(),
-        ];
-        var footer = 0.0;
-        for (final (index, item) in items.indexed) {
-          footer = math.max(footer, _footerExtent(item, widths[index]));
-        }
-        return GridView.builder(
-          key: const PageStorageKey('note-masonry-height'),
-          controller: controller,
-          padding: padding,
-          gridDelegate: _EqualHeightMasonryDelegate(
-            widths: widths,
-            height: previewHeight + footer,
-            spacing: spacing,
-          ),
-          itemCount: items.length,
-          findChildIndexCallback: findIndex,
-          itemBuilder: (context, index) => _item(
-            context,
-            items[index],
-            NoteGalleryTileMetrics(
-              width: widths[index],
-              previewHeight: previewHeight,
-              height: previewHeight + footer,
-            ),
-          ),
-        );
-      }
-      final metrics = [
-        for (final item in items) _metrics(width, _aspectRatio(item), item),
-      ];
-      return GridView.builder(
-        key: const PageStorageKey('note-masonry'),
+      final grid = _masonryGrid(items, available, columns, width);
+      return GridView.custom(
+        key: PageStorageKey(
+          layout == NoteGalleryLayout.masonryHeight
+              ? 'note-masonry-height'
+              : 'note-masonry',
+        ),
         controller: controller,
         padding: padding,
-        gridDelegate: _MasonryDelegate(
-          columns: columns,
-          heights: [for (final item in metrics) item.height],
-          spacing: spacing,
-        ),
-        itemCount: items.length,
-        findChildIndexCallback: findIndex,
-        itemBuilder: (context, index) =>
-            _item(context, items[index], metrics[index]),
+        gridDelegate: grid.gridDelegate,
+        childrenDelegate: grid.delegate,
+        semanticChildCount: items.length,
       );
     },
   );
+
+  Widget _groupedMasonry(
+    List<NoteGalleryItem> items,
+    double available,
+    int columns,
+    double width,
+  ) {
+    final grid = _masonryGrid(items, available, columns, width);
+    return SliverLayoutBuilder(
+      builder: (context, constraints) {
+        // SliverGrid builds at least one card even with no visible extent.
+        // Offscreen groups only need their height; defer thumbnail widgets.
+        final height = grid.gridDelegate
+            .getLayout(constraints)
+            .computeMaxScrollOffset(items.length);
+        if (constraints.remainingCacheExtent == 0 ||
+            constraints.scrollOffset + constraints.cacheOrigin >= height) {
+          return SliverToBoxAdapter(child: SizedBox(height: height));
+        }
+        return grid;
+      },
+    );
+  }
+
+  SliverGrid _masonryGrid(
+    List<NoteGalleryItem> items,
+    double available,
+    int columns,
+    double width,
+  ) {
+    final List<NoteGalleryTileMetrics> metrics;
+    final SliverGridDelegate gridDelegate;
+    if (layout == NoteGalleryLayout.masonryHeight) {
+      final previewHeight = math.max(
+        64.0,
+        (math.min(cardWidth, available) - 16) * .75,
+      );
+      final widths = [
+        for (final item in items)
+          (_aspectRatio(item) * previewHeight + 16)
+              .clamp(math.min(108.0, available), available)
+              .toDouble(),
+      ];
+      var footer = 0.0;
+      for (final (index, item) in items.indexed) {
+        footer = math.max(footer, _footerExtent(item, widths[index]));
+      }
+      final height = previewHeight + footer;
+      metrics = [
+        for (final width in widths)
+          NoteGalleryTileMetrics(
+            width: width,
+            previewHeight: previewHeight,
+            height: height,
+          ),
+      ];
+      gridDelegate = _EqualHeightMasonryDelegate(
+        widths: widths,
+        height: height,
+        spacing: spacing,
+      );
+    } else {
+      metrics = [
+        for (final item in items) _metrics(width, _aspectRatio(item), item),
+      ];
+      gridDelegate = _MasonryDelegate(
+        columns: columns,
+        heights: [for (final item in metrics) item.height],
+        spacing: spacing,
+      );
+    }
+    final indices = {
+      for (final (index, item) in items.indexed) item.note.id: index,
+    };
+    return SliverGrid.builder(
+      gridDelegate: gridDelegate,
+      itemCount: items.length,
+      findChildIndexCallback: (key) =>
+          key is ValueKey<AnnotationId> ? indices[key.value] : null,
+      itemBuilder: (context, index) =>
+          _item(context, items[index], metrics[index]),
+    );
+  }
 
   NoteGalleryTileMetrics _metrics(
     double width,
@@ -334,56 +407,58 @@ class NoteGalleryLayoutView extends StatelessWidget {
     child: itemBuilder(context, item, metrics),
   );
 
-  Widget _seriesView(
-    BuildContext context,
+  Widget _groupHeader(BuildContext context, NoteGallerySeriesGroup group) =>
+      KeyedSubtree(
+        key: ValueKey(('note-series-heading', group.id)),
+        child:
+            groupHeaderBuilder?.call(context, group) ??
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      group.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    '本页 ${group.items.length} 则',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+      );
+
+  Widget _groupedRows(
+    List<NoteGallerySeriesGroup> groups,
     int columns,
-    NoteGalleryTileMetrics metrics,
+    double width,
+    NoteGalleryTileMetrics? listMetrics,
   ) {
-    final groups = groupNoteGalleryItems(
-      items,
-      seriesIdentityFor: seriesIdentityFor,
-    );
+    final rowSize = listMetrics == null ? columns : 1;
     final rows = <({NoteGallerySeriesGroup group, int? start})>[
       for (final group in groups) ...[
         (group: group, start: null),
-        for (var start = 0; start < group.items.length; start += columns)
+        for (var start = 0; start < group.items.length; start += rowSize)
           (group: group, start: start),
       ],
     ];
     return ListView.builder(
-      key: const PageStorageKey('note-series'),
+      key: PageStorageKey('note-work-${layout.name}'),
       controller: controller,
       padding: padding,
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
         final start = row.start;
-        if (start == null) {
-          return KeyedSubtree(
-            key: ValueKey(('note-series-heading', row.group.id)),
-            child:
-                groupHeaderBuilder?.call(context, row.group) ??
-                Padding(
-                  padding: const EdgeInsets.only(top: 8, bottom: 12),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          row.group.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Text(
-                        '本页 ${row.group.items.length} 则',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-          );
+        if (start == null) return _groupHeader(context, row.group);
+        if (listMetrics != null) {
+          return _item(context, row.group.items[start], listMetrics);
         }
         return Padding(
           key: ValueKey(('note-series-row', row.group.id, start)),
@@ -394,13 +469,13 @@ class NoteGalleryLayoutView extends StatelessWidget {
               for (var column = 0; column < columns; column++) ...[
                 if (column > 0) SizedBox(width: spacing),
                 SizedBox(
-                  width: metrics.width,
+                  width: width,
                   child: start + column < row.group.items.length
                       ? _item(
                           context,
                           row.group.items[start + column],
                           _metrics(
-                            metrics.width,
+                            width,
                             null,
                             row.group.items[start + column],
                           ),

@@ -135,16 +135,28 @@ Future<AppDependencies> openAppDependencies({
   };
   String cachePath(StorageCacheKind kind) =>
       p.join(directory.path, kind.directoryName);
+  final appPreferences = AppPreferencesStore(
+    file: File(p.join(directory.path, 'app-preferences.json')),
+  );
+  final cacheBudget = DiskCacheBudget(
+    directory: directory,
+    cacheDirectories: StorageCacheKind.values.map((kind) => kind.directoryName),
+    maxBytes: appPreferences.value.automaticCacheLimitMiB * 1024 * 1024,
+  );
   final localStorage = LocalStorageService(
     supportDirectory: directory,
     applicationBundle: _applicationBundle(),
     activities: cacheActivities,
+    cacheBudget: cacheBudget,
+    readCacheLimitMiB: () => appPreferences.value.automaticCacheLimitMiB,
+    writeCacheLimitMiB: appPreferences.setAutomaticCacheLimitMiB,
   );
   final rangeActivity = cacheActivities[StorageCacheKind.remoteRanges]!;
   final persistentCache = PersistentRangeCache(
     Directory(cachePath(StorageCacheKind.remoteRanges)),
     acquire: rangeActivity.acquire,
     generation: () => rangeActivity.generation,
+    budget: cacheBudget,
     onReadSummary: (sample) => debugPrint(
       'Remote range cache versioned=${sample.versioned} '
       'disk_hit_bytes=${sample.diskHitBytes} '
@@ -158,6 +170,7 @@ Future<AppDependencies> openAppDependencies({
   final database = !isolated && Platform.isMacOS
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  unawaited(cacheBudget.trim());
   final catalog = SqliteLibraryCatalog(database);
   final readingStatistics = ReadingStatisticsStore(database);
   final personalReviews = PersonalReviewStore(database);
@@ -243,6 +256,7 @@ Future<AppDependencies> openAppDependencies({
     capabilities: capabilities,
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
+    cacheBudget: cacheBudget,
   );
   final usage = ReplicaUsage();
   // iOS may spell its app container through a system path alias. Resolve the
@@ -286,6 +300,7 @@ Future<AppDependencies> openAppDependencies({
   final covers = CoverCache(
     directory: cachePath(StorageCacheKind.covers),
     cacheActivity: cacheActivities[StorageCacheKind.covers],
+    cacheBudget: cacheBudget,
     openDocument: (id) => opener.execute(id, includeSidecar: false),
     prepareDocument: (id) => preparations.prepareForCover(id),
   );
@@ -410,9 +425,6 @@ Future<AppDependencies> openAppDependencies({
     onChanged: catalog.organizationDidChange,
   );
   final agentLinks = StreamController<Uri>.broadcast();
-  final appPreferences = AppPreferencesStore(
-    file: File(p.join(directory.path, 'app-preferences.json')),
-  );
   final readerPreferences = ReaderPreferencesStore(
     file: File(p.join(directory.path, 'reader-preferences.json')),
   );
@@ -519,6 +531,7 @@ Future<AppDependencies> openAppDependencies({
     seriesLinkIcons: SeriesLinkIcons(
       Directory(cachePath(StorageCacheKind.linkIcons)),
       cacheActivity: cacheActivities[StorageCacheKind.linkIcons],
+      cacheBudget: cacheBudget,
     ),
     agent: agent,
     agentSettings: agentSettings,

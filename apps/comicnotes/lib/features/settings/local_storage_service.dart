@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:path/path.dart' as p;
 
 enum StorageCacheKind {
@@ -82,15 +83,35 @@ class LocalStorageService {
     required Directory supportDirectory,
     Directory? applicationBundle,
     required Map<StorageCacheKind, DiskCacheActivity> activities,
+    DiskCacheBudget? cacheBudget,
+    int Function()? readCacheLimitMiB,
+    void Function(int)? writeCacheLimitMiB,
   }) : _supportDirectory = _normalized(supportDirectory),
        _applicationBundle = applicationBundle == null
            ? null
            : _normalized(applicationBundle),
-       _activities = Map.unmodifiable(activities);
+       _activities = Map.unmodifiable(activities),
+       _cacheBudget = cacheBudget,
+       _readCacheLimitMiB = readCacheLimitMiB,
+       _writeCacheLimitMiB = writeCacheLimitMiB;
 
   final Directory _supportDirectory;
   final Directory? _applicationBundle;
   final Map<StorageCacheKind, DiskCacheActivity> _activities;
+  final DiskCacheBudget? _cacheBudget;
+  final int Function()? _readCacheLimitMiB;
+  final void Function(int)? _writeCacheLimitMiB;
+
+  int? get automaticCacheLimitMiB => _readCacheLimitMiB?.call();
+
+  Future<void> setAutomaticCacheLimitMiB(int value) async {
+    final write = _writeCacheLimitMiB;
+    if (write == null) throw StateError('No automatic cache setting');
+    write(value);
+    await _cacheBudget?.setLimit(
+      (automaticCacheLimitMiB ?? value) * 1024 * 1024,
+    );
+  }
 
   static Directory _normalized(Directory directory) =>
       Directory(p.normalize(p.absolute(directory.path)));
@@ -167,6 +188,7 @@ class LocalStorageService {
             return CacheCleanupResult.incomplete;
           }
         }
+        await _cacheBudget?.didClear(cache);
         return CacheCleanupResult.cleared;
       }
       if (type != FileSystemEntityType.directory) {
@@ -174,6 +196,7 @@ class LocalStorageService {
       }
       // Dart's recursive delete removes nested links without visiting targets.
       await cache.delete(recursive: true);
+      await _cacheBudget?.didClear(cache);
       return CacheCleanupResult.cleared;
     } on FileSystemException {
       return CacheCleanupResult.incomplete;

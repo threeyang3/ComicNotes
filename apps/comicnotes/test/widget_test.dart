@@ -445,12 +445,16 @@ void main() {
       );
     }
     final alternate = find.byKey(ValueKey(alternateDocument.id));
-    for (final label in ['日版', '2 页']) {
+    for (final label in ['日', '2 页']) {
       expect(
         find.descendant(of: alternate, matching: find.text(label)),
         findsOneWidget,
       );
     }
+    expect(
+      find.descendant(of: alternate, matching: find.byTooltip('日版')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: find.byKey(ValueKey(alternateDocument.id)),

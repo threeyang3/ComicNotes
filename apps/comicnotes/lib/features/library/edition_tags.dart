@@ -67,6 +67,46 @@ const _tonesByLabel = <String, _Tone>{
   '1080P': _Tone.green,
 };
 
+const _compactLabels = <String, String>{
+  '台版': '台',
+  '日版': '日',
+  '港版': '港',
+  '简体版': '简',
+  '繁体版': '繁',
+  '连载版': '连载',
+  '彩版': '彩',
+  '单页': '单',
+  '双页': '双',
+  '电子版': '电',
+  '電子版': '电',
+  '扫描': '扫',
+  '扫描版': '扫',
+  '掃描': '扫',
+  '掃描版': '扫',
+};
+
+String editionTagDisplayLabel(String label) => _compactLabels[label] ?? label;
+
+String canonicalEditionQualifier(String label) =>
+    const {
+      '電子版': '电子版',
+      '数位版': '电子版',
+      '數位版': '电子版',
+      '扫描': '扫描版',
+      '掃描': '扫描版',
+      '掃描版': '扫描版',
+      '長鴻': '长鸿',
+      '文化傳信': '文化传信',
+      '單行本': '单行本',
+      '愛藏版': '爱藏版',
+      '豪華版': '豪华版',
+      '合訂本': '合订本',
+      '8k': '8K',
+      '８Ｋ': '8K',
+      '８ｋ': '8K',
+    }[label] ??
+    label;
+
 final _fileExtension = RegExp(
   r'\.(cbz|cbr|cb7|cbt|zip|rar|7z|tar|pdf|epub|mobi|azw3)$',
   caseSensitive: false,
@@ -203,7 +243,12 @@ List<String> editionLabelsForEntry(
 
 Map<String, Object> nativeEditionTag(String label) {
   final tone = _tonesByLabel[label] ?? _Tone.slate;
-  return {'label': label, 'light': tone.light, 'dark': tone.dark};
+  return {
+    'label': label,
+    'displayLabel': editionTagDisplayLabel(label),
+    'light': tone.light,
+    'dark': tone.dark,
+  };
 }
 
 class EditionTags extends StatelessWidget {
@@ -249,10 +294,11 @@ class EditionTags extends StatelessWidget {
     );
     if (!compact) return wrap(tags);
     if (tags.length == 1) {
-      return Tooltip(
-        message: tags.single,
-        child: EditionTag(label: tags.single),
-      );
+      final label = tags.single;
+      final tag = EditionTag(label: label);
+      return editionTagDisplayLabel(label) == label
+          ? Tooltip(message: label, child: tag)
+          : tag;
     }
 
     return LayoutBuilder(
@@ -264,7 +310,7 @@ class EditionTags extends StatelessWidget {
         );
         double width(String label) {
           painter.text = TextSpan(
-            text: label,
+            text: editionTagDisplayLabel(label),
             style: EditionTag.textStyle(context),
           );
           painter.layout();
@@ -335,6 +381,7 @@ class EditionTag extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final displayLabel = editionTagDisplayLabel(label);
     final palette = CNPalette.of(context);
     final contrast = MediaQuery.highContrastOf(context);
     final tone = _tonesByLabel[label] ?? _Tone.slate;
@@ -357,13 +404,15 @@ class EditionTag extends StatelessWidget {
       ),
     );
     final text = Text(
-      label,
+      displayLabel,
+      semanticsLabel: label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: textStyle(context).copyWith(color: foreground),
     );
+    final Widget chip;
     if (onPressed != null) {
-      return Semantics(
+      chip = Semantics(
         toggled: selected,
         child: OutlinedButton(
           style: OutlinedButton.styleFrom(
@@ -379,16 +428,25 @@ class EditionTag extends StatelessWidget {
           child: text,
         ),
       );
-    }
-    return DecoratedBox(
-      decoration: ShapeDecoration(color: fill, shape: shape),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: horizontalPadding,
-          vertical: 2,
+    } else {
+      chip = DecoratedBox(
+        decoration: ShapeDecoration(color: fill, shape: shape),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: horizontalPadding,
+            vertical: 2,
+          ),
+          child: text,
         ),
-        child: text,
-      ),
-    );
+      );
+    }
+    return displayLabel == label
+        ? chip
+        : Tooltip(
+            message: label,
+            triggerMode: TooltipTriggerMode.manual,
+            excludeFromSemantics: true,
+            child: chip,
+          );
   }
 }

@@ -38,6 +38,7 @@ class CoverCache {
     required this.openDocument,
     this.prepareDocument,
     this.cacheActivity,
+    this.cacheBudget,
   });
   final String directory;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -46,6 +47,7 @@ class CoverCache {
   /// Grid thumbnails must not turn a batch import into parallel inspections.
   final Future<Document?> Function(DocumentId)? prepareDocument;
   final DiskCacheActivity? cacheActivity;
+  final DiskCacheBudget? cacheBudget;
   final _pending = <String, _CoverTask>{};
   // Warm views can display a known thumbnail immediately. Retain only a small
   // number of file results, never completed tasks, Documents or image bytes.
@@ -126,19 +128,55 @@ class CoverCache {
     }
     _updateGeneration();
     if (cachedOnly) {
-      return CoverRequest._(_track(_loadCached(_target(document))), null);
+      return _protectRequest(_track(_loadCached(_target(document))));
     }
     final ready = _readyResult(_target(document).path);
-    if (ready != null) return CoverRequest._(ready, null);
+    if (ready != null) return _protectRequest(ready);
     final consumer = Object();
     final task = _request(document, priority, consumer: consumer);
-    return CoverRequest._(task.done.future, () {
+    return _protectRequest(task.done.future, () {
       task.consumers.remove(consumer);
       if (!task.hasDemand && !task.done.isCompleted) {
         _queue.remove(task);
         _complete(task, null);
       }
     });
+  }
+
+  CoverRequest _protectRequest(
+    Future<File?> future, [
+    void Function()? cancel,
+  ]) {
+    final budget = cacheBudget;
+    if (budget == null) return CoverRequest._(future, cancel);
+    var disposed = false;
+    void Function()? release;
+    return CoverRequest._(
+      future.then((file) async {
+        if (file == null || disposed) return null;
+        final pinned = await budget.protect(file);
+        if (disposed) {
+          pinned?.call();
+          return null;
+        }
+        release = pinned;
+        return pinned == null ? null : file;
+      }),
+      () {
+        disposed = true;
+        cancel?.call();
+        release?.call();
+      },
+    );
+  }
+
+  Future<Uint8List?> readCachedBytes(Document document) async {
+    final request = this.request(document, cachedOnly: true);
+    try {
+      return await (await request.future)?.readAsBytes();
+    } finally {
+      request.dispose();
+    }
   }
 
   bool _canLoad(Document document, bool cachedOnly, CoverPriority priority) =>
@@ -163,6 +201,7 @@ class CoverCache {
 
   Future<File?>? _readyResult(String path) {
     final ready = _ready.remove(path);
+    if (cacheBudget?.retains(File(path)) == false) return null;
     if (ready != null) _ready[path] = ready;
     return ready;
   }
@@ -401,8 +440,10 @@ class CoverCache {
   }
 
   Future<File?> _readCachedFile(File target) async {
+    void Function()? release;
     try {
-      if (await target.exists()) {
+      release = await cacheBudget?.protect(target);
+      if ((cacheBudget == null || release != null) && await target.exists()) {
         // Validate cached bytes rather than leaving a permanently broken image.
         // Older caches only bounded width. Resize tall strips from these local
         // bytes, including cache-only requests, without reopening the source.
@@ -414,6 +455,8 @@ class CoverCache {
       }
     } catch (_) {
       // A damaged cache is replaceable; source data is never modified.
+    } finally {
+      release?.call();
     }
     return null;
   }
@@ -538,18 +581,28 @@ class CoverCache {
         () => image!.toByteData(format: ui.ImageByteFormat.png),
       );
       if (png == null || !current()) return null;
-      await target.parent.create(recursive: true);
       final temporary = File('${target.path}.part');
+      final reservation = await cacheBudget?.reserve(
+        target.parent,
+        png.lengthInBytes,
+      );
+      if (cacheBudget != null && reservation == null) return null;
+      File? published;
       try {
+        await target.parent.create(recursive: true);
         await _trace('Cover thumbnail write', () async {
           await temporary.writeAsBytes(
             png.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
             flush: true,
           );
-          if (current()) await temporary.rename(target.path);
+          if (current()) published = await temporary.rename(target.path);
         });
       } finally {
-        if (await temporary.exists()) await temporary.delete();
+        try {
+          if (await temporary.exists()) await temporary.delete();
+        } finally {
+          await reservation?.finish(published: published, staging: temporary);
+        }
       }
       return current() ? target : null;
     } finally {

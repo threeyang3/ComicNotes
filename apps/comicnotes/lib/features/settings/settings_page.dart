@@ -564,6 +564,7 @@ class _SettingsPageState extends State<SettingsPage>
         'homeCoverWidth': 'home-cover-width',
         'showHomeComicTitles': 'home-comic-titles',
         'homeProgressStyle': 'home-progress-style',
+        'seriesVolumeCountMode': 'series-volume-count-mode',
         'seriesVolumesPerPage': 'series-page-size',
         'seriesVolumeLayout': 'series-volume-layout',
         'seriesDescriptionPosition': 'series-description-position',

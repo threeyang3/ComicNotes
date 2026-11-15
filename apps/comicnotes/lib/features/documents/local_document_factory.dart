@@ -17,10 +17,14 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
   const LocalDocumentFactory({
     this.pdfCacheDirectory,
     this.remoteCacheActivity,
+    this.cacheBudget,
+    this.temporaryDirectory,
     this.capabilities = DocumentCapabilities.all,
   });
   final String? pdfCacheDirectory;
   final DiskCacheActivity? remoteCacheActivity;
+  final DiskCacheBudget? cacheBudget;
+  final Directory? temporaryDirectory;
   final DocumentCapabilities capabilities;
 
   @override
@@ -102,42 +106,14 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           ? p.join(Directory.systemTemp.path, 'manjian-mobi-cache')
           : p.join(pdfCacheDirectory!, 'mobi'),
     );
-    return _openCachedRemote(source, cache, (createStaging) async {
-      final expected = document.fingerprint;
-      final hash = expected?.startsWith('mobi-sha256:') == true
-          ? expected!.substring(12)
-          : null;
-      if (hash != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
-        final file = File(p.join(cache.path, '$hash.mobi'));
-        if (await file.exists()) {
-          return await openLocal(await LocalFileDataSource.open(file.path));
-        }
-      }
-      final staging = await createStaging();
-      final file = File(p.join(staging.path, 'document.mobi'));
-      final output = await file.open(mode: FileMode.write);
-      try {
-        final size = await source.length();
-        for (var offset = 0; offset < size;) {
-          final length = size - offset < 1024 * 1024
-              ? size - offset
-              : 1024 * 1024;
-          final bytes = await source.readExact(offset, length);
-          await output.writeFrom(bytes);
-          offset += bytes.length;
-        }
-      } finally {
-        await output.close();
-      }
-      final checked = await openLocal(
-        await LocalFileDataSource.open(file.path),
-      );
-      final fingerprint = checked.fingerprint.substring(12);
-      await checked.close();
-      final target = File(p.join(cache.path, '$fingerprint.mobi'));
-      if (!await target.exists()) await file.rename(target.path);
-      return await openLocal(await LocalFileDataSource.open(target.path));
-    });
+    return _openCachedRemote(
+      source,
+      cache,
+      extension: 'mobi',
+      expectedFingerprint: document.fingerprint,
+      open: (file) async =>
+          openLocal(await LocalFileDataSource.open(file.path)),
+    );
   }
 
   Future<ComicDocument> _openPdf(
@@ -167,85 +143,106 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       pdfCacheDirectory ??
           p.join(Directory.systemTemp.path, 'manjian-pdf-cache'),
     );
-    return _openCachedRemote(source, cache, (createStaging) async {
-      // Content addressing avoids persisting expiring links or account tokens.
-      final expectedHash = expectedFingerprint.startsWith('pdf-sha256:')
-          ? expectedFingerprint.substring('pdf-sha256:'.length)
-          : null;
-      if (expectedHash != null &&
-          RegExp(r'^[a-f0-9]{64}$').hasMatch(expectedHash)) {
-        final cached = File(p.join(cache.path, '$expectedHash.pdf'));
-        if (await cached.exists()) {
-          return await PdfComicDocument.open(
-            await LocalFileDataSource.open(cached.path),
-            id: id,
-            pageMap: pageMap,
-            expectedFingerprint: expectedFingerprint,
-          );
-        }
-      }
-      final staging = await createStaging();
-      final file = File(p.join(staging.path, 'document.pdf'));
-      final output = await file.open(mode: FileMode.write);
-      try {
-        final size = await source.length();
-        for (var offset = 0; offset < size;) {
-          final remaining = size - offset;
-          final bytes = await source.readExact(
-            offset,
-            remaining < 1024 * 1024 ? remaining : 1024 * 1024,
-          );
-          await output.writeFrom(bytes);
-          offset += bytes.length;
-        }
-      } finally {
-        await output.close();
-      }
-      final hash = (await sha256.bind(file.openRead()).first).toString();
-      if (expectedFingerprint != 'pdf-sha256:$hash') {
-        throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
-      }
-      // Validate before publishing the cache file.
-      final checked = await PdfComicDocument.open(
+    return _openCachedRemote(
+      source,
+      cache,
+      extension: 'pdf',
+      expectedFingerprint: expectedFingerprint,
+      open: (file) async => PdfComicDocument.open(
         await LocalFileDataSource.open(file.path),
         id: id,
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
-      );
-      await checked.close();
-      final cached = File(p.join(cache.path, '$hash.pdf'));
-      if (!await cached.exists()) await file.rename(cached.path);
-      return await PdfComicDocument.open(
-        await LocalFileDataSource.open(cached.path),
-        id: id,
-        pageMap: pageMap,
-        expectedFingerprint: expectedFingerprint,
-      );
-    });
+      ),
+    );
   }
 
   Future<ComicDocument> _openCachedRemote(
     RandomAccessDataSource source,
-    Directory cache,
-    Future<ComicDocument> Function(Future<Directory> Function()) open,
-  ) async {
-    void Function()? release;
+    Directory cache, {
+    required String extension,
+    required String? expectedFingerprint,
+    required Future<ComicDocument> Function(File) open,
+  }) async {
+    void Function()? releaseActivity, releaseFile;
     Directory? staging;
+    File? stagedFile;
+    DiskCacheReservation? reservation;
     ComicDocument? document;
+    var keepStaging = false;
+    void release() {
+      releaseFile?.call();
+      releaseActivity?.call();
+      if (keepStaging) _removeStaging(staging);
+    }
+
     try {
       try {
-        release = await remoteCacheActivity?.acquire();
-        await cache.create(recursive: true);
-        document = await open(
-          () async => staging = await cache.createTemp('pending-'),
-        );
+        releaseActivity = await remoteCacheActivity?.acquire();
+        final budget = cacheBudget;
+        final prefix = '$extension-sha256:';
+        final hash = expectedFingerprint?.startsWith(prefix) == true
+            ? expectedFingerprint!.substring(prefix.length)
+            : null;
+        if (hash != null && RegExp(r'^[a-f0-9]{64}$').hasMatch(hash)) {
+          final cached = File(p.join(cache.path, '$hash.$extension'));
+          releaseFile = await budget?.protect(cached);
+          if ((budget == null || releaseFile != null) &&
+              await cached.exists()) {
+            document = await open(cached);
+          } else {
+            releaseFile?.call();
+            releaseFile = null;
+          }
+        }
+        if (document == null) {
+          final size = await source.length();
+          reservation = await budget?.reserve(cache, size);
+          final cacheable = budget == null || reservation != null;
+          if (cacheable) await cache.create(recursive: true);
+          staging = cacheable
+              ? await cache.createTemp('pending-')
+              : await (temporaryDirectory ?? Directory.systemTemp).createTemp(
+                  'manjian-remote-',
+                );
+          final file = stagedFile = File(
+            p.join(staging.path, 'document.$extension'),
+          );
+          await _copyRemote(source, file, size);
+          if (extension == 'pdf') {
+            final received = (await sha256.bind(file.openRead()).first)
+                .toString();
+            if (expectedFingerprint != '$prefix$received') {
+              throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
+            }
+          }
+          final checked = await open(file);
+          if (!cacheable) {
+            document = checked;
+            keepStaging = true;
+          } else {
+            final fingerprint = checked.fingerprint.substring(prefix.length);
+            await checked.close();
+            final target = File(p.join(cache.path, '$fingerprint.$extension'));
+            releaseFile = await budget?.protect(target);
+            if (releaseFile == null &&
+                (budget != null || !await target.exists())) {
+              await file.rename(target.path);
+              releaseFile = await reservation?.finish(
+                published: target,
+                holdPublished: true,
+              );
+            }
+            document = await open(target);
+          }
+        }
       } finally {
         try {
           await source.close();
         } finally {
-          final temp = staging;
-          if (temp != null && await temp.exists()) {
-            await temp.delete(recursive: true);
+          if (!keepStaging) {
+            _removeStaging(staging);
+            await reservation?.finish(staging: stagedFile);
           }
         }
       }
@@ -255,11 +252,42 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       } catch (_) {
         // Preserve the failure that prevented returning the opened document.
       } finally {
-        release?.call();
+        release();
       }
       rethrow;
     }
-    return release == null ? document : LeasedDocument(document, release);
+    return releaseActivity == null && releaseFile == null && !keepStaging
+        ? document
+        : LeasedDocument(document, release);
+  }
+
+  Future<void> _copyRemote(
+    RandomAccessDataSource source,
+    File file,
+    int size,
+  ) async {
+    final output = await file.open(mode: FileMode.write);
+    try {
+      for (var offset = 0; offset < size;) {
+        final remaining = size - offset;
+        final bytes = await source.readExact(
+          offset,
+          remaining < 1024 * 1024 ? remaining : 1024 * 1024,
+        );
+        await output.writeFrom(bytes);
+        offset += bytes.length;
+      }
+    } finally {
+      await output.close();
+    }
+  }
+
+  static void _removeStaging(Directory? staging) {
+    try {
+      staging?.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A staging cleanup failure does not invalidate an open document.
+    }
   }
 
   static DocumentFormat formatForPath(String path) =>

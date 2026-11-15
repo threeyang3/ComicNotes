@@ -47,6 +47,10 @@ class SqliteAnnotationStore implements AnnotationStore {
   static const _syncSelect = '''SELECT a.*, s.content, s.trash
     FROM annotations a LEFT JOIN annotation_sync_state s ON s.annotation_id = a.id''';
 
+  static const _onCapturedPage = '''(a.page_id = ?
+    OR json_extract(a.style_json, '\$.spread.left.pageId') = ?
+    OR json_extract(a.style_json, '\$.spread.right.pageId') = ?)''';
+
   AnnotationSyncState _decodeSyncState(Row row) => AnnotationSyncState(
     _decode(row),
     content: _decodeRevision(row['content'] as String?),
@@ -231,8 +235,8 @@ class SqliteAnnotationStore implements AnnotationStore {
       inValues('a.id', ids.map((id) => id.value));
     }
     if (query.pageId case final page?) {
-      conditions.add('a.page_id = ?');
-      parameters.add(page.value);
+      conditions.add(_onCapturedPage);
+      parameters.addAll([page.value, page.value, page.value]);
     }
     if (query.kinds.isNotEmpty) {
       inValues('a.kind', query.kinds.map((kind) => kind.name));
@@ -334,10 +338,12 @@ class SqliteAnnotationStore implements AnnotationStore {
 
   @override
   List<Annotation> forPage(Object documentId, Object pageId) {
+    final page = asPageId(pageId).value;
     final rows = _database.select(
-      '''SELECT * FROM annotations
-      WHERE document_id = ? AND page_id = ? AND deleted_at IS NULL ORDER BY created_at, id''',
-      [asDocumentId(documentId).value, asPageId(pageId).value],
+      '''SELECT a.* FROM annotations a
+      WHERE a.document_id = ? AND $_onCapturedPage AND a.deleted_at IS NULL
+      ORDER BY a.created_at, a.id''',
+      [asDocumentId(documentId).value, page, page, page],
     );
     return rows.map(_decode).toList();
   }
@@ -418,7 +424,12 @@ class SqliteAnnotationStore implements AnnotationStore {
         region?.top,
         region?.right,
         region?.bottom,
-        jsonEncode(annotation.style.toJson()),
+        // Optional double-page capture data lives in the existing extensible
+        // JSON column. The indexed primary page and legacy fields stay intact.
+        jsonEncode({
+          ...annotation.style.toJson(),
+          if (annotation.spread case final spread?) 'spread': spread.toJson(),
+        }),
         annotation.coordinateSpaceVersion,
         jsonEncode(annotation.tags),
         annotation.createdAt.toUtc().toIso8601String(),
@@ -485,32 +496,37 @@ class SqliteAnnotationStore implements AnnotationStore {
     }
   }
 
-  Annotation _decode(Row row) => Annotation.fromJson({
-    'id': row['id'],
-    'documentId': row['document_id'],
-    'pageId': row['page_id'],
-    'publicationId': row['publication_id'],
-    'pageIndex': row['page_index'],
-    'kind': row['kind'],
-    'body': row['body'],
-    'title': row['title'],
-    'reviewStatus': row['review_status'],
-    'deletedAt': row['deleted_at'],
-    'source': row['source_json'] == null
-        ? null
-        : jsonDecode(row['source_json'] as String),
-    'region': row['region_left'] == null
-        ? null
-        : {
-            'left': row['region_left'],
-            'top': row['region_top'],
-            'right': row['region_right'],
-            'bottom': row['region_bottom'],
-          },
-    'style': jsonDecode(row['style_json'] as String),
-    'coordinateSpaceVersion': row['coordinate_space_version'],
-    'tags': jsonDecode(row['tags_json'] as String),
-    'createdAt': row['created_at'],
-    'updatedAt': row['updated_at'],
-  });
+  Annotation _decode(Row row) {
+    final style =
+        jsonDecode(row['style_json'] as String) as Map<String, Object?>?;
+    return Annotation.fromJson({
+      'id': row['id'],
+      'documentId': row['document_id'],
+      'pageId': row['page_id'],
+      'publicationId': row['publication_id'],
+      'pageIndex': row['page_index'],
+      'kind': row['kind'],
+      'body': row['body'],
+      'title': row['title'],
+      'reviewStatus': row['review_status'],
+      'deletedAt': row['deleted_at'],
+      'source': row['source_json'] == null
+          ? null
+          : jsonDecode(row['source_json'] as String),
+      'region': row['region_left'] == null
+          ? null
+          : {
+              'left': row['region_left'],
+              'top': row['region_top'],
+              'right': row['region_right'],
+              'bottom': row['region_bottom'],
+            },
+      'style': style,
+      'spread': style?['spread'],
+      'coordinateSpaceVersion': row['coordinate_space_version'],
+      'tags': jsonDecode(row['tags_json'] as String),
+      'createdAt': row['created_at'],
+      'updatedAt': row['updated_at'],
+    });
+  }
 }

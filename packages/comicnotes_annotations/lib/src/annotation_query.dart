@@ -69,7 +69,7 @@ class AnnotationQuery {
     if (annotationIds != null && !annotationIds!.contains(note.id)) {
       return false;
     }
-    if (pageId != null && note.pageId != pageId) return false;
+    if (pageId case final page? when !note.includesPage(page)) return false;
     if (kinds.isNotEmpty && !kinds.contains(note.kind)) return false;
     if (tags.isNotEmpty &&
         !(tagMatch == AnnotationTagMatch.all

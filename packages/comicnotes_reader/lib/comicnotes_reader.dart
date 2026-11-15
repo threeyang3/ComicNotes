@@ -9,3 +9,4 @@ export 'src/reader_opening_indicator.dart';
 
 export 'src/reader_preferences.dart';
 export 'src/reader_page_rotation.dart';
+export 'src/reader_share_image.dart' show encodeReaderSpreadCapture;

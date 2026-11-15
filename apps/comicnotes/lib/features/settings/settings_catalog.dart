@@ -217,6 +217,13 @@ const settingsSections = <SettingsSection>[
         options: {'local': '漫笺阅读记录', 'bangumi': 'Bangumi 收藏'},
       ),
       SettingsItem(
+        'seriesVolumeCountMode',
+        '库内卷数统计',
+        'number',
+        SettingsControl.choice,
+        options: {'allEditions': '累计所有版本', 'largestEdition': '取卷数最多的版本'},
+      ),
+      SettingsItem(
         'communityTagVisibility',
         '社区标签',
         'tag',
@@ -467,7 +474,7 @@ const settingsSections = <SettingsSection>[
         '空间占用与缓存',
         'externaldrive',
         SettingsControl.action,
-        detail: '清理缓存不等于删除下载漫画或笔记。',
+        detail: '查看存储占用、设置自动缓存上限或手动清理缓存。',
         button: '管理存储…',
       ),
     ],
@@ -543,6 +550,7 @@ class SettingsMutations {
       'homeCoverWidth' => app.value.homeCoverWidth.toInt().toString(),
       'showHomeComicTitles' => app.value.showHomeComicTitles,
       'homeProgressStyle' => app.value.homeProgressStyle.name,
+      'seriesVolumeCountMode' => app.value.seriesVolumeCountMode.name,
       'seriesVolumesPerPage' => app.value.seriesVolumesPerPage.toString(),
       'seriesVolumeLayout' => app.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => app.value.seriesDescriptionPosition.name,
@@ -633,6 +641,10 @@ class SettingsMutations {
       case 'homeProgressStyle':
         app.setHomeProgressStyle(
           HomeProgressStyle.values.byName(normalized as String),
+        );
+      case 'seriesVolumeCountMode':
+        app.setSeriesVolumeCountMode(
+          SeriesVolumeCountMode.values.byName(normalized as String),
         );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));

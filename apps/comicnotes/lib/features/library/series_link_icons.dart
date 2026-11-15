@@ -3,7 +3,9 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/painting.dart';
 import 'package:path/path.dart' as p;
 
 import '../settings/local_storage_service.dart';
@@ -18,6 +20,7 @@ class SeriesLinkIcons {
     Future<Uint8List?> Function(Uri)? download,
     Future<List<InternetAddress>> Function(String)? lookup,
     this.cacheActivity,
+    this.cacheBudget,
   }) : _download =
            download ??
            ((uri) => _downloadFavicon(uri, lookup ?? InternetAddress.lookup));
@@ -25,6 +28,7 @@ class SeriesLinkIcons {
   final Directory _directory;
   final Future<Uint8List?> Function(Uri) _download;
   final DiskCacheActivity? cacheActivity;
+  final DiskCacheBudget? cacheBudget;
   final _pending = <Uri, Future<bool>>{};
 
   static String? assetFor(Uri uri) => switch (uri.host) {
@@ -44,7 +48,15 @@ class SeriesLinkIcons {
     final favicon = _faviconUri(uri);
     if (favicon == null) return null;
     final file = _fileFor(favicon);
-    return file.existsSync() ? file : null;
+    return (cacheBudget?.retains(file) ?? true) && file.existsSync()
+        ? file
+        : null;
+  }
+
+  ImageProvider? imageFor(Uri uri) {
+    final file = cached(uri);
+    if (file == null) return null;
+    return _CachedLinkIcon(file, cacheBudget, cacheActivity);
   }
 
   /// Called only after a new address is saved or an existing address changes.
@@ -84,23 +96,66 @@ class SeriesLinkIcons {
     final activity = cacheActivity;
     final release = activity == null ? null : await activity.acquire();
     try {
-      if (file.existsSync()) return true;
+      final budget = cacheBudget;
+      final existing = budget == null ? null : await budget.protect(file);
+      try {
+        if ((budget == null || existing != null) && file.existsSync()) {
+          return true;
+        }
+      } finally {
+        existing?.call();
+      }
       final bytes = await _download(favicon);
       final png = bytes == null ? null : await _smallPng(bytes);
       if (png == null) return false;
-      await _directory.create(recursive: true);
+      final reservation = await budget?.reserve(_directory, png.length);
+      if (budget != null && reservation == null) return false;
       final staged = File('${file.path}.$pid.part');
+      File? published;
       try {
+        await _directory.create(recursive: true);
         await staged.writeAsBytes(png, flush: true);
-        await staged.rename(file.path);
+        published = await staged.rename(file.path);
       } finally {
-        if (await staged.exists()) await staged.delete();
+        try {
+          if (await staged.exists()) await staged.delete();
+        } finally {
+          await reservation?.finish(published: published, staging: staged);
+        }
       }
       return true;
     } catch (_) {
       // Optional artwork failure leaves the saved link usable.
       return false;
     } finally {
+      release?.call();
+    }
+  }
+}
+
+class _CachedLinkIcon extends FileImage {
+  const _CachedLinkIcon(super.file, this.budget, this.activity);
+
+  final DiskCacheBudget? budget;
+  final DiskCacheActivity? activity;
+
+  @override
+  ImageStreamCompleter loadImage(FileImage key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(codec: _codec(decode), scale: scale);
+
+  Future<ui.Codec> _codec(ImageDecoderCallback decode) async {
+    final release = await activity?.acquire();
+    void Function()? unpin;
+    try {
+      unpin = await budget?.protect(file);
+      if (budget != null && unpin == null) {
+        throw const FileSystemException('Link icon was evicted');
+      }
+      return await decode(
+        await ui.ImmutableBuffer.fromUint8List(await file.readAsBytes()),
+      );
+    } finally {
+      unpin?.call();
       release?.call();
     }
   }

@@ -7,6 +7,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'disk_cache_budget.dart';
+
 /// A bounded, disposable disk cache of bytes already requested by a reader.
 ///
 /// Callers must provide a freshly checked, strong content revision. A stable
@@ -22,6 +24,7 @@ final class PersistentRangeCache {
     this.acquire,
     this.generation,
     this.onReadSummary,
+    this.budget,
   }) {
     if (maxBytes <= 32 || maxEntries <= 0 || maxPendingBytes <= 0) {
       throw ArgumentError('Cache limits must be positive and hold a block');
@@ -33,7 +36,9 @@ final class PersistentRangeCache {
   final Future<void Function()> Function()? acquire;
   final int Function()? generation;
   final void Function(RangeCacheReadSummary)? onReadSummary;
+  final DiskCacheBudget? budget;
   final LinkedHashMap<String, _DiskBlock> _entries = LinkedHashMap();
+  final _readers = <String, int>{};
   Future<void>? _initializing;
   Future<void> _writes = Future.value();
   int? _generation;
@@ -99,6 +104,7 @@ final class PersistentRangeCache {
 
   Future<void> _loadIndex() async {
     try {
+      await budget?.trim();
       final type = await FileSystemEntity.type(
         directory.path,
         followLinks: false,
@@ -113,13 +119,13 @@ final class PersistentRangeCache {
         if (entry is! File) continue;
         final name = p.basename(entry.path);
         if (name.startsWith('.part-')) {
-          await _removeFile(entry);
+          await _removeIndexedFile(entry);
           continue;
         }
         if (!_blockName.hasMatch(name)) continue;
         final stat = await entry.stat();
         if (stat.size <= 32 || stat.size > maxBytes) {
-          await _removeFile(entry);
+          await _removeIndexedFile(entry);
           continue;
         }
         found.add(_DiskBlock(name, stat.size, stat.modified));
@@ -144,26 +150,37 @@ final class PersistentRangeCache {
     if (entry == null) return null;
     _entries[name] = entry;
     final file = File(p.join(directory.path, name));
+    _readers[name] = (_readers[name] ?? 0) + 1;
+    void Function()? release;
+    var discard = false;
     try {
+      if (budget case final budget?) {
+        release = await budget.protect(file);
+        if (release == null) {
+          _forget(name, entry);
+          return null;
+        }
+      }
       if (expectedLength != null && entry.size != expectedLength + 32) {
-        await _discard(name, entry);
+        discard = true;
         return null;
       }
       final bytes = await file.readAsBytes();
       if (bytes.length != entry.size) {
-        await _discard(name, entry);
+        discard = true;
         return null;
       }
       final payload = Uint8List.sublistView(bytes, 32);
       final digest = sha256.convert(payload).bytes;
       for (var i = 0; i < 32; i++) {
         if (bytes[i] != digest[i]) {
-          await _discard(name, entry);
+          discard = true;
           return null;
         }
       }
       final now = DateTime.now();
-      if (now.difference(entry.touched) > const Duration(minutes: 1)) {
+      if (budget == null &&
+          now.difference(entry.touched) > const Duration(minutes: 1)) {
         entry.touched = now;
         // Persist approximate LRU order without writing a manifest per read.
         try {
@@ -172,16 +189,24 @@ final class PersistentRangeCache {
       }
       return payload;
     } on FileSystemException {
-      await _discard(name, entry);
+      discard = true;
       return null;
+    } finally {
+      release?.call();
+      final readers = _readers[name]! - 1;
+      if (readers == 0) {
+        _readers.remove(name);
+        if (discard && await _removeIndexedFile(file)) _forget(name, entry);
+      } else {
+        _readers[name] = readers;
+      }
     }
   }
 
-  Future<void> _discard(String name, _DiskBlock expected) async {
+  void _forget(String name, _DiskBlock expected) {
     if (!identical(_entries[name], expected)) return;
     _entries.remove(name);
     _bytes -= expected.size;
-    await _removeFile(File(p.join(directory.path, name)));
   }
 
   Future<void> _write(String key, int block, Uint8List bytes) {
@@ -202,14 +227,24 @@ final class PersistentRangeCache {
 
   Future<void> _publish(String key, int block, Uint8List bytes) async {
     final name = '$key.$block.block';
-    if (_entries.containsKey(name)) return;
+    final target = File(p.join(directory.path, name));
+    if (_entries[name] case final existing?) {
+      if (budget?.retains(target) ?? true) return;
+      _forget(name, existing);
+    }
     final temporary = File(p.join(directory.path, '.part-${_temporaryId++}'));
+    DiskCacheReservation? reservation;
+    File? published;
     try {
       final size = bytes.length + 32;
       await _evict(size, 1);
       // If an eviction failed, respect the disk limit rather than admitting
       // another block and exceeding the configured budget.
       if (_bytes + size > maxBytes || _entries.length >= maxEntries) return;
+      if (budget case final budget?) {
+        reservation = await budget.reserve(directory, size);
+        if (reservation == null) return;
+      }
       final output = await temporary.open(mode: FileMode.write);
       try {
         await output.writeFrom(sha256.convert(bytes).bytes);
@@ -217,13 +252,14 @@ final class PersistentRangeCache {
       } finally {
         await output.close();
       }
-      await temporary.rename(p.join(directory.path, name));
+      published = await temporary.rename(target.path);
       _entries[name] = _DiskBlock(name, size, DateTime.now());
       _bytes += size;
     } on FileSystemException {
       // Cache persistence is best effort. Incomplete files never become hits.
     } finally {
       await _removeFile(temporary);
+      await reservation?.finish(published: published, staging: temporary);
     }
   }
 
@@ -236,14 +272,15 @@ final class PersistentRangeCache {
       if (_bytes + incomingBytes <= maxBytes &&
           _entries.length + incomingEntries <= maxEntries)
         break;
-      if (await _removeFile(File(p.join(directory.path, entry.name)))) {
-        if (identical(_entries[entry.name], entry)) {
-          _entries.remove(entry.name);
-          _bytes -= entry.size;
-        }
+      if (!_readers.containsKey(entry.name) &&
+          await _removeIndexedFile(File(p.join(directory.path, entry.name)))) {
+        _forget(entry.name, entry);
       }
     }
   }
+
+  Future<bool> _removeIndexedFile(File file) =>
+      budget?.remove(file) ?? _removeFile(file);
 
   static Future<bool> _removeFile(File file) async {
     try {
@@ -261,12 +298,20 @@ final class PersistentRangeCacheSession {
   final String _key;
   final void Function() _release;
   final Set<Future<void>> _writes = {};
+  final Set<Future<Uint8List?>> _reads = {};
   Future<void>? _closing;
   int hitBytes = 0, hitBlocks = 0, missBlocks = 0;
 
   Future<Uint8List?> read(int block, [int? expectedLength]) async {
     if (_closing != null) return null;
-    final bytes = await _cache._read(_key, block, expectedLength);
+    final task = _cache._read(_key, block, expectedLength);
+    _reads.add(task);
+    Uint8List? bytes;
+    try {
+      bytes = await task;
+    } finally {
+      _reads.remove(task);
+    }
     if (bytes == null) {
       missBlocks++;
     } else {
@@ -287,7 +332,7 @@ final class PersistentRangeCacheSession {
 
   Future<void> _finishClose() async {
     try {
-      await Future.wait(_writes.toList(growable: false));
+      await Future.wait([..._writes, ..._reads]);
     } finally {
       _release();
     }

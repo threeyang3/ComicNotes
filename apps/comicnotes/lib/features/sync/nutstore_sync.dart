@@ -827,7 +827,7 @@ class NutstoreSyncController extends ChangeNotifier {
       missingLocalAttachments = outgoingNotes.missingAttachments;
       token.throwIfCancelled();
       final text = jsonEncode({
-        'version': 2,
+        'version': outgoingNotes.version,
         'organization': result.outgoing.toJson(),
         'remoteReferences': result.remoteReferences
             .where((link) => _v2RemoteProvider(link.provider))
@@ -1662,7 +1662,7 @@ class _NutstoreSnapshot {
               'accounts': final List<Object?> accounts,
             }
         when version == 1 && object.length == 4 ||
-            version == 2 &&
+            (version == 2 || version == 3) &&
                 object.length == 6 &&
                 object['remoteReferences'] is List<Object?>) {
       final organization = version == 1

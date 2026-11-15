@@ -90,7 +90,7 @@ void main() {
 
     await tester.tap(edition);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('日版'));
+    await tester.tap(find.text('日'));
     await tester.pumpAndSettle();
     expect(find.text('1 个文件'), findsNWidgets(2));
     expect(gap, findsNothing);

@@ -76,7 +76,8 @@ void main() {
     expect(find.text('文件出版社'), findsNWidgets(2));
     expect(find.text('手工作者'), findsOneWidget);
     expect(find.text('文件作者'), findsNothing);
-    expect(find.text('台版'), findsOneWidget);
+    expect(find.text('台'), findsOneWidget);
+    expect(find.byTooltip('台版'), findsOneWidget);
     expect(find.text('出版与创作'), findsOneWidget);
     expect(find.text('阅读与书库'), findsOneWidget);
     expect(find.text('第 3 / 10 页'), findsOneWidget);
@@ -160,9 +161,10 @@ void main() {
         (field) => field['label'] == '出版社',
       );
       expect(publisher['value'], '文件出版社');
+      final editionTags = (update['editionTags'] as List).cast<Map>();
       expect(
-        (update['editionTags'] as List).cast<Map>().map((tag) => tag['label']),
-        containsAll(['台版', '文件出版社']),
+        {for (final tag in editionTags) tag['label']: tag['displayLabel']},
+        {'台版': '台', '文件出版社': '文件出版社'},
       );
       expect(document.closed, isTrue);
       expect(edits, 0);

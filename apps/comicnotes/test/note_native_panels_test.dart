@@ -95,6 +95,7 @@ void main() {
       );
       await Future<void>.delayed(Duration.zero);
       expect(calls.single.arguments['title'], '筛选笔记');
+      expect(calls.single.arguments['glassBackground'], isTrue);
       expect(item('page')['value'], 'a-9');
       await action('reference', 'b');
       expect(changes.single.reference, 'b');

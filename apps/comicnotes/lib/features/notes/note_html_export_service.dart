@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'note_export_service.dart';
 import 'note_source_link.dart';
+import 'note_sources.dart';
 
 class NoteHtmlExportResult {
   const NoteHtmlExportResult({
@@ -111,7 +112,7 @@ class NoteHtmlExportService {
         if (imageData != null) {
           block.writeln(
             '<figure><img src="data:image/png;base64,$imageData" '
-            'alt="${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}"></figure>',
+            'alt="${noteExportImageLabel(note)}"></figure>',
           );
         }
         if (note.body.isNotEmpty) {
@@ -128,14 +129,16 @@ class NoteHtmlExportService {
             sourceTitles[note.documentId.value] ?? note.documentId.value;
         block.writeln('<dl>');
         block.writeln('<dt>出处</dt><dd>${_escape.convert(source)}</dd>');
-        if (pageIndex != null) {
+        if (note.spread case final spread?) {
+          block.writeln('<dt>页面</dt><dd>${capturedSpreadLabel(spread)}</dd>');
+        } else if (pageIndex != null) {
           block.writeln('<dt>页面</dt><dd>第 ${pageIndex + 1} 页</dd>');
         }
         block.writeln(
           '<dt>文档 ID</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
         );
         block.writeln(
-          '<dt>页面 ID</dt><dd>${_escape.convert(note.pageId.value)}</dd>',
+          '<dt>页面 ID</dt><dd>${_escape.convert(notePageIds(note))}</dd>',
         );
         block.writeln('<dt>笔记 ID</dt><dd>$identity</dd>');
         block.writeln(
