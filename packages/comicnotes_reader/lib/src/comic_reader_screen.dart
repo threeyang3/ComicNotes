@@ -1,32 +1,34 @@
-import 'reader_drag_turn.dart';
-import 'package:comicnotes_documents/comicnotes_documents.dart';
-import 'package:comicnotes_annotations/comicnotes_annotations.dart';
-import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, listEquals;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
     show RenderCustomPaint, RenderImage, ScrollCacheExtent;
 import 'package:flutter/services.dart';
 
 import 'annotation_canvas.dart';
 import 'reader_core.dart';
-import 'reader_opening_indicator.dart';
-import 'reader_preferences.dart';
-import 'reader_navigator.dart';
-import 'reader_page_cache.dart';
-import 'reader_preview_cache.dart';
+import 'reader_drag_turn.dart';
 import 'reader_image.dart';
-import 'reader_page_rotation.dart';
-import 'reader_share_image.dart';
+import 'reader_image_geometry.dart';
+import 'reader_navigator.dart';
+import 'reader_opening_indicator.dart';
+import 'reader_page_cache.dart';
 import 'reader_page_curl.dart';
+import 'reader_page_rotation.dart';
 import 'reader_page_slide.dart';
+import 'reader_preferences.dart';
+import 'reader_preview_cache.dart';
+import 'reader_share_image.dart';
+import 'reader_slider.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -230,10 +232,7 @@ class ComicReaderScreen extends StatefulWidget {
 
 class _ComicReaderScreenState extends State<ComicReaderScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  late int _page = widget.initialPage.clamp(
-    0,
-    widget.document.pages.length - 1,
-  );
+  late int _page = widget.initialPage.clamp(0, widget.document.pageCount - 1);
   ({int? fromPage, int page, Stopwatch clock})? _pageTiming;
   final _readerImages = ReaderImageScope();
   late final ReaderPageCache _pageCache = ReaderPageCache(
@@ -592,19 +591,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final box = selectionContext.findRenderObject();
     final viewport = _viewportBox;
     if (box is! RenderBox || viewport == null) return;
-    final local = Rect.fromLTRB(
-      selection.left * box.size.width,
-      selection.top * box.size.height,
-      selection.right * box.size.width,
-      selection.bottom * box.size.height,
+    final global = readerSelectionBounds(
+      selection,
+      box: box,
+      viewport: viewport,
     );
-    final global = MatrixUtils.transformRect(box.getTransformTo(null), local)
-        .intersect(
-          MatrixUtils.transformRect(
-            viewport.getTransformTo(null),
-            Offset.zero & viewport.size,
-          ),
-        );
     if (global.isEmpty) return;
     final parts = <_SpreadCrop>[];
     for (final page in pages) {
@@ -864,6 +855,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               ]
         ..sort();
   int _spreadRevision = 0;
+  ({(ComicReadingDirection, bool, int) key, ReaderLayoutEngine engine})?
+  _spreadLayout;
   late final FocusNode _focusNode = FocusNode(debugLabel: 'comic-reader');
   final _viewportKey = GlobalKey();
   final _pagedImages = <int, GlobalKey>{};
@@ -872,14 +865,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   // unzoomed page cannot put that point at the center of the viewport.
   _ReaderAnchor? _heldAnchor, _pendingAnchor, _lastAnchor;
   bool _restoreScheduled = false, _restoringScroll = false;
-  late final List<PageReference> _pageReferences = [
-    for (var index = 0; index < widget.document.pageCount; index++)
-      PageReference(
-        documentId: widget.document.id,
-        pageId: _pageIdAt(index),
-        pageIndex: index,
-      ),
-  ];
   int? _scrubPage;
   final _transform = TransformationController();
   Size _viewportSize = Size.zero;
@@ -1002,8 +987,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _focusNode.requestFocus();
   }
 
-  int _spreadStart(int page) =>
-      _layoutEngine.pageAtPosition(_layoutEngine.positionForPage(page));
+  int _spreadStart(int page) => _layoutEngine.spreadStartForPage(page);
 
   void _zoom(double scale, {Offset? anchor}) {
     if (scale > 1.01) _cancelTrackpadHomeGesture();
@@ -1155,8 +1139,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Map<int, GlobalKey> get _imageKeys =>
       _layout == ReaderLayout.continuous ? _continuousImages : _pagedImages;
 
-  _ReaderImageGeometry? _geometryFor(int page) =>
-      _ReaderImageGeometry.from(_imageKeys[page]?.currentContext);
+  ReaderImageGeometry? _geometryFor(int page) {
+    final box = _imageKeys[page]?.currentContext?.findRenderObject();
+    final painter = box is RenderCustomPaint ? box.painter : null;
+    return ReaderImageGeometry.fromRenderObject(
+      box,
+      split: painter is _SplitHalfPainter
+          ? (half: painter.half, rotation: painter.rotation)
+          : null,
+    );
+  }
 
   Offset? get _viewportCenter {
     final viewport = _viewportBox;
@@ -1516,7 +1508,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     ],
   );
 
-  Widget _readingBrightnessSlider(VoidCallback refresh) => _readerSliderOverlay(
+  Widget _readingBrightnessSlider(VoidCallback refresh) => readerSliderOverlay(
     Slider(
       value: _brightness,
       min: .2,
@@ -2518,8 +2510,7 @@ Shift + ↑ / ↓  左转／右转当前页
     bool animate = false,
     bool fromScroll = false,
   }) {
-    if (page < 0 || page >= widget.document.pages.length || page == _page)
-      return;
+    if (page < 0 || page >= widget.document.pageCount || page == _page) return;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
     final slide = _effectiveTurnEffect == ReaderTurnEffect.slide;
@@ -3176,24 +3167,24 @@ Shift + ↑ / ↓  左转／右转当前页
 
   bool get _usesSpreads => _doublePage && _layout != ReaderLayout.continuous;
 
-  ReaderLayoutEngine get _layoutEngine => ReaderLayoutEngine(
-    direction: _direction == ComicReadingDirection.leftToRight
-        ? ReadingDirection.ltr
-        : ReadingDirection.rtl,
-    mode: _usesSpreads ? ReaderPageMode.double : ReaderPageMode.single,
-    coverAlone: _coverAlone,
-    standalonePages: _standalonePages,
-  );
-
-  List<int> _pagesFor(int page) {
-    return [
-      for (final reference in _layoutEngine.pagesFor(
-        _pageReferences,
-        ReaderPosition(page),
-      ))
-        reference.pageIndex,
-    ];
+  ReaderLayoutEngine get _layoutEngine {
+    if (!_usesSpreads) return const ReaderLayoutEngine();
+    final key = (_direction, _coverAlone, _spreadRevision);
+    final cached = _spreadLayout;
+    if (cached != null && cached.key == key) return cached.engine;
+    final layout = ReaderLayoutEngine.indexedSpreads(
+      direction: _direction == ComicReadingDirection.leftToRight
+          ? ReadingDirection.ltr
+          : ReadingDirection.rtl,
+      coverAlone: _coverAlone,
+      standalonePages: _standalonePages,
+    );
+    _spreadLayout = (key: key, engine: layout);
+    return layout;
   }
+
+  List<int> _pagesFor(int page) =>
+      _layoutEngine.pageIndicesFor(page, pageCount: widget.document.pageCount);
 
   int get _displayCount =>
       _layoutEngine.displayCount(widget.document.pageCount);
@@ -3591,7 +3582,7 @@ Shift + ↑ / ↓  左转／右转当前页
     } else if (key == LogicalKeyboardKey.home) {
       _setPage(0);
     } else if (key == LogicalKeyboardKey.end) {
-      _setPage(widget.document.pages.length - 1);
+      _setPage(widget.document.pageCount - 1);
     }
   }
 
@@ -3740,7 +3731,7 @@ Shift + ↑ / ↓  左转／右转当前页
   Widget build(BuildContext context) {
     _reportReadingPause();
     _scheduleControlsHide();
-    final current = widget.document.pages[_page];
+    final current = widget.document.pageAt(_page);
     final compactToolbar = CNCompactWindowToolbar.available;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
@@ -3964,7 +3955,7 @@ Shift + ↑ / ↓  左转／右转当前页
                               borderRadius: CNRadius.control,
                               child: _volumeEnd(),
                             ),
-                          _PageScrubber(
+                          ReaderPageScrubber(
                             glass:
                                 liveGlass && _layout != ReaderLayout.continuous,
                             previews: _previewCache,
@@ -3973,10 +3964,11 @@ Shift + ↑ / ↓  左转／右转当前页
                             page: _scrubPage ?? _page,
                             pageLabel: _scrubPage == null
                                 ? _pageLabel
-                                : '${_scrubPage! + 1} / ${widget.document.pages.length}',
+                                : '${_scrubPage! + 1} / ${widget.document.pageCount}',
                             doublePage: _usesSpreads,
                             splitWidePages: _splitWidePages,
-                            direction: _direction,
+                            rightToLeft:
+                                _direction == ComicReadingDirection.rightToLeft,
                             showVolumeControls:
                                 widget.onPreviousVolume != null ||
                                 widget.onNextVolume != null ||
@@ -3998,7 +3990,7 @@ Shift + ↑ / ↓  左转／右转当前页
                             onNext: _atLastStep && !_hasVolumeEnd
                                 ? null
                                 : _nextReadingStep,
-                            pageCount: widget.document.pages.length,
+                            pageCount: widget.document.pageCount,
                             onChanged: (page) =>
                                 setState(() => _scrubPage = page),
                             onChangeEnd: (page) {
@@ -4681,11 +4673,11 @@ Shift + ↑ / ↓  左转／右转当前页
     final first = pages.reduce((a, b) => a < b ? a : b);
     final last = pages.reduce((a, b) => a > b ? a : b);
     if (_splitWidePages && _currentPageIsWide && pages.length == 1) {
-      return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pages.length}';
+      return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pageCount}';
     }
     return pages.length == 1
-        ? '${pages.first + 1} / ${widget.document.pages.length}'
-        : '${first + 1}-${last + 1} / ${widget.document.pages.length}';
+        ? '${pages.first + 1} / ${widget.document.pageCount}'
+        : '${first + 1}-${last + 1} / ${widget.document.pageCount}';
   }
 
   void _updateContinuousPage() {
@@ -4798,18 +4790,17 @@ Shift + ↑ / ↓  左转／右转当前页
     return _rotationFor(page).toSourceRect(display);
   }
 
-  double get _splitSourceStart {
-    final firstIsLeft =
-        (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
-    final halfIsLeft = _splitHalf == 0 ? firstIsLeft : !firstIsLeft;
-    return halfIsLeft ? 0 : .5;
-  }
+  bool get _firstSplitHalfIsLeft =>
+      (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
+
+  int _splitHalfFromLeft(int readingHalf) =>
+      _firstSplitHalfIsLeft ? readingHalf : 1 - readingHalf;
+
+  double get _splitSourceStart => _splitHalfFromLeft(_splitHalf) / 2;
 
   int _halfFor(double originalX) {
     if ((originalX - .5).abs() < 1e-6) return _splitHalf;
-    final firstIsLeft =
-        (_direction == ComicReadingDirection.leftToRight) != _swapSplitHalves;
-    return (originalX < .5) == firstIsLeft ? 0 : 1;
+    return (originalX < .5) == _firstSplitHalfIsLeft ? 0 : 1;
   }
 
   void _onPageAspectRatioDetected(int page, double ratio) {
@@ -4867,17 +4858,17 @@ Shift + ↑ / ↓  左转／右转当前页
         !_usesSpreads &&
         pageCount == 1 &&
         _layout != ReaderLayout.continuous) {
+      final readingHalf =
+          _interactivePageTurn && pageIndex == _interactivePreviewPage
+          ? (_interactivePreviewHalf ?? _splitHalf)
+          : _splitHalf;
       return _tonePage(
         _SplitWidePageImage(
           imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
           imageProvider: _readerImages.image(bytes, width: cacheWidth),
           rotation: rotation,
           fit: _fit.boxFit,
-          direction: _direction,
-          swapHalves: _swapSplitHalves,
-          half: _interactivePageTurn && pageIndex == _interactivePreviewPage
-              ? (_interactivePreviewHalf ?? _splitHalf)
-              : _splitHalf,
+          halfFromLeft: _splitHalfFromLeft(readingHalf),
           onAspectRatioChanged: (ratio) =>
               _onPageAspectRatioDetected(pageIndex, ratio),
           onPaintReady: () => _onPagePaintReady(pageIndex),
@@ -4988,13 +4979,16 @@ Shift + ↑ / ↓  左转／右转当前页
     final physics = _zoomScale > 1.01
         ? const NeverScrollableScrollPhysics()
         : null;
+    // Short placeholders can mount pages that will end up offscreen after
+    // the opening image is decoded. Keep the target's slot and scroll anchor.
+    final limitOpeningPages = _canCancelOpening && !_sourceCentered;
     if (!_sourceCentered && _continuousOrigin == 0) {
       return ListView.builder(
         key: const ValueKey(0),
         controller: _continuousController,
         padding: EdgeInsets.zero,
         physics: physics,
-        itemCount: widget.document.pageCount,
+        itemCount: limitOpeningPages ? 1 : widget.document.pageCount,
         itemBuilder: (_, index) => _continuousItem(index, pageRegions),
       );
     }
@@ -5012,14 +5006,17 @@ Shift + ↑ / ↓  左转／右转当前页
           SliverList(
             delegate: SliverChildBuilderDelegate(
               (_, index) => _continuousItem(origin - index - 1, pageRegions),
-              childCount: origin,
+              childCount: limitOpeningPages ? 0 : origin,
             ),
           ),
         SliverList(
           key: _sourceCenterKey,
           delegate: SliverChildBuilderDelegate(
             (_, index) => _continuousItem(origin + index, pageRegions),
-            childCount: widget.document.pageCount - origin,
+            // Keep the next page available for an immediate forward scroll.
+            childCount: limitOpeningPages
+                ? math.min(2, widget.document.pageCount - origin)
+                : widget.document.pageCount - origin,
           ),
         ),
       ],
@@ -5056,7 +5053,7 @@ Shift + ↑ / ↓  左转／右转当前页
             _volumeEnd(),
             SizedBox(
               height:
-                  _PageScrubber.overlayHeight +
+                  ReaderPageScrubber.overlayHeight +
                   MediaQuery.paddingOf(context).bottom,
             ),
           ],
@@ -5385,130 +5382,13 @@ typedef _ReaderControlTap = ({
 });
 typedef _SpreadCrop = ({int page, NormalizedRect source, Rect destination});
 
-class _ReaderImageGeometry {
-  const _ReaderImageGeometry(
-    this.box,
-    this.source,
-    this.destination, {
-    this.rotation,
-  });
-
-  final RenderBox box;
-  final Rect source;
-  final Rect destination;
-  final ReaderPageRotation? rotation;
-
-  static _ReaderImageGeometry? from(BuildContext? context) {
-    final box = context?.findRenderObject();
-    if (box is! RenderBox ||
-        !box.attached ||
-        !box.hasSize ||
-        box.size.isEmpty) {
-      return null;
-    }
-    final painter = box is RenderCustomPaint ? box.painter : null;
-    if (painter is _SplitHalfPainter) {
-      return _ReaderImageGeometry(
-        box,
-        Rect.fromLTWH(painter.half / 2, 0, .5, 1),
-        Offset.zero & box.size,
-        rotation: painter.rotation,
-      );
-    }
-    if (box is! RenderImage || box.image == null) return null;
-    final image = box.image!;
-    final size = Size(image.width / box.scale, image.height / box.scale);
-    final fitted = applyBoxFit(box.fit ?? BoxFit.scaleDown, size, box.size);
-    final alignment = box.alignment.resolve(box.textDirection);
-    final source = alignment.inscribe(fitted.source, Offset.zero & size);
-    return _ReaderImageGeometry(
-      box,
-      Rect.fromLTWH(
-        source.left / size.width,
-        source.top / size.height,
-        source.width / size.width,
-        source.height / size.height,
-      ),
-      alignment.inscribe(fitted.destination, Offset.zero & box.size),
-    );
-  }
-
-  Rect get globalBounds => Rect.fromPoints(
-    box.localToGlobal(destination.topLeft),
-    box.localToGlobal(destination.bottomRight),
-  );
-
-  bool containsGlobal(Offset point) =>
-      destination.contains(box.globalToLocal(point));
-
-  Rect get fullGlobalBounds {
-    final width = destination.width / source.width;
-    final height = destination.height / source.height;
-    return MatrixUtils.transformRect(
-      box.getTransformTo(null),
-      Rect.fromLTWH(
-        destination.left - source.left * width,
-        destination.top - source.top * height,
-        width,
-        height,
-      ),
-    );
-  }
-
-  NormalizedRect? sourceRegionFor(Rect global) {
-    final first = pointAt(global.topLeft);
-    final last = pointAt(global.bottomRight);
-    return NormalizedRect.between(
-      NormalizedPoint(first.dx, first.dy),
-      NormalizedPoint(last.dx, last.dy),
-    );
-  }
-
-  Offset pointAt(Offset global) {
-    final local = box.globalToLocal(global);
-    final display = NormalizedPoint(
-      source.left +
-          source.width *
-              ((local.dx - destination.left) / destination.width).clamp(
-                0.0,
-                1.0,
-              ),
-      source.top +
-          source.height *
-              ((local.dy - destination.top) / destination.height).clamp(
-                0.0,
-                1.0,
-              ),
-    );
-    final sourcePoint = rotation?.toSourcePoint(display) ?? display;
-    return Offset(sourcePoint.x, sourcePoint.y);
-  }
-
-  Offset globalAt(Offset point) {
-    final sourcePoint = NormalizedPoint(point.dx, point.dy);
-    final display = rotation?.toDisplayPoint(sourcePoint) ?? sourcePoint;
-    return box.localToGlobal(
-      Offset(
-        destination.left +
-            destination.width *
-                ((display.x - source.left) / source.width).clamp(0.0, 1.0),
-        destination.top +
-            destination.height *
-                ((display.y - source.top) / source.height).clamp(0.0, 1.0),
-      ),
-    );
-  }
-}
-
 class _SplitWidePageImage extends StatefulWidget {
   const _SplitWidePageImage({
     required this.imageKey,
     required this.imageProvider,
     required this.rotation,
     required this.fit,
-    required this.direction,
-    required this.half,
-    required this.swapHalves,
+    required this.halfFromLeft,
     required this.onAspectRatioChanged,
     required this.onPaintReady,
     required this.onPaintFailed,
@@ -5519,9 +5399,7 @@ class _SplitWidePageImage extends StatefulWidget {
   final ImageProvider imageProvider;
   final ReaderPageRotation rotation;
   final BoxFit fit;
-  final ComicReadingDirection direction;
-  final int half;
-  final bool swapHalves;
+  final int halfFromLeft;
   final ValueChanged<double> onAspectRatioChanged;
   final VoidCallback onPaintReady;
   final VoidCallback onPaintFailed;
@@ -5621,11 +5499,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
               quarterTurns: turns,
               sourceAspectRatio: image.width / image.height,
             ),
-            half:
-                (widget.direction == ComicReadingDirection.leftToRight) !=
-                    widget.swapHalves
-                ? widget.half
-                : 1 - widget.half,
+            half: widget.halfFromLeft,
           ),
         ),
       ),
@@ -5683,633 +5557,6 @@ class _SplitHalfPainter extends CustomPainter {
       oldDelegate.half != half ||
       oldDelegate.colorFilter != colorFilter ||
       oldDelegate.rotation.quarterTurns != rotation.quarterTurns;
-}
-
-class _PageScrubber extends StatefulWidget {
-  static const barHeight = 42.0;
-  static const cornerRadius = 22.0;
-  static const barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
-  static double get overlayHeight => barHeight + barPadding.vertical;
-
-  const _PageScrubber({
-    required this.glass,
-    required this.previews,
-    required this.rotationFor,
-    required this.page,
-    required this.pageCount,
-    required this.onChanged,
-    required this.onChangeEnd,
-    required this.pageLabel,
-    required this.doublePage,
-    required this.splitWidePages,
-    required this.direction,
-    required this.onPrevious,
-    required this.onNext,
-    required this.showVolumeControls,
-    this.onPreviousVolume,
-    this.onNextVolume,
-    this.onChooseVolume,
-    this.previousVolumeTitle,
-    this.nextVolumeTitle,
-  });
-
-  final bool glass;
-  final ReaderPreviewCache previews;
-  final int Function(int page) rotationFor;
-  final String pageLabel;
-  final bool doublePage, splitWidePages;
-  final ComicReadingDirection direction;
-  final VoidCallback? onPrevious, onNext;
-  final bool showVolumeControls;
-  final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
-  final String? previousVolumeTitle, nextVolumeTitle;
-  final int page;
-  final int pageCount;
-  final ValueChanged<int> onChanged;
-  final ValueChanged<int> onChangeEnd;
-
-  @override
-  State<_PageScrubber> createState() => _PageScrubberState();
-}
-
-// Keep the Material value indicator in the slider's semantics subtree while
-// the Navigator animates the reader route (flutter/flutter#190357).
-Widget _readerSliderOverlay(Slider slider) => Overlay.wrap(
-  alwaysSizeToContent: true,
-  clipBehavior: Clip.none,
-  child: slider,
-);
-
-class _PageScrubberState extends State<_PageScrubber> {
-  final _barStack = GlobalKey();
-  final _slider = GlobalKey();
-  Timer? _debounce;
-  int? _previewPage;
-  ui.Image? _previewImage;
-  ReaderPreviewRequest? _request;
-  bool _previewFailed = false;
-  bool _dragging = false;
-  double? _dragValue;
-  (String, TextStyle, TextScaler, TextDirection)? _pageLabelMeasurement;
-  double _pageLabelWidth = 0;
-
-  bool get _rightToLeft =>
-      widget.direction == ComicReadingDirection.rightToLeft;
-
-  bool get _usesMacSlider =>
-      !kIsWeb &&
-      CNNativeGlass.available &&
-      Theme.of(context).platform == TargetPlatform.macOS;
-
-  double _trackInset(double width) => _usesMacSlider
-      ? _MacPageTrackShape.insetFor(width)
-      : math.min(width / 2, 24);
-
-  void _setDragging(bool dragging) {
-    if (_dragging != dragging) setState(() => _dragging = dragging);
-  }
-
-  BoxDecoration _barBackground(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final highContrast = MediaQuery.highContrastOf(context);
-    return BoxDecoration(
-      color: palette.surfaceElevated,
-      borderRadius: BorderRadius.circular(_PageScrubber.cornerRadius),
-      border: Border.all(
-        color: palette.separator,
-        width: highContrast ? 1 : .7,
-      ),
-      boxShadow: highContrast
-          ? const []
-          : [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: palette.dark ? .14 : .06),
-                blurRadius: 12,
-                offset: const Offset(0, 3),
-              ),
-            ],
-    );
-  }
-
-  double _trackFraction(double fraction) =>
-      _rightToLeft ? 1 - fraction : fraction;
-
-  void _preview(double? value) {
-    final page = value?.round().clamp(0, widget.pageCount - 1);
-    if (_previewPage == page) return;
-    _debounce?.cancel();
-    _releasePreview();
-    setState(() {
-      _previewPage = page;
-      _previewFailed = false;
-      _previewImage = page == null ? null : widget.previews.cached(page);
-    });
-    if (page != null && _previewImage == null) {
-      _debounce = Timer(const Duration(milliseconds: 40), _loadPreview);
-    }
-  }
-
-  void _releasePreview() {
-    _request?.dispose();
-    _request = null;
-    _previewImage?.dispose();
-    _previewImage = null;
-  }
-
-  Future<void> _loadPreview() async {
-    final page = _previewPage;
-    if (page == null || !mounted) return;
-    final request = _request = widget.previews.request(page);
-    try {
-      final image = await request.future;
-      if (mounted && identical(_request, request) && _previewPage == page) {
-        setState(() => _previewImage = image);
-      } else {
-        image.dispose();
-      }
-    } catch (_) {
-      if (mounted && identical(_request, request) && _previewPage == page) {
-        setState(() => _previewFailed = true);
-      }
-    } finally {
-      request.dispose();
-      if (identical(_request, request)) _request = null;
-    }
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _releasePreview();
-    super.dispose();
-  }
-
-  Widget _buildPreview(BuildContext context) {
-    final box = _slider.currentContext?.findRenderObject() as RenderBox?;
-    final bar = _barStack.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || bar == null || !bar.hasSize) {
-      return const SizedBox.shrink();
-    }
-    final origin = box.localToGlobal(Offset.zero);
-    final barOrigin = bar.localToGlobal(Offset.zero);
-    final width = MediaQuery.sizeOf(context).width;
-    final fraction = widget.pageCount > 1
-        ? (_previewPage ?? 0) / (widget.pageCount - 1)
-        : 0.0;
-    final trackInset = _trackInset(box.size.width);
-    final left =
-        (origin.dx +
-                trackInset +
-                _trackFraction(fraction) * (box.size.width - 2 * trackInset) -
-                70)
-            .clamp(8.0, (width - 148).clamp(8.0, double.infinity));
-    return Positioned(
-      left: left - barOrigin.dx,
-      top: (origin.dy - 214).clamp(8.0, double.infinity) - barOrigin.dy,
-      child: IgnorePointer(
-        child: Material(
-          elevation: 10,
-          borderRadius: BorderRadius.circular(12),
-          color: Theme.of(context).colorScheme.surface,
-          child: SizedBox(
-            width: 140,
-            height: 202,
-            child: Padding(
-              padding: const EdgeInsets.all(8),
-              child: Column(
-                children: [
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
-                      child: _previewImage != null
-                          ? RotatedBox(
-                              quarterTurns: widget.rotationFor(
-                                _previewPage ?? widget.page,
-                              ),
-                              child: RawImage(
-                                image: _previewImage,
-                                key: ValueKey('reader-preview-$_previewPage'),
-                                fit: BoxFit.contain,
-                              ),
-                            )
-                          : Center(
-                              child: _previewFailed
-                                  ? const Text(
-                                      '预览不可用',
-                                      style: TextStyle(fontSize: 11),
-                                    )
-                                  : const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                      ),
-                                    ),
-                            ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    '第 ${(_previewPage ?? 0) + 1} / ${widget.pageCount} 页',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _volumeButton(
-    String tooltip,
-    IconData icon,
-    VoidCallback? onPressed, {
-    String? title,
-  }) => Semantics(
-    hint: title,
-    child: IconButton(
-      tooltip: tooltip,
-      onPressed: onPressed,
-      icon: Icon(icon, size: 18),
-      padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 38),
-    ),
-  );
-
-  Widget _buildSlider(BuildContext context) {
-    final slider = Directionality(
-      textDirection: _rightToLeft ? TextDirection.rtl : TextDirection.ltr,
-      child: _readerSliderOverlay(
-        CNPreviewSlider(
-          key: _slider,
-          onPreview: _preview,
-          min: 0,
-          max: (widget.pageCount - 1).toDouble(),
-          divisions: widget.pageCount > 1 && (!_usesMacSlider || !_dragging)
-              ? widget.pageCount - 1
-              : null,
-          value: (_dragValue ?? widget.page.toDouble()).clamp(
-            0,
-            (widget.pageCount - 1).toDouble(),
-          ),
-          label: '${widget.page + 1} / ${widget.pageCount}',
-          onChangeStart: _usesMacSlider ? (_) => _setDragging(true) : null,
-          onChanged: (value) {
-            if (_usesMacSlider) {
-              setState(() {
-                _dragValue = value;
-                _dragging = true;
-              });
-            } else {
-              _dragging = true;
-            }
-            _preview(value);
-            widget.onChanged(value.round());
-          },
-          onChangeEnd: (value) {
-            setState(() {
-              _dragging = false;
-              _dragValue = null;
-            });
-            _preview(null);
-            widget.onChangeEnd(value.round());
-          },
-        ),
-      ),
-    );
-    if (!_usesMacSlider) return slider;
-
-    final palette = CNPalette.of(context);
-    final highContrast = MediaQuery.highContrastOf(context);
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final glass = widget.glass && CNLiquidGlassScope.isEnabled(context);
-    final track = highContrast
-        ? palette.textSecondary
-        : Colors.black.withValues(alpha: palette.dark ? .58 : .24);
-    return ValueListenableBuilder<bool>(
-      valueListenable: CNNativeGlass.systemAllowsGlass,
-      child: SizedBox(height: _PageScrubber.barHeight, child: slider),
-      builder: (context, allowed, child) => TweenAnimationBuilder<double>(
-        tween: Tween<double>(
-          begin: 0,
-          end: glass && allowed && _dragging ? 1 : 0,
-        ),
-        duration: reduceMotion
-            ? Duration.zero
-            : const Duration(milliseconds: 130),
-        curve: Curves.easeOutCubic,
-        child: child,
-        builder: (context, press, child) => SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: highContrast ? 5 : 4,
-            trackShape: const _MacPageTrackShape(),
-            activeTrackColor: palette.accent,
-            inactiveTrackColor: track,
-            disabledActiveTrackColor: track,
-            disabledInactiveTrackColor: track,
-            thumbColor: palette.dark ? const Color(0xFFE6E7EB) : Colors.white,
-            disabledThumbColor: palette.dark
-                ? const Color(0xFF929299)
-                : const Color(0xFFBCBDC3),
-            thumbShape: _MacPageThumbShape(
-              press: glass && allowed ? press : 0,
-              highContrast: highContrast,
-            ),
-            overlayShape: SliderComponentShape.noOverlay,
-            overlayColor: WidgetStateColor.resolveWith(
-              (states) => states.contains(WidgetState.focused)
-                  ? palette.accent
-                  : Colors.transparent,
-            ),
-            tickMarkShape: SliderTickMarkShape.noTickMark,
-            showValueIndicator: ShowValueIndicator.never,
-          ),
-          child: child!,
-        ),
-      ),
-    );
-  }
-
-  Widget _pageCountLabel(BuildContext context) {
-    final style = Theme.of(context).textTheme.labelMedium!.copyWith(
-      fontFeatures: const [FontFeature.tabularFigures()],
-      color: CNPalette.of(context).textSecondary,
-    );
-    final lastPage = widget.pageCount.toString();
-    final widest = widget.doublePage
-        ? '$lastPage-$lastPage / $lastPage'
-        : widget.splitWidePages
-        ? '${lastPage}b / $lastPage'
-        : '$lastPage / $lastPage';
-    // Reserve label width so a spread, split page or extra digit cannot move
-    // the track under the pointer. Only remeasure when the label style changes.
-    final measurement = (
-      widest,
-      style,
-      MediaQuery.textScalerOf(context),
-      Directionality.of(context),
-    );
-    if (measurement != _pageLabelMeasurement) {
-      _pageLabelMeasurement = measurement;
-      final label = TextPainter(
-        text: TextSpan(text: widest, style: style),
-        textDirection: measurement.$4,
-        textScaler: measurement.$3,
-        maxLines: 1,
-      )..layout();
-      _pageLabelWidth = label.width.ceilToDouble();
-      label.dispose();
-    }
-    return SizedBox(
-      width: _pageLabelWidth,
-      child: Text(
-        widget.pageLabel,
-        style: style,
-        textAlign: TextAlign.center,
-        maxLines: 1,
-      ),
-    );
-  }
-
-  // The hover preview can paint above the bar without joining the route overlay.
-  @override
-  Widget build(BuildContext context) => Stack(
-    key: _barStack,
-    clipBehavior: Clip.none,
-    children: [
-      MouseRegion(
-        onExit: (_) {
-          if (!_dragging) _preview(null);
-        },
-        onHover: (event) {
-          if (_dragging) return;
-          final box = _slider.currentContext?.findRenderObject() as RenderBox?;
-          if (box == null) return;
-          final local = box.globalToLocal(event.position);
-          if (!box.size.contains(local)) {
-            _preview(null);
-            return;
-          }
-          final inset = _trackInset(box.size.width);
-          final fraction =
-              ((local.dx - inset) / math.max(1.0, box.size.width - 2 * inset))
-                  .clamp(0.0, 1.0);
-          _preview(_trackFraction(fraction) * (widget.pageCount - 1));
-        },
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: widget.showVolumeControls ? 560 : 480,
-              ),
-              child: Padding(
-                padding: _PageScrubber.barPadding,
-                child: CNLiquidGlass(
-                  enabled: widget.glass,
-                  radius: _PageScrubber.cornerRadius,
-                  fallbackDecoration: _barBackground(context),
-                  child: SizedBox(
-                    height: _PageScrubber.barHeight,
-                    child: Row(
-                      children: [
-                        if (widget.showVolumeControls) ...[
-                          _volumeButton(
-                            '选择卷册',
-                            CupertinoIcons.collections,
-                            widget.onChooseVolume,
-                          ),
-                          _volumeButton(
-                            '上一卷',
-                            Icons.skip_previous_rounded,
-                            widget.onPreviousVolume,
-                            title: widget.previousVolumeTitle,
-                          ),
-                          const VerticalDivider(
-                            width: 6,
-                            indent: 9,
-                            endIndent: 9,
-                          ),
-                        ],
-                        IconButton(
-                          tooltip: '上一页',
-                          onPressed: widget.onPrevious,
-                          icon: Icon(
-                            widget.direction ==
-                                    ComicReadingDirection.leftToRight
-                                ? CupertinoIcons.chevron_left
-                                : CupertinoIcons.chevron_right,
-                          ),
-                        ),
-                        Expanded(child: _buildSlider(context)),
-                        _pageCountLabel(context),
-                        IconButton(
-                          tooltip: '下一页',
-                          onPressed: widget.onNext,
-                          icon: Icon(
-                            widget.direction ==
-                                    ComicReadingDirection.leftToRight
-                                ? CupertinoIcons.chevron_right
-                                : CupertinoIcons.chevron_left,
-                          ),
-                        ),
-                        if (widget.showVolumeControls) ...[
-                          const VerticalDivider(
-                            width: 6,
-                            indent: 9,
-                            endIndent: 9,
-                          ),
-                          _volumeButton(
-                            '下一卷',
-                            Icons.skip_next_rounded,
-                            widget.onNextVolume,
-                            title: widget.nextVolumeTitle,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      if (_previewPage != null) _buildPreview(context),
-    ],
-  );
-}
-
-class _MacPageTrackShape extends SliderTrackShape {
-  const _MacPageTrackShape();
-
-  static double insetFor(double width) =>
-      math.min(18, math.max(0.0, (width - 1) / 2));
-
-  @override
-  Rect getPreferredRect({
-    required RenderBox parentBox,
-    Offset offset = Offset.zero,
-    required SliderThemeData sliderTheme,
-    bool isEnabled = false,
-    bool isDiscrete = false,
-  }) {
-    final width = parentBox.size.width;
-    return Rect.fromCenter(
-      center: offset + Offset(width / 2, parentBox.size.height / 2),
-      width: width - 2 * insetFor(width),
-      height: sliderTheme.trackHeight!,
-    );
-  }
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset offset, {
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required Animation<double> enableAnimation,
-    required TextDirection textDirection,
-    required Offset thumbCenter,
-    Offset? secondaryOffset,
-    bool isEnabled = false,
-    bool isDiscrete = false,
-  }) {
-    final track = getPreferredRect(
-      parentBox: parentBox,
-      offset: offset,
-      sliderTheme: sliderTheme,
-    );
-    final radius = Radius.circular(track.height / 2);
-    final paint = Paint()
-      ..color = Color.lerp(
-        sliderTheme.disabledInactiveTrackColor,
-        sliderTheme.inactiveTrackColor,
-        enableAnimation.value,
-      )!;
-    context.canvas.drawRRect(RRect.fromRectAndRadius(track, radius), paint);
-    final fill = textDirection == TextDirection.ltr
-        ? Rect.fromLTRB(track.left, track.top, thumbCenter.dx, track.bottom)
-        : Rect.fromLTRB(thumbCenter.dx, track.top, track.right, track.bottom);
-    paint.color = Color.lerp(
-      sliderTheme.disabledActiveTrackColor,
-      sliderTheme.activeTrackColor,
-      enableAnimation.value,
-    )!;
-    context.canvas.drawRRect(RRect.fromRectAndRadius(fill, radius), paint);
-  }
-}
-
-class _MacPageThumbShape extends SliderComponentShape {
-  const _MacPageThumbShape({required this.press, required this.highContrast});
-
-  final double press;
-  final bool highContrast;
-
-  static const _rest = Size(18, 12);
-  static const _pressed = Size(32, 17);
-
-  @override
-  Size getPreferredSize(bool isEnabled, bool isDiscrete) => _pressed;
-
-  @override
-  void paint(
-    PaintingContext context,
-    Offset center, {
-    required Animation<double> activationAnimation,
-    required Animation<double> enableAnimation,
-    required bool isDiscrete,
-    required TextPainter labelPainter,
-    required RenderBox parentBox,
-    required SliderThemeData sliderTheme,
-    required TextDirection textDirection,
-    required double value,
-    required double textScaleFactor,
-    required Size sizeWithOverflow,
-  }) {
-    final size = Size.lerp(_rest, _pressed, press)!;
-    final rect = Rect.fromCenter(
-      center: center,
-      width: size.width,
-      height: size.height,
-    );
-    final radius = Radius.circular(size.height / 2);
-    final thumb = RRect.fromRectAndRadius(rect, radius);
-    final canvas = context.canvas;
-    final border = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = highContrast ? 1.25 : .65
-      ..color = highContrast ? Colors.black : const Color(0x34000000);
-    final fill = Paint()
-      ..color = Color.lerp(
-        sliderTheme.disabledThumbColor,
-        sliderTheme.thumbColor,
-        enableAnimation.value,
-      )!;
-    if (press > 0) {
-      fill.shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          Color.lerp(fill.color, Colors.white, press * .8)!,
-          fill.color.withValues(alpha: 1 - .29 * press),
-        ],
-      ).createShader(rect);
-    }
-    canvas.drawRRect(thumb, fill);
-    canvas.drawRRect(thumb.deflate(border.strokeWidth / 2), border);
-    if (sliderTheme.overlayColor case final focus? when focus.a > 0) {
-      canvas.drawRRect(
-        thumb.inflate(2),
-        Paint()
-          ..color = focus
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = highContrast ? 2 : 1.5,
-      );
-    }
-  }
 }
 
 class _InteractivePageFramePreview extends StatelessWidget {

@@ -103,6 +103,41 @@ void main() {
     },
   );
 
+  testWidgets(
+    'statistics and settings skip a full library read',
+    (tester) async {
+      _viewport(tester);
+      final catalog = _CountingLibraryCatalog([
+        for (var id = 0; id < 400; id++)
+          book('book-$id', series: 'series-${id ~/ 20}'),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+
+      final readsBySection = <String, int>{};
+      for (final section in ['阅读统计', '设置']) {
+        final before = catalog.entryReads;
+        await _section(tester, section);
+        expect(
+          tester
+              .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
+              .where((item) => item.selected)
+              .single
+              .label,
+          section,
+        );
+        readsBySection[section] = catalog.entryReads - before;
+      }
+      expect(readsBySection, {'阅读统计': 0, '设置': 0});
+
+      final beforeLibrary = catalog.entryReads;
+      await _section(tester, '全部');
+      expect(catalog.entryReads, greaterThan(beforeLibrary));
+      expect(find.byType(CNPosterCard), findsWidgets);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('collapsed sidebar gives the home view its full width', (
     tester,
   ) async {
@@ -460,4 +495,16 @@ Future<void> _section(WidgetTester tester, String label) async {
     find.byWidgetPredicate((w) => w is CNSidebarItem && w.label == label),
   );
   await tester.pumpAndSettle();
+}
+
+class _CountingLibraryCatalog extends MemoryLibraryCatalog {
+  _CountingLibraryCatalog(super.seed);
+
+  int entryReads = 0;
+
+  @override
+  List<LibraryEntry> get entries {
+    entryReads++;
+    return super.entries;
+  }
 }

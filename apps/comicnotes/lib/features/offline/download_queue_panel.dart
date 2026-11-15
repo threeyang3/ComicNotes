@@ -38,11 +38,7 @@ class DownloadQueuePanel extends StatelessWidget {
       for (final item in items)
         if (item.state == DownloadQueueState.waiting) item.documentId,
     ];
-    final canClear = items.any(
-      (item) =>
-          item.state == DownloadQueueState.completed ||
-          item.state == DownloadQueueState.cancelled,
-    );
+    final canClear = items.any((item) => item.finished);
     final active = queue.active;
     final stateText = switch ((
       queue.running,
@@ -195,12 +191,8 @@ class _DownloadQueueRow extends StatelessWidget {
             : '下载完成',
       DownloadQueueState.cancelled => '已取消',
     };
-    final retryable =
-        item.state == DownloadQueueState.needsAttention ||
-        item.state == DownloadQueueState.cancelled;
-    final removable =
-        item.state == DownloadQueueState.waiting ||
-        item.state == DownloadQueueState.needsAttention;
+    final retryable = item.canRetry;
+    final removable = item.canRemove;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(

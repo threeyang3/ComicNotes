@@ -1037,47 +1037,27 @@ class NutstoreSyncController extends ChangeNotifier {
     final local = organization.capture(device, encodeCover: _covers.encode);
     if (names.isEmpty && local.isEmpty) return true;
     final incoming = <OrganizationSnapshot>[];
-    String? ownText;
-    var canPublish = true;
-    var pending = false;
-    for (final name in {...names, ownName}) {
-      try {
-        final bytes = await store.readRemarkManifest(name, cancellation: token);
-        if (bytes == null) {
-          if (names.contains(name)) {
-            pending = true;
-            if (name == ownName) canPublish = false;
-          }
-          continue;
-        }
-        final text = utf8.decode(bytes);
-        final snapshot = _decodeRemarkManifest(text);
-        if (name == ownName) ownText = text;
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readRemarkManifest,
+      decode: _decodeRemarkManifest,
+      collect: (name, snapshot) {
         final suffix = name.substring('manjian-remarks-'.length);
         final evidence =
             librarySnapshots['manjian-progress-$suffix'] ??
             librarySnapshots['manjian-$suffix'];
-        if (evidence == null) {
-          pending = true;
-          if (name == ownName) canPublish = false;
-          continue;
-        }
+        if (evidence == null) return false;
         incoming.add(
           catalog.remapOrganizationIdentities(
             snapshot,
             identityEvidence: evidence.organization,
           ),
         );
-      } on FormatException {
-        pending = true;
-        if (name == ownName) canPublish = false;
-      } on SourceException catch (error) {
-        if (_isForbidden(error)) rethrow;
-        token.throwIfCancelled();
-        pending = true;
-        if (name == ownName) canPublish = false;
-      }
-    }
+        return true;
+      },
+    );
     token.throwIfCancelled();
     // Edits made while manifests were downloading must get their own revision.
     organization.capture(device, encodeCover: _covers.encode);
@@ -1091,7 +1071,7 @@ class NutstoreSyncController extends ChangeNotifier {
       catalog.organizationDidMerge();
       onLibraryMerged?.call();
     }
-    if (!publish) return !pending;
+    if (!publish) return !incomplete;
     final outgoing = organization.capture(device, encodeCover: _covers.encode);
     if (canPublish && (!outgoing.isEmpty || ownText != null)) {
       final text = jsonEncode({'version': 1, 'remarks': outgoing.toJson()});
@@ -1105,7 +1085,7 @@ class NutstoreSyncController extends ChangeNotifier {
         );
       }
     }
-    return !pending;
+    return !incomplete;
   }
 
   Future<bool> _exchangeQuarkAccountConfigs(
@@ -1120,44 +1100,17 @@ class NutstoreSyncController extends ChangeNotifier {
     }
 
     final incoming = <List<Object?>>[];
-    String? ownText;
-    var canPublish = true;
-    var complete = true;
-    for (final name in {...names, ownName}) {
-      try {
-        final bytes = await store.readQuarkAccountManifest(
-          name,
-          cancellation: token,
-        );
-        if (bytes == null) {
-          if (names.contains(name)) {
-            complete = false;
-            if (name == ownName) canPublish = false;
-          }
-          continue;
-        }
-        final text = utf8.decode(bytes);
-        final payload = jsonDecode(text);
-        if (payload
-            case final Map<String, Object?> object &&
-                {'version': 1, 'accounts': final List<Object?> rows}
-            when object.length == 2) {
-          validateQuarkSourceSyncConfigs(rows);
-          incoming.add(rows);
-          if (name == ownName) ownText = text;
-        } else {
-          throw const FormatException('Invalid Quark account manifest');
-        }
-      } on FormatException {
-        complete = false;
-        if (name == ownName) canPublish = false;
-      } on SourceException catch (error) {
-        if (_isForbidden(error)) rethrow;
-        token.throwIfCancelled();
-        complete = false;
-        if (name == ownName) canPublish = false;
-      }
-    }
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readQuarkAccountManifest,
+      decode: _decodeQuarkAccountManifest,
+      collect: (_, rows) {
+        incoming.add(rows);
+        return true;
+      },
+    );
 
     token.throwIfCancelled();
     var merged = 0;
@@ -1165,9 +1118,11 @@ class NutstoreSyncController extends ChangeNotifier {
       merged += mergeQuarkSourceSyncConfigs(accounts, rows);
     }
     if (merged > 0) onAccountsMerged?.call();
-    if (!publish) return complete;
+    if (!publish) return !incomplete;
     final outgoing = exportQuarkSourceSyncConfigs(accounts);
-    if (!canPublish || (outgoing.isEmpty && ownText == null)) return complete;
+    if (!canPublish || (outgoing.isEmpty && ownText == null)) {
+      return !incomplete;
+    }
     final text = jsonEncode({'version': 1, 'accounts': outgoing});
     if (text != ownText) {
       validateQuarkSourceSyncConfigs(outgoing);
@@ -1178,7 +1133,7 @@ class NutstoreSyncController extends ChangeNotifier {
         cancellation: token,
       );
     }
-    return complete;
+    return !incomplete;
   }
 
   Future<_RemoteReferenceExchange> _readReferenceSidecar(
@@ -1194,37 +1149,25 @@ class NutstoreSyncController extends ChangeNotifier {
       return const _RemoteReferenceExchange();
     }
     final incoming = <_NutstoreSnapshot, _ReferenceSnapshot>{};
-    String? ownText;
-    var canPublish = true;
-    var incomplete = false;
-    for (final name in {...names, ownName}) {
-      try {
-        final bytes = provider == '115'
-            ? await store.readPan115Manifest(name, cancellation: token)
-            : await store.readQuarkManifest(
-                name,
-                local: local,
-                cancellation: token,
-              );
-        if (bytes == null) {
-          if (names.contains(name)) {
-            incomplete = true;
-            if (name == ownName) canPublish = false;
-          }
-          continue;
-        }
-        final text = utf8.decode(bytes);
-        final snapshot = _decodeReferenceSidecar(
-          text,
-          provider: provider,
-          local: local,
-        );
-        if (name == ownName) ownText = text;
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: provider == '115'
+          ? store.readPan115Manifest
+          : (name, {cancellation}) => store.readQuarkManifest(
+              name,
+              local: local,
+              cancellation: cancellation,
+            ),
+      decode: (text) =>
+          _decodeReferenceSidecar(text, provider: provider, local: local),
+      collect: (name, snapshot) {
         // The sidecar can lag its device's V2 snapshot after a deletion or
         // interrupted sync. Only use references for that snapshot's books.
         final prefix = local ? 'manjian-quark-local-' : 'manjian-$provider-';
         final owner = snapshots[name.replaceFirst(prefix, 'manjian-progress-')];
-        if (owner == null) continue;
+        if (owner == null) return true;
         final documents = {
           for (final entry in owner.library) entry.document.id.value,
         };
@@ -1238,16 +1181,9 @@ class NutstoreSyncController extends ChangeNotifier {
               if (documents.contains(relocation.documentId.value)) relocation,
           ],
         );
-      } on FormatException {
-        incomplete = true;
-        if (name == ownName) canPublish = false;
-      } on SourceException catch (error) {
-        if (_isForbidden(error)) rethrow;
-        token.throwIfCancelled();
-        incomplete = true;
-        if (name == ownName) canPublish = false;
-      }
-    }
+        return true;
+      },
+    );
     return _RemoteReferenceExchange(
       incoming: incoming,
       ownText: ownText,
@@ -1311,36 +1247,17 @@ class NutstoreSyncController extends ChangeNotifier {
     if (names.isEmpty && catalog.exportRemoteRelocations().isEmpty) {
       return const _RelocationExchange();
     }
-    String? ownText;
-    var canPublish = true;
-    var incomplete = false;
-    for (final name in {...names, ownName}) {
-      try {
-        final bytes = await store.readRelocationManifest(
-          name,
-          cancellation: token,
-        );
-        if (bytes == null) {
-          if (names.contains(name)) {
-            incomplete = true;
-            if (name == ownName) canPublish = false;
-          }
-          continue;
-        }
-        final text = utf8.decode(bytes);
-        final entries = _decodeRelocationManifest(text);
-        if (name == ownName) ownText = text;
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readRelocationManifest,
+      decode: _decodeRelocationManifest,
+      collect: (_, entries) {
         incoming.addAll(entries);
-      } on FormatException {
-        incomplete = true;
-        if (name == ownName) canPublish = false;
-      } on SourceException catch (error) {
-        if (_isForbidden(error)) rethrow;
-        token.throwIfCancelled();
-        incomplete = true;
-        if (name == ownName) canPublish = false;
-      }
-    }
+        return true;
+      },
+    );
     return _RelocationExchange(
       incoming: incoming,
       ownText: ownText,
@@ -1392,45 +1309,28 @@ class NutstoreSyncController extends ChangeNotifier {
       return true;
     }
     final incoming = <LibraryChapterDirectory>[];
-    var pending = false;
-
-    Future<({String? ownText, bool canPublish})> readDirectories(
-      List<String> listed,
-      String own, {
-      required bool editorial,
-    }) async {
-      String? ownText;
-      var canPublish = true;
-      for (final name in {...listed, own}) {
-        try {
-          final bytes = editorial
-              ? await store.readChapterEditsManifest(name, cancellation: token)
-              : await store.readChapterManifest(name, cancellation: token);
-          if (bytes == null) continue;
-          final text = utf8.decode(bytes);
-          final directories = editorial
-              ? _decodeChapterEditsManifest(text)
-              : _decodeChapterManifest(text);
-          if (name == own) ownText = text;
-          incoming.addAll(directories);
-        } on FormatException {
-          pending = true;
-          if (name == own) canPublish = false;
-        } on SourceException catch (error) {
-          if (_isForbidden(error)) rethrow;
-          token.throwIfCancelled();
-          pending = true;
-          if (name == own) canPublish = false;
-        }
-      }
-      return (ownText: ownText, canPublish: canPublish);
+    bool collectDirectories(String _, List<LibraryChapterDirectory> entries) {
+      incoming.addAll(entries);
+      return true;
     }
 
-    final legacy = await readDirectories(names, ownName, editorial: false);
-    final edits = await readDirectories(
+    final legacy = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readChapterManifest,
+      decode: _decodeChapterManifest,
+      collect: collectDirectories,
+      tolerateMissing: true,
+    );
+    final edits = await _readSidecarManifests(
       editorialNames,
       ownEditorialName,
-      editorial: true,
+      token,
+      read: store.readChapterEditsManifest,
+      decode: _decodeChapterEditsManifest,
+      collect: collectDirectories,
+      tolerateMissing: true,
     );
     token.throwIfCancelled();
     if (incoming.isNotEmpty && catalog.mergeChapterDirectories(incoming) > 0) {
@@ -1478,7 +1378,7 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '检测到目录或资料的并发修订，已保留各版本，请在「整理资料与目录」中比较并确认。';
       message = message == null ? warning : '$message\n$warning';
     }
-    return !pending;
+    return !legacy.incomplete && !edits.incomplete;
   }
 
   static final _uuid = RegExp(
@@ -1500,6 +1400,53 @@ class NutstoreSyncController extends ChangeNotifier {
   }
 }
 
+// A rejected peer sidecar leaves its exchange incomplete. A rejected own
+// sidecar also blocks publication so it can be recovered without overwriting it.
+Future<({String? ownText, bool canPublish, bool incomplete})>
+_readSidecarManifests<T>(
+  List<String> listed,
+  String ownName,
+  CancellationToken token, {
+  required Future<Uint8List?> Function(
+    String name, {
+    CancellationToken? cancellation,
+  })
+  read,
+  required T Function(String text) decode,
+  required bool Function(String name, T value) collect,
+  bool tolerateMissing = false,
+}) async {
+  String? ownText;
+  var canPublish = true;
+  var incomplete = false;
+
+  void reject(String name) {
+    incomplete = true;
+    if (name == ownName) canPublish = false;
+  }
+
+  for (final name in {...listed, ownName}) {
+    try {
+      final bytes = await read(name, cancellation: token);
+      if (bytes == null) {
+        if (!tolerateMissing && listed.contains(name)) reject(name);
+        continue;
+      }
+      final text = utf8.decode(bytes);
+      final value = decode(text);
+      if (name == ownName) ownText = text;
+      if (!collect(name, value)) reject(name);
+    } on FormatException {
+      reject(name);
+    } on SourceException catch (error) {
+      if (_isForbidden(error)) rethrow;
+      token.throwIfCancelled();
+      reject(name);
+    }
+  }
+  return (ownText: ownText, canPublish: canPublish, incomplete: incomplete);
+}
+
 bool _isForbidden(Object error) =>
     error is SourceException && error.kind == SourceErrorKind.forbidden;
 
@@ -1515,6 +1462,18 @@ OrganizationSnapshot _decodeRemarkManifest(String text) {
     return OrganizationSnapshot.fromJson(remarks, remarks: true);
   }
   throw const FormatException('Invalid library remarks manifest');
+}
+
+List<Object?> _decodeQuarkAccountManifest(String text) {
+  final payload = jsonDecode(text);
+  if (payload
+      case final Map<String, Object?> object &&
+          {'version': 1, 'accounts': final List<Object?> rows}
+      when object.length == 2) {
+    validateQuarkSourceSyncConfigs(rows);
+    return rows;
+  }
+  throw const FormatException('Invalid Quark account manifest');
 }
 
 typedef _ReferenceSnapshot = ({

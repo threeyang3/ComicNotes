@@ -27,6 +27,7 @@ import 'saved_note_views.dart';
 import 'note_source_link.dart';
 import 'note_gallery_layout.dart';
 import 'note_layout_glyph.dart';
+import 'note_workspace_sources.dart';
 import '../settings/app_preferences.dart';
 export 'note_previews.dart';
 
@@ -42,13 +43,7 @@ List<NoteGalleryItem> galleryNotes(
   AnnotationQuery query(int limit) => AnnotationQuery(
     kinds: _workspaceKinds,
     text: text,
-    sourceMatchDocumentIds: entries.values
-        .where(
-          (e) => '${e.series.title} ${e.publication.title}'
-              .toLowerCase()
-              .contains(text.trim().toLowerCase()),
-        )
-        .map((e) => e.document.id),
+    sourceMatchDocumentIds: noteSourceIdsMatching(entries.values, text),
     limit: limit,
   );
   return store
@@ -162,10 +157,8 @@ class NotesGalleryState extends State<NotesGallery> {
   int _page = 0, _total = 0;
   static const _pageSize = 48;
   List<NoteGalleryItem> _items = [];
-  List<LibraryEntry> _entries = [];
-  Map<DocumentId, LibraryEntry> _availableSources = {};
-  Map<DocumentId, ValueId> _seriesGroups = {};
-  Map<DocumentId, ValueId> _volumeGroups = {};
+  late NoteWorkspaceSources _sources;
+  List<LibraryEntry> get _entries => _sources.entries;
   List<String> _recentTags = [];
   NoteGalleryItem? _selected;
   Route<void>? _detailRoute;
@@ -225,8 +218,7 @@ class NotesGalleryState extends State<NotesGallery> {
     if (oldWidget.syncRevision != widget.syncRevision) _reload(reset: false);
   }
 
-  LibraryEntry? get _referenceEntry =>
-      _entries.where((e) => e.document.id == _reference).firstOrNull;
+  LibraryEntry? get _referenceEntry => _sources.entryFor(_reference);
 
   NoteViewRange get _viewRange =>
       _pinnedRange ??
@@ -234,8 +226,8 @@ class NotesGalleryState extends State<NotesGallery> {
         scope: _scope,
         identity: switch (_scope) {
           _Scope.all => null,
-          _Scope.series => _seriesGroups[_reference],
-          _Scope.volume => _volumeGroups[_reference],
+          _Scope.series => _sources.seriesIdentityFor(_reference),
+          _Scope.volume => _sources.publicationIdentityFor(_reference),
           _Scope.page => _reference,
         },
         page: _scope == _Scope.page ? _referencePage : null,
@@ -243,8 +235,9 @@ class NotesGalleryState extends State<NotesGallery> {
 
   bool _inViewRange(DocumentId id, NoteViewRange range) =>
       switch (range.identity) {
-        SeriesId() => _seriesGroups[id] == range.identity,
-        PublicationId() => _volumeGroups[id] == range.identity,
+        SeriesId() => _sources.seriesIdentityFor(id) == range.identity,
+        PublicationId() =>
+          _sources.publicationIdentityFor(id) == range.identity,
         DocumentId() => id == range.identity,
         _ => range.scope == NoteViewScope.all,
       };
@@ -273,14 +266,10 @@ class NotesGalleryState extends State<NotesGallery> {
       tags: _tags,
       tagMatch: _tagMatch,
       text: _query,
-      sourceMatchDocumentIds: _entries
-          .where(
-            (e) => '${e.series.title} ${e.publication.title}'
-                .toLowerCase()
-                .contains(_query.trim().toLowerCase()),
-          )
-          .map((e) => e.document.id),
-      documentOrder: _entries.map((e) => e.document.id),
+      sourceMatchDocumentIds: noteSourceIdsMatching(_entries, _query),
+      documentOrder: _sort == AnnotationSort.readingOrder
+          ? _entries.map((e) => e.document.id)
+          : const [],
       sort: _sort,
       offset: offset ?? _page * _pageSize,
       limit: limit ?? _pageSize,
@@ -288,51 +277,11 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   void _reload({bool reset = true}) {
-    _availableSources = {
-      for (final entry in widget.catalog.browseEntries)
-        entry.document.id: entry,
-    };
-    final known = Map<DocumentId, LibraryEntry>.of(_availableSources);
-    // A fallback DocumentId never compares equal to a real SeriesId, even
-    // when their strings match. Neither kind of group re-associates a note.
-    _seriesGroups = _availableSources.map(
-      (documentId, entry) => MapEntry(documentId, entry.series.id),
-    );
-    _volumeGroups = _availableSources.map(
-      (documentId, entry) => MapEntry(documentId, entry.publication.id),
-    );
-    for (final note in widget.store.sourceRepresentatives(
+    _sources = NoteWorkspaceSources(
+      widget.catalog,
+      widget.store,
       kinds: _workspaceKinds,
-    )) {
-      final alias = _aliasSource(note);
-      known.putIfAbsent(note.documentId, () => unavailableNoteSource(note));
-      _seriesGroups.putIfAbsent(
-        note.documentId,
-        () => alias?.series.id ?? note.source?.seriesId ?? note.documentId,
-      );
-      _volumeGroups.putIfAbsent(
-        note.documentId,
-        () => alias?.publication.id ?? note.publicationId ?? note.documentId,
-      );
-    }
-    _entries = known.values.toList()
-      ..sort((a, b) {
-        var order = a.series.title.compareTo(b.series.title);
-        if (order == 0) {
-          order = a.publication.sortOrder.compareTo(b.publication.sortOrder);
-        }
-        if (order == 0) {
-          order = (a.publication.number ?? 1 << 30).compareTo(
-            b.publication.number ?? 1 << 30,
-          );
-        }
-        if (order == 0) {
-          order = a.publication.id.value.compareTo(b.publication.id.value);
-        }
-        return order == 0
-            ? a.document.id.value.compareTo(b.document.id.value)
-            : order;
-      });
+    );
     _pinnedRangeUnavailable = false;
     if (_pinnedRange case final range? when range.scope != NoteViewScope.all) {
       final reference = _referenceEntry;
@@ -361,11 +310,16 @@ class NotesGalleryState extends State<NotesGallery> {
       _page = 0;
       _resetSelection();
     }
-    _total = widget.store.count(_filter());
+    final filter = _filter();
+    _total = widget.store.count(filter);
     if (_page * _pageSize >= _total) {
       _page = _total == 0 ? 0 : (_total - 1) ~/ _pageSize;
     }
-    _items = widget.store.query(_filter()).map(_item).toList();
+    final offset = _page * _pageSize;
+    final pageFilter = offset == filter.offset
+        ? filter
+        : _filter(offset: offset);
+    _items = widget.store.query(pageFilter).map(_item).toList();
     final visibleIds = _items.map((item) => item.note.id).toSet();
     _previewRatios.removeWhere((id, _) => !visibleIds.contains(id));
     _recentTags = widget.store.recentTags(kinds: _workspaceKinds);
@@ -373,26 +327,12 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   NoteGalleryItem _item(Annotation note) {
-    final available = _availableSources[note.documentId] ?? _aliasSource(note);
+    final available = _sources.readableEntryFor(note, widget.catalog);
     return NoteGalleryItem(
       available ?? unavailableNoteSource(note),
       note,
       sourceAvailable: available != null,
     );
-  }
-
-  LibraryEntry? _aliasSource(Annotation note) {
-    final fingerprint = note.source?.fingerprint;
-    final page = note.pageIndex;
-    if (fingerprint == null || fingerprint.isEmpty || page == null) return null;
-    final id = widget.catalog.resolveDocumentAlias(note.documentId);
-    final candidate = _availableSources[id];
-    return candidate != null &&
-            candidate.document.fingerprint == fingerprint &&
-            page >= 0 &&
-            page < candidate.document.pageCount
-        ? candidate
-        : null;
   }
 
   void _setReference(LibraryEntry entry, [Annotation? note]) {
@@ -1594,7 +1534,8 @@ class NotesGalleryState extends State<NotesGallery> {
       _preferences.value.noteGalleryGroupByWork
       ? groupNoteGalleryItems(
           _items,
-          seriesIdentityFor: (item) => _seriesGroups[item.note.documentId],
+          seriesIdentityFor: (item) =>
+              _sources.seriesIdentityFor(item.note.documentId),
         ).expand((group) => group.items).toList()
       : _items;
 
@@ -2018,7 +1959,7 @@ class NotesGalleryState extends State<NotesGallery> {
                     footerExtentFor: _noteCardFooterExtent,
                     aspectRatioFor: (item) => _previewRatios[item.note.id],
                     seriesIdentityFor: (item) =>
-                        _seriesGroups[item.note.documentId],
+                        _sources.seriesIdentityFor(item.note.documentId),
                     groupHeaderBuilder: (context, group) => Padding(
                       padding: const EdgeInsets.only(top: 8, bottom: 12),
                       child: Column(
@@ -3237,9 +3178,7 @@ class NotesGalleryState extends State<NotesGallery> {
       resolveNoteExportImage(
         note,
         attachments: widget.attachments,
-        lookup: (id) => _availableSources.containsKey(id)
-            ? _entries.firstWhere((entry) => entry.document.id == id)
-            : null,
+        lookup: (id) => _sources.registeredEntryFor(id),
         openDocument: widget.openDocument,
       );
 
@@ -3260,7 +3199,8 @@ class NotesGalleryState extends State<NotesGallery> {
     }
     final scopes = {
       for (final item in items)
-        _seriesGroups[item.note.documentId] ?? item.note.documentId,
+        _sources.seriesIdentityFor(item.note.documentId) ??
+            item.note.documentId,
     };
     if (scopes.length != 1) {
       _message('所选摘录来自多个作品，请缩小范围后分次发布。', kind: CNNoticeKind.warning);

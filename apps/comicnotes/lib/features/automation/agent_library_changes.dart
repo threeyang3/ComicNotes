@@ -21,18 +21,19 @@ extension _AgentLibraryChanges on AgentLibraryService {
     }
     final plan = {'changes': changes, 'before': before};
     final id = _savePlan('metadata', plan);
+    final revision = _digest(before);
     return {
       'planId': id,
       'libraryId': _libraryId,
       'changes': changes,
-      'revision': _digest(before),
-      'changed': _digest(before) != _digest(after),
+      'revision': revision,
+      'changed': revision != _digest(after),
     };
   }
 
   _Json _previewVolumeNames(_Json args) {
     _checkLibrary(args);
-    final ids = _fileArguments(args, 'documentIds', 100);
+    final ids = _distinctStringArguments(args, 'documentIds', 100);
     final rule = args['numberFormat'] == null
         ? null
         : _object(args['numberFormat']);
@@ -646,9 +647,6 @@ String? _patchText(
 bool _included(_Json patch) =>
     _boolean(patch, 'included') ??
     (throw _invalid('included must be specified.'));
-
-String _digest(Object? value) =>
-    sha256.convert(utf8.encode(jsonEncode(value))).toString();
 
 class _Scope {
   const _Scope(this.table, this.column, this.id, [List<String>? keys])

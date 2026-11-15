@@ -344,45 +344,41 @@ class CbzDocument
   }
 
   Future<Uint8List> _readPage(int index) async {
-    return _readZipEntry(
-      _source,
-      _pageEntries[index],
-      combineRanges: _source is CachedRandomAccessDataSource,
-    );
+    return _readZipEntry(_source, _pageEntries[index]);
   }
 
   static Future<Uint8List> _readZipEntry(
     RandomAccessDataSource source,
-    _ZipEntry entry, {
-    bool combineRanges = false,
-  }) async {
+    _ZipEntry entry,
+  ) async {
     try {
       if ((entry.flags & 1) != 0) {
         throw const ComicDocumentException(
           'Encrypted CBZ entries are unsupported',
         );
       }
-      // The central filename length is only a hint. The actual local header
-      // decides the payload offset, and local extra fields may differ.
-      final hint = 30 + entry.nameByteLength + entry.compressedSize;
-      // Large pages need the same initial header as small ones. Fetch their
-      // first existing cache batch with it instead of paying a separate range
-      // round trip for the header. End at a block boundary so the suffix starts
-      // with the next batch; neither cache capacity nor batch size increases.
-      final batchLength = source is CachedRandomAccessDataSource
-          ? math.min(4, source.maxCachedBytes ~/ source.blockSize) *
-                    source.blockSize -
-                entry.localHeaderOffset % source.blockSize
-          : _maxCombinedPageRead;
-      final prefix = combineRanges
-          ? await source.read(
-              entry.localHeaderOffset,
-              math.min(
-                hint,
-                math.max(30, math.min(batchLength, _maxCombinedPageRead)),
-              ),
-            )
-          : null;
+      final Uint8List? prefix;
+      if (source is CachedRandomAccessDataSource) {
+        // The central filename length is only a hint. The actual local header
+        // decides the payload offset, and local extra fields may differ.
+        final hint = 30 + entry.nameByteLength + entry.compressedSize;
+        // Coalesce the header and up to 2 MiB of known entry data. Typical
+        // high-resolution pages can fit here without a second network read.
+        final batchBlocks = math.min(
+          _maxEntryPrefixRead ~/ source.blockSize,
+          source.maxCachedBytes ~/ source.blockSize,
+        );
+        final batchLength =
+            batchBlocks * source.blockSize -
+            entry.localHeaderOffset % source.blockSize;
+        prefix = await source.readCancellable(
+          entry.localHeaderOffset,
+          math.min(hint, math.max(30, batchLength)),
+          maxBlocksPerBatch: math.max(1, batchBlocks),
+        );
+      } else {
+        prefix = null;
+      }
       final localHeader =
           prefix ?? await _readExact(source, entry.localHeaderOffset, 30);
       if (localHeader.length < 30) {
@@ -467,7 +463,7 @@ class CbzDocument
       // Do not retain an entire large suffix beside the assembled page. Each
       // temporary buffer remains at most one existing default cache batch.
       final count = math.min(
-        _maxCombinedPageRead,
+        _maxEntrySuffixRead,
         entry.compressedSize - written,
       );
       final suffix = await _readExact(
@@ -513,17 +509,15 @@ class CbzDocument
   static const _maxDirectorySize = 256 * 1024 * 1024;
   static const _maxEntries = 1_000_000;
   static const _maxPageSize = 256 * 1024 * 1024;
-  // The prefix also respects the source's four-block batch and cache capacity.
-  static const _maxCombinedPageRead = 1024 * 1024;
+  static const _maxEntryPrefixRead = 2 * 1024 * 1024;
+  static const _maxEntrySuffixRead = 1024 * 1024;
 
   static Future<List<_ZipEntry>> _readEntries(
     RandomAccessDataSource source,
   ) async {
     final length = await source.length();
     if (length < 22) throw const ComicDocumentException('Invalid CBZ archive');
-    final tailLength = length < 22 + 65535 ? length : 22 + 65535;
-    final tailOffset = length - tailLength;
-    final tail = await _readExact(source, tailOffset, tailLength);
+    final (tailOffset, tail, eocd) = await _readZipTail(source, length);
     Future<Uint8List> readDirectoryRange(int offset, int count) async {
       // The directory and ZIP64 end records commonly fit in the EOCD tail.
       // Reuse those bytes even when the source has no block cache (for example,
@@ -541,14 +535,6 @@ class CbzDocument
       return _readExact(source, offset, count);
     }
 
-    var eocd = -1;
-    for (var i = tail.length - 22; i >= 0; i--) {
-      if (_u32(tail, i) == _endOfCentralDirectorySignature &&
-          i + 22 + _u16(tail, i + 20) <= tail.length) {
-        eocd = i;
-        break;
-      }
-    }
     if (eocd < 0)
       throw const ComicDocumentException('ZIP end record not found');
 
@@ -642,6 +628,61 @@ class CbzDocument
       offset = end;
     }
     return entries;
+  }
+
+  static Future<(int, Uint8List, int)> _readZipTail(
+    RandomAccessDataSource source,
+    int length,
+  ) async {
+    final tailLength = math.min(length, 22 + 65535);
+    final tailOffset = length - tailLength;
+    if (source is CachedRandomAccessDataSource &&
+        source.blockSize >= tailLength &&
+        length > 2 * source.blockSize) {
+      final lastBlockLength = length % source.blockSize;
+      if (lastBlockLength >= 22 && lastBlockLength < tailLength) {
+        final lastBlockOffset = length - lastBlockLength;
+        final last = await _readExact(source, lastBlockOffset, lastBlockLength);
+        final end = _findEndOfCentralDirectory(last);
+        if (end >= 0 && _directoryFits(last, end, lastBlockOffset, length)) {
+          return (lastBlockOffset, last, end);
+        }
+        // Preserve the full ZIP search window for long comments, split
+        // directories and ZIP64 without reading the final block again.
+        final prefix = await _readExact(
+          source,
+          tailOffset,
+          tailLength - lastBlockLength,
+        );
+        final tail = Uint8List(tailLength)
+          ..setAll(0, prefix)
+          ..setAll(prefix.length, last);
+        return (tailOffset, tail, _findEndOfCentralDirectory(tail));
+      }
+    }
+    final tail = await _readExact(source, tailOffset, tailLength);
+    return (tailOffset, tail, _findEndOfCentralDirectory(tail));
+  }
+
+  static int _findEndOfCentralDirectory(Uint8List tail) {
+    for (var i = tail.length - 22; i >= 0; i--) {
+      if (_u32(tail, i) == _endOfCentralDirectorySignature &&
+          i + 22 + _u16(tail, i + 20) <= tail.length) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  static bool _directoryFits(Uint8List last, int end, int offset, int length) {
+    final directorySize = _u32(last, end + 12);
+    final directoryOffset = _u32(last, end + 16);
+    return _u16(last, end + 10) != 0xffff &&
+        directorySize != 0xffffffff &&
+        directoryOffset != 0xffffffff &&
+        directoryOffset >= offset &&
+        directoryOffset <= length &&
+        directorySize <= length - directoryOffset;
   }
 
   static _Zip64Values _readZip64Extra(
@@ -974,14 +1015,9 @@ class ZipResourceArchive {
     }
     return _pending.putIfAbsent(
       path,
-      () =>
-          CbzDocument._readZipEntry(
-            _source,
-            entry,
-            combineRanges: _source is CachedRandomAccessDataSource,
-          ).whenComplete(() {
-            _pending.remove(path);
-          }),
+      () => CbzDocument._readZipEntry(_source, entry).whenComplete(() {
+        _pending.remove(path);
+      }),
     );
   }
 

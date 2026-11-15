@@ -1,152 +1,29 @@
 import * as z from 'zod/v4';
 
-const id = z.string().min(1).max(256);
-const requestId = z.string().min(1).max(128);
-const title = z.string().min(1).max(4096);
-const nullableText = z.string().max(1024).nullable();
-const nonnegative = z.int().nonnegative();
-const volumeNumber = nonnegative.max(1_000_000);
-const path = z.string().startsWith('/').max(4096);
-const date = z.string().max(64);
-const page = {
-  limit: z.int().min(1).max(100).optional(),
-  offset: nonnegative.max(1_000_000).optional(),
-};
-const organization = {
-  title: z.string().min(1).max(300).optional(),
-  seriesId: id.optional(),
-  newSeriesTitle: z.string().min(1).max(300).optional(),
-  volumeNumber: volumeNumber.optional(),
-  edition: z.string().min(1).max(200).nullable().optional(),
-  shelfIds: z.array(id).max(50).optional(),
-};
-const file = z.strictObject({
-  fsid: z.string().regex(/^[1-9]\d{0,19}$/).optional()
-    .describe('Decimal string. Preserve the exact identifier from the source.'),
-  path: path.optional(),
-  locator: z.string().min(1).max(4096).optional()
-    .describe('Use the exact non-Baidu locator returned by browse_source.'),
-  name: title.optional(),
-  size: z.int().positive().optional(),
-  revision: z.string().min(1).max(1024).optional(),
-  modifiedAt: date.optional(),
-  ...organization,
-}).refine(({ fsid, path: filePath, locator }) => locator ? !fsid && !filePath : fsid || filePath, {
-  message: 'Supply a cloud locator or Baidu fsid/path.',
-});
-const importInput = z.strictObject({
-  provider: z.enum(['baidu', 'nutstore', 'webdav', 'onedrive', 'quark', '115']).optional(),
-  sourceId: id,
-  accountId: id,
-  files: z.array(file).min(1).max(500).optional(),
-  directory: z.string().min(1).max(4096).optional(),
-  recursive: z.boolean().optional(),
-  defaults: z.strictObject(organization).optional(),
-  download: z.boolean().optional(),
-}).refine(
-  ({ files, directory, recursive }) =>
-    files ? directory === undefined && recursive === undefined
-      : directory !== undefined && recursive !== undefined,
-  { message: 'Supply files or directory with an explicit recursive flag.' },
-);
-
-const change = z.discriminatedUnion('kind', [
-  z.strictObject({
-    kind: z.literal('series'),
-    id,
-    patch: z.strictObject({
-      title: title.max(300).optional(),
-      originalTitle: nullableText.optional(),
-      sortTitle: nullableText.optional(),
-      author: nullableText.optional(),
-      description: z.string().max(12_000).nullable().optional(),
-      publicationStatus: z.enum(['unknown', 'ongoing', 'completed']).optional(),
-    }),
-  }),
-  z.strictObject({
-    kind: z.literal('publication'),
-    id,
-    patch: z.strictObject({
-      title: title.max(300).optional(),
-      seriesId: id.optional(),
-      type: z.enum(['volume', 'chapter', 'special', 'fanbook', 'artbook', 'other']).optional(),
-      number: volumeNumber.nullable().optional(),
-      sortOrder: volumeNumber.optional(),
-      releaseDate: date.nullable().optional(),
-      fullTitle: nullableText.optional(),
-    }),
-  }),
-  z.strictObject({
-    kind: z.literal('edition'),
-    documentId: id,
-    patch: z.strictObject({ label: z.string().max(200).nullable() }),
-  }),
-  z.strictObject({
-    kind: z.literal('wantToRead'),
-    seriesId: id,
-    patch: z.strictObject({ included: z.boolean() }),
-  }),
-  z.strictObject({
-    kind: z.literal('shelf'),
-    shelfId: id.optional(),
-    patch: z.strictObject({
-      title: title.max(300).optional(),
-      sortOrder: volumeNumber.optional(),
-      delete: z.boolean().optional(),
-    }),
-  }),
-  z.strictObject({
-    kind: z.literal('shelfMembership'),
-    shelfId: id,
-    seriesId: id.optional(),
-    documentId: id.optional(),
-    patch: z.strictObject({ included: z.boolean() }),
-  }).refine(({ seriesId, documentId }) => Boolean(seriesId) !== Boolean(documentId), {
-    message: 'Supply either seriesId or documentId.',
-  }),
-  z.strictObject({
-    kind: z.literal('bookmark'),
-    seriesId: id,
-    id: id.optional(),
-    patch: z.strictObject({
-      url: z.string().min(1).max(4096).optional(),
-      label: z.string().max(1000).nullable().optional(),
-      position: nonnegative.optional(),
-      delete: z.boolean().optional(),
-    }),
-  }),
-]);
-const plan = z.strictObject({ planId: requestId, requestId });
-const importPlan = plan.extend({ allowPartial: z.boolean().optional() });
-const job = z.strictObject({ jobId: requestId });
-const library = { libraryId: id.optional().describe('Expected libraryId from get_library_info.') };
-const document = { ...library, documentId: id };
-const target = { ...library, targetType: z.enum(['series', 'publication']), targetId: id };
-const revision = z.string().regex(/^[0-9a-f]{64}$/);
-const tags = z.array(z.string().min(1).max(128)).max(32);
-const reviewStatus = z.enum(['inbox', 'organized']);
-const noteFields = {
-  title: z.string().max(300).optional(),
-  body: z.string().max(20000).optional(),
-  tags: tags.optional(),
-  reviewStatus: reviewStatus.optional(),
-};
-const editorialFields = z.record(z.string(), z.string().max(12000).nullable());
-const documentWorkflows = [
-  'editorial', 'matchMetadata', 'kindleSend', 'cropCover', 'renameVolume',
-  'renameSeriesVolumes', 'cropSeriesVolumes', 'removeDownload', 'removeLocalImport',
-  'attachLocalFile', 'fileLocations', 'editSeries', 'readVolume', 'uploadVolume', 'deleteVolume',
-  'folderSettings', 'reviewVolume', 'remarkVolume', 'reviewSeriesChapters',
-];
-const workflows = [
-  'home', 'library', 'wantToRead', 'downloaded', 'localImports', 'tags', 'notes',
-  'statistics', 'sources', 'search', 'importFiles', 'importFolder', 'downloadQueue',
-  'settings', 'readingSettings', 'accountSettings', 'dataSettings', 'cloudAccounts',
-  'bangumi', 'kindleSettings', 'nutstoreSync', 'icloudSync', 'uploadSettings', 'backup',
-  'localStorage', 'fileAssociations', 'agentSettings', ...documentWorkflows,
-  'exportNotesMarkdown', 'exportNotesHtml', 'exportNotesEagle', 'publishNotes',
-  'backupNotes', 'restoreNotes', 'noteTags', 'noteTrash',
-];
+import {
+  annotationTagKind,
+  change,
+  date,
+  document,
+  editorialFields,
+  id,
+  importInput,
+  importPlan,
+  job,
+  library,
+  nonnegative,
+  noteFields,
+  page,
+  plan,
+  requestId,
+  reviewStatus,
+  revision,
+  tag,
+  tags,
+  target,
+  title,
+  workflowInput,
+} from './input-schemas.mjs';
 
 export const tools = {
   get_library_info: {
@@ -173,7 +50,7 @@ export const tools = {
     description: 'Read active annotations on one registered document, with stable page identities and original Manjian note links. Use nextOffset for the next page.',
     inputSchema: z.strictObject({
       documentId: id,
-      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+      ...library,
       ...page,
     }),
     annotations: { readOnlyHint: true },
@@ -183,7 +60,7 @@ export const tools = {
     inputSchema: z.strictObject({
       targetType: z.enum(['publication', 'series']),
       targetId: id,
-      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+      ...library,
     }),
     annotations: { readOnlyHint: true },
   },
@@ -191,7 +68,7 @@ export const tools = {
     description: 'Read saved active reading time in milliseconds for today, this Monday-based week, month, year and all time. Optionally restrict by stable series ID. Uses the app local calendar and does not start reading or alter progress.',
     inputSchema: z.strictObject({
       seriesId: id.optional(),
-      libraryId: id.optional().describe('Expected libraryId from get_library_info.'),
+      ...library,
     }),
     annotations: { readOnlyHint: true },
   },
@@ -406,7 +283,7 @@ export const tools = {
   export_volume: {
     description: 'Export saved editorial JSON, an exact-file MangaTag sidecar, a verified CBZ/PDF/EPUB copy and sidecar, or a Kindle EPUB file. Poll get_job for paths. Native copy and MangaTag need a local copy. Kindle export may read the connected source.',
     inputSchema: z.strictObject({
-      ...library, documentId: id,
+      ...document,
       format: z.enum(['editorialJson', 'mangaTag', 'nativeCopy', 'kindleEpub']),
       expectedRevision: z.string().length(64).optional(),
       size: z.enum(['compact', 'kindle', 'paperwhite', 'colorsoft', 'scribe', 'scribeColorsoft']).optional(),
@@ -460,25 +337,22 @@ export const tools = {
   list_annotation_tags: {
     description: 'List tags and counts for active annotations. Optionally filter by annotation kind.',
     inputSchema: z.strictObject({
-      ...library, ...page, kind: z.enum(['bookmark', 'pageNote', 'region']).optional(),
+      ...library, ...page, kind: annotationTagKind.optional(),
     }),
     annotations: { readOnlyHint: true, openWorldHint: false },
   },
   merge_annotation_tags: {
     description: 'Rename or merge the given tags into one target tag using the normal note service. Affects active annotations of the requested kind, or all kinds if omitted.',
     inputSchema: z.strictObject({
-      ...library, sources: z.array(z.string().min(1).max(128)).min(1).max(50),
-      target: z.string().min(1).max(128),
-      kind: z.enum(['bookmark', 'pageNote', 'region']).optional(),
+      ...library, sources: z.array(tag).min(1).max(50),
+      target: tag,
+      kind: annotationTagKind.optional(),
     }),
     annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   open_workflow: {
     description: 'Open an existing Manjian screen or interactive workflow. The user completes native selection, review or confirmation. Returns dispatch status.',
-    inputSchema: z.strictObject({ ...library, workflow: z.enum(workflows), documentId: id.optional() })
-      .refine(({ workflow, documentId }) => documentWorkflows.includes(workflow) === Boolean(documentId), {
-        message: 'Supply documentId only for a volume workflow.',
-      }),
+    inputSchema: workflowInput,
     annotations: { destructiveHint: false },
   },
 };

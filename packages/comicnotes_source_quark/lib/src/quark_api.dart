@@ -103,6 +103,13 @@ final class QuarkApi {
   final Future<void> Function()? _onUnauthorized;
   final void Function(QuarkFileDiagnostic)? _onFileFailure;
   final _lifetime = CancellationController();
+  late final _bindingVerification = InFlightSourceRequests<Null, void>(
+    (_, cancellation) => _run(cancellation, (token) async {
+      await _verifySession(token);
+      token.throwIfCancelled();
+      _bound = true;
+    }),
+  );
   bool _expired = false;
   bool _bound = false;
 
@@ -224,8 +231,7 @@ final class QuarkApi {
     if (_bound || (expectedAccountId == null && !_requireVerifiedSession)) {
       return;
     }
-    await _verifySession(cancellation);
-    _bound = true;
+    await _bindingVerification.run(null, cancellation);
   }
 
   void close() {

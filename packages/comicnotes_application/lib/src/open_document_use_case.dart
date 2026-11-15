@@ -9,6 +9,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'chapter_source_version.dart';
 import 'document_factory.dart';
+import 'remote_document_cache.dart';
 import 'remote_library.dart' show SourceBinding;
 import 'replica_resolver.dart';
 import 'source_registry.dart';
@@ -23,8 +24,8 @@ final class OpenDocumentUseCase {
     required this.sources,
     this.resolver = const ReplicaResolver(),
     this.factory = const DefaultDocumentFactory(),
-    this.remoteCacheBlockSize = 256 * 1024,
-    this.remoteCacheMaxBytes = 32 * 1024 * 1024,
+    this.remoteCacheBlockSize = defaultRemoteCacheBlockSize,
+    this.remoteCacheMaxBytes = defaultRemoteCacheMaxBytes,
     this.persistentCache,
     this.usage,
     this.offline,
@@ -413,16 +414,14 @@ final class OpenDocumentUseCase {
     var input = raw;
     try {
       if (replica.kind == DocumentReplicaKind.remote) {
-        input = CachedRandomAccessDataSource(
+        input = cacheRemoteDocumentSource(
           raw,
+          sourceId: storage.id,
+          locator: replica.locator,
           blockSize: remoteCacheBlockSize,
           maxCachedBytes: remoteCacheMaxBytes,
-          ownerCancellation: cancellation,
+          cancellation: cancellation,
           persistentCache: persistentCache,
-          persistentIdentity: jsonEncode([
-            storage.id.value,
-            replica.locator.value,
-          ]),
         );
       }
       cancellation?.throwIfCancelled();

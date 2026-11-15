@@ -3,108 +3,113 @@ import 'package:flutter/material.dart';
 
 import 'library_macos_chrome.dart';
 
-// These identities are already emitted by the series-detail toolbar. Keeping
-// the compatibility boundary here avoids interpreting enum names or translated
-// labels, and preserves the exact current-edition callback from the parent.
-const seriesVolumeActionsKey = ValueKey('series-volume-actions');
-const seriesChaptersLegacyItemKey = ValueKey('series-chapters-menu-item');
-
-typedef SeriesVolumeActionPartition<T> = ({
-  List<PopupMenuEntry<T>> sorting,
-  PopupMenuItem<T>? chapters,
-});
-
-/// The series toolbar used to declare navigation alongside its sort options.
-/// Consume that stable navigation slot as a standalone control, never as a
-/// sort setting. This adapter is local to the series toolbar, not global menus.
-SeriesVolumeActionPartition<T> partitionSeriesVolumeActions<T>(
-  List<PopupMenuEntry<T>> entries,
-) {
-  final sorting = <PopupMenuEntry<T>>[];
-  PopupMenuItem<T>? chapters;
-  for (final entry in entries) {
-    if (entry.key == seriesChaptersLegacyItemKey && entry is PopupMenuItem<T>) {
-      // Ambiguous declarations must not pick a random target.
-      if (chapters != null) throw StateError('重复的聚合目录入口');
-      chapters = entry;
-    } else if (entry is! PopupMenuDivider ||
-        sorting.isNotEmpty && sorting.last is! PopupMenuDivider) {
-      sorting.add(entry);
-    }
-  }
-  while (sorting.isNotEmpty && sorting.last is PopupMenuDivider) {
-    sorting.removeLast();
-  }
-  return (sorting: List.unmodifiable(sorting), chapters: chapters);
-}
-
-class SeriesVolumeActionButtons<T> extends StatelessWidget {
-  const SeriesVolumeActionButtons({
+class SeriesVolumeActions<T> extends StatelessWidget {
+  const SeriesVolumeActions({
     super.key,
-    required this.entries,
-    required this.onSelected,
-    required this.sortButton,
-    required this.enabled,
+    required this.sortItems,
+    required this.onSort,
+    this.onShowChapters,
   });
-  final List<PopupMenuEntry<T>> entries;
-  final PopupMenuItemSelected<T> onSelected;
-  final Widget Function(List<PopupMenuEntry<T>>) sortButton;
-  final bool enabled;
+
+  final PopupMenuItemBuilder<T> sortItems;
+  final PopupMenuItemSelected<T> onSort;
+  final VoidCallback? onShowChapters;
 
   @override
   Widget build(BuildContext context) {
-    final mac = usesMacLibraryChrome(context);
-    final split = partitionSeriesVolumeActions(entries);
-    final navigation = split.chapters;
-    void openChapters() {
-      if (!enabled || navigation == null || !navigation.enabled) return;
-      final value = navigation.value;
-      if (value == null) return;
-      navigation.onTap?.call();
-      onSelected(value);
-    }
-
-    // On narrow detail panes use a labelled tooltip rather than adding another
-    // long text button to the already bounded volume controls row.
-    final showLabel =
-        MediaQuery.sizeOf(context).width >= 1100 &&
-        MediaQuery.textScalerOf(context).scale(13) <= 17;
+    final showChapters = onShowChapters;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (navigation != null) ...[
-          if (showLabel)
-            TextButton.icon(
-              key: const ValueKey('series-chapters-action'),
-              onPressed: enabled && navigation.enabled ? openChapters : null,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, 32),
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                textStyle: mac ? const TextStyle(fontSize: 13) : null,
-                shape: mac ? macLibraryControlShape : null,
-                splashFactory: mac ? NoSplash.splashFactory : null,
-                foregroundColor: mac
-                    ? CNPalette.of(context).textSecondary
-                    : null,
-              ).copyWith(side: mac ? macLibraryFocusSide(context) : null),
-              icon: const Icon(CupertinoIcons.book, size: 16),
-              label: const Text('聚合目录'),
-            )
-          else
-            IconButton(
-              key: const ValueKey('series-chapters-action'),
-              tooltip: '聚合目录',
-              onPressed: enabled && navigation.enabled ? openChapters : null,
-              style: mac
-                  ? macLibraryIconStyle(context, size: const Size.square(32))
-                  : CNCompactWindowToolbar.buttonStyle(context),
-              icon: const Icon(CupertinoIcons.book, size: 17),
-            ),
+        if (showChapters != null) ...[
+          _chaptersButton(context, showChapters),
           const SizedBox(width: 4),
         ],
-        sortButton(split.sorting),
+        SeriesVolumeMenuButton<T>(
+          key: const ValueKey('series-volume-sort-menu'),
+          tooltip: '卷册排序',
+          icon: CupertinoIcons.arrow_up_arrow_down,
+          itemBuilder: sortItems,
+          onSelected: onSort,
+        ),
       ],
+    );
+  }
+
+  Widget _chaptersButton(BuildContext context, VoidCallback showChapters) {
+    const key = ValueKey('series-chapters-action');
+    final mac = usesMacLibraryChrome(context);
+    // Use a labelled tooltip when the text button would crowd the toolbar.
+    final showLabel =
+        MediaQuery.sizeOf(context).width >= 1100 &&
+        MediaQuery.textScalerOf(context).scale(13) <= 17;
+    if (showLabel) {
+      return TextButton.icon(
+        key: key,
+        onPressed: showChapters,
+        style: TextButton.styleFrom(
+          minimumSize: const Size(0, 32),
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          textStyle: mac ? const TextStyle(fontSize: 13) : null,
+          shape: mac ? macLibraryControlShape : null,
+          splashFactory: mac ? NoSplash.splashFactory : null,
+          foregroundColor: mac ? CNPalette.of(context).textSecondary : null,
+        ).copyWith(side: mac ? macLibraryFocusSide(context) : null),
+        icon: const Icon(CupertinoIcons.book, size: 16),
+        label: const Text('聚合目录'),
+      );
+    }
+    return IconButton(
+      key: key,
+      tooltip: '聚合目录',
+      onPressed: showChapters,
+      style: mac
+          ? macLibraryIconStyle(context, size: const Size.square(32))
+          : CNCompactWindowToolbar.buttonStyle(context),
+      icon: const Icon(CupertinoIcons.book, size: 17),
+    );
+  }
+}
+
+class SeriesVolumeMenuButton<T> extends StatelessWidget {
+  const SeriesVolumeMenuButton({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.itemBuilder,
+    required this.onSelected,
+    this.initialValue,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final PopupMenuItemBuilder<T> itemBuilder;
+  final PopupMenuItemSelected<T> onSelected;
+  final T? initialValue;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final mac = usesMacLibraryChrome(context);
+    return CNPopupMenuButton<T>(
+      tooltip: tooltip,
+      initialValue: initialValue,
+      padding: EdgeInsets.zero,
+      position: mac ? PopupMenuPosition.under : null,
+      style: mac
+          ? macLibraryIconStyle(context, size: const Size.square(32))
+          : IconButton.styleFrom(
+              fixedSize: const Size.square(32),
+              minimumSize: const Size.square(32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              backgroundColor: Colors.transparent,
+              foregroundColor: palette.textSecondary,
+              hoverColor: palette.hover,
+            ),
+      icon: Icon(icon, size: 16),
+      onSelected: onSelected,
+      itemBuilder: itemBuilder,
     );
   }
 }

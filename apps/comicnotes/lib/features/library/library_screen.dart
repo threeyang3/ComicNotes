@@ -45,13 +45,16 @@ import 'series_chapter_loader.dart';
 import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
+import 'series_volume_actions.dart';
 import 'series_volume_count.dart';
 import 'series_volume_groups.dart';
 import 'series_volume_editions.dart';
+import 'series_volume_selection.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'series_cover_picker.dart';
 import 'resizable_sidebar.dart';
+import 'library_sidebar.dart';
 import 'genre_tags_page.dart';
 import 'library_storage.dart';
 import 'library_column_settings_dialog.dart';
@@ -948,107 +951,116 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final allEntries = _catalog.browseEntries;
-    final allSeries = summarizeSeries(allEntries);
-    final storage = LibraryStorage(allEntries, offline: widget.offline);
+    // Each destination derives only the catalog data it displays in this build.
+    late final allEntries = _catalog.browseEntries;
+    late final storage = LibraryStorage(allEntries, offline: widget.offline);
+    late final wantToRead = _catalog.wantToReadSeriesIds;
     final navigation = _navigation;
-    Shelf? selectedShelf;
-    for (final shelf in _catalog.shelves) {
-      if ('shelf:${shelf.id.value}' == _filter) selectedShelf = shelf;
-    }
-    final tagsBySeries = <String, Set<String>>{
-      for (final summary in allSeries)
-        summary.series.id.value: {
+    late final selectedShelf = _filter.startsWith('shelf:')
+        ? _catalog.shelves
+              .where((shelf) => 'shelf:${shelf.id.value}' == _filter)
+              .lastOrNull
+        : null;
+    late final tagsBySeries = <String, Set<String>>{
+      for (final id in {for (final entry in allEntries) entry.series.id.value})
+        id: {
           for (final tag
-              in (widget.sources?.discovery?.store.metadata(
-                        summary.series.id.value,
-                      )?['tags']
+              in (widget.sources?.discovery?.store.metadata(id)?['tags']
                       as List? ??
                   []))
             if (tag is String && tag.trim().isNotEmpty) tag.trim(),
         },
     };
-    final tagCounts = <String, int>{};
-    for (final seriesTags in tagsBySeries.values) {
-      for (final tag in seriesTags) {
-        tagCounts.update(tag, (count) => count + 1, ifAbsent: () => 1);
-      }
-    }
-    final entries = filterLibraryEntries(
-      selectedShelf == null
-          ? allEntries
-          : _catalog.entriesOnShelf(selectedShelf.id, candidates: allEntries),
-      _filter,
-      tagsBySeries: tagsBySeries,
-      downloaded: storage.downloaded,
-      imported: storage.imported,
-      wantToRead: _catalog.wantToReadSeriesIds,
-      reading: _readingFilter,
-      publication: _publicationFilter,
-      author: _authorFilter,
-    );
-    entries.sort((a, b) {
-      int order;
-      switch (_sort) {
-        case _LibrarySort.title:
-          order = a.series.title.compareTo(b.series.title);
-          if (order == 0) {
-            order = a.publication.sortOrder.compareTo(b.publication.sortOrder);
-          }
-          if (order == 0) {
-            order = a.publication.title.compareTo(b.publication.title);
-          }
-        case _LibrarySort.recentAdded:
-          order = b.document.createdAt.compareTo(a.document.createdAt);
-        case _LibrarySort.recentRead:
-          final ar = a.progress?.updatedAt;
-          final br = b.progress?.updatedAt;
-          order = ar == null && br == null
-              ? b.document.createdAt.compareTo(a.document.createdAt)
-              : ar == null
-              ? 1
-              : br == null
-              ? -1
-              : br.compareTo(ar);
-      }
-      return order != 0
-          ? order
-          : a.document.id.value.compareTo(b.document.id.value);
-    });
-    final visibleSeries = summarizeSeries(entries);
 
-    visibleSeries.sort((a, b) {
-      int compared;
-      switch (_sort) {
-        case _LibrarySort.title:
-          compared = a.series.title.toLowerCase().compareTo(
-            b.series.title.toLowerCase(),
-          );
-        case _LibrarySort.recentAdded:
-          compared = _addedAt(b).compareTo(_addedAt(a));
-        case _LibrarySort.recentRead:
-          final aRead = a.lastRead?.progress?.updatedAt;
-          final bRead = b.lastRead?.progress?.updatedAt;
-          compared = aRead == null && bRead == null
-              ? _addedAt(b).compareTo(_addedAt(a))
-              : aRead == null
-              ? 1
-              : bRead == null
-              ? -1
-              : bRead.compareTo(aRead);
+    Map<String, int> countTags() {
+      final counts = <String, int>{};
+      for (final seriesTags in tagsBySeries.values) {
+        for (final tag in seriesTags) {
+          counts.update(tag, (count) => count + 1, ifAbsent: () => 1);
+        }
       }
-      return compared != 0
-          ? compared
-          : a.series.id.value.compareTo(b.series.id.value);
-    });
+      return counts;
+    }
+
+    late final entries =
+        filterLibraryEntries(
+          selectedShelf == null
+              ? allEntries
+              : _catalog.entriesOnShelf(
+                  selectedShelf.id,
+                  candidates: allEntries,
+                ),
+          _filter,
+          tagsBySeries: _filter.startsWith('tag:') ? tagsBySeries : const {},
+          downloaded: _storageShelf ? storage.downloaded : const {},
+          imported: _storageShelf ? storage.imported : const {},
+          wantToRead: _filter == '欲读清单' ? wantToRead : const {},
+          reading: _readingFilter,
+          publication: _publicationFilter,
+          author: _authorFilter,
+        )..sort((a, b) {
+          int order;
+          switch (_sort) {
+            case _LibrarySort.title:
+              order = a.series.title.compareTo(b.series.title);
+              if (order == 0) {
+                order = a.publication.sortOrder.compareTo(
+                  b.publication.sortOrder,
+                );
+              }
+              if (order == 0) {
+                order = a.publication.title.compareTo(b.publication.title);
+              }
+            case _LibrarySort.recentAdded:
+              order = b.document.createdAt.compareTo(a.document.createdAt);
+            case _LibrarySort.recentRead:
+              final ar = a.progress?.updatedAt;
+              final br = b.progress?.updatedAt;
+              order = ar == null && br == null
+                  ? b.document.createdAt.compareTo(a.document.createdAt)
+                  : ar == null
+                  ? 1
+                  : br == null
+                  ? -1
+                  : br.compareTo(ar);
+          }
+          return order != 0
+              ? order
+              : a.document.id.value.compareTo(b.document.id.value);
+        });
+    late final visibleSeries = summarizeSeries(entries)
+      ..sort((a, b) {
+        int compared;
+        switch (_sort) {
+          case _LibrarySort.title:
+            compared = a.series.title.toLowerCase().compareTo(
+              b.series.title.toLowerCase(),
+            );
+          case _LibrarySort.recentAdded:
+            compared = _addedAt(b).compareTo(_addedAt(a));
+          case _LibrarySort.recentRead:
+            final aRead = a.lastRead?.progress?.updatedAt;
+            final bRead = b.lastRead?.progress?.updatedAt;
+            compared = aRead == null && bRead == null
+                ? _addedAt(b).compareTo(_addedAt(a))
+                : aRead == null
+                ? 1
+                : bRead == null
+                ? -1
+                : bRead.compareTo(aRead);
+        }
+        return compared != 0
+            ? compared
+            : a.series.id.value.compareTo(b.series.id.value);
+      });
 
     Object batchId(LibraryEntry entry) =>
         _singleBooks ? entry.document.id : entry.series.id;
-    final batchCandidates = _batchSelection == null
+    late final batchCandidates = _batchSelection == null
         ? const <Object>{}
         : entries.map(batchId).toSet();
     final batchSelection = _batchSelection?.intersection(batchCandidates);
-    final selectedEntries = batchSelection == null
+    late final selectedEntries = batchSelection == null
         ? const <LibraryEntry>[]
         : entries
               .where((entry) => batchSelection.contains(batchId(entry)))
@@ -1132,7 +1144,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           'sidebar-width.txt',
                         ),
                       ),
-                builder: (width, _) => _LibraryRail(
+                builder: (width, _) => LibrarySidebar(
                   width: width,
                   iconsOnly: _appPreferences.value.sidebarIconsOnly,
                   selected: _filter,
@@ -1197,7 +1209,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? ReadingStatisticsPage(store: _readingStatistics)
                     : _filter == '主页'
                     ? LibraryHome(
-                        series: allSeries,
+                        series: summarizeSeries(allEntries),
                         coverWidth: _appPreferences.value.homeCoverWidth,
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
@@ -1205,7 +1217,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         volumeCountMode: volumeCountMode,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
-                        wantToRead: _catalog.wantToReadSeriesIds,
+                        wantToRead: wantToRead,
                         covers: _covers,
                         onRead: _openEntry,
                         onShowSeries: _showSeries,
@@ -1258,7 +1270,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '题材标签'
                     ? GenreTagsPage(
                         searchController: _genreSearch,
-                        tagCounts: tagCounts,
+                        tagCounts: countTags(),
                         onSelected: (tag) => _selectSection('tag:$tag'),
                       )
                     : _filter == '网盘来源' && widget.sources != null
@@ -1354,7 +1366,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             onCoverWidth: _setCoverWidth,
                             onAddToShelf: selectedShelf == null
                                 ? null
-                                : () => _openShelfAdd(selectedShelf!),
+                                : () => _openShelfAdd(selectedShelf),
                           ),
                           Expanded(
                             child: entries.isEmpty
@@ -1370,7 +1382,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     filtered: _filter != '全部',
                                     onAddToShelf: selectedShelf == null
                                         ? null
-                                        : () => _openShelfAdd(selectedShelf!),
+                                        : () => _openShelfAdd(selectedShelf),
                                   )
                                 : _singleBooks
                                 ? SingleBookView(
@@ -1400,7 +1412,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onToggleBatchItem: _toggleBatchItem,
                                     openMetadataDocument: widget.openDocument,
                                     loadMetadata: _bookMetadata.load,
-                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    wantToRead: wantToRead,
                                     onToggleWantToRead: (entry) =>
                                         _toggleWantToRead(entry.series.id),
                                     downloaded: storage.downloaded,
@@ -1468,7 +1480,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 ? _PublicationList(
                                     batchSelection: batchSelection,
                                     onToggleBatchItem: _toggleBatchItem,
-                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    wantToRead: wantToRead,
                                     onToggleWantToRead: (summary) =>
                                         _toggleWantToRead(summary.series.id),
                                     series: visibleSeries,
@@ -1517,7 +1529,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                             .showPublicationStatusOnCovers,
                                     batchSelection: batchSelection,
                                     onToggleBatchItem: _toggleBatchItem,
-                                    wantToRead: _catalog.wantToReadSeriesIds,
+                                    wantToRead: wantToRead,
                                     onToggleWantToRead: (summary) =>
                                         _toggleWantToRead(summary.series.id),
                                     coverWidth: _coverWidth,
@@ -2535,6 +2547,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 () => _seriesEditionFilters[summary.series.id] = filter,
               ),
               summary: currentSummary,
+              filteredDocuments: volumeSummary.documents,
               fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
                 fullSummary.documents,
@@ -3829,235 +3842,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 }
 
-class _LibraryRail extends StatelessWidget {
-  const _LibraryRail({
-    required this.width,
-    required this.iconsOnly,
-    this.onSources,
-    required this.selected,
-    required this.onSelected,
-    required this.shelves,
-    required this.shelfIcons,
-    required this.onChangeShelfIcon,
-    required this.onCreateShelf,
-    required this.onDeleteShelf,
-    required this.onRenameShelf,
-    required this.onMoveShelf,
-  });
-
-  final double width;
-  final bool iconsOnly;
-  final VoidCallback? onSources;
-  final String selected;
-  final ValueChanged<String> onSelected;
-  final List<Shelf> shelves;
-  final Map<String, ShelfGlyph> shelfIcons;
-  final ValueChanged<Shelf> onChangeShelfIcon;
-  final VoidCallback onCreateShelf;
-  final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
-  final void Function(Shelf, int) onMoveShelf;
-
-  @override
-  Widget build(BuildContext context) {
-    Widget item(
-      String label,
-      IconData icon,
-      bool active,
-      VoidCallback action,
-    ) => CNSidebarItem(
-      label: label,
-      icon: icon,
-      selected: active,
-      onTap: action,
-      compact: iconsOnly,
-    );
-    return CNSidebar(
-      width: width,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: ScrollConfiguration(
-              behavior: ScrollConfiguration.of(
-                context,
-              ).copyWith(scrollbars: false),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    item(
-                      '主页',
-                      CupertinoIcons.house,
-                      selected == '主页' || selected == '搜索',
-                      () => onSelected('主页'),
-                    ),
-                    CNSidebarSection(
-                      title: '书库',
-                      compact: iconsOnly,
-                      children: [
-                        item(
-                          '全部',
-                          CupertinoIcons.book,
-                          selected == '全部',
-                          () => onSelected('全部'),
-                        ),
-                        item(
-                          '欲读清单',
-                          CupertinoIcons.bookmark,
-                          selected == '欲读清单',
-                          () => onSelected('欲读清单'),
-                        ),
-                        item(
-                          '已下载',
-                          CupertinoIcons.cloud_download,
-                          selected == '已下载',
-                          () => onSelected('已下载'),
-                        ),
-                        item(
-                          '本地导入',
-                          CupertinoIcons.folder,
-                          selected == '本地导入',
-                          () => onSelected('本地导入'),
-                        ),
-                        item(
-                          '题材标签',
-                          CupertinoIcons.tag,
-                          selected == '题材标签' || selected.startsWith('tag:'),
-                          () => onSelected('题材标签'),
-                        ),
-                      ],
-                    ),
-                    CNSidebarSection(
-                      title: '工作区',
-                      compact: iconsOnly,
-                      children: [
-                        item(
-                          '阅读统计',
-                          CupertinoIcons.chart_bar,
-                          selected == '阅读统计',
-                          () => onSelected('阅读统计'),
-                        ),
-                        item(
-                          '笔记',
-                          CupertinoIcons.doc_text,
-                          selected == '笔记',
-                          () => onSelected('笔记'),
-                        ),
-                        if (onSources != null)
-                          item(
-                            '网盘来源',
-                            CupertinoIcons.cloud,
-                            selected == '网盘来源',
-                            onSources!,
-                          ),
-                      ],
-                    ),
-                    CNSidebarSection(
-                      title: '我的书架',
-                      compact: iconsOnly,
-                      children: [
-                        for (final shelf in shelves) _shelfItem(context, shelf),
-                        item('新建书架', CupertinoIcons.plus, false, onCreateShelf),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          item(
-            '设置',
-            CupertinoIcons.gear,
-            selected == '设置',
-            () => onSelected('设置'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _shelfItem(BuildContext context, Shelf shelf) {
-    final section = 'shelf:${shelf.id.value}';
-    final active = selected == section;
-    List<PopupMenuEntry<_ShelfRailAction>> menuItems() => [
-      libraryContextMenuItem(
-        value: _ShelfRailAction.rename,
-        icon: CupertinoIcons.pencil,
-        label: '重命名书架',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.changeIcon,
-        icon: CupertinoIcons.paintbrush,
-        label: '更换书架图标…',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.moveUp,
-        enabled: shelves.first.id != shelf.id,
-        icon: CupertinoIcons.arrow_up,
-        label: '上移',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.moveDown,
-        enabled: shelves.last.id != shelf.id,
-        icon: CupertinoIcons.arrow_down,
-        label: '下移',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.delete,
-        icon: CupertinoIcons.trash,
-        label: '删除书架',
-      ),
-    ];
-    void run(_ShelfRailAction action) {
-      switch (action) {
-        case _ShelfRailAction.rename:
-          onRenameShelf(shelf);
-        case _ShelfRailAction.changeIcon:
-          onChangeShelfIcon(shelf);
-        case _ShelfRailAction.moveUp:
-          onMoveShelf(shelf, -1);
-        case _ShelfRailAction.moveDown:
-          onMoveShelf(shelf, 1);
-        case _ShelfRailAction.delete:
-          onDeleteShelf(shelf);
-      }
-    }
-
-    Future<void> showMenuAt(Offset point) async {
-      final action = await showLibraryContextMenu(context, point, menuItems());
-      if (context.mounted && action != null) run(action);
-    }
-
-    return GestureDetector(
-      onSecondaryTapUp: (details) => showMenuAt(details.globalPosition),
-      onLongPressStart: (details) => showMenuAt(details.globalPosition),
-      child: CNSidebarItem(
-        label: shelf.title,
-        icon: (shelfIcons[shelf.id.value] ?? ShelfGlyph.list).icon,
-        selected: active,
-        onTap: () => onSelected(section),
-        compact: iconsOnly,
-        trailing: active
-            ? CNPopupMenuButton<_ShelfRailAction>(
-                tooltip: '管理书架',
-                icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 14),
-                padding: EdgeInsets.zero,
-                style: IconButton.styleFrom(
-                  fixedSize: const Size.square(28),
-                  minimumSize: const Size.square(28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                itemBuilder: (_) => menuItems(),
-                onSelected: run,
-              )
-            : null,
-      ),
-    );
-  }
-}
-
-enum _ShelfRailAction { rename, changeIcon, moveUp, moveDown, delete }
-
 enum _LibrarySort { recentRead, recentAdded, title }
 
 DateTime _addedAt(SeriesSummary summary) => summary.documents
@@ -4965,8 +4749,6 @@ enum _VolumeSort {
   bool get byNumber => this == numberAscending || this == numberDescending;
 }
 
-enum _VolumeMenuAction { chapters }
-
 int _compareSeriesVolumes(_VolumeSort sort, LibraryEntry a, LibraryEntry b) {
   final aTitle = a.document.title ?? a.publication.title;
   final bTitle = b.document.title ?? b.publication.title;
@@ -5036,6 +4818,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.offline,
     this.downloadQueue,
     required this.summary,
+    required this.filteredDocuments,
     required this.resourceOverview,
     required this.fileAvailability,
     required this.sort,
@@ -5085,6 +4868,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final SeriesSummary summary;
+  final List<LibraryEntry> filteredDocuments;
   final SeriesResourceOverview resourceOverview;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final _VolumeSort sort;
@@ -5135,7 +4919,7 @@ class _SeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final documents = summary.documents.where(editionFilter.matches).toList()
+    final documents = [...filteredDocuments]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
     final preferences = appPreferences.value;
     final groups = groupSeriesVolumes(
@@ -5422,7 +5206,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                           ),
                         ),
                 );
-                final volumes = _SeriesVolumeSelection(
+                final volumes = SeriesVolumeSelection(
                   key: ValueKey((summary.series.id, editionFilter)),
                   documents: documents,
                   selectAllLabel: editionFilter.isAll ? '全选' : '全选筛选结果',
@@ -5671,12 +5455,13 @@ class _SeriesDetailScreen extends StatelessWidget {
   Widget _volumeTile(
     BuildContext context,
     LibraryEntry entry,
-    _SeriesVolumeSelectionState selection,
+    SeriesVolumeSelectionControls selection,
   ) {
     final id = entry.document.id;
     final imported = storage.imported.contains(id);
     final downloaded = storage.downloaded.contains(id);
     final importCopy = storage.managedImports[id];
+    final fileSelection = selection.forEntry(entry);
     final showUpload =
         imported &&
         storage.availableLocal.contains(id) &&
@@ -5720,8 +5505,8 @@ class _SeriesDetailScreen extends StatelessWidget {
       offline: offline,
       downloadQueue: downloadQueue,
       onOpen: () => onOpen(entry),
-      selected: selection.isSelected(entry),
-      onToggleSelection: selection.toggleFor(entry),
+      selected: fileSelection.selected,
+      onToggleSelection: fileSelection.onToggle,
       onShowChapters: onShowChapters == null || !supportsSeriesChapters(entry)
           ? null
           : () => onShowChapters!(entry),
@@ -5775,14 +5560,13 @@ class _SeriesDetailScreen extends StatelessWidget {
     BuildContext context,
     List<SeriesVolumeGroup> groups,
     int activeGroup,
-    _SeriesVolumeSelectionState selection,
+    SeriesVolumeSelectionControls selection,
   ) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
-    final selectionButton = selection.buildToggle(context);
     final preferences = appPreferences.value;
     final currentLayout = preferences.seriesVolumeLayout;
     final gallery = currentLayout.galleryCoverWidth != null;
@@ -5814,7 +5598,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     Widget controls({required bool compact}) {
       final gap = compact ? 1.0 : 4.0;
       final displayControls = [
-        ?selectionButton,
+        ?selection.toggleButton,
         IconButton(
           key: const ValueKey('series-volume-view-toggle'),
           tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
@@ -5920,44 +5704,19 @@ class _SeriesDetailScreen extends StatelessWidget {
           ),
         ],
       ];
-      final actionControls = [
-        SeriesVolumeMenuButton<Object>(
-          key: const ValueKey('series-volume-actions'),
-          tooltip: '卷册操作',
-          icon: CupertinoIcons.arrow_up_arrow_down,
-          onSelected: (value) {
-            if (value is _VolumeSort) {
-              onSort(value);
-            } else if (value == _VolumeMenuAction.chapters) {
-              showChapters?.call(null);
-            }
-          },
-          itemBuilder: (_) => [
-            for (final value in _VolumeSort.values)
-              CNCheckedMenuItem(
-                value: value,
-                checked: value == sort,
-                child: Text(value.label),
-              ),
-            if (showChapters != null) ...[
-              const PopupMenuDivider(),
-              PopupMenuItem<Object>(
-                key: const ValueKey('series-chapters-menu-item'),
-                value: _VolumeMenuAction.chapters,
-                child: const Row(
-                  children: [
-                    SizedBox(
-                      width: 24,
-                      child: Icon(CupertinoIcons.list_bullet, size: 16),
-                    ),
-                    Text('聚合目录'),
-                  ],
-                ),
-              ),
-            ],
-          ],
-        ),
-      ];
+      final actions = SeriesVolumeActions<_VolumeSort>(
+        key: const ValueKey('series-volume-actions'),
+        onSort: onSort,
+        onShowChapters: showChapters == null ? null : () => showChapters(null),
+        sortItems: (_) => [
+          for (final value in _VolumeSort.values)
+            CNCheckedMenuItem(
+              value: value,
+              checked: value == sort,
+              child: Text(value.label),
+            ),
+        ],
+      );
       final tools = Wrap(
         key: const ValueKey('series-volume-tools'),
         alignment: WrapAlignment.end,
@@ -5969,13 +5728,13 @@ class _SeriesDetailScreen extends StatelessWidget {
             for (final items in [
               displayControls,
               pagingControls,
-              actionControls,
+              [actions],
             ])
               Row(mainAxisSize: MainAxisSize.min, children: items),
           ] else ...[
             ...displayControls,
             ...pagingControls,
-            ...actionControls,
+            actions,
           ],
         ],
       );
@@ -6050,7 +5809,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ],
               ),
             ),
-          if (selection.active) selection.buildActions(context),
+          ?selection.actionBar,
         ],
       ),
     );
@@ -6161,282 +5920,6 @@ class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
     radius: const Radius.circular(3),
     child: widget.builder(_controller),
   );
-}
-
-class _SeriesVolumeSelection extends StatefulWidget {
-  const _SeriesVolumeSelection({
-    super.key,
-    required this.documents,
-    this.selectAllLabel = '全选',
-    required this.onRename,
-    required this.onCrop,
-    required this.onQueue,
-    required this.onRemove,
-    required this.canQueue,
-    required this.canRemove,
-    required this.builder,
-  });
-
-  final List<LibraryEntry> documents;
-  final String selectAllLabel;
-  final Future<bool> Function(List<LibraryEntry>)? onQueue,
-      onRemove,
-      onRename,
-      onCrop;
-  final bool Function(LibraryEntry)? canQueue, canRemove;
-  final Widget Function(BuildContext, _SeriesVolumeSelectionState) builder;
-
-  @override
-  State<_SeriesVolumeSelection> createState() => _SeriesVolumeSelectionState();
-}
-
-class _SeriesVolumeSelectionState extends State<_SeriesVolumeSelection> {
-  final _ids = <DocumentId>{};
-  bool _active = false;
-  bool _busy = false;
-
-  bool get active => _active;
-
-  bool _canQueue(LibraryEntry entry) =>
-      widget.onQueue != null && widget.canQueue?.call(entry) == true;
-
-  bool _canRemove(LibraryEntry entry) =>
-      widget.onRemove != null && widget.canRemove?.call(entry) == true;
-
-  bool _canSelect(LibraryEntry entry) =>
-      widget.onRename != null ||
-      widget.onCrop != null ||
-      _canQueue(entry) ||
-      _canRemove(entry);
-
-  @override
-  void didUpdateWidget(covariant _SeriesVolumeSelection oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (_ids.isEmpty) return;
-    final currentIds = widget.documents
-        .map((entry) => entry.document.id)
-        .toSet();
-    _ids.retainAll(currentIds);
-  }
-
-  bool? isSelected(LibraryEntry entry) =>
-      _active ? _ids.contains(entry.document.id) : null;
-
-  VoidCallback? toggleFor(LibraryEntry entry) {
-    final id = entry.document.id;
-    if (!_active || _busy || (!_ids.contains(id) && !_canSelect(entry))) {
-      return null;
-    }
-    return () => setState(() {
-      if (!_ids.remove(id)) _ids.add(id);
-    });
-  }
-
-  Future<void> _perform(
-    Future<bool> Function(List<LibraryEntry>) action,
-    List<LibraryEntry> entries,
-  ) async {
-    if (_busy || entries.isEmpty) return;
-    setState(() => _busy = true);
-    var completed = false;
-    try {
-      completed = await action(entries);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          if (completed) {
-            _active = false;
-            _ids.clear();
-          }
-        });
-      }
-    }
-  }
-
-  Widget? buildToggle(BuildContext context) {
-    if (!_active && !widget.documents.any(_canSelect)) return null;
-    final palette = CNPalette.of(context);
-    final label = _active ? '退出多选' : '多选';
-    return IconButton(
-      tooltip: label,
-      isSelected: _active,
-      style: usesMacLibraryChrome(context)
-          ? macLibraryIconStyle(
-              context,
-              active: _active,
-              size: const Size.square(32),
-            )
-          : CNCompactWindowToolbar.buttonStyle(
-              context,
-              foregroundColor: _active ? palette.accent : palette.textSecondary,
-            ),
-      onPressed: _busy
-          ? null
-          : () => setState(() {
-              _active = !_active;
-              _ids.clear();
-            }),
-      icon: Semantics(
-        label: label,
-        child: Builder(
-          builder: (context) => CustomPaint(
-            size: const Size.square(18),
-            painter: _VolumeSelectionIcon(
-              IconTheme.of(context).color ?? palette.textSecondary,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget buildActions(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final eligible = {
-      for (final entry in widget.documents)
-        if (_canSelect(entry)) entry.document.id,
-    };
-    final selectionStyle = TextButton.styleFrom(
-      foregroundColor: palette.textSecondary,
-      textStyle: const TextStyle(fontSize: 12),
-      minimumSize: const Size(0, 28),
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    );
-    final selected = widget.documents
-        .where((entry) => _ids.contains(entry.document.id))
-        .toList();
-    final queue = selected.where(_canQueue).toList();
-    final remove = selected.where(_canRemove).toList();
-    final onQueue = widget.onQueue;
-    final onRemove = widget.onRemove;
-    final onRename = widget.onRename;
-    final onCrop = widget.onCrop;
-    return Padding(
-      padding: const EdgeInsets.only(top: 6, bottom: 4),
-      child: Material(
-        color: palette.hover.withValues(alpha: .45),
-        borderRadius: CNRadius.control,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-          child: Wrap(
-            spacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  '已选 ${_ids.length} 项',
-                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
-                ),
-              ),
-              Wrap(
-                children: [
-                  TextButton(
-                    style: selectionStyle,
-                    onPressed: _busy || eligible.every(_ids.contains)
-                        ? null
-                        : () => setState(() => _ids.addAll(eligible)),
-                    child: Text(widget.selectAllLabel),
-                  ),
-                  TextButton(
-                    style: selectionStyle,
-                    onPressed: _busy || eligible.isEmpty
-                        ? null
-                        : () => setState(() {
-                            final unselected = eligible.difference(_ids);
-                            _ids.removeAll(eligible);
-                            _ids.addAll(unselected);
-                          }),
-                    child: const Text('反选'),
-                  ),
-                  TextButton(
-                    style: selectionStyle,
-                    onPressed: _busy || _ids.isEmpty
-                        ? null
-                        : () => setState(_ids.clear),
-                    child: const Text('清空选择'),
-                  ),
-                ],
-              ),
-              if (onQueue != null)
-                TextButton.icon(
-                  onPressed: !_busy && queue.isNotEmpty
-                      ? () => _perform(onQueue, queue)
-                      : null,
-                  icon: const Icon(CupertinoIcons.cloud_download, size: 16),
-                  label: const Text('下载所选'),
-                ),
-              if (onRemove != null)
-                TextButton.icon(
-                  onPressed: !_busy && remove.isNotEmpty
-                      ? () => _perform(onRemove, remove)
-                      : null,
-                  icon: const Icon(CupertinoIcons.trash, size: 15),
-                  label: const Text('移除下载'),
-                ),
-              if (onRename != null)
-                IconButton(
-                  tooltip: '批量修改卷名',
-                  color: palette.textSecondary,
-                  onPressed: !_busy && selected.isNotEmpty
-                      ? () => _perform(onRename, selected)
-                      : null,
-                  icon: const Icon(CupertinoIcons.pencil, size: 17),
-                ),
-              if (onCrop != null)
-                IconButton(
-                  tooltip: '批量裁剪封面',
-                  color: palette.textSecondary,
-                  onPressed: !_busy && selected.isNotEmpty
-                      ? () => _perform(onCrop, selected)
-                      : null,
-                  icon: const Icon(CupertinoIcons.crop, size: 17),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.builder(context, this);
-}
-
-class _VolumeSelectionIcon extends CustomPainter {
-  const _VolumeSelectionIcon(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final outer = (Offset.zero & size).deflate(1.5);
-    final dashedSquare = Path()
-      ..addRRect(RRect.fromRectAndRadius(outer, const Radius.circular(3)));
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..strokeCap = StrokeCap.round;
-    final perimeter = dashedSquare.computeMetrics().single;
-    for (var dash = 0; dash < 12; dash++) {
-      final segment = perimeter.length / 12;
-      canvas.drawPath(
-        perimeter.extractPath(dash * segment, (dash + .53) * segment),
-        stroke,
-      );
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(outer.deflate(3.8), const Radius.circular(1.4)),
-      stroke,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_VolumeSelectionIcon oldDelegate) =>
-      oldDelegate.color != color;
 }
 
 class _VolumePairKey extends ValueKey<DocumentId> {

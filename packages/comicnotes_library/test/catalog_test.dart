@@ -94,6 +94,87 @@ void main() {
     expect(catalog.entries.single.progress?.pageIndex, 3);
   });
 
+  test('edition and library edits preserve the rest of an entry', () {
+    const seriesId = SeriesId('series');
+    const publication = Publication(
+      id: PublicationId('volume'),
+      seriesId: seriesId,
+      title: 'Volume 1',
+      fullTitle: 'Volume 1: First edition',
+    );
+    final document = Document(
+      id: const DocumentId('volume-file'),
+      format: DocumentFormat.cbz,
+      pageCount: 1,
+    );
+    final replica = DocumentReplica(
+      id: const DocumentReplicaId('replica'),
+      documentId: document.id,
+      sourceId: const SourceId('remote'),
+      location: 'file:1',
+      kind: DocumentReplicaKind.remote,
+    );
+    const pages = [
+      DocumentPage(
+        id: PageId('page'),
+        pageIndex: 0,
+        sourceName: '01.jpg',
+        locator: SourcePageLocator(
+          entryName: '01.jpg',
+          entryOccurrence: 0,
+          archiveOrder: 0,
+          uncompressedSize: 0,
+          crc32: 0,
+        ),
+      ),
+    ];
+    final progress = DocumentProgress(
+      documentId: document.id,
+      pageId: pages.single.id,
+      pageIndex: 0,
+      updatedAt: DateTime.utc(2026),
+    );
+    final upload = BaiduUploadedReplica(accountKey: 'a' * 64, fsid: '1');
+    final catalog = MemoryLibraryCatalog([
+      LibraryEntry(
+        series: Series(id: seriesId, title: 'Series'),
+        publication: publication,
+        document: document,
+        documentPages: pages,
+        replica: replica,
+        progress: progress,
+        readOverride: true,
+        edition: '日版',
+        editionIsManual: true,
+        originLocations: const ['original.cbz'],
+        isSyncedOnly: true,
+        baiduUpload: upload,
+      ),
+    ]);
+
+    catalog.saveDocumentEditions([document.id], null);
+    catalog.saveDocumentEdition(document.id, '扫描版', manual: false);
+    catalog.setDocumentRead(document.id, false);
+    catalog.savePublicationCover(publication.id, null);
+    final newSeries = Series(id: const SeriesId('new'), title: 'New series');
+    catalog.movePublication(publication.id, newSeries);
+    final updated = catalog.entries.single;
+
+    expect(updated.edition, isNull);
+    expect(updated.editionIsManual, isTrue);
+    expect(updated.readOverride, isFalse);
+    expect(updated.series, same(newSeries));
+    expect(updated.publication.seriesId, newSeries.id);
+    expect(updated.publication.fullTitle, publication.fullTitle);
+    expect(updated.document, same(document));
+    expect(updated.documentPages, same(pages));
+    expect(updated.replica, same(replica));
+    expect(updated.progress, same(progress));
+    expect(updated.originLocations, ['original.cbz']);
+    expect(updated.isSyncedOnly, isTrue);
+    expect(updated.baiduUpload, upload);
+  });
+
   test(
     'summary counts publications once when they have multiple documents',
     () {

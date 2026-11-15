@@ -38,7 +38,7 @@ final class QuarkStorageSource
     session.cancellation.onCancel(() {
       _index.clear();
       _lastParents.clear();
-      _pendingStats.clear();
+      _metadataRequests.clear();
       _api.close();
     });
   }
@@ -50,7 +50,10 @@ final class QuarkStorageSource
   @override
   final SourceSession session;
   final QuarkApi _api;
-  final _pendingStats = <String, _PendingQuarkStat>{};
+  late final _metadataRequests = InFlightSourceRequests<String, _QuarkItem>(
+    (fid, cancellation) =>
+        _api._run(cancellation, (token) => _loadStat(fid, token)),
+  );
 
   static const rangeUnsupported = SourceException(
     kind: SourceErrorKind.rangeUnsupported,
@@ -145,7 +148,7 @@ final class QuarkStorageSource
     final directory = QuarkLocator.directoryId(locator);
     final fid = file ?? directory;
     if (fid == null) throw _badResponse;
-    final item = await _stat(fid, token);
+    final item = await _metadataRequests.run(fid, token);
     if (item.isFile != (file != null)) throw _badResponse;
     final entry = _entry(item);
     return SourceStat(
@@ -158,30 +161,6 @@ final class QuarkStorageSource
       path: entry.path,
     );
   });
-
-  Future<_QuarkItem> _stat(String fid, CancellationToken cancellation) async {
-    cancellation.throwIfCancelled();
-    var pending = _pendingStats[fid];
-    if (pending == null) {
-      final created = _PendingQuarkStat();
-      created.result = _api
-          ._run(created.cancellation.token, (token) => _loadStat(fid, token))
-          .whenComplete(() {
-            if (identical(_pendingStats[fid], created))
-              _pendingStats.remove(fid);
-          });
-      _pendingStats[fid] = pending = created;
-    }
-    pending.waiters++;
-    try {
-      return await cancellation.wait(pending.result);
-    } finally {
-      if (--pending.waiters == 0) {
-        if (identical(_pendingStats[fid], pending)) _pendingStats.remove(fid);
-        pending.cancellation.cancel();
-      }
-    }
-  }
 
   Future<_QuarkItem> _loadStat(String fid, CancellationToken cancellation) =>
       _api._inFileStage(QuarkFileStage.metadata, () async {
@@ -254,7 +233,7 @@ final class QuarkStorageSource
   ) async {
     final fid = QuarkLocator.fileId(locator);
     if (fid == null) throw _badResponse;
-    final item = await _stat(fid, cancellation);
+    final item = await _metadataRequests.run(fid, cancellation);
     if (!item.isFile || item.size == null) throw _badResponse;
     return item;
   }
@@ -374,14 +353,6 @@ final class QuarkStorageSource
   }
 }
 
-// Only concurrent metadata requests share work. Completed results are never
-// reused for a later open or revision check, and the last waiter cancels IO.
-final class _PendingQuarkStat {
-  final cancellation = CancellationController();
-  late final Future<_QuarkItem> result;
-  int waiters = 0;
-}
-
 final class _QuarkRandomAccess
     implements
         CancellableRandomAccessDataSource,
@@ -469,7 +440,10 @@ final class _QuarkRandomAccess
   });
 
   Future<void> _checkCurrentVersion(CancellationToken cancellation) async {
-    final current = await _source._stat(_item.fid, cancellation);
+    final current = await _source._metadataRequests.run(
+      _item.fid,
+      cancellation,
+    );
     if (!current.isFile ||
         current.size != _item.size ||
         current.revision != _item.revision) {

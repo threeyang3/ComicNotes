@@ -719,6 +719,74 @@ void main() {
     },
   );
 
+  testWidgets('workspace only prepares source data used by each query', (
+    tester,
+  ) async {
+    _viewport(tester);
+    const sourceCount = 1000;
+    final series = Series(id: const SeriesId('series'), title: 'Shared title');
+    final publication = Publication(
+      id: const PublicationId('volume'),
+      seriesId: series.id,
+      title: 'Volume',
+    );
+    final catalog = MemoryLibraryCatalog([
+      for (var index = 0; index < sourceCount; index++)
+        LibraryEntry(
+          series: series,
+          publication: publication,
+          document: Document(
+            id: DocumentId(index == 0 ? 'doc' : 'doc-$index'),
+            format: DocumentFormat.cbz,
+            pageCount: 60,
+          ),
+        ),
+    ]);
+    final store = _QuerySizeStore([
+      for (var index = 0; index < 60; index++) _note(index),
+    ]);
+    await _mount(tester, store, catalog: catalog);
+    expect(find.text('60 则笔记'), findsOneWidget);
+
+    ({int filters, int titleIds, int orderIds}) workFor(String text) {
+      final filters = Set<AnnotationQuery>.identity()
+        ..addAll(
+          [
+            ...store.counts,
+            ...store.queries,
+          ].where((query) => query.text == text && query.documentIds == null),
+        );
+      return (
+        filters: filters.length,
+        titleIds: filters.fold(
+          0,
+          (sum, query) => sum + query.sourceMatchDocumentIds.length,
+        ),
+        orderIds: filters.fold(
+          0,
+          (sum, query) => sum + query.documentOrder.length,
+        ),
+      );
+    }
+
+    final recent = workFor('');
+    await tester.enterText(
+      find.byKey(const ValueKey('note-search')),
+      ' SHARED TITLE ',
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pumpAndSettle();
+    expect(find.text('60 则笔记'), findsOneWidget);
+    expect(find.byTooltip('下一页结果'), findsOneWidget);
+    expect(
+      (recent, workFor('shared title')),
+      (
+        (filters: 1, titleIds: 0, orderIds: 0),
+        (filters: 1, titleIds: sourceCount, orderIds: 0),
+      ),
+    );
+  });
+
   if (capture) {
     for (final variant in ['light', 'dark', 'compact']) {
       testWidgets('capture $variant notes workspace', (tester) async {
@@ -889,10 +957,19 @@ class _FailOnceStore extends MemoryAnnotationStore {
 
 class _QuerySizeStore extends MemoryAnnotationStore {
   _QuerySizeStore(super.seed);
-  final queryLimits = <int>[];
+  final counts = <AnnotationQuery>[];
+  final queries = <AnnotationQuery>[];
+  Iterable<int> get queryLimits => queries.map((query) => query.limit);
+
+  @override
+  int count(AnnotationQuery query) {
+    counts.add(query);
+    return super.count(query);
+  }
+
   @override
   List<Annotation> query(AnnotationQuery query) {
-    queryLimits.add(query.limit);
+    queries.add(query);
     return super.query(query);
   }
 }

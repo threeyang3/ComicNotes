@@ -38,6 +38,7 @@ abstract interface class SynchronousRandomAccessDataSource
 }
 
 extension RandomAccessDataSourceExactRead on RandomAccessDataSource {
+  /// Reads [length] bytes into a new buffer owned by the caller.
   Future<Uint8List> readExact(
     int offset,
     int length, {

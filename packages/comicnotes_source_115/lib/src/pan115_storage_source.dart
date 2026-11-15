@@ -29,7 +29,14 @@ final class Pan115StorageSource
   final SourceSession session;
   final Pan115Api _api;
   final Pan115Credentials _credentials;
-  final _pendingItems = <SourceLocator, _PendingPan115Item>{};
+  late final _metadataRequests =
+      InFlightSourceRequests<SourceLocator, _Pan115Item>(
+        (locator, cancellation) => _run(
+          null,
+          (token) => _resolveFresh(locator, token),
+          reader: cancellation,
+        ),
+      );
 
   @override
   SourceCapabilities get capabilities => const SourceCapabilities(
@@ -104,7 +111,7 @@ final class Pan115StorageSource
         path: '/',
       );
     }
-    final item = await _resolve(locator, token);
+    final item = await _metadataRequests.run(locator, token);
     return SourceStat(
       locator: item.locator,
       kind: item.kind,
@@ -115,38 +122,6 @@ final class Pan115StorageSource
       modifiedAt: item.modifiedAt,
     );
   });
-
-  Future<_Pan115Item> _resolve(
-    SourceLocator locator,
-    CancellationToken token,
-  ) async {
-    token.throwIfCancelled();
-    var pending = _pendingItems[locator];
-    if (pending == null) {
-      final created = _PendingPan115Item();
-      created.result =
-          _run(
-            null,
-            (operation) => _resolveFresh(locator, operation),
-            reader: created.cancellation.token,
-          ).whenComplete(() {
-            if (identical(_pendingItems[locator], created)) {
-              _pendingItems.remove(locator);
-            }
-          });
-      _pendingItems[locator] = pending = created;
-    }
-    pending.waiters++;
-    try {
-      return await token.wait(pending.result);
-    } finally {
-      if (--pending.waiters == 0) {
-        if (identical(_pendingItems[locator], pending))
-          _pendingItems.remove(locator);
-        pending.cancellation.cancel();
-      }
-    }
-  }
 
   Future<_Pan115Item> _resolveFresh(
     SourceLocator locator,
@@ -167,7 +142,7 @@ final class Pan115StorageSource
     SourceLocator locator,
     CancellationToken token,
   ) async {
-    final item = await _resolve(locator, token);
+    final item = await _metadataRequests.run(locator, token);
     if (!item.isFile) throw _protocol;
     if (item.sha == null || item.pickCode == null) throw _originalUnavailable;
     return item;
@@ -179,7 +154,7 @@ final class Pan115StorageSource
     String suffix, {
     CancellationToken? cancellation,
   }) => _run(cancellation, (token) async {
-    final item = await _resolve(file, token);
+    final item = await _metadataRequests.run(file, token);
     final parent = item.parent;
     if (!item.isFile || parent == null) return null;
     final name = '${item.name}$suffix';
@@ -285,14 +260,6 @@ final class Pan115StorageSource
   }
 }
 
-// Share only in-flight metadata, never a completed revision. An abandoned
-// caller leaves other waiters alive; the last cancellation stops provider IO.
-final class _PendingPan115Item {
-  final cancellation = CancellationController();
-  late final Future<_Pan115Item> result;
-  int waiters = 0;
-}
-
 const _listingChanged = SourceException(
   kind: SourceErrorKind.unavailable,
   message: '115 目录未能完整读取，请重新浏览。',
@@ -328,7 +295,7 @@ final class _Pan115Reader
 
   @override
   Future<String?> contentRevision() => _source._run(null, (token) async {
-    final current = await _source._resolve(_item.locator, token);
+    final current = await _source._metadataRequests.run(_item.locator, token);
     _compare(current);
     return _item.revision;
   }, reader: _lifetime.token);
@@ -433,7 +400,7 @@ final class _Pan115Reader
   Future<void> _loadLink({required bool revalidate}) =>
       _source._run(null, (token) async {
         final current = revalidate
-            ? await _source._resolve(_item.locator, token)
+            ? await _source._metadataRequests.run(_item.locator, token)
             : _item;
         _compare(current);
         final link = await _source._credentials._withToken(

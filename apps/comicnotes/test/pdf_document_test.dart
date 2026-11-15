@@ -1,10 +1,16 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+const _fingerprintRange = 64 * 1024;
+const _remoteFileSize = 512 * 1024;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -80,6 +86,115 @@ void main() {
       expect(offline.fingerprint, fingerprint);
       expect(offline.pages.map((p) => p.id), pages.map((p) => p.id));
       await offline.close();
+    },
+  );
+
+  test('remote PDF starts its tail range before the head completes', () async {
+    const revision = 'remote-v1';
+    const tailOffset = _remoteFileSize - _fingerprintRange;
+    final bytes = Uint8List(_remoteFileSize)
+      ..fillRange(0, _fingerprintRange, 12)
+      ..fillRange(tailOffset, _remoteFileSize, 57);
+    await input.writeAsBytes(bytes);
+    final headStarted = Completer<void>();
+    final releaseHead = Completer<void>();
+    final ranges = <(int, int)>[];
+    final source = _VersionedFile(
+      await LocalFileDataSource.open(input.path),
+      revision,
+      beforeRead: (offset, count) async {
+        ranges.add((offset, count));
+        if (offset == 0) {
+          headStarted.complete();
+          await releaseHead.future;
+        }
+      },
+    );
+
+    final opening = PdfComicDocument.openRemote(
+      source,
+      id: const DocumentId('remote-parallel'),
+    );
+    opening.ignore();
+    late List<(int, int)> rangesWhileHeadBlocked;
+    late PdfComicDocument opened;
+    try {
+      await headStarted.future.timeout(const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      rangesWhileHeadBlocked = List.of(ranges);
+    } finally {
+      releaseHead.complete();
+      opened = await opening;
+      addTearDown(opened.close);
+    }
+
+    try {
+      expect(rangesWhileHeadBlocked, [
+        (0, _fingerprintRange),
+        (tailOffset, _fingerprintRange),
+      ]);
+      expect(ranges, rangesWhileHeadBlocked);
+      final contentHash = sha256.convert([
+        ...utf8.encode('${bytes.length}:'),
+        ...bytes.take(_fingerprintRange),
+        ...bytes.skip(tailOffset),
+      ]);
+      final revisionHash = sha256.convert(utf8.encode(revision));
+      expect(opened.fingerprint, 'pdf-range-v1:$contentHash:$revisionHash');
+      expect(source.transferred, 2 * _fingerprintRange);
+      expect(source.closed, isFalse);
+      expect(calls.map((call) => call.method), ['openRemote']);
+    } finally {
+      await opened.close();
+    }
+    expect(source.closed, isTrue);
+    expect(calls.map((call) => call.method), ['openRemote', 'close']);
+  });
+
+  test(
+    'remote PDF waits for a pending range before closing on failure',
+    () async {
+      await input.writeAsBytes(Uint8List(_remoteFileSize));
+      final headStarted = Completer<void>();
+      final releaseHead = Completer<void>();
+      final failure = StateError('synthetic tail failure');
+      final reads = <String>[];
+      final source = _VersionedFile(
+        await LocalFileDataSource.open(input.path),
+        'remote-v1',
+        beforeRead: (offset, _) async {
+          if (offset != 0) {
+            reads.add('tail failed');
+            throw failure;
+          }
+          reads.add('head started');
+          headStarted.complete();
+          await releaseHead.future;
+          reads.add('head released');
+        },
+      );
+
+      final opening = expectLater(
+        PdfComicDocument.openRemote(
+          source,
+          id: const DocumentId('remote-failure'),
+        ),
+        throwsA(same(failure)),
+      );
+      opening.ignore();
+      late bool closedWhileHeadBlocked;
+      try {
+        await headStarted.future.timeout(const Duration(seconds: 2));
+        await Future<void>.delayed(Duration.zero);
+        closedWhileHeadBlocked = source.closed;
+      } finally {
+        releaseHead.complete();
+        await opening;
+      }
+      expect(closedWhileHeadBlocked, isFalse);
+      expect(reads, ['head started', 'tail failed', 'head released']);
+      expect(source.closed, isTrue);
+      expect(calls, isEmpty);
     },
   );
 
@@ -161,9 +276,10 @@ void main() {
 }
 
 class _VersionedFile implements VersionedRandomAccessDataSource {
-  _VersionedFile(this.inner, this.revision);
+  _VersionedFile(this.inner, this.revision, {this.beforeRead});
   final LocalFileDataSource inner;
   final String revision;
+  final Future<void> Function(int offset, int count)? beforeRead;
   int transferred = 0;
   bool closed = false;
   @override
@@ -176,6 +292,7 @@ class _VersionedFile implements VersionedRandomAccessDataSource {
   Future<int> length() => inner.length();
   @override
   Future<Uint8List> read(int offset, int count) async {
+    if (beforeRead case final check?) await check(offset, count);
     final bytes = await inner.read(offset, count);
     transferred += bytes.length;
     return bytes;

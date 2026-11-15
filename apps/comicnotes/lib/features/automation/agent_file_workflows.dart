@@ -138,24 +138,13 @@ extension _AgentFileOperations on AgentLibraryService {
     return job.describe();
   }
 
-  List<String> _fileArguments(_Json args, String key, int limit) {
-    final items = _array(args, key, max: limit);
-    final result = [
-      for (final item in items) _requiredText({key: item}, key, max: 256),
-    ];
-    if (result.isEmpty || result.toSet().length != result.length) {
-      throw _invalid('$key must contain distinct values.');
-    }
-    return result;
-  }
-
   _Json _exportAnnotations(_Json args) {
     _checkLibrary(args);
     final files = _fileWorkflows;
     final format =
         _enumArg(args, 'format', _AnnotationExportFormat.values) ??
         (throw _invalid('format is required.'));
-    final ids = _fileArguments(args, 'annotationIds', 100);
+    final ids = _distinctStringArguments(args, 'annotationIds', 100);
     final notes = [for (final id in ids) _noteById(AnnotationId(id))];
     if (notes.any((note) => note.deletedAt != null)) {
       throw _invalid('Restore recycled annotations before exporting them.');
@@ -439,7 +428,7 @@ extension _AgentFileOperations on AgentLibraryService {
 
   _Json _scanVolumeChapters(_Json args) {
     _checkLibrary(args);
-    final ids = _fileArguments(
+    final ids = _distinctStringArguments(
       args,
       'documentIds',
       20,
@@ -645,7 +634,7 @@ extension _AgentFileOperations on AgentLibraryService {
   Future<_Json> _importLocalFiles(_Json args) async {
     _checkLibrary(args);
     final files = _fileWorkflows;
-    final names = _fileArguments(args, 'fileNames', 100);
+    final names = _distinctStringArguments(args, 'fileNames', 100);
     for (final name in names) {
       if (p.basename(name) != name ||
           name.contains(RegExp(r'[\\\x00-\x1F\x7F]')) ||
@@ -705,41 +694,5 @@ extension _AgentFileOperations on AgentLibraryService {
         'cancelled': token.isCancelled && results.length < names.length,
       };
     });
-  }
-
-  _Json _listAnnotationTags(_Json args) {
-    _checkLibrary(args);
-    final (offset, limit) = _page(args);
-    final counts = NoteService(
-      annotations,
-    ).tagCounts(kinds: [?_enumArg(args, 'kind', AnnotationKind.values)]);
-    final names = counts.keys.toList()..sort();
-    return {
-      'items': [
-        for (final name in names.skip(offset).take(limit))
-          {'name': name, 'annotationCount': counts[name]},
-      ],
-      'nextOffset': names.length > offset + limit ? offset + limit : null,
-    };
-  }
-
-  _Json _mergeAnnotationTags(_Json args) {
-    _checkLibrary(args);
-    final sources = _fileArguments(
-      args,
-      'sources',
-      50,
-    ).map((tag) => tag.trim()).toList();
-    final target = _requiredText(args, 'target', max: 128).trim();
-    if ([...sources, target].any((tag) => tag.runes.length > 64)) {
-      throw _invalid('Tags must be at most 64 characters.');
-    }
-    final notes = NoteService(annotations).mergeTags(
-      sources,
-      target,
-      kinds: [?_enumArg(args, 'kind', AnnotationKind.values)],
-    );
-    if (notes.isNotEmpty) onAnnotationsChanged?.call();
-    return {'target': target, 'changedCount': notes.length};
   }
 }

@@ -250,6 +250,34 @@ void main() {
       }
     },
   );
+
+  test(
+    'warming respects a known wide page and keeps source read order',
+    () async {
+      const preferences = ReaderPreferences(
+        doublePage: true,
+        coverAlone: false,
+        direction: 'rightToLeft',
+      );
+      for (final (page, expected) in [
+        (0, [0]),
+        (1, [1]),
+        (3, [2, 3]),
+      ]) {
+        final inner = _Document();
+        final prepared = PreparedVolumeDocument.warming(
+          inner,
+          page: page,
+          preferences: preferences,
+          standalonePages: const [1],
+        );
+        inner.releaseAll();
+        await prepared.close();
+        expect(inner.reads, expected);
+        expect(inner.pageListsBuilt, 0);
+      }
+    },
+  );
 }
 
 class _Document extends ComicDocument {
