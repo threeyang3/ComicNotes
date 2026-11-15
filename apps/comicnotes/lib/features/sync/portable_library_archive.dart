@@ -125,7 +125,11 @@ class PortableLibraryArchive extends ChangeNotifier {
     String filename,
   ) async {
     final entries = _catalog.exportLibraryEntries(includeSynced: true).toList();
-    final series = {for (final entry in entries) entry.series.id: entry.series};
+    final series = _catalog.readSeriesMetadata();
+    final publicationsWithoutDocuments = _catalog
+        .readPublicationsWithoutDocuments();
+    final progress = _catalog.readDocumentProgress();
+    final documents = {for (final entry in entries) entry.document.id: entry};
     final volumes = encodeLibraryEntries(entries);
     for (final row in volumes) {
       row.remove('locations');
@@ -135,7 +139,7 @@ class PortableLibraryArchive extends ChangeNotifier {
     await _writeJson(folder, '书库', filename, {
       'schemaVersion': 1,
       'series': [
-        for (final work in series.values)
+        for (final work in series)
           {
             'id': work.id.value,
             'title': work.title,
@@ -153,39 +157,40 @@ class PortableLibraryArchive extends ChangeNotifier {
           },
       ],
       'volumes': volumes,
+      'publicationsWithoutDocuments': [
+        for (final publication in publicationsWithoutDocuments)
+          {
+            'id': publication.id.value,
+            'seriesId': publication.seriesId.value,
+            'title': publication.title,
+            'fullTitle': publication.fullTitle,
+            'hasDisplayTitle': publication.hasDisplayTitle,
+            'type': publication.type.name,
+            'number': publication.number,
+            'sortOrder': publication.sortOrder,
+            'releaseDate': publication.releaseDate?.toUtc().toIso8601String(),
+          },
+      ],
       'chapterDirectories': [
         for (final directory in chapters) directory.toJson(),
       ],
     });
-    final documents = {
-      for (final entry in entries)
-        (
-          entry.document.format.name,
-          entry.document.fingerprint,
-          entry.document.pageCount,
-        ): entry,
-    };
     await _writeJson(folder, '阅读', filename, {
       'schemaVersion': 1,
       'progress': [
-        for (final item in _catalog.exportReadingProgress().entries)
+        for (final item in progress)
           {
-            if (documents[(
-                  item.key.format,
-                  item.key.fingerprint,
-                  item.key.pageCount,
-                )]
-                case final book?) ...{
+            if (documents[item.progress.documentId] case final book?) ...{
               'work': book.series.title,
               'volume': book.publication.title,
-              'documentId': book.document.id.value,
             },
-            'format': item.key.format,
-            'fingerprint': item.key.fingerprint,
-            'pageCount': item.key.pageCount,
-            'page': item.value.pageIndex + 1,
-            'completed': item.value.completed,
-            'updatedAt': item.value.updatedAt.toUtc().toIso8601String(),
+            'documentId': item.progress.documentId.value,
+            'format': item.format,
+            'fingerprint': item.fingerprint,
+            'pageCount': item.pageCount,
+            'page': item.progress.pageIndex + 1,
+            'completed': item.progress.completed,
+            'updatedAt': item.progress.updatedAt.toUtc().toIso8601String(),
           },
       ],
     });
