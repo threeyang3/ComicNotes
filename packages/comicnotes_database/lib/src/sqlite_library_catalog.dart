@@ -264,6 +264,33 @@ class SqliteLibraryCatalog
   Iterable<LibraryEntry> exportLibraryEntries({bool includeSynced = false}) =>
       _readEntries(forSync: true, includeSynced: includeSynced);
 
+  List<Series> readSeriesMetadata() => _database
+      .select('SELECT * FROM series ORDER BY id')
+      .map(_seriesFromRow)
+      .toList();
+
+  List<Publication> readPublicationsWithoutDocuments() => [
+    for (final row in _database.select('''
+      SELECT id, series_id, type, title, number, sort_order, release_date,
+             full_title, custom_display_title
+      FROM publications p WHERE NOT EXISTS (
+        SELECT 1 FROM publication_documents WHERE publication_id=p.id
+      )
+      ORDER BY p.series_id,p.sort_order,p.id
+    '''))
+      Publication(
+        id: PublicationId(row['id'] as String),
+        seriesId: SeriesId(row['series_id'] as String),
+        type: PublicationType.values.byName(row['type'] as String),
+        title: row['title'] as String,
+        number: row['number'] as int?,
+        sortOrder: row['sort_order'] as int,
+        releaseDate: _dateOrNull(row['release_date'] as String?),
+        fullTitle: row['full_title'] as String?,
+        hasDisplayTitle: row['custom_display_title'] == 1,
+      ),
+  ];
+
   List<LibraryEntry> _readEntries({
     bool forSync = false,
     bool includeSynced = false,
@@ -2870,6 +2897,39 @@ class SqliteLibraryCatalog
       ],
     );
   }
+
+  /// Device history keeps one record per document, including those no longer
+  /// linked to a publication or without a signature eligible for merging.
+  List<
+    ({
+      DocumentProgress progress,
+      String format,
+      String? fingerprint,
+      int pageCount,
+    })
+  >
+  readDocumentProgress() => [
+    for (final row in _database.select('''
+      SELECT rp.document_id, rp.page_id, rp.page_index, rp.updated_at,
+             rp.completed, d.format, d.fingerprint, d.page_count
+      FROM reading_progress rp JOIN documents d ON d.id=rp.document_id
+      ORDER BY rp.document_id
+    '''))
+      (
+        progress: DocumentProgress(
+          documentId: DocumentId(row['document_id'] as String),
+          pageId: row['page_id'] == null
+              ? null
+              : PageId(row['page_id'] as String),
+          pageIndex: row['page_index'] as int,
+          updatedAt: DateTime.parse(row['updated_at'] as String),
+          completed: row['completed'] == 1,
+        ),
+        format: row['format'] as String,
+        fingerprint: row['fingerprint'] as String?,
+        pageCount: row['page_count'] as int,
+      ),
+  ];
 
   /// Uses the stored content signature and page count, independent of each
   /// installation's document IDs and the paths used to import a comic.

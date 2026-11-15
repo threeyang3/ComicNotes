@@ -46,8 +46,12 @@ void main() {
       const series = SeriesId('series-a');
       const publication = PublicationId('publication-a');
       const document = DocumentId('document-a');
+      const otherSeries = SeriesId('series-b');
+      const otherPublication = PublicationId('publication-b');
+      const otherDocument = DocumentId('document-b');
       final now = DateTime.utc(2026, 11, 16);
       final fingerprint = 'a' * 64;
+      final otherFingerprint = 'pdf-sha256:${'b' * 64}';
       catalog.add(
         LibraryEntry(
           series: Series(
@@ -71,6 +75,37 @@ void main() {
       );
       catalog.updateProgress(
         DocumentProgress(documentId: document, pageIndex: 1, updatedAt: now),
+      );
+      catalog.add(
+        LibraryEntry(
+          series: Series(id: otherSeries, title: 'Other work'),
+          publication: Publication(
+            id: otherPublication,
+            seriesId: otherSeries,
+            title: 'Other volume',
+            fullTitle: 'Other volume full title',
+            number: 4,
+            coverUri: Uri.file(p.join(workspace.path, 'private-cover.png')),
+          ),
+          document: Document(
+            id: otherDocument,
+            format: DocumentFormat.pdf,
+            pageCount: 12,
+            fingerprint: otherFingerprint,
+          ),
+        ),
+      );
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: otherDocument,
+          pageIndex: 7,
+          completed: true,
+          updatedAt: now,
+        ),
+      );
+      database.execute(
+        'DELETE FROM publication_documents WHERE document_id=?',
+        [otherDocument.value],
       );
       notes.save(
         Annotation(
@@ -123,19 +158,42 @@ void main() {
           p.join(root.path, '书库', filename),
         ).readAsString();
         final metadata = jsonDecode(bookData) as Map;
-        expect(metadata['series'].single['description'], 'Fixture summary');
+        expect(metadata['series'], hasLength(2));
+        final works = {for (final work in metadata['series']) work['id']: work};
+        expect(works[otherSeries.value]['title'], 'Other work');
+        expect(works[series.value]['description'], 'Fixture summary');
         expect(
-          metadata['series'].single['links'].single['url'],
+          works[series.value]['links'].single['url'],
           'https://example.invalid/fixture',
         );
+        final linkedVolume = metadata['volumes'].single;
+        expect(linkedVolume['document']['id'], document.value);
+        final unlinked = metadata['publicationsWithoutDocuments'].single;
+        expect(unlinked['id'], otherPublication.value);
+        expect(unlinked['seriesId'], otherSeries.value);
+        expect(unlinked['title'], 'Other volume');
+        expect(unlinked['fullTitle'], 'Other volume full title');
+        expect(unlinked['number'], 4);
         expect(bookData, isNot(contains(comic.path)));
+        expect(bookData, isNot(contains('private-cover.png')));
         expect(bookData, isNot(contains('accounts')));
         final reading =
             jsonDecode(
                   await File(p.join(root.path, '阅读', filename)).readAsString(),
                 )
                 as Map;
-        expect(reading['progress'].single['page'], 2);
+        expect(reading['progress'], hasLength(2));
+        final progress = {
+          for (final item in reading['progress']) item['documentId']: item,
+        };
+        expect(progress[document.value]['page'], 2);
+        expect(progress[document.value]['volume'], 'Volume one');
+        final unlinkedProgress = progress[otherDocument.value] as Map;
+        expect(unlinkedProgress['page'], 8);
+        expect(unlinkedProgress['completed'], isTrue);
+        expect(unlinkedProgress['fingerprint'], otherFingerprint);
+        expect(unlinkedProgress, isNot(contains('work')));
+        expect(unlinkedProgress, isNot(contains('volume')));
         final note = await Directory(p.join(root.path, '漫笺笔记'))
             .list()
             .where((entry) => entry is File && entry.path.endsWith('.md'))
