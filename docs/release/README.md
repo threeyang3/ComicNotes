@@ -2,6 +2,8 @@
 
 macOS 私有测试包见 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)。测试包采用 Ad Hoc 签名，未经 Apple 公证。公开发布仍须完成下方验收。
 
+iPad 维护者构建、签名安装和网盘入口见 [iPad 私有测试发行](IPADOS.md)。
+
 - [安装、更新与数据保护](INSTALL.zh-CN.md)：面向用户；发行时可随 DMG 附带。
 - [维护者构建步骤](BUILD.md)：干净工作区、临时签名、DMG 与校验清单。
 - [数据存储与升级合同](DATA-SAFETY.md)：持久数据、缓存、凭据及恢复边界。

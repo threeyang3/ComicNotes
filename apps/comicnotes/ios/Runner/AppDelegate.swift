@@ -1,11 +1,14 @@
 import Flutter
+import SafariServices
 import UIKit
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
+@objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate,
+  SFSafariViewControllerDelegate {
   private var localFileAccess: IPadFileAccess?
   private var authorization: IPadWebAuthorization?
   private var quarkAuthorization: IPadQuarkAuthorization?
+  private var oneDriveAuthorization: SFSafariViewController?
   private var quarkVerificationChannel: FlutterMethodChannel?
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -38,11 +41,34 @@ import UIKit
       // External book/source links open only after an explicit user action.
       // They never share the ephemeral authorization WebView cookie jar.
       UIApplication.shared.open(url, options: [:]) { result($0) }
+    case "openOneDriveAuthorization":
+      guard let args = call.arguments as? [String: Any], let raw = args["url"] as? String,
+            let url = Self.oneDriveVerificationURL(raw) else {
+        result(FlutterError(code: "denied", message: "Untrusted authorization URL", details: nil)); return
+      }
+      guard authorization == nil, quarkAuthorization == nil, oneDriveAuthorization == nil,
+            let presenter = authorizationPresenter() else {
+        result(false); return
+      }
+      // Dart polls the device-code flow. The browser does not receive credentials or an app callback.
+      let safari = SFSafariViewController(url: url)
+      safari.delegate = self
+      safari.modalPresentationStyle = .fullScreen
+      oneDriveAuthorization = safari
+      presenter.present(safari, animated: true)
+      result(true)
+    case "closeAuthorization":
+      if let safari = oneDriveAuthorization {
+        oneDriveAuthorization = nil
+        safari.dismiss(animated: true) { result(nil) }
+      } else {
+        result(nil)
+      }
     case "closeQuarkAuthorization":
       quarkAuthorization?.cancel()
       result(nil)
     case "openQuarkAuthorization":
-      guard authorization == nil, quarkAuthorization == nil,
+      guard authorization == nil, quarkAuthorization == nil, oneDriveAuthorization == nil,
             let channel = quarkVerificationChannel,
             let presenter = authorizationPresenter() else {
         result(FlutterError(code: "unavailable", message: "请关闭当前系统窗口后再登录。", details: nil)); return
@@ -77,7 +103,8 @@ import UIKit
       if authorization?.sessionID == sessionID { authorization?.cancel() }
       result(nil)
     case "start":
-      guard authorization == nil, quarkAuthorization == nil, let provider = args?["provider"],
+      guard authorization == nil, quarkAuthorization == nil, oneDriveAuthorization == nil,
+            let provider = args?["provider"],
             let flow = OpenListWebFlow(provider: provider),
             let presenter = authorizationPresenter() else {
         result(FlutterError(code: "unavailable", message: nil, details: nil)); return
@@ -89,6 +116,24 @@ import UIKit
       authorization = sheet
       presenter.present(sheet, animated: true)
     default: result(FlutterMethodNotImplemented)
+    }
+  }
+
+  func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+    if oneDriveAuthorization === controller { oneDriveAuthorization = nil }
+  }
+
+  private static func oneDriveVerificationURL(_ raw: String) -> URL? {
+    guard let url = URL(string: raw), url.scheme == "https", let host = url.host,
+          url.port == nil || url.port == 443, url.user == nil, url.password == nil,
+          url.query == nil, url.fragment == nil else { return nil }
+    switch host {
+    case "microsoft.com", "www.microsoft.com":
+      return ["/devicelogin", "/link"].contains(url.path) ? url : nil
+    case "login.microsoftonline.com":
+      return url.path == "/common/oauth2/deviceauth" ? url : nil
+    default:
+      return nil
     }
   }
 
