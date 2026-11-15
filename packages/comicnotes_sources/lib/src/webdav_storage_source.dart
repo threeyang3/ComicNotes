@@ -34,9 +34,10 @@ final class WebDavStorageSource
   }) : endpoint = _canonicalEndpoint(endpoint, allowInsecureLoopback),
        _authorization = _basicAuthorization(username, password),
        _folder = null,
+       _client = (HttpClient()..autoUncompress = false),
        session = session ?? SourceSession() {
     _rootPath = _path(this.endpoint);
-    this.session.cancellation.onCancel(() => _client.close(force: true));
+    this.session.cancellation.onCancel(() => _client!.close(force: true));
   }
 
   /// Uses the sync storage format in a user-authorized Files directory.
@@ -49,6 +50,7 @@ final class WebDavStorageSource
   }) : endpoint = Uri(scheme: 'sync-folder', host: 'selected', path: '/'),
        _authorization = null,
        _folder = folder,
+       _client = null,
        session = session ?? SourceSession() {
     _rootPath = const [];
   }
@@ -117,7 +119,7 @@ final class WebDavStorageSource
   final Uri endpoint;
   final String? _authorization;
   final SyncFolderAccess? _folder;
-  late final _client = HttpClient()..autoUncompress = false;
+  final HttpClient? _client;
   late final List<String> _rootPath;
 
   @override
@@ -390,8 +392,8 @@ final class WebDavStorageSource
     session.check();
     cancellation?.throwIfCancelled();
     if (!_insideRoot(uri)) throw _protocol;
-    final authorization = _authorization;
-    if (authorization == null) {
+    final client = _client;
+    if (client == null) {
       return _folderRequest(
         method,
         uri,
@@ -403,6 +405,7 @@ final class WebDavStorageSource
         cancellation: cancellation,
       );
     }
+    final authorization = _authorization!;
     final stop = CancellationController();
     final unregisterSession = session.cancellation.onCancel(stop.cancel);
     final unregisterCaller = cancellation?.onCancel(stop.cancel);
@@ -421,7 +424,7 @@ final class WebDavStorageSource
         final authenticated = sendCredentials && _insideRoot(uri);
         final current = uri;
         final opened = await stop.token.wait(
-          _client.openUrl(method, current).then((pending) {
+          client.openUrl(method, current).then((pending) {
             if (stop.token.isCancelled) pending.abort();
             return pending;
           }),
