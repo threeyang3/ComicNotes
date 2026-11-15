@@ -92,6 +92,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       'homeCoverWidth': appPreferences.value.homeCoverWidth,
       'showHomeComicTitles': appPreferences.value.showHomeComicTitles,
       'homeProgressStyle': appPreferences.value.homeProgressStyle.name,
+      'seriesVolumeCountMode': appPreferences.value.seriesVolumeCountMode.name,
       'seriesVolumesPerPage': appPreferences.value.seriesVolumesPerPage,
       'seriesVolumeLayout': appPreferences.value.seriesVolumeLayout.name,
       'seriesDescriptionPosition':

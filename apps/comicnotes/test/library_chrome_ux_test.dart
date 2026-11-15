@@ -1,4 +1,5 @@
 import 'package:comicnotes/features/library/library_window_toolbar.dart';
+import 'package:comicnotes/features/library/library_macos_chrome.dart';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
 import 'package:comicnotes/features/library/volume_card_actions.dart';
 import 'package:comicnotes/features/library/series_resource_overview.dart';
@@ -11,6 +12,65 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'macOS toolbar button uses a capsule and respects the group outline',
+    (tester) async {
+      const group = ValueKey('test-control-group');
+      const button = ValueKey('test-active-control');
+      var presses = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.macOS),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) => CNMacControlGroup(
+                  key: group,
+                  liveGlass: false,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        key: button,
+                        style: macLibraryIconStyle(context, active: true),
+                        onPressed: () => presses++,
+                        icon: const Icon(Icons.checklist),
+                      ),
+                      IconButton(
+                        style: CNCompactWindowToolbar.buttonStyle(context),
+                        onPressed: () {},
+                        icon: const Icon(Icons.tune),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final groupBounds = tester.getRect(find.byKey(group));
+      final buttonBounds = tester.getRect(find.byKey(button));
+      final buttonMaterial = tester.widget<Material>(
+        find.descendant(
+          of: find.byKey(button),
+          matching: find.byType(Material),
+        ),
+      );
+      expect(buttonMaterial.shape, isA<StadiumBorder>());
+      expect(buttonBounds.left - groupBounds.left, 2);
+      expect(buttonBounds.top - groupBounds.top, 2);
+      final outsideOutline = groupBounds.topLeft + const Offset(3, 3);
+      expect(buttonBounds.contains(outsideOutline), isTrue);
+      await tester.tapAt(outsideOutline);
+      expect(presses, 0);
+      await tester.tapAt(buttonBounds.center);
+      expect(presses, 1);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets(
     'window glass keeps the focused import menu and its callbacks',
     (tester) async {
@@ -145,35 +205,52 @@ void main() {
     },
   );
 
-  testWidgets('volume info/read/storage affordances share one vertical axis', (
+  testWidgets('volume action gaps shrink to fit while targets stay fixed', (
     tester,
   ) async {
     Widget action(String id) => IconButton(
       key: ValueKey(id),
+      style: IconButton.styleFrom(
+        padding: EdgeInsets.zero,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
       onPressed: () {},
-      icon: const Icon(Icons.circle),
+      icon: const Icon(Icons.circle, size: 16),
     );
-    await tester.pumpWidget(
+    Future<void> show(double availableHeight) => tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: Center(
-            child: VolumeCardActions(
-              details: action('info'),
-              readStatus: action('read'),
-              storage: action('download'),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: availableHeight),
+              child: VolumeCardActions(
+                details: action('info'),
+                readStatus: action('read'),
+                storage: action('download'),
+                local: const Icon(Icons.computer, key: ValueKey('local')),
+              ),
             ),
           ),
         ),
       ),
     );
-    final rects = [
-      for (final id in ['info', 'read', 'download'])
+    List<Rect> bounds() => [
+      for (final id in ['info', 'read', 'download', 'local'])
         tester.getRect(find.byKey(ValueKey(id))),
     ];
-    expect(rects[0].center.dx, rects[1].center.dx);
-    expect(rects[1].center.dx, rects[2].center.dx);
-    expect(rects[0].bottom, lessThanOrEqualTo(rects[1].top));
-    expect(rects[1].bottom, lessThanOrEqualTo(rects[2].top));
+    await show(130);
+    final roomy = bounds();
+    await show(99);
+    final tight = bounds();
+    for (var i = 0; i < tight.length; i++) {
+      expect(tight[i].center.dx, tight.first.center.dx);
+      expect(tight[i].size, roomy[i].size);
+      if (i == 0) continue;
+      final tightGap = tight[i].top - tight[i - 1].bottom;
+      final roomyGap = roomy[i].top - roomy[i - 1].bottom;
+      expect(tightGap, greaterThanOrEqualTo(0));
+      expect(tightGap, lessThan(roomyGap));
+    }
     expect(tester.takeException(), isNull);
   });
 

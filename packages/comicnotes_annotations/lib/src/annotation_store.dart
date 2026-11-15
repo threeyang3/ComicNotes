@@ -137,7 +137,7 @@ class MemoryAnnotationStore implements AnnotationStore {
           (annotation) =>
               annotation.deletedAt == null &&
               annotation.documentId == asDocumentId(documentId) &&
-              annotation.pageId == asPageId(pageId),
+              annotation.includesPage(asPageId(pageId)),
         ),
       );
 

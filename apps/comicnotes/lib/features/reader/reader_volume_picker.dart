@@ -11,6 +11,7 @@ typedef ReaderVolumeSelection = ({
 });
 
 typedef _EditionFilter = ({bool all, String? edition});
+const _pickerWidth = 440.0;
 
 Future<ReaderVolumeSelection?> showReaderVolumePicker(
   BuildContext context,
@@ -56,11 +57,12 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
         }
 
         final palette = CNPalette.of(context);
-        final mac = Theme.of(context).platform == TargetPlatform.macOS;
+        final platform = Theme.of(context).platform;
+        final mac = platform == TargetPlatform.macOS;
         return CNDialog(
           insetPadding: const EdgeInsets.all(CNSpace.md),
           constraints: BoxConstraints(
-            maxWidth: 440,
+            maxWidth: _pickerWidth,
             maxHeight: (MediaQuery.sizeOf(context).height * .78).clamp(
               0.0,
               520.0,
@@ -81,37 +83,56 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                   ),
                 ),
               ),
-              CNPopupMenuButton<_EditionFilter>(
-                key: const ValueKey('reader-volume-edition'),
-                tooltip: '选择版别',
-                position: PopupMenuPosition.under,
-                constraints: const BoxConstraints(minWidth: 148, maxWidth: 260),
-                itemBuilder: (_) => [
-                  for (final filter in filters)
-                    CNCheckedMenuItem(
-                      value: filter,
-                      checked: filter == selected,
-                      child: _EditionFilterLabel(filter),
+              const SizedBox(width: 8),
+              Expanded(
+                flex: 2,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: CNPopupMenuButton<_EditionFilter>(
+                    key: const ValueKey('reader-volume-edition'),
+                    tooltip: '选择版别',
+                    position: PopupMenuPosition.under,
+                    constraints: const BoxConstraints(
+                      minWidth: 148,
+                      maxWidth: 260,
                     ),
-                ],
-                onSelected: (filter) => setState(() => selected = filter),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 142),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    border: Border.all(color: palette.separator),
-                    borderRadius: CNRadius.control,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(child: _EditionFilterLabel(selected)),
-                      const SizedBox(width: 6),
-                      const Icon(CupertinoIcons.chevron_down, size: 11),
+                    itemBuilder: (_) => [
+                      for (final filter in filters)
+                        CNCheckedMenuItem(
+                          value: filter,
+                          checked: filter == selected,
+                          child: _EditionFilterLabel(filter),
+                        ),
                     ],
+                    onSelected: (filter) => setState(() => selected = filter),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: ShapeDecoration(
+                        shape: StadiumBorder(
+                          side: BorderSide(color: palette.separator, width: .5),
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: _EditionFilterLabel(
+                              selected,
+                              compact: mac || platform == TargetPlatform.iOS,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Icon(
+                            CupertinoIcons.chevron_down,
+                            color: palette.textSecondary,
+                            size: 11,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -126,7 +147,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
           ),
           content: SizedBox(
             key: const ValueKey('reader-volume-picker-panel'),
-            width: 440,
+            width: _pickerWidth,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -175,14 +196,15 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
 }
 
 class _EditionFilterLabel extends StatelessWidget {
-  const _EditionFilterLabel(this.filter);
+  const _EditionFilterLabel(this.filter, {this.compact = false});
 
   final _EditionFilter filter;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     if (filter.edition case final edition?) {
-      return EditionTags(edition: edition);
+      return EditionTags(edition: edition, compact: compact);
     }
     return Text(
       filter.all ? '全部版别' : '未标注版别',

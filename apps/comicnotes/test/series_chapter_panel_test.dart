@@ -171,6 +171,135 @@ void main() {
     },
   );
 
+  testWidgets(
+    'aggregate directory switches whole editions without filling missing volumes',
+    (tester) async {
+      tester.view.physicalSize = const Size(1320, 920);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      const seriesId = SeriesId('same-country-editions');
+      const seriesTitle = '同地区不同版式';
+      const digital = '台版 · 电子版';
+      const scanned = '台版 · 扫描版';
+      const digitalOne = DocumentId('digital-1');
+      const digitalThree = DocumentId('digital-3');
+      const scannedOne = DocumentId('scanned-1');
+      const scannedTwo = DocumentId('scanned-2');
+      const japanTwo = DocumentId('japan-2');
+      final catalog = MemoryLibraryCatalog([
+        for (final (id, number, edition) in [
+          (scannedOne, 1, scanned),
+          (scannedTwo, 2, '掃描 · 臺版'),
+          (digitalOne, 1, digital),
+          (digitalThree, 3, digital),
+          (japanTwo, 2, '日版'),
+        ])
+          LibraryEntry(
+            series: Series(id: seriesId, title: seriesTitle),
+            publication: Publication(
+              id: PublicationId('publication-$number'),
+              seriesId: seriesId,
+              number: number,
+              title: '第 $number 卷',
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 20,
+            ),
+            edition: edition,
+            progress: id == digitalThree || id == japanTwo
+                ? DocumentProgress(
+                    documentId: id,
+                    pageIndex: 10,
+                    updatedAt: DateTime.utc(2026, 1, id == japanTwo ? 2 : 1),
+                  )
+                : null,
+          ),
+      ]);
+      final requested = <DocumentId>[];
+      var openingReader = false;
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          openDocument: (id) async {
+            requested.add(id);
+            return _DirectoryDocument(
+              id,
+              ComicChapter(
+                title: '${id.value} 章节',
+                pageIndex: id == scannedOne ? 9 : 2,
+              ),
+              () {},
+              readable: openingReader,
+            );
+          },
+        ),
+      );
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(seriesTitle).first);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('series-edition-filter-menu')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('series-edition-tag-台版')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(Dialog);
+      Finder inDialog(String text) =>
+          find.descendant(of: dialog, matching: find.text(text));
+      Finder chapter(DocumentId id) => inDialog('${id.value} 章节');
+      expect(inDialog(digital), findsOneWidget);
+      expect(chapter(digitalOne), findsOneWidget);
+      expect(chapter(digitalThree), findsOneWidget);
+      expect(chapter(scannedTwo), findsNothing);
+      expect(requested, [digitalOne, digitalThree]);
+
+      await tester.tap(inDialog('单卷目录'));
+      await tester.pumpAndSettle();
+      expect(chapter(digitalThree), findsOneWidget);
+      expect(chapter(digitalOne), findsNothing);
+      await tester.tap(find.byTooltip('选择目录版别'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(scanned));
+      await tester.pumpAndSettle();
+      expect(inDialog(scanned), findsOneWidget);
+      expect(inDialog('此版别没有这一卷'), findsOneWidget);
+      for (final id in [digitalOne, digitalThree, scannedOne, scannedTwo]) {
+        expect(chapter(id), findsNothing);
+      }
+      expect(requested, [digitalOne, digitalThree]);
+
+      await tester.tap(inDialog('全部卷册'));
+      await tester.pumpAndSettle();
+      expect(inDialog('此版别没有这一卷'), findsNothing);
+      expect(chapter(scannedOne), findsOneWidget);
+      expect(chapter(scannedTwo), findsOneWidget);
+      expect(chapter(digitalThree), findsNothing);
+      expect(requested, [digitalOne, digitalThree, scannedOne, scannedTwo]);
+
+      openingReader = true;
+      await tester.tap(chapter(scannedOne));
+      await tester.pumpAndSettle();
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, scannedOne);
+      expect(reader.initialPage, 9);
+      expect(requested.last, scannedOne);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final dark in [false, true]) {
     testWidgets('long volume menu stays compact and legible (dark=$dark)', (
       tester,

@@ -136,7 +136,26 @@ class CNMacControlGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     if (Theme.of(context).platform != TargetPlatform.macOS) return child;
     final fallback = decoration(context, radius: radius);
-    final content = Padding(padding: padding, child: child);
+    final iconStyle = IconButtonTheme.of(context).style ?? const ButtonStyle();
+    final content = ClipPath(
+      clipper: ShapeBorderClipper(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      ),
+      child: Padding(
+        padding: padding,
+        child: IconButtonTheme(
+          data: IconButtonThemeData(
+            style: iconStyle.copyWith(
+              shape: const WidgetStatePropertyAll(StadiumBorder()),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
     if (liveGlass) {
       return CNLiquidGlass(
         enabled: glassEnabled,
@@ -377,8 +396,10 @@ class CNCompactWindowToolbar extends StatelessWidget
       padding: EdgeInsets.zero,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ).copyWith(
-      shape: const WidgetStatePropertyAll(
-        RoundedRectangleBorder(borderRadius: CNRadius.control),
+      shape: WidgetStatePropertyAll(
+        Theme.of(context).platform == TargetPlatform.macOS
+            ? const StadiumBorder()
+            : const RoundedRectangleBorder(borderRadius: CNRadius.control),
       ),
       side: WidgetStateProperty.resolveWith(
         (states) => states.contains(WidgetState.focused)

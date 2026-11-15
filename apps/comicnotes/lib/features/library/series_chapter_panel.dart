@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -9,6 +10,7 @@ import 'package:flutter/material.dart';
 
 import '../reader/reader_volume_sequence.dart';
 import '../sources/source_errors.dart';
+import 'edition_tags.dart';
 import 'series_chapter_loader.dart';
 import 'series_cover.dart' show firstSeriesEntry;
 import 'volume_display_name.dart';
@@ -25,10 +27,12 @@ Future<SeriesChapterSelection?> showSeriesChapters(
   BuildContext context, {
   required SeriesSummary summary,
   required SeriesChapterLoader loader,
+  SeriesSummary? initialEditionScope,
   LibraryEntry? initialVolume,
 }) {
+  final preferred = initialEditionScope ?? summary;
   final current =
-      initialVolume ?? summary.lastRead ?? firstSeriesEntry(summary);
+      initialVolume ?? preferred.lastRead ?? firstSeriesEntry(preferred);
   return showDialog<SeriesChapterSelection>(
     context: context,
     builder: (_) => _SeriesChapterPanel(
@@ -60,15 +64,28 @@ class _SeriesChapterPanel extends StatefulWidget {
   State<_SeriesChapterPanel> createState() => _SeriesChapterPanelState();
 }
 
+typedef _DirectoryEdition = ({
+  String label,
+  Map<int, List<LibraryEntry>> volumes,
+});
+
+List<String> _directoryEditionLabels(LibraryEntry entry) =>
+    editionLabelsForEntry(entry).map(canonicalEditionQualifier).toSet().toList()
+      ..sort();
+
 class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   final _chapters = <DocumentId, List<ComicChapter>>{};
   final _errors = <DocumentId, String>{};
   final _checked = <DocumentId>{};
-  late final List<LibraryEntry> _files;
+  final _editions = <String, _DirectoryEdition>{};
+  final _filesByEdition = <String, Map<int, LibraryEntry>>{};
+  late String _selectedEdition;
   late int _selectedVolume;
   late bool _showAll;
   CancellationController? _request;
   DocumentId? _loading;
+
+  Map<int, LibraryEntry> get _files => _filesByEdition[_selectedEdition]!;
 
   @override
   void initState() {
@@ -79,31 +96,41 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
         (entry) => entry.document.id == widget.current.document.id,
       ),
     );
-    _files = [
-      for (final (index, volume) in widget.volumes.indexed)
-        _initialFile(volume, selected: index == _selectedVolume),
-    ];
+    _selectedEdition = jsonEncode(_directoryEditionLabels(widget.current));
+    for (final (index, volume) in widget.volumes.indexed) {
+      for (final candidate in volume.candidates) {
+        final labels = _directoryEditionLabels(candidate);
+        final edition = _editions.putIfAbsent(
+          jsonEncode(labels),
+          () => (
+            label: labels.isEmpty ? '未注明版本' : labels.join(' · '),
+            volumes: {},
+          ),
+        );
+        edition.volumes.putIfAbsent(index, () => []).add(candidate);
+      }
+    }
+    for (final edition in _editions.entries) {
+      _filesByEdition[edition.key] = {
+        for (final volume in edition.value.volumes.entries)
+          volume.key: _initialFile(volume.value),
+      };
+    }
     _load();
   }
 
-  LibraryEntry _initialFile(
-    ReaderVolumeTarget volume, {
-    required bool selected,
-  }) {
-    final supported = volume.candidates.where(supportsSeriesChapters).toList();
-    if (supported.isEmpty) return volume.candidates.first;
+  LibraryEntry _initialFile(List<LibraryEntry> candidates) {
+    final supported = candidates.where(supportsSeriesChapters).toList();
+    if (supported.isEmpty) return candidates.first;
     final available = supported.where(
       (entry) => entry.replica?.availability == DocumentAvailability.available,
     );
-    if (selected &&
-        supportsSeriesChapters(widget.current) &&
+    if (supported.contains(widget.current) &&
         (!widget.showAll ||
             available.isEmpty ||
             available.contains(widget.current))) {
       return widget.current;
     }
-    final preferred = volume.preferred(widget.current);
-    if (preferred != null && available.contains(preferred)) return preferred;
     return available.firstOrNull ?? supported.first;
   }
 
@@ -112,7 +139,9 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     final request = CancellationController();
     _request = request;
     _loading = null;
-    final entries = _showAll ? List.of(_files) : [_files[_selectedVolume]];
+    final entries = _showAll
+        ? _files.values.toList()
+        : [?_files[_selectedVolume]];
     for (final entry in entries) {
       final id = entry.document.id;
       if (supportsSeriesChapters(entry) && !_chapters.containsKey(id)) {
@@ -162,6 +191,8 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final missingVolume = !_showAll && !_files.containsKey(_selectedVolume);
+    final visibleVolumes = _showAll ? _files.keys.toList() : [_selectedVolume];
     return CNDialog(
       maxWidth: 560,
       constraints: const BoxConstraints(maxWidth: 560, maxHeight: 620),
@@ -217,17 +248,24 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                     _load();
                   },
                 ),
-                if (!_showAll && _files.length > 1) _volumePicker(palette),
+                if (_editions.length > 1) _editionPicker(palette),
+                if (!_showAll && (_files.length > 1 || missingVolume))
+                  _volumePicker(palette),
               ],
             ),
             const SizedBox(height: 10),
             Expanded(
-              child: ListView.builder(
-                key: ValueKey((_showAll, _showAll ? null : _selectedVolume)),
-                itemCount: _showAll ? _files.length : 1,
-                itemBuilder: (context, index) =>
-                    _volumeSection(context, _showAll ? index : _selectedVolume),
-              ),
+              child: missingVolume
+                  ? const Center(child: Text('此版别没有这一卷'))
+                  : ListView.builder(
+                      key: ValueKey((
+                        _selectedEdition,
+                        _showAll ? null : _selectedVolume,
+                      )),
+                      itemCount: visibleVolumes.length,
+                      itemBuilder: (context, index) =>
+                          _volumeSection(context, visibleVolumes[index]),
+                    ),
             ),
           ],
         ),
@@ -235,15 +273,54 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     );
   }
 
+  Widget _editionPicker(CNPalette palette) => _directoryPicker(
+    palette,
+    tooltip: '选择目录版别',
+    selected: _selectedEdition,
+    label: _editions[_selectedEdition]!.label,
+    options: {
+      for (final edition in _editions.entries) edition.key: edition.value.label,
+    },
+    onSelected: (edition) {
+      if (edition == _selectedEdition) return;
+      setState(() => _selectedEdition = edition);
+      _load();
+    },
+  );
+
   Widget _volumePicker(CNPalette palette) {
-    String label(LibraryEntry file) =>
-        volumeDisplayName(file, includeVolumeTitle: true);
+    final options = _files.map(
+      (index, file) =>
+          MapEntry(index, volumeDisplayName(file, includeVolumeTitle: true)),
+    );
+    return _directoryPicker(
+      palette,
+      tooltip: '选择目录卷册',
+      selected: _selectedVolume,
+      label: options[_selectedVolume] ?? widget.volumes[_selectedVolume].title,
+      options: options,
+      onSelected: (index) {
+        if (index == _selectedVolume) return;
+        setState(() => _selectedVolume = index);
+        _load();
+      },
+    );
+  }
+
+  Widget _directoryPicker<T extends Object>(
+    CNPalette palette, {
+    required String tooltip,
+    required T selected,
+    required String label,
+    required Map<T, String> options,
+    required ValueChanged<T> onSelected,
+  }) {
     final textStyle = CNTypography.bodySecondary.copyWith(
       color: palette.textPrimary,
     );
-    return CNPopupMenuButton<int>(
-      tooltip: '选择目录卷册',
-      initialValue: _selectedVolume,
+    return CNPopupMenuButton<T>(
+      tooltip: tooltip,
+      initialValue: selected,
       position: PopupMenuPosition.under,
       offset: const Offset(0, 4),
       constraints: const BoxConstraints(
@@ -257,23 +334,19 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
       shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
       borderRadius: CNRadius.control,
       itemBuilder: (_) => [
-        for (final (index, file) in _files.indexed)
+        for (final option in options.entries)
           CNCheckedMenuItem(
-            value: index,
-            checked: index == _selectedVolume,
+            value: option.key,
+            checked: option.key == selected,
             child: Text(
-              label(file),
+              option.value,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: textStyle,
             ),
           ),
       ],
-      onSelected: (index) {
-        if (index == _selectedVolume) return;
-        setState(() => _selectedVolume = index);
-        _load();
-      },
+      onSelected: onSelected,
       child: Container(
         constraints: const BoxConstraints(maxWidth: 218),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -287,7 +360,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
           children: [
             Flexible(
               child: Text(
-                label(_files[_selectedVolume]),
+                label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: textStyle,
@@ -306,9 +379,9 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   }
 
   Widget _volumeSection(BuildContext context, int index) {
-    final entry = _files[index];
+    final entry = _files[index]!;
     final id = entry.document.id;
-    final variants = widget.volumes[index].candidates
+    final variants = _editions[_selectedEdition]!.volumes[index]!
         .where(supportsSeriesChapters)
         .toList();
     final chapters = _chapters[id];
@@ -332,7 +405,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
               ),
               if (variants.length > 1)
                 CNPopupMenuButton<LibraryEntry>(
-                  tooltip: '选择目录版本',
+                  tooltip: '选择目录文件',
                   initialValue: entry,
                   onSelected: (selected) {
                     if (selected.document.id == id) return;
@@ -344,12 +417,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       CNCheckedMenuItem(
                         value: variant,
                         checked: variant.document.id == id,
-                        child: Text(
-                          [
-                            readerVolumeEdition(variant) ?? '未注明版本',
-                            readerVolumeDetails(variant),
-                          ].join(' · '),
-                        ),
+                        child: Text(readerVolumeDetails(variant)),
                       ),
                   ],
                   child: Padding(
@@ -357,10 +425,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                       horizontal: 6,
                       vertical: 8,
                     ),
-                    child: Text(
-                      '${readerVolumeEdition(entry) ?? '未注明版本'} ▾',
-                      style: secondary,
-                    ),
+                    child: Text('目录文件 ▾', style: secondary),
                   ),
                 ),
             ],

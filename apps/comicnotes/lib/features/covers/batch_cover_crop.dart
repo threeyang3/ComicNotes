@@ -80,12 +80,8 @@ Future<Uint8List> readBatchCoverCropSource(
       entry.replica?.kind == DocumentReplicaKind.remote &&
       !_hasLocalCoverSource(entry, availableLocalDocuments);
   if (preferCachedThumbnail || cachedOnly) {
-    final cached = await covers.load(
-      entry.document,
-      cachedOnly: true,
-      priority: CoverPriority.foreground,
-    );
-    if (cached != null) return cached.readAsBytes();
+    final cached = await covers.readCachedBytes(entry.document);
+    if (cached != null) return cached;
   }
   if (cachedOnly) {
     throw const FormatException('请先下载此卷，再批量裁剪原漫画封面。');

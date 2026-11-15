@@ -116,7 +116,6 @@ class NoteBackup {
   final LibraryCatalog? catalog;
   static const _manifest = 'notes-backup.json';
   static const _format = 'manjian-notes-backup';
-  static const _version = 1;
 
   List<Annotation> _allNotes() {
     final query = AnnotationQuery(deletion: AnnotationDeletion.all);
@@ -202,7 +201,7 @@ class NoteBackup {
       await File(p.join(stage.path, _manifest)).writeAsString(
         const JsonEncoder.withIndent('  ').convert({
           'format': _format,
-          'schemaVersion': _version,
+          'schemaVersion': exported.any((note) => note.spread != null) ? 2 : 1,
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'annotations': exported.map((n) => n.toJson()).toList(),
           'assets': assets,
@@ -242,7 +241,10 @@ class NoteBackup {
     }
     try {
       return switch (json['schemaVersion']) {
-        int version when version == _version => await _readV1(root, json),
+        int version when version == 1 || version == 2 => await _readArchive(
+          root,
+          json,
+        ),
         _ => throw const FormatException('不支持的笔记备份格式或版本'),
       };
     } on TypeError {
@@ -252,13 +254,17 @@ class NoteBackup {
     }
   }
 
-  Future<List<_BackupRecord>> _readV1(
+  Future<List<_BackupRecord>> _readArchive(
     String root,
     Map<String, dynamic> json,
   ) async {
     final notes = (json['annotations'] as List)
         .map((n) => Annotation.fromJson(Map<String, Object?>.from(n as Map)))
         .toList();
+    if (json['schemaVersion'] == 1 &&
+        notes.any((note) => note.spread != null)) {
+      throw const FormatException('不支持的笔记备份格式或版本');
+    }
     final ids = notes.map((n) => n.id.value).toSet();
     if (ids.length != notes.length) throw const FormatException('备份包含重复笔记身份');
     final assets = Map<String, dynamic>.from(json['assets'] as Map);

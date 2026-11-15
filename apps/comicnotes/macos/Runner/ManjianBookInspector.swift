@@ -53,6 +53,7 @@ final class ManjianBookInspector: NSObject {
   private var renderedEditionTags: [InspectorEditionTag] = []
   private var renderedSections: [NSDictionary] = []
   private var isClosing = false
+  private var glassButtons: ManjianGlassButtons?
 
   private init(parent: NSWindow, id: Int, arguments: [String: Any]) {
     self.id = id
@@ -113,22 +114,20 @@ final class ManjianBookInspector: NSObject {
     panel.defaultButtonCell = done.cell as? NSButtonCell
     panel.initialFirstResponder = done
 
-    let leadingAction: NSButton
+    var footerButtons = [done]
     if arguments["editable"] as? Bool == true {
       let edit = NSButton(title: "编辑章节与资料…", target: self, action: #selector(editPressed))
       edit.bezelStyle = .rounded
       edit.translatesAutoresizingMaskIntoConstraints = false
       root.addSubview(edit)
-      leadingAction = edit
+      footerButtons.append(edit)
       NSLayoutConstraint.activate([
         edit.leadingAnchor.constraint(greaterThanOrEqualTo: root.leadingAnchor, constant: 20),
         edit.trailingAnchor.constraint(equalTo: done.leadingAnchor, constant: -8),
         edit.centerYAnchor.constraint(equalTo: done.centerYAnchor),
       ])
-    } else {
-      leadingAction = done
     }
-    ManjianGlassPlate.place(in: root, firstControl: leadingAction, lastControl: done)
+    glassButtons = ManjianGlassButtons(footerButtons)
 
     NSLayoutConstraint.activate([
       heading.topAnchor.constraint(equalTo: root.topAnchor, constant: 5),
@@ -387,6 +386,7 @@ final class ManjianBookInspector: NSObject {
 
 private struct InspectorEditionTag: Equatable {
   let label: String
+  let displayLabel: String
   let light: UInt32
   let dark: UInt32
 
@@ -395,6 +395,7 @@ private struct InspectorEditionTag: Equatable {
           let light = fields["light"] as? NSNumber,
           let dark = fields["dark"] as? NSNumber else { return nil }
     self.label = label
+    self.displayLabel = fields["displayLabel"] as? String ?? label
     self.light = light.uint32Value
     self.dark = dark.uint32Value
   }
@@ -429,7 +430,7 @@ private final class InspectorEditionTags: NSView {
     super.init(frame: .zero)
     setAccessibilityElement(false)
     for tag in tags {
-      let label = NSTextField(labelWithString: tag.label)
+      let label = NSTextField(labelWithString: tag.displayLabel)
       label.font = .systemFont(ofSize: 10.5, weight: .semibold)
       label.textColor = tag.color(lightAlpha: 1, darkAlpha: 1, contrastAlpha: 1)
       label.lineBreakMode = .byTruncatingTail

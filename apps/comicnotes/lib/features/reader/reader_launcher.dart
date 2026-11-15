@@ -5,6 +5,7 @@ import '../editorial/editorial_session.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
+import '../notes/note_sources.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -25,7 +26,7 @@ import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
-import '../notes/note_previews.dart' show notePageIndex;
+import '../notes/note_previews.dart' show notePageIndex, readNoteSourceImage;
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
 import '../reading_stats/reading_activity_scope.dart';
@@ -791,7 +792,10 @@ class ReaderLauncher {
         try {
           if (attachmentStore != null &&
               annotation.kind != AnnotationKind.bookmark) {
-            if (annotation.pageId.value == 'legacy-${annotation.pageIndex}') {
+            if (annotation.spread != null) {
+              annotations.add(annotation);
+            } else if (annotation.pageId.value ==
+                'legacy-${annotation.pageIndex}') {
               // An old anchor may conflict with the durable crop's source.json.
               // Verify it before displaying a region on a stable page.
               final migrated = await attachmentStore.migrateLegacyPage(
@@ -821,12 +825,7 @@ class ReaderLauncher {
       // Only the reader highlight uses the local page ID. The stored note,
       // attachment anchor and deep link retain their original identities.
       final sourceAnnotation = alias
-          ? Annotation.fromJson({
-              ...targetAnnotation.toJson(),
-              'documentId': id.value,
-              'pageId': opened.pageAt(page).id.value,
-              'pageIndex': page,
-            })
+          ? _highlightAliasedAnnotation(targetAnnotation, opened, id, page)
           : targetAnnotation == null
           ? null
           : annotations.where((n) => n.id == targetAnnotation.id).firstOrNull ??
@@ -945,6 +944,36 @@ class ReaderLauncher {
     throw const ReaderSourceUnavailable('摘录对应的稳定页面已不可用，未跳到其他页。请检查原文件版本。');
   }
 
+  Annotation _highlightAliasedAnnotation(
+    Annotation note,
+    ComicDocument document,
+    DocumentId id,
+    int page,
+  ) {
+    Map<String, Object?> localPage(AnnotationSpreadPage side) {
+      if (side.pageIndex >= document.pageCount) {
+        throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的双页画面，未跳转。');
+      }
+      return {
+        ...side.toJson(),
+        'pageId': document.pageAt(side.pageIndex).id.value,
+      };
+    }
+
+    return Annotation.fromJson({
+      ...note.toJson(),
+      'documentId': id.value,
+      'pageId': document.pageAt(page).id.value,
+      'pageIndex': page,
+      if (note.spread case final spread?)
+        'spread': {
+          ...spread.toJson(),
+          'left': localPage(spread.left),
+          'right': localPage(spread.right),
+        },
+    });
+  }
+
   Widget _readerScreen(
     BuildContext context,
     _ReaderVolume volume, {
@@ -980,8 +1009,16 @@ class ReaderLauncher {
       }
     }
 
-    Future<void> saveAnnotation(Annotation note) =>
-        _saveAnnotation(entry, note, opened);
+    Future<void> saveAnnotation(Annotation note) async {
+      await _saveAnnotation(
+        entry,
+        note,
+        opened,
+        spreadImage: volume.spreadImages[note.id],
+      );
+      volume.spreadImages.remove(note.id);
+    }
+
     void saveProgress(int page, {bool? completed}) {
       if (preview != null ||
           !volume.recordProgress ||
@@ -1176,6 +1213,26 @@ class ReaderLauncher {
                 opened.fingerprint,
               )
             : null,
+        createSpreadAnnotation: preview == null
+            ? (page, pageId, region, kind, spread) => _createAnnotation(
+                entry,
+                page,
+                pageId,
+                region,
+                kind,
+                opened.fingerprint,
+                spread: spread,
+              )
+            : null,
+        onSpreadImageCaptured: preview == null
+            ? (noteId, bytes) {
+                if (bytes == null) {
+                  volume.spreadImages.remove(noteId);
+                } else {
+                  volume.spreadImages[noteId] = bytes;
+                }
+              }
+            : null,
         onSaveAnnotation: preview == null ? saveAnnotation : null,
         onQuickAnnotationSaved: preview == null
             ? (note, onRenamed, returnFocus) =>
@@ -1199,11 +1256,19 @@ class ReaderLauncher {
                 onCancel: onCancel,
                 onSaved: onSaved,
                 recentTags: annotationStore.recentTags(),
-                source:
-                    '${entry.series.title} · ${entry.publication.title} · 第 ${note.pageIndex! + 1} 页',
+                source: [
+                  entry.series.title,
+                  entry.publication.title,
+                  ?notePageLabel(note),
+                ].join(' · '),
                 preview: note.kind == AnnotationKind.bookmark
                     ? null
-                    : _AnnotationPreview(note: note, document: opened),
+                    : _AnnotationPreview(
+                        note: note,
+                        document: opened,
+                        spreadImage: volume.spreadImages[note.id],
+                        attachments: attachments,
+                      ),
               )
             : null,
         onProgressChanged: preview == null
@@ -1325,8 +1390,9 @@ class ReaderLauncher {
     PageId pageId,
     NormalizedRect? region,
     AnnotationKind kind,
-    String? fingerprint,
-  ) {
+    String? fingerprint, {
+    AnnotationSpreadCapture? spread,
+  }) {
     final now = DateTime.now().toUtc();
     return Annotation(
       id: 'annotation-${generateUuidV4()}',
@@ -1337,6 +1403,8 @@ class ReaderLauncher {
       kind: kind,
       title: kind == AnnotationKind.pageNote
           ? ''
+          : spread != null
+          ? '跨页截图 · ${capturedSpreadLabel(spread)}'
           : defaultCaptureTitle(
               kind: kind,
               pageIndex: pageIndex,
@@ -1344,6 +1412,7 @@ class ReaderLauncher {
             ),
       body: '',
       region: region,
+      spread: spread,
       createdAt: now,
       updatedAt: now,
       source: AnnotationSourceSnapshot(
@@ -1359,8 +1428,9 @@ class ReaderLauncher {
   Future<void> _saveAnnotation(
     LibraryEntry entry,
     Annotation note,
-    ComicDocument document,
-  ) async {
+    ComicDocument document, {
+    Uint8List? spreadImage,
+  }) async {
     final service = NoteService(annotationStore);
     final saved = note.source != null
         ? note
@@ -1390,24 +1460,21 @@ class ReaderLauncher {
         store: annotationStore,
       );
     }
-    final page = notePageIndex(document, saved);
+    final image =
+        await attachments!.read(saved) ??
+        await readNoteSourceImage(
+          document,
+          saved,
+          fromPdf: entry.document.format == DocumentFormat.pdf,
+          spreadImage: spreadImage,
+          provenance: {
+            'seriesTitle': entry.series.title,
+            'publicationTitle': entry.publication.title,
+          },
+        );
     await attachments!.commit(
       saved,
-      ResolvedAnnotationImage(
-        bytes: await document.readPage(page),
-        quality: entry.document.format == DocumentFormat.pdf
-            ? AnnotationImageQuality.displayCache
-            : AnnotationImageQuality.original,
-        warning: entry.document.format == DocumentFormat.pdf
-            ? '图片来自 PDF 页面渲染'
-            : null,
-        provenance: {
-          'seriesTitle': entry.series.title,
-          'publicationTitle': entry.publication.title,
-          'fingerprint': document.fingerprint,
-          'pageIndex': page,
-        },
-      ),
+      image,
       saveNote: () async {
         await service.save(saved);
       },
@@ -1447,6 +1514,7 @@ class _ReaderVolume {
   final QuarkReaderPreviewDocument? preview;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
+  final spreadImages = <AnnotationId, Uint8List>{};
   bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
@@ -1481,9 +1549,16 @@ class ReaderSourceUnavailable implements Exception {
 }
 
 class _AnnotationPreview extends StatefulWidget {
-  const _AnnotationPreview({required this.note, required this.document});
+  const _AnnotationPreview({
+    required this.note,
+    required this.document,
+    this.spreadImage,
+    this.attachments,
+  });
   final Annotation note;
   final ComicDocument document;
+  final Uint8List? spreadImage;
+  final NoteAttachments? attachments;
 
   @override
   State<_AnnotationPreview> createState() => _AnnotationPreviewState();
@@ -1492,13 +1567,19 @@ class _AnnotationPreview extends StatefulWidget {
 class _AnnotationPreviewState extends State<_AnnotationPreview> {
   late final Future<Uint8List> _image = _load();
 
-  Future<Uint8List> _load() async => cropAnnotationImage(
-    widget.note,
-    ResolvedAnnotationImage(
-      bytes: await widget.document.readPage(widget.note.pageIndex!),
-      quality: AnnotationImageQuality.original,
-    ),
-  );
+  Future<Uint8List> _load() async {
+    if (widget.spreadImage case final image?) return image;
+    final saved = await widget.attachments?.read(widget.note);
+    if (saved != null) return saved.bytes;
+    final resolved = await readNoteSourceImage(
+      widget.document,
+      widget.note,
+      fromPdf: false,
+    );
+    return resolved.alreadyCropped
+        ? resolved.bytes
+        : cropAnnotationImage(widget.note, resolved);
+  }
 
   @override
   Widget build(BuildContext context) => SizedBox(

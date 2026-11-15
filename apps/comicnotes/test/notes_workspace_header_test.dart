@@ -75,9 +75,9 @@ void main() {
         expect(count.center.dy, closeTo(title.center.dy, 1));
         expect(count.left, greaterThan(title.right));
         expect(search.left, closeTo(title.left, .1));
-        expect(search.width, greaterThanOrEqualTo(width >= 482 ? 180 : 280));
+        expect(search.width, greaterThanOrEqualTo(width >= 512 ? 180 : 280));
         expect(actions.right, lessThanOrEqualTo(width - 16));
-        if (width >= 482) {
+        if (width >= 512) {
           expect(actions.center.dy, closeTo(search.center.dy, .1));
           expect(search.right, lessThan(actions.left));
           expect(header.height, lessThan(130));
@@ -90,6 +90,7 @@ void main() {
         for (final tooltip in [
           '已保存视图',
           '笔记显示方式',
+          '按作品分组',
           if (width < 850) '卡片大小',
           '回收站',
           '笔记管理',
@@ -97,6 +98,14 @@ void main() {
         ]) {
           expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
         }
+        expect(
+          find.descendant(
+            of: find.byKey(_actions),
+            matching: find.byKey(const ValueKey('notes-group-by-work')),
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('按作品分组'), findsNothing);
         expect(
           find.descendant(
             of: find.byTooltip('笔记显示方式'),

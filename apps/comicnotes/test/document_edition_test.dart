@@ -143,6 +143,45 @@ void main() {
       isEmpty,
     );
   });
+  testWidgets('edition chips use shorter text and retain the full label', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              SizedBox(
+                width: 54,
+                child: EditionTags.labels(['台版', '日版'], compact: true),
+              ),
+              EditionTags.labels(['电子版', '扫描', '扫描版', '东立', '收藏家修订版']),
+            ],
+          ),
+        ),
+      ),
+    );
+    for (final (label, shortLabel) in [
+      ('台版', '台'),
+      ('日版', '日'),
+      ('电子版', '电'),
+      ('扫描', '扫'),
+      ('扫描版', '扫'),
+    ]) {
+      final tooltip = find.byTooltip(label);
+      expect(tooltip, findsOneWidget);
+      final chip = find.descendant(
+        of: tooltip,
+        matching: find.text(shortLabel),
+      );
+      expect(chip, findsOneWidget);
+      expect(tester.widget<Text>(chip).semanticsLabel, label);
+    }
+    expect(find.text('+1'), findsNothing);
+    expect(find.text('东立'), findsOneWidget);
+    expect(find.text('收藏家修订版'), findsOneWidget);
+  });
+
   testWidgets(
     'edition dialog combines presets and custom labels, and explicitly clears',
     (tester) async {

@@ -7,8 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('each view has a distinct descriptive name', () {
     final names = NoteGalleryLayout.values.map(noteLayoutDescription).toList();
-    expect(names.toSet(), hasLength(5));
-    expect(noteLayoutDescription(NoteGalleryLayout.series), contains('同一作品'));
+    expect(names.toSet(), hasLength(4));
     expect(noteLayoutDescription(NoteGalleryLayout.list), contains('笔记文字'));
   });
 

@@ -187,10 +187,10 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
         errorBuilder: (_, _, _) => fallback,
       );
     }
-    final cached = widget.icons.cached(uri);
+    final cached = widget.icons.imageFor(uri);
     if (cached == null) return fallback;
-    return Image.file(
-      cached,
+    return Image(
+      image: cached,
       width: 18,
       height: 18,
       errorBuilder: (_, _, _) => fallback,

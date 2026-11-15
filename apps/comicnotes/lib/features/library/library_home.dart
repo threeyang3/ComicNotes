@@ -7,11 +7,13 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
-import '../settings/app_preferences.dart' show HomeProgressStyle;
+import '../settings/app_preferences.dart'
+    show HomeProgressStyle, SeriesVolumeCountMode;
 import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'series_cover.dart';
+import 'series_volume_count.dart';
 import 'publication_status.dart';
 import 'volume_display_name.dart';
 
@@ -34,6 +36,7 @@ class LibraryHome extends StatelessWidget {
     this.coverWidth = 160,
     this.showComicTitles = true,
     this.progressStyle = HomeProgressStyle.bar,
+    this.volumeCountMode = SeriesVolumeCountMode.allEditions,
   });
 
   final List<SeriesSummary> series;
@@ -48,6 +51,7 @@ class LibraryHome extends StatelessWidget {
   final double coverWidth;
   final bool showComicTitles;
   final HomeProgressStyle progressStyle;
+  final SeriesVolumeCountMode volumeCountMode;
 
   @override
   Widget build(BuildContext context) => ColoredBox(
@@ -104,6 +108,7 @@ class LibraryHome extends StatelessWidget {
       showPublicationStatusOnCovers: showPublicationStatusOnCovers,
       showComicTitle: showComicTitles,
       progressStyle: progressStyle,
+      volumeCountMode: volumeCountMode,
       onRead: () => onRead(
         readingEntry ??
             _resumeEntry(summary) ??
@@ -419,6 +424,7 @@ class _HomePoster extends StatelessWidget {
     required this.showPublicationStatusOnCovers,
     required this.showComicTitle,
     required this.progressStyle,
+    required this.volumeCountMode,
     required this.onRead,
     required this.onShowSeries,
     required this.onToggleWantToRead,
@@ -432,6 +438,7 @@ class _HomePoster extends StatelessWidget {
   final bool wanted, opening;
   final bool showPublicationStatusOnCovers, showComicTitle;
   final HomeProgressStyle progressStyle;
+  final SeriesVolumeCountMode volumeCountMode;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
 
   List<PopupMenuEntry<_HomeAction>> _menuItems() => [
@@ -521,7 +528,7 @@ class _HomePoster extends StatelessWidget {
         !showComicTitle && value == title ? null : value;
     final subtitle = reading
         ? captionVolume(volume)
-        : '${summary.publicationCount} 卷';
+        : '${seriesVolumeCount(summary, volumeCountMode)} 卷';
 
     Future<void> showMenuAt(Offset point) async {
       final action = await showLibraryContextMenu(context, point, _menuItems());

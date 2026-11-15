@@ -181,6 +181,7 @@ void main() {
     await change('sidebarIconsOnly', true);
     await change('readerControlsAutoHideSeconds', '5');
     await change('homeProgressStyle', 'percentage');
+    await change('seriesVolumeCountMode', 'largestEdition');
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'galleryLarge');
     await change('skin', 'lagoon');
@@ -197,6 +198,7 @@ void main() {
     expect(saved['sidebarIconsOnly'], isTrue);
     expect(saved['readerControlsAutoHideSeconds'], 5);
     expect(saved['homeProgressStyle'], 'percentage');
+    expect(saved['seriesVolumeCountMode'], 'largestEdition');
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'galleryLarge');
     expect(saved['skin'], 'lagoon');
@@ -220,6 +222,10 @@ void main() {
     expect(restored.value.sidebarIconsOnly, isTrue);
     expect(restored.value.readerControlsAutoHideSeconds, 5);
     expect(restored.value.homeProgressStyle, HomeProgressStyle.percentage);
+    expect(
+      restored.value.seriesVolumeCountMode,
+      SeriesVolumeCountMode.largestEdition,
+    );
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.galleryLarge);
     expect(restored.value.skin, CNSkin.lagoon);

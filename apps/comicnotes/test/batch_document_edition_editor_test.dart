@@ -94,7 +94,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('edition-custom-tags')), findsOneWidget);
       expect(catalog.entries.map((entry) => entry.edition).toSet(), {'台版'});
-      expect(find.text('连载版'), findsOneWidget);
+      expect(find.text('连载'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('edition-preset-民间')));
       await tester.tap(find.byKey(const ValueKey('edition-preset-彩版')));
       await tester.pumpAndSettle();

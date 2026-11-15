@@ -7,10 +7,9 @@ String noteLayoutDescription(NoteGalleryLayout layout) => switch (layout) {
   NoteGalleryLayout.masonry => '等宽瀑布流：列宽一致，卡片高低随图片变化',
   NoteGalleryLayout.masonryHeight => '等高瀑布流：行高一致，卡片宽窄随图片变化',
   NoteGalleryLayout.list => '列表：缩略图旁显示笔记文字',
-  NoteGalleryLayout.series => '按系列：同一作品的笔记归为一组',
 };
 
-/// Thumbnail, waterfall, image-and-text row and grouped books: each glyph
+/// Thumbnail, waterfall, and image-and-text row: each glyph
 /// depicts the actual view rather than reusing ambiguous grid/list symbols.
 class NoteLayoutGlyph extends StatelessWidget {
   const NoteLayoutGlyph({super.key, required this.layout, this.size = 20});
@@ -55,9 +54,6 @@ class _LayoutPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeJoin = StrokeJoin.round
       ..strokeCap = StrokeCap.round;
-    final fill = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
     void frame(double x, double y, double w, double h) => canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(x, y, w, h),
@@ -104,23 +100,6 @@ class _LayoutPainter extends CustomPainter {
           line(13, y + 1.5, 22);
           line(13, y + 5.5, 19);
         }
-      case NoteGalleryLayout.series:
-        // A shared book spine with two visible covers identifies grouping by
-        // works, unlike the row bars used for sorting or a flat text list.
-        canvas.drawPath(
-          Path()
-            ..moveTo(7, 4)
-            ..lineTo(7, 2)
-            ..lineTo(22, 2)
-            ..lineTo(22, 19)
-            ..lineTo(19, 19),
-          stroke,
-        );
-        frame(2, 6, 15, 16);
-        canvas.drawLine(const Offset(6, 7.5), const Offset(6, 20.5), stroke);
-        line(9, 11, 14);
-        line(9, 15, 13);
-        canvas.drawCircle(const Offset(11.5, 18.5), .75, fill);
     }
     canvas.restore();
   }

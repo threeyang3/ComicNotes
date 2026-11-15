@@ -8,6 +8,7 @@ import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 
 import 'note_source_link.dart';
+import 'note_sources.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 // Adapted from fork/feat/annotation-poc annotation_export_service.dart.
@@ -236,13 +237,15 @@ String annotationMarkdownBody(
   bool includeReviewStatus = true,
 }) {
   final body = StringBuffer();
+  final spread = note.spread;
+  final pageLabel = spread == null
+      ? '第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图'
+      : capturedSpreadLabel(spread);
   body.writeln(
-    '### ${note.title.trim().isEmpty ? _kind(note.kind) : escapeAnnotationMarkdownInline(note.title)} · 第 ${pageIndex == null ? '?' : '${pageIndex + 1}'} 张原图',
+    '### ${note.title.trim().isEmpty ? _kind(note) : escapeAnnotationMarkdownInline(note.title)} · $pageLabel',
   );
   if (assetPath != null) {
-    body.writeln(
-      '![${note.kind == AnnotationKind.region ? '选区截图' : '页面截图'}]($assetPath)\n',
-    );
+    body.writeln('![${noteExportImageLabel(note)}]($assetPath)\n');
   }
   if (note.body.isNotEmpty) {
     final content = note.body.replaceAllMapped(
@@ -262,7 +265,7 @@ String annotationMarkdownBody(
     );
   }
   body.writeln(
-    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(note.pageId.value)}  ',
+    '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(notePageIds(note))}  ',
   );
   body.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
   if (warning != null) {
@@ -271,9 +274,19 @@ String annotationMarkdownBody(
   return body.toString();
 }
 
-String _kind(AnnotationKind kind) => switch (kind) {
-  AnnotationKind.region => '区域批注',
-  AnnotationKind.pageNote => '整页笔记',
+String notePageIds(Annotation note) => switch (note.spread) {
+  final spread? => '${spread.left.pageId.value}、${spread.right.pageId.value}',
+  null => note.pageId.value,
+};
+
+String noteExportImageLabel(Annotation note) => switch (note.kind) {
+  AnnotationKind.region => note.spread == null ? '选区截图' : '跨页截图',
+  _ => note.spread == null ? '页面截图' : '双页截图',
+};
+
+String _kind(Annotation note) => switch (note.kind) {
+  AnnotationKind.region => note.spread == null ? '区域批注' : '跨页截图',
+  AnnotationKind.pageNote => note.spread == null ? '整页笔记' : '双页笔记',
   AnnotationKind.bookmark => '书签',
 };
 String escapeAnnotationMarkdownInline(String value) => value
@@ -286,6 +299,9 @@ Future<Uint8List> cropAnnotationImage(
 ) => Isolate.run(() => _crop(note, resolved));
 
 Uint8List _crop(Annotation note, ResolvedAnnotationImage resolved) {
+  if (note.spread != null && !resolved.alreadyCropped) {
+    throw const FormatException('双页笔记需要完整的双页截图');
+  }
   // Read dimensions before allocating the full image. Reject excessive input
   // explicitly instead of unexpectedly exhausting memory during export.
   final decoder = image.findDecoderForData(resolved.bytes);

@@ -33,6 +33,8 @@ enum SeriesRatingSource { community, personal }
 
 enum SeriesReadingStatusSource { local, bangumi }
 
+enum SeriesVolumeCountMode { allEditions, largestEdition }
+
 enum SeriesVolumeLayout {
   adaptive('双列卡片'),
   comfortable('单列卡片'),
@@ -59,8 +61,7 @@ enum NoteGalleryLayout {
   grid('网格'),
   masonry('瀑布流 · 等宽'),
   masonryHeight('瀑布流 · 等高'),
-  list('列表'),
-  series('按系列');
+  list('列表');
 
   const NoteGalleryLayout(this.label);
   final String label;
@@ -109,6 +110,7 @@ class AppPreferences {
     this.homeCoverWidth = 160,
     this.showHomeComicTitles = true,
     this.homeProgressStyle = HomeProgressStyle.bar,
+    this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
@@ -118,6 +120,7 @@ class AppPreferences {
     this.sidebarIconsOnly = false,
     this.readerControlsAutoHideSeconds = defaultReaderControlsAutoHideSeconds,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
+    this.noteGalleryGroupByWork = false,
     this.noteGalleryCardWidth = 280,
     this.visibleSeriesColumns,
     this.visibleSingleBookColumns,
@@ -128,6 +131,7 @@ class AppPreferences {
     this.seriesColumnOrder = const [],
     this.singleBookColumnOrder = const [],
     this.libraryPreviewWidth = 0,
+    this.automaticCacheLimitMiB = 0,
   });
 
   final ThemeMode theme;
@@ -151,6 +155,7 @@ class AppPreferences {
   final double homeCoverWidth;
   final bool showHomeComicTitles;
   final HomeProgressStyle homeProgressStyle;
+  final SeriesVolumeCountMode seriesVolumeCountMode;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout alternateSeriesVolumeLayout;
@@ -160,6 +165,7 @@ class AppPreferences {
   final bool sidebarIconsOnly;
   final int readerControlsAutoHideSeconds;
   final NoteGalleryLayout noteGalleryLayout;
+  final bool noteGalleryGroupByWork;
   final double noteGalleryCardWidth;
   final Set<String>? visibleSeriesColumns;
   final Set<String>? visibleSingleBookColumns;
@@ -169,6 +175,7 @@ class AppPreferences {
   final Map<String, double> singleBookColumnWidths;
   final List<String> seriesColumnOrder, singleBookColumnOrder;
   final double libraryPreviewWidth;
+  final int automaticCacheLimitMiB;
 
   AppPreferences copyWith({
     ThemeMode? theme,
@@ -186,6 +193,7 @@ class AppPreferences {
     double? homeCoverWidth,
     bool? showHomeComicTitles,
     HomeProgressStyle? homeProgressStyle,
+    SeriesVolumeCountMode? seriesVolumeCountMode,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? alternateSeriesVolumeLayout,
@@ -195,10 +203,12 @@ class AppPreferences {
     bool? sidebarIconsOnly,
     int? readerControlsAutoHideSeconds,
     NoteGalleryLayout? noteGalleryLayout,
+    bool? noteGalleryGroupByWork,
     double? noteGalleryCardWidth,
     Map<String, double>? seriesColumnWidths,
     Map<String, double>? singleBookColumnWidths,
     double? libraryPreviewWidth,
+    int? automaticCacheLimitMiB,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
@@ -218,6 +228,7 @@ class AppPreferences {
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
+    seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     alternateSeriesVolumeLayout:
@@ -231,6 +242,8 @@ class AppPreferences {
     readerControlsAutoHideSeconds:
         readerControlsAutoHideSeconds ?? this.readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
+    noteGalleryGroupByWork:
+        noteGalleryGroupByWork ?? this.noteGalleryGroupByWork,
     noteGalleryCardWidth: noteGalleryCardWidth ?? this.noteGalleryCardWidth,
     visibleSeriesColumns: visibleSeriesColumns,
     visibleSingleBookColumns: visibleSingleBookColumns,
@@ -242,6 +255,8 @@ class AppPreferences {
     seriesColumnOrder: seriesColumnOrder,
     singleBookColumnOrder: singleBookColumnOrder,
     libraryPreviewWidth: libraryPreviewWidth ?? this.libraryPreviewWidth,
+    automaticCacheLimitMiB:
+        automaticCacheLimitMiB ?? this.automaticCacheLimitMiB,
   );
 
   AppPreferences _withLibraryColumns(
@@ -265,6 +280,7 @@ class AppPreferences {
     homeCoverWidth: homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles,
     homeProgressStyle: homeProgressStyle,
+    seriesVolumeCountMode: seriesVolumeCountMode,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
@@ -274,6 +290,7 @@ class AppPreferences {
     sidebarIconsOnly: sidebarIconsOnly,
     readerControlsAutoHideSeconds: readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout,
+    noteGalleryGroupByWork: noteGalleryGroupByWork,
     noteGalleryCardWidth: noteGalleryCardWidth,
     visibleSeriesColumns: singleBooks ? visibleSeriesColumns : columns,
     visibleSingleBookColumns: singleBooks ? columns : visibleSingleBookColumns,
@@ -292,6 +309,7 @@ class AppPreferences {
         ? order ?? singleBookColumnOrder
         : singleBookColumnOrder,
     libraryPreviewWidth: libraryPreviewWidth,
+    automaticCacheLimitMiB: automaticCacheLimitMiB,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
@@ -343,6 +361,9 @@ class AppPreferences {
     homeProgressStyle: json['homeProgressStyle'] == 'percentage'
         ? HomeProgressStyle.percentage
         : HomeProgressStyle.bar,
+    seriesVolumeCountMode: json['seriesVolumeCountMode'] == 'largestEdition'
+        ? SeriesVolumeCountMode.largestEdition
+        : SeriesVolumeCountMode.allEditions,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
     seriesVolumeLayout:
         SeriesVolumeLayout.values
@@ -370,6 +391,10 @@ class AppPreferences {
             .where((value) => value.name == json['noteGalleryLayout'])
             .firstOrNull ??
         NoteGalleryLayout.grid,
+    noteGalleryGroupByWork: switch (json['noteGalleryGroupByWork']) {
+      final bool value => value,
+      _ => json['noteGalleryLayout'] == 'series',
+    },
     noteGalleryCardWidth: _readNoteCardWidth(json['noteGalleryCardWidth']),
     visibleSeriesColumns: _readVisibleColumns(json['visibleSeriesColumns']),
     visibleSingleBookColumns: _readVisibleColumns(
@@ -382,6 +407,10 @@ class AppPreferences {
     seriesColumnOrder: _readColumnOrder(json['seriesColumnOrder']),
     singleBookColumnOrder: _readColumnOrder(json['singleBookColumnOrder']),
     libraryPreviewWidth: _readPreviewWidth(json['libraryPreviewWidth']),
+    automaticCacheLimitMiB: switch (json['automaticCacheLimitMiB']) {
+      final int limit when limit >= 0 => limit,
+      _ => 0,
+    },
   );
 
   static double _readCoverWidth(Object? value) =>
@@ -509,6 +538,7 @@ class AppPreferences {
     'homeCoverWidth': homeCoverWidth,
     'showHomeComicTitles': showHomeComicTitles,
     'homeProgressStyle': homeProgressStyle.name,
+    'seriesVolumeCountMode': seriesVolumeCountMode.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
@@ -518,6 +548,7 @@ class AppPreferences {
     'sidebarIconsOnly': sidebarIconsOnly,
     'readerControlsAutoHideSeconds': readerControlsAutoHideSeconds,
     'noteGalleryLayout': noteGalleryLayout.name,
+    'noteGalleryGroupByWork': noteGalleryGroupByWork,
     'noteGalleryCardWidth': noteGalleryCardWidth,
     if (visibleSeriesColumns case final columns?)
       'visibleSeriesColumns': columns.toList()..sort(),
@@ -534,6 +565,8 @@ class AppPreferences {
     if (singleBookColumnOrder.isNotEmpty)
       'singleBookColumnOrder': singleBookColumnOrder,
     if (libraryPreviewWidth > 0) 'libraryPreviewWidth': libraryPreviewWidth,
+    if (automaticCacheLimitMiB > 0)
+      'automaticCacheLimitMiB': automaticCacheLimitMiB,
   };
 }
 
@@ -599,6 +632,8 @@ class AppPreferencesStore extends ChangeNotifier {
   void setLibraryCoverWidth(double value) => _save(
     _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
   );
+  void setSeriesVolumeCountMode(SeriesVolumeCountMode value) =>
+      _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
@@ -645,6 +680,8 @@ class AppPreferencesStore extends ChangeNotifier {
   );
   void setNoteGalleryLayout(NoteGalleryLayout value) =>
       _save(_value.copyWith(noteGalleryLayout: value));
+  void setNoteGalleryGroupByWork(bool value) =>
+      _save(_value.copyWith(noteGalleryGroupByWork: value));
   void setNoteGalleryCardWidth(double value) => _save(
     _value.copyWith(
       noteGalleryCardWidth: AppPreferences._readNoteCardWidth(value),
@@ -682,6 +719,11 @@ class AppPreferencesStore extends ChangeNotifier {
     ),
   );
 
+  void setAutomaticCacheLimitMiB(int value) {
+    RangeError.checkNotNegative(value, 'value');
+    _save(_value.copyWith(automaticCacheLimitMiB: value));
+  }
+
   void _save(AppPreferences next) {
     if (next.theme == _value.theme &&
         next.skin == _value.skin &&
@@ -699,6 +741,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.homeCoverWidth == _value.homeCoverWidth &&
         next.showHomeComicTitles == _value.showHomeComicTitles &&
         next.homeProgressStyle == _value.homeProgressStyle &&
+        next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.alternateSeriesVolumeLayout ==
@@ -711,6 +754,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.readerControlsAutoHideSeconds ==
             _value.readerControlsAutoHideSeconds &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&
+        next.noteGalleryGroupByWork == _value.noteGalleryGroupByWork &&
         next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&
         setEquals(next.visibleSeriesColumns, _value.visibleSeriesColumns) &&
         setEquals(
@@ -723,7 +767,8 @@ class AppPreferencesStore extends ChangeNotifier {
         mapEquals(next.singleBookColumnWidths, _value.singleBookColumnWidths) &&
         listEquals(next.seriesColumnOrder, _value.seriesColumnOrder) &&
         listEquals(next.singleBookColumnOrder, _value.singleBookColumnOrder) &&
-        next.libraryPreviewWidth == _value.libraryPreviewWidth) {
+        next.libraryPreviewWidth == _value.libraryPreviewWidth &&
+        next.automaticCacheLimitMiB == _value.automaticCacheLimitMiB) {
       return;
     }
     if (file case final target?) {

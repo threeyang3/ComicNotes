@@ -25,6 +25,7 @@ void main() {
     preferences.setReaderControlsAutoHideSeconds(10);
     preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
     preferences.setNoteGalleryCardWidth(220);
+    preferences.setAutomaticCacheLimitMiB(2048);
     final widths = {'title': 280.0, 'author': 124.5};
     preferences.setLibraryColumnWidths(singleBooks: false, widths: widths);
     preferences.setLibraryColumnWidths(
@@ -67,6 +68,7 @@ void main() {
     expect(reopened.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.masonry);
     expect(reopened.value.noteGalleryCardWidth, 220);
+    expect(reopened.value.automaticCacheLimitMiB, 2048);
     expect(
       reopened.value.seriesDescriptionPosition,
       SeriesInfoPosition.belowVolumes,
@@ -260,14 +262,28 @@ void main() {
       );
       expect(preferences.value.libraryCoverWidth, 160);
       expect(
-        () => preferences.setNoteGalleryLayout(NoteGalleryLayout.series),
+        () => preferences.setNoteGalleryLayout(NoteGalleryLayout.list),
         throwsA(isA<FileSystemException>()),
       );
       expect(preferences.value.noteGalleryLayout, NoteGalleryLayout.grid);
+      expect(
+        () => preferences.setNoteGalleryGroupByWork(true),
+        throwsA(isA<FileSystemException>()),
+      );
+      expect(preferences.value.noteGalleryGroupByWork, isFalse);
       expect(preferences.value.noteGalleryCardWidth, 280);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(notifications, 0);
       expect(File('${file.path}.tmp').existsSync(), isFalse);
     },
   );
+
+  test('legacy series view becomes grouped grid', () {
+    final legacy = AppPreferences.fromJson({'noteGalleryLayout': 'series'});
+    expect(legacy.noteGalleryLayout, NoteGalleryLayout.grid);
+    expect(legacy.noteGalleryGroupByWork, isTrue);
+    final current = AppPreferences.fromJson(legacy.toJson());
+    expect(current.noteGalleryLayout, NoteGalleryLayout.grid);
+    expect(current.noteGalleryGroupByWork, isTrue);
+  });
 }

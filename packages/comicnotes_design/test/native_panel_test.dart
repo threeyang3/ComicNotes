@@ -40,6 +40,8 @@ void main() {
         {'label': 'Updated'},
       ]);
       expect(calls.where((c) => c.method == 'show').length, 1);
+      expect(calls.first.arguments, isNot(contains('glassBackground')));
+      expect(calls.first.arguments, isNot(contains('dismissOnOutsideClick')));
       const codec = StandardMethodCodec();
       final dispatched = Completer<void>();
       // Inject a real platform-to-Dart method call, as the AppKit target does.
@@ -66,6 +68,30 @@ void main() {
       await expectLater(panel.show(), throwsA(isA<PlatformException>()));
       messenger.setMockMethodCallHandler(channel, (_) async => null);
       expect(await panel.show(), isNull);
+    },
+  );
+
+  test(
+    'outside dismissal is opt-in and releases modal activity on close',
+    () async {
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'show');
+        expect(call.arguments['dismissOnOutsideClick'], isTrue);
+        expect(CNModalActivity.active.value, isTrue);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final panel = CNNativePanel(
+        title: '导航',
+        items: [],
+        onAction: (_, _) async {},
+        dismissOnOutsideClick: true,
+      );
+      expect(await panel.show(), isNull);
+      expect(CNModalActivity.active.value, isFalse);
     },
   );
 }

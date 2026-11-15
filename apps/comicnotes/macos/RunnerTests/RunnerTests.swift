@@ -5,6 +5,105 @@ import XCTest
 @testable import comicnotes
 
 class RunnerTests: XCTestCase {
+  func testReaderSwipeKeepsPhysicalDirectionAcrossScrollSettings() {
+    for inverted in [true, false] {
+      let sign: CGFloat = inverted ? 1 : -1
+      for movement in [CGPoint(x: 48, y: 3), CGPoint(x: 3, y: 48)] {
+        var swipe = ManjianReaderSwipe()
+        func record(_ phase: NSEvent.Phase, fraction: CGFloat = 0) -> ManjianReaderSwipe.Step? {
+          let delta = CGPoint(x: movement.x * fraction * sign, y: movement.y * fraction * sign)
+          return swipe.record(phase: phase, momentum: [], precise: true, inverted: inverted, delta: delta)
+        }
+        XCTAssertNil(record(.mayBegin))
+        XCTAssertEqual(record(.began, fraction: 0.5), .began(CGPoint(x: movement.x / 2, y: movement.y / 2)))
+        XCTAssertEqual(record(.changed, fraction: 0.5), .changed(movement))
+        XCTAssertEqual(record(.changed, fraction: 1), .changed(CGPoint(x: 2 * movement.x, y: 2 * movement.y)))
+        XCTAssertEqual(record(.ended, fraction: 1), .ended(CGPoint(x: 3 * movement.x, y: 3 * movement.y)))
+        XCTAssertNil(record(.ended))
+      }
+    }
+  }
+
+  func testReaderSwipeIgnoresMouseAndMomentumAndCancelsOnce() {
+    var swipe = ManjianReaderSwipe()
+    func record(_ phase: NSEvent.Phase, x: CGFloat = 0, y: CGFloat = 0,
+                precise: Bool = true, momentum: NSEvent.Phase = []) -> ManjianReaderSwipe.Step? {
+      swipe.record(phase: phase, momentum: momentum, precise: precise, inverted: true, delta: CGPoint(x: x, y: y))
+    }
+    XCTAssertNil(record(.began)) // A Magic Mouse has no prior mayBegin.
+    XCTAssertNil(record(.changed, x: 200))
+    XCTAssertNil(record(.ended))
+
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertNil(record(.began, precise: false))
+    XCTAssertNil(record(.changed, x: 150, precise: false))
+    XCTAssertNil(record(.ended, precise: false))
+
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.changed, x: 50), .changed(CGPoint(x: 50, y: 0)))
+    XCTAssertNil(record([], x: 150, momentum: .changed))
+    XCTAssertEqual(record(.ended), .ended(CGPoint(x: 50, y: 0)))
+    XCTAssertNil(record(.ended))
+
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.changed, y: 120), .changed(CGPoint(x: 0, y: 120)))
+    XCTAssertEqual(record(.cancelled), .cancelled)
+    XCTAssertNil(record(.ended))
+  }
+
+  func testReaderSwipeReportsBothAxesWhenDominantDirectionChanges() {
+    var swipe = ManjianReaderSwipe()
+    func record(_ phase: NSEvent.Phase, x: CGFloat = 0, y: CGFloat = 0) -> ManjianReaderSwipe.Step? {
+      swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: CGPoint(x: x, y: y))
+    }
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    // The reader can reject paging and accept a return only after it sees the full vector.
+    XCTAssertEqual(record(.changed, x: 28, y: 9), .changed(CGPoint(x: 28, y: 9)))
+    XCTAssertEqual(record(.changed, x: 3, y: 48), .changed(CGPoint(x: 31, y: 57)))
+    XCTAssertEqual(record(.changed, x: 2, y: 40), .changed(CGPoint(x: 33, y: 97)))
+    XCTAssertEqual(record(.ended, x: -4, y: 5), .ended(CGPoint(x: 29, y: 102)))
+    XCTAssertNil(record(.ended))
+  }
+
+  func testReaderSwipeReportsShortAndReversedReleases() {
+    var swipe = ManjianReaderSwipe()
+    func record(_ phase: NSEvent.Phase, x: CGFloat = 0) -> ManjianReaderSwipe.Step? {
+      swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: CGPoint(x: x, y: 0))
+    }
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began, x: 4), .began(CGPoint(x: 4, y: 0)))
+    XCTAssertEqual(record(.ended, x: 5), .ended(CGPoint(x: 9, y: 0)))
+    XCTAssertNil(record(.ended))
+
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.changed, x: 120), .changed(CGPoint(x: 120, y: 0)))
+    XCTAssertEqual(record(.changed, x: -142), .changed(CGPoint(x: -22, y: 0)))
+    XCTAssertEqual(record(.ended, x: 12), .ended(CGPoint(x: -10, y: 0)))
+    XCTAssertNil(record(.ended))
+  }
+
+  func testReaderSwipeResetCancelsOneActiveGestureAndAllowsANewContact() {
+    var swipe = ManjianReaderSwipe()
+    func record(_ phase: NSEvent.Phase) -> ManjianReaderSwipe.Step? {
+      swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: .zero)
+    }
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(swipe.cancel(), .cancelled)
+    XCTAssertNil(swipe.cancel())
+    XCTAssertNil(record(.ended))
+
+    XCTAssertNil(record(.mayBegin))
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.mayBegin), .cancelled)
+    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.ended), .ended(.zero))
+  }
+
   func testKindleSpreadKeepsIndependentPagesWithoutAnOverview() throws {
     // The panel rows are aligned on both pages. A white gutter or a large
     // tonal jump between the panels still indicates independent pages.

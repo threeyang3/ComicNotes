@@ -124,6 +124,7 @@ Future<void> showNativeNoteFilters({
 
   panel = CNNativePanel(
     title: '筛选笔记',
+    glassBackground: true,
     items: items(),
     onAction: (id, value) async {
       if (id == 'clear') {

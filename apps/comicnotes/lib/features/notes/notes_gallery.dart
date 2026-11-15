@@ -201,6 +201,16 @@ class NotesGalleryState extends State<NotesGallery> {
     }
   }
 
+  void _toggleWorkGrouping() {
+    try {
+      _preferences.setNoteGalleryGroupByWork(
+        !_preferences.value.noteGalleryGroupByWork,
+      );
+    } catch (_) {
+      _message('分组设置未保存，请重试。', kind: CNNoticeKind.error);
+    }
+  }
+
   void _setCardWidth(double width) {
     try {
       _preferences.setNoteGalleryCardWidth(width);
@@ -1249,7 +1259,7 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   String _caption(NoteGalleryItem item) =>
-      '${item.entry.publication.title}${item.note.pageIndex == null ? '' : ' · 第 ${item.note.pageIndex! + 1} 页'}';
+      [item.entry.publication.title, ?notePageLabel(item.note)].join(' · ');
   Widget _preview(NoteGalleryItem item, {bool full = false}) {
     if (item.note.kind == AnnotationKind.bookmark) {
       return const Center(child: Icon(Icons.bookmark_outline, size: 32));
@@ -1344,7 +1354,7 @@ class NotesGalleryState extends State<NotesGallery> {
         ? const <NoteFilterPage>[]
         : _referencePages(_reference!);
     return ColoredBox(
-      color: CNPalette.of(context).sidebar,
+      color: heading ? CNPalette.of(context).sidebar : Colors.transparent,
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
         child: Column(
@@ -1581,7 +1591,7 @@ class NotesGalleryState extends State<NotesGallery> {
   });
 
   List<NoteGalleryItem> get _selectionOrder =>
-      _preferences.value.noteGalleryLayout == NoteGalleryLayout.series
+      _preferences.value.noteGalleryGroupByWork
       ? groupNoteGalleryItems(
           _items,
           seriesIdentityFor: (item) => _seriesGroups[item.note.documentId],
@@ -2001,6 +2011,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   child: NoteGalleryLayoutView(
                     items: _items,
                     layout: _preferences.value.noteGalleryLayout,
+                    groupByWork: _preferences.value.noteGalleryGroupByWork,
                     cardWidth: _preferences.value.noteGalleryCardWidth,
                     controller: _scroll,
                     cardFooterExtent: 112,
@@ -2016,9 +2027,16 @@ class NotesGalleryState extends State<NotesGallery> {
                           Row(
                             children: [
                               Expanded(
-                                child: Text(
-                                  group.title,
-                                  style: Theme.of(context).textTheme.titleSmall,
+                                child: Semantics(
+                                  header: true,
+                                  child: Text(
+                                    group.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.titleSmall,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -2033,7 +2051,7 @@ class NotesGalleryState extends State<NotesGallery> {
                             children: [
                               TextButton(
                                 onPressed: () => _showSeries(group.items.first),
-                                child: const Text('查看整个系列'),
+                                child: const Text('查看全部笔记'),
                               ),
                               if (_selectionMode)
                                 TextButton(
@@ -2046,7 +2064,7 @@ class NotesGalleryState extends State<NotesGallery> {
                                       }
                                     });
                                   },
-                                  child: const Text('选择本页系列'),
+                                  child: const Text('选择本组'),
                                 ),
                             ],
                           ),
@@ -2763,6 +2781,7 @@ class NotesGalleryState extends State<NotesGallery> {
   }) {
     final palette = CNPalette.of(context);
     final style = CNCompactWindowToolbar.buttonStyle(context);
+    final grouped = _preferences.value.noteGalleryGroupByWork;
     return IconButtonTheme(
       data: IconButtonThemeData(style: style),
       child: Row(
@@ -2809,6 +2828,18 @@ class NotesGalleryState extends State<NotesGallery> {
                   ),
                 ),
             ],
+          ),
+          IconButton(
+            key: const ValueKey('notes-group-by-work'),
+            tooltip: grouped ? '取消按作品分组' : '按作品分组',
+            isSelected: grouped,
+            onPressed: _toggleWorkGrouping,
+            icon: const Icon(CupertinoIcons.square_stack, size: 17),
+            selectedIcon: Icon(
+              CupertinoIcons.square_stack_fill,
+              color: palette.accent,
+              size: 17,
+            ),
           ),
           if (!showSizeSlider)
             CNPopupMenuButton<double>(
@@ -2930,9 +2961,8 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Widget _toolbar(double width) {
-    // Six compact icon controls occupy roughly this width. Only stack at the
-    // point where the toolbar would otherwise take most of the search field.
-    final actionsWidth = width >= 850 ? 354.0 : 242.0;
+    // Keep useful space for the search field when adding the thumbnail slider.
+    final actionsWidth = width >= 850 ? 384.0 : 272.0;
     final inlineActions = width >= actionsWidth + 240;
     final wideFilters = width >= 800;
     return Padding(

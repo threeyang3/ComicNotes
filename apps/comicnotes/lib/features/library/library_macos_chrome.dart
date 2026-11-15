@@ -23,7 +23,7 @@ ButtonStyle macLibraryIconStyle(
     visualDensity: VisualDensity.standard,
     padding: EdgeInsets.zero,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-    shape: macLibraryControlShape,
+    shape: const StadiumBorder(),
     foregroundColor: active ? palette.accent : palette.textSecondary,
     disabledForegroundColor: palette.textSecondary.withValues(alpha: .5),
     backgroundColor: active ? palette.selected : Colors.transparent,
@@ -57,6 +57,8 @@ WidgetStateProperty<BorderSide> macLibraryFocusSide(
   );
 }
 
+const macLibraryGroupRadius = 14.0;
+
 /// The opaque treatment for related controls, including the fallback for glass.
 BoxDecoration macLibraryControlGroup(BuildContext context) =>
-    CNMacControlGroup.decoration(context, radius: 14);
+    CNMacControlGroup.decoration(context, radius: macLibraryGroupRadius);

@@ -45,6 +45,7 @@ import 'series_chapter_loader.dart';
 import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
+import 'series_volume_count.dart';
 import 'series_volume_groups.dart';
 import 'series_volume_editions.dart';
 import 'shelf_grid.dart';
@@ -1052,6 +1053,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : entries
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
+    final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
 
     return CallbackShortcuts(
       bindings: {
@@ -1200,6 +1202,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
                         progressStyle: _appPreferences.value.homeProgressStyle,
+                        volumeCountMode: volumeCountMode,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: _catalog.wantToReadSeriesIds,
@@ -1469,6 +1472,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onToggleWantToRead: (summary) =>
                                         _toggleWantToRead(summary.series.id),
                                     series: visibleSeries,
+                                    volumeCountMode: volumeCountMode,
                                     visibleColumns: _appPreferences
                                         .value
                                         .visibleSeriesColumns,
@@ -1522,6 +1526,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                           firstSeriesEntry(summary),
                                     ),
                                     series: visibleSeries,
+                                    volumeCountMode: volumeCountMode,
                                     covers: _covers,
                                     onOpen: _showSeries,
                                   ),
@@ -2404,7 +2409,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
               final cancellable = preparations?.openRawCancellable;
               final selected = await showSeriesChapters(
                 context,
-                summary: volumeSummary,
+                summary: currentSummary,
+                initialEditionScope: volumeSummary,
                 initialVolume: entry,
                 loader: SeriesChapterLoader(
                   catalog: catalog,
@@ -4111,16 +4117,9 @@ class _LibraryHeader extends StatelessWidget {
         ? macLibraryIconStyle(context)
         : CNCompactWindowToolbar.buttonStyle(context);
     Widget group(List<Widget> children) {
-      final child = Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-        child: Row(mainAxisSize: MainAxisSize.min, children: children),
-      );
+      final controls = Row(mainAxisSize: MainAxisSize.min, children: children);
       if (mac) {
-        return CNMacControlGroup(
-          liveGlass: false,
-          padding: EdgeInsets.zero,
-          child: child,
-        );
+        return CNMacControlGroup(liveGlass: false, child: controls);
       }
       return DecoratedBox(
         decoration: BoxDecoration(
@@ -4131,7 +4130,10 @@ class _LibraryHeader extends StatelessWidget {
           borderRadius: CNRadius.control,
           border: Border.all(color: palette.separator.withValues(alpha: .65)),
         ),
-        child: child,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+          child: controls,
+        ),
       );
     }
 
@@ -4457,6 +4459,7 @@ class _PublicationGrid extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.series,
+    required this.volumeCountMode,
     required this.coverWidth,
     required this.onRead,
     required this.onOpen,
@@ -4472,6 +4475,7 @@ class _PublicationGrid extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
+  final SeriesVolumeCountMode volumeCountMode;
   final ValueChanged<SeriesSummary> onOpen;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
@@ -4507,6 +4511,7 @@ class _PublicationGrid extends StatelessWidget {
         showPublicationStatusOnCovers: showPublicationStatusOnCovers,
         key: ValueKey(series[index].series.id.value),
         summary: series[index],
+        volumeCountMode: volumeCountMode,
         revealTitleOnCover: revealTitleOnCover,
         wantToRead: wantToRead.contains(series[index].series.id),
         onToggleWantToRead: () => onToggleWantToRead(series[index]),
@@ -4527,6 +4532,7 @@ class _PublicationTile extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.summary,
+    required this.volumeCountMode,
     required this.revealTitleOnCover,
     required this.onOpen,
     required this.onRead,
@@ -4540,6 +4546,7 @@ class _PublicationTile extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback onToggleWantToRead;
   final SeriesSummary summary;
+  final SeriesVolumeCountMode volumeCountMode;
   final bool revealTitleOnCover;
   final VoidCallback onOpen;
   final VoidCallback onRead;
@@ -4553,12 +4560,13 @@ class _PublicationTile extends StatelessWidget {
     final recentEdition = recent?.editionEntry;
     final seriesProgress = summary.progress;
     final seriesPercent = '${(seriesProgress * 100).round()}%';
-    final volumeCount = '共 ${summary.publicationCount} 卷';
+    final count = seriesVolumeCount(summary, volumeCountMode);
+    final volumeCount = '共 $count 卷';
     final progressLabel = recent == null
         ? (seriesProgress == 0 ? '系列未读' : '系列 $seriesPercent')
-        : summary.publicationCount == 1 && recent.position == seriesPercent
+        : count == 1 && recent.position == seriesPercent
         ? '系列 · 1 卷'
-        : '系列 $seriesPercent · ${summary.publicationCount} 卷';
+        : '系列 $seriesPercent · $count 卷';
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
@@ -4693,6 +4701,7 @@ class _PublicationList extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.series,
+    required this.volumeCountMode,
     required this.availableLocal,
     required this.tagsBySeries,
     required this.visibleColumns,
@@ -4717,6 +4726,7 @@ class _PublicationList extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
+  final SeriesVolumeCountMode volumeCountMode;
   final Set<DocumentId> availableLocal;
   final Map<String, Set<String>> tagsBySeries;
   final Set<String>? visibleColumns;
@@ -4768,6 +4778,9 @@ class _PublicationList extends StatelessWidget {
   String _tags(SeriesSummary summary) =>
       (tagsBySeries[summary.series.id.value] ?? const <String>{}).join('、');
 
+  int _volumeCount(SeriesSummary summary) =>
+      seriesVolumeCount(summary, volumeCountMode);
+
   @override
   Widget build(BuildContext context) => LibraryTable<SeriesSummary>(
     key: tableKey,
@@ -4807,8 +4820,8 @@ class _PublicationList extends StatelessWidget {
         column: LibraryListColumn.volumes,
         width: 64,
         minTableWidth: 366,
-        value: (summary) => '${summary.publicationCount}',
-        sortValue: (summary) => summary.publicationCount,
+        value: (summary) => '${_volumeCount(summary)}',
+        sortValue: _volumeCount,
       ),
       LibraryTableColumn(
         column: LibraryListColumn.recentPosition,
@@ -4914,7 +4927,7 @@ class _PublicationList extends StatelessWidget {
         facts: [
           if (info.author case final author? when author.isNotEmpty)
             ('作者', author),
-          ('库内卷数', '${summary.publicationCount} 卷'),
+          ('库内卷数', '${_volumeCount(summary)} 卷'),
           ('连载状态', info.publicationStatus.label),
           if (_latestSeriesReading(summary) case final recent?) ...[
             ('最近读到', '${recent.volume} · ${recent.position}'),
@@ -6058,7 +6071,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ? macLibraryIconStyle(context)
                 : CNCompactWindowToolbar.buttonStyle(context))
           : null,
-      borderRadius: mac ? macLibraryControlRadius : CNRadius.pill,
+      borderRadius: mac
+          ? BorderRadius.circular(macLibraryGroupRadius)
+          : CNRadius.pill,
       onSelected: (action) => action(),
       itemBuilder: (context) => [
         for (final shelf in shelves)
@@ -6545,7 +6560,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     final compact = layout == SeriesVolumeLayout.compact;
     final comfortable = layout == SeriesVolumeLayout.comfortable;
     final coverHeight = compact
-        ? 60.0
+        ? 50.0
         : comfortable
         ? 96.0
         : 84.0;
@@ -6563,8 +6578,8 @@ class _SeriesVolumeRow extends StatelessWidget {
                     : '准备页数与封面 · 点击优先打开')
               : '解析失败 · 点击重试')
         : null;
-    final metadataAction =
-        showDetails && selected == null && canShowBookMetadata(entry)
+    final canShowDetails = selected == null && canShowBookMetadata(entry);
+    final metadataAction = showDetails && canShowDetails
         ? SizedBox.square(
             dimension: 22,
             child: IconButton(
@@ -6660,13 +6675,22 @@ class _SeriesVolumeRow extends StatelessWidget {
             ),
           )
         : null;
+    final gallery = layout.galleryCoverWidth != null;
+    Widget? decorateAction(Widget? child) => gallery && child != null
+        ? Material(
+            color: palette.surfaceElevated.withValues(alpha: .95),
+            borderRadius: CNRadius.control,
+            child: child,
+          )
+        : child;
     final trailingActions = VolumeCardActions(
-      anchored: true,
-      details: metadataAction,
-      readStatus: tinted ? null : readAction,
-      storage: storageAction,
-      local: localMark,
-      selection: selectionMark,
+      reserveDetails: canShowDetails,
+      compact: compact,
+      details: decorateAction(metadataAction),
+      readStatus: tinted ? null : decorateAction(readAction),
+      storage: decorateAction(storageAction),
+      local: decorateAction(localMark),
+      selection: decorateAction(selectionMark),
     );
     final cover = ComicCover(
       title: entry.publication.title,
@@ -6676,7 +6700,6 @@ class _SeriesVolumeRow extends StatelessWidget {
       key: ValueKey(coverRefresh),
       centerInFrame: true,
     );
-    final gallery = layout.galleryCoverWidth != null;
     final card = gallery
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -6689,11 +6712,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                   progress: currentPage == null
                       ? null
                       : currentPage / pageCount,
-                  details: metadataAction,
-                  storage: storageAction,
-                  local: localMark,
-                  readStatus: tinted ? null : readAction,
-                  selection: selectionMark,
+                  actions: trailingActions,
                   readTint: tileTint,
                 ),
               ),
@@ -6708,10 +6727,11 @@ class _SeriesVolumeRow extends StatelessWidget {
           )
         : LayoutBuilder(
             builder: (context, constraints) {
-              const verticalPadding = 6.0;
-              final minimumHeight = selected == null
-                  ? math.max(coverHeight, VolumeCardActions.anchoredHeight)
-                  : coverHeight;
+              final verticalPadding = compact ? 3.0 : 6.0;
+              final minimumHeight = math.max(
+                coverHeight,
+                trailingActions.minimumHeight,
+              );
               final contentHeight = constraints.hasBoundedHeight
                   ? math.max(
                       minimumHeight,
@@ -6748,19 +6768,21 @@ class _SeriesVolumeRow extends StatelessWidget {
                         constraints: BoxConstraints(minHeight: contentHeight),
                         child: Padding(
                           padding: EdgeInsets.only(
-                            top: compact ? 3 : 10,
+                            top: compact ? 0 : 10,
                             bottom: editions.isNotEmpty && !compact ? 4 : 0,
                           ),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            mainAxisAlignment: compact
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.spaceBetween,
                             crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: compact ? 1 : 3,
+                            spacing: 3,
                             children: [
                               Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
-                                spacing: compact ? 1 : 3,
+                                spacing: compact ? 2 : 3,
                                 children: [
                                   Row(
                                     children: [
@@ -6861,14 +6883,17 @@ class _SeriesVolumeRow extends StatelessWidget {
                                 ],
                               ),
                               if (editions.isNotEmpty)
-                                EditionTags.labels(editions),
+                                EditionTags.labels(editions, compact: compact),
                             ],
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 3),
-                    trailingActions,
+                    SizedBox(
+                      height: contentHeight,
+                      child: Center(child: trailingActions),
+                    ),
                   ],
                 ),
               );
@@ -6897,19 +6922,10 @@ class _SeriesVolumeRow extends StatelessWidget {
     required String title,
     required Widget cover,
     required double? progress,
-    required Widget? details,
-    required Widget? storage,
-    required Widget? local,
-    required Widget? readStatus,
-    required Widget? selection,
+    required Widget actions,
     required Color? readTint,
   }) {
     final palette = CNPalette.of(context);
-    Widget badge(Widget child) => Material(
-      color: palette.surfaceElevated.withValues(alpha: .95),
-      borderRadius: CNRadius.control,
-      child: child,
-    );
     return Semantics(
       label: title,
       checked: selected,
@@ -6938,36 +6954,12 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (selection != null || details != null)
-                PositionedDirectional(
-                  top: 5,
-                  end: 5,
-                  child: badge(selection ?? details!),
-                ),
-              if (selection == null && readStatus != null)
-                PositionedDirectional(
-                  top: 5,
-                  start: 5,
-                  child: badge(readStatus),
-                ),
-              if (selection == null && (storage != null || local != null))
-                PositionedDirectional(
-                  end: 5,
-                  bottom: progress == null ? 5 : 9,
-                  child: badge(
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        ?storage,
-                        if (local != null)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                            child: local,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
+              PositionedDirectional(
+                top: 5,
+                end: 5,
+                bottom: progress == null ? 5 : 9,
+                child: Align(alignment: Alignment.topCenter, child: actions),
+              ),
               if (progress != null)
                 Positioned(
                   left: 0,

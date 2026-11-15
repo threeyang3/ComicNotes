@@ -7,6 +7,8 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show encodeReaderSpreadCapture;
 
 import 'note_attachments.dart';
 import 'note_export_service.dart';
@@ -19,18 +21,75 @@ class NoteGalleryItem {
   String get source => '${entry.series.title} · ${entry.publication.title}';
 }
 
-int notePageIndex(ComicDocument document, Annotation note) {
-  final stable = document.documentPages.indexWhere((p) => p.id == note.pageId);
+int notePageIndex(ComicDocument document, Annotation note) =>
+    _sourcePageIndex(document, note.pageId, note.pageIndex);
+
+int _sourcePageIndex(ComicDocument document, PageId id, int? legacy) {
+  final stable = document.documentPages.indexWhere((p) => p.id == id);
   if (stable >= 0) return stable;
-  final legacy = note.pageIndex;
   if (legacy != null &&
       legacy >= 0 &&
       legacy < document.pageCount &&
-      note.pageId.value == 'legacy-$legacy') {
+      id.value == 'legacy-$legacy') {
     return legacy;
   }
   throw StateError('笔记对应页面已不可用');
 }
+
+Future<ResolvedAnnotationImage> readNoteSourceImage(
+  ComicDocument document,
+  Annotation note, {
+  required bool fromPdf,
+  Uint8List? spreadImage,
+  Map<String, Object?> provenance = const {},
+}) async {
+  final page = notePageIndex(document, note);
+  final spread = note.spread;
+  Uint8List bytes;
+  if (spread == null) {
+    bytes = await document.readPage(page);
+  } else {
+    if (spreadImage != null) {
+      bytes = spreadImage;
+    } else {
+      final left = _sourcePageIndex(
+        document,
+        spread.left.pageId,
+        spread.left.pageIndex,
+      );
+      final right = _sourcePageIndex(
+        document,
+        spread.right.pageId,
+        spread.right.pageIndex,
+      );
+      bytes = await encodeReaderSpreadCapture([
+        await document.readPage(left),
+        await document.readPage(right),
+      ], spread);
+    }
+  }
+  return ResolvedAnnotationImage(
+    bytes: bytes,
+    alreadyCropped: spread != null,
+    quality: fromPdf
+        ? AnnotationImageQuality.displayCache
+        : AnnotationImageQuality.original,
+    warning: fromPdf ? '图片来自 PDF 页面渲染' : null,
+    provenance: {
+      ...provenance,
+      'documentId': document.id.value,
+      'fingerprint': document.fingerprint,
+      'pageId': note.pageId.value,
+      'pageIndex': page,
+    },
+  );
+}
+
+bool _hasSpreadPages(ComicDocument document, AnnotationSpreadCapture? spread) =>
+    spread == null ||
+    [spread.left, spread.right].every(
+      (side) => document.documentPages.any((page) => page.id == side.pageId),
+    );
 
 Future<ResolvedAnnotationImage> resolveNoteExportImage(
   Annotation note, {
@@ -50,20 +109,10 @@ Future<ResolvedAnnotationImage> resolveNoteExportImage(
     if (captured != null && captured != document.fingerprint) {
       throw StateError('当前文件与收藏时的版本不一致，未重新生成摘录');
     }
-    final page = notePageIndex(document, note);
-    final pdf = entry.document.format == DocumentFormat.pdf;
-    final resolved = ResolvedAnnotationImage(
-      bytes: await document.readPage(page),
-      quality: pdf
-          ? AnnotationImageQuality.displayCache
-          : AnnotationImageQuality.original,
-      warning: pdf ? '图片来自 PDF 页面渲染' : null,
-      provenance: {
-        'documentId': document.id.value,
-        'pageId': note.pageId.value,
-        'pageIndex': page,
-        'fingerprint': document.fingerprint,
-      },
+    final resolved = await readNoteSourceImage(
+      document,
+      note,
+      fromPdf: entry.document.format == DocumentFormat.pdf,
     );
     return attachments == null
         ? resolved
@@ -151,6 +200,7 @@ class NoteThumbnails {
     item.note.documentId.value,
     item.note.pageId.value,
     item.note.region?.toJson(),
+    item.note.spread?.toJson(),
     item.note.coordinateSpaceVersion,
     item.entry.document.fingerprint,
   ]);
@@ -245,7 +295,7 @@ class NoteThumbnails {
             ? NoteSourceState.unverified
             : captured != current || document.id != expected.id
             ? NoteSourceState.versionMismatch
-            : !exactPage
+            : !exactPage || !_hasSpreadPages(document, item.note.spread)
             ? NoteSourceState.pageMissing
             : NoteSourceState.verified,
       );
@@ -289,12 +339,13 @@ class NoteThumbnails {
         final page = document.documentPages.indexWhere(
           (page) => page.id == item.note.pageId,
         );
-        if (page < 0) throw StateError('原始页面无法精确定位，未替换附件');
-        final image = ResolvedAnnotationImage(
-          bytes: await document.readPage(page),
-          quality: item.entry.document.format == DocumentFormat.pdf
-              ? AnnotationImageQuality.displayCache
-              : AnnotationImageQuality.original,
+        if (page < 0 || !_hasSpreadPages(document, item.note.spread)) {
+          throw StateError('原始页面无法精确定位，未替换附件');
+        }
+        final image = await readNoteSourceImage(
+          document,
+          item.note,
+          fromPdf: item.entry.document.format == DocumentFormat.pdf,
           provenance: {
             'seriesTitle':
                 item.note.source?.seriesTitle ?? item.entry.series.title,
@@ -302,9 +353,6 @@ class NoteThumbnails {
                 item.note.source?.publicationTitle ??
                 item.entry.publication.title,
             ...status.provenance,
-            'fingerprint': captured,
-            'pageId': item.note.pageId.value,
-            'pageIndex': page,
           },
         );
         await attachments!.repair(
@@ -381,21 +429,16 @@ class NoteThumbnails {
           (expected != null && expected != document.fingerprint)) {
         throw StateError('当前原作版本尚未验证，未生成替代附件');
       }
-      final page = notePageIndex(document, item.note);
-      final bytes = await document.readPage(page);
-      if (_closed || cancellation?.isCancelled == true) return null;
-      final resolved = ResolvedAnnotationImage(
-        bytes: bytes,
-        quality: item.entry.document.format == DocumentFormat.pdf
-            ? AnnotationImageQuality.displayCache
-            : AnnotationImageQuality.original,
+      final resolved = await readNoteSourceImage(
+        document,
+        item.note,
+        fromPdf: item.entry.document.format == DocumentFormat.pdf,
         provenance: {
           'seriesTitle': item.entry.series.title,
           'publicationTitle': item.entry.publication.title,
-          'fingerprint': document.fingerprint,
-          'pageIndex': page,
         },
       );
+      if (_closed || cancellation?.isCancelled == true) return null;
       if (attachments != null) {
         return (await attachments!.save(item.note, resolved)).bytes;
       }
