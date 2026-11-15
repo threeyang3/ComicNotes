@@ -411,6 +411,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
   bool get _canCapture => _canChangeVolume && _draft == null;
+  // Preserve the finger-down corner even if the first touch movement crosses
+  // the drag threshold in a single frame.
+  DragStartBehavior get _annotationDragStart =>
+      defaultTargetPlatform == TargetPlatform.iOS
+      ? DragStartBehavior.down
+      : DragStartBehavior.start;
   bool get _supportsSpreadCapture =>
       widget.createSpreadAnnotation != null &&
       widget.onSpreadImageCaptured != null;
@@ -4718,6 +4724,7 @@ Shift + ↑ / ↓  左转／右转当前页
                   child: AnnotationCanvas(
                     enabled:
                         !spreadSelection && _annotationMode && !_volumeBusy,
+                    dragStartBehavior: _annotationDragStart,
                     regions: _displayRegions(
                       page,
                       pageRegions[_pageIdAt(page)] ?? const [],
@@ -5116,6 +5123,7 @@ Shift + ↑ / ↓  左转／右转当前页
                 Positioned.fill(
                   child: AnnotationCanvas(
                     enabled: _annotationMode && !_volumeBusy,
+                    dragStartBehavior: _annotationDragStart,
                     regions: _displayRegions(
                       page,
                       pageRegions[_pageIdAt(page)] ?? const [],

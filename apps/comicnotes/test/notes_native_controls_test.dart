@@ -1,4 +1,4 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
 
 void main() {
   testWidgets('note image preview keeps the original canvas with glass off', (
@@ -232,21 +234,122 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
     CNNativeGlass.available = false;
   });
+
+  testWidgets(
+    'iPad sends complete note exports to Files and cleans the temporary copy',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const channel = MethodChannel('comicnotes/ipad-files');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      final note = Annotation(
+        id: 'files-note',
+        documentId: 'files-document',
+        pageId: 'files-page',
+        kind: AnnotationKind.pageNote,
+        body: '通过文件导出的正文',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NotesGallery(
+              catalog: MemoryLibraryCatalog(),
+              store: MemoryAnnotationStore([note]),
+              openDocument: (_) async => throw StateError('offline'),
+              attachments: const _PreviewAttachment(),
+              onRead: (_, _) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final (label, extension, saved) in [
+        ('Markdown 与原图…', 'md', true),
+        ('HTML 图文快照…', 'html', false),
+      ]) {
+        Directory? stage;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'exportDirectory');
+          final output = Directory(call.arguments as String);
+          final exportStage = output.parent;
+          expect(
+            p.dirname(exportStage.path),
+            p.normalize(Directory.systemTemp.path),
+          );
+          expect(
+            p.basename(exportStage.path),
+            startsWith('manjian-notes-export-'),
+          );
+          stage = exportStage;
+          addTearDown(() {
+            if (exportStage.existsSync()) {
+              exportStage.deleteSync(recursive: true);
+            }
+          });
+          final contents = File(
+            p.join(output.path, '漫笺笔记.$extension'),
+          ).readAsStringSync();
+          expect(contents, contains(note.body));
+          if (extension == 'md') {
+            expect(contents, contains('assets/files-note.png'));
+            expect(
+              File(p.join(output.path, 'manifest.json')).existsSync(),
+              isTrue,
+            );
+            expect(
+              File(
+                p.join(output.path, 'assets', 'files-note.png'),
+              ).lengthSync(),
+              greaterThan(0),
+            );
+          } else {
+            expect(contents, contains('data:image/png;base64,'));
+          }
+          return saved;
+        });
+
+        await tester.tap(find.byTooltip('导出当前结果（1）'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label));
+        final result = find.textContaining(saved ? '已导出 1 则笔记' : '已取消导出');
+        for (
+          var attempt = 0;
+          attempt < 200 && result.evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        expect(result, findsOneWidget, reason: label);
+        expect(stage, isNotNull);
+        expect(stage!.existsSync(), isFalse);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 }
 
 class _PreviewAttachment extends NoteAttachments {
   const _PreviewAttachment() : super('');
 
   @override
-  Future<ResolvedAnnotationImage?> read(
-    Annotation note,
-  ) async => ResolvedAnnotationImage(
-    bytes: base64Decode(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
-    ),
-    quality: AnnotationImageQuality.original,
-    alreadyCropped: true,
-  );
+  Future<ResolvedAnnotationImage?> read(Annotation note) async =>
+      ResolvedAnnotationImage(
+        bytes: img.encodePng(img.Image(width: 1, height: 1)),
+        quality: AnnotationImageQuality.original,
+        alreadyCropped: true,
+      );
 
   @override
   Future<NoteAttachmentInspection> inspect(Annotation note) async =>

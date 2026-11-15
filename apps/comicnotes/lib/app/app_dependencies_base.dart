@@ -41,6 +41,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
 import 'dart:async';
 import 'account_controller.dart';
+import 'ipad_managed_imports.dart';
 import 'library_startup.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/keychain_credential_store.dart';
@@ -177,6 +178,9 @@ Future<AppDependencies> openAppDependencies({
   final annotationStore = SqliteAnnotationStore(database);
   final documents = SqliteDocumentStore(database);
   final documentsDirectory = p.join(directory.path, 'documents');
+  if (Platform.isIOS) {
+    relocateIPadManagedImports(database, catalog, documentsDirectory);
+  }
   final sources = SourceRegistry([const LocalStorageSource()]);
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;

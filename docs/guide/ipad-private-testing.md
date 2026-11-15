@@ -39,6 +39,7 @@ iPad 不再维护独立的“书库／网盘／下载”精简页面。`IPadComi
 - 浅色、深色、跟随系统同步到应用自己的 UIKit 窗口，不修改全局系统外观。
 - “默认打开方式”在 iPad 上显示 Files 导入指导，不调用 Mac 的 Finder 默认关联接口。
 - 完整备份先在临时目录生成，通过系统 Files 导出完整副本；恢复先复制并校验所选备份，沿用现有恢复前副本及修订保护。
+- 笔记工作区的「Markdown 与原图」和「HTML 图文快照」通过系统「文件」选择保存位置。Markdown 包含清单和图片文件，HTML 在页面中嵌入图片。
 
 完整备份恢复仍只适用于原应用资料目录。它不是跨设备迁移工具，也不能承诺卸载重装、容器路径变化后直接恢复。跨设备接续继续使用现有同步机制；不要为测试卸载现有应用或删除日常书库。
 
@@ -60,6 +61,9 @@ bash tools/check_ipad_workspace.sh simulator
 bash tools/run_manjian_ipad_restart.sh com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
 bash tools/run_manjian_ipad_restart.sh --interrupt com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB com.apple.CoreSimulator.SimRuntime.iOS-27-0
 
+# 在一次性 iPad 模拟器验收图文笔记、重启回源、系统文件导出、手势与 Mac 同步资料
+bash tools/run_manjian_ipad_reading.sh
+
 # 检查真机目标是否可编译（不签名、不安装）
 bash tools/check_ipad_workspace.sh device-build
 
@@ -74,7 +78,7 @@ bash tools/run_ipad_private.sh <你的iPad设备ID>
 
 PDF 仍明确限制，不会因为共用 UI 而调用不存在的 iPad PDF 通道。真正后台下载、Apple Pencil 自由手写、桌面 Agent/MCP 服务、Mac 特有系统集成不伪装成可用。iCloud/CloudKit 没有新实现；坚果云等已有同步路径继续保留。
 
-完整备份已适配 Files，但并非所有旧文件夹型导出都已迁移：笔记 Markdown/HTML/Eagle、独立笔记备份、发布到指定目录及某些批量副本导出仍有直接调用桌面目录选择器的路径，应在后续使用同一个 Files 传输模块接续，不能把当前页面上的入口当作全部可用的证明。原有 JSON 分享、库内编辑、图片分享不等同于这些完整目录导出。
+完整备份已适配 Files，但并非所有旧文件夹型导出都已迁移：Eagle、独立笔记备份、发布到指定目录及某些批量副本导出仍有直接调用桌面目录选择器的路径，应在后续使用同一个 Files 传输模块接续，不能把当前页面上的入口当作全部可用的证明。原有 JSON 分享、库内编辑、图片分享不等同于这些完整目录导出。
 
 ## 真机验收重点
 
