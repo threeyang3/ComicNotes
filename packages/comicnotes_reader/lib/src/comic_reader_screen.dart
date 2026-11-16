@@ -7,7 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kIsWeb, listEquals;
+    show defaultTargetPlatform, kIsWeb, listEquals, precisionErrorTolerance;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
@@ -252,7 +252,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       value: 1,
       duration: const Duration(milliseconds: 150),
     )..addStatusListener(_pageRevealStatusChanged);
-    _trackpadHomePull = AnimationController.unbounded(vsync: this);
+    _returnHomePull = AnimationController.unbounded(vsync: this);
+    _transform.addListener(_onZoomChanged);
     WidgetsBinding.instance.addObserver(this);
     _applyPreferences(widget.preferences);
     if (widget.onPageFrameReady != null) {
@@ -342,7 +343,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _clearRecentControlTap();
       _lastPageTapAt = null;
       _lastPageTapPosition = null;
-      _cancelTrackpadHomeGesture(immediately: true);
+      _cancelReturnHomeGesture(immediately: true);
     }
     if (!_applicationActive && mounted) setState(_stopPageTurn);
     _scheduleControlsHide();
@@ -772,7 +773,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (CNModalActivity.active.value) {
       _clearPageTap();
       _clearRecentControlTap();
-      _cancelTrackpadHomeGesture(immediately: true);
+      _cancelReturnHomeGesture(immediately: true);
     }
     _publishReadingPause();
     if (mounted) _scheduleControlsHide();
@@ -1001,8 +1002,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   int _spreadStart(int page) => _layoutEngine.spreadStartForPage(page);
 
+  bool get _isZoomed => _zoomScale > 1 + precisionErrorTolerance;
+
+  void _onZoomChanged() {
+    final scale = _transform.value.getMaxScaleOnAxis();
+    if (scale == _zoomScale) return;
+    setState(() => _zoomScale = scale);
+    if (_isZoomed) {
+      _trackpadCanTurn = false;
+      if (_returnHomeLayout != null || _returnHomeCompleting) {
+        _cancelReturnHomeGesture();
+      }
+    }
+  }
+
   void _zoom(double scale, {Offset? anchor}) {
-    if (scale > 1.01) _cancelTrackpadHomeGesture();
+    if (scale > 1 + precisionErrorTolerance) _cancelReturnHomeGesture();
     _stopPageTurn();
     _forgetAnchor();
     final target = scale.clamp(1.0, 4.0);
@@ -1113,7 +1128,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _changeDisplay(VoidCallback change, {bool savePreferences = true}) {
-    _cancelTrackpadHomeGesture(immediately: true);
+    _cancelReturnHomeGesture(immediately: true);
     _stopPageTurn(resumeReadAhead: false);
     _preservePosition();
     final previousPage = _page;
@@ -2130,12 +2145,13 @@ Shift + ↑ / ↓  左转／右转当前页
 
   Offset _trackpadPan = Offset.zero;
   bool _trackpadCanTurn = false;
-  static const _trackpadHomeThreshold = 80.0;
-  late final AnimationController _trackpadHomePull;
-  ReaderLayout? _trackpadHomeLayout;
-  bool _trackpadHomePullsDown = true;
-  bool _trackpadHomeDirectionLocked = false;
-  bool _trackpadHomeCompleting = false;
+  static const _returnHomeThreshold = 80.0;
+  late final AnimationController _returnHomePull;
+  ReaderLayout? _returnHomeLayout;
+  bool _returnHomePullsDown = true;
+  bool _returnHomeDirectionLocked = false;
+  bool _returnHomeCompleting = false;
+  int? _touchReturnHomePointer;
   StreamSubscription<Object?>? _trackpadHomeSubscription;
   static const _trackpadChannel = OptionalMethodChannel(
     'comicnotes/reader-gestures',
@@ -2160,97 +2176,122 @@ Shift + ↑ / ↓  左转／右转当前页
         _handleTrackpadHomeGesture,
       );
     } else {
-      _cancelTrackpadHomeGesture(immediately: true);
+      _cancelReturnHomeGesture(immediately: true);
       unawaited(_trackpadHomeSubscription?.cancel());
       _trackpadHomeSubscription = null;
     }
   }
 
-  bool get _canReturnHomeWithTrackpad =>
+  bool get _canReturnHomeWithGesture =>
       mounted &&
       _applicationActive &&
       !_readerInteractionBlocked &&
       !_openingPagePending &&
       !_fullscreen._opening &&
-      _zoomScale <= 1.01 &&
+      !_isZoomed &&
       _scrubPage == null &&
-      _pointersDown.isEmpty &&
       !_textInputFocused &&
       ModalRoute.isCurrentOf(context) != false;
 
   void _handleTrackpadHomeGesture(Object? event) {
     if (event case {'phase': 'began', 'x': final num x, 'y': final num y}) {
-      if (_trackpadHomeCompleting) return;
-      _cancelTrackpadHomeGesture(immediately: true);
-      if (!_canReturnHomeWithTrackpad) return;
+      if (_returnHomeCompleting) return;
+      _cancelReturnHomeGesture(immediately: true);
+      if (_pointersDown.isNotEmpty || !_canReturnHomeWithGesture) return;
       final box = _viewportBox;
       final point = Offset(x.toDouble(), y.toDouble());
       if (box != null &&
           (Offset.zero & box.size).contains(box.globalToLocal(point))) {
-        _trackpadHomeLayout = _layout;
-        _trackpadHomePullsDown = _layout == ReaderLayout.horizontal;
+        _startReturnHomeGesture();
       }
       return;
     }
-    if (_trackpadHomeLayout == null) return;
-    if (_trackpadHomeLayout != _layout || !_canReturnHomeWithTrackpad) {
-      _cancelTrackpadHomeGesture();
+    if (_returnHomeLayout == null) return;
+    if (_returnHomeLayout != _layout ||
+        _pointersDown.isNotEmpty ||
+        !_canReturnHomeWithGesture) {
+      _cancelReturnHomeGesture();
       return;
     }
     switch (event) {
       case {'phase': 'changed', 'dx': final num dx, 'dy': final num dy}:
-        final distance = (_trackpadHomePullsDown ? dy : dx).toDouble();
-        final cross = (_trackpadHomePullsDown ? dx : dy).abs();
-        if (!distance.isFinite || !cross.isFinite) return;
-        if (!_trackpadHomeDirectionLocked) {
-          if (distance <= -36 ||
-              (cross >= 36 && cross > distance.abs() * 1.5)) {
-            _cancelTrackpadHomeGesture();
-            return;
-          }
-          // Give a short diagonal or backward start room to settle into the
-          // return direction. Only take over paging once the pull is clear.
-          if (distance < 8 || distance < cross * 1.25) {
-            if (_trackpadHomePull.value != 0) _trackpadHomePull.value = 0;
-            return;
-          }
-          if (distance >= 24) {
-            _trackpadHomeDirectionLocked = true;
-            _trackpadCanTurn = false;
-          }
-        } else if (cross >= 48 && cross > distance.abs() * 1.8) {
-          _cancelTrackpadHomeGesture();
-          return;
-        }
-        final overshoot = math.max(0.0, distance - _trackpadHomeThreshold);
-        final offset =
-            distance.clamp(0.0, _trackpadHomeThreshold) +
-            math.min(overshoot * .32, 60);
-        if (_trackpadHomePull.value != offset) _trackpadHomePull.value = offset;
+        _updateReturnHomeGesture(Offset(dx.toDouble(), dy.toDouble()));
       case {'phase': 'ended'}:
-        final returnHome = widget.onReturnHome;
-        if (returnHome != null &&
-            _trackpadHomePull.value >= _trackpadHomeThreshold) {
-          _trackpadHomeLayout = null;
-          _trackpadHomeDirectionLocked = false;
-          unawaited(_completeTrackpadHomeGesture(returnHome));
-        } else {
-          _cancelTrackpadHomeGesture();
-        }
+        _finishReturnHomeGesture();
       case {'phase': 'cancelled'}:
-        _cancelTrackpadHomeGesture();
+        _cancelReturnHomeGesture();
     }
   }
 
-  void _cancelTrackpadHomeGesture({bool immediately = false}) {
-    _trackpadHomeLayout = null;
-    _trackpadHomeDirectionLocked = false;
-    _trackpadHomeCompleting = false;
-    if (_trackpadHomePull.value == 0) return;
-    if (immediately || MediaQuery.disableAnimationsOf(context)) {
-      _trackpadHomePull.value = 0;
+  void _startReturnHomeGesture() {
+    _returnHomeLayout = _layout;
+    _returnHomePullsDown = _layout == ReaderLayout.horizontal;
+  }
+
+  void _updateTouchReturnHome(PointerMoveEvent event, Offset start) {
+    if (event.pointer != _touchReturnHomePointer) return;
+    if (_rawPageTurnActive || !_canReturnHomeWithGesture) {
+      _cancelReturnHomeGesture();
+      return;
+    }
+    _updateReturnHomeGesture(event.localPosition - start);
+    if (_returnHomeDirectionLocked) _cancelRawPageTurn();
+  }
+
+  void _updateReturnHomeGesture(Offset delta) {
+    final distance = _returnHomePullsDown ? delta.dy : delta.dx;
+    final cross = (_returnHomePullsDown ? delta.dx : delta.dy).abs();
+    if (!distance.isFinite || !cross.isFinite) return;
+    if (!_returnHomeDirectionLocked) {
+      if (distance <= -36 || (cross >= 36 && cross > distance.abs() * 1.5)) {
+        _cancelReturnHomeGesture();
+        return;
+      }
+      // Give a short diagonal or backward start room to settle into the
+      // return direction. Only take over paging once the pull is clear.
+      if (distance < 8 || distance < cross * 1.25) {
+        if (_returnHomePull.value != 0) _returnHomePull.value = 0;
+        return;
+      }
+      if (distance >= 24) {
+        _returnHomeDirectionLocked = true;
+        _trackpadCanTurn = false;
+      }
+    } else if (cross >= 48 && cross > distance.abs() * 1.8) {
+      _cancelReturnHomeGesture();
+      return;
+    }
+    final overshoot = math.max(0.0, distance - _returnHomeThreshold);
+    final offset =
+        distance.clamp(0.0, _returnHomeThreshold) +
+        math.min(overshoot * .32, 60);
+    if (_returnHomePull.value != offset) _returnHomePull.value = offset;
+  }
+
+  void _finishReturnHomeGesture() {
+    final returnHome = widget.onReturnHome;
+    _touchReturnHomePointer = null;
+    if (returnHome != null &&
+        _canReturnHomeWithGesture &&
+        _returnHomePull.value >= _returnHomeThreshold) {
+      _returnHomeLayout = null;
+      _returnHomeDirectionLocked = false;
+      unawaited(_completeReturnHomeGesture(returnHome));
     } else {
-      _trackpadHomePull.animateTo(
+      _cancelReturnHomeGesture();
+    }
+  }
+
+  void _cancelReturnHomeGesture({bool immediately = false}) {
+    _touchReturnHomePointer = null;
+    _returnHomeLayout = null;
+    _returnHomeDirectionLocked = false;
+    _returnHomeCompleting = false;
+    if (_returnHomePull.value == 0) return;
+    if (immediately || MediaQuery.disableAnimationsOf(context)) {
+      _returnHomePull.value = 0;
+    } else {
+      _returnHomePull.animateTo(
         0,
         duration: const Duration(milliseconds: 190),
         curve: Curves.easeOutCubic,
@@ -2258,46 +2299,46 @@ Shift + ↑ / ↓  左转／右转当前页
     }
   }
 
-  Future<void> _completeTrackpadHomeGesture(VoidCallback returnHome) async {
-    _trackpadHomeCompleting = true;
+  Future<void> _completeReturnHomeGesture(VoidCallback returnHome) async {
+    _returnHomeCompleting = true;
     try {
       if (!MediaQuery.disableAnimationsOf(context)) {
-        await _trackpadHomePull
+        await _returnHomePull
             .animateTo(
-              _trackpadHomeThreshold + 76,
+              _returnHomeThreshold + 76,
               duration: const Duration(milliseconds: 135),
               curve: Curves.easeInCubic,
             )
             .orCancel;
       }
-      if (_canReturnHomeWithTrackpad) {
+      if (_pointersDown.isEmpty && _canReturnHomeWithGesture) {
         await _closeReader(onClose: returnHome);
       }
     } on TickerCanceled {
       return;
     } finally {
-      if (mounted && !_leavingReader && _trackpadHomeCompleting) {
-        _cancelTrackpadHomeGesture();
+      if (mounted && !_leavingReader && _returnHomeCompleting) {
+        _cancelReturnHomeGesture();
       }
     }
   }
 
-  Widget _trackpadHomeTransition(Widget child) => AnimatedBuilder(
-    animation: _trackpadHomePull,
+  Widget _returnHomeTransition(Widget child) => AnimatedBuilder(
+    animation: _returnHomePull,
     child: child,
     builder: (context, child) {
-      final distance = _trackpadHomePull.value;
-      final down = _trackpadHomePullsDown;
+      final distance = _returnHomePull.value;
+      final down = _returnHomePullsDown;
       return ClipRect(
         clipBehavior: distance > 0 ? Clip.hardEdge : Clip.none,
         child: Stack(
           fit: StackFit.expand,
           children: [
             if (distance > 0)
-              _TrackpadHomeIndicator(
+              _ReturnHomeIndicator(
                 down: down,
                 distance: distance,
-                progress: (distance / _trackpadHomeThreshold).clamp(0, 1),
+                progress: (distance / _returnHomeThreshold).clamp(0, 1),
               ),
             Transform.translate(
               key: const ValueKey('reader-return-surface'),
@@ -2314,15 +2355,15 @@ Shift + ↑ / ↓  左转／右转当前页
   void _trackpadStart(PointerPanZoomStartEvent event) {
     _trackpadPan = Offset.zero;
     _trackpadCanTurn =
-        !_trackpadHomeDirectionLocked &&
+        !_returnHomeDirectionLocked &&
         !_annotationMode &&
-        _zoomScale <= 1.01 &&
+        !_isZoomed &&
         _layout != ReaderLayout.continuous;
   }
 
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
     _trackpadPan = event.pan;
-    if ((event.scale - 1).abs() > .02 || _zoomScale > 1.01 || _annotationMode) {
+    if ((event.scale - 1).abs() > .02 || _isZoomed || _annotationMode) {
       _trackpadCanTurn = false;
     }
   }
@@ -2330,7 +2371,7 @@ Shift + ↑ / ↓  左转／右转当前页
   void _trackpadEnd(PointerPanZoomEndEvent event) {
     final allowed = _trackpadCanTurn;
     _trackpadCanTurn = false;
-    if (!allowed || _annotationMode || _zoomScale > 1.01) return;
+    if (!allowed || _annotationMode || _isZoomed) return;
     final horizontal = _layout == ReaderLayout.horizontal;
     final distance = horizontal ? _trackpadPan.dx : _trackpadPan.dy;
     final cross = horizontal ? _trackpadPan.dy : _trackpadPan.dx;
@@ -2426,7 +2467,9 @@ Shift + ↑ / ↓  左转／右转当前页
         key: const ValueKey('reader-trackpad'),
         behavior: HitTestBehavior.opaque,
         onPointerDown: (event) {
-          if (event.buttons != kPrimaryButton || _pageTapPointer != null) {
+          if (event.buttons != kPrimaryButton ||
+              _pageTapPointer != null ||
+              _pointersDown.isNotEmpty) {
             _pageTapMoved = true;
             _clearRecentControlTap();
             _cancelRawPageTurn();
@@ -2438,6 +2481,14 @@ Shift + ↑ / ↓  左转／右转当前页
           _pageTapStartedAt = event.timeStamp;
           _pageTapMoved = false;
           _startRawPageTurnCandidate(event);
+          if (event.kind == PointerDeviceKind.touch &&
+              _isNativeIPad &&
+              widget.onReturnHome != null &&
+              _canReturnHomeWithGesture) {
+            _cancelReturnHomeGesture(immediately: true);
+            _touchReturnHomePointer = event.pointer;
+            _startReturnHomeGesture();
+          }
         },
         onPointerMove: (event) {
           if (event.pointer != _pageTapPointer || _pageTapStart == null) return;
@@ -2448,6 +2499,7 @@ Shift + ↑ / ↓  左转／右转当前页
             _clearRecentControlTap();
           }
           _updateRawPageTurn(event);
+          _updateTouchReturnHome(event, _pageTapStart!);
         },
         onPointerUp: (event) {
           _finishRawPageTurn(event);
@@ -2475,16 +2527,13 @@ Shift + ↑ / ↓  左转／右转当前页
                 transformationController: _transform,
                 minScale: 1,
                 maxScale: 4,
-                panEnabled: !_annotationMode && _zoomScale > 1.01,
+                panEnabled: !_annotationMode && _isZoomed,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
                   if (_pageTurnFrame != null && !_rawPageTurnActive)
                     _stopPageTurn();
                   _forgetAnchor();
                   _scheduleRestore();
-                  final scale = _transform.value.getMaxScaleOnAxis();
-                  if ((scale - _zoomScale).abs() > .01)
-                    setState(() => _zoomScale = scale);
                 },
                 child: SizedBox(
                   width: constraints.maxWidth,
@@ -2560,8 +2609,8 @@ Shift + ↑ / ↓  左转／右转当前页
     _forgetAnchor();
     setState(() {
       _page = page;
-      _transform.value = Matrix4.identity();
       _zoomScale = 1;
+      _transform.value = Matrix4.identity();
       _splitHalf = initialSplitHalf;
       _currentPageIsWide = _isSplitPage(page);
       if (_layout == ReaderLayout.continuous) _continuousOrigin = page;
@@ -2663,7 +2712,7 @@ Shift + ↑ / ↓  左转／右转当前页
   ReaderCurlFrame? _captureTurnFrame() {
     if (!_applicationActive ||
         _annotationMode ||
-        _zoomScale > 1.01 ||
+        _isZoomed ||
         _volumeBusy ||
         _leavingReader ||
         (_pageTurnMemoryPressure?.elapsed ?? const Duration(seconds: 30)) <
@@ -2814,7 +2863,7 @@ Shift + ↑ / ↓  左转／右转当前页
       _canCapture &&
       !_annotationMode &&
       !_interactivePageTurnCompleting &&
-      _zoomScale <= 1.01 &&
+      !_isZoomed &&
       _layout != ReaderLayout.continuous &&
       (!_atFirstStep || !_atLastStep || _hasVolumeEnd);
 
@@ -3213,7 +3262,7 @@ Shift + ↑ / ↓  左转／右转当前页
 
   bool _canTapPageTurn(PointerDeviceKind kind) =>
       _canTapForFocusMode &&
-      _zoomScale <= 1.01 &&
+      !_isZoomed &&
       _layout != ReaderLayout.continuous &&
       (!_usesSpreads || (_isNativeIPad && kind == PointerDeviceKind.touch));
 
@@ -3270,7 +3319,7 @@ Shift + ↑ / ↓  左转／右转当前页
         _tapRevealedControls = first.revealed;
         _hoverControls = first.hovered;
       });
-      _zoom(_zoomScale > 1.01 ? 1 : 2, anchor: position);
+      _zoom(_isZoomed ? 1 : 2, anchor: position);
       _scheduleControlsHide();
       return;
     }
@@ -3443,20 +3492,28 @@ Shift + ↑ / ↓  左转／右转当前页
         },
         child: Listener(
           onPointerDown: (event) {
-            _cancelTrackpadHomeGesture();
+            if (event.pointer != _touchReturnHomePointer) {
+              _cancelReturnHomeGesture();
+            }
             _pointersDown.add(event.pointer);
             _cancelControlsHide();
           },
           onPointerUp: (event) {
             _pointersDown.remove(event.pointer);
+            if (event.pointer == _touchReturnHomePointer) {
+              _finishReturnHomeGesture();
+            }
             _hoverAtReaderEdge(event, constraints.biggest);
             _scheduleControlsHide();
           },
           onPointerCancel: (event) {
             _pointersDown.remove(event.pointer);
+            if (event.pointer == _touchReturnHomePointer) {
+              _cancelReturnHomeGesture();
+            }
             _scheduleControlsHide();
           },
-          child: _trackpadHomeTransition(child),
+          child: _returnHomeTransition(child),
         ),
       ),
     ),
@@ -3607,7 +3664,7 @@ Shift + ↑ / ↓  左转／右转当前页
     if (_canCancelOpening) widget.onCancelOpening?.call();
     _releasePageTurn();
     _pageReveal.dispose();
-    _trackpadHomePull.dispose();
+    _returnHomePull.dispose();
     _transform.dispose();
     _focusNode.dispose();
     _pageController.dispose();
@@ -3873,7 +3930,7 @@ Shift + ↑ / ↓  左转／右转当前页
                                           ComicReadingDirection.rightToLeft,
                                   physics:
                                       _annotationMode ||
-                                          _zoomScale > 1.01 ||
+                                          _isZoomed ||
                                           stepGestures
                                       ? const NeverScrollableScrollPhysics()
                                       : const AlwaysScrollableScrollPhysics(),
@@ -4263,8 +4320,8 @@ Shift + ↑ / ↓  左转／右转当前页
       _animatedPosition == null &&
       _scrubPage == null &&
       _pageTapPointer == null &&
-      !_trackpadHomeDirectionLocked &&
-      !_trackpadHomeCompleting &&
+      !_returnHomeDirectionLocked &&
+      !_returnHomeCompleting &&
       ModalRoute.isCurrentOf(context) != false;
 
   Future<void> _showClickedPageMenu(Offset point) async {
@@ -5007,9 +5064,7 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   Widget _continuousPages(Map<PageId, List<NormalizedRect>> pageRegions) {
-    final physics = _zoomScale > 1.01
-        ? const NeverScrollableScrollPhysics()
-        : null;
+    final physics = _isZoomed ? const NeverScrollableScrollPhysics() : null;
     // Short placeholders can mount pages that will end up offscreen after
     // the opening image is decoded. Keep the target's slot and scroll anchor.
     final limitOpeningPages = _canCancelOpening && !_sourceCentered;
@@ -5350,8 +5405,8 @@ enum ReaderFit {
   };
 }
 
-class _TrackpadHomeIndicator extends StatelessWidget {
-  const _TrackpadHomeIndicator({
+class _ReturnHomeIndicator extends StatelessWidget {
+  const _ReturnHomeIndicator({
     required this.down,
     required this.distance,
     required this.progress,
