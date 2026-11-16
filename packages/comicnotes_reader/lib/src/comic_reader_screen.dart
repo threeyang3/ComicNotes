@@ -2046,7 +2046,11 @@ Shift + ↑ / ↓  左转／右转当前页
         _selectPreset(preset);
         return;
       case 'picture':
-        unawaited(_openPictureTools());
+        unawaited(
+          _openPictureTools().whenComplete(() {
+            if (mounted && _isZoomed) _schedulePageDetail();
+          }),
+        );
         return;
       case 'editorial':
         unawaited(_editDocument());
