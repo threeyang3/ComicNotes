@@ -41,9 +41,27 @@ SerializationEvidence? parseWikiSerialization(
   DocumentFragment document, {
   required DateTime today,
 }) {
-  for (final box in document.querySelectorAll('.infobox, .moe-infobox')) {
-    final fields = <String, String>{};
+  final fields = wikiMangaInfoboxFields(document);
+  return fields == null
+      ? null
+      : _fromFields({
+          for (final (key, cell) in fields) key: _text(cell),
+        }, today);
+}
+
+/// Returns the original manga fields in article order, preserving their markup.
+List<(String, Element)>? wikiMangaInfoboxFields(
+  DocumentFragment document, {
+  bool primaryWikipediaOnly = false,
+}) {
+  final selector = primaryWikipediaOnly
+      ? '.infobox,h2'
+      : '.infobox,.moe-infobox';
+  for (final box in document.querySelectorAll(selector)) {
+    if (box.localName == 'h2') return null;
+    final fields = <(String, Element)>[];
     if (box.classes.contains('moe-infobox')) {
+      if (primaryWikipediaOnly) continue;
       // Moegirl also uses this box for novels. Verify the primary work type in
       // its adjacent introduction before reading the explicitly named field.
       var next = box.nextElementSibling;
@@ -56,7 +74,7 @@ SerializationEvidence? parseWikiSerialization(
           : box.children;
       for (final row in rows) {
         if (row.children.length != 2) continue;
-        fields[_text(row.children.first)] = _text(row.children.last);
+        fields.add((_text(row.children.first), row.children.last));
       }
     } else if (box.localName == 'table') {
       var manga = false;
@@ -72,26 +90,31 @@ SerializationEvidence? parseWikiSerialization(
           final heading = _text(cells.single);
           if (RegExp(r'^(?:漫画|漫畫)(?:$|[：:])').hasMatch(heading)) {
             if (foundManga) break;
+            if (primaryWikipediaOnly && _secondaryWork.hasMatch(heading)) {
+              return null;
+            }
             foundManga = manga = true;
-          } else if (manga &&
-              RegExp(
-                r'^(?:電視|电视|电影|電影|动画|動畫|小说|小說|輕小說|轻小说|遊戲|游戏|OVA|OAD)',
-              ).hasMatch(heading)) {
-            break;
+          } else if (_otherMedium.hasMatch(heading)) {
+            if (manga) break;
+            if (primaryWikipediaOnly) return null;
           }
         } else if (manga && cells.length == 2) {
-          fields[_text(cells.first)] = _text(cells.last);
+          fields.add((_text(cells.first), cells.last));
         }
       }
       if (!foundManga) continue;
     } else {
       continue;
     }
-    // Only the primary manga block supplies status, not a sequel or adaptation.
-    return _fromFields(fields, today);
+    return fields;
   }
   return null;
 }
+
+final _otherMedium = RegExp(
+  r'^(?:電視|电视|电影|電影|[劇剧][場场]版|真人|动画|動畫|小说|小說|輕小說|轻小说|遊戲|游戏|OVA|OAD)',
+);
+final _secondaryWork = RegExp(r'外[傳传]|前[傳传]|番外|[續续]作|衍生|改[編编]');
 
 bool _mangaIntroduction(String text) {
   final statement = RegExp(r'(?:是|為|为|由)(.*)').firstMatch(text)?[1];

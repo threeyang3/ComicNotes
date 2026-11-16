@@ -76,12 +76,13 @@ class LibraryPageTools extends StatelessWidget {
     required this.onSources,
     required this.onSearch,
     required this.actions,
+    this.onReceiveFromComputer,
     this.search,
   });
 
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd, onSearch;
-  final VoidCallback? onSources;
+  final VoidCallback? onSources, onReceiveFromComputer;
   final List<Widget> actions;
   final Widget? search;
 
@@ -119,6 +120,7 @@ class LibraryPageTools extends StatelessWidget {
         onImportFolder: onImportFolder,
         onAdd: onAdd,
         onSources: onSources,
+        onReceiveFromComputer: onReceiveFromComputer,
         style: style,
         iconSize: 22,
         position: PopupMenuPosition.under,
@@ -216,6 +218,7 @@ Widget _importMenu({
   required VoidCallback onImportFolder,
   required VoidCallback onAdd,
   required VoidCallback? onSources,
+  VoidCallback? onReceiveFromComputer,
   required ButtonStyle style,
   required double iconSize,
   PopupMenuPosition? position,
@@ -231,6 +234,8 @@ Widget _importMenu({
         onImport();
       case 'folder':
         onImportFolder();
+      case 'computer':
+        onReceiveFromComputer?.call();
       case 'record':
         onAdd();
       case 'cloud':
@@ -240,6 +245,8 @@ Widget _importMenu({
   itemBuilder: (_) => [
     const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
     const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
+    if (onReceiveFromComputer != null)
+      const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
     if (onSources != null)
       const PopupMenuItem(value: 'cloud', child: Text('从网盘添加…')),
     const PopupMenuDivider(),

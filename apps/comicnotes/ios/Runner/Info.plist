@@ -109,6 +109,6 @@
   <key>NSPhotoLibraryAddUsageDescription</key>
   <string>仅在你选择存入相册时，将漫画页面或摘录图片保存到相册；不会读取你的照片。</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>连接你主动配置的局域网书库或 WebDAV 服务，以读取和同步自己的漫画资料。</string>
+  <string>用于从同一网络的电脑接收漫画，或连接你主动配置的局域网书库和 WebDAV 服务。</string>
 </dict>
 </plist>

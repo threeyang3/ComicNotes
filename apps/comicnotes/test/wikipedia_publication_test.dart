@@ -327,4 +327,95 @@ void main() {
     expect(unspecified.ranges, isEmpty);
     expect(unspecified.reasons.single, contains('无法区分漫画单行本'));
   });
+
+  test('reads an explicitly labelled original-market infobox count', () {
+    final parsed = WikipediaPublicationParser.parse(
+      _countBox('''
+        <span class="flagicon"><a title="日本"><img alt="Flag.svg"></a></span>
+        １４卷<small>（截至2026年9月<span style="display:none"> (2026-09)</span>）</small><br>
+        台灣：12卷（2026年10月）<br>馬來西亞：10卷
+      '''),
+      today: today,
+    );
+    final range = parsed.ranges.single;
+    expect(range.isJapaneseOriginal, isTrue);
+    expect(range.japaneseVolumeCount, 14);
+    expect(range.records, isEmpty);
+    expect(range.highestReleasedVolume, isNull);
+    expect(range.reportedCount!.field, '冊數');
+    expect(range.reportedCount!.value, '日本 １４卷（截至2026年9月）');
+    final restored = WikipediaPublicationRange.fromJson(range.toJson());
+    expect(restored.key, range.key);
+    expect(restored.toJson(), range.toJson());
+  });
+
+  test('uses only the ordinary original among displayed editions', () {
+    final parsed = WikipediaPublicationParser.parse(
+      '<p>《某作品》是一部日本運動漫畫。</p>'
+      '${_countBox('全31冊<br>全24冊（完全版）<br>全20冊（再編版）')}',
+      today: today,
+    );
+    expect(parsed.ranges.single.japaneseVolumeCount, 31);
+    final dated = WikipediaPublicationParser.parse(
+      _countBox('108冊（2026年10月1日出版）', publisher: '甲出版社（日本）'),
+      today: today,
+    );
+    expect(dated.ranges.single.japaneseVolumeCount, 108);
+  });
+
+  test('an incomplete date table can use the original infobox count', () {
+    const table = '''
+      <h2>出版書籍</h2><table>
+        <tr><th rowspan="2">卷號</th><th>日本 甲出版社</th></tr>
+        <tr><th>發售日期</th></tr>
+        <tr><td>1</td><td>2024年1月1日</td></tr>
+        <tr><td>3</td><td>2024年1月3日</td></tr>
+      </table>''';
+    final infobox = _countBox('日本：已出版3卷');
+    final incomplete = WikipediaPublicationParser.parse(
+      '$infobox$table',
+      today: today,
+    );
+    expect(incomplete.ranges.last.reportedCount!.count, 3);
+    expect(incomplete.ranges.first.japaneseVolumeCount, isNull);
+    final complete = WikipediaPublicationParser.parse(
+      '$infobox${table.replaceFirst('<td>3</td>', '<td>2</td>')}',
+      today: today,
+    );
+    expect(complete.ranges.single.japaneseVolumeCount, 2);
+    expect(complete.ranges.single.reportedCount, isNull);
+  });
+
+  test('rejects unspecified, conflicting, scheduled and adaptation counts', () {
+    for (final html in [
+      _countBox('20卷'),
+      _countBox('全15卷（完全版）', publisher: '日本：甲出版社'),
+      _countBox('日本：20卷<br>日本：21卷'),
+      _countBox('19卷<br>20卷', publisher: '日本：甲出版社'),
+      _countBox('日本：20卷（預定）'),
+      _countBox('日本：20卷（2026年12月）'),
+      _countBox('日本：20卷（2026年10月32日）'),
+      _countBox('日本：累計發行1000萬冊'),
+      _countBox('日本：20卷', before: '電視動畫'),
+      _countBox('日本：20卷', medium: '漫畫：外傳'),
+      '<h2>外傳</h2>${_countBox('日本：20卷')}',
+    ]) {
+      final parsed = WikipediaPublicationParser.parse(html, today: today);
+      expect(parsed.ranges, isEmpty, reason: html);
+    }
+  });
 }
+
+String _countBox(
+  String count, {
+  String? publisher,
+  String? before,
+  String medium = '漫畫',
+}) =>
+    '''<table class="infobox">
+      ${before == null ? '' : '<tr><th colspan="2">$before</th></tr>'}
+      <tr><th colspan="2">$medium</th></tr>
+      ${publisher == null ? '' : '<tr><th>出版社</th><td>$publisher</td></tr>'}
+      <tr><th>冊數</th><td>$count</td></tr>
+      <tr><th colspan="2">電視動畫</th></tr><tr><th>話數</th><td>全12話</td></tr>
+    </table>''';

@@ -13,6 +13,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -89,6 +90,34 @@ void main() {
     expect(find.text('未找到普通单行本出版表。'), findsOneWidget);
     expect(find.text('查看维基原文'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('an original count is preselected and saved with its basis', (
+    tester,
+  ) async {
+    final fixture = _Fixture(client: _ReportedCountClient());
+    addTearDown(fixture.dispose);
+    await _open(tester, fixture, size: const Size(880, 800));
+    await tester.tap(find.text('关联出版来源…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextField),
+      'https://zh.wikipedia.org/wiki/測試作品',
+    );
+    await tester.pump();
+    await tester.tap(find.text('获取条目'));
+    await tester.pumpAndSettle();
+    expect(find.text('预览：12 卷'), findsOneWidget);
+    expect(find.text('卷数依据：冊數 · 日本：12卷'), findsOneWidget);
+    await tester.tap(find.text('确认并保存'));
+    await tester.pumpAndSettle();
+    expect(fixture.service.publicationVolumeCount('work'), 12);
+    expect(find.byKey(_confirmedCount), findsOneWidget);
+    expect(find.text('逐卷发行记录'), findsNothing);
+    await tester.tap(find.text('资料详情'));
+    await tester.pumpAndSettle();
+    expect(find.text('冊數 · 日本：12卷'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -304,7 +333,7 @@ Future<void> _capture(WidgetTester tester, GlobalKey key, String name) async {
 }
 
 class _Fixture {
-  _Fixture() {
+  _Fixture({WikipediaPublicationClient? client}) {
     catalog = SqliteLibraryCatalog(db);
     catalog.add(
       LibraryEntry(
@@ -323,6 +352,7 @@ class _Fixture {
     );
     service = WikipediaPublicationService(
       db,
+      client: client,
       now: () => DateTime.utc(2026, 11, 8),
     );
     store = DiscoveryStore(db);
@@ -394,6 +424,21 @@ class _Fixture {
     model.dispose();
     db.dispose();
   }
+}
+
+class _ReportedCountClient implements WikipediaPublicationClient {
+  @override
+  Future<WikipediaPage> fetch({
+    String? link,
+    int? pageId,
+    CancellationToken? cancellation,
+  }) async => const WikipediaPage(
+    identity: WikipediaPageIdentity(pageId: 42, title: '測試作品'),
+    revision: 1,
+    html: '''
+<table class="infobox"><tr><th colspan="2">漫畫</th></tr>
+<tr><th>冊數</th><td>日本：12卷</td></tr></table>''',
+  );
 }
 
 class _UnusedMetadata implements SeriesMetadataProvider {

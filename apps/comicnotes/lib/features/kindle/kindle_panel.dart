@@ -9,7 +9,10 @@ import 'kindle_epub.dart';
 import 'kindle_mail.dart';
 import 'kindle_options.dart';
 
-Future<void> showKindleSettings(KindleMail mail) async {
+Future<void> showKindleSettings(
+  KindleMail mail, {
+  bool parentSettings = false,
+}) async {
   KindleMailSettings? saved;
   try {
     saved = await mail.read();
@@ -125,7 +128,7 @@ Future<void> showKindleSettings(KindleMail mail) async {
 
   panel = CNNativePanel(
     title: '发送到 Kindle',
-    parentSettings: true,
+    parentSettings: parentSettings,
     items: fields(),
     onAction: (id, value) async {
       if (busy) return;

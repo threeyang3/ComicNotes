@@ -12,6 +12,8 @@ import 'settings_catalog.dart';
 import 'settings_category.dart';
 import 'settings_status.dart';
 
+typedef NativeSettingsAction = FutureOr<void> Function();
+
 /// AppKit and Flutter are presenters; neither owns a second preference store.
 class NativeSettingsController with WidgetsBindingObserver {
   NativeSettingsController({
@@ -43,14 +45,19 @@ class NativeSettingsController with WidgetsBindingObserver {
 
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final FutureOr<void> Function()? onAccounts, onBangumi, onKindle;
-  final VoidCallback? onBackup, onNotes;
-  final VoidCallback? onBaiduUpload,
+  final NativeSettingsAction? onAccounts,
+      onBangumi,
+      onKindle,
+      onBackup,
+      onNotes;
+  final NativeSettingsAction? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
       onAgentSettings,
       onLocalStorage;
-  final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
+  final NativeSettingsAction? onFileAssociations,
+      onICloudDriveSync,
+      onLibraryFolders;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -61,7 +68,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   String? _sent;
   Map<String, Object?>? _currentSnapshot;
 
-  Map<String, VoidCallback?> get _actions => {
+  Map<String, NativeSettingsAction?> get _actions => {
     'accounts': onAccounts,
     'bangumi': onBangumi,
     'kindle': onKindle,
@@ -176,16 +183,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       if (callback == null) {
         throw PlatformException(code: 'unavailable', message: '此操作当前不可用');
       }
-      switch (args['id']) {
-        case 'accounts':
-          await onAccounts?.call();
-        case 'bangumi':
-          await onBangumi?.call();
-        case 'kindle':
-          await onKindle?.call();
-        default:
-          callback();
-      }
+      await callback();
       return null;
     }
     if (call.method != 'change') throw MissingPluginException();

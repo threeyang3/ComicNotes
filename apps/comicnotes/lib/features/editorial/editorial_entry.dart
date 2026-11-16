@@ -84,6 +84,7 @@ Future<EditorialResult?> openLibraryEditorial(
   required Future<ComicDocument> Function(DocumentId) openDocument,
   List<MetadataSuggestion> suggestions = const [],
   NativeEditorial? native,
+  bool startInMetadata = false,
 }) async {
   ComicDocument? opened;
   var readable = true;
@@ -115,6 +116,7 @@ Future<EditorialResult?> openLibraryEditorial(
         0,
         opened.pageCount - 1,
       ),
+      startInMetadata: startInMetadata,
     );
   } catch (error) {
     if (context.mounted) {

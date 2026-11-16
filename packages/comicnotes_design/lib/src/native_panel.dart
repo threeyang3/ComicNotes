@@ -57,6 +57,9 @@ class CNNativePanel {
   Future<String?> directory(String prompt) =>
       _channel.invokeMethod<String>('directory', {'prompt': prompt});
 
+  Future<String?> file(String prompt, {required String extension}) => _channel
+      .invokeMethod<String>('file', {'prompt': prompt, 'extension': extension});
+
   Future<void> close([String? result]) async {
     if (_open) await _channel.invokeMethod<void>('close', {'result': result});
   }
