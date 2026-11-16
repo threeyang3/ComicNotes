@@ -112,7 +112,7 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 | EPUB | 以位图图片为主的漫画；不提供文字书重排或任意 CSS 排版 |
 | MOBI | 未加密的经典 MOBI 6 图片漫画；不支持 KF8-only／AZW3、HUFF/CDIC 与 DRM |
 
-Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0。较旧系统和 Intel 兼容性以随包说明为准。iPad 私有测试包面向 iPadOS 15 及以上的 arm64 iPad，需要签名后安装。iPad 与 Mac 共用书库、阅读和笔记工作区，当前 iPad 支持 CBZ、图片 EPUB 和经典图片 MOBI。主分支已可从「文件」直接读取原位置的漫画。[iPad 安装与平台差异](docs/guide/getting-started.md#ipados-私有测试)
+Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0。较旧系统和 Intel 兼容性以随包说明为准。iPad 私有测试包面向 iPadOS 15 及以上的 arm64 iPad，需要签名后安装。iPad 与 Mac 共用书库、阅读和笔记工作区，iPad 支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI。主分支已可从「文件」直接读取原位置的漫画。[iPad 安装与平台差异](docs/guide/getting-started.md#ipados-私有测试)
 
 ## 数据、同步与更新
 

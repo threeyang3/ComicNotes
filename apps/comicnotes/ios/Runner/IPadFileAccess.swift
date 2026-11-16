@@ -130,7 +130,7 @@ final class IPadFileAccess: NSObject, UIDocumentPickerDelegate {
         result(FlutterError(code: "busy", message: "请关闭当前文件选择窗口后重试", details: nil)); return
       }
       let folder = call.method == "pickFolder"
-      let types: [UTType] = folder ? [.folder] : ["cbz", "epub", "mobi", "json"].compactMap { UTType(filenameExtension: $0) }
+      let types: [UTType] = folder ? [.folder] : [.pdf] + ["cbz", "epub", "mobi", "json"].compactMap { UTType(filenameExtension: $0) }
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
       picker.allowsMultipleSelection = !folder
       picker.delegate = self

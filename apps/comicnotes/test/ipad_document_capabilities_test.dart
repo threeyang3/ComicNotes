@@ -23,29 +23,33 @@ import 'remote_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('iPad blocks PDF without changing the default desktop capabilities', () {
+  test('the shared Apple capability enables reading and queueing PDF', () {
     for (final format in [
       DocumentFormat.cbz,
       DocumentFormat.epub,
       DocumentFormat.mobi,
     ]) {
-      expect(DocumentCapabilities.ipad.supports(format), isTrue);
+      expect(DocumentCapabilities.withoutPdf.supports(format), isTrue);
     }
     expect(DocumentCapabilities.all.supports(DocumentFormat.pdf), isTrue);
-    expect(DocumentCapabilities.ipad.supports(DocumentFormat.pdf), isFalse);
-    const error = DocumentCapabilityException(
-      DocumentCapabilities.ipadPdfUnavailable,
+    expect(supportsQueuedDownload(DocumentFormat.pdf), isTrue);
+    expect(
+      DocumentCapabilities.withoutPdf.supports(DocumentFormat.pdf),
+      isFalse,
     );
-    expect(sourceMessage(error), DocumentCapabilities.ipadPdfUnavailable);
-    expect(downloadQueueReason(error.code), error.message);
+    const error = DocumentCapabilityException(
+      DocumentCapabilities.pdfUnavailable,
+    );
+    expect(sourceMessage(error), DocumentCapabilities.pdfUnavailable);
+    expect(downloadQueueReason(error.code), '此任务上次因设备格式限制暂停，可以重试');
     expect(const LocalDocumentFactory().capabilities, DocumentCapabilities.all);
   });
 
   test(
-    'iPad factory rejects direct PDF open and inspection before reading',
+    'a host without PDF rejects direct open and inspection before reading',
     () async {
       const factory = LocalDocumentFactory(
-        capabilities: DocumentCapabilities.ipad,
+        capabilities: DocumentCapabilities.withoutPdf,
       );
       final source = _UnusedDataSource();
       await expectLater(
@@ -74,7 +78,7 @@ void main() {
 
   for (final pageCount in [0, 3]) {
     test(
-      'iPad preserves a $pageCount-page PDF without preparing or opening it',
+      'a host without PDF preserves a $pageCount-page entry without preparing it',
       () async {
         final remote = RemoteFixture(Uint8List(0));
         final registry = SourceRegistry([remote]);
@@ -88,7 +92,7 @@ void main() {
             catalog: catalog,
             validateFirstPage: checkImage,
           ),
-          capabilities: DocumentCapabilities.ipad,
+          capabilities: DocumentCapabilities.withoutPdf,
           openRaw: (_) async {
             rawOpens++;
             throw StateError('unsupported PDF reached the native opener');
@@ -116,7 +120,7 @@ void main() {
         expect(preparations.isReading, isFalse);
         expect(
           preparations.status(entry.document),
-          DocumentCapabilities.ipadPdfUnavailable,
+          DocumentCapabilities.pdfUnavailable,
         );
         expect(
           [rawOpens, previewOpens, remote.stats, remote.opens, remote.reads],
@@ -149,7 +153,7 @@ void main() {
           usage: fixture.usage,
           validateImage: checkImage,
           catalog: fixture.catalog,
-          validateFormat: DocumentCapabilities.ipad.requireSupported,
+          validateFormat: DocumentCapabilities.withoutPdf.requireSupported,
         );
         final store = SqliteDownloadQueueStore(fixture.db);
         store.save([
@@ -196,7 +200,7 @@ void main() {
     );
   }
 
-  testWidgets('iPad explains PDF rows and excludes them from folder imports', (
+  testWidgets('a host without PDF explains rows and excludes folder imports', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1100, 800);
@@ -256,14 +260,14 @@ void main() {
         home: Scaffold(
           body: SourcesScreen(
             controller: sources,
-            capabilities: DocumentCapabilities.ipad,
+            capabilities: DocumentCapabilities.withoutPdf,
             onShow: (_) => fail('PDF must not launch a reader'),
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(DocumentCapabilities.ipadPdfUnavailable), findsOneWidget);
+    expect(find.text(DocumentCapabilities.pdfUnavailable), findsOneWidget);
     expect(find.byType(Checkbox), findsOneWidget);
     final existingAction = tester.widget<TextButton>(
       find.widgetWithText(TextButton, '在书库显示'),

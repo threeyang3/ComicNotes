@@ -79,6 +79,32 @@ class RunnerTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: original), replacement)
   }
 
+  func testApprovedPDFReferenceReopensAndReadsOriginalBytes() async throws {
+    let files = FileManager.default
+    let workspace = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: workspace, withIntermediateDirectories: true)
+    addTeardownBlock { try FileManager.default.removeItem(at: workspace) }
+    let library = workspace.appendingPathComponent("Library", isDirectory: true)
+    let original = workspace.appendingPathComponent("volume.PDF")
+    let bytes = Data("%PDF-1.7\n".utf8)
+    try bytes.write(to: original)
+
+    let inbox = ManjianLocalFilesInbox()
+    let pickerLease = try XCTUnwrap(inbox.retain([original], canReference: true)?["lease"] as? String)
+    let selection = try XCTUnwrap(inbox.selection(for: pickerLease))
+    let store = IPadOriginalFiles(libraryDirectory: library, container: workspace)
+    let locator = try await complete { store.create(path: original.path, selection: selection, completion: $0) }
+    inbox.release(pickerLease)
+
+    let reopened = IPadOriginalFiles(libraryDirectory: library, container: workspace)
+    let opened = try await complete { reopened.open(locator, completion: $0) }
+    XCTAssertEqual(URL(fileURLWithPath: opened.path).resolvingSymlinksInPath(), original.resolvingSymlinksInPath())
+    XCTAssertEqual(opened.size, bytes.count)
+    let read = try await complete { reopened.read(opened.lease, offset: 0, length: bytes.count, completion: $0) }
+    XCTAssertEqual(read, bytes)
+    let _: Void = try await complete { reopened.close(opened.lease, completion: $0) }
+  }
+
   private func complete<Value>(
     _ operation: (@escaping (Result<Value, Error>) -> Void) -> Void
   ) async throws -> Value {

@@ -62,13 +62,27 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
     return 'pdf-range-v1:${sha256.convert(builder.takeBytes())}$suffix';
   }
 
+  static Stream<Uint8List> _fileChunks(RandomAccessDataSource source) async* {
+    const chunkSize = 256 * 1024;
+    final length = await source.length();
+    for (var offset = 0; offset < length; offset += chunkSize) {
+      final remaining = length - offset;
+      yield await source.readExact(
+        offset,
+        remaining < chunkSize ? remaining : chunkSize,
+      );
+    }
+  }
+
   /// Preflight reads share the parser's range cache. The optional preflight
   /// cancellation token owns only the validation step.
+  /// A bookmarked local original uses the same full hash as its managed copy.
   static Future<PdfComicDocument> openRemote(
     RandomAccessDataSource source, {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
+    bool fingerprintWholeFile = false,
     ({
       Future<void> Function(RandomAccessDataSource) validate,
       CancellationToken? cancellation,
@@ -97,7 +111,9 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
           stop?.call();
         }
       }
-      final fingerprint = await _rangeFingerprint(cached);
+      final fingerprint = fingerprintWholeFile
+          ? 'pdf-sha256:${await sha256.bind(_fileChunks(source)).first}'
+          : await _rangeFingerprint(cached);
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
         throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
       }

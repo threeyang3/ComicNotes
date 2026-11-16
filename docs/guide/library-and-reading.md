@@ -226,9 +226,9 @@ macOS 菜单中的“设置…”、`⌘,` 和应用内设置入口共用设置�
 
 ## 格式与平台限制
 
-Mac 支持 CBZ、图片漫画 EPUB、经典 MOBI 6 和 PDF。EPUB／MOBI 支持针对图片漫画，不意味着可像文字书阅读器一样重排章节、字体和段落。RAR／CBR、KF8-only／AZW3、HUFF/CDIC 与 DRM 不在当前支持范围。
+Mac 和 iPad 支持 CBZ、图片漫画 EPUB、经典 MOBI 6 和 PDF。需要密码的 PDF 须先解锁。EPUB／MOBI 支持针对图片漫画，不意味着可像文字书阅读器一样重排章节、字体和段落。RAR／CBR、KF8-only／AZW3、HUFF/CDIC 与 DRM 不在当前支持范围。
 
-iPad 当前没有与 Mac 相同的原生 PDF 渲染通道，相关安装、登录与文件提供器体验仍需真机验证。跨设备与网盘使用请继续阅读[使用指南](../manjian-internal-test.md)、[夸克接续说明](../quark-cross-device.md)和[同步范围](../sync-format.md)。
+跨设备与网盘使用请继续阅读[使用指南](../manjian-internal-test.md)、[夸克接续说明](../quark-cross-device.md)和[同步范围](../sync-format.md)。
 
 ## 进一步核对
 
