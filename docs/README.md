@@ -26,6 +26,7 @@
 | 本地文件、目录扫描与命名 | [本地导入与整理](local-import-and-organization.md) |
 | iPad 触控、文件访问和个人设备签名 | [iPad 私有测试](guide/ipad-private-testing.md) |
 | 阅读时长与个人评价 | [统计与评价](reading-stats-and-personal-reviews.md) |
+| 在 macOS 把书库中的一卷漫画发送到 Kindle | [发送漫画到 Kindle](guide/kindle-delivery.md) |
 | 网盘接续与授权边界 | [夸克跨设备](quark-cross-device.md) · [网盘授权验证](validation/cloud-auth-ipad.md) |
 | 协议与旧格式兼容 | [同步与备份格式](sync-format.md) |
 | 原生控件和平台差异 | [苹果界面适配](apple-ui-audit.md) |
