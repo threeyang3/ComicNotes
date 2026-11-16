@@ -1,10 +1,106 @@
+import 'dart:io';
+
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
+  testWidgets(
+    'series and selected library books can fill old directory editions',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final root = Directory.systemTemp.createTempSync(
+        'manjian-directory-edition.',
+      );
+      addTearDown(() => root.deleteSync(recursive: true));
+      LibraryEntry volume(
+        String id,
+        String work,
+        int number,
+        List<String> directories, {
+        String? edition,
+        bool manual = false,
+      }) {
+        final filename = '第 $number 卷.cbz';
+        return LibraryEntry(
+          series: Series(id: SeriesId(work), title: work),
+          publication: Publication(
+            id: PublicationId('volume-$id'),
+            seriesId: SeriesId(work),
+            title: '第 $number 卷',
+            number: number,
+            sortOrder: number,
+          ),
+          document: Document(
+            id: DocumentId(id),
+            format: DocumentFormat.cbz,
+            originalFilename: filename,
+            pageCount: 1,
+          ),
+          originLocations: [
+            p.joinAll([root.path, ...directories, filename]),
+          ],
+          edition: edition,
+          editionIsManual: manual,
+        );
+      }
+
+      final catalog = MemoryLibraryCatalog([
+        volume('inferred', '手边漫画', 1, ['东立', '手边漫画', '完全版']),
+        volume(
+          'manual',
+          '手边漫画',
+          2,
+          ['东立', '手边漫画'],
+          edition: '尖端',
+          manual: true,
+        ),
+        volume('selected', '另一部漫画', 1, ['另一部漫画', '民间', '样本汉化组']),
+      ]);
+      LibraryEntry saved(String id) => catalog.entries.singleWhere(
+        (entry) => entry.document.id == DocumentId(id),
+      );
+
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.tap(find.text('全部').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('手边漫画'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('批量整理卷册'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从目录补齐全系列版别'));
+      await tester.pumpAndSettle();
+      expect(
+        saved('inferred').edition?.split(' · '),
+        containsAll(['东立', '完全版']),
+      );
+      expect(saved('inferred').editionIsManual, isFalse);
+      expect(saved('manual').edition, '尖端');
+      expect(saved('selected').edition, isNull);
+
+      Navigator.of(tester.element(find.byTooltip('批量整理卷册'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('开启多选'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('另一部漫画'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('管理所选…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('从目录补齐版别'));
+      await tester.pumpAndSettle();
+      expect(saved('selected').edition, contains('民间'));
+      expect(saved('selected').edition, contains('样本汉化组'));
+      expect(saved('manual').edition, '尖端');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'series edition picker only saves checked files on confirmation',
     (tester) async {

@@ -546,12 +546,15 @@ void main() {
       final children = await fixture.list(root.first.locator);
       final book = children.single;
       expect(book.name, entryName);
+      expect(book.path, '/漫画 %/$entryName');
       expect(book.size, 4);
       expect(book.revision, '"revision1"');
       expect(book.modifiedAt, DateTime.utc(2025, 5, 3, 12));
       final stat = await fixture.stat(book.locator);
       expect(stat.size, book.size);
       expect(stat.revision, book.revision);
+      expect(stat.name, entryName);
+      expect(stat.path, book.path);
       final data = await fixture.openRandomAccess(book.locator);
       addTearDown(data.close);
       expect(await data.length(), 4);

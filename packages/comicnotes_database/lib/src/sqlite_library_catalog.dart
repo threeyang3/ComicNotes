@@ -550,6 +550,13 @@ class SqliteLibraryCatalog
           );
       final entry = data.entry(series);
       _writeEntry(entry, existingSeries: known != null);
+      if (entry.edition != null || entry.editionIsManual) {
+        _writeDocumentEdition(
+          entry.document.id,
+          entry.edition,
+          manual: entry.editionIsManual,
+        );
+      }
       beforeCommit();
       final result = RemoteImportResult(entry, created: true);
       data.onRegistered?.call(result);

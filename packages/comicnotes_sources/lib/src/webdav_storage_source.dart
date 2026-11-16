@@ -229,6 +229,7 @@ final class WebDavStorageSource
             size: metadata.size,
             modifiedAt: metadata.modifiedAt,
             revision: metadata.revision,
+            path: '/${relative.join('/')}',
           );
         }
       }
@@ -250,12 +251,15 @@ final class WebDavStorageSource
     CancellationToken? cancellation,
   }) async {
     final metadata = await _stat(locator, cancellation);
+    final relative = _relativeLocator(locator);
     return SourceStat(
       locator: locator,
       kind: metadata.kind,
       size: metadata.size,
       modifiedAt: metadata.modifiedAt,
       revision: metadata.revision,
+      name: relative.lastOrNull,
+      path: '/${relative.join('/')}',
     );
   }
 

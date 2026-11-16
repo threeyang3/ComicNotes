@@ -32,6 +32,7 @@ import 'library_file_locations.dart';
 import 'remote_file_relocation.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'document_edition_editor.dart';
+import 'directory_edition_backfill.dart';
 import 'edition_tags.dart';
 import 'batch_document_edition_editor.dart';
 import 'batch_publication_title_editor.dart';
@@ -444,6 +445,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _listView = false;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
+  CancellationController? _directoryEditionRequest;
   String _beforeSearch = '主页';
   _LibrarySort _sort = _LibrarySort.recentRead;
   int _listSortRevision = 0;
@@ -758,6 +760,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _offlineChanges?.cancel();
     _librarySourceChanges?.cancel();
     _organizationChanges?.cancel();
+    _directoryEditionRequest?.cancel();
     _storageRevision.dispose();
     if (widget.readingStatistics == null) _readingStatistics.dispose();
     if (widget.personalReviews == null) _personalReviews.dispose();
@@ -1796,18 +1799,64 @@ class _LibraryScreenState extends State<LibraryScreen> {
     List<LibraryEntry> entries,
     Shelf? currentShelf,
   ) async {
+    final singleBooks = _singleBooks;
     final applied = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder: (_) => ShelfBatchScreen(
           catalog: _catalog,
           entries: entries,
-          singleBooks: _singleBooks,
+          singleBooks: singleBooks,
           currentShelf: currentShelf,
           selectionFixed: true,
+          onBackfillEditions: (selected) {
+            final series = selected.map((entry) => entry.series.id).toSet();
+            final books = singleBooks
+                ? selected
+                : _catalog.browseEntries.where(
+                    (entry) => series.contains(entry.series.id),
+                  );
+            return _fillDirectoryEditions(
+              books.map((entry) => entry.document.id),
+            );
+          },
         ),
       ),
     );
     if (mounted && applied == true) _finishSelection();
+  }
+
+  Future<bool> _fillDirectoryEditions(Iterable<DocumentId> documents) async {
+    if (_directoryEditionRequest != null) {
+      _showMessage('正在识别目录版别。');
+      return false;
+    }
+    final request = _directoryEditionRequest = CancellationController();
+    try {
+      final result = await backfillDirectoryEditions(
+        catalog: _catalog,
+        documents: documents,
+        preferences: _readerPreferences,
+        registry: _librarySourceRegistry,
+        replicas: widget.offline?.replicas,
+        cancellation: request.token,
+      );
+      if (!mounted || result.cancelled) return false;
+      if (result.updated > 0) _refreshStorage();
+      _showMessage(
+        [
+          '补齐 ${result.updated} 个文件',
+          '跳过 ${result.unchanged} 个',
+          if (result.unable > 0) '无法确认目录或版别 ${result.unable} 个',
+          if (result.failed > 0) '失败 ${result.failed} 个',
+        ].join(' · '),
+      );
+      return result.updated > 0;
+    } catch (_) {
+      _showMessage('未能完成目录版别补齐，请重试。', kind: CNNoticeKind.error);
+      return false;
+    } finally {
+      _directoryEditionRequest = null;
+    }
   }
 
   Future<void> _openShelfAdd(Shelf shelf) async {
@@ -2538,6 +2587,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final storageScope = !fullSeries && _storageShelf ? _filter : null;
     var repairingCovers = false;
     var fillingMangaTag = false;
+    var fillingDirectoryEditions = false;
     var coverRefresh = 0;
     _cancelReaderOpening();
     final route = PageRouteBuilder<({LibraryEntry entry, int? pageIndex})>(
@@ -2851,6 +2901,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       );
                     },
               fillingMangaTag: fillingMangaTag,
+              fillingDirectoryEditions: fillingDirectoryEditions,
+              onFillDirectoryEditions: fullSummary.documents.isEmpty
+                  ? null
+                  : () async {
+                      if (fillingDirectoryEditions) return;
+                      refresh(() => fillingDirectoryEditions = true);
+                      try {
+                        await _fillDirectoryEditions(
+                          fullSummary.documents.map(
+                            (entry) => entry.document.id,
+                          ),
+                        );
+                      } finally {
+                        if (context.mounted) {
+                          refresh(() => fillingDirectoryEditions = false);
+                        }
+                      }
+                    },
               onFillMangaTag: widget.preparations?.readMangaTagMetadata == null
                   ? null
                   : () async {
@@ -5062,6 +5130,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.onRepairCovers,
     this.fillingMangaTag = false,
     this.onFillMangaTag,
+    this.fillingDirectoryEditions = false,
+    this.onFillDirectoryEditions,
     this.storageScope,
     required this.storage,
     this.onUpload,
@@ -5116,8 +5186,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final VoidCallback onCreateShelf;
   final bool fullSeries, repairingCovers;
   final int coverRefresh;
-  final bool fillingMangaTag;
-  final VoidCallback? onRepairCovers, onFillMangaTag;
+  final bool fillingMangaTag, fillingDirectoryEditions;
+  final VoidCallback? onRepairCovers, onFillMangaTag, onFillDirectoryEditions;
   final String? storageScope;
   final LibraryStorage storage;
   final void Function(LibraryEntry, DocumentReplica)? onUpload;
@@ -5820,6 +5890,12 @@ class _SeriesDetailScreen extends StatelessWidget {
               for (final entry in groups[activeGroup].entries)
                 entry.document.id,
           }),
+        ),
+      if (onFillDirectoryEditions != null)
+        LibraryMenuCommand(
+          fillingDirectoryEditions ? '正在识别目录版别…' : '从目录补齐全系列版别',
+          CupertinoIcons.folder,
+          fillingDirectoryEditions ? null : onFillDirectoryEditions,
         ),
       if (onFillMangaTag != null && summary.documents.isNotEmpty)
         LibraryMenuCommand(

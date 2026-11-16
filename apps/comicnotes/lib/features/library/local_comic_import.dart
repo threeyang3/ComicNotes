@@ -13,7 +13,8 @@ import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
 import '../editorial/editorial_session.dart'
     show fillComicSourceMetadata, sourceVolumeTitle;
-import 'edition_tags.dart' show editionWithSourceTranslation;
+import 'edition_tags.dart'
+    show editionDirectoriesForFilePath, editionWithDirectoryHints;
 import 'import_title.dart';
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 
@@ -276,8 +277,16 @@ class LocalComicImporter {
           : embeddedNumber != null && embeddedNumber >= 0
           ? embeddedNumber
           : guessed.number;
+      final sourceEdition = info?.edition?.trim();
+      final hasSourceEdition =
+          sourceEdition != null &&
+          sourceEdition.isNotEmpty &&
+          sourceEdition.length <= 80;
+      final hasSourcePublisher = info?.publisher?.trim().isNotEmpty == true;
       final fallback = number != guessed.number && number != null
           ? ImportTitle.volumeLabel(number)
+          : hasSourceEdition || hasSourcePublisher
+          ? guessed.withEdition(null).publication
           : guessed.publication;
       final title = overrideTitles && hint != null
           ? ImportTitle.publicationTitle(
@@ -294,10 +303,14 @@ class LocalComicImporter {
               fallback: fallback,
             );
       final now = DateTime.now().toUtc();
-      final sourceEdition = info?.edition;
-      final edition = sourceEdition != null && sourceEdition.trim().length <= 80
-          ? normalizeDocumentEdition(sourceEdition)
-          : null;
+      final fileName = p.basename(origin);
+      final edition = editionWithDirectoryHints(
+        hasSourceEdition ? sourceEdition : null,
+        directories: editionDirectoriesForFilePath(origin),
+        fileName: fileName,
+        publisher: info?.publisher,
+        translator: info?.translator,
+      );
       final entry = LibraryEntry(
         series: series,
         publication: Publication(
@@ -310,19 +323,18 @@ class LocalComicImporter {
           releaseDate: info?.releaseDate,
         ),
         originLocations: [origin],
-        edition: editionWithSourceTranslation(
-          edition ??
-              guessed.edition ??
-              _editionFromLanguage(info?.languageIso, format),
-          fileName: p.basename(origin),
-          translator: info?.translator,
-        ),
+        edition:
+            edition ??
+            (!hasSourceEdition && !hasSourcePublisher
+                ? guessed.edition
+                : null) ??
+            _editionFromLanguage(info?.languageIso, format),
         editionPublisher: info?.publisher,
         document: Document(
           id: id,
           format: format,
           title: info?.title ?? p.basenameWithoutExtension(origin),
-          originalFilename: p.basename(origin),
+          originalFilename: fileName,
           pageCount: pageCount,
           fingerprint: fingerprint,
           pages: pages,

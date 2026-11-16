@@ -77,6 +77,7 @@ class RemoteFixture implements StorageSource {
   };
   Future<List<SourceEntry>> Function(SourceLocator)? listOverride;
   Future<void> Function()? beforeStat;
+  final statOverrides = <SourceLocator, SourceStat>{};
   Future<void> Function()? beforeOpen;
   Future<void> Function()? beforeRead;
   Object? readError, closeError;
@@ -102,12 +103,13 @@ class RemoteFixture implements StorageSource {
   }) async {
     stats++;
     await beforeStat?.call();
-    return SourceStat(
-      locator: locator,
-      kind: SourceEntryKind.file,
-      size: bytes.length,
-      revision: revision,
-    );
+    return statOverrides[locator] ??
+        SourceStat(
+          locator: locator,
+          kind: SourceEntryKind.file,
+          size: bytes.length,
+          revision: revision,
+        );
   }
 
   @override

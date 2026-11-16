@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
+import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -16,10 +18,11 @@ void main() {
   late MemoryLibraryCatalog catalog;
   late SourcesController controller;
   final root = SourceLocator('opaque-root');
-  SourceEntry file(String id, String name) => SourceEntry(
+  SourceEntry file(String id, String name, {String? path}) => SourceEntry(
     locator: SourceLocator(id),
     name: name,
     kind: SourceEntryKind.file,
+    path: path,
   );
   setUp(() async {
     remote = RemoteFixture(remoteArchive(count: 1));
@@ -45,6 +48,81 @@ void main() {
     await controller.select(controller.sources.single);
   });
   tearDown(() => controller.dispose());
+
+  test(
+    'single cloud import uses the file provider path behind opaque IDs',
+    () async {
+      final book = file('opaque-43', '01.cbz', path: '/漫画/台版/東立/作品/PDF/01.cbz');
+      remote.directories[root] = [book];
+      await controller.select(BrowseSourceInfo(remote.id, '港版', root, ''));
+      final hint = controller.importTitle(controller.entries.single);
+      expect(hint.series, '作品');
+      expect(hint.number, 1);
+      final result = (await controller.add(
+        book,
+        title: hint.withEdition(null).publication,
+        newSeriesTitle: hint.series,
+      ))!;
+      expect(result.created, isTrue);
+      expect(result.entry.edition, allOf(contains('台版'), contains('东立')));
+      expect(editionIdentityForEntry(result.entry).publisher, '东立');
+      expect(result.entry.editionIsManual, isFalse);
+      expect(result.entry.publication.title, '第 1 卷');
+      expect(result.entry.publication.hasDisplayTitle, isFalse);
+      expect(
+        remote.stats,
+        2,
+        reason: 'Only the existing file preparation reads',
+      );
+    },
+  );
+
+  test(
+    'folder batch carries edition and work context through known crumbs',
+    () async {
+      SourceEntry folder(String id, String name) => SourceEntry(
+        locator: SourceLocator(id),
+        name: name,
+        kind: SourceEntryKind.directory,
+      );
+      final edition = folder('opaque-9', '台版東立');
+      final work = folder('opaque-2', '作品');
+      final format = folder('opaque-7', 'CBZ');
+      final one = file('opaque-134', '01.cbz');
+      final two = file('opaque-814', '02.cbz');
+      remote.directories[root] = [edition];
+      remote.directories[edition.locator] = [work];
+      remote.directories[work.locator] = [format];
+      remote.directories[format.locator] = [one, two];
+      await controller.refresh();
+      final collected = (await controller.collectFolder(controller.path.last))!;
+      expect(collected.map((book) => book.$2.series), ['作品', '作品']);
+      expect(collected.map((book) => book.$2.number), [1, 2]);
+      expect(remote.stats, 0);
+      final results = await controller.addBatch([
+        for (final book in collected) book.$1,
+      ], newSeriesTitle: '作品');
+      final imported = results.map((item) => item.result!.entry).toList();
+      expect(imported.map((entry) => entry.publication.number), [1, 2]);
+      expect(
+        imported.map((entry) => editionIdentityForEntry(entry).publisher),
+        ['东立', '东立'],
+      );
+      expect(
+        imported.every((entry) => !entry.publication.hasDisplayTitle),
+        isTrue,
+      );
+      expect(catalog.seriesSummaries, hasLength(1));
+
+      final before = remote.stats;
+      final repeated = await controller.addBatch([
+        one,
+        two,
+      ], newSeriesTitle: 'ignored');
+      expect(repeated.every((item) => item.result?.created == false), isTrue);
+      expect(remote.stats, before);
+    },
+  );
 
   test(
     'existing remote books acquire folder defaults without reimport or page reads',
@@ -217,7 +295,7 @@ void main() {
       expect(catalog.seriesSummaries, hasLength(1));
       expect(
         catalog.entries.map((e) => e.publication.title),
-        containsAll(['台版 · 第 1 卷', '台版 · 第 2 卷']),
+        containsAll(['第 1 卷', '第 2 卷']),
       );
       expect(catalog.entries.map((e) => e.publication.number), [1, 2]);
       expect(catalog.entries.map((e) => e.document.title), [
@@ -238,6 +316,30 @@ void main() {
       expect(remote.opens, opens);
       expect(catalog.entries.toList(), before);
       expect(catalog.seriesSummaries.single.series.title, '我内心的糟糕念头');
+    },
+  );
+
+  test(
+    'batch keeps an explicitly supplied title separate from its edition',
+    () async {
+      final entry = file('manual-title', '作品 台版第1卷.cbz');
+      final hint = controller.importTitle(entry);
+      final results = await controller.addBatch(
+        [entry],
+        newSeriesTitle: '作品',
+        hints: {
+          entry.locator: ImportTitle(
+            hint.series,
+            '台版 · 自选卷名',
+            hint.number,
+            hint.edition,
+          ),
+        },
+      );
+      final imported = results.single.result!.entry;
+      expect(imported.publication.title, '台版 · 自选卷名');
+      expect(imported.publication.hasDisplayTitle, isTrue);
+      expect(imported.edition, '台版');
     },
   );
 

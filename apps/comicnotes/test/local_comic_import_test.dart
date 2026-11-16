@@ -609,6 +609,49 @@ void main() {
   });
 
   test(
+    'local import uses original folder hints and lets file metadata win',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+      );
+      final sample = await _comic(
+        p.join(root.path, '台版', '作品', '東立', 'PDF', '01.cbz'),
+      );
+      final imported = await importer.importFile(sample.path);
+      expect(imported.entry.series.title, '作品');
+      expect(imported.entry.publication.title, '东立 · 台版 · 第 1 卷');
+      expect(imported.entry.publication.number, 1);
+      expect(imported.entry.edition, '东立 · 台版');
+      expect(imported.entry.editionIsManual, isFalse);
+      expect(imported.entry.originLocations, [sample.path]);
+
+      final official = await _comic(
+        p.join(root.path, '作品', '某某汉化组', '02.cbz'),
+        pageWidth: 9,
+      );
+      await File('${official.path}.mangatag.json').writeAsString(
+        jsonEncode({
+          'version': 1,
+          'format': 'cbz',
+          'sha256': sha256.convert(await official.readAsBytes()).toString(),
+          'metadata': {
+            'publisher': '東立出版社',
+            'edition': '普通版',
+            'translator': '官方译者',
+          },
+        }),
+      );
+      final metadata = await importer.importFile(official.path);
+      expect(metadata.entry.publication.title, '第 2 卷');
+      expect(metadata.entry.editionPublisher, '東立出版社');
+      expect(metadata.entry.edition, '普通版');
+    },
+  );
+
+  test(
     'Taiwan locale is an edition fallback, not a generic Chinese tag',
     () async {
       final root = await _workspace();

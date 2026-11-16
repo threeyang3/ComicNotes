@@ -1,6 +1,11 @@
-import 'package:comicnotes_core/comicnotes_core.dart'
-    show normalizeDocumentEdition;
 import 'package:path/path.dart' as p;
+
+import 'edition_tags.dart'
+    show
+        editionDirectoriesForFilePath,
+        editionDirectorySeriesName,
+        editionHintSuffix,
+        editionWithDirectoryHints;
 
 /// Conservative filename hints. Explicit volume markers, conventional numeric
 /// suffixes, and known edition labels can be removed from the work title.
@@ -25,28 +30,14 @@ class ImportTitle {
     String file, {
     bool Function(String)? isKnownSeries,
   }) {
-    var folder = p.dirname(file);
-    final editions = <String>[];
-    while (p.dirname(folder) != folder) {
-      final name = p.basename(folder);
-      final labels = <String>[];
-      final remaining = _stripEditions(name, labels).trim();
-      if (remaining.isEmpty && labels.isNotEmpty) {
-        editions.addAll(labels);
-      } else if (!RegExp(
-        r'^(CBZ|EPUB|MOBI|PDF)$',
-        caseSensitive: false,
-      ).hasMatch(name)) {
-        break;
-      }
-      folder = p.dirname(folder);
-    }
+    final directories = editionDirectoriesForFilePath(file);
+    final context = file.contains(r'\') || RegExp(r'^[A-Za-z]:').hasMatch(file)
+        ? p.windows
+        : p.posix;
     return forScan(
-      p.basename(file),
-      [
-        p.basename(folder),
-        for (final edition in editions) '[$edition]',
-      ].join(' '),
+      context.basename(file),
+      directories.firstOrNull ?? '',
+      ancestors: directories.skip(1),
       isKnownSeries: isKnownSeries,
     );
   }
@@ -89,26 +80,39 @@ class ImportTitle {
   static ImportTitle forScan(
     String filename,
     String parent, {
+    Iterable<String> ancestors = const [],
     bool Function(String)? isKnownSeries,
   }) {
-    final folder = parse(
-      parent.replaceAll(RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$'), '').trim(),
+    final directories = [parent, ...ancestors];
+    final folder = directories
+        .map(editionDirectorySeriesName)
+        .map((name) => name.replaceFirst(_directoryVolumeCount, '').trim())
+        .where((name) => name.isNotEmpty && !_formatDirectory.hasMatch(name))
+        .map(parse)
+        .firstOrNull;
+    final seriesHint = folder?.series ?? '';
+    String? mergeEdition(String? edition) => editionWithDirectoryHints(
+      edition,
+      directories: directories,
+      fileName: filename,
     );
     final result = parse(
       filename,
       isKnownSeries: (series) =>
           isKnownSeries?.call(series) == true ||
-          series.toLowerCase() == folder.series.toLowerCase(),
+          series.toLowerCase() == seriesHint.toLowerCase(),
     );
+    final inferredEdition = mergeEdition(result.edition);
+    final inferred = result.withEdition(inferredEdition);
     // An existing complete title takes precedence over a shorter folder name
     // (for example, ゴルゴ-13 inside ゴルゴ).
     if (result.number == null && isKnownSeries?.call(result.series) == true) {
-      return result;
+      return inferred;
     }
     final stem = fileStem(_withoutFileLayoutTag(filename));
     final fileEditions = <String>[];
     final unlabelledStem = _stripEditions(stem, fileEditions);
-    final remainder = _withoutSeriesPrefix(unlabelledStem, folder.series);
+    final remainder = _withoutSeriesPrefix(unlabelledStem, seriesHint);
     if (remainder != null && remainder.isNotEmpty) {
       final numbered = _contextNumber.firstMatch(remainder);
       if (numbered != null) {
@@ -117,10 +121,9 @@ class ImportTitle {
           final rest = numbered.group(2)?.trim();
           final labels = [...fileEditions];
           final subtitle = _stripEditions(rest ?? '', labels).trim();
-          final edition =
-              normalizeDocumentEdition(labels.join(' · ')) ?? folder.edition;
+          final edition = mergeEdition(labels.join(' · '));
           return ImportTitle(
-            folder.series,
+            seriesHint,
             _publicationTitle(
               value,
               edition,
@@ -141,32 +144,37 @@ class ImportTitle {
         : _number(bare.group(1)!);
     if (bareNumber != null &&
         (explicit?.start == 0 || bareNumber < 1000) &&
-        folder.series.isNotEmpty) {
-      final edition = result.edition ?? folder.edition;
+        seriesHint.isNotEmpty) {
       return ImportTitle(
-        folder.series,
-        _publicationTitle(bareNumber, edition, explicit?.group(3)),
+        seriesHint,
+        _publicationTitle(bareNumber, inferredEdition, explicit?.group(3)),
         bareNumber,
-        edition,
+        inferredEdition,
       );
     }
     if (result.number == null && remainder != null && remainder.isNotEmpty) {
       return ImportTitle(
-        folder.series,
-        publicationTitle(stem, series: folder.series),
+        seriesHint,
+        publicationTitle(stem, series: seriesHint),
         null,
-        result.edition ?? folder.edition,
+        inferredEdition,
       );
     }
-    final edition = folder.edition;
-    return edition != null && result.number != null && result.edition == null
-        ? ImportTitle(
-            result.series,
-            '$edition · ${result.publication}',
-            result.number,
-            edition,
-          )
-        : result;
+    return inferred;
+  }
+
+  ImportTitle withEdition(String? value) {
+    if (edition == value) return this;
+    final prefix = '$edition · ';
+    final title = edition != null && publication.startsWith(prefix)
+        ? publication.substring(prefix.length)
+        : publication;
+    return ImportTitle(
+      series,
+      number != null && value != null ? '$value · $title' : title,
+      number,
+      value,
+    );
   }
 
   static String _withoutFileLayoutTag(String name) => name.replaceFirst(
@@ -220,7 +228,10 @@ class ImportTitle {
       }
     }
     title = _stripEditions(title.replaceFirst(_trailingSeparator, ''), labels);
-    final edition = normalizeDocumentEdition(labels.join(' · '));
+    final edition = editionWithDirectoryHints(
+      labels.join(' · '),
+      directories: const [],
+    );
     title = _cleanSeriesTitle(title);
     final series = title.isEmpty ? (stem.isEmpty ? original : stem) : title;
     final publication = number == null
@@ -266,6 +277,11 @@ class ImportTitle {
     r'[（(\[【]\s*(民[间間](?:版)?)\s*[）)\]】]\s*$',
   );
   static final _editionSeparator = RegExp(r'[\s·_-]+$');
+  static final _directoryVolumeCount = RegExp(r'\[(?:全|-)?\d+[卷巻册冊]\]$');
+  static final _formatDirectory = RegExp(
+    r'^(CBZ|CBR|EPUB|MOBI|PDF)$',
+    caseSensitive: false,
+  );
   static final _nonVolumePrefix = RegExp(
     r'(?:^|[\s._-])(?:19|20)[0-9]{2}(?:[-._][0-9]{1,2})?$|'
     r'(?:^|[\s._-])(?:ch(?:apter)?|ep(?:isode)?|issue|part|rev(?:ision)?|vol(?:ume)?)\.?\s*[0-9０-９]*$|'
@@ -281,10 +297,18 @@ class ImportTitle {
           language ??
           _fanEditionTag.firstMatch(title) ??
           _editionPattern.firstMatch(title);
-      if (match == null) return title;
-      labels?.add(language == null ? match.group(1)! : '日版');
+      if (match != null) {
+        labels?.add(language == null ? match.group(1)! : '日版');
+        title = title
+            .substring(0, match.start)
+            .replaceFirst(_editionSeparator, '');
+        continue;
+      }
+      final hint = editionHintSuffix(title);
+      if (hint == null) return title;
+      labels?.addAll(hint.labels);
       title = title
-          .substring(0, match.start)
+          .substring(0, hint.start)
           .replaceFirst(_editionSeparator, '');
     }
   }
