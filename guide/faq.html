@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="格式支持、测试版本、iPad、更新丢库、原作失联、评分时长和反馈方法。"><title>常见问题 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
 <body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="features.html">功能地图</a><a href="faq.html" aria-current="page">常见问题</a></nav><p class="sidebar-note">说明核对：2026-11-10<br>macOS 测试分发中<br><br>页面配图为功能示意。进一步参考与源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="常见问题">常见问题</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#适不适合我">适不适合我？</a></li><li><a href="#书库与阅读">书库与阅读</a></li><li><a href="#笔记与外部联动">笔记与外部联动</a></li><li><a href="#账号同步与数据">账号、同步与数据</a></li><li><a href="#反馈与后续">反馈与后续</a></li></ul></nav>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="faq.html" aria-current="page">常见问题</a></nav><p class="sidebar-note">说明核对于 2026-11-16<br>macOS 测试版 · iPad 私有 Beta<br><br>源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="常见问题">常见问题</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#适不适合我">适不适合我？</a></li><li><a href="#书库与阅读">书库与阅读</a></li><li><a href="#笔记与外部联动">笔记与外部联动</a></li><li><a href="#账号同步与数据">账号、同步与数据</a></li><li><a href="#反馈与后续">反馈与后续</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="getting-started.html">快速上手</a> · <a href="features.html">功能总览</a> · <a href="data-and-sync.html">数据、网盘与同步</a></p>
 <h2 id="适不适合我">适不适合我？</h2>
 <h3 id="漫笺适合什么样的阅读方式">漫笺适合什么样的阅读方式？</h3>
@@ -14,7 +14,7 @@
 <p>当前 EPUB 和 MOBI 支持面向图片漫画。经典 MOBI 6 的原始或 PalmDOC 压缩可以处理；KF8-only／AZW3、HUFF/CDIC、DRM 和文字书重排不在支持范围。EPUB 的复杂混合排版也不等于已经兼容。</p>
 <p>CBZ 支持 ZIP 内漫画图片；RAR／CBR 不能仅通过改扩展名变成 CBZ。PDF 使用 macOS 原生页面渲染，当前 iPad 试用版不支持 PDF 阅读或离线下载。</p>
 <h3 id="支持-windowsandroidipad-吗">支持 Windows、Android、iPad 吗？</h3>
-<p>当前主要交付和使用平台为 macOS。仓库有 iPad 试用工程和已实现的阅读、账号与同步入口，但与 Mac 的功能、分发和真机验收状态不完全相同。Windows、Android 不能因为项目使用 Flutter 就直接视为已支持的平台。</p>
+<p>目前提供 macOS 和 iPadOS 私有测试包。iPad 需要个人签名，支持共用的书库、阅读和笔记工作区。Windows、Android 和 Linux 暂无分发版本。<a href="getting-started.html">安装和平台差异</a></p>
 <h2 id="书库与阅读">书库与阅读</h2>
 <h3 id="系列卷册版本和文件副本有什么区别">系列、卷册、版本和文件副本有什么区别？</h3>
 <p>系列是一部作品，卷册是其中的第几卷；同一卷可能有不同版别或文件版本，同一份文件又可能同时存在于网盘与本机。漫笺按这些层次管理，避免把多个来源机械地计为多本漫画。</p>
@@ -26,6 +26,8 @@
 <p>这些操作用于书库显示与封面管理。批量修改卷名会先展示预览；封面裁剪改变展示的选区，原漫画页面仍可正常阅读。不要把书库编辑理解成已经将元数据、封面或目录写回 CBZ／EPUB 原文件。</p>
 <h3 id="为什么网盘文件已经入库却显示暂不可读">为什么网盘文件已经入库，却显示暂不可读？</h3>
 <p>书库条目可以先存在，文件准备、来源授权或本机下载可能尚未完成。检查对应账号是否需要重新连接、文件是否移动，以及该设备是否有可读副本。移除本机下载后，如果没有其他可用来源，也会暂不可读；笔记和进度仍然保留。</p>
+<h3 id="ipad-可以直接读文件中的漫画吗">iPad 可以直接读「文件」中的漫画吗？</h3>
+<p>较新的构建支持在文件提供器允许时选择「直接读取原文件」。漫画留在原位置，书库保存记录和当前设备的访问授权。移动文件后，可从文件位置面板重新选择同一版本；如果需要稳定离线阅读，可再次导入并选择「复制到漫笺」。<a href="library-and-reading.html#%E5%AF%BC%E5%85%A5%E6%96%87%E4%BB%B6%E6%88%96%E6%95%B4%E4%B8%AA%E6%96%87%E4%BB%B6%E5%A4%B9">本地导入说明</a></p>
 <h3 id="阅读过的漫画可以直接断网读完吗">阅读过的漫画，可以直接断网读完吗？</h3>
 <p>不一定。在线阅读缓存只负责减少重复读取，可能只包含部分内容。需要离线使用时，先完成整册下载，并从「已下载」打开确认。队列重启后不会自行继续传输，需点击「继续队列」。<a href="data-and-sync.html#%E5%9C%A8%E7%BA%BF%E9%98%85%E8%AF%BB%E4%B8%8E%E6%95%B4%E5%86%8C%E7%A6%BB%E7%BA%BF">离线阅读说明</a></p>
 <h2 id="笔记与外部联动">笔记与外部联动</h2>
@@ -36,17 +38,18 @@
 <h3 id="从-eagle-或-obsidian-打开来源会弄乱我的阅读位置吗">从 Eagle 或 Obsidian 打开来源，会弄乱我的阅读位置吗？</h3>
 <p>漫笺的回源链接进入查阅模式，定位原页或选区，默认保留正常阅读进度；选择「继续阅读」后才从当前位置继续记录。作品改名不需要重新制作全部链接，但链接仍需要当前资料库中能识别对应身份与来源。</p>
 <h3 id="可以自动与-obsidianeaglemedia-core-双向同步吗">可以自动与 Obsidian、Eagle、Media Core 双向同步吗？</h3>
-<p>目前可以主动导出 Markdown＋PNG、离线 HTML，以及把图片导入当前打开的 Eagle 资料库；也可以预览后发布到作品随记，识别已发布条目，并保留外部人工编辑。</p>
-<p>这些是具体的导出和发布流程。它们不等于后台自动双向同步。个人评价与阅读时间已有供外部适配器读取的接口，但 Media Core 的自动反向写入与完整双向冲突合并尚未实现。<a href="notes-and-export.html">笔记与导出</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#mediacore-%E8%BA%AB%E4%BB%BD%E4%B8%8E%E4%BA%92%E9%80%9A%E8%BE%B9%E7%95%8C">个人评价互通边界</a></p>
+<p>Obsidian、作品随记和 Eagle 的导出由你发起，已有条目与外部人工编辑会保留。也可创建 Markdown＋PNG 或独立 HTML 快照。Media Core 适配器可以读取个人评价与阅读时间，当前没有自动回写。<a href="notes-and-export.html">笔记与导出</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#mediacore-%E8%BA%AB%E4%BB%BD%E4%B8%8E%E4%BA%92%E9%80%9A%E8%BE%B9%E7%95%8C">个人评价互通边界</a></p>
 <h3 id="搜索能识别漫画对白吗">搜索能识别漫画对白吗？</h3>
-<p>当前统一搜索面向已登记书库的元数据和笔记文字，例如标题、作者、标签、感想与出处。尚未实现漫画页面 OCR 或对白全文检索。网盘来源中的搜索也有自己的范围，不能当成已经加入书库的全局内容索引。</p>
+<p>全局搜索覆盖已登记书库的元数据和笔记文字。想提取某页的对白，可在「整理章节与资料」的「文字识别」标签中选页并框选文字。识别结果不会建立全书对白索引。<a href="metadata-and-chapters.html#%E8%AF%86%E5%88%AB%E9%A1%B5%E9%9D%A2%E6%96%87%E5%AD%97">文字识别步骤</a></p>
 <h2 id="账号同步与数据">账号、同步与数据</h2>
 <h3 id="网盘连接是不是都只需扫码">网盘连接是不是都只需扫码？</h3>
 <p>不是所有来源都采用同一种授权方式。夸克使用应用内网页登录；坚果云使用第三方应用密码；WebDAV 使用服务器凭据；OneDrive 需要对应应用 Client ID。百度和 115 快捷授权取决于测试构建是否启用，普通主线构建不能一概承诺免配置登录。<a href="data-and-sync.html#%E8%BF%9E%E6%8E%A5%E8%87%AA%E5%B7%B1%E7%9A%84%E7%BD%91%E7%9B%98">查看连接表</a></p>
 <h3 id="同步了书库为什么另一台设备还需要登录网盘">同步了书库，为什么另一台设备还需要登录网盘？</h3>
 <p>同步传递书目、稳定来源引用与支持的阅读资料。密码、Token、Cookie 和钥匙串条目留在各设备，新设备仍需授权同一账号。确认账号与文件版本后，漫笺才能接续读取原文件。</p>
+<h3 id="icloud-drive-和坚果云可以同时启用吗">iCloud Drive 和坚果云可以同时启用吗？</h3>
+<p>同一设备择一启用。选择 iCloud Drive 时，每台设备需要授权同一个 iCloud Drive 专用目录；切换前先确认当前设备的改动已经同步。<a href="data-and-sync.html#icloud-drive-%E5%90%8C%E6%AD%A5">iCloud Drive 设置步骤</a></p>
 <h3 id="评分短评阅读时长都能跨设备同步吗">评分、短评、阅读时长都能跨设备同步吗？</h3>
-<p>当前个人评分、个人短评和细粒度阅读时间保存在本机资料库，完整资料库备份包含它们，但尚未进入坚果云业务同步。系列／卷册备注、阅读位置、笔记和图片的同步是另一组已实现能力。界面里看起来都属于「阅读记录」，实际同步范围仍需区分。</p>
+<p>个人评分、个人短评和细粒度阅读时间保存在本机资料库，并包含在完整资料库备份中。同步覆盖系列／卷册备注、阅读位置、笔记与图片。<a href="data-and-sync.html">同步范围</a></p>
 <h3 id="为什么我开着漫画很久统计时间却少一些">为什么我开着漫画很久，统计时间却少一些？</h3>
 <p>计时从实际页面显示后开始；应用不在前台、页面加载、批注编辑或长时间没有操作时会暂停。它估计前台阅读时间，不把开着窗口的全部时间都计入，也不根据旧进度虚构历史时长。查阅摘录原页、缩略图预览和预加载不计阅读时间。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md#%E9%98%85%E8%AF%BB%E6%97%B6%E9%97%B4">统计说明</a></p>
 <h3 id="覆盖安装新版本会清空书库吗">覆盖安装新版本会清空书库吗？</h3>
@@ -57,7 +60,7 @@
 <p>这三个入口有不同影响。移除下载只清理本机副本；永久删除书目移除书库记录并可能同步该删除，原文件与已有笔记保留；删除笔记先进入回收站，可在重启后恢复。永久删除笔记与附件清理需要明确确认，不能用「清缓存」代替。<a href="data-and-sync.html#%E6%B8%85%E7%90%86%E6%96%87%E4%BB%B6%E6%97%B6%E5%93%AA%E4%BA%9B%E4%BC%9A%E4%BF%9D%E7%95%99">数据操作对照表</a></p>
 <h2 id="反馈与后续">反馈与后续</h2>
 <h3 id="我发现文档和手里的测试包不一致怎么办">我发现文档和手里的测试包不一致，怎么办？</h3>
-<p>记录测试包版本、构建日期与不一致的位置，反馈给维护者。本文核对的是仓库 <code>main</code> 基线 <code>434b44a</code>，本机尚未推送的开发、隔离构建和未合并 PR 都可能具有不同能力。功能在代码中出现、已通过自动化测试与已完成真实设备验收，也分别代表不同进展。</p>
+<p>记录测试包版本、构建日期与不一致的位置，并反馈给维护者。本文依据 2026-11-16 的 <code>main</code> 提交 <code>120c845f</code>，较早的测试包以随包说明为准。</p>
 <h3 id="应该怎样反馈问题">应该怎样反馈问题？</h3>
 <p>提供「系统与芯片 → 应用版本 → 格式与来源 → 操作步骤 → 实际结果」。涉及特定页时补充页码、单／双页、阅读方向和是否开启宽页分半；涉及数据时保留原文件与备份，避免在复现前反复清库。截图中隐藏账号与个人信息，登录凭据不需要发给维护者。</p>
 <hr>

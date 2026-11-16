@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="让 Codex 连接漫笺，查询书库和笔记，预览导入，整理卷册与目录。"><title>本机 MCP · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html" aria-current="page">本机 MCP</a><a href="features.html">功能地图</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">说明核对于 2026-11-16<br>macOS 测试版 · iPad 私有 Beta<br><br>源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="用-mcp-操作漫笺">用 MCP 操作漫笺</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#可用工具">可用工具</a></li><li><a href="#直接操作本机文件">直接操作本机文件</a></li><li><a href="#在-codex-中启用">在 Codex 中启用</a></li><li><a href="#从百度网盘导入指定漫画">从百度网盘导入指定漫画</a></li><li><a href="#接口与参数">接口与参数</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="metadata-and-chapters.html">聚合目录与卷册元数据</a></p>
+<p>在 Mac 上启用漫笺的本机 MCP，可以让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 <code>open_workflow</code> 打开漫笺窗口继续。</p>
+<p>完成配置后，可先让 Codex 查找一部已经入库的作品并列出它的版别和卷册。读写操作使用同一个运行中的漫画书库，凭据由你在设置里授予。<a href="#%E5%9C%A8-codex-%E4%B8%AD%E5%90%AF%E7%94%A8">在 Codex 中启用漫笺</a></p>
+<h2 id="可用工具">可用工具</h2>
+<p>当前主分支的适配器提供 51 个工具，应用接口报告 <code>capabilityVersion: 5</code>。更新适配器后请重新载入客户端。已有调用可以继续使用原来的工具名。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>要做的事</th>
+<th>工具</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>查询书架、文件版本、阅读位置与页 ID</td>
+<td><code>list_shelves</code>、<code>get_document</code>、<code>list_document_pages</code></td>
+</tr>
+<tr>
+<td>搜索、读取与编辑笔记</td>
+<td><code>search_annotations</code>、<code>get_annotation</code>、<code>create_annotation</code>、<code>change_annotation</code>，支持回收站、恢复与笔记深链</td>
+</tr>
+<tr>
+<td>修改阅读进度、个人评价与整理备注</td>
+<td><code>set_reading_progress</code>、<code>save_personal_review</code>、<code>get_library_remark</code>、<code>save_library_remark</code></td>
+</tr>
+<tr>
+<td>整理卷册资料和目录</td>
+<td><code>get_editorial</code>、<code>search_volume_metadata</code>、<code>save_editorial</code>、<code>fill_mangatag_metadata</code>，支持台版与日版检索、出版社补充及 MangaTag 侧车补齐</td>
+</tr>
+<tr>
+<td>浏览网盘和登记远程漫画</td>
+<td><code>list_sources</code>、<code>browse_source</code>、<code>preview_imports</code>、<code>commit_imports</code>，使用漫笺已连接的账号</td>
+</tr>
+<tr>
+<td>管理离线下载、坚果云同步和本机偏好</td>
+<td><code>list_downloads</code>、<code>manage_downloads</code>、<code>get_sync_status</code>、<code>sync_now</code>、<code>get_preferences</code>、<code>set_preferences</code></td>
+</tr>
+<tr>
+<td>导入本地文件</td>
+<td><code>get_local_import_inbox</code>、<code>import_local_files</code></td>
+</tr>
+<tr>
+<td>按原文件名批量重算显示名称</td>
+<td><code>preview_volume_names</code>、<code>apply_library_changes</code></td>
+</tr>
+<tr>
+<td>批量扫描目录、导出卷册</td>
+<td><code>scan_volume_chapters</code>、<code>export_volume</code></td>
+</tr>
+<tr>
+<td>转换及发送 Kindle EPUB</td>
+<td><code>export_volume</code> 的 <code>kindleEpub</code> 格式、<code>send_kindle_epub</code></td>
+</tr>
+<tr>
+<td>导出笔记、合并标签</td>
+<td><code>export_annotations</code>、<code>list_annotation_tags</code>、<code>merge_annotation_tags</code></td>
+</tr>
+<tr>
+<td>创建备份、管理缓存</td>
+<td><code>create_backup</code>、<code>get_storage_usage</code>、<code>clear_cache</code></td>
+</tr>
+<tr>
+<td>打开需要交互的功能</td>
+<td><code>open_workflow</code>，支持原生文件选择、裁封面、卷册资料、笔记发布、备份恢复、账号及同步配置</td>
+</tr>
+</tbody></table>
+</div>
+<p>新增写入工具建议传入 <code>get_library_info</code> 返回的 <code>libraryId</code>。笔记、书目资料、阅读进度、评价和备注的写入接口使用当前修订或原值核对变更。下载工具支持选择 <code>replicaId</code>。除百度可使用 fsid 或精确路径，其他网盘使用 <code>browse_source</code> 返回的 locator，导入提交时重新核对文件版本。</p>
+<p>例如，要求漫笺打开指定卷册的 Kindle 发送窗口。</p>
+<pre><code class="language-json">{&quot;workflow&quot;:&quot;kindleSend&quot;,&quot;documentId&quot;:&quot;document-from-get-document&quot;}
+</code></pre>
+<p><code>dispatched: true</code> 表示漫笺已接收打开请求。账号授权、系统文件选择、备份恢复及原文件删除可在窗口内完成。笔记截图取自阅读器。凭据由系统钥匙串及应用管理。</p>
+<h2 id="直接操作本机文件">直接操作本机文件</h2>
+<ul>
+<li><code>get_local_import_inbox</code> 返回本机导入目录。把漫画文件复制到该目录，再用 <code>import_local_files</code> 传入明确的文件名。漫笺读取内嵌资料和文件名，使用与界面导入相同的卷号、语言版别和入库规则。</li>
+<li><code>scan_volume_chapters</code> 可检查最多 20 册本机漫画。EPUB 优先读取原生目录，CBZ 和 PDF 可传 <code>ocrLanguage</code> 扫描印刷目录。返回的 <code>pageIndex</code> 从 0 起算，无法确定时为空。先核对候选，再用 <code>get_editorial</code>、<code>list_document_pages</code> 和 <code>save_editorial</code> 保存已确认的页锚点。随后用 <code>export_volume</code> 的 <code>nativeCopy</code> 格式导出含原生目录的副本和匹配侧车。导出使用漫笺已有原页及摘要校验。</li>
+<li><code>export_volume</code> 也支持 <code>editorialJson</code>、<code>mangaTag</code> 和 <code>kindleEpub</code>。Kindle 文件默认采用 Paperwhite 3／4 尺寸，单册 EPUB 上限为 49,999,999 字节，可按邮件附件限额调低 <code>byteLimit</code>。收到明确发送请求后，把已完成的导出任务 ID 传给 <code>send_kindle_epub</code>。发件和收件地址取自漫笺已配置的账号。成功状态表示 SMTP 接受了附件，Kindle 到达和转换由设备端确认。</li>
+<li><code>export_annotations</code> 按笔记 ID 导出 Markdown 或独立 HTML。<code>create_backup</code> 支持 <code>notes</code> 和 <code>library</code> 两种范围，返回备份文件夹及清单路径。</li>
+</ul>
+<p>长操作返回 <code>jobId</code>。用 <code>get_job</code> 查看进度、结果、失败原因和本地输出路径。进程内保留最近 50 个文件任务，生成的文件留在本机导出目录。支持取消的任务可以调用 <code>cancel_job</code>。云端导入仍使用原有持久任务。</p>
+<h2 id="在-codex-中启用">在 Codex 中启用</h2>
+<ol>
+<li><p>从本仓库构建或运行包含「Agent 接入」的漫笺。使用 Node.js 20.3 或更高版本，从仓库根目录安装适配器依赖。</p>
+<pre><code class="language-sh">npm ci --prefix tools/manjian_mcp --omit=dev
+command -v node
+</code></pre>
+</li>
+<li><p>在漫笺打开「设置 → 数据 → 自动化 → Agent 接入」，开启「允许本机 Agent 接入」。输入或选择本仓库中 <code>tools/manjian_mcp/server.mjs</code> 的绝对路径。如果 Codex 由桌面应用启动，可填写上一步显示的 Node 绝对路径。</p>
+</li>
+<li><p>点击「复制 Codex 配置」。把复制的两段合并进本机 <code>~/.codex/config.toml</code>。初次接入追加两段。若已有 <code>[mcp_servers.manjian]</code> 配置，更新对应项并保留其他服务器及全局设置。复制的配置含本机访问凭据，保存在本机配置文件中。</p>
+</li>
+<li><p>保持漫笺运行，重启 Codex 会话以载入配置。让客户端调用 <code>manjian</code> 的 <code>get_library_info</code>。应返回 <code>connected: true</code>、接口版本和资料库 ID。漫笺设置页会显示监听地址和最近一次鉴权请求的时间。</p>
+</li>
+</ol>
+<p>配置示例中的路径及凭据由设置页填入。<a href="https://developers.openai.com/codex/mcp/">Codex 官方 MCP 配置</a></p>
+<pre><code class="language-toml">[mcp_servers.manjian]
+command = &quot;/absolute/path/to/node&quot;
+args = [&quot;/absolute/path/to/ComicNotes/tools/manjian_mcp/server.mjs&quot;]
+tool_timeout_sec = 180
+
+[mcp_servers.manjian.env]
+MANJIAN_AGENT_URL = &quot;http://127.0.0.1:17383&quot;
+MANJIAN_AGENT_TOKEN = &quot;PASTE_FROM_MANJIAN_SETTINGS&quot;
+</code></pre>
+<p>关闭「允许本机 Agent 接入」会关闭监听。重新开启可继续使用同一凭据。点击「撤销旧凭据」会轮换凭据，旧客户端之后的新请求会失败，重新复制配置并重启客户端即可恢复。应用已接收的任务仍可在重新连接后查询。</p>
+<p>macOS 上点主窗口的红叉会收起窗口，漫笺继续运行，Agent 仍可查询和管理书库。此时菜单栏右侧会显示漫笺图标，点图标后可选择「打开漫笺」或「退出漫笺」。也可以点 Dock 图标或通过 Agent 打开作品来恢复窗口，恢复后菜单栏图标会收起。没有可见窗口时，漫笺暂停自动解析、封面队列和定时同步轮询。已开始的任务、主动下载与变更触发的同步可以继续。按 ⌘Q 或选择「退出漫笺」会结束进程和本机接入。</p>
+<h2 id="从百度网盘导入指定漫画">从百度网盘导入指定漫画</h2>
+<p>先在漫笺「设置 → 账号 → 网盘账号」连接对应百度账号，再在 Codex 启用能够访问同一账号的百度网盘 MCP。使用账号内的现有文件。分享链接及提取码需先由用户通过网盘流程处理。</p>
+<ol>
+<li><p>对 Agent 说明明确范围，例如「在百度网盘 /漫画/海边来信 目录里找第 1、2 卷 CBZ，作为新作品《海边来信》，版本填『普通版』。只登记远程文件。」</p>
+</li>
+<li><p>Agent 使用客户端发现的百度工具查找候选。提供文件名搜索和列目录的接入可分别使用 <code>file_keyword_search</code>、<code>file_list</code>。例如在支持这些参数的接入中，使用 <code>file_keyword_search</code> 的 <code>key</code> 搜索作品名，按 <code>page</code> 翻页。工具参数及名称以客户端发现的契约为准。</p>
+</li>
+<li><p>用漫笺 <code>list_sources</code> 选择已连接的百度来源并取得 <code>sourceId</code> 与 <code>accountId</code>。用 <code>search_library</code> 和 <code>get_series</code> 检查已有作品、版别和重复候选。如果有多个账号且身份无法确定，请先选择一个。精确 fsid 必须按十进制字符串传递。无法确认数字转换是否保留原值时，请传网盘内的精确路径。</p>
+</li>
+<li><p>通过 <code>preview_imports</code> 核验具体文件并冻结计划。以下为合成示例，请替换来源 ID、账号 ID 和路径。已登记作品使用 <code>seriesId</code>。新作品使用明确指定的 <code>newSeriesTitle</code>。</p>
+<pre><code class="language-json">{
+  &quot;provider&quot;: &quot;baidu&quot;,
+  &quot;sourceId&quot;: &quot;source-from-list-sources&quot;,
+  &quot;accountId&quot;: &quot;account-from-list-sources&quot;,
+  &quot;files&quot;: [
+    {&quot;path&quot;: &quot;/漫画/海边来信/海边来信 01.cbz&quot;, &quot;volumeNumber&quot;: 1},
+    {&quot;path&quot;: &quot;/漫画/海边来信/海边来信 02.cbz&quot;, &quot;volumeNumber&quot;: 2}
+  ],
+  &quot;defaults&quot;: {&quot;newSeriesTitle&quot;: &quot;海边来信&quot;, &quot;edition&quot;: &quot;普通版&quot;},
+  &quot;download&quot;: false
+}
+</code></pre>
+</li>
+<li><p>检查预览返回的账号、版本证据、目标和逐项状态。有重复候选或归属歧义时集中确认。确认后将返回的 <code>planId</code> 和本次稳定的 <code>requestId</code> 传给 <code>commit_imports</code>。响应丢失时复用两者查询同一任务。目录扫描返回 <code>complete: false</code> 时，检查 <code>discoveryErrors</code> 和已发现项，再决定是否用 <code>allowPartial: true</code> 提交这一子集。</p>
+</li>
+<li><p>用 <code>get_job</code> 查看逐项结果和 <code>resource.link</code>。已登记项可在书库打开，或用 <code>open_resource</code> 发送现有深链。打开单本为查阅模式，保留正常阅读进度。未准备成功的文件仍可显示为已登记。需要整册离线时在预览显式设 <code>download: true</code>，并从应用的下载队列查看下载进展。</p>
+</li>
+<li><p>需要更正整理结果时，使用 <code>preview_library_changes</code>、<code>apply_library_changes</code>。例如先预览 <code>{&quot;changes&quot;:[{&quot;kind&quot;:&quot;wantToRead&quot;,&quot;seriesId&quot;:&quot;series-from-result&quot;,&quot;patch&quot;:{&quot;included&quot;:true}}]}</code>。使用返回的计划 ID 与新请求 ID 提交。</p>
+</li>
+</ol>
+<p><code>registered</code> 表示本机登记完成，<code>prepared</code> 表示本机已保存页索引，<code>downloaded</code> 表示本机已有完整下载副本。<code>preparationState</code> 会区分待准备、已准备和失败。若下载队列已停止，请在漫笺手动继续队列。<code>sync</code> 会区分 <code>notConfigured</code>、<code>pending</code> 和 <code>published</code>。已发布表示本机快照上传完成，另一台设备可在随后同步时接收。重启后首次确认快照前显示待发布。</p>
+<h2 id="接口与参数">接口与参数</h2>
+<p>MCP 适配器使用 stdio 和 MCP TypeScript SDK，通过本机 HTTP 转发。直接使用 HTTP 时，向 <code>POST http://127.0.0.1:17383/v1/tools/&lt;tool&gt;</code> 发送 JSON 对象。使用 <code>Content-Type: application/json</code> 和 <code>Authorization: Bearer &lt;本机凭据&gt;</code>。最大请求体为 1 MiB。服务仅绑定 IPv4 回环地址，检查 Host 并拒绝带 Origin 的请求。<a href="https://ts.sdk.modelcontextprotocol.io/v2/">MCP SDK 文档</a></p>
+<p>HTTP 成功响应为 <code>{&quot;result&quot;:{...}}</code>，失败响应为 <code>{&quot;error&quot;:{&quot;code&quot;:&quot;...&quot;,&quot;message&quot;:&quot;...&quot;,&quot;details&quot;:{...}}}</code>。MCP 成功时直接返回结果对象作为结构化内容，失败时标记 <code>isError</code> 并保留 <code>error</code> 对象。适配器自身输入验证失败由 MCP SDK 返回。应用未运行或未启用接入时，MCP 调用返回 <code>app_unavailable</code>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>工具</th>
+<th>参数和行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>get_library_info</code>、<code>list_sources</code></td>
+<td>空对象。查询资料库标识、版本、来源状态及非秘密账号标识。</td>
+</tr>
+<tr>
+<td><code>search_library</code></td>
+<td><code>query</code> 最长 300 字符，可省略。默认 <code>limit: 30</code>，范围 1–100。<code>offset</code> 默认 0，续页使用 <code>nextOffset</code>，空值表示到达末页。返回卷册／文件和所属作品。</td>
+</tr>
+<tr>
+<td><code>get_series</code></td>
+<td><code>seriesId</code>。返回作品资料、卷册与版别、书架、书签、副本和资源缺口概览。</td>
+</tr>
+<tr>
+<td><code>list_annotations</code></td>
+<td><code>documentId</code> 必填，可传 <code>get_library_info</code> 返回的 <code>libraryId</code> 核对当前库。分页参数同 <code>search_library</code>。按更新时间倒序返回单本的有效笔记，时间相同时按笔记 ID 排序。</td>
+</tr>
+<tr>
+<td><code>get_personal_review</code></td>
+<td><code>targetType</code> 为 <code>publication</code> 或 <code>series</code>，<code>targetId</code> 为漫笺对应稳定 ID。可传 <code>libraryId</code> 核对当前库。只读返回本人评价、修订号、清空标记与独立来源快照。</td>
+</tr>
+<tr>
+<td><code>get_reading_statistics</code></td>
+<td>可传 <code>seriesId</code> 限定系列，省略时汇总当前库；可传 <code>libraryId</code> 核对。只读返回今日、本周、本月、本年与累计的已保存有效阅读毫秒数。</td>
+</tr>
+<tr>
+<td><code>preview_imports</code></td>
+<td><code>sourceId</code>、<code>accountId</code> 必填，<code>provider</code> 可声明 <code>baidu</code>。传 1–500 个 <code>files</code>，或一个 <code>directory</code> 加显式 <code>recursive</code>。目录扫描最多处理 500 个文件、500 个目录，超出或枚举失败会标记不完整。支持 CBZ、PDF、图像 EPUB 和经典图像 MOBI，实际内容由应用的生产阅读链路校验。</td>
+</tr>
+<tr>
+<td><code>commit_imports</code></td>
+<td><code>planId</code>、<code>requestId</code> 必填。<code>allowPartial</code> 用于确认不完整目录的子集。返回带 <code>jobId</code> 的任务。</td>
+</tr>
+<tr>
+<td><code>get_job</code>、<code>cancel_job</code>、<code>retry_job</code></td>
+<td><code>jobId</code>。查询、取消剩余项，或恢复重启中断的待处理项／重试可重试失败项。已提交项保留。</td>
+</tr>
+<tr>
+<td><code>preview_library_changes</code></td>
+<td><code>changes</code> 为 1–100 项整理 patch。计划包含基于预览时的资料检查。</td>
+</tr>
+<tr>
+<td><code>apply_library_changes</code></td>
+<td><code>planId</code>、<code>requestId</code>。应用计划并返回 <code>operationId</code>。已被编辑的目标会要求重新预览。</td>
+</tr>
+<tr>
+<td><code>undo_operation</code></td>
+<td><code>operationId</code>。入库任务使用其 <code>jobId</code>。有后续编辑、阅读或笔记依赖时会保留对应数据并报告冲突。</td>
+</tr>
+<tr>
+<td><code>open_resource</code></td>
+<td><code>seriesId</code>、<code>documentId</code> 或 <code>annotationId</code> 三选一。返回派发状态，界面按现有深链流程处理并保护未保存工作。</td>
+</tr>
+</tbody></table>
+</div>
+<p><code>list_annotations</code> 自 <code>capabilityVersion: 2</code> 可用。结果含 <code>libraryId</code>、<code>documentId</code>、<code>items</code> 和 <code>nextOffset</code>。每项含 <code>documentId</code>、<code>annotationId</code>、<code>pageId</code>、<code>kind</code>（<code>region</code>、<code>pageNote</code> 或 <code>bookmark</code>）及漫笺原生笔记 <code>link</code>。若已有页序，<code>pageIndex</code> 从 0 起算。标题或无标题时的正文摘要最多 160 个字符，截图、附件和完整正文留在漫笺。可使用原样 <code>link</code> 回到笔记。书库切换时若提供旧 <code>libraryId</code>，返回 <code>library_mismatch</code>。当前库找不到指定单本时，返回 <code>document_not_found</code>。</p>
+<p><code>get_editorial</code> 默认读取已保存的卷册资料。传入 <code>includeSourceMetadata: true</code> 可读取漫画和同名 MangaTag 侧车，并将原资料单独返回在 <code>sourceMetadata</code> 中。此操作可能访问网盘。对已入库的系列，可调用 <code>fill_mangatag_metadata</code> 并传入 <code>seriesId</code>。用 <code>get_job</code> 查看补齐、无需更新、无可用侧车和失败卷数。批量补齐保留人工字段和草稿。</p>
+<h3 id="个人评价与阅读时间的只读接口">个人评价与阅读时间的只读接口</h3>
+<p><code>get_personal_review</code>、<code>get_reading_statistics</code> 自 <code>capabilityVersion: 3</code> 可用。二者不会联网拉取、写入本机数据、打开阅读器或修改阅读进度，也不向 MediaCore、Bangumi 或其他平台提交内容。调用前用 <code>get_library_info</code> 获取 <code>libraryId</code>，需要跨应用保存时始终保留这一命名空间。</p>
+<p>个人评价示例：</p>
+<pre><code class="language-json">{&quot;targetType&quot;:&quot;publication&quot;,&quot;targetId&quot;:&quot;publication-from-search-library&quot;,&quot;libraryId&quot;:&quot;library-from-get-library-info&quot;}
+</code></pre>
+<p><code>targetId</code> 使用 <code>search_library</code> 或 <code>get_series</code> 返回的 <code>publicationId</code>／<code>seriesId</code>，不能填 <code>documentId</code>、标题、Bangumi ID 或 MediaCore UID。同一卷册的不同文件版本共享 <code>PublicationId</code>；整部作品的评价独立存储。返回完整的 <code>manjian-personal-review/v1</code> 对象：</p>
+<ul>
+<li><code>libraryId</code> 和 <code>target: {type, id}</code> 标识当前库内的评价对象。</li>
+<li><code>review: null</code> 表示尚无本机评价记录；已有记录包含 <code>revision</code>、<code>rating</code>、<code>comment</code>、创建／更新时间以及可能的 <code>deletedAt</code>。评分为 0–10，可带小数；<code>null</code> 表示未评分，0 是有效分数。</li>
+<li>主动清空会保留递增修订号和 <code>deletedAt</code>，不能当成从未评价。来源快照不会将清空的评价自动恢复。</li>
+<li><code>sources</code> 保留已明确关联的来源、账号范围、外部对象和候选快照。候选快照的 <code>fields</code> 中缺字段表示来源没有提供，显式 <code>rating: null</code> 或 <code>comment: &quot;&quot;</code> 表示来源明确为空。</li>
+<li>对未删除的本机评价，可提供 <code>mediaCoreCollection</code> 兼容投影，面向未来 MediaCore 适配。完整清空和修订语义仍以外层对象为准；当前没有 MediaCore 写入端或双向同步。</li>
+</ul>
+<p>评价与历史记录独立于漫画文件寿命；接口可以读取文件移除后保留的数据。没有记录的有效目标返回 <code>review: null</code> 和空来源列表；这不验证目标是否仍在书库中。未知 <code>targetType</code> 或无效参数返回 <code>invalid_arguments</code>。具体身份映射、来源采纳和清空处理见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/reading-stats-and-personal-reviews.md">阅读统计与个人评价</a>。</p>
+<p>阅读时间结果含 <code>libraryId</code>、<code>seriesId</code>（全库时为 <code>null</code>）、<code>asOf</code>、<code>localDay</code>、<code>utcOffsetMinutes</code>、<code>weekStartsOn: &quot;monday&quot;</code>、<code>unit: &quot;milliseconds&quot;</code>，以及整数 <code>today</code>、<code>week</code>、<code>month</code>、<code>year</code>、<code>total</code>。前四项按应用本地日历汇总到当日，本周从周一开始；<code>total</code> 为累计有效阅读时间。结果读取已落库的检查点，不会为查询额外计时。无记录时返回 0，指定系列也可读取漫画移除后保留的时间。两个接口提供了错误的 <code>libraryId</code> 时均返回 <code>library_mismatch</code>。</p>
+<p>每个百度文件至少传 <code>fsid</code>（正十进制字符串，须在有符号 64 位范围内）或 <code>path</code>（网盘账号内绝对路径）。可提供 <code>name</code>、<code>size</code>（正整数字节）、<code>revision</code>、<code>modifiedAt</code>（ISO 8601）辅助核验。实际采用的 <code>source</code> 证据包含核实后的 ID、路径、文件名、大小、格式、版本和修改时间。版本使用百度提供的摘要，或退回到明确的修改时间证据。文件建议与可选的 <code>defaults</code> 可提供 <code>title</code>、<code>seriesId</code> 或 <code>newSeriesTitle</code>、<code>volumeNumber</code>（0–1,000,000 的整数）、<code>edition</code>、<code>shelfIds</code>（最多 50 项）。预览会把核实的来源和拟应用的整理结果分开返回。</p>
+<p>整理 patch 的 <code>kind</code> 决定目标及字段。省略表示保持原值，明确的 <code>null</code> 只用于允许清空的字段。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th><code>kind</code></th>
+<th>目标和 <code>patch</code></th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>series</code></td>
+<td><code>id</code> 为系列 ID。可改 <code>title</code>、<code>originalTitle</code>、<code>sortTitle</code>、<code>author</code>、<code>description</code>、<code>publicationStatus</code>。</td>
+</tr>
+<tr>
+<td><code>publication</code></td>
+<td><code>id</code> 为卷册 ID。可改显示名 <code>title</code>、全名 <code>fullTitle</code>、<code>seriesId</code>、<code>type</code>、<code>number</code>、<code>sortOrder</code>、<code>releaseDate</code>。类型支持 <code>volume</code>、<code>chapter</code>、<code>special</code>、<code>fanbook</code>、<code>artbook</code>、<code>other</code>。发行日期使用 ISO 8601。</td>
+</tr>
+<tr>
+<td><code>edition</code></td>
+<td><code>documentId</code>，以及 <code>label</code>。</td>
+</tr>
+<tr>
+<td><code>wantToRead</code></td>
+<td><code>seriesId</code>，以及 <code>included</code>。</td>
+</tr>
+<tr>
+<td><code>shelf</code></td>
+<td>更新／删除时传 <code>shelfId</code>，创建时传标题。可改 <code>title</code>、<code>sortOrder</code>，或传 <code>delete: true</code>。</td>
+</tr>
+<tr>
+<td><code>shelfMembership</code></td>
+<td><code>shelfId</code> 和 <code>seriesId</code>／<code>documentId</code> 之一，以及 <code>included</code>。</td>
+</tr>
+<tr>
+<td><code>bookmark</code></td>
+<td><code>seriesId</code>，编辑／删除时传书签 <code>id</code>。可改 <code>url</code>、<code>label</code>、<code>position</code>，或传 <code>delete: true</code>。</td>
+</tr>
+</tbody></table>
+</div>
+<p>典型失败包括 <code>unauthorized</code>（更新凭据），<code>account_mismatch</code>（重新选择实际匹配的来源），<code>path_unresolved</code>（检查账号内的唯一精确路径），<code>version_changed</code>（重新核验文件），<code>incomplete_discovery</code>（检查目录扫描范围）及 <code>revision_conflict</code>（重新预览）。每次不同提交使用不同 <code>requestId</code>，复用同一键只能提交同一冻结计划。同账号、同 fsid、同版本的已登记项保留既有笔记、进度和人工整理。</p>
+<p>下面是 <code>get_job</code> 的简化示例。第一项已登记，第二项的来源版本发生变化，需要重新预览。</p>
+<pre><code class="language-json">{
+  &quot;jobId&quot;: &quot;job-from-commit&quot;,
+  &quot;state&quot;: &quot;finished&quot;,
+  &quot;items&quot;: [
+    {&quot;index&quot;: 0, &quot;state&quot;: &quot;registered&quot;, &quot;documentId&quot;: &quot;actual-document-id&quot;, &quot;sync&quot;: &quot;pending&quot;},
+    {&quot;index&quot;: 1, &quot;state&quot;: &quot;failed&quot;, &quot;code&quot;: &quot;version_changed&quot;, &quot;retryable&quot;: false}
+  ]
+}
+</code></pre>
+<p>旧登记缺少可核对的版本证据时返回 <code>existing_version_unverified</code>，保留原有条目供核对。撤销入库会先检查整批新增条目的后续依赖，有任一冲突时可从 <code>details.documentId</code> 找到该条目。</p>
+<p>凭据授权覆盖当前资料库的查询和编辑，包含完整笔记和短评、阅读进度，以及用已连接账号浏览网盘、下载和同步。请将凭据交给你信任的本机客户端。Agent 凭据保存在本机 Keychain。应用设置可暂停监听，轮换凭据可撤销客户端后续访问。网页书签会按用户保存的原网址返回。来源密码、网盘令牌和临时下载地址由应用内部管理。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">了解漫笺 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>具体版本能力以测试包说明为准 · 资料库操作前请确认影响范围</span></div></footer></body></html>

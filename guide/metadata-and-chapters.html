@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="浏览系列聚合目录、核对章节起始页、编辑并匹配卷册元数据。"><title>聚合目录与卷册元数据 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html" aria-current="page">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">说明核对于 2026-11-16<br>macOS 测试版 · iPad 私有 Beta<br><br>源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="聚合目录与卷册元数据">聚合目录与卷册元数据</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#聚合目录">聚合目录</a></li><li><a href="#打开整理工具">打开整理工具</a></li><li><a href="#编辑章节">编辑章节</a></li><li><a href="#识别页面文字">识别页面文字</a></li><li><a href="#编辑资料并比较来源">编辑资料并比较来源</a></li><li><a href="#草稿并发修订与离线整理">草稿、并发修订与离线整理</a></li><li><a href="#选择导出方式">选择导出方式</a></li><li><a href="#进一步了解">进一步了解</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="manjian-agent.html">用 MCP 操作漫笺</a></p>
+<p>在作品详情跨卷查章节，或在卷册资料中核对出版社、ISBN、版别和章节起始页。已核对的修改可保存到书库，或导出 JSON 和受支持的漫画新副本。具体安装包的能力以随包说明为准。</p>
+<h2 id="聚合目录">聚合目录</h2>
+<ol>
+<li>打开书库中的作品详情，在「卷册列表」同一行点「聚合目录」书本图标。</li>
+<li>选择「全部卷册」或「单卷目录」。同一作品有多个版别时可切换版别。同一卷、同一版别有多个可用文件时，可用「目录文件」选择要查看的那份。</li>
+<li>点击章节标题，打开对应卷册并定位到章节的文件页。单纯浏览目录会保留阅读位置。</li>
+</ol>
+<p>聚合目录支持 CBZ 和图片 EPUB。目录可以来自漫画文件、已经核对并保存的人工章节，或关联的章节资料。没有目录或原件暂不可读时，该卷会显示相应状态；下载或恢复可读来源后再试。</p>
+<p><img src="../assets/chapter-directory-real.webp" alt="《雨后书店》的聚合目录按卷册列出章节和起始页"></p>
+<h2 id="打开整理工具">打开整理工具</h2>
+<p>在作品详情右上角打开「卷册资料」，选中一卷后点击「编辑目录与资料」或「在线匹配本卷」。也可在书库的单本菜单选择「整理章节与资料…」，或在阅读器的「导航」中打开「章节与资料…」。整理窗口分为「章节」「资料」「文字识别」。</p>
+<p>编辑期间可以撤销、重做。点“保存到书库”后，正式资料与阅读目录才会更新；关闭窗口时可以继续编辑、放弃修改，或保留本机草稿。草稿不会作为正式章节同步到其他设备。</p>
+<p>整理窗口绑定当前书库记录及其内容版本。若原文件已更换、书库记录已移除，或另一处已经保存了新修订，需要重新打开并核对。它不会仅凭相同书名或页数，把旧章节套到另一份文件上。</p>
+<h2 id="编辑章节">编辑章节</h2>
+<h3 id="手工建立与调整">手工建立与调整</h3>
+<ol>
+<li>打开到需要的文件页，选择“当前页建章节”。</li>
+<li>填写章节标题，可另外填写编号、文件起始页和父章节。</li>
+<li>核对目录中的起始页，必要时用“跳到章节”回到阅读器检查。</li>
+<li>调整章节顺序，或选中多个章节后编号、删除。</li>
+<li>选择“保存到书库”。返回阅读器后使用保存后的目录导航。</li>
+</ol>
+<p>输入框中的文件页码从 <strong>1</strong> 开始，包含封面、版权页等实际文件页面；内部保存的页序从 0 开始。纸上印刷的“第 1 页”可能是文件的第 6 页，两者不能直接互换。章节会关联已核实的页面身份；文件页序变化时，应重新核对。</p>
+<p>父章节用于保留层级。层级可以保存在书库及完整整理 JSON 中；CBZ 的 ComicInfo Bookmark 只支持本轮采用的平面目录，含层级时不会自动压平后写出。</p>
+<p>“使用文件目录”会把当前编辑内容切回文件本身的目录。这是一项需要确认的编辑，在正式保存前仍可撤销。它与“从文件名找候选”不同：候选需要审核后才会加入。</p>
+<h3 id="从文件名或-ocr-建立候选">从文件名或 OCR 建立候选</h3>
+<p>“从文件名找候选”会检查章节文件夹和图片文件名中的章、话、回、Chapter 等标记。识别结果进入待审核列表，不会自动覆盖已有人工章节。</p>
+<p>在“文字识别”标签中识别章节标题页或目录页后，可以选择“创建章节”或“审核章节候选”。候选保留识别依据，供你检查标题和起始页。</p>
+<p>在单卷整理器里，目录页上的印刷页码会标为“起始页待核对”。请打开“核对标题与文件页”，将它对应到实际文件页，再选中并“加入所选候选”。需要一次处理多卷时，可以从<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/editorial-workflow.md#%E5%A4%9A%E5%8D%B7%E7%9B%AE%E5%BD%95%E5%AE%A1%E6%A0%B8">批量审核目录</a>获得对齐建议。尚未核实的目录候选不能直接加入正式章节。</p>
+<p>加入候选后仍可以编辑、撤销，最后统一保存。重复标题或误识别的文字应在审核时排除；识别置信度不能代替起始页核对。</p>
+<h2 id="识别页面文字">识别页面文字</h2>
+<p>文字识别使用设备上的 Apple Vision。只有主动点击识别后才处理当前页面，不会在打开书库时扫描漫画，也没有整本后台 OCR。</p>
+<ol>
+<li>在“文字识别”标签选择实际文档页。</li>
+<li>从设备返回的支持列表中选择语言。系统支持日语时可以使用日语；不支持时需要明确选择其他可用语言，不会偷偷改用英语。</li>
+<li>根据需要顺时针旋转页面，拖动框选文字；“选择整页”可恢复整页范围。</li>
+<li>点击“识别选区”。完成后可核对识别框、文字与逐行置信度，复制文字，或转为章节候选。</li>
+<li>需要停止时选择“取消识别”。切换页面、关闭面板后，旧任务的结果不会再套到新页面。</li>
+</ol>
+<p>双页阅读与分半阅读进入整理面板时，显示的是所选<strong>实际文档页的完整预览</strong>。请按这个预览框选，而不是按阅读窗口中的左右半页位置估算。识别框跟随该预览的方向和选区，不能当作永久笔记锚点。</p>
+<p>识别一次处理一项任务。取消后，正在执行的系统识别可能需要一小段时间释放资源；已取消的结果会被丢弃。图片过大、格式无法读取或设备没有可用能力时，界面会给出错误，章节和资料仍可编辑。</p>
+<p>已有自动测试覆盖识别参数、取消与结果归属。竖排、复杂背景及旋转后的识别效果以设备上的结果为准。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/native-editorial-20261111.md#ocr-%E4%B8%8E%E5%80%99%E9%80%89%E5%AE%A1%E6%A0%B8">文字识别验证记录</a></p>
+<h2 id="编辑资料并比较来源">编辑资料并比较来源</h2>
+<p>只需修改整部作品时，可在作品详情打开「编辑系列」，维护标题、作者和简介等系列资料。单独整理一卷时，使用「卷册资料」中的「编辑目录与资料」，按系列、卷册和具体文件确认字段的作用范围。</p>
+<p><img src="../assets/metadata-management-real.webp" alt="《雨后书店》的资料编辑器显示在线匹配、系列资料及当前卷册的版本字段"></p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>保存后的作用范围</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>中文／书库系列名、系列原文名、作者／原作、系列简介</td>
+<td>更新现有系列记录，同系列书目共享</td>
+</tr>
+<tr>
+<td>卷册名称、单行本卷号</td>
+<td>更新现有卷册记录，同卷的不同文件版本共享</td>
+</tr>
+<tr>
+<td>具体出版版本</td>
+<td>更新当前文件的版本标记</td>
+</tr>
+<tr>
+<td>补充别名、绘者、本卷简介、出版社、日期、ISBN、语言、阅读方向、来源链接等扩展资料</td>
+<td>保存到当前文件、当前内容版本的整理修订</td>
+</tr>
+</tbody></table>
+</div>
+<p>“补充别名（当前文件，每行一个）”不是全系列别名维护入口，不会改写书库既有的系列别名集合。即使候选来自已关联的系列资料，采用后也遵循上表中的字段范围。</p>
+<p>日版出版社、日版 ISBN、日本单行本发行日期，与当前出版版本的出版社、ISBN、发行日期分别记录。请按实际卷册和版本填写，连载开始日期不会自动作为单行本发行日期。日期要求 <code>YYYY-MM-DD</code>；ISBN 会检查 ISBN-10/ISBN-13 校验位。语言使用 <code>ja</code>、<code>zh-Hans</code>、<code>zh-Hant</code>、<code>en</code> 等代码；阅读方向使用表单提示的 <code>rightToLeft</code> 或 <code>leftToRight</code>。</p>
+<h3 id="补全缺失项与逐项采用">补全缺失项与逐项采用</h3>
+<p>「补全缺失资料」使用内嵌资料与已缓存的 Bangumi 系列资料。需要检索单卷时，点击「在线匹配单本资料」，选择来源和目标版本，检索后逐项对照。库中已有文件也可从作品详情的「批量整理卷册」选择「从 MangaTag 补齐全系列资料」。只有明确可匹配当前卷册的资料才能采用为卷册的出版社、日期和 ISBN。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/online-volume-metadata.md">在线匹配与来源范围</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/volume-metadata-entry.md">卷册资料入口</a></p>
+<ul>
+<li><strong>补全缺失资料</strong>：只补当前为空且没有明确编辑值的字段。已经填写或明确清空的字段不会被重新填回。</li>
+<li><strong>查看来源差异</strong>：并排显示当前值、候选值与来源，逐项选择“采用”。</li>
+</ul>
+<p>采用候选只是编辑当前内容，仍需核对并“保存到书库”。修改不会替你选择封面、改写阅读进度或个人笔记；封面继续使用原有书库入口。</p>
+<h2 id="草稿并发修订与离线整理">草稿、并发修订与离线整理</h2>
+<p>保留草稿后，再次打开同一内容版本可用“恢复草稿”继续。若正式内容已经更新，会先比较旧草稿与当前修订，由你确认是否载入；载入后仍可编辑，只有正式保存才改变书库。</p>
+<p>两台设备同时修改时，系统会保留并发版本并显示“比较与确认”。先查看差异，选一个版本作为编辑起点，补入需要保留的内容，再保存确认。可以先导出完整 JSON 留存所有冲突内容。工具不会替你任意选取最后到达的一份覆盖其他修改。</p>
+<p>来源暂时无法读取时，已有经过验证的书库内容身份仍可用于编辑资料、保存草稿和导出完整 JSON。缺少可靠页面映射时，章节新增与起始页修改会暂停；恢复来源或下载文件后再核对。OCR 和需要核验原文件的副本／兼容侧车导出要求可读取的文件。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>数据</th>
+<th>保存与同步方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>系列、卷册名称、卷号与版本</td>
+<td>继续使用既有书库组织数据路径</td>
+</tr>
+<tr>
+<td>CBZ、EPUB 的扩展资料与人工目录</td>
+<td>通过既有共享章节与同步载荷附带整理修订；接收端核对内容身份</td>
+</tr>
+<tr>
+<td>PDF 等其他格式的扩展资料与人工目录</td>
+<td>当前仅本机书库和完整 JSON，不承诺跨设备整理同步</td>
+</tr>
+<tr>
+<td>未正式保存的草稿</td>
+<td>仅本机；完整数据库备份包含草稿</td>
+</tr>
+</tbody></table>
+</div>
+<p>同步修改的是书库中的资料和目录，不会把编辑后的漫画文件自动上传到网盘。完整数据库备份会保留新增整理表与草稿；完整整理 JSON 用于该书目的交换，不能代替整个书库备份。</p>
+<h2 id="选择导出方式">选择导出方式</h2>
+<p>从“导入与导出”菜单选择合适的格式。导出不会自动把新文件替换为书库当前来源，也不会自动上传远端。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>适用场景</th>
+<th>保留范围与限制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>导出完整整理 JSON</td>
+<td>留存完整修订、交换人工整理提案</td>
+<td>包含扩展资料、章节层级、来源依据及修订信息；包含冲突和不匹配的旧内容修订</td>
+</tr>
+<tr>
+<td>导出兼容侧车</td>
+<td>与支持 MangaTag v1 侧车的工具交换</td>
+<td>核验本地文件并附完整 SHA-256；只输出兼容字段与平面章节，不替代完整 JSON</td>
+</tr>
+<tr>
+<td>预览并导出 CBZ 新副本</td>
+<td>在其他支持 ComicInfo/Bookmark 的阅读器中使用</td>
+<td>macOS 上在同一文件夹生成新 CBZ 及匹配的 MangaTag 侧车；CBZ 仅写入预览列出的字段和已审核平面书签</td>
+</tr>
+<tr>
+<td>批量导出 PDF 与侧车</td>
+<td>在 PDF 阅读器中直接使用已审核章节</td>
+<td>macOS 上从批量审核窗口导出原格式 PDF，写入原生书签并回读页码；同时生成与新 PDF 匹配的侧车</td>
+</tr>
+<tr>
+<td>批量导出 EPUB 与侧车</td>
+<td>在 EPUB 阅读器中使用已审核章节</td>
+<td>macOS 上从批量审核窗口导出带原生目录的 EPUB，保留原图和阅读顺序，同时生成与新 EPUB 匹配的侧车</td>
+</tr>
+</tbody></table>
+</div>
+<p>“导入整理提案…”接收符合漫笺完整整理格式的 JSON。导入会检查书目身份、格式、内容指纹、页数和修订依据，并先载入待审核内容；旧提案需比较后确认。它不是任意 JSON 或 MangaTag 侧车的通用导入框，也不会绕过“保存到书库”直接覆盖正式内容。</p>
+<p>兼容侧车要求能完整核验本地来源。当前仅有抽样内容指纹的 PDF 会被拒绝生成这种侧车，此时使用完整整理 JSON。兼容侧车上限为 1 MiB；完整整理载荷上限为 8 MiB。</p>
+<h3 id="导出-cbz-新副本">导出 CBZ 新副本</h3>
+<p>先打开预览，核对每个将写入的字段、清空项和章节。没有修改目录时保留文件原目录；明确清空人工目录时会按预览清空书签。界面会列出不能写入 ComicInfo 的扩展字段，这些内容继续保存在书库与完整 JSON 中。</p>
+<p>选择导出文件夹后，漫笺生成临时副本，重新打开并核对页面映射、内容指纹和目录，按新文件计算匹配的侧车，再将两者写到所选文件夹。原图不会被解码后重新压缩，阅读顺序及未编辑的页面属性也需通过校验。生成或核验期间内容发生变化会停止导出，需重新检查。</p>
+<p>本轮限制如下：</p>
+<ul>
+<li>仅 macOS 支持 CBZ 新副本。iPad 提供库内整理、OCR 和 JSON 系统分享，不提供 CBZ 写出。</li>
+<li>仅支持小于 4 GiB 的普通 ZIP32 CBZ，以及 stored/deflate 压缩。ZIP64、加密、多磁盘、重复资源路径、符号链接或不受支持的归档结构会被拒绝。</li>
+<li>ComicInfo 必须是有效 UTF-8 XML，最多 1 MiB；含 DTD、实体声明或自定义根命名空间的文件不进行写回。</li>
+<li>最多 4096 个平面书签。目录层级、多个来源网址等无法安全对应本轮 ComicInfo 写出方式的内容，需要保留为完整 JSON，或由你明确整理为可表达的形式。</li>
+<li>输出只创建新文件，不覆盖已有目标。目标文件系统需要支持硬链接，发布阶段才能原子完成；不支持时会报错，可先保存到本机 APFS 后自行复制。</li>
+<li>临时目录与目标位置都要有足够空间容纳接近源文件大小的新副本。取消或失败后临时副本会清理。</li>
+</ul>
+<p>PDF 批量导出只更新新副本的书签，出版资料仍可保存在书库或配套侧车中。原 PDF 页面数据会尽可能逐字节保留；遇到无法原样追加书签的结构，只有系统导出的副本通过原页比对和书签回读才会写出。加密、表单和签名 PDF 不支持此导出。EPUB 批量导出会把已审核目录写入新副本，保留原件。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/editorial-workflow.md#%E5%A4%9A%E5%8D%B7%E7%9B%AE%E5%BD%95%E5%AE%A1%E6%A0%B8">多卷审核与批量导出</a></p>
+<h2 id="进一步了解">进一步了解</h2>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/native-editorial-20261111.md">章节整理与文字识别验证记录</a></li>
+<li><a href="data-and-sync.html">数据、同步与备份</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/README.md">原生插件的接口与坐标约定</a></li>
+</ul>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">了解漫笺 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>具体版本能力以测试包说明为准 · 资料库操作前请确认影响范围</span></div></footer></body></html>
