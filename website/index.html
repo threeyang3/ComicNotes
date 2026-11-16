@@ -4,9 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#f6f5f0">
-  <meta name="description" content="漫笺，一款面向 macOS 的漫画书库、阅读器与画面笔记工具。整理系列与卷册，收藏分镜，导出笔记，带着出处回到原页。测试分发中。">
+  <meta name="description" content="漫笺是 Mac 与 iPad 上的漫画书库与阅读器。按系列管理卷册和版别，作画面笔记，跨卷查看聚合目录，核对卷册元数据，并通过本机 MCP 接入 Codex。">
   <meta property="og:title" content="漫笺 · 阅读漫画，留下自己的注脚">
-  <meta property="og:description" content="从系列书库，到画面摘录，再到自己的阅读资料。了解漫笺的功能与使用方法。">
+  <meta property="og:description" content="按系列管理与阅读漫画，留下带出处的笔记，查看聚合目录，整理元数据，接入本机 MCP。">
   <meta property="og:type" content="website">
   <title>漫笺 · 阅读漫画，留下自己的注脚</title>
   <link rel="icon" href="assets/app-icon.png">
@@ -27,116 +27,145 @@
 <main id="main">
   <section class="hero container">
     <div class="hero-copy">
-      <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span> 为 macOS 打造 · 测试分发中</div>
+      <div class="eyebrow"><span class="status-dot" aria-hidden="true"></span> macOS 测试版 · iPad 私有 Beta</div>
       <h1>读进故事。<br><span>留下自己的注脚。</span></h1>
-      <p class="hero-description">喜欢的漫画，值得好好收藏。<br>喜欢的那一格，值得留下想法。</p>
-      <p class="hero-secondary">漫笺把系列书库、舒适阅读和画面笔记连在一起。<br class="desktop-only">从自己的漫画文件开始，慢慢积累自己的阅读资料。</p>
+      <p class="hero-description">按系列收藏和阅读漫画，<br>把喜欢的画面和想法一起留下。</p>
+      <p class="hero-secondary">在同一个书库里核对各卷的版本，跨卷查章节，补齐书目。还可以通过本机 MCP 让 Codex 帮你查询和整理资料。</p>
       <div class="actions"><a class="button primary" href="guide/getting-started.html">开始使用漫笺 <span aria-hidden="true">↗</span></a><a class="text-link" href="#experience">看看它能做什么 <span aria-hidden="true">↓</span></a></div>
       <p class="fine-print">本地阅读无需网盘账号 · 测试包由维护者提供</p>
     </div>
     <div class="hero-product">
-      <div class="preview-tabs" role="tablist" aria-label="功能示意切换">
+      <div class="preview-tabs" role="tablist" aria-label="应用实拍切换">
         <button role="tab" id="tab-read" aria-controls="panel-read" aria-selected="true" tabindex="0">阅读与摘录</button>
         <button role="tab" id="tab-library" aria-controls="panel-library" aria-selected="false" tabindex="-1">系列书库</button>
-        <button role="tab" id="tab-notes" aria-controls="panel-notes" aria-selected="false" tabindex="-1">笔记回顾</button>
+        <button role="tab" id="tab-notes" aria-controls="panel-notes" aria-selected="false" tabindex="-1">笔记工作区</button>
       </div>
       <div class="preview-panel" id="panel-read" role="tabpanel" aria-labelledby="tab-read">
-        <div class="app-window">
-          <div class="window-bar"><span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span><span>雨后的书店 · 第 02 卷</span><span class="window-tools" aria-hidden="true">◧ &nbsp; ···</span></div>
-          <div class="app-content">
-            <div class="reader-canvas"><div class="page-sheet"><img class="comic-page" src="assets/sample-comic.webp" alt="原创示例漫画：雨后书店、窗边的读者与安静的街道" width="840" height="1260" fetchpriority="high"><div class="selection" aria-hidden="true"><span></span><span></span><span></span><span></span><b>收藏这一格</b></div></div></div>
-            <aside class="sample-note" aria-label="示意笔记">
-              <div class="sample-label">画面笔记 <span aria-hidden="true">✎</span></div>
-              <div class="sample-note-rule"></div>
-              <span class="note-tag">分镜与留白</span>
-              <h3>雨停之前</h3>
-              <p>一整页没有对白，<br>却好像听见了雨声。</p>
-              <p>窗外和书页之间，<br>留了一小段安静。</p>
-              <div class="sample-source">雨后的书店<br>第 02 卷 · 第 18 页</div>
-              <span class="saved-state"><span aria-hidden="true">✓</span> 画面、想法与出处，在一起</span>
-            </aside>
-          </div>
-          <div class="reader-bar" aria-hidden="true"><span>‹</span><div class="progress-track"><i></i></div><span>18 / 168</span><span>›</span></div>
-        </div>
+        <a class="screenshot-link" href="assets/reader-annotation-real.webp"><img src="assets/reader-annotation-real.webp" alt="放大查看漫画选区、点批注和笔记编辑栏" width="2160" height="1350" fetchpriority="high"></a>
       </div>
-      <div class="preview-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library" hidden><img src="assets/library-overview.svg" width="1600" height="1000" alt="功能示意：按作品系列浏览自己的漫画，查看继续阅读、欲读和最近加入"></div>
-      <div class="preview-panel" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" hidden><img src="assets/notes-workspace.svg" width="1600" height="1000" alt="功能示意：笔记图库、保存筛选与连续回顾"></div>
-      <p class="preview-caption"><span class="caption-mark" aria-hidden="true"></span> 交互讲解 · 界面为功能模拟，漫画与笔记均为虚构示例</p>
-      <div class="margin-note" aria-hidden="true">那些被你画下的线，<br>也是阅读的一部分。</div>
+      <div class="preview-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library" hidden>
+        <a class="screenshot-link" href="assets/library-overview-real.webp"><img src="assets/library-overview-real.webp" alt="放大查看漫笺主页上的继续阅读、欲读清单与最近加入" width="2160" height="1350" loading="lazy"></a>
+      </div>
+      <div class="preview-panel" id="panel-notes" role="tabpanel" aria-labelledby="tab-notes" hidden>
+        <a class="screenshot-link" href="assets/notes-workspace-real.webp"><img src="assets/notes-workspace-real.webp" alt="放大查看笔记工作区的搜索、筛选与笔记卡片" width="2160" height="1350" loading="lazy"></a>
+      </div>
+      <p class="preview-caption">macOS 界面实拍 · 演示书库 · 点开查看原图</p>
     </div>
   </section>
 
-  <div class="intro-strip"><div class="container"><p>从一本漫画，到自己的阅读资料。</p><span>整理作品</span><i aria-hidden="true">→</i><span>阅读与摘录</span><i aria-hidden="true">→</i><span>回顾与导出</span></div></div>
+  <nav class="feature-nav" id="experience" aria-label="漫笺主要功能">
+    <ul class="container">
+      <li><a href="#library">系列书库 <span aria-hidden="true">↓</span></a></li>
+      <li><a href="#notes">画面笔记 <span aria-hidden="true">↓</span></a></li>
+      <li><a href="#chapters">跨卷查章节 <span aria-hidden="true">↓</span></a></li>
+      <li><a href="#metadata">校订书目 <span aria-hidden="true">↓</span></a></li>
+      <li><a href="#mcp">MCP 接入 <span aria-hidden="true">↓</span></a></li>
+    </ul>
+  </nav>
 
-  <section class="section container feature-section" id="experience">
-    <div class="feature-copy"><span class="section-number">01 / 整理</span><h2>一部作品，<br>安放好每一卷。</h2><p class="lead">同一系列的不同卷册、不同版本，终于可以各归其位。</p><p>以作品系列组织书库，再区分卷册、文件版本和存储副本。把一份文件下载到本机，可以继续使用原来的阅读位置与笔记。</p>
-      <ul class="feature-list"><li><strong>版本分开，资源看清</strong><span>按版别查看已入库与本机可读文件；日版出版参考独立呈现。</span></li><li><strong>一次整理一批</strong><span>批量裁剪封面、预览卷名；保留原漫画与原始文件名。</span></li><li><strong>让个人整理留下来</strong><span>系列备注、卷册备注、欲读清单和网页书签，各有自己的位置。</span></li></ul>
+  <section class="section container feature-section" id="library">
+    <div class="feature-copy"><h2>按系列收藏，<br>沿着卷序继续读。</h2><p class="lead">一个系列收齐各卷，每一卷可以保留多个版别。</p><p>按作品收纳本地与网盘文件，区分卷册、文件版本和存储副本。同一文件下载到本机后，可以沿用原来的阅读位置与笔记。</p>
+      <ul class="feature-list"><li><strong>按版别核对收藏</strong><span>导入时根据文件与目录识别版别。作品详情按版别列出已入库、本机可读的卷册，以及日版出版参考。</span></li><li><strong>一次整理一批</strong><span>批量裁剪封面或预览卷名，同时保留原漫画与原始文件名。</span></li><li><strong>按习惯安排主页</strong><span>在设置选择封面书架、续读优先或紧凑列表。三种布局都有继续阅读、欲读清单和最近加入。</span></li></ul>
       <a class="text-link" href="guide/library-and-reading.html">走进书库与阅读指南 <span aria-hidden="true">↗</span></a>
     </div>
-    <figure class="feature-figure pale-blue"><img src="assets/series-detail.svg" alt="系列详情功能示意：不同版别、卷册、资源概览、独立出版参考与备注" width="1600" height="1000" loading="lazy"><figcaption>系列详情 · 功能示意，非实机截图</figcaption></figure>
+    <figure class="feature-figure pale-blue"><a class="screenshot-link" href="assets/series-detail-real.webp"><img src="assets/series-detail-real.webp" alt="放大查看作品详情、卷册版别和阅读进度" width="2160" height="1350" loading="lazy"></a><figcaption>作品详情 · macOS 实拍</figcaption></figure>
   </section>
 
-  <section class="reading-section" id="reading"><div class="container">
-    <div class="reading-heading"><div><span class="section-number">02 / 阅读与摘录</span><h2>有些画面，<br>想多停留一会儿。</h2></div><div><p class="lead">把触动你的那一格，和当时的想法一起留下。</p><p>先轻松收藏，读完再慢慢整理。画面摘录保存为持久图片，原漫画暂时失联时，已经留下的图片与文字仍可回顾。</p></div></div>
-    <figure class="wide-figure"><img src="assets/reader-annotation.svg" alt="阅读器功能示意：框选一格漫画、填写想法、保留创建时出处，并预览页面位置" width="1600" height="1000" loading="lazy"><figcaption>阅读器与画面笔记 · 功能示意，非实机截图</figcaption></figure>
-    <div class="reading-points"><div><span>一格 / 一页 / 一个位置</span><h3>按当时的需要，轻轻记下。</h3><p>收藏画面、画面笔记、整页笔记与页面书签，不必每次写完一篇感想。</p></div><div><span>从摘录回去</span><h3>回看这一页，保留阅读进度。</h3><p>默认以查阅模式打开，只有选择“继续阅读”，才从这里重新记录位置。</p></div><div><span>阅读的小动作</span><h3>翻页、跨卷，都照顾到。</h3><p>右至左、双页、封面独立、宽页分半、连续滚动，以及进度条缩略图预览。</p></div></div>
+  <section class="reading-section" id="notes"><div class="container">
+    <div class="reading-heading"><div><h2>画面笔记，<br>留在原页上。</h2></div><div><p class="lead">把触动你的那一格，和当时的想法一起留下。</p><p>先收藏画面，读完再慢慢整理。原漫画暂时失联时，已经保存的摘录图片与文字仍可回顾。</p></div></div>
+    <figure class="wide-figure"><a class="screenshot-link" href="assets/reader-annotation-real.webp"><img src="assets/reader-annotation-real.webp" alt="放大查看漫画选区、点批注和笔记编辑栏" width="2160" height="1350" loading="lazy"></a><figcaption>阅读与笔记 · macOS 实拍</figcaption></figure>
+    <div class="reading-points"><div><h3>圈下一格，或点出一个细节。</h3><p>用画面笔记保留选区，或用点批注在整页图上标出位置。想稍后回看整页时，也可以用整页笔记或页面书签。</p></div><div><h3>回到原页，保留阅读进度。</h3><p>在阅读器里查看本页、本卷或全系列笔记。从外部链接回看时可选择「继续阅读」，再从这里接着记录进度。</p></div><div><h3>按漫画版式调整阅读器。</h3><p>支持从右到左、双页、独立显示封面、宽页分半、连续滚动和进度条缩略图预览。</p></div></div>
   </div></section>
 
   <section class="section container feature-section export-section">
-    <figure class="feature-figure pale-yellow"><img src="assets/notes-workspace.svg" alt="笔记工作区功能示意：按作品和标签筛选，保存视图，跨分页连续回顾" width="1600" height="1000" loading="lazy"><figcaption>笔记工作区 · 功能示意，非实机截图</figcaption></figure>
-    <div class="feature-copy"><span class="section-number">03 / 回顾与积累</span><h2>让收藏，<br>成为自己的理解。</h2><p class="lead">把“以后再看”变成一次轻松的回顾。</p><p>为常用筛选起个名字，按主题连续看完整组笔记。标题、文字、标签和整理状态都可以慢慢补充；保存失败时，草稿会留下来。</p>
-      <div class="export-options"><div><strong>Markdown / 作品随记</strong><span>带走原图与出处；预览后只追加新摘录，保留外部人工编辑。</span></div><div><strong>Eagle / HTML / 剪贴板</strong><span>去素材库、做离线快照，或直接粘贴到手边的软件。</span></div></div>
-      <p class="note-inline">Markdown、作品随记、HTML 与 Eagle 保留回到原页的链接；剪贴板只复制图片。作品随记与 Eagle 为主动发布，不是双向同步。</p>
+    <figure class="feature-figure pale-yellow"><a class="screenshot-link" href="assets/notes-workspace-real.webp"><img src="assets/notes-workspace-real.webp" alt="放大查看笔记工作区的卡片、出处与标签" width="2160" height="1350" loading="lazy"></a><figcaption>笔记工作区 · macOS 实拍</figcaption></figure>
+    <div class="feature-copy"><h2>按作品或主题<br>回顾画面笔记。</h2><p>笔记可切换网格、瀑布流或列表。为常用筛选起个名字，按主题连续看完整组笔记，再慢慢补充标题、文字与标签。</p>
+      <div class="export-options"><div><strong>Obsidian / 作品随记</strong><span>只追加新摘录，保留已有的外部编辑。</span></div><div><strong>Markdown / HTML / Eagle</strong><span>导出 Markdown 与原图、生成带图的离线网页，或把摘录和出处存进 Eagle 素材库。</span></div></div>
+      <p class="note-inline">用笔记里的来源链接，可以在漫笺中查阅原页。该设备需要有对应卷册的可用副本。</p>
       <a class="text-link" href="guide/notes-and-export.html">看看笔记如何带走 <span aria-hidden="true">↗</span></a>
     </div>
   </section>
+
+  <section class="section container feature-section collection-section" id="chapters">
+    <div class="feature-copy">
+      <h2>跨卷查章节，<br>从想读的一话开始。</h2>
+      <p class="lead">在作品详情打开「聚合目录」，可看单卷章节，也可按卷序浏览整个系列。</p>
+      <p>可按文件版别查看目录，点击章节就能跳到该卷的原页。缺少目录时，可从文件名或目录页识别候选，核对实际文件页后保存。</p>
+      <a class="text-link" href="guide/metadata-and-chapters.html#聚合目录">查看聚合目录与章节整理 <span aria-hidden="true">↗</span></a>
+    </div>
+    <figure class="feature-figure pale-blue"><a class="screenshot-link" href="assets/chapter-directory-real.webp"><img src="assets/chapter-directory-real.webp" alt="放大查看聚合目录中按卷排列的章节及页码" width="1270" height="1040" loading="lazy"></a><figcaption>聚合目录 · macOS 实拍</figcaption></figure>
+  </section>
+
+  <section class="section container feature-section export-section collection-section" id="metadata">
+    <figure class="feature-figure pale-yellow"><a class="screenshot-link" href="assets/metadata-management-real.webp"><img src="assets/metadata-management-real.webp" alt="放大查看整理窗口的资料页，包括系列、卷册和当前版本的出版字段" width="1640" height="1190" loading="lazy"></a><figcaption>卷册资料 · macOS 实拍</figcaption></figure>
+    <div class="feature-copy">
+      <h2>校订书目信息，<br>保留各版的出版资料。</h2>
+      <p class="lead">系列名称和作者、卷册名称和卷号、具体文件版别，各有自己的字段。</p>
+      <p>读取 ComicInfo 或 MangaTag 资料，也可到「卷册资料」在线匹配单行本。对照出版社、ISBN 和发行日期，逐字段采用，再保存到书库。现有资料与日版参考可同时保留。</p>
+      <a class="text-link" href="guide/metadata-and-chapters.html#编辑资料并比较来源">查看卷册元数据管理 <span aria-hidden="true">↗</span></a>
+    </div>
+  </section>
+
+  <section class="section mcp-section" id="mcp"><div class="container">
+    <div class="mcp-heading">
+      <h2>通过本机 MCP<br>查询和整理书库。</h2>
+      <div><p>在 Mac 开启「Agent 接入」后，Codex 等 MCP 客户端可以查询书库和笔记、检查待导入的漫画、整理卷册资料，或打开漫笺中的操作窗口。</p><a class="text-link" href="guide/manjian-agent.html">在 Codex 中连接漫笺 <span aria-hidden="true">↗</span></a></div>
+    </div>
+    <div class="mcp-example">
+      <h3>可直接试的查询</h3>
+      <blockquote>查一下「雨后书店」各卷的版别和阅读进度，再列出这个系列标记为「待整理」的画面笔记。</blockquote>
+      <p>把示例书名换成你已入库的作品，并保持漫笺运行。</p>
+    </div>
+  </div></section>
 
   <section class="detail-section section" id="details"><div class="container">
     <div class="section-heading"><div><span class="section-number">日常里的细节</span><h2>好用，藏在一次次小改进里。</h2></div><p>从“能打开”，到“愿意一直用”。<br>这些细节，来自不断的真实使用与迭代。</p></div>
     <div class="detail-filters" aria-label="按场景浏览细节"><button aria-pressed="true" data-filter="all">全部细节</button><button aria-pressed="false" data-filter="library">整理书库</button><button aria-pressed="false" data-filter="reader">阅读体验</button><button aria-pressed="false" data-filter="notes">笔记与数据</button></div>
     <p class="sr-only" id="filter-status" aria-live="polite">显示全部 12 项细节</p>
     <div class="detail-grid">
-      <article data-category="library"><span class="detail-index">01</span><h3>左半、右半，或居中。</h3><p>封面按规则批量裁剪，逐卷预览；同卷多文件共享封面，原漫画保持不变。</p></article>
-      <article data-category="library"><span class="detail-index">02</span><h3>卷名，先预览再保存。</h3><p>前缀、序号、补零、后缀组合生成，仍能逐项修正；不改卷号和原文件名。</p></article>
-      <article data-category="library"><span class="detail-index">03</span><h3>出版了几卷，收藏了几卷。</h3><p>日版出版参考与本地资源分开。跨版别、上下册和番外，不用简单相减猜缺卷。</p></article>
-      <article data-category="reader"><span class="detail-index">04</span><h3>拖动进度，先看一眼。</h3><p>预览小图单独缓存，快速移动时合并过时请求，让正文可见页先加载。</p></article>
-      <article data-category="reader"><span class="detail-index">05</span><h3>下一卷，准备好再过去。</h3><p>切卷先准备页面；失败或取消，留在当前卷。版本有歧义时，请你选择。</p></article>
-      <article data-category="reader"><span class="detail-index">06</span><h3>阅读时间，认真地记。</h3><p>页面显示后才计时；后台、遮挡、加载、批注编辑和长时间无操作时暂停。</p></article>
-      <article data-category="library"><span class="detail-index">07</span><h3>书架会记住你的选择。</h3><p>欲读清单由你主动加入和移除。开始阅读或读完，作品都不会被擅自移走。</p></article>
-      <article data-category="reader"><span class="detail-index">08</span><h3>默认值，有合适的层次。</h3><p>系列设置优先，再继承最近的父目录与全局默认；手工选择的封面优先保留。</p></article>
-      <article data-category="notes"><span class="detail-index">09</span><h3>回顾，不止当前一页。</h3><p>连续回顾覆盖整组筛选结果。换条目之前处理草稿，保存失败不丢编辑内容。</p></article>
-      <article data-category="notes"><span class="detail-index">10</span><h3>给已经整理过的内容留余地。</h3><p>随记发布先核对新增和变更，保留外部编辑；同一 Eagle 库重复导入会跳过。</p></article>
-      <article data-category="notes"><span class="detail-index">11</span><h3>清空间，留下阅读痕迹。</h3><p>移除本机下载，不连带删除书目、进度、笔记和持久图片；下载队列重启后保留。</p></article>
-      <article data-category="notes"><span class="detail-index">12</span><h3>从误删中，留一条回来的路。</h3><p>笔记进入持久回收站，可单独备份。到期清理需要你明确操作，不后台自动清空。</p></article>
+      <article data-category="library"><h3>左半、右半，或居中。</h3><p>封面按规则批量裁剪，逐卷预览；同卷多文件共享封面，原漫画保持不变。</p></article>
+      <article data-category="library"><h3>卷名，先预览再保存。</h3><p>前缀、序号、补零、后缀组合生成，仍能逐项修正；不改卷号和原文件名。</p></article>
+      <article data-category="library"><h3>从目录补齐版别。</h3><p>导入时可以识别出版社、特别版和翻译组目录。已入库的卷册也可批量补齐缺失的版别。</p></article>
+      <article data-category="reader"><h3>拖动进度，先看一眼。</h3><p>预览小图单独缓存，快速移动时合并过时请求，让正文可见页先加载。</p></article>
+      <article data-category="reader"><h3>下一卷，准备好再过去。</h3><p>切卷先准备页面；失败或取消，留在当前卷。版本有歧义时，请你选择。</p></article>
+      <article data-category="reader"><h3>按需要显示批注。</h3><p>在「画面 → 笔记标注显示」调整标注。主动跳回笔记时，选区或批注点会短暂亮起。</p></article>
+      <article data-category="library"><h3>书架会记住你的选择。</h3><p>欲读清单由你主动加入和移除。开始阅读或读完，作品都不会被擅自移走。</p></article>
+      <article data-category="reader"><h3>在 iPad 直接读取原文件。</h3><p>从「文件」选漫画后，可复制到漫笺，也可让书库从原位置读取。离线前确认原件已下载到设备。</p></article>
+      <article data-category="notes"><h3>回顾，不止当前一页。</h3><p>连续回顾覆盖整组筛选结果。换条目之前处理草稿，保存失败不丢编辑内容。</p></article>
+      <article data-category="notes"><h3>给已经整理过的内容留余地。</h3><p>随记发布先核对新增和变更，保留外部编辑；同一 Eagle 库重复导入会跳过。</p></article>
+      <article data-category="notes"><h3>清空间，留下阅读痕迹。</h3><p>移除本机下载，不连带删除书目、进度、笔记和持久图片；下载队列重启后保留。</p></article>
+      <article data-category="notes"><h3>从误删中，留一条回来的路。</h3><p>笔记进入持久回收站，可单独备份。到期清理需要你明确操作，不后台自动清空。</p></article>
     </div>
     <a class="text-link detail-more" href="guide/features.html">查看完整功能地图与当前边界 <span aria-hidden="true">↗</span></a>
   </div></section>
 
   <section class="section container data-section" id="data">
-    <div><span class="section-number">收藏得久，也要留得住</span><h2>文件、记录与笔记，<br>各有自己的去处。</h2><p class="lead">同一文件的多个副本，共用记录。<br>不同版本的页面，谨慎核对。</p><p>在线读取和整册离线下载各有用途；坚果云同步书库、位置、笔记与截图；完整资料库备份和笔记独立备份，照顾不同的恢复需要。</p><a class="text-link" href="guide/data-and-sync.html">弄清同步、下载与备份 <span aria-hidden="true">↗</span></a></div>
-    <div class="data-facts"><div><span>本地格式</span><strong>CBZ · PDF · 图片 EPUB · 经典 MOBI 6</strong><p>专注图片漫画，不提供文字书重排；不支持 DRM、KF8-only / AZW3。</p></div><div><span>来源与离线</span><strong>本地 + 可选网盘来源</strong><p>坚果云、WebDAV、OneDrive、百度、115、夸克。授权条件因来源与构建而异；断网前需下载完整副本。</p></div><div><span>同步的边界</span><strong>知道哪些带走了，也知道哪些没有。</strong><p>个人评分短评、细粒度时长和部分设置尚未全部同步。登录凭据每台设备独立保存。</p></div></div>
+    <div><h2>同步阅读记录，<br>保留原文件。</h2><p>可通过 iCloud Drive 或坚果云同步书库、阅读位置、笔记与截图。用完整资料库备份保留恢复点，也可以单独备份笔记。</p><a class="text-link" href="guide/data-and-sync.html">了解同步、下载与备份 <span aria-hidden="true">↗</span></a></div>
+    <div class="data-facts"><div><span>本地格式</span><strong>CBZ · 图片 EPUB · 经典 MOBI 6</strong><p>macOS 同时支持 PDF。兼容范围以各格式的指南和测试包说明为准。</p></div><div><span>来源与离线</span><strong>本地文件与可选网盘</strong><p>坚果云、WebDAV、OneDrive、百度、115、夸克。授权条件因来源与构建而异。断网前需下载完整副本。</p></div><div><span>换设备继续读</span><strong>同步资料，分别连接原件。</strong><p>各设备分别授权账号、导入或下载漫画。笔记可在资料文件夹中以 Markdown 和原图保存。</p></div></div>
   </section>
 
   <section class="guide-section section"><div class="container"><div class="section-heading"><div><span class="section-number">随时翻阅的说明</span><h2>按你想做的事，找到答案。</h2></div><a class="text-link" href="guide/index.html">进入说明中心 <span aria-hidden="true">↗</span></a></div><div class="guide-grid">
-    <a href="guide/getting-started.html"><span>01</span><h3>开始使用</h3><p>获取测试包、首次打开、第一本漫画与覆盖更新。</p><b aria-hidden="true">↗</b></a>
-    <a href="guide/library-and-reading.html"><span>02</span><h3>书库与阅读</h3><p>系列、版别、封面、卷名与舒适的阅读方式。</p><b aria-hidden="true">↗</b></a>
-    <a href="guide/notes-and-export.html"><span>03</span><h3>笔记与导出</h3><p>框选画面、保存筛选、连续回顾与作品随记。</p><b aria-hidden="true">↗</b></a>
-    <a href="guide/data-and-sync.html"><span>04</span><h3>数据与同步</h3><p>来源账号、离线副本、两种备份与恢复范围。</p><b aria-hidden="true">↗</b></a>
-    <a href="guide/features.html"><span>05</span><h3>功能地图</h3><p>已实现能力、使用价值、限制与依据。</p><b aria-hidden="true">↗</b></a>
-    <a href="guide/faq.html"><span>06</span><h3>常见问题</h3><p>版本、格式、跨设备、来源失联与测试反馈。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/getting-started.html"><h3>开始使用</h3><p>获取 Mac 与 iPad 测试包、导入第一本漫画与覆盖更新。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/library-and-reading.html"><h3>书库与阅读</h3><p>主页布局、目录识别版别、卷册整理与翻页设置。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/notes-and-export.html"><h3>笔记与导出</h3><p>画面笔记、点批注、连续回顾与 Obsidian 增量导出。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/data-and-sync.html"><h3>数据与同步</h3><p>网盘与离线副本、iCloud Drive、坚果云、资料文件夹与备份。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/metadata-and-chapters.html"><h3>聚合目录与卷册元数据</h3><p>聚合浏览章节、核对目录页、比对资料和保存卷册字段。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/manjian-agent.html"><h3>本机 MCP</h3><p>连接 Codex，用漫笺工具查询、导入和整理书库。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/features.html"><h3>功能地图</h3><p>已实现能力、使用价值、限制与依据。</p><b aria-hidden="true">↗</b></a>
+    <a href="guide/faq.html"><h3>常见问题</h3><p>版本、格式、跨设备、来源失联与测试反馈。</p><b aria-hidden="true">↗</b></a>
   </div></div></section>
 
   <section class="section container faq-section" id="faq"><div><span class="section-number">先回答几个问题</span><h2>了解它，也了解<br>现在的边界。</h2><p>测试版在持续迭代。<br>使用体验和数据保护，都需要说清楚。</p></div><div class="faq-list">
-    <details><summary>漫笺和常见阅读器有什么不同？</summary><p>漫笺重点连接漫画的系列与版本整理、画面摘录、笔记回顾和带出处的外部导出。它适合既收藏自己的漫画文件，也希望积累分镜观察与读后想法的人。这是产品侧重点，并不表示其它阅读器没有类似功能。</p></details>
-    <details><summary>可以在哪里下载？</summary><p>目前通过维护者提供的渠道分发测试包。仓库仍为私有，尚未发布公开 GitHub Release。可以先阅读安装指南，再按获取测试包时的说明安装。</p></details>
+    <details><summary>漫笺适合什么样的阅读方式？</summary><p>适合按系列收藏自己的漫画文件，并在阅读时积累分镜观察和读后想法。每条画面笔记都能带着出处导出，并在有原件时回到漫画。</p></details>
+    <details><summary>可以在哪里下载？</summary><p>测试包通过维护者分发。拥有仓库访问权限的测试者也可以从私有 GitHub Release 获取相应版本。每个测试包的可用功能以随包说明为准。</p><a href="guide/getting-started.html">查看安装指南 ↗</a></details>
     <details><summary>更新应用会覆盖我的书库和笔记吗？</summary><p>应用包与资料目录分开；保持应用身份与数据路径的正常替换通常会沿用原库。测试阶段仍需升级前备份，按随包说明操作。不同签名可能要求重新授权 Keychain；尚不能保证所有测试版本间的升级已经验收。</p><a href="guide/getting-started.html">查看覆盖更新步骤 ↗</a></details>
     <details><summary>没有网盘账号，能不能用？</summary><p>可以。本地导入、阅读、摘录和笔记整理不需要网盘账号。网盘是可选来源，连接条件因提供方及测试构建而异。在线阅读缓存并不等于完整离线下载。</p></details>
-    <details><summary>能自动同步到 Obsidian、Eagle 或另一台设备吗？</summary><p>Markdown、作品随记和 Eagle 是用户主动导出或发布，并非双向自动同步。坚果云支持书库、阅读位置、笔记和截图等；个人评分短评与细粒度阅读时长尚未进入业务同步。漫画原文件及登录凭据也有各自的跨设备条件。</p></details>
-    <details><summary>iPad、Windows 和 Android 现在可以用吗？</summary><p>当前重点是 macOS，主要验收环境为 Apple Silicon Mac。iPad 工程在迭代，原生登录与跨设备仍需真机验证，PDF 也未达到 Mac 的支持范围。Windows、Android 与 Linux 不在当前测试分发承诺中。</p></details>
+    <details><summary>能在另一台设备接着读吗？</summary><p>可以用 iCloud Drive 或坚果云接续支持的书库、进度和笔记资料。到另一台设备后，需要取得同一版本的漫画文件。共用同步目录的设备应先升级到支持点批注的版本，再开始同步此类笔记。</p><a href="guide/data-and-sync.html">查看同步与恢复范围 ↗</a></details>
+    <details><summary>iPad 现在可以用吗？</summary><p>iPad 私有 Beta 提供书库、阅读和笔记工作区，可用开发签名安装到个人设备。新版支持从「文件」直接读取原件。iPad 暂不支持 PDF 阅读与整册下载，部分导出与网盘操作仍在测试。</p><a href="guide/getting-started.html">查看 iPad 测试包说明 ↗</a></details>
   </div></section>
 
-  <section class="container start-section" id="start"><div><span class="section-number">从你已有的一本漫画开始</span><h2>下一次阅读，<br>留下一点属于自己的东西。</h2><p>获取维护者提供的 macOS 测试包，导入一本漫画，收藏第一格画面。</p></div><div class="start-action"><a class="button primary" href="guide/getting-started.html">查看测试版安装说明 <span aria-hidden="true">↗</span></a><a class="text-link" href="guide/faq.html">了解限制与反馈方法</a><span>本地阅读无需网盘账号</span></div></section>
+  <section class="container start-section" id="start"><div><h2>导入第一本漫画，<br>收藏第一格画面。</h2><p>查看 Mac 与 iPad 测试包的安装方式，从一本本地漫画读起。</p></div><div class="start-action"><a class="button primary" href="guide/getting-started.html">查看测试版安装说明 <span aria-hidden="true">↗</span></a><a class="text-link" href="guide/faq.html">了解限制与反馈方法</a><span>本地阅读无需网盘账号</span></div></section>
 </main>
-<footer class="site-footer"><div class="container footer-inner"><a class="brand" href="index.html"><img src="assets/app-icon.png" alt="" width="36" height="36"><span>漫笺 <small>MANJIAN</small></span></a><p>阅读漫画，收藏画面，整理思考。</p><div><a href="guide/index.html">说明中心</a><a href="guide/faq.html">测试反馈</a><a href="https://github.com/threeyang3/ComicNotes" target="_blank" rel="noopener noreferrer">开发仓库（需权限） ↗</a></div></div><div class="container footer-meta"><span>说明核对日期：2026-11-10 · 具体功能以测试包说明为准</span><span>配图为明确标注的功能示意 · 不包含内置漫画资源</span></div></footer>
+<footer class="site-footer"><div class="container footer-inner"><a class="brand" href="index.html"><img src="assets/app-icon.png" alt="" width="36" height="36"><span>漫笺 <small>MANJIAN</small></span></a><p>阅读漫画，收藏画面，整理思考。</p><div><a href="guide/index.html">说明中心</a><a href="guide/faq.html">测试反馈</a><a href="https://github.com/threeyang3/ComicNotes" target="_blank" rel="noopener noreferrer">开发仓库（需权限） ↗</a></div></div><div class="container footer-meta"><span>功能核对于 2026-11-16 · 测试包能力见随包说明</span><span>实拍使用演示书库</span></div></footer>
 </body>
 </html>

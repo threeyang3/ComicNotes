@@ -1,17 +1,21 @@
 # 用 MCP 操作漫笺
 
-漫笺通过本机 MCP 让 Codex 等客户端查询和整理资料库、导入本地或网盘漫画、编辑和导出笔记与卷册资料、管理下载及同步。账号授权、恢复书库等需要交互的操作可通过 `open_workflow` 打开漫笺窗口。
+[说明目录](README.md) · [书库与阅读](guide/library-and-reading.md) · [聚合目录与卷册元数据](guide/metadata-and-chapters.md)
 
-## 新版功能
+在 Mac 上启用漫笺的本机 MCP，可以让 Codex 查询作品、卷册、文件版本、阅读位置和笔记，或按你的指令导入漫画、更新笔记、核对卷册资料。账号授权、文件选择和恢复书库等操作可用 `open_workflow` 打开漫笺窗口继续。
 
-运行支持 `capabilityVersion: 5` 的漫笺，并让客户端重新载入新版适配器。当前有 50 个工具。已有调用可以继续使用原来的工具名。
+完成配置后，可先让 Codex 查找一部已经入库的作品并列出它的版别和卷册。读写操作使用同一个运行中的漫画书库，凭据由你在设置里授予。[在 Codex 中启用漫笺](#在-codex-中启用)
+
+## 可用工具
+
+当前主分支的适配器提供 51 个工具，应用接口报告 `capabilityVersion: 5`。更新适配器后请重新载入客户端。已有调用可以继续使用原来的工具名。
 
 | 要做的事 | 工具 |
 | --- | --- |
 | 查询书架、文件版本、阅读位置与页 ID | `list_shelves`、`get_document`、`list_document_pages` |
 | 搜索、读取与编辑笔记 | `search_annotations`、`get_annotation`、`create_annotation`、`change_annotation`，支持回收站、恢复与笔记深链 |
 | 修改阅读进度、个人评价与整理备注 | `set_reading_progress`、`save_personal_review`、`get_library_remark`、`save_library_remark` |
-| 整理卷册资料和目录 | `get_editorial`、`save_editorial`、`search_volume_metadata`，包含台版与日版检索范围及出版社补充资料 |
+| 整理卷册资料和目录 | `get_editorial`、`search_volume_metadata`、`save_editorial`、`fill_mangatag_metadata`，支持台版与日版检索、出版社补充及 MangaTag 侧车补齐 |
 | 浏览网盘和登记远程漫画 | `list_sources`、`browse_source`、`preview_imports`、`commit_imports`，使用漫笺已连接的账号 |
 | 管理离线下载、坚果云同步和本机偏好 | `list_downloads`、`manage_downloads`、`get_sync_status`、`sync_now`、`get_preferences`、`set_preferences` |
 | 导入本地文件 | `get_local_import_inbox`、`import_local_files` |
