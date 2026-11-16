@@ -21,6 +21,7 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
 import '../documents/quark_reader_preview.dart';
+import '../../platform/ipad_original_files.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
 import 'reader_volume_picker.dart';
@@ -544,7 +545,13 @@ class ReaderLauncher {
         final latest = _entry(id);
         if (latest != null &&
             onUnavailableFile != null &&
-            hasUnavailableLibraryFile(latest)) {
+            (hasUnavailableLibraryFile(latest) ||
+                error is SourceException &&
+                    error.cause is IPadOriginalFileException ||
+                error is ComicDocumentFingerprintMismatch &&
+                    IPadOriginalFiles.isReference(
+                      latest.replica?.location ?? '',
+                    ))) {
           await onUnavailableFile(latest);
           return;
         }

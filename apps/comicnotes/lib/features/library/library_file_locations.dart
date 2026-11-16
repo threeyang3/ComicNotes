@@ -3,6 +3,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import '../../platform/ipad_original_files.dart';
 import 'volume_display_name.dart';
 
 enum LibraryFileAvailability { readable, noReadableCopy, disconnected }
@@ -46,62 +47,69 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
   String? reconnectAccount,
 }) => showDialog<LibraryFileLocationAction>(
   context: context,
-  builder: (context) => CNDialog(
-    title: Text(volumeDisplayName(entry, includeSeries: true)),
-    content: SizedBox(
-      width: 480,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            availability == LibraryFileAvailability.disconnected
-                ? '来源账号未连接，此 Mac 暂无可读文件。'
-                : entry.isSyncedOnly
-                ? '书库记录已同步，此 Mac 暂无可读文件。'
-                : '此 Mac 暂无可读文件。',
-          ),
-          if (reconnectAccount != null) ...[
-            const SizedBox(height: 8),
-            Text('更新「$reconnectAccount」的授权后可继续阅读。'),
+  builder: (context) {
+    final device = Theme.of(context).platform == TargetPlatform.iOS
+        ? '这台 iPad'
+        : '此 Mac';
+    return CNDialog(
+      title: Text(volumeDisplayName(entry, includeSeries: true)),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              IPadOriginalFiles.isReference(entry.replica?.location ?? '')
+                  ? '暂时无法读取原文件。请在「文件」中确认原件可用，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
+                  : availability == LibraryFileAvailability.disconnected
+                  ? '来源账号未连接，$device 暂无可读文件。'
+                  : entry.isSyncedOnly
+                  ? '书库记录已同步，$device 暂无可读文件。'
+                  : '$device 暂无可读文件。',
+            ),
+            if (reconnectAccount != null) ...[
+              const SizedBox(height: 8),
+              Text('更新「$reconnectAccount」的授权后可继续阅读。'),
+            ],
+            if (entry.originLocations.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
+              for (final location in entry.originLocations)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: SelectableText(location),
+                ),
+            ],
           ],
-          if (entry.originLocations.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
-            for (final location in entry.originLocations)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: SelectableText(location),
-              ),
-          ],
-        ],
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('完成'),
-      ),
-      if (canSelectFile)
-        FilledButton(
-          onPressed: () =>
-              Navigator.pop(context, LibraryFileLocationAction.selectLocal),
-          child: const Text('选择原文件…'),
         ),
-      if (canRecoverQuark)
+      ),
+      actions: [
         TextButton(
-          onPressed: () =>
-              Navigator.pop(context, LibraryFileLocationAction.recoverQuark),
-          child: const Text('从夸克恢复此卷…'),
+          onPressed: () => Navigator.pop(context),
+          child: const Text('完成'),
         ),
-      if (reconnectAccount != null)
-        FilledButton(
-          onPressed: () => Navigator.pop(
-            context,
-            LibraryFileLocationAction.renewAuthorization,
+        if (canSelectFile)
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(context, LibraryFileLocationAction.selectLocal),
+            child: const Text('选择原文件…'),
           ),
-          child: const Text('更新授权…'),
-        ),
-    ],
-  ),
+        if (canRecoverQuark)
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(context, LibraryFileLocationAction.recoverQuark),
+            child: const Text('从夸克恢复此卷…'),
+          ),
+        if (reconnectAccount != null)
+          FilledButton(
+            onPressed: () => Navigator.pop(
+              context,
+              LibraryFileLocationAction.renewAuthorization,
+            ),
+            child: const Text('更新授权…'),
+          ),
+      ],
+    );
+  },
 );

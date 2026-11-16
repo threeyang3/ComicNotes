@@ -6,6 +6,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/ipad_original_files.dart' show IPadOriginalDataSource;
 import '../settings/local_storage_service.dart';
 import 'document_capabilities.dart';
 import 'pdf_comic_document.dart';
@@ -49,7 +50,9 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         pageMap: pageMap,
         expectedFingerprint: document.fingerprint,
       ),
-      DocumentFormat.mobi when source is! LocalFileDataSource =>
+      DocumentFormat.mobi
+          when source is! LocalFileDataSource &&
+              source is! IPadOriginalDataSource =>
         _openRemoteMobi(source, document, pageMap),
       _ => const DefaultDocumentFactory().open(
         document: document,
@@ -285,6 +288,32 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           '目前可导入 CBZ、PDF、图片漫画 EPUB 和 MOBI 6 文件。',
         ),
       };
+
+  /// Validate an authorized original without creating an archive or sidecar.
+  static Future<ImportedComicDocument> inspectOriginal({
+    required IPadOriginalDataSource source,
+    required String locator,
+    required DocumentId id,
+    required DocumentFormat format,
+    required DocumentCapabilities capabilities,
+  }) async {
+    ComicDocument? opened;
+    try {
+      opened = await LocalDocumentFactory(
+        capabilities: capabilities,
+      ).inspect(id: id, format: format, source: source);
+      await opened.readPage(0);
+      opened = await attachLocalMangaTagSidecar(
+        opened,
+        source.identifier,
+        format: format.name,
+      );
+      return ImportedComicDocument(document: opened, replicaLocation: locator);
+    } catch (_) {
+      await opened?.close();
+      rethrow;
+    }
+  }
 
   static Future<ImportedComicDocument> importCopy(
     String selectedPath,

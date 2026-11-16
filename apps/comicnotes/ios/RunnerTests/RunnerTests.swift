@@ -1,12 +1,89 @@
-import Flutter
-import UIKit
 import XCTest
+@testable import Runner
 
 class RunnerTests: XCTestCase {
+  func testApprovedFolderReferenceReopensAndForgettingLeavesFile() async throws {
+    let files = FileManager.default
+    let workspace = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let library = workspace.appendingPathComponent("Library", isDirectory: true)
+    let support = library.appendingPathComponent("Application Support", isDirectory: true)
+    let selected = workspace.appendingPathComponent("selected", isDirectory: true)
+    let series = selected.appendingPathComponent("series", isDirectory: true)
+    let original = series.appendingPathComponent("volume.cbz")
+    let outside = workspace.appendingPathComponent("outside.cbz")
+    let link = series.appendingPathComponent("link.cbz")
+    let bytes = Data([1, 2, 3, 4])
+    try files.createDirectory(at: series, withIntermediateDirectories: true)
+    addTeardownBlock { try FileManager.default.removeItem(at: workspace) }
+    try files.createDirectory(at: support, withIntermediateDirectories: true)
+    try bytes.write(to: original)
+    try bytes.write(to: outside)
+    try files.createSymbolicLink(at: link, withDestinationURL: outside)
 
-  func testExample() {
-    // If you add code to the Runner application, consider adding tests here.
-    // See https://developer.apple.com/documentation/xctest for more information about using XCTest.
+    let inbox = ManjianLocalFilesInbox()
+    let pickerLease = try XCTUnwrap(inbox.retain([selected], canReference: true)?["lease"] as? String)
+    let selection = try XCTUnwrap(inbox.selection(for: pickerLease))
+    let store = IPadOriginalFiles(libraryDirectory: library, container: workspace)
+    for url in [outside, link] {
+      let outcome: Result<String, Error> = await withCheckedContinuation { continuation in
+        store.create(path: url.path, selection: selection) { continuation.resume(returning: $0) }
+      }
+      if case .success = outcome { XCTFail("Accepted a file outside the selected folder") }
+    }
+
+    let locator: String = try await complete { store.create(path: original.path, selection: selection, completion: $0) }
+    inbox.release(pickerLease)
+    XCTAssertNil(inbox.selection(for: pickerLease))
+    try files.moveItem(at: support, to: library.appendingPathComponent("before-restore"))
+    try files.createDirectory(at: support, withIntermediateDirectories: true)
+    let reopened = IPadOriginalFiles(libraryDirectory: library, container: workspace)
+    let opened = try await complete { reopened.open(locator, completion: $0) }
+    let returned = URL(fileURLWithPath: opened.path)
+    XCTAssertEqual(returned.resolvingSymlinksInPath(), original.resolvingSymlinksInPath())
+    XCTAssertEqual(opened.size, bytes.count)
+    let range = try await complete { reopened.read(opened.lease, offset: 1, length: 2, completion: $0) }
+    XCTAssertEqual(range, Data([2, 3]))
+    let finalByte = try await complete { reopened.read(opened.lease, offset: 3, length: 100, completion: $0) }
+    XCTAssertEqual(finalByte, Data([4]))
+    XCTAssertTrue(try files.contentsOfDirectory(atPath: support.path).isEmpty)
+    let stored = try files.contentsOfDirectory(
+      at: library.appendingPathComponent("original-file-references"), includingPropertiesForKeys: nil
+    )
+    XCTAssertEqual(stored.map { $0.pathExtension }, ["json"])
+
+    // The provider may replace the archive while the app is suspended and
+    // its presenter is unregistered, even with another file of equal size.
+    let replacement = Data([8, 7, 6, 5])
+    reopened.setPresentersEnabled(false)
+    try replacement.write(to: original, options: .atomic)
+    reopened.setPresentersEnabled(true)
+    let changed: Result<Data, Error> = await withCheckedContinuation { continuation in
+      reopened.read(opened.lease, offset: 0, length: 4) { continuation.resume(returning: $0) }
+    }
+    if case .failure(IPadOriginalFiles.ReadError.changed) = changed {
+      // The old reader cannot mix bytes from different versions.
+    } else {
+      XCTFail("The existing lease did not reject the changed archive")
+    }
+
+    let _: Void = try await complete { reopened.close(opened.lease, completion: $0) }
+    let newVersion = try await complete { reopened.open(locator, completion: $0) }
+    let newRange = try await complete { reopened.read(newVersion.lease, offset: 0, length: 4, completion: $0) }
+    XCTAssertEqual(newRange, replacement)
+    let _: Void = try await complete { reopened.close(newVersion.lease, completion: $0) }
+    let _: Void = try await complete { reopened.forget(locator, completion: $0) }
+    let forgotten: Result<IPadOriginalFiles.OpenedFile, Error> = await withCheckedContinuation { continuation in
+      reopened.open(locator) { continuation.resume(returning: $0) }
+    }
+    if case .success = forgotten { XCTFail("A forgotten bookmark reopened") }
+    XCTAssertEqual(try Data(contentsOf: original), replacement)
   }
 
+  private func complete<Value>(
+    _ operation: (@escaping (Result<Value, Error>) -> Void) -> Void
+  ) async throws -> Value {
+    try await withCheckedThrowingContinuation { continuation in
+      operation { continuation.resume(with: $0) }
+    }
+  }
 }

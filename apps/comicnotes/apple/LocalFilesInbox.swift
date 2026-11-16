@@ -1,10 +1,29 @@
 import Foundation
 
 /// File URLs can arrive before an engine exists. Retain security-scoped access
-/// until Dart has copied the selected books into the managed library.
+/// until Dart has copied the selected books or registered their bookmarks.
 final class ManjianLocalFilesInbox {
+  final class Selection {
+    struct Item {
+      let url: URL
+      let hasScope: Bool
+    }
+
+    let canReference: Bool
+    let items: [Item]
+
+    fileprivate init(_ urls: [URL], canReference: Bool) {
+      self.canReference = canReference
+      items = urls.map { Item(url: $0, hasScope: $0.startAccessingSecurityScopedResource()) }
+    }
+
+    deinit {
+      for item in items where item.hasScope { item.url.stopAccessingSecurityScopedResource() }
+    }
+  }
+
   private var pending: [[String: Any]] = []
-  private var leases: [String: [URL]] = [:]
+  private var leases: [String: Selection] = [:]
   private var receiver: (([String: Any]) -> Void)?
   private var isReady = false
   static let extensions: Set<String> = ["cbz", "epub", "mobi", "pdf"]
@@ -14,16 +33,18 @@ final class ManjianLocalFilesInbox {
     isReady = false
   }
 
-  func retain(_ urls: [URL]) -> [String: Any]? {
+  func retain(_ urls: [URL], canReference: Bool = false) -> [String: Any]? {
     let files = urls.filter { $0.isFileURL }
     guard !files.isEmpty else { return nil }
     let id = UUID().uuidString
-    leases[id] = files.filter { $0.startAccessingSecurityScopedResource() }
-    return ["lease": id, "paths": files.map { $0.standardizedFileURL.path }]
+    leases[id] = Selection(files, canReference: canReference)
+    var result: [String: Any] = ["lease": id, "paths": files.map { $0.standardizedFileURL.path }]
+    if canReference { result["canReference"] = true }
+    return result
   }
 
-  func receive(_ urls: [URL]) {
-    guard var message = retain(urls) else { return }
+  func receive(_ urls: [URL], canReference: Bool = false) {
+    guard var message = retain(urls, canReference: canReference) else { return }
     let supported = urls.filter {
       $0.isFileURL && (Self.extensions.contains($0.pathExtension.lowercased()) ||
         (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true)
@@ -44,14 +65,6 @@ final class ManjianLocalFilesInbox {
     return messages
   }
   func pause() { isReady = false }
-  func release(_ id: String) {
-    for url in leases.removeValue(forKey: id) ?? [] {
-      url.stopAccessingSecurityScopedResource()
-    }
-  }
-  deinit {
-    for urls in leases.values {
-      for url in urls { url.stopAccessingSecurityScopedResource() }
-    }
-  }
+  func selection(for id: String) -> Selection? { leases[id] }
+  func release(_ id: String) { leases.removeValue(forKey: id) }
 }

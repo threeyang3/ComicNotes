@@ -10,6 +10,7 @@ import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../platform/ipad_original_files.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../folders/folder_settings_scope.dart';
@@ -461,6 +462,9 @@ class _BookDetails {
     final pageCount = document.pageCount;
     final source = switch (entry.replica?.kind) {
       DocumentReplicaKind.remote => '网盘副本',
+      DocumentReplicaKind.local
+          when IPadOriginalFiles.isReference(entry.replica!.location) =>
+        '原文件 · 直接读取',
       DocumentReplicaKind.local || DocumentReplicaKind.managedLocal => '本机副本',
       null => null,
     };

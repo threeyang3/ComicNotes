@@ -11,6 +11,65 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'temporarily unavailable originals fall back without losing eligibility',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('comic-replica-');
+      addTearDown(() => directory.delete(recursive: true));
+      final fallback = await File(
+        '${directory.path}/volume.cbz',
+      ).writeAsBytes(_archive(pageByte: 1));
+      final original = SourceLocator('original-bookmark');
+      final source = _UnavailableLocal(original);
+      final document = Document(
+        id: _bookId,
+        format: DocumentFormat.cbz,
+        pageCount: 1,
+      );
+      final store = MemoryDocumentStore(
+        documents: [document],
+        replicas: [
+          for (final (locator, day) in [
+            (original, 2),
+            (SourceLocator(fallback.path), 1),
+          ])
+            DocumentReplica(
+              id: DocumentReplicaId(locator.value),
+              documentId: _bookId,
+              sourceId: source.id,
+              locator: locator,
+              kind: DocumentReplicaKind.local,
+              updatedAt: DateTime.utc(2026, 1, day),
+            ),
+        ],
+      );
+      final opener = OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: MemoryLibraryCatalog(),
+        sources: SourceRegistry([source]),
+      );
+      final opened = await opener.execute(_bookId);
+      try {
+        expect(await opened.readPage(0), [1]);
+      } finally {
+        await opened.close();
+      }
+      await fallback.delete();
+      await expectLater(
+        opener.execute(_bookId),
+        throwsA(same(_originalUnavailable)),
+      );
+      expect(
+        store
+            .replicasForDocument(_bookId)
+            .firstWhere((replica) => replica.locator == original)
+            .availability,
+        DocumentAvailability.available,
+      );
+    },
+  );
+
+  test(
     'refreshes a replaced archive without replacing reader page identity',
     () async {
       final directory = await Directory.systemTemp.createTemp('comic-toc-');
@@ -106,6 +165,27 @@ void main() {
 }
 
 const _bookId = DocumentId('volume');
+
+const _originalUnavailable = SourceException(
+  kind: SourceErrorKind.unavailable,
+  message: 'The original needs to be selected again',
+  retryable: true,
+);
+
+final class _UnavailableLocal extends LocalStorageSource {
+  const _UnavailableLocal(this.original);
+
+  final SourceLocator original;
+
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    if (locator == original) throw _originalUnavailable;
+    return super.openRandomAccess(locator, cancellation: cancellation);
+  }
+}
 
 OpenDocumentUseCase _useCase(
   Document document,

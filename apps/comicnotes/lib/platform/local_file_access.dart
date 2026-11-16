@@ -5,18 +5,23 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
-/// Native leases keep security-scoped picker/Finder URLs readable until the
-/// managed copy is complete, including a cold launch before Flutter is ready.
+/// Native leases keep selected file URLs readable until the import completes,
+/// including a cold launch before Flutter is ready.
 class LocalFileSelection {
-  const LocalFileSelection(this.paths, {this.lease});
+  const LocalFileSelection(this.paths, {this.lease, this.canReference = false});
   final List<String> paths;
   final String? lease;
+  final bool canReference;
   static LocalFileSelection? decode(Object? value) {
     if (value is! Map || value['paths'] is! List) return null;
     final paths = (value['paths'] as List).whereType<String>().toList();
     return paths.isEmpty
         ? null
-        : LocalFileSelection(paths, lease: value['lease'] as String?);
+        : LocalFileSelection(
+            paths,
+            lease: value['lease'] as String?,
+            canReference: value['canReference'] == true,
+          );
   }
 }
 

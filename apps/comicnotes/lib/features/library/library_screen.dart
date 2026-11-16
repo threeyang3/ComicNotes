@@ -2,6 +2,7 @@ import '../../app/local_error_log.dart';
 import 'library_window_toolbar.dart';
 import 'library_macos_chrome.dart';
 import 'volume_card_actions.dart';
+import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
 import '../folders/folder_settings.dart';
 import '../folders/folder_settings_editor.dart';
@@ -95,6 +96,7 @@ import '../upload/baidu_import_upload_panel.dart';
 import '../search/global_search_page.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
+import '../sources/source_errors.dart';
 import 'series_editor.dart';
 import 'package:flutter/services.dart';
 import 'import_title.dart';
@@ -2166,11 +2168,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _removeLocal(LibraryEntry entry) async {
     final removal = _localRemoval;
     if (removal == null) return;
+    final imports = removal.importedReplicas(entry.document.id);
+    final hasReference = imports.any(
+      (replica) => IPadOriginalFiles.isReference(replica.location),
+    );
+    final hasCopy = imports.any(
+      (replica) => !IPadOriginalFiles.isReference(replica.location),
+    );
     final confirmed = await cnConfirm(
       context,
-      title: '删除本地导入文件？',
-      message: '仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。',
-      confirm: '仅删除本地文件',
+      title: hasReference ? '移除本地来源？' : '删除本地导入文件？',
+      message: hasReference
+          ? [
+              '移除此书与外部原文件的关联。原文件、书库记录、笔记和阅读进度均会保留。',
+              if (hasCopy) '复制到漫笺的副本也会移除。',
+            ].join('\n')
+          : '仅移除应用内的导入文件，保留书库记录、笔记和阅读进度。你当初选择的外部原文件不会删除。若没有其他副本，之后将暂时无法阅读。',
+      confirm: hasReference ? '移除本地来源' : '仅删除本地文件',
       destructive: true,
     );
     if (!confirmed || !mounted) return;
@@ -3182,6 +3196,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LocalComicImporter _localImporter() => LocalComicImporter(
     catalog: _catalog,
     directory: widget.documentsDirectory!,
+    replicaStore: widget.offline?.replicas,
     covers: _covers,
     importCopy: widget.importCbz,
     copyFile: _localFiles.copyFile,
@@ -3209,6 +3224,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  String? _referenceLease(LocalFileSelection selection) =>
+      Theme.of(context).platform == TargetPlatform.iOS && selection.canReference
+      ? selection.lease
+      : null;
+
+  Future<LibraryEntry?> _readableLocalImport(String path) async {
+    if (widget.documentsDirectory == null) return null;
+    final importer = _localImporter();
+    final id = importer.knownPaths[normalizedLocalComicPath(path)];
+    if (id == null || !await importer.isReadable(id)) return null;
+    return _catalog.browseDocument(id);
+  }
+
   Future<void> _importFolder() async {
     if (_importingLocal) return;
     _cancelStartupRestore();
@@ -3217,7 +3245,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       selection = await _localFiles.pick(folder: true);
       if (selection == null || !mounted) return;
-      await _importBatch(folder: selection.paths.single);
+      await _importBatch(
+        folder: selection.paths.single,
+        referenceLease: _referenceLease(selection),
+      );
     } catch (_) {
       if (mounted) _showMessage('无法打开本地文件夹，请重新选择并检查访问权限。');
     } finally {
@@ -3229,6 +3260,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _importBatch({
     String? folder,
     List<String> files = const [],
+    String? referenceLease,
   }) async {
     if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
@@ -3240,6 +3272,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       importer: importer,
       folder: folder,
       files: files,
+      referenceLease: referenceLease,
       onChanged: () {
         if (mounted) _refreshStorage();
       },
@@ -3256,32 +3289,61 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     _importingLocal = true;
+    var mode = LocalImportMode.copy;
     try {
       if (!await _leaveForSource() || !mounted) return;
+      final referenceLease = _referenceLease(selection);
       if (selection.paths.length == 1 &&
           await Directory(selection.paths.single).exists()) {
-        await _importBatch(folder: selection.paths.single);
+        if (!mounted) return;
+        await _importBatch(
+          folder: selection.paths.single,
+          referenceLease: referenceLease,
+        );
       } else {
+        if (!mounted) return;
         final files = selection.paths.where(isLocalComicPath).toList();
         if (files.length == 1) {
-          final result = await _importSingle(files.single);
-          if (result != null && mounted) {
+          final path = files.single;
+          var entry = referenceLease == null
+              ? null
+              : await _readableLocalImport(path);
+          if (!mounted) return;
+          if (entry == null) {
+            if (referenceLease != null) {
+              final chosen = await chooseLocalImportMode(
+                context,
+                filename: p.basename(path),
+              );
+              if (chosen == null || !mounted) return;
+              mode = chosen;
+            }
+            entry = (await _importSingle(
+              path,
+              mode: mode,
+              selectionLease: referenceLease,
+            ))?.entry;
+          }
+          if (entry != null && mounted) {
             final shown = Completer<void>();
-            final closed = _openEntry(
-              result.entry,
-              onReaderShown: shown.complete,
-            );
+            final closed = _openEntry(entry, onReaderShown: shown.complete);
             // Release the native selection and let the next Finder request
             // navigate once this reader is presented. Its own future still
             // owns document cleanup until the reader closes.
             await Future.any([shown.future, closed]);
           }
         } else if (files.isNotEmpty) {
-          await _importBatch(files: files);
+          await _importBatch(files: files, referenceLease: referenceLease);
         }
       }
-    } catch (_) {
-      if (mounted) _showMessage('无法打开所选漫画，请检查文件是否完整及访问权限。');
+    } catch (error) {
+      if (mounted) {
+        _showMessage(
+          mode == LocalImportMode.reference
+              ? _referenceImportMessage(error)
+              : '无法打开所选漫画，请检查文件是否完整及访问权限。',
+        );
+      }
     } finally {
       _importingLocal = false;
     }
@@ -3292,6 +3354,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelStartupRestore();
     _importingLocal = true;
     LocalFileSelection? selection;
+    var mode = LocalImportMode.copy;
     try {
       if (widget.selectCbzPath != null) {
         final path = await widget.selectCbzPath!();
@@ -3300,6 +3363,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         selection = await _localFiles.pick();
       }
       if (selection == null || !mounted) return;
+      final referenceLease = _referenceLease(selection);
       final files = selection.paths.where(isLocalComicPath).toList();
       if (files.isEmpty) {
         _showMessage('请选择 CBZ、PDF、图片 EPUB 或 MOBI 漫画文件。');
@@ -3310,18 +3374,49 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       if (files.length > 1) {
-        await _importBatch(files: files);
+        await _importBatch(files: files, referenceLease: referenceLease);
         return;
       }
+      final path = files.single;
+      final previousReplica = reattachTo == null
+          ? null
+          : _catalog.browseDocument(reattachTo)?.replica;
+      final wasReference =
+          previousReplica != null &&
+          IPadOriginalFiles.isReference(previousReplica.location);
+      if (referenceLease != null) {
+        final chosen = await chooseLocalImportMode(
+          context,
+          filename: p.basename(path),
+          initial: wasReference
+              ? LocalImportMode.reference
+              : LocalImportMode.copy,
+        );
+        if (chosen == null || !mounted) return;
+        mode = chosen;
+      } else if (wasReference &&
+          Theme.of(context).platform == TargetPlatform.iOS) {
+        final copy = await cnConfirm(
+          context,
+          title: '复制到漫笺？',
+          message: '所选位置未提供可保存的文件授权。复制后，这本漫画可在漫笺中离线阅读。',
+          confirm: '复制到漫笺',
+        );
+        if (!copy || !mounted) return;
+      }
       await _importSingle(
-        files.single,
+        path,
         reattachTo: reattachTo,
         offerUpload: true,
+        mode: mode,
+        selectionLease: referenceLease,
       );
     } catch (error) {
       if (mounted) {
         _showMessage(
-          error is ComicDocumentException
+          mode == LocalImportMode.reference
+              ? _referenceImportMessage(error)
+              : error is ComicDocumentException
               ? error.message
               : '导入未完成，请检查文件、权限和剩余空间。',
         );
@@ -3336,13 +3431,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String path, {
     DocumentId? reattachTo,
     bool offerUpload = false,
+    LocalImportMode mode = LocalImportMode.copy,
+    String? selectionLease,
   }) async {
     if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
       return null;
     }
     final upload = widget.baiduImportUpload;
-    final destination = offerUpload && reattachTo == null
+    final destination =
+        offerUpload && reattachTo == null && mode == LocalImportMode.copy
         ? upload?.target
         : null;
     var uploadAfterImport = false;
@@ -3357,7 +3455,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       uploadAfterImport = choice;
     }
     final importer = _localImporter();
-    final result = await importer.importFile(path, reattachTo: reattachTo);
+    final result = await importer.importFile(
+      path,
+      reattachTo: reattachTo,
+      mode: mode,
+      selectionLease: selectionLease,
+    );
     _rememberImportedFolders(importer);
     if (!mounted) return result;
     if (reattachTo == null) _selectSection('全部');
@@ -3385,6 +3488,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     return result;
   }
+
+  String _referenceImportMessage(Object error) => switch (error) {
+    ComicDocumentException() => error.message,
+    SourceException() || DocumentCapabilityException() => sourceMessage(error),
+    _ => '无法直接读取所选原文件，请检查文件位置和访问权限。',
+  };
 
   NoteAttachments? get _noteAttachments => widget.documentsDirectory == null
       ? null

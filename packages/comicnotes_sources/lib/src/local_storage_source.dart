@@ -4,10 +4,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'cancellation.dart';
 import 'local_file_data_source.dart';
+import 'random_access_data_source.dart';
 import 'source_exception.dart';
 import 'storage_source.dart';
 
-final class LocalStorageSource implements StorageSource {
+base class LocalStorageSource implements StorageSource {
   const LocalStorageSource({this.id = const SourceId('local')});
 
   @override
@@ -19,6 +20,19 @@ final class LocalStorageSource implements StorageSource {
   @override
   SourceCapabilities get capabilities =>
       const SourceCapabilities(browse: true, stat: true, randomAccess: true);
+
+  /// Runs a file operation while any platform access required by [locator]
+  /// remains valid. The resolved path must only be used inside [action].
+  Future<T> withFilePath<T>(
+    SourceLocator locator,
+    Future<T> Function(String) action, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final result = await action(locator.value);
+    cancellation?.throwIfCancelled();
+    return result;
+  }
 
   @override
   Future<List<SourceEntry>> list(
@@ -79,7 +93,7 @@ final class LocalStorageSource implements StorageSource {
   }
 
   @override
-  Future<LocalFileDataSource> openRandomAccess(
+  Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {

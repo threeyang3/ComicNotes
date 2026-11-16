@@ -20,25 +20,26 @@ Future<String?> chapterSourceVersionForReplica(
 }) async {
   cancellation?.throwIfCancelled();
   if (source is LocalStorageSource) {
-    final archive = await FileStat.stat(locator.value);
-    if (archive.type != FileSystemEntityType.file) throw _missingComic;
-    final companions = [
-      for (final path in localMangaTagCompanionBases(
+    return source.withFilePath(locator, (path) async {
+      final archive = await FileStat.stat(path);
+      if (archive.type != FileSystemEntityType.file) throw _missingComic;
+      final companions = [
+        for (final base in localMangaTagCompanionBases(
+          path,
+          format: format.name,
+          origins: origins,
+        ))
+          await _localCompanionStamp(base),
+      ];
+      return jsonEncode([
+        1,
+        source.id.value,
         locator.value,
-        format: format.name,
-        origins: origins,
-      ))
-        await _localCompanionStamp(path),
-    ];
-    cancellation?.throwIfCancelled();
-    return jsonEncode([
-      1,
-      source.id.value,
-      locator.value,
-      format.name,
-      _localFileStamp(archive),
-      companions,
-    ]);
+        format.name,
+        _localFileStamp(archive),
+        companions,
+      ]);
+    }, cancellation: cancellation);
   }
   if (!source.capabilities.stat) return null;
   final archive =
