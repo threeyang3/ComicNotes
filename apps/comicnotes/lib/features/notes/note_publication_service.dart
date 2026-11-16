@@ -680,6 +680,7 @@ class NotePublicationService {
       note.region?.toJson(),
       note.coordinateSpaceVersion,
       note.source?.fingerprint,
+      if (note.point case final point?) point.toJson(),
     ]),
   );
 

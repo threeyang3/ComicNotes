@@ -71,6 +71,8 @@ class ReaderFullscreenSession {
   }
 }
 
+typedef ReaderAnnotationDestination = ({int page, Annotation annotation});
+
 class ComicReaderScreen extends StatefulWidget {
   const ComicReaderScreen({
     super.key,
@@ -91,10 +93,12 @@ class ComicReaderScreen extends StatefulWidget {
     this.annotations = const [],
     this.navigatorAnnotations,
     this.onNavigateToAnnotation,
+    this.onRevealAnnotation,
     this.chapterProvider,
     this.onEditDocument,
     this.onRegionCreated,
     this.createAnnotation,
+    this.createPointAnnotation,
     this.createSpreadAnnotation,
     this.onSpreadImageCaptured,
     this.onSaveAnnotation,
@@ -105,6 +109,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.controlsAutoHideSeconds = 3,
     this.keyboardShortcuts = const {},
     this.onPreferencesChanged,
+    this.onAnnotationDisplayChanged,
     this.onSetDefaults,
     this.onResetPreferences,
     this.pageRotations = const {},
@@ -134,6 +139,7 @@ class ComicReaderScreen extends StatefulWidget {
   /// Keys absent from the map use reader defaults. A null binding disables an action.
   final Map<ReaderShortcut, SingleActivator?> keyboardShortcuts;
   final ValueChanged<ReaderPreferences>? onPreferencesChanged, onSetDefaults;
+  final ValueChanged<ReaderAnnotationDisplay>? onAnnotationDisplayChanged;
   final ReaderPreferences Function()? onResetPreferences;
   final Map<PageId, ReaderPageRotation> pageRotations;
   final void Function(PageId page, ReaderPageRotation? rotation)?
@@ -186,6 +192,10 @@ class ComicReaderScreen extends StatefulWidget {
 
   /// Returns a page in this document, or null after handling a volume switch.
   final Future<int?> Function(Annotation)? onNavigateToAnnotation;
+
+  /// Returns a verified local annotation, or null after handling a volume switch.
+  final Future<ReaderAnnotationDestination?> Function(Annotation)?
+  onRevealAnnotation;
   final List<ComicChapter> Function()? chapterProvider;
   final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
   final Future<Annotation?> Function(
@@ -204,6 +214,15 @@ class ComicReaderScreen extends StatefulWidget {
     AnnotationKind kind,
   )?
   createAnnotation;
+
+  /// Saves a point in the original page's coordinate space with a full-page
+  /// note attachment.
+  final Annotation Function(
+    int pageIndex,
+    PageId pageId,
+    NormalizedPoint point,
+  )?
+  createPointAnnotation;
 
   /// Spread notes use an ordinary note anchor plus the two visual page crops.
   final Annotation Function(
@@ -423,7 +442,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _continuousController = ScrollController(keepScrollOffset: false);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
-  bool _quickCapture = false;
+  _ReaderCapture _selectionCapture = _ReaderCapture.region;
+  bool get _pointCapture => _selectionCapture == _ReaderCapture.point;
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
@@ -444,8 +464,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _showsSpreadCapture =>
       _supportsSpreadCapture && _pagesFor(_page).length == 2;
   String get _captureHint {
+    if (_pointCapture) return '点按画面选择批注位置 · 按 Esc 取消';
     final target = _showsSpreadCapture ? '框选单页或跨两页的画面' : '框选画面';
-    return _quickCapture
+    return _selectionCapture == _ReaderCapture.quick
         ? '拖动${target}后直接收藏 · 按 Esc 取消选区'
         : '拖动$target，在侧栏记录笔记 · 按 Esc 取消选区';
   }
@@ -455,9 +476,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       widget.onNextVolume != null ||
       widget.onReturnHome != null;
   late bool _lookupOnly = widget.lookupOnly;
+  late Annotation? _highlightedSource = widget.sourceAnnotation;
+  late PageId? _highlightedSourcePage = widget.sourceAnnotation?.pageId;
   bool _sourceHighlightVisible = true;
   bool _sourceHighlightStarted = false;
-  bool _sourcePageWidthKnown = false;
+  int _sourceRevealGeneration = 0;
+  bool _revealingSource = false;
   Timer? _sourceHighlightTimer;
   final _sourceRegionKey = GlobalKey();
   final _sourceCenterKey = GlobalKey();
@@ -525,7 +549,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<void> _presentCapture(Annotation draft) async {
     final kind = draft.kind;
     final saveImmediately =
-        (kind == AnnotationKind.region && _quickCapture) ||
+        (kind == AnnotationKind.region &&
+            _selectionCapture == _ReaderCapture.quick) ||
         kind == AnnotationKind.bookmark;
     if (!saveImmediately) _preservePosition();
     setState(() {
@@ -575,6 +600,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         kind: CNNoticeKind.success,
       ),
       fallbackDuration: const Duration(seconds: 2),
+    );
+  }
+
+  void _capturePoint(int page, Offset position) {
+    final create = widget.createPointAnnotation;
+    if (create == null || !_canCapture || !_annotationMode || !_pointCapture) {
+      return;
+    }
+    final geometry = _geometryFor(page);
+    if (geometry == null || !geometry.containsGlobal(position)) return;
+    final source = geometry.pointAt(position);
+    unawaited(
+      _presentCapture(
+        create(page, _pageIdAt(page), NormalizedPoint(source.dx, source.dy)),
+      ),
     );
   }
 
@@ -897,6 +937,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Size _viewportSize = Size.zero;
   double _zoomScale = 1, _brightness = 1;
   late ReaderTone _tone;
+  late ReaderAnnotationDisplay _annotationDisplay;
   late ReaderGutterMode _gutterMode;
   late final _gutterMarks = Map<String, ReaderGutterBounds>.of(
     widget.gutterMarks,
@@ -939,6 +980,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     tone: _tone,
     turnEffect: _turnEffect.name,
     gutterMode: _gutterMode,
+    annotationDisplay: _annotationDisplay,
   );
   void _applyPreferences(ReaderPreferences value) {
     _fit = ReaderFit.values.byName(value.fit);
@@ -954,6 +996,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _coverAlone = value.coverAlone;
     _brightness = value.brightness;
     _tone = value.tone;
+    _annotationDisplay = value.annotationDisplay;
     _turnEffect = ReaderTurnEffect.values.byName(value.turnEffect);
     _gutterMode = value.gutterMode;
   }
@@ -1099,13 +1142,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<void> _openNavigator() async {
     final annotations =
         widget.navigatorAnnotations?.call() ?? _currentNavigatorAnnotations();
+    final visiblePages = _pagesFor(_page).map(_pageIdAt).toSet();
     final target = CNNativeForms.available
-        ? await _nativeNavigator(annotations)
+        ? await _nativeNavigator(annotations, visiblePages)
         : await _showReaderDialog<Object>(
             (_) => ReaderNavigator(
               document: widget.document,
               page: _page,
               annotations: annotations,
+              visiblePages: visiblePages,
               chapters: widget.chapterProvider?.call(),
               canEditDocument: widget.onEditDocument != null,
             ),
@@ -1115,24 +1160,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       await _editDocument();
       return;
     }
-    final page = switch (target) {
-      final int page => page,
-      final Annotation annotation =>
-        widget.onNavigateToAnnotation != null
-            ? await widget.onNavigateToAnnotation!(annotation)
+    if (target is Annotation) {
+      final reveal = widget.onRevealAnnotation;
+      final ReaderAnnotationDestination? destination;
+      if (reveal != null) {
+        destination = await reveal(target);
+      } else {
+        final page = widget.onNavigateToAnnotation != null
+            ? await widget.onNavigateToAnnotation!(target)
             : annotations
-                  .where((item) => item.annotation.id == annotation.id)
+                  .where((item) => item.annotation.id == target.id)
                   .firstOrNull
-                  ?.pageIndex,
-      _ => null,
-    };
-    if (mounted &&
-        !_leavingReader &&
-        !_volumeBusy &&
-        page != null &&
-        page >= 0 &&
-        page < widget.document.pageCount) {
-      _setPage(page);
+                  ?.pageIndex;
+        destination = page == null ? null : (page: page, annotation: target);
+      }
+      if (!mounted || _leavingReader || _volumeBusy || destination == null) {
+        return;
+      }
+      _revealNavigatorDestination(destination);
+    } else if (target is int &&
+        target >= 0 &&
+        target < widget.document.pageCount) {
+      _setPage(target);
       _focusNode.requestFocus();
     }
   }
@@ -1492,6 +1541,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Future<Object?> _nativeNavigator(
     List<ReaderNavigatorAnnotation> annotations,
+    Set<PageId> visiblePages,
   ) async {
     final chapters =
         widget.chapterProvider?.call() ??
@@ -1499,17 +1549,25 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         const [];
     final notes = <Map<String, Object?>>[];
     final bookmarks = <Map<String, Object?>>[];
+    final rowById = <AnnotationId, Map<String, Object?>>{};
     for (final (index, item) in annotations.indexed) {
       final list = item.annotation.kind == AnnotationKind.bookmark
           ? bookmarks
           : notes;
-      list.add({
+      final row = {
         'title': item.title,
         'page': item.pageIndex,
         'detail': item.detail,
         'action': '$_annotationActionPrefix$index',
-      });
+      };
+      rowById[item.annotation.id] = row;
+      list.add(row);
     }
+    final scopes = ReaderNavigatorNotes(
+      annotations,
+      currentDocument: widget.document.id,
+      visiblePages: visiblePages,
+    );
     final panel = CNNativePanel(
       title: _navigatorTitle,
       glassBackground: true,
@@ -1525,6 +1583,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ],
           'notes': notes,
           'bookmarks': bookmarks,
+          'initialNoteScope': scopes.initialScope.index,
+          'noteScopes': [
+            for (final scope in ReaderNavigatorScope.values)
+              {
+                'label': scopes.label(scope),
+                'emptyLabel': scope.emptyLabel,
+                'items': [
+                  for (final item in scopes.forScope(scope))
+                    rowById[item.annotation.id]!,
+                ],
+              },
+          ],
           if (widget.onEditDocument != null)
             'editorialAction': _nativeEditorialDestination,
         },
@@ -2023,6 +2093,30 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               _readingBrightnessSlider(() => refresh(() {})),
               _controlHeading(context, '页面色调'),
               _toneChoices(() => refresh(() {})),
+              _controlHeading(context, '笔记标注显示'),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  for (final mode in ReaderAnnotationDisplay.values)
+                    ChoiceChip(
+                      key: ValueKey('reader-annotation-display-${mode.name}'),
+                      label: Text(mode.label),
+                      selected: _annotationDisplay == mode,
+                      onSelected: (selected) {
+                        if (!selected) return;
+                        setState(() => _annotationDisplay = mode);
+                        if (widget.onAnnotationDisplayChanged
+                            case final change?) {
+                          change(mode);
+                        } else {
+                          _savePreferences();
+                        }
+                        refresh(() {});
+                      },
+                    ),
+                ],
+              ),
               const Divider(height: 28),
               _controlHeading(context, '旋转当前页 · 第 ${_page + 1} 页'),
               Wrap(
@@ -2062,10 +2156,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _focusNode.requestFocus();
   }
 
-  void _toggleAnnotationSelection({required bool quick}) {
+  void _toggleAnnotationSelection(_ReaderCapture selection) {
     setState(() {
-      final wasActive = _annotationMode && _quickCapture == quick;
-      _quickCapture = quick;
+      final wasActive = _annotationMode && _selectionCapture == selection;
+      _selectionCapture = selection;
       _annotationMode = !wasActive;
     });
   }
@@ -2074,9 +2168,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!_canCapture) return;
     switch (action) {
       case _ReaderCapture.quick:
-        _toggleAnnotationSelection(quick: true);
       case _ReaderCapture.region:
-        _toggleAnnotationSelection(quick: false);
+      case _ReaderCapture.point:
+        _toggleAnnotationSelection(action);
       case _ReaderCapture.page:
         unawaited(_capture(_page, null, kind: AnnotationKind.pageNote));
       case _ReaderCapture.spread:
@@ -2115,7 +2209,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return IconButton(
         tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
         onPressed: _canCapture
-            ? () => _toggleAnnotationSelection(quick: false)
+            ? () => _toggleAnnotationSelection(_ReaderCapture.region)
             : null,
         color: accent,
         style: toolbarButton,
@@ -2137,15 +2231,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       itemBuilder: (_) => [
         for (final action in _ReaderCapture.values)
           if ((action != _ReaderCapture.cancel || _annotationMode) &&
+              (action != _ReaderCapture.point ||
+                  widget.createPointAnnotation != null) &&
               (action != _ReaderCapture.spread || _showsSpreadCapture))
             CNCheckedMenuItem(
               value: action,
-              checked:
-                  _annotationMode &&
-                  action ==
-                      (_quickCapture
-                          ? _ReaderCapture.quick
-                          : _ReaderCapture.region),
+              checked: _annotationMode && action == _selectionCapture,
               child: _shortcutCaption(action.label, action.shortcut),
             ),
       ],
@@ -3854,14 +3945,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ModalRoute.isCurrentOf(context) != false && _nativePanelDepth == 0;
     // Continuous pages are built lazily; group regions by stable identity once
     // instead of matching every annotation against every page in the book.
-    final pageRegions = <PageId, List<NormalizedRect>>{};
-    for (final annotation in [..._annotations, if (_draft != null) _draft!]) {
-      if (annotation.region case final region?) {
+    final pageAnnotations = <PageId, List<Annotation>>{};
+    for (final annotation in _annotations) {
+      if (annotation.region != null || annotation.point != null) {
         if (annotation.spread case final spread?) {
-          (pageRegions[spread.left.pageId] ??= []).add(spread.left.region);
-          (pageRegions[spread.right.pageId] ??= []).add(spread.right.region);
+          (pageAnnotations[spread.left.pageId] ??= []).add(annotation);
+          (pageAnnotations[spread.right.pageId] ??= []).add(annotation);
         } else {
-          (pageRegions[annotation.pageId] ??= []).add(region);
+          (pageAnnotations[annotation.pageId] ??= []).add(annotation);
         }
       }
     }
@@ -3902,6 +3993,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             }
                             if (notification is ScrollUpdateNotification &&
                                 !_restoringScroll &&
+                                !_revealingSource &&
                                 _pendingAnchor == null) {
                               WidgetsBinding.instance.addPostFrameCallback((_) {
                                 _updateContinuousPage();
@@ -3909,7 +4001,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             }
                             return false;
                           },
-                          child: _continuousPages(pageRegions),
+                          child: _continuousPages(pageAnnotations),
                         );
                       }
                       final stepGestures = _usesStepDragGestures;
@@ -4010,7 +4102,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                               _pageStrip(
                                                 pages,
                                                 pageSnapshot.data!,
-                                                pageRegions,
+                                                pageAnnotations,
                                               ),
                                             );
                                           },
@@ -4688,14 +4780,70 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   PageId _pageIdAt(int pageIndex) => widget.document.pageAt(pageIndex).id;
 
-  Future<void> _revealSourceRegion() async {
-    if (_sourceRegionKey.currentContext case final target? when mounted) {
-      await Scrollable.ensureVisible(
-        target,
-        alignment: .25,
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
+  NormalizedRect? _sourceRegion(Annotation note, PageId pageId) =>
+      note.kind == AnnotationKind.region
+      ? note.spread?.pageFor(pageId)?.region ??
+            (note.pageId == pageId ? note.region : null)
+      : null;
+
+  NormalizedPoint? _sourceFocus(Annotation note, PageId pageId) {
+    if (note.point case final point? when note.pageId == pageId) return point;
+    if (_sourceRegion(note, pageId) case final region?) {
+      return NormalizedPoint(
+        (region.left + region.right) / 2,
+        (region.top + region.bottom) / 2,
       );
+    }
+    return null;
+  }
+
+  void _revealNavigatorDestination(ReaderAnnotationDestination destination) {
+    final (page: anchorPage, annotation: note) = destination;
+    if (anchorPage < 0 ||
+        anchorPage >= widget.document.pageCount ||
+        note.documentId != widget.document.id ||
+        !_annotationMatchesPage(note, anchorPage)) {
+      return;
+    }
+    final page = note.spread?.pageFor(_pageIdAt(_page)) != null
+        ? _page
+        : anchorPage;
+    final pageId = _pageIdAt(page);
+    final focus = _sourceFocus(note, pageId);
+    final half = focus != null && _isSplitPage(page)
+        ? _halfForSourcePoint(page, Offset(focus.x, focus.y))
+        : page == _page
+        ? _splitHalf
+        : 0;
+    _sourceHighlightTimer?.cancel();
+    _sourceHighlightTimer = null;
+    _sourceRevealGeneration++;
+    _revealingSource = false;
+    _setPage(page, initialSplitHalf: half, recordProgress: false);
+    if (focus != null) _forgetAnchor();
+    setState(() {
+      _splitHalf = half;
+      _highlightedSource = focus == null ? null : note;
+      _highlightedSourcePage = focus == null ? null : pageId;
+      _sourceHighlightVisible = focus != null;
+      _sourceHighlightStarted = false;
+    });
+    _focusNode.requestFocus();
+  }
+
+  Future<void> _revealSourceRegion(int generation) async {
+    if (_sourceRegionKey.currentContext case final target? when mounted) {
+      _revealingSource = true;
+      try {
+        await Scrollable.ensureVisible(
+          target,
+          alignment: .25,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      } finally {
+        if (generation == _sourceRevealGeneration) _revealingSource = false;
+      }
     }
   }
 
@@ -4712,76 +4860,107 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     bool split = false,
     ReaderPageCrop? crop,
   }) {
-    final note = widget.sourceAnnotation;
-    final primary = note != null && _annotationMatchesPage(note, page);
-    final region = note?.kind != AnnotationKind.region
-        ? null
-        : note?.spread?.pageFor(_pageIdAt(page))?.region ??
-              (primary ? note.region : null);
+    final note = _highlightedSource;
+    final pageId = _pageIdAt(page);
+    final target = _highlightedSourcePage == pageId;
     final activeSplit =
         split &&
         _splitWidePages &&
         !_usesSpreads &&
         _layout != ReaderLayout.continuous;
-    if (activeSplit && !_sourcePageWidthKnown) return const SizedBox.shrink();
+    if (activeSplit && !_sourceAspectRatios.containsKey(page)) {
+      return const SizedBox.shrink();
+    }
     if (!_sourceHighlightVisible ||
         note == null ||
-        region == null ||
         note.documentId != widget.document.id) {
       return const SizedBox.shrink();
     }
-    final regions = _displayRegions(
-      page,
-      [region],
-      split: activeSplit,
-      crop: crop,
-    );
-    if (regions.isEmpty) return const SizedBox.shrink();
-    final visible = regions.first;
+    final region = _sourceRegion(note, pageId);
+    final visible = region == null
+        ? null
+        : _displayRegions(
+            page,
+            [region],
+            split: activeSplit,
+            crop: crop,
+          ).firstOrNull;
+    final point = note.pageId == pageId && note.point != null
+        ? _displayPoint(page, note.point!, split: activeSplit, crop: crop)
+        : null;
+    if (visible == null && point == null) return const SizedBox.shrink();
+    final generation = _sourceRevealGeneration;
     return Positioned.fill(
       child: IgnorePointer(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            if (primary &&
-                !_sourceHighlightStarted &&
-                constraints.maxWidth > 0 &&
-                constraints.maxHeight > 0) {
+            if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) {
+              return const SizedBox.shrink();
+            }
+            if (target && !_sourceHighlightStarted) {
               _sourceHighlightStarted = true;
               _startSourceHighlightTimer();
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted) return;
-                if (_layout == ReaderLayout.continuous) {
-                  unawaited(_revealSourceRegion());
+                if (!mounted || generation != _sourceRevealGeneration) return;
+                if (_sourceFocus(note, pageId) case final focus?
+                    when _isZoomed) {
+                  _pendingAnchor = (
+                    page: page,
+                    id: pageId,
+                    point: Offset(focus.x, focus.y),
+                  );
+                  _scheduleRestore();
+                } else if (_layout == ReaderLayout.continuous) {
+                  unawaited(_revealSourceRegion(generation));
                 }
               });
             }
+            const highlight = Color(0xffffc54b);
             return Stack(
               children: [
-                Positioned(
-                  left: constraints.maxWidth * visible.left,
-                  top: constraints.maxHeight * visible.top,
-                  width: constraints.maxWidth * (visible.right - visible.left),
-                  height:
-                      constraints.maxHeight * (visible.bottom - visible.top),
-                  child: Semantics(
-                    key: ValueKey(
-                      primary
-                          ? 'source-region-highlight'
-                          : 'source-region-highlight-companion',
-                    ),
-                    label: '笔记来源选区',
-                    child: DecoratedBox(
-                      key: primary ? _sourceRegionKey : null,
-                      decoration: BoxDecoration(
-                        color: const Color(0xffffc54b).withValues(alpha: .22),
-                        border: Border.all(
-                          color: const Color(0xffffc54b),
-                          width: 3,
+                if (visible != null)
+                  Positioned(
+                    left: constraints.maxWidth * visible.left,
+                    top: constraints.maxHeight * visible.top,
+                    width:
+                        constraints.maxWidth * (visible.right - visible.left),
+                    height:
+                        constraints.maxHeight * (visible.bottom - visible.top),
+                    child: Semantics(
+                      key: ValueKey(
+                        target
+                            ? 'source-region-highlight'
+                            : 'source-region-highlight-companion',
+                      ),
+                      label: '笔记来源选区',
+                      child: DecoratedBox(
+                        key: target ? _sourceRegionKey : null,
+                        decoration: BoxDecoration(
+                          color: highlight.withValues(alpha: .22),
+                          border: Border.all(color: highlight, width: 3),
                         ),
                       ),
                     ),
                   ),
-                ),
+                if (point != null)
+                  Positioned(
+                    left: constraints.maxWidth * point.x - 11,
+                    top: constraints.maxHeight * point.y - 11,
+                    width: 22,
+                    height: 22,
+                    child: Semantics(
+                      key: const ValueKey('source-point-highlight'),
+                      label: '笔记来源位置',
+                      child: DecoratedBox(
+                        key: _sourceRegionKey,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: highlight.withValues(alpha: .22),
+                          border: Border.all(color: highlight, width: 3),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             );
           },
@@ -4850,6 +5029,39 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       );
     }
     return null;
+  }
+
+  ReaderGutterBounds? _visibleGutterBounds(
+    List<int> pages,
+    List<Uint8List> bytes,
+  ) {
+    final bounds = _gutterBounds(pages, bytes);
+    final note = _highlightedSource;
+    if (bounds == null ||
+        !_sourceHighlightVisible ||
+        note == null ||
+        note.documentId != widget.document.id) {
+      return bounds;
+    }
+    // Temporarily restore the seam when trimming would hide the source mark.
+    for (final (index, page) in pages.indexed) {
+      final pageId = _pageIdAt(page);
+      final crop = _pageGutterCrop(pages, index, bounds);
+      if (note.point case final point? when note.pageId == pageId) {
+        if (_displayPoint(page, point) != null &&
+            _displayPoint(page, point, crop: crop) == null) {
+          return null;
+        }
+      }
+      if (_sourceRegion(note, pageId) case final region?) {
+        final selection = [region];
+        if (_displayRegions(page, selection).isNotEmpty &&
+            _displayRegions(page, selection, crop: crop).isEmpty) {
+          return null;
+        }
+      }
+    }
+    return bounds;
   }
 
   bool get _canScanGutter =>
@@ -4995,10 +5207,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Widget _pageStrip(
     List<int> pages,
     List<Uint8List> bytes,
-    Map<PageId, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<Annotation>> pageAnnotations,
   ) {
-    final bounds = _gutterBounds(pages, bytes);
-    final spreadSelection = pages.length == 2 && _supportsSpreadCapture;
+    final bounds = _visibleGutterBounds(pages, bytes);
+    final spreadSelection =
+        pages.length == 2 && _supportsSpreadCapture && !_pointCapture;
     final strip = Row(
       mainAxisSize: MainAxisSize.min,
       // The layout engine already supplies pages in physical left-to-right order.
@@ -5009,7 +5222,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             page,
             bytes[index],
             pages.length,
-            pageRegions[_pageIdAt(page)] ?? const [],
+            pageAnnotations[_pageIdAt(page)] ?? const [],
             spreadSelection: spreadSelection,
             crop: _pageGutterCrop(pages, index, bounds),
           ),
@@ -5038,7 +5251,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     int page,
     Uint8List bytes,
     int pageCount,
-    List<NormalizedRect> regions, {
+    List<Annotation> annotations, {
     required bool spreadSelection,
     required ReaderPageCrop? crop,
   }) => Flexible(
@@ -5053,18 +5266,80 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       children: [
         _pageVisual(bytes, pageCount, page, crop: crop),
         Positioned.fill(
-          child: AnnotationCanvas(
-            enabled: !spreadSelection && _annotationMode && !_volumeBusy,
-            dragStartBehavior: _annotationDragStart,
-            regions: _displayRegions(page, regions, crop: crop),
-            onRegionCreated: (region) =>
-                _capture(page, _regionOnSourcePage(page, region, crop: crop)),
+          child: _pageAnnotationCanvas(
+            page,
+            annotations,
+            allowCapture: !spreadSelection,
+            crop: crop,
           ),
         ),
         _sourceHighlight(page, split: true, crop: crop),
       ],
     ),
   );
+
+  Widget _pageAnnotationCanvas(
+    int page,
+    List<Annotation> annotations, {
+    bool allowCapture = true,
+    ReaderPageCrop? crop,
+  }) {
+    final pageId = _pageIdAt(page);
+    NormalizedRect? regionOnPage(Annotation note) => note.region == null
+        ? null
+        : note.spread?.pageFor(pageId)?.region ??
+              (note.pageId == pageId ? note.region : null);
+    final draft = _draft;
+    final draftRegion = draft == null ? null : regionOnPage(draft);
+    final draftPoint = draft?.pageId == pageId ? draft?.point : null;
+    final enabled = allowCapture && _annotationMode && !_volumeBusy;
+    return AnnotationCanvas(
+      enabled: enabled,
+      displayMode: _annotationDisplay,
+      dragStartBehavior: _annotationDragStart,
+      regions: _displayRegions(
+        page,
+        annotations.map(regionOnPage).nonNulls.toList(),
+        crop: crop,
+      ),
+      points: [
+        for (final note in annotations)
+          if (note.point case final point?)
+            if (_displayPoint(page, point, crop: crop) case final visible?)
+              visible,
+      ],
+      draftRegions: draftRegion == null
+          ? const []
+          : _displayRegions(page, [draftRegion], crop: crop),
+      draftPoint: draftPoint == null
+          ? null
+          : _displayPoint(page, draftPoint, crop: crop),
+      onPointTapped: enabled && _pointCapture
+          ? (position) => _capturePoint(page, position)
+          : null,
+      onRegionCreated: (region) =>
+          _capture(page, _regionOnSourcePage(page, region, crop: crop)),
+    );
+  }
+
+  NormalizedPoint? _displayPoint(
+    int page,
+    NormalizedPoint point, {
+    bool split = true,
+    ReaderPageCrop? crop,
+  }) {
+    final display = _rotationFor(page).toDisplayPoint(point);
+    final projection = crop ?? (split ? _splitProjection(page) : null);
+    if (projection == null) return display;
+    final gap = projection.gutter;
+    final x = display.x;
+    if (x < projection.start ||
+        x > projection.end ||
+        (gap != null && x > gap.left && x < gap.right)) {
+      return null;
+    }
+    return NormalizedPoint(projection.displayX(x), display.y);
+  }
 
   List<NormalizedRect> _displayRegions(
     int page,
@@ -5132,9 +5407,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final changedSpread = _standalonePages.contains(page) != rotation.isWide;
     final currentPaged = page == _page && _layout != ReaderLayout.continuous;
     final split = _splitWidePages && !_usesSpreads && rotation.isWide;
-    final source = widget.sourceAnnotation;
-    final sourcePage = source != null && _annotationMatchesPage(source, page);
-    final firstSourceDetection = sourcePage && !_sourcePageWidthKnown;
+    final source = _highlightedSource;
+    final pageId = _pageIdAt(page);
+    final sourcePage = source != null && _highlightedSourcePage == pageId;
+    final firstSourceDetection = sourcePage && firstDetection;
     _sourceAspectRatios[page] = ratio;
     if (!changedSpread &&
         !(page == _page && firstDetection) &&
@@ -5149,22 +5425,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _updateStandalonePage(page, rotation.isWide);
       if (changedSpread && _usesSpreads) _resetPageController();
       if (currentPaged) _currentPageIsWide = split;
-      if (sourcePage) _sourcePageWidthKnown = true;
       if (currentPaged && !split) _splitHalf = 0;
-      if (source case final source?
-          when currentPaged &&
-              split &&
-              firstSourceDetection &&
-              source.region != null &&
-              _pendingAnchor == null &&
-              _heldAnchor == null) {
-        _splitHalf = _halfForSourcePoint(
-          page,
-          Offset(
-            (source.region!.left + source.region!.right) / 2,
-            (source.region!.top + source.region!.bottom) / 2,
-          ),
-        );
+      if (currentPaged &&
+          split &&
+          firstSourceDetection &&
+          _pendingAnchor == null &&
+          _heldAnchor == null) {
+        if (_sourceFocus(source, pageId) case final focus?) {
+          _splitHalf = _halfForSourcePoint(page, Offset(focus.x, focus.y));
+        }
       }
     });
     if (changedSpread && _usesSpreads) {
@@ -5319,7 +5588,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     });
   }
 
-  Widget _continuousPages(Map<PageId, List<NormalizedRect>> pageRegions) {
+  Widget _continuousPages(Map<PageId, List<Annotation>> pageAnnotations) {
     final physics = _isZoomed ? const NeverScrollableScrollPhysics() : null;
     // Short placeholders can mount pages that will end up offscreen after
     // the opening image is decoded. Keep the target's slot and scroll anchor.
@@ -5331,7 +5600,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         padding: EdgeInsets.zero,
         physics: physics,
         itemCount: limitOpeningPages ? 1 : widget.document.pageCount,
-        itemBuilder: (_, index) => _continuousItem(index, pageRegions),
+        itemBuilder: (_, index) => _continuousItem(index, pageAnnotations),
       );
     }
     // Anchor source lookups at their stable page. Earlier pages grow upward,
@@ -5347,14 +5616,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         if (origin > 0)
           SliverList(
             delegate: SliverChildBuilderDelegate(
-              (_, index) => _continuousItem(origin - index - 1, pageRegions),
+              (_, index) =>
+                  _continuousItem(origin - index - 1, pageAnnotations),
               childCount: limitOpeningPages ? 0 : origin,
             ),
           ),
         SliverList(
           key: _sourceCenterKey,
           delegate: SliverChildBuilderDelegate(
-            (_, index) => _continuousItem(origin + index, pageRegions),
+            (_, index) => _continuousItem(origin + index, pageAnnotations),
             // Keep the next page available for an immediate forward scroll.
             childCount: limitOpeningPages
                 ? math.min(2, widget.document.pageCount - origin)
@@ -5367,7 +5637,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Widget _continuousItem(
     int index,
-    Map<PageId, List<NormalizedRect>> pageRegions,
+    Map<PageId, List<Annotation>> pageAnnotations,
   ) => _ViewportPageBytes(
     key: ValueKey(index),
     cache: _pageCache,
@@ -5386,11 +5656,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         );
       }
-      final bounds = _gutterBounds([index], snapshot.data!);
+      final bounds = _visibleGutterBounds([index], snapshot.data!);
       final page = _continuousPage(
         index,
         snapshot.data!.single,
-        pageRegions,
+        pageAnnotations,
         crop: bounds == null ? null : ReaderPageCrop.removing(bounds),
       );
       if (!_hasVolumeEnd || index != widget.document.pageCount - 1) return page;
@@ -5413,7 +5683,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Widget _continuousPage(
     int page,
     Uint8List bytes,
-    Map<PageId, List<NormalizedRect>> pageRegions, {
+    Map<PageId, List<Annotation>> pageAnnotations, {
     ReaderPageCrop? crop,
   }) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
@@ -5475,18 +5745,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     ),
                   ),
                 Positioned.fill(
-                  child: AnnotationCanvas(
-                    enabled: _annotationMode && !_volumeBusy,
-                    dragStartBehavior: _annotationDragStart,
-                    regions: _displayRegions(
-                      page,
-                      pageRegions[_pageIdAt(page)] ?? const [],
-                      crop: crop,
-                    ),
-                    onRegionCreated: (region) => _capture(
-                      page,
-                      _regionOnSourcePage(page, region, crop: crop),
-                    ),
+                  child: _pageAnnotationCanvas(
+                    page,
+                    pageAnnotations[_pageIdAt(page)] ?? const [],
+                    crop: crop,
                   ),
                 ),
                 _sourceHighlight(page, crop: crop),
@@ -5657,6 +5919,7 @@ enum _ReaderRotation {
 enum _ReaderCapture {
   quick('收藏画面'),
   region('画面笔记', ReaderShortcut.captureRegion),
+  point('点批注'),
   page('整页笔记', ReaderShortcut.capturePage),
   spread('双页整页笔记'),
   bookmark('页面书签'),

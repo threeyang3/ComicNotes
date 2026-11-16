@@ -201,6 +201,7 @@ class NoteThumbnails {
     item.note.pageId.value,
     item.note.region?.toJson(),
     item.note.spread?.toJson(),
+    item.note.point,
     item.note.coordinateSpaceVersion,
     item.entry.document.fingerprint,
   ]);

@@ -236,6 +236,7 @@ Uint8List _render(
     'manjian_page_id': note.pageId.value,
     'manjian_page_index': pageIndex,
     'manjian_region': note.region?.toJson().values.toList(),
+    'manjian_point': note.point?.toJson(),
     'manjian_spread': note.spread == null
         ? null
         : jsonEncode(note.spread!.toJson()),

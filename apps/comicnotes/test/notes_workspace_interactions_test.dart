@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/notes/note_gallery_layout.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
+import 'package:comicnotes/features/notes/saved_note_views.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -287,7 +288,9 @@ void main() {
       expect(find.text('1 则笔记'), findsOneWidget);
       await tester.tap(find.text('仅看这个作品'));
       await tester.pumpAndSettle();
-      expect(find.text('3 则笔记'), findsOneWidget);
+      expect(find.text('1 则笔记'), findsOneWidget);
+      expect(find.text('作品 · 系列甲'), findsOneWidget);
+      expect(find.byKey(const ValueKey('note-card-note-1')), findsNothing);
       expect(find.byKey(const ValueKey('note-card-note-3')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       final reopened = AppPreferencesStore(file: file);
@@ -340,6 +343,64 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('work scope is reversible without changing saved filters', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final store = _store();
+    for (final index in [0, 1, 3, 4, 5]) {
+      final note = _byId(store, index);
+      store.save(
+        Annotation.fromJson({
+          ...note.toJson(),
+          'title': index == 5 ? '其他内容' : '留白 $index',
+          'tags': [index == 1 ? '其他标签' : '构图'],
+          'reviewStatus': index == 4 ? 'organized' : 'inbox',
+        }),
+      );
+    }
+    final saved = SavedNoteViews();
+    final view = saved.create(
+      '待整理的留白',
+      NoteViewFilter(
+        range: (scope: NoteViewScope.all, identity: null, page: null),
+        kind: AnnotationKind.pageNote,
+        reviewStatus: AnnotationReviewStatus.inbox,
+        tagMatch: AnnotationTagMatch.all,
+        sort: AnnotationSort.updatedAt,
+        tags: const ['构图'],
+        text: '留白',
+      ),
+    );
+    final preferences = AppPreferencesStore()..setNoteGalleryGroupByWork(true);
+    addTearDown(preferences.dispose);
+    await _mount(tester, store, preferences: preferences, savedViews: saved);
+    await tester.tap(find.byTooltip('已保存视图'));
+    await tester.pumpAndSettle();
+    await tester.tap(_menuItem(view.name));
+    await tester.pumpAndSettle();
+    expect(find.text('2 则笔记'), findsOneWidget);
+
+    final work = find
+        .ancestor(of: find.text('系列甲').first, matching: find.byType(Column))
+        .first;
+    await tester.tap(find.descendant(of: work, matching: find.text('仅看这个作品')));
+    await tester.pumpAndSettle();
+    expect(find.text('作品 · 系列甲'), findsOneWidget);
+    expect(find.text('1 则笔记'), findsOneWidget);
+    expect(find.text('已修改'), findsOneWidget);
+    expect(_card(0), findsOneWidget);
+    expect(_card(1), findsNothing);
+    expect(_card(3), findsNothing);
+
+    await tester.tap(find.byTooltip('移除来源筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('2 则笔记'), findsOneWidget);
+    expect(find.text('已修改'), findsNothing);
+    expect(_card(3), findsOneWidget);
+    expect(saved.views.single.filter.sameAs(view.filter), isTrue);
+  });
 }
 
 void _viewport(WidgetTester tester, {double width = 1320}) {
@@ -394,6 +455,7 @@ Future<void> _mount(
   WidgetTester tester,
   MemoryAnnotationStore store, {
   AppPreferencesStore? preferences,
+  SavedNoteViews? savedViews,
 }) async {
   final catalog = MemoryLibraryCatalog([
     for (final (suffix, title) in [('a', '系列甲'), ('b', '系列乙')])
@@ -420,6 +482,7 @@ Future<void> _mount(
             catalog: catalog,
             store: store,
             preferences: preferences,
+            savedViews: savedViews,
             openDocument: (_) async =>
                 throw StateError('unused bookmark source'),
             onRead: (_, _) async {},

@@ -5,6 +5,23 @@ class NormalizedPoint {
 
   final double x;
   final double y;
+
+  bool get isNormalized => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+
+  factory NormalizedPoint.fromJson(Map<String, Object?> json) =>
+      NormalizedPoint(
+        (json['x'] as num).toDouble(),
+        (json['y'] as num).toDouble(),
+      );
+
+  Map<String, double> toJson() => {'x': x, 'y': y};
+
+  @override
+  bool operator ==(Object other) =>
+      other is NormalizedPoint && other.x == x && other.y == y;
+
+  @override
+  int get hashCode => Object.hash(x, y);
 }
 
 class NormalizedRect {

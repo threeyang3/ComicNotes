@@ -95,7 +95,7 @@ class NoteHtmlExportService {
             '<article id="note-$identity" data-annotation-id="$identity">',
           );
           block.writeln(
-            '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note.kind) : note.title)}</h2>',
+            '<h2>${_escape.convert(note.title.trim().isEmpty ? _kind(note) : note.title)}</h2>',
           );
           if (imageData != null) {
             block.writeln(
@@ -121,6 +121,11 @@ class NoteHtmlExportService {
             block.writeln('<dt>页面</dt><dd>${capturedSpreadLabel(spread)}</dd>');
           } else if (pageIndex != null) {
             block.writeln('<dt>页面</dt><dd>第 ${pageIndex + 1} 页</dd>');
+          }
+          if (note.point case final point?) {
+            block.writeln(
+              '<dt>点批注（页面归一化坐标）</dt><dd>${notePointCoordinates(point)}</dd>',
+            );
           }
           block.writeln(
             '<dt>文档 ID</dt><dd>${_escape.convert(note.documentId.value)}</dd>',
@@ -163,9 +168,9 @@ class NoteHtmlExportService {
     );
   }
 
-  static String _kind(AnnotationKind kind) => switch (kind) {
+  static String _kind(Annotation note) => switch (note.kind) {
     AnnotationKind.region => '画面摘录',
-    AnnotationKind.pageNote => '整页笔记',
+    AnnotationKind.pageNote => note.point == null ? '整页笔记' : '点批注',
     AnnotationKind.bookmark => '页面书签',
   };
 

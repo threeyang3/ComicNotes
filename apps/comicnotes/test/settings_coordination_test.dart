@@ -101,6 +101,43 @@ void main() {
     },
   );
 
+  testWidgets('iPad settings search opens the annotation display choices', (
+    tester,
+  ) async {
+    final app = AppPreferencesStore();
+    final reader = ReaderPreferencesStore();
+    addTearDown(app.dispose);
+    addTearDown(reader.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: SettingsPage(appPreferences: app, readerPreferences: reader),
+        ),
+      ),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('settings-search')),
+      '笔记标注显示',
+    );
+    await tester.pumpAndSettle();
+    final control = find.byKey(const ValueKey('setting-annotationDisplay'));
+    expect(control, findsOneWidget);
+    expect(
+      find.descendant(of: control, matching: find.text('半透明填色')),
+      findsOneWidget,
+    );
+    await tester.tap(control);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅边框'));
+    await tester.pumpAndSettle();
+    expect(reader.defaults.annotationDisplay, ReaderAnnotationDisplay.outline);
+    expect(
+      find.descendant(of: control, matching: find.text('仅边框')),
+      findsOneWidget,
+    );
+  });
+
   for (final width in [390.0, 1000.0]) {
     testWidgets('settings search and external changes fit ${width.toInt()}px', (
       tester,

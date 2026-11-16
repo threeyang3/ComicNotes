@@ -648,6 +648,7 @@ class _SettingsPageState extends State<SettingsPage>
     'chart.bar' => Icons.bar_chart,
     'archivebox' => Icons.archive_outlined,
     'sun.max' => Icons.brightness_6_outlined,
+    'rectangle.dashed' => Icons.border_outer,
     'command' => Icons.terminal,
     'keyboard' => Icons.keyboard_outlined,
     'arrow.triangle.2.circlepath' => Icons.sync,

@@ -2071,15 +2071,22 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     let action: String
     let chapterPage: Int?
   }
+  private struct NoteScope {
+    let label: String
+    let emptyLabel: String
+    let destinations: [Destination]
+  }
 
   private let pageCount: Int
   private let currentPage: Int
   private let chapters: [Destination]
-  private let notes: [Destination]
+  private let noteScopes: [NoteScope]
   private let bookmarks: [Destination]
   private let jump: (String) -> Void
   private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
                                             target: nil, action: nil)
+  private let scopes = NSSegmentedControl(labels: [], trackingMode: .selectOne,
+                                          target: nil, action: nil)
   private let table = ManjianNavigatorTable()
   private let emptySection = NSTextField(labelWithString: "")
   private let pageField = NSTextField()
@@ -2091,8 +2098,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   init(_ payload: [String: Any], jump: @escaping (String) -> Void) {
     let count = payload["pageCount"] as? Int ?? 0
-    func savedDestinations(_ key: String) -> [Destination] {
-      (payload[key] as? [[String: Any]] ?? []).compactMap { item in
+    func savedDestinations(_ rows: Any?) -> [Destination] {
+      (rows as? [[String: Any]] ?? []).compactMap { item in
         guard let title = item["title"] as? String, let detail = item["detail"] as? String,
               let action = item["action"] as? String, !action.isEmpty else { return nil }
         return Destination(title: title, detail: detail, action: action, chapterPage: nil)
@@ -2106,8 +2113,16 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       return Destination(
         title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
     }
-    notes = savedDestinations("notes")
-    bookmarks = savedDestinations("bookmarks")
+    let notes = savedDestinations(payload["notes"])
+    bookmarks = savedDestinations(payload["bookmarks"])
+    let scopedNotes = (payload["noteScopes"] as? [[String: Any]] ?? []).compactMap { scope -> NoteScope? in
+      guard let label = scope["label"] as? String,
+            let empty = scope["emptyLabel"] as? String else { return nil }
+      return NoteScope(label: label, emptyLabel: empty, destinations: savedDestinations(scope["items"]))
+    }
+    noteScopes = scopedNotes.isEmpty
+      ? [NoteScope(label: "全系列", emptyLabel: "这个系列还没有笔记", destinations: notes)]
+      : scopedNotes
     self.jump = jump
     super.init(frame: .zero)
 
@@ -2118,6 +2133,20 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     sections.controlSize = .large
     sections.segmentDistribution = .fillEqually
     sections.setAccessibilityLabel("阅读导航")
+    sections.setLabel("目录 \(chapters.count)", forSegment: 0)
+    sections.setLabel("笔记 \(noteScopes.last?.destinations.count ?? notes.count)", forSegment: 1)
+    scopes.segmentCount = noteScopes.count
+    for (index, scope) in noteScopes.enumerated() {
+      scopes.setLabel(scope.label, forSegment: index)
+    }
+    let initialScope = payload["initialNoteScope"] as? Int ?? 0
+    scopes.selectedSegment = noteScopes.indices.contains(initialScope) ? initialScope : 0
+    scopes.target = self
+    scopes.action = #selector(changeSection)
+    scopes.segmentStyle = .automatic
+    scopes.controlSize = .regular
+    scopes.segmentDistribution = .fillEqually
+    scopes.setAccessibilityLabel("笔记范围")
     table.addTableColumn(column)
     table.headerView = nil
     table.autoresizingMask = [.width]
@@ -2154,7 +2183,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     pageJump.spacing = 8
     [pageField, pageHint, button].forEach { pageJump.addArrangedSubview($0) }
 
-    let content = NSStackView(views: [sections, pageJump, scroll])
+    let content = NSStackView(views: [sections, scopes, pageJump, scroll])
     content.orientation = .vertical
     content.alignment = .centerX
     content.spacing = 12
@@ -2167,7 +2196,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       content.trailingAnchor.constraint(equalTo: trailingAnchor),
       content.topAnchor.constraint(equalTo: topAnchor),
       content.bottomAnchor.constraint(equalTo: bottomAnchor),
-      sections.widthAnchor.constraint(equalToConstant: 192),
+      sections.widthAnchor.constraint(equalToConstant: 240),
+      scopes.widthAnchor.constraint(equalToConstant: 300),
       scroll.widthAnchor.constraint(equalTo: content.widthAnchor),
       pageField.widthAnchor.constraint(equalToConstant: 60),
       emptySection.centerXAnchor.constraint(equalTo: scroll.centerXAnchor),
@@ -2179,9 +2209,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   required init?(coder: NSCoder) { nil }
 
   private var showingPages: Bool { sections.selectedSegment == 2 }
+  private var activeNoteScope: NoteScope {
+    noteScopes[noteScopes.indices.contains(scopes.selectedSegment) ? scopes.selectedSegment : 0]
+  }
   private var destinations: [Destination] {
     switch sections.selectedSegment {
-    case 1: notes
+    case 1: activeNoteScope.destinations
     case 2: bookmarks
     default: chapters
     }
@@ -2220,13 +2253,16 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   @objc private func changeSection() {
     pageJump.isHidden = !showingPages
+    scopes.isHidden = sections.selectedSegment != 1 || noteScopes.count == 1
     switch sections.selectedSegment {
-    case 1: emptySection.stringValue = "这个系列还没有笔记"
+    case 1: emptySection.stringValue = activeNoteScope.emptyLabel
     case 2: emptySection.stringValue = "这个系列还没有页面书签"
     default: emptySection.stringValue = "此卷没有可用的章节目录"
     }
     emptySection.isHidden = !destinations.isEmpty
-    table.setAccessibilityLabel(showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment))
+    let label: String? = sections.selectedSegment == 1 ? activeNoteScope.label
+      : showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment)
+    table.setAccessibilityLabel(label)
     table.reloadData()
     let row = destinations.firstIndex { $0.chapterPage == currentPage }
     if let row, (0..<table.numberOfRows).contains(row) {

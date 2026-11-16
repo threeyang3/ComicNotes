@@ -299,7 +299,7 @@ class ReaderLauncher {
       }
     }
 
-    Future<int?> navigateToAnnotation(
+    Future<ReaderAnnotationDestination?> navigateToAnnotation(
       BuildContext readerContext,
       StateSetter refresh,
       _ReaderVolume current,
@@ -308,9 +308,10 @@ class ReaderLauncher {
       bool activeVolume() =>
           identical(volume, current) && onReader(readerContext);
       if (!activeVolume() || switching) return null;
-      final annotation = annotationStore
+      Annotation? currentAnnotation() => annotationStore
           .query(AnnotationQuery(annotationIds: [selection.id], limit: 1))
           .firstOrNull;
+      final annotation = currentAnnotation();
       if (annotation == null ||
           annotation.documentId != selection.documentId ||
           annotation.pageId != selection.pageId) {
@@ -342,13 +343,37 @@ class ReaderLauncher {
           current.document,
           entry.document,
           alias: annotation.documentId != entry.document.id,
+          requireVerifiedLegacy: true,
           checkActive: () {
             if (!activeVolume() || switching) {
               throw const ReaderSourceUnavailable('当前卷册已变更，请重新打开阅读导航。');
             }
           },
         );
-        return activeVolume() && !switching ? page : null;
+        if (!readerContext.mounted || !activeVolume() || switching) return null;
+        final latest = currentAnnotation();
+        final localPage = current.document.pageAt(page);
+        if (latest == null ||
+            latest.documentId != annotation.documentId ||
+            (latest.pageId != annotation.pageId &&
+                latest.pageId != localPage.id) ||
+            latest.kind != annotation.kind ||
+            latest.source?.fingerprint != annotation.source?.fingerprint ||
+            latest.region != annotation.region ||
+            latest.spread != annotation.spread ||
+            latest.point != annotation.point) {
+          _message(readerContext, '这则笔记或书签已更改，请重新打开阅读导航。');
+          return null;
+        }
+        return (
+          page: page,
+          annotation: _highlightLocalAnnotation(
+            latest,
+            current.document,
+            entry.document.id,
+            page,
+          ),
+        );
       } catch (error) {
         if (readerContext.mounted && activeVolume() && !switching) {
           _message(readerContext, _readerMessage(error));
@@ -422,7 +447,7 @@ class ReaderLauncher {
                   onReader(readerContext),
               fullscreenSession: fullscreen,
               navigatorAnnotations: () => _seriesAnnotations(current, sequence),
-              onNavigateToAnnotation: (annotation) => navigateToAnnotation(
+              onRevealAnnotation: (annotation) => navigateToAnnotation(
                 readerContext,
                 refresh,
                 current,
@@ -584,6 +609,12 @@ class ReaderLauncher {
           annotation: note,
           pageIndex: pageById[note.pageId] ?? note.pageIndex,
           volumeLabel: title,
+          localDocumentId: entry.document.id,
+          localPageIds:
+              note.documentId == entry.document.id &&
+                  pageById.containsKey(note.pageId)
+              ? null
+              : _navigatorVerifiedPages(note, current, entry),
         ),
     ]..sort((a, b) {
       final pageOrder = (a.pageIndex ?? entry.document.pageCount).compareTo(
@@ -593,6 +624,29 @@ class ReaderLauncher {
           ? b.annotation.updatedAt.compareTo(a.annotation.updatedAt)
           : pageOrder;
     });
+  }
+
+  Set<PageId> _navigatorVerifiedPages(
+    Annotation note,
+    _ReaderVolume current,
+    LibraryEntry entry,
+  ) {
+    if (current.document.id != entry.document.id) return const {};
+    final index = verifiedNotePageByIndex(
+      note,
+      current.document,
+      entry.document,
+      note.source?.fingerprint,
+    );
+    if (index == null) return const {};
+    final document = current.document;
+    return {
+      document.pageAt(index).id,
+      if (note.spread case final spread?)
+        for (final side in [spread.left, spread.right])
+          if (side.pageIndex < document.pageCount)
+            document.pageAt(side.pageIndex).id,
+    };
   }
 
   static final _kana = RegExp(r'[ぁ-ゖァ-ヺ]');
@@ -712,7 +766,7 @@ class ReaderLauncher {
           entry.document,
           alias: alias,
           checkActive: ensureActive,
-          requireVerifiedLegacy: targetPageId != null,
+          requireVerifiedLegacy: targetPageId != null || allowAliasedAnnotation,
         );
       } else if (targetPageId != null) {
         targetIndex = document.documentPages.indexWhere(
@@ -958,20 +1012,31 @@ class ReaderLauncher {
     DocumentId id,
     int page,
   ) {
+    final localId = document.pageAt(page).id;
+    final verifiedIndex = note.documentId != id || note.pageId != localId;
     Map<String, Object?> localPage(AnnotationSpreadPage side) {
-      if (side.pageIndex >= document.pageCount) {
+      final int index;
+      if (side.pageId == note.pageId) {
+        index = page;
+      } else if (verifiedIndex) {
+        index = side.pageIndex;
+      } else {
+        index = document.documentPages.indexWhere((p) => p.id == side.pageId);
+      }
+      if (index < 0 || index >= document.pageCount) {
         throw const ReaderSourceUnavailable('无法核实这则笔记在本机副本中的双页画面，未跳转。');
       }
       return {
         ...side.toJson(),
-        'pageId': document.pageAt(side.pageIndex).id.value,
+        'pageIndex': index,
+        'pageId': document.pageAt(index).id.value,
       };
     }
 
     return Annotation.fromJson({
       ...note.toJson(),
       'documentId': id.value,
-      'pageId': document.pageAt(page).id.value,
+      'pageId': localId.value,
       'pageIndex': page,
       if (note.spread case final spread?)
         'spread': {
@@ -988,7 +1053,8 @@ class ReaderLauncher {
     required bool Function() isCurrentVolume,
     required ReaderFullscreenSession fullscreenSession,
     required List<ReaderNavigatorAnnotation> Function() navigatorAnnotations,
-    required Future<int?> Function(Annotation) onNavigateToAnnotation,
+    required Future<ReaderAnnotationDestination?> Function(Annotation)
+    onRevealAnnotation,
     required bool showOpeningIndicator,
     VoidCallback? onCancelOpening,
     String? previousTitle,
@@ -1129,6 +1195,11 @@ class ReaderLauncher {
             ? null
             : (value) =>
                   updatePreferences(() => preferences!.save(seriesId, value)),
+        onAnnotationDisplayChanged: preferences == null
+            ? null
+            : (mode) => updatePreferences(
+                () => preferences!.setSeriesAnnotationDisplay(seriesId, mode),
+              ),
         onSetDefaults: preferences == null
             ? null
             : (value) => updatePreferences(() {
@@ -1235,7 +1306,7 @@ class ReaderLauncher {
             : null,
         annotations: volume.annotations,
         navigatorAnnotations: preview == null ? navigatorAnnotations : null,
-        onNavigateToAnnotation: preview == null ? onNavigateToAnnotation : null,
+        onRevealAnnotation: preview == null ? onRevealAnnotation : null,
         createAnnotation: preview == null
             ? (page, pageId, region, kind) => _createAnnotation(
                 entry,
@@ -1244,6 +1315,17 @@ class ReaderLauncher {
                 region,
                 kind,
                 opened.fingerprint,
+              )
+            : null,
+        createPointAnnotation: preview == null
+            ? (page, pageId, point) => _createAnnotation(
+                entry,
+                page,
+                pageId,
+                null,
+                AnnotationKind.pageNote,
+                opened.fingerprint,
+                point: point,
               )
             : null,
         createSpreadAnnotation: preview == null
@@ -1425,6 +1507,7 @@ class ReaderLauncher {
     AnnotationKind kind,
     String? fingerprint, {
     AnnotationSpreadCapture? spread,
+    NormalizedPoint? point,
   }) {
     final now = DateTime.now().toUtc();
     return Annotation(
@@ -1446,6 +1529,7 @@ class ReaderLauncher {
       body: '',
       region: region,
       spread: spread,
+      point: point,
       createdAt: now,
       updatedAt: now,
       source: AnnotationSourceSnapshot(

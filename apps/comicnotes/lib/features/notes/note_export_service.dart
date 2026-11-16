@@ -432,6 +432,9 @@ String annotationMarkdownBody(
   body.writeln(
     '来源：${escapeAnnotationMarkdownInline(sourceTitle ?? note.documentId.value)}，页面 ID ${escapeAnnotationMarkdownInline(notePageIds(note))}  ',
   );
+  if (note.point case final point?) {
+    body.writeln('点批注（页面归一化坐标）：${notePointCoordinates(point)}  ');
+  }
   body.writeln('[回到原作](<${NoteSourceLink.fromAnnotation(note).uri}>)\n');
   if (warning != null) {
     body.writeln('> ${escapeAnnotationMarkdownInline(warning)}\n');
@@ -449,10 +452,13 @@ String noteExportImageLabel(Annotation note) => switch (note.kind) {
   _ => note.spread == null ? '页面截图' : '双页截图',
 };
 
-String _kind(Annotation note) => switch (note.kind) {
-  AnnotationKind.region => note.spread == null ? '区域批注' : '跨页截图',
-  AnnotationKind.pageNote => note.spread == null ? '整页笔记' : '双页笔记',
-  AnnotationKind.bookmark => '书签',
+String _kind(Annotation note) => switch ((note.kind, note.spread, note.point)) {
+  (AnnotationKind.region, null, _) => '区域批注',
+  (AnnotationKind.region, _, _) => '跨页截图',
+  (AnnotationKind.pageNote, _, NormalizedPoint()) => '点批注',
+  (AnnotationKind.pageNote, null, null) => '整页笔记',
+  (AnnotationKind.pageNote, _, null) => '双页笔记',
+  (AnnotationKind.bookmark, _, _) => '书签',
 };
 String escapeAnnotationMarkdownInline(String value) => value
     .replaceAll(RegExp(r'[\r\n]'), ' ')

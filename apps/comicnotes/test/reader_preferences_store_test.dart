@@ -1,11 +1,90 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:comicnotes/features/folders/folder_settings.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 void main() {
+  test(
+    'annotation default and explicit series scope survive reload and reset',
+    () {
+      final dir = Directory.systemTemp.createTempSync(
+        'reader-annotation-display-',
+      );
+      addTearDown(() => dir.deleteSync(recursive: true));
+      Map<String, Object?> legacyPrefs(ReaderPreferences preferences) =>
+          preferences.toJson()..remove('annotationDisplay');
+      final file = File('${dir.path}/preferences.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            'defaults': legacyPrefs(const ReaderPreferences()),
+            'series': {
+              'legacy': legacyPrefs(const ReaderPreferences(brightness: .6)),
+            },
+          }),
+        );
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      final folder = FolderLocation.local('${dir.path}/books');
+      store.saveFolder(
+        folder,
+        const FolderSettings(reading: ReaderPreferences(layout: 'continuous')),
+      );
+      const automatic = ReaderPreferences(direction: 'rightToLeft');
+
+      expect(store.defaults.annotationDisplay, ReaderAnnotationDisplay.filled);
+      store.setDefaultAnnotationDisplay(ReaderAnnotationDisplay.outline);
+      final inherited = store.forSeries('legacy');
+      expect(inherited.brightness, .6);
+      expect(inherited.annotationDisplay, ReaderAnnotationDisplay.outline);
+      final withPreset = ReaderPreset.manga.apply(inherited);
+      expect(withPreset.annotationDisplay, ReaderAnnotationDisplay.outline);
+      store.save('legacy', withPreset);
+      store.setSeriesAnnotationDisplay(
+        'pinned',
+        ReaderAnnotationDisplay.filled,
+      );
+      store.setDefaultAnnotationDisplay(ReaderAnnotationDisplay.hidden);
+
+      final restored = ReaderPreferencesStore(file: file);
+      addTearDown(restored.dispose);
+      expect(
+        restored.forSeries('legacy').annotationDisplay,
+        ReaderAnnotationDisplay.hidden,
+      );
+      final folderSettings = restored.forSeries('folder', folder: folder);
+      expect(folderSettings.layout, 'continuous');
+      expect(folderSettings.annotationDisplay, ReaderAnnotationDisplay.hidden);
+      final automaticSettings = restored.forSeries(
+        'automatic',
+        automatic: automatic,
+      );
+      expect(automaticSettings.direction, 'rightToLeft');
+      expect(
+        automaticSettings.annotationDisplay,
+        ReaderAnnotationDisplay.hidden,
+      );
+      expect(
+        restored.forSeries('pinned', automatic: automatic).annotationDisplay,
+        ReaderAnnotationDisplay.filled,
+      );
+      expect(
+        restored.forSeries('pinned', automatic: automatic).direction,
+        'rightToLeft',
+      );
+
+      restored.reset('pinned');
+      final reset = ReaderPreferencesStore(file: file);
+      addTearDown(reset.dispose);
+      expect(
+        reset.forSeries('pinned').annotationDisplay,
+        ReaderAnnotationDisplay.hidden,
+      );
+    },
+  );
+
   test(
     'keeps manual gutter bounds local to the document and physical spread',
     () {

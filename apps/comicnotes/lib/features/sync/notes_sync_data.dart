@@ -41,8 +41,14 @@ class NotesSyncManifest {
       if (record.asset case final asset?) asset.digest,
   };
 
-  int get version =>
-      allVersions.any((record) => record.note.spread != null) ? 3 : 2;
+  int get version {
+    var version = 2;
+    for (final record in allVersions) {
+      if (record.note.point != null) return 4;
+      if (record.note.spread != null) version = 3;
+    }
+    return version;
+  }
 
   String encode() => jsonEncode(toJson());
 
@@ -69,7 +75,7 @@ class NotesSyncManifest {
               }
           when (expectedVersion == null || version == expectedVersion) &&
               ((version == 1 && object.length == 4) ||
-                  ((version == 2 || version == 3) &&
+                  ((version >= 2 && version <= 4) &&
                       object.length == 5 &&
                       object['conflicts'] is List<Object?>))) {
         final ids = <AnnotationId>{};
@@ -130,7 +136,8 @@ class NotesSyncRecord {
     });
     final value = _object(row['note'], {
       ..._noteV1Fields,
-      if (version == 3) 'spread',
+      if (version >= 3) 'spread',
+      if (version >= 4) 'point',
     });
     if (!_noteV1Fields.every(value.containsKey)) {
       throw const FormatException('Incomplete annotation');
@@ -145,6 +152,7 @@ class NotesSyncRecord {
     }
     _validateV1Annotation(value);
     if (value.containsKey('spread')) _validateSpread(value['spread']);
+    if (value.containsKey('point')) _object(value['point'], {'x', 'y'});
     final note = Annotation.fromJson(value);
     if (!note.style.strokeWidth.isFinite || !note.style.opacity.isFinite) {
       throw const FormatException('Invalid annotation');
@@ -702,6 +710,7 @@ bool _sameAnchor(Annotation a, Annotation b) =>
     a.pageIndex == b.pageIndex &&
     a.kind == b.kind &&
     a.region == b.region &&
+    a.point == b.point &&
     a.spread == b.spread &&
     a.coordinateSpaceVersion == b.coordinateSpaceVersion &&
     a.createdAt.isAtSameMomentAs(b.createdAt) &&
@@ -729,7 +738,7 @@ class NotesSyncConflict {
 
 List<NotesSyncRecord> _readVariants(String stored) =>
     (jsonDecode(stored) as List<Object?>)
-        .map((row) => NotesSyncRecord._fromJson(row, version: 3))
+        .map((row) => NotesSyncRecord._fromJson(row, version: 4))
         .toList();
 
 List<NotesSyncRecord> _variants(

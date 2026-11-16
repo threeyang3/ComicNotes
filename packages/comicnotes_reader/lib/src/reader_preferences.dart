@@ -14,6 +14,7 @@ class ReaderPreferences {
     this.tone = ReaderTone.original,
     this.turnEffect = 'slide',
     this.gutterMode = ReaderGutterMode.off,
+    this.annotationDisplay = ReaderAnnotationDisplay.filled,
   });
   final String fit, layout;
   final String? direction;
@@ -22,6 +23,16 @@ class ReaderPreferences {
   final ReaderTone tone;
   final String turnEffect;
   final ReaderGutterMode gutterMode;
+  final ReaderAnnotationDisplay annotationDisplay;
+
+  ReaderPreferences withAnnotationDisplay(ReaderAnnotationDisplay display) =>
+      display == annotationDisplay
+      ? this
+      : ReaderPreferences.fromJson({
+          ...toJson(),
+          'annotationDisplay': display.name,
+        });
+
   Map<String, Object?> toJson() => {
     'fit': fit,
     'layout': layout,
@@ -34,6 +45,7 @@ class ReaderPreferences {
     'tone': tone.name,
     'turnEffect': turnEffect,
     'gutterMode': gutterMode.name,
+    'annotationDisplay': annotationDisplay.name,
   };
   factory ReaderPreferences.fromJson(
     Map<String, dynamic> json,
@@ -67,7 +79,22 @@ class ReaderPreferences {
             .where((mode) => mode.name == json['gutterMode'])
             .firstOrNull ??
         ReaderGutterMode.off,
+    annotationDisplay:
+        ReaderAnnotationDisplay.fromName(json['annotationDisplay']) ??
+        ReaderAnnotationDisplay.filled,
   );
+}
+
+enum ReaderAnnotationDisplay {
+  hidden('隐藏'),
+  outline('仅边框'),
+  filled('半透明填色');
+
+  const ReaderAnnotationDisplay(this.label);
+  final String label;
+
+  static ReaderAnnotationDisplay? fromName(Object? value) =>
+      values.where((mode) => mode.name == value).firstOrNull;
 }
 
 enum ReaderTone {
@@ -110,6 +137,7 @@ enum ReaderPreset {
     tone: current.tone,
     turnEffect: current.turnEffect,
     gutterMode: current.gutterMode,
+    annotationDisplay: current.annotationDisplay,
   );
 
   bool matches(ReaderPreferences current) {

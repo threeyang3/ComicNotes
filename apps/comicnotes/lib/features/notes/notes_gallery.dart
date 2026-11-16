@@ -246,6 +246,13 @@ class NotesGalleryState extends State<NotesGallery> {
         page: _scope == _Scope.page ? _referencePage : null,
       );
 
+  bool get _hasSearchFilters =>
+      _viewRange.scope != _Scope.all ||
+      _query.trim().isNotEmpty ||
+      _tags.isNotEmpty ||
+      _kind != null ||
+      _reviewStatus != null;
+
   bool _inViewRange(DocumentId id, NoteViewRange range) =>
       switch (range.identity) {
         SeriesId() => _sources.seriesIdentityFor(id) == range.identity,
@@ -1223,8 +1230,11 @@ class NotesGalleryState extends State<NotesGallery> {
     }
   }
 
-  String _caption(NoteGalleryItem item) =>
-      [item.entry.publication.title, ?notePageLabel(item.note)].join(' · ');
+  String _caption(NoteGalleryItem item) => [
+    if (item.note.point != null) '点批注',
+    item.entry.publication.title,
+    ?notePageLabel(item.note),
+  ].join(' · ');
   Widget _preview(NoteGalleryItem item, {bool full = false}) {
     if (item.note.kind == AnnotationKind.bookmark) {
       return const Center(child: Icon(Icons.bookmark_outline, size: 32));
@@ -1442,7 +1452,7 @@ class NotesGalleryState extends State<NotesGallery> {
               options: {
                 'all': '全部类型',
                 'region': '区域摘录',
-                'pageNote': '整页笔记',
+                'pageNote': '整页笔记与点批注',
                 if (_kind == AnnotationKind.bookmark) 'bookmark': '旧视图的页面书签',
               },
               onSelected: (value) => _change(
@@ -1547,6 +1557,7 @@ class NotesGalleryState extends State<NotesGallery> {
     _tags.clear();
     _scope = _Scope.all;
     _pinnedRange = null;
+    _activeViewId = null;
     _kind = null;
     _reviewStatus = null;
     _sort = AnnotationSort.updatedAt;
@@ -1986,12 +1997,9 @@ class NotesGalleryState extends State<NotesGallery> {
                 child: Text(
                   _kind == AnnotationKind.bookmark
                       ? _bookmarkLocation
-                      : _query.isEmpty &&
-                            _tags.isEmpty &&
-                            _scope == _Scope.all &&
-                            _kind == null
-                      ? (_trash ? '回收站为空' : '还没有笔记\n阅读时框选画面，收藏你的想法。')
-                      : '没有找到匹配的笔记',
+                      : _hasSearchFilters
+                      ? '没有找到匹配的笔记'
+                      : (_trash ? '回收站为空' : '还没有笔记\n阅读时框选画面，收藏你的想法。'),
                   textAlign: TextAlign.center,
                 ),
               )
@@ -2827,13 +2835,7 @@ class NotesGalleryState extends State<NotesGallery> {
 
   String _exportScope(int count) {
     if (_checked.isNotEmpty) return '已选 $count 则笔记';
-    final filtered =
-        _viewRange.scope != _Scope.all ||
-        _query.isNotEmpty ||
-        _tags.isNotEmpty ||
-        _kind != null ||
-        _reviewStatus != null;
-    return filtered ? '当前筛选的全部 $count 则笔记' : '全部 $count 则笔记';
+    return _hasSearchFilters ? '当前筛选的全部 $count 则笔记' : '全部 $count 则笔记';
   }
 
   Widget _exportMenu({bool inSelection = false}) {
@@ -3023,6 +3025,9 @@ class NotesGalleryState extends State<NotesGallery> {
                     Text(
                       '$_total 则笔记',
                       key: const ValueKey('notes-workspace-count'),
+                      semanticsLabel: _hasSearchFilters
+                          ? '筛选结果，共 $_total 则笔记'
+                          : null,
                       style: TextStyle(
                         fontSize: 12,
                         color: CNPalette.of(context).textSecondary,
@@ -3061,6 +3066,26 @@ class NotesGalleryState extends State<NotesGallery> {
               ),
             ),
           ],
+          if (_viewRange.scope != _Scope.all)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: InputChip(
+                  key: const ValueKey('notes-active-source-scope'),
+                  label: Text(
+                    _scopeLabel(),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  deleteButtonTooltipMessage: '移除来源筛选',
+                  onDeleted: () => _change(() {
+                    _scope = _Scope.all;
+                    _pinnedRange = null;
+                  }),
+                ),
+              ),
+            ),
           if (_exporting)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -3701,6 +3726,8 @@ class NotesGalleryState extends State<NotesGallery> {
         if (note.body.isNotEmpty && note.body != noteTitle(note)) note.body,
         item.source,
         _caption(item),
+        if (note.point case final point?)
+          '页面归一化坐标：${notePointCoordinates(point)}',
       ].join('\n'),
       '已复制笔记文字',
     );
@@ -3715,19 +3742,35 @@ class NotesGalleryState extends State<NotesGallery> {
     if (!await _confirmContinue() || !mounted) return;
     await _change(() {
       _debounce?.cancel();
-      _query = '';
-      _search.clear();
-      _filterTags.clear();
-      _tags.clear();
-      _kind = null;
-      _reviewStatus = null;
-      _activeViewId = null;
+      _query = _search.text;
       _selected = null;
       _inlineDetail = false;
       _clearDetailImage();
       _setReference(item.entry, item.note);
       _scope = _Scope.series;
     });
+  }
+
+  String _scopeLabel() {
+    final entry = _referenceEntry;
+    final reference = _reference;
+    return switch (_viewRange.scope) {
+      _Scope.all => '全部',
+      _Scope.series => '作品 · ${entry?.series.title ?? '暂不可用'}',
+      _Scope.volume => '卷册 · ${entry?.publication.title ?? '暂不可用'}',
+      _Scope.page => [
+        '页面',
+        ?entry?.publication.title,
+        if (reference != null)
+          _referencePages(reference)
+                  .where((page) => page.id == _referencePage?.value)
+                  .firstOrNull
+                  ?.label ??
+              '暂不可用'
+        else
+          '暂不可用',
+      ].join(' · '),
+    };
   }
 
   Future<void> _imageMenu(NoteGalleryItem item, Offset position) async {

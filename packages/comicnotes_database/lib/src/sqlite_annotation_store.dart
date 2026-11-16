@@ -424,10 +424,11 @@ class SqliteAnnotationStore implements AnnotationStore {
         region?.top,
         region?.right,
         region?.bottom,
-        // Optional double-page capture data lives in the existing extensible
+        // Optional anchor data lives in the existing extensible
         // JSON column. The indexed primary page and legacy fields stay intact.
         jsonEncode({
           ...annotation.style.toJson(),
+          if (annotation.point case final point?) 'point': point.toJson(),
           if (annotation.spread case final spread?) 'spread': spread.toJson(),
         }),
         annotation.coordinateSpaceVersion,
@@ -522,6 +523,7 @@ class SqliteAnnotationStore implements AnnotationStore {
               'bottom': row['region_bottom'],
             },
       'style': style,
+      'point': style?['point'],
       'spread': style?['spread'],
       'coordinateSpaceVersion': row['coordinate_space_version'],
       'tags': jsonDecode(row['tags_json'] as String),

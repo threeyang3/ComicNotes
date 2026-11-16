@@ -755,8 +755,9 @@ void main() {
         String id,
         _VolumeDocument document,
         int page,
-        AnnotationKind kind,
-      ) {
+        AnnotationKind kind, {
+        NormalizedPoint? point,
+      }) {
         final now = DateTime.utc(2026, 1, 1);
         return Annotation(
           id: id,
@@ -764,6 +765,7 @@ void main() {
           pageId: document.pageAt(page).id,
           pageIndex: 0,
           kind: kind,
+          point: point,
           body: '',
           title: id,
           createdAt: now,
@@ -782,6 +784,7 @@ void main() {
         second,
         1,
         AnnotationKind.pageNote,
+        point: const NormalizedPoint(.4, .5),
       );
       final secondBookmark = note(
         'second bookmark',
@@ -814,7 +817,9 @@ void main() {
 
       await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('笔记 1'));
+      await tester.tap(find.text('笔记 3'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全系列 3'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(secondNote.title));
       await _waitForDocument(tester, second);
@@ -823,6 +828,12 @@ void main() {
       expect(
         secondReader.document.pageAt(secondReader.initialPage).id,
         secondNote.pageId,
+      );
+      final highlight = find.byKey(const ValueKey('source-point-highlight'));
+      await _pumpUntil(
+        tester,
+        () => highlight.evaluate().isNotEmpty,
+        'source point',
       );
       await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
@@ -833,6 +844,73 @@ void main() {
       expect(find.text('3 / 3'), findsOneWidget);
       expect(fixture.progress(first), isNull);
       expect(fixture.progress(second), same(previousProgress));
+    },
+  );
+
+  testWidgets(
+    'same-volume note reveals repeat with hidden marks and verified identity',
+    (tester) async {
+      final volume = _VolumeDocument('review', 1);
+      final now = DateTime.utc(2026);
+      Annotation note(String title, int index, {required String fingerprint}) =>
+          Annotation(
+            id: title,
+            pageId: volume.pageAt(index).id,
+            pageIndex: index,
+            documentId: volume.id,
+            kind: AnnotationKind.pageNote,
+            point: const NormalizedPoint(.6, .3),
+            title: title,
+            body: '',
+            source: AnnotationSourceSnapshot(
+              seriesTitle: '作品',
+              publicationTitle: '第 1 卷',
+              fingerprint: fingerprint,
+            ),
+            createdAt: now,
+            updatedAt: now,
+          );
+      final valid = note('已核对坐标', 1, fingerprint: volume.fingerprint);
+      final mismatched = note('其他文件版本', 2, fingerprint: 'different');
+      final fixture = _Fixture([
+        volume,
+      ], notes: MemoryAnnotationStore([valid, mismatched]));
+      final preferences = ReaderPreferencesStore()
+        ..setDefaultAnnotationDisplay(ReaderAnnotationDisplay.hidden);
+      await fixture.mount(tester, preferences: preferences);
+      final initialProgress = fixture.progress(volume);
+      final highlight = find.byKey(const ValueKey('source-point-highlight'));
+
+      Future<void> select(String title) async {
+        await tester.tap(find.byTooltip('导航'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('笔记 2'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('本卷 2'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(title));
+        await tester.pumpAndSettle();
+      }
+
+      expect(highlight, findsNothing);
+      await select(valid.title);
+      await _pumpUntil(
+        tester,
+        () => highlight.evaluate().isNotEmpty,
+        'source point',
+      );
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(fixture.progress(volume), same(initialProgress));
+      await tester.pump(const Duration(seconds: 5));
+      expect(highlight, findsNothing);
+      await select(valid.title);
+      expect(highlight, findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await select(mismatched.title);
+      expect(highlight, findsNothing);
+      expect(find.text('2 / 3'), findsOneWidget);
+      expect(fixture.progress(volume), same(initialProgress));
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 

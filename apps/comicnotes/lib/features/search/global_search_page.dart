@@ -482,7 +482,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       ),
       title: noteTitle(note),
       subtitle:
-          '$source${note.pageIndex == null ? '' : ' · 第 ${note.pageIndex! + 1} 页'}${entry == null ? ' · 原作不可用' : ''}',
+          '${note.point == null ? '' : '点批注 · '}$source${note.pageIndex == null ? '' : ' · 第 ${note.pageIndex! + 1} 页'}${entry == null ? ' · 原作不可用' : ''}',
       detail: note.title.trim().isNotEmpty && note.body.trim().isNotEmpty
           ? note.body
           : note.tags.join('、'),
