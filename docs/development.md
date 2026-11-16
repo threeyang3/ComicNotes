@@ -33,7 +33,8 @@ flutter run -d macos
 | `packages/comicnotes_design` | 共享组件、主题与原生桥接 |
 | `packages/comicnotes_sources` | 本地、WebDAV、OneDrive 与通用来源接口 |
 | `packages/comicnotes_source_baidu` / `comicnotes_source_115` / `comicnotes_source_quark` | 各网盘来源适配 |
-| `docs/guide` / `docs/media` | 用户指南与可替换的功能配图 |
+| `tools/manjian_mcp` | 本机 MCP 的 stdio 适配器和协议测试 |
+| `docs/guide` / `docs/media` | 用户指南、应用截图与关系图 |
 | `website` | 静态网站、构建脚本与构建期 Markdown 解析器 |
 
 架构背景见 [ADR](adr/0001-independent-comicnotes-product.md)、[资料模型](adr/0002-series-publication-document-replica.md)与[稳定页面和批注身份](adr/0004-stable-page-annotation-identity.md)。
@@ -59,4 +60,4 @@ bash tools/check_comicnotes.sh --macos
 3. 历史验收保留原日期，不把旧阶段的“未完成”当作最新结论，也不把方案提前写成实现。
 4. 生成网站并检查，随文档一次提交；静态产物不进入应用包。
 
-截至本次基线，发行保护 PR #49 仍未合并，自动恢复点与通用 DMG 候选工具不能作为 `main` 已交付能力宣传。测试包如果含本地后续变更，应以对应构建记录补充说明。
+主分支已经包含资料库启动保护、数据库升级恢复点以及 macOS 和 iPad 私有测试打包工具。签名、构建、测试包与公开发布验收见[发行说明](release/README.md)。

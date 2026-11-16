@@ -1,74 +1,66 @@
 # 漫笺静态说明网站
 
-已部署地址：[漫笺说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site)。当前保持所有者私密访问，需使用对应 ChatGPT 账号登录；尚未对所有测试用户公开。
+[已部署的漫笺说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site)保持私密访问，需要使用所有者的 ChatGPT 账号登录。
 
-本目录是可独立部署的产品说明网站。首页介绍体验与差异，六篇用户指南由 `docs/guide/*.md` 生成，另有说明中心页。构建结果是普通 HTML、CSS、JavaScript 和图片；没有后端、账号系统、在线数据库或运行时框架。
+首页介绍系列书库与阅读、画面笔记、聚合目录、卷册元数据和本机 MCP。说明中心与八篇使用指南从 `docs/guide/` 和 `docs/manjian-agent.md` 生成。读者可以点击首页实拍图查看原尺寸。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
 
-网站内容以 [main `0c9d1537`](https://github.com/threeyang3/ComicNotes/commit/0c9d1537bf64994fa12a4ba998fecc08b7a32204) 为核对基线。产品已开始测试分发，仓库仍私有且当前无公开 Release，因此主按钮指向安装说明，不伪造下载入口。
+网站内容于 2026-11-16 按 [main `120c845f`](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf) 核对。首页引导读者先查看安装说明。macOS 与 iPad 的私有测试包由维护者分发，具体功能以各包的说明为准。
 
 ## 构建与检查
 
 需要 Node.js **20 或更新版本**。Markdown 解析器 Marked 17.0.5 已作为构建期文件随仓库保存，不需要 `npm install`，也不访问网络。
 
-在仓库根目录运行：
+在仓库根目录运行以下命令。
 
 ```sh
 node website/build.mjs
 node website/check.mjs
 ```
 
-产物位于 `website/dist/`，含首页、说明中心与六篇指南。构建会重建这个专用目录，不修改应用代码和资料库；`dist/` 不跟踪进 Git。
+产物位于 `website/dist/`，含首页、说明中心与八篇指南。构建会重建该目录，Git 忽略生成文件。
 
-用任意静态服务预览该目录，例如本地开发机：
+可在本地用 Python 启动静态预览。
 
 ```sh
-python3 -m http.server 8080 --directory website/dist
+python3 -m http.server 8080 --bind 127.0.0.1 --directory website/dist
 ```
 
-然后打开 `http://localhost:8080`。路径使用相对链接，也可以挂在域名子目录下。产品页面在 JavaScript 不可用时仍可阅读；切换示意、细节筛选、导航折叠和指南检索由少量脚本增强。指南检索匹配六篇的标题与主题摘要，不冒充全文检索。
+打开[首页预览](http://127.0.0.1:8080/)和[说明中心](http://127.0.0.1:8080/guide/)。页面使用相对链接，也可以挂在域名子目录下。关闭 JavaScript 后，仍可阅读产品介绍和各篇指南。JavaScript 提供实拍切换、细节筛选、移动导航与按标题和摘要检索指南。
 
 ## 文件职责
 
 | 文件 | 职责 |
 | --- | --- |
-| `index.html` | 产品首页与示意阅读器；文案应与用户指南保持一致 |
+| `index.html` | 产品首页、功能介绍与应用实拍 |
 | `styles.css` | 桌面/手机布局、指南排版、可见焦点、减少动态效果及打印样式 |
-| `site.js` | 示意切换、细节筛选、移动导航与指南主题检索 |
+| `site.js` | 实拍切换、细节筛选、移动导航与指南主题检索 |
 | `build.mjs` | 从 Markdown 生成指南页、处理相对链接并复制配图 |
 | `check.mjs` | 检查静态页内部链接、资源、锚点、重复 ID 与基础元数据 |
-| `assets/` | 原应用图标副本与原创示例漫画 |
+| `assets/` | 应用图标与原创示例漫画 |
 | `vendor/marked.mjs` | 构建期 Markdown 解析；不作为浏览器脚本分发 |
 | `vendor/marked.LICENSE.md` | Marked MIT 许可原文 |
 
-界面配图来自 `docs/media/`；不复制应用源码、开发日志、测试数据库、账号资料或凭据。公开分享前仍需确认文案与样本适合公开。源码依据链接可能指向私有开发仓库；使用指南本身完整生成到站内，不依赖读者有 GitHub 权限。
+应用实拍和流程图来自 `docs/media/`。指南正文生成到站内，进一步参考和源码链接可能需要 GitHub 仓库权限。
 
 ## 如何继续维护
 
 1. 更新对应用户指南。功能状态与限制也同步更新 `docs/guide/features.md`；重要定位变更再更新 README 和首页。
-2. 图片替换按 [截图清单](../docs/screenshots.md) 执行。模拟图保持明确标识，真实截图写出版本与日期。
-3. 构建与链接检查；在桌面和手机宽度核对首页、指南表格和主要交互。纯文档改动不需要重跑 Flutter 全量测试。
-4. 提交源文件，部署本次构建的 `dist/`。网站与应用版本独立交付，不能把网站上线写成 macOS 新包已经发布。
+2. 按[截图清单](../docs/screenshots.md)更新实拍，记录应用版本、外观与截图日期。关系图和流程图用图注说明。
+3. 构建并检查链接。在桌面和手机宽度核对首页、指南表格和主要交互。
+4. 提交源文件，部署本次构建的 `dist/`。
 
-新增指南时，向 `build.mjs` 的 `pages` 数组添加 slug、标题与摘要。网站主题色来自漫笺现有蓝色强调和黄色批注标识；页面组织参考阅读软件官网的“产品体验 → 功能细节 → 使用指南”，未复制 Readest 的品牌、文案、截图或布局源码。
+新增指南时，向 `build.mjs` 的 `pages` 数组添加 slug、标题与摘要。
 
 ## 静态托管
 
-将 `website/dist/` **整个目录的内容**作为站点根目录部署到支持静态文件的托管服务。无需 Worker、服务器进程、路由重写、环境密钥或应用数据权限。各指南链接使用 `.html`，不依赖单页应用回退。
+将 `website/dist/` 内所有文件作为站点根目录部署。各指南以 `.html` 静态页面提供。
 
-ChatGPT Sites 的部署使用单独的站点 checkout，只复制静态产物，`.openai/hosting.json` 的 `static.directory` 为 `dist`。站点身份与权限保留在该 checkout，不写入应用仓库。新 Sites 默认仅所有者可见；获得网址不等于已经公开给所有测试用户。
-
-也可将构建产物交给已有静态托管平台；此轮未新增 GitHub Actions／Pages 工作流，以免消耗 CI 配额。未来有公开发行下载地址后，更新首页与安装指南的获取入口，并核对实际可访问性。
+ChatGPT Sites 使用单独的站点 checkout，`.openai/hosting.json` 的 `static.directory` 指向 `dist`。部署时把静态产物复制到该 checkout 的 `dist/`，保留既有站点身份及访问设置。
 
 ## 验证范围
 
-`check.mjs` 检查本地文件与锚点，不验证私有仓库访问权限、第三方网站状态、macOS 应用运行或网盘登录。网站中的软件界面是明确标识的示意，不能当作真实应用视觉验收。应用功能证据见用户指南末尾与已有验证记录。
+`check.mjs` 检查站内链接、资源、锚点、重复 ID 与基础元数据。应用功能依据见用户指南末尾与对应验收记录。
 
 ## 第三方代码与素材
 
-Marked 17.0.5 来自本工作环境已安装的 `marked` 包（官方仓库 <https://github.com/markedjs/marked>），原样保存 ESM 分发文件及 MIT 许可，用于构建。更新时同时替换解析器与许可并重新构建检查。网站素材来源见 [assets/README.md](assets/README.md)。漫笺本身的分发许可未由本次文档工作重新授权。
-
-## 当前首页预览
-
-![网站首页截图；其中的应用界面为功能模拟](previews/desktop.png)
-
-这是本轮静态网站的浏览器截图，页面内的应用界面仍为明确标注的功能模拟，不是漫笺实机验收截图。
+构建期使用 [Marked 17.0.5](https://github.com/markedjs/marked)，并保留其 [MIT 许可](vendor/marked.LICENSE.md)。图片出处见[网站素材](assets/README.md)。
