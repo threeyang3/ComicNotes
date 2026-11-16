@@ -196,6 +196,7 @@ class Annotation {
     required this.createdAt,
     required this.updatedAt,
     this.region,
+    this.point,
     this.spread,
     this.style = const AnnotationStyle(),
     Iterable<String> tags = const [],
@@ -209,6 +210,12 @@ class Annotation {
        tags = _normalizeTags(tags) {
     if ((kind == AnnotationKind.region) != (region != null)) {
       throw ArgumentError('Only region annotations can contain a rectangle');
+    }
+    if (point case final anchor?
+        when kind != AnnotationKind.pageNote ||
+            spread != null ||
+            !anchor.isNormalized) {
+      throw ArgumentError('Only single-page notes can have a normalized point');
     }
     if (spread case final capture?) {
       final anchor = capture.pageFor(this.pageId);
@@ -241,6 +248,7 @@ class Annotation {
   final DateTime createdAt;
   final DateTime updatedAt;
   final NormalizedRect? region;
+  final NormalizedPoint? point;
   final AnnotationSpreadCapture? spread;
   final AnnotationStyle style;
   final List<String> tags;
@@ -270,6 +278,11 @@ class Annotation {
         ? null
         : NormalizedRect.fromJson(
             Map<String, Object?>.from(json['region'] as Map),
+          ),
+    point: json['point'] == null
+        ? null
+        : NormalizedPoint.fromJson(
+            Map<String, Object?>.from(json['point'] as Map),
           ),
     spread: json['spread'] == null
         ? null
@@ -321,6 +334,7 @@ class Annotation {
     'deletedAt': deletedAt?.toUtc().toIso8601String(),
     'source': source?.toJson(),
     'region': region?.toJson(),
+    if (point case final anchor?) 'point': anchor.toJson(),
     if (spread case final capture?) 'spread': capture.toJson(),
     'style': style.toJson(),
     'tags': tags,

@@ -706,10 +706,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('2 / 3'), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('source-region-highlight')),
-          findsOneWidget,
-        );
+        await _expectPaintedSourceRegion(tester);
         final read = (await tester.runAsync(() => attachments.read(stable)))!;
         expect(read.provenance!['pageId'], stable.pageId.value);
         expect(read.bytes, image.bytes);
@@ -794,10 +791,7 @@ void main() {
         reason:
             'Lookup must not migrate legacy normal progress to the source page',
       );
-      expect(
-        find.byKey(const ValueKey('source-region-highlight')),
-        findsOneWidget,
-      );
+      await _expectPaintedSourceRegion(tester);
 
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();
@@ -1064,10 +1058,20 @@ void main() {
           note.region!.toJson(),
         );
         expect(screen.lookupOnly, isTrue);
-        expect(
-          find.byKey(const ValueKey('source-region-highlight')),
-          findsOneWidget,
-        );
+        await _expectPaintedSourceRegion(tester);
+
+        await tester.pump(const Duration(seconds: 5));
+        final highlight = find.byKey(const ValueKey('source-region-highlight'));
+        expect(highlight, findsNothing);
+        await tester.tap(find.byTooltip('导航'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('笔记 1'));
+        await tester.pumpAndSettle();
+        expect(find.text('本页笔记 1'), findsOneWidget);
+        expect(find.text(note.body), findsOneWidget);
+        await tester.tap(find.text(note.body));
+        await tester.pumpAndSettle();
+        await _expectPaintedSourceRegion(tester);
       } else {
         expect(open, findsNothing);
         expect(find.byType(SnackBar), findsOneWidget);
@@ -1231,6 +1235,17 @@ Future<void> _pumpExternalWork(
     isTrue,
     reason: 'external note image work did not complete',
   );
+}
+
+Future<void> _expectPaintedSourceRegion(WidgetTester tester) async {
+  final region = find.byKey(const ValueKey('source-region-highlight'));
+  // Image decoding runs outside the widget test's fake clock.
+  await _pumpExternalWork(
+    tester,
+    () => region.evaluate().length == 1 && !tester.getSize(region).isEmpty,
+  );
+  expect(region, findsOneWidget);
+  expect(tester.getSize(region).isEmpty, isFalse);
 }
 
 Future<void> _launcher(

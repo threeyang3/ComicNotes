@@ -29,6 +29,38 @@ void main() {
     );
   });
 
+  test('point annotations carry a normalized single-page anchor', () {
+    final now = DateTime.utc(2026);
+    final note = Annotation(
+      id: 'point',
+      documentId: 'doc',
+      pageId: 'page',
+      kind: AnnotationKind.pageNote,
+      body: '',
+      point: const NormalizedPoint(0, 1),
+      createdAt: now,
+      updatedAt: now,
+    );
+    final json = note.toJson();
+    expect(Annotation.fromJson(json).point, const NormalizedPoint(0, 1));
+    expect(
+      () => Annotation.fromJson({...json, 'kind': 'bookmark'}),
+      throwsArgumentError,
+    );
+    for (final x in [-.01, 1.01, double.nan, double.infinity]) {
+      expect(
+        () => Annotation.fromJson({
+          ...json,
+          'point': {'x': x, 'y': .5},
+        }),
+        throwsArgumentError,
+      );
+    }
+    final ordinaryPage = Annotation.fromJson({...json}..remove('point'));
+    expect(ordinaryPage.point, isNull);
+    expect(ordinaryPage.toJson().containsKey('point'), isFalse);
+  });
+
   test(
     'annotation round trips stable page identity, style and coordinate version',
     () {

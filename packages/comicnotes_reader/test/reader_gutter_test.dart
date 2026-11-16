@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -142,6 +143,80 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (layout, kind) in [
+    ('horizontal', AnnotationKind.pageNote),
+    ('continuous', AnnotationKind.region),
+  ]) {
+    testWidgets('reveals a mark behind the gutter temporarily in $layout', (
+      tester,
+    ) async {
+      final book = _Book([_png(200, 140, (x) => x >= 94 && x < 106)]);
+      final page = book.pageAt(0).id;
+      final selection = kind == AnnotationKind.region;
+      final now = DateTime.utc(2026);
+      final note = Annotation(
+        id: 'hidden-mark',
+        documentId: book.id,
+        pageId: page,
+        kind: kind,
+        title: '缝中的批注',
+        body: '',
+        point: selection ? null : const NormalizedPoint(.5, .4),
+        region: selection ? NormalizedRect(.47, .3, .53, .5) : null,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final marks = {
+        jsonEncode([
+          [page.value, 0],
+        ]): const ReaderGutterBounds(
+          .4,
+          .6,
+        ),
+      };
+      var updates = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: book,
+            annotations: [note],
+            preferences: ReaderPreferences(
+              layout: layout,
+              gutterMode: ReaderGutterMode.manual,
+              annotationDisplay: ReaderAnnotationDisplay.hidden,
+            ),
+            gutterMarks: marks,
+            onGutterMarkChanged: (_, _) => updates++,
+          ),
+        ),
+      );
+      await _waitFor(tester, () => _paints().length == 1);
+      final initialCrop = _paints().single.crop;
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(note.title));
+      await tester.pumpAndSettle();
+
+      final highlight = find.byKey(
+        ValueKey(
+          selection ? 'source-region-highlight' : 'source-point-highlight',
+        ),
+      );
+      await _waitFor(tester, () => highlight.evaluate().length == 1);
+      expect(_paints(), isEmpty);
+      expect(tester.getSize(highlight).isEmpty, isFalse);
+      await tester.pump(const Duration(seconds: 5));
+      await _waitFor(tester, () => _paints().length == 1);
+      expect(_paints().single.crop, initialCrop);
+      expect(highlight, findsNothing);
+      expect(updates, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets(
     'marks a wide source with reversible preview and preserves note anchors',

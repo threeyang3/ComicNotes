@@ -51,6 +51,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
         final defaults = ReaderPreferences.fromJson(
           json['defaults'] as Map<String, dynamic>,
         );
+        _defaultAnnotationDisplay = defaults.annotationDisplay;
         final series = json['series'] as Map<String, dynamic>;
         final overrides = <String, ReaderPreferences>{};
         for (final entry in series.entries) {
@@ -64,6 +65,15 @@ class ReaderPreferencesStore extends ChangeNotifier {
             !mapEquals(defaults.toJson(), _stockDefaults.toJson());
         if (hasCustomDefaults) _defaults = defaults;
         _series.addAll(overrides);
+        if (json['seriesAnnotationDisplays']
+            case final Map<String, dynamic> modes) {
+          for (final entry in modes.entries) {
+            if (ReaderAnnotationDisplay.fromName(entry.value)
+                case final mode?) {
+              _seriesAnnotationDisplays[entry.key] = mode;
+            }
+          }
+        }
         if (json['folders'] case final List<Object?> folders) {
           for (final item in folders) {
             if (item is! Map<String, dynamic>) continue;
@@ -104,6 +114,9 @@ class ReaderPreferencesStore extends ChangeNotifier {
   static const _stockDefaults = ReaderPreferences();
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
+  ReaderAnnotationDisplay _defaultAnnotationDisplay =
+      ReaderAnnotationDisplay.filled;
+  final _seriesAnnotationDisplays = <String, ReaderAnnotationDisplay>{};
   final _folders =
       <String, ({FolderLocation location, FolderSettings settings})>{};
   final _documentFolders = <String, FolderLocation>{};
@@ -185,16 +198,21 @@ class ReaderPreferencesStore extends ChangeNotifier {
     String? documentId,
     FolderLocation? folder,
     String? localFilePath,
-  }) =>
-      _series[id] ??
-      inheritedFolderSettings(
-        folder ??
-            _documentFolders[documentId] ??
-            FolderLocation.forLocalFile(localFilePath),
-      ).reading ??
-      _defaults ??
-      automatic ??
-      _stockDefaults;
+  }) {
+    final reading =
+        _series[id] ??
+        inheritedFolderSettings(
+          folder ??
+              _documentFolders[documentId] ??
+              FolderLocation.forLocalFile(localFilePath),
+        ).reading ??
+        _defaults ??
+        automatic ??
+        _stockDefaults;
+    return reading.withAnnotationDisplay(
+      _seriesAnnotationDisplays[id] ?? _defaultAnnotationDisplay,
+    );
+  }
 
   /// Known import identity wins over a managed/offline copy's cache path.
   FolderLocation? folderForEntry(LibraryEntry entry) {
@@ -273,27 +291,49 @@ class ReaderPreferencesStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  ReaderPreferences get defaults => _defaults ?? _stockDefaults;
+  ReaderPreferences get defaults => (_defaults ?? _stockDefaults)
+      .withAnnotationDisplay(_defaultAnnotationDisplay);
   void save(String id, ReaderPreferences value) {
     _persist(_defaults, {..._series, id: value});
     _series[id] = value;
   }
 
   void setDefaults(ReaderPreferences value) {
-    _persist(value, _series);
+    _persist(value, _series, defaultAnnotationDisplay: value.annotationDisplay);
     _defaults = value;
+    _defaultAnnotationDisplay = value.annotationDisplay;
     notifyListeners();
+  }
+
+  /// Changing annotation visibility alone keeps automatic reading defaults.
+  void setDefaultAnnotationDisplay(ReaderAnnotationDisplay mode) {
+    if (mode == _defaultAnnotationDisplay) return;
+    _persist(_defaults, _series, defaultAnnotationDisplay: mode);
+    _defaultAnnotationDisplay = mode;
+    notifyListeners();
+  }
+
+  /// Only an explicit choice in the reader creates a series override.
+  void setSeriesAnnotationDisplay(String id, ReaderAnnotationDisplay mode) {
+    if (_seriesAnnotationDisplays[id] == mode) return;
+    final next = {..._seriesAnnotationDisplays, id: mode};
+    _persist(_defaults, _series, seriesAnnotationDisplays: next);
+    _seriesAnnotationDisplays[id] = mode;
   }
 
   void reset(String id) {
     final next = Map<String, ReaderPreferences>.of(_series)..remove(id);
-    _persist(_defaults, next);
+    final modes = {..._seriesAnnotationDisplays}..remove(id);
+    _persist(_defaults, next, seriesAnnotationDisplays: modes);
     _series.remove(id);
+    _seriesAnnotationDisplays.remove(id);
   }
 
   void _persist(
     ReaderPreferences? defaults,
     Map<String, ReaderPreferences> series, {
+    ReaderAnnotationDisplay? defaultAnnotationDisplay,
+    Map<String, ReaderAnnotationDisplay>? seriesAnnotationDisplays,
     Map<String, Map<PageId, ReaderPageRotation>>? rotations,
     Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
     Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
@@ -307,8 +347,19 @@ class ReaderPreferencesStore extends ChangeNotifier {
         jsonEncode({
           'version': 3,
           'hasCustomDefaults': defaults != null,
-          'defaults': (defaults ?? _stockDefaults).toJson(),
-          'series': series.map((key, value) => MapEntry(key, value.toJson())),
+          'defaults': {
+            ...(defaults ?? _stockDefaults).toJson(),
+            'annotationDisplay':
+                (defaultAnnotationDisplay ?? _defaultAnnotationDisplay).name,
+          },
+          'series': series.map(
+            (key, value) =>
+                MapEntry(key, value.toJson()..remove('annotationDisplay')),
+          ),
+          'seriesAnnotationDisplays':
+              (seriesAnnotationDisplays ?? _seriesAnnotationDisplays).map(
+                (key, value) => MapEntry(key, value.name),
+              ),
           'folders': [
             for (final item in (folders ?? _folders).values)
               {

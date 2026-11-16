@@ -408,6 +408,17 @@ final settingsSections = <SettingsSection>[
         'sun.max',
         SettingsControl.slider,
       ),
+      SettingsItem(
+        'reader.annotationDisplay',
+        '笔记标注显示',
+        'rectangle.dashed',
+        SettingsControl.choice,
+        options: {
+          for (final mode in ReaderAnnotationDisplay.values)
+            mode.name: mode.label,
+        },
+        detail: '默认应用于未单独设置标注显示的作品。',
+      ),
     ],
     description: '画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。',
   ),
@@ -676,6 +687,12 @@ class SettingsMutations {
     }
     if (id.startsWith('reader.')) {
       final key = id.substring(7);
+      if (key == 'annotationDisplay') {
+        reader.setDefaultAnnotationDisplay(
+          ReaderAnnotationDisplay.values.byName(normalized as String),
+        );
+        return;
+      }
       reader.setDefaults(
         ReaderPreferences.fromJson({
           ...reader.defaults.toJson(),

@@ -8,6 +8,7 @@ import 'note_sources.dart';
 String noteTitle(Annotation note) {
   if (note.title.trim().isNotEmpty) return note.title;
   if (note.body.trim().isNotEmpty) return note.body;
+  if (note.point != null) return '点批注';
   if (note.spread != null) {
     return note.kind == AnnotationKind.region ? '跨页截图' : '双页笔记';
   }

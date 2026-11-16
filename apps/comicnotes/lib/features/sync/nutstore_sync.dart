@@ -1649,7 +1649,7 @@ class _NutstoreSnapshot {
               'accounts': final List<Object?> accounts,
             }
         when version == 1 && object.length == 4 ||
-            (version == 2 || version == 3) &&
+            (version >= 2 && version <= 4) &&
                 object.length == 6 &&
                 object['remoteReferences'] is List<Object?>) {
       final organization = version == 1

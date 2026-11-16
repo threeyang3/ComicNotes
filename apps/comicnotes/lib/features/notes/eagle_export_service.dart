@@ -8,6 +8,7 @@ import 'package:crypto/crypto.dart';
 
 import 'note_export_service.dart';
 import 'note_source_link.dart';
+import 'note_sources.dart';
 
 class EagleApiException implements Exception {
   const EagleApiException(this.message);
@@ -404,6 +405,8 @@ class EagleExportService {
             '页面 ID：${note.pageId.value}',
             '笔记 ID：${note.id.value}',
             if (note.region != null) '选区：${jsonEncode(note.region!.toJson())}',
+            if (note.point case final point?)
+              '点批注（页面归一化坐标）：${notePointCoordinates(point)}',
             if (resolved.warning != null) '图片说明：${resolved.warning}',
             '[manjian-note:${_key(note)}]',
           ].join('\n\n');

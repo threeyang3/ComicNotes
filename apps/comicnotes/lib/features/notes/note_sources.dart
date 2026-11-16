@@ -16,6 +16,9 @@ String? notePageLabel(Annotation note) => switch (note.spread) {
   },
 };
 
+String notePointCoordinates(NormalizedPoint point) =>
+    'x = ${point.x.toStringAsFixed(4)}，y = ${point.y.toStringAsFixed(4)}';
+
 /// Display-only placeholder. It never registers or re-associates a document.
 LibraryEntry unavailableNoteSource(Annotation note) {
   final source = note.source;

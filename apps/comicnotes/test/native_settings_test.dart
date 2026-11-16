@@ -174,6 +174,37 @@ void main() {
   });
 
   test(
+    'native reading settings expose and persist annotation display modes',
+    () async {
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      await controller!.show(category: SettingsCategory.reading);
+      final snapshot = calls.single.arguments as Map;
+      expect((snapshot['reader'] as Map)['annotationDisplay'], 'filled');
+      final item = (snapshot['sections'] as List)
+          .expand((section) => section['items'] as List)
+          .singleWhere((item) => item['id'] == 'reader.annotationDisplay');
+      expect(item['title'], '笔记标注显示');
+      expect(item['options'], [
+        {'value': 'hidden', 'label': '隐藏'},
+        {'value': 'outline', 'label': '仅边框'},
+        {'value': 'filled', 'label': '半透明填色'},
+      ]);
+
+      final changed = await change('reader.annotationDisplay', 'hidden');
+      expect((changed['reader'] as Map)['annotationDisplay'], 'hidden');
+      final restored = ReaderPreferencesStore(file: reader.file);
+      addTearDown(restored.dispose);
+      expect(
+        restored.defaults.annotationDisplay,
+        ReaderAnnotationDisplay.hidden,
+      );
+    },
+  );
+
+  test(
     'native toggle is capability gated and returns its persisted value',
     () async {
       final originalCapability = CNNativeGlass.available;

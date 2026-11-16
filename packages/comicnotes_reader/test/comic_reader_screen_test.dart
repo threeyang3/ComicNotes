@@ -209,8 +209,9 @@ void main() {
     int page,
     PageId pageId,
     NormalizedRect? region,
-    AnnotationKind kind,
-  ) {
+    AnnotationKind kind, {
+    NormalizedPoint? point,
+  }) {
     final now = DateTime.utc(2026, 11, 2);
     return Annotation(
       id: 'capture-$page-${kind.name}',
@@ -220,6 +221,7 @@ void main() {
       kind: kind,
       body: '',
       region: region,
+      point: point,
       createdAt: now,
       updatedAt: now,
     );
@@ -595,7 +597,13 @@ void main() {
         .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
         .onRegionCreated!(draftRegion);
     await tester.pumpAndSettle();
-    expect(firstPageRegions(), [region, draftRegion]);
+    expect(firstPageRegions(), [region]);
+    expect(
+      tester
+          .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
+          .draftRegions,
+      [draftRegion],
+    );
     await tester.tap(find.text('Dismiss draft'));
     await tester.pumpAndSettle();
     expect(firstPageRegions(), [region]);
@@ -712,7 +720,7 @@ void main() {
     expect(
       tester
           .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
-          .regions
+          .draftRegions
           .single
           .toJson(),
       region.toJson(),
@@ -729,6 +737,100 @@ void main() {
     expect(find.text('retry:page-1'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (layout, quarterTurns) in [
+    ('horizontal', 0),
+    ('continuous', 0),
+    ('horizontal', 1),
+  ]) {
+    testWidgets('point capture follows the tapped page in $layout at '
+        '${quarterTurns * 90} degrees', (tester) async {
+      await _setViewport(tester);
+      final document = _TestDocument(2);
+      final saved = <Annotation>[];
+      final changed = <int>[];
+      final editor = TextEditingController();
+      addTearDown(editor.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            preferences: ReaderPreferences(
+              layout: layout,
+              annotationDisplay: ReaderAnnotationDisplay.hidden,
+            ),
+            pageRotations: {
+              if (quarterTurns != 0)
+                document.pageAt(0).id: ReaderPageRotation(
+                  quarterTurns: quarterTurns,
+                  sourceAspectRatio: 2,
+                ),
+            },
+            createAnnotation: draft,
+            createPointAnnotation: (page, pageId, point) => draft(
+              page,
+              pageId,
+              null,
+              AnnotationKind.pageNote,
+              point: point,
+            ),
+            onPageChanged: changed.add,
+            annotationEditorBuilder: (context, note, cancel, complete) =>
+                Column(
+                  children: [
+                    TextField(controller: editor),
+                    TextButton(
+                      onPressed: () {
+                        final edited = Annotation.fromJson({
+                          ...note.toJson(),
+                          'body': editor.text,
+                        });
+                        saved.add(edited);
+                        complete(edited);
+                      },
+                      child: const Text('保存点批注'),
+                    ),
+                  ],
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _decodeVisibleImages(tester);
+      await _captureAction(tester, '点批注');
+      final bounds = tester.getRect(find.byType(AnnotationCanvas).first);
+      await tester.tapAt(
+        bounds.topLeft + Offset(bounds.width * .67, bounds.height * .54),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('保存点批注'), findsOneWidget);
+      expect(saved, isEmpty);
+      final canvas = tester.widget<AnnotationCanvas>(
+        find.byType(AnnotationCanvas).first,
+      );
+      expect(canvas.displayMode, ReaderAnnotationDisplay.hidden);
+      expect(canvas.draftPoint!.x, closeTo(.67, .005));
+      expect(canvas.draftPoint!.y, closeTo(.54, .005));
+      await tester.enterText(find.byType(TextField), '这里用了同一构图');
+      await tester.tap(find.text('保存点批注'));
+      await tester.pumpAndSettle();
+      expect(saved.single.pageId, document.pageAt(0).id);
+      expect(saved.single.body, '这里用了同一构图');
+      expect(
+        saved.single.point!.x,
+        closeTo(quarterTurns == 0 ? .67 : .54, .005),
+      );
+      expect(
+        saved.single.point!.y,
+        closeTo(quarterTurns == 0 ? .54 : .33, .005),
+      );
+      expect(saved.single.region, isNull);
+      expect(saved.single.spread, isNull);
+      expect(changed, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   for (final rtl in [false, true]) {
     testWidgets(
       'trackpad turns once, respects direction and ignores pinch ($rtl)',
@@ -1137,12 +1239,14 @@ void main() {
     (tester) async {
       await _setViewport(tester);
       ReaderPreferences? saved;
+      ReaderAnnotationDisplay? annotationDisplay;
       await tester.pumpWidget(
         MaterialApp(
           home: ComicReaderScreen(
             document: _TestDocument(8),
             preferences: const ReaderPreferences(doublePage: true),
             onPreferencesChanged: (value) => saved = value,
+            onAnnotationDisplayChanged: (mode) => annotationDisplay = mode,
           ),
         ),
       );
@@ -1167,9 +1271,26 @@ void main() {
       expect(saved!.brightness, .55);
       expect(saved!.doublePage, isTrue);
       expect(panel, findsOneWidget);
+      final outline = find.byKey(
+        const ValueKey('reader-annotation-display-outline'),
+      );
+      await tester.ensureVisible(outline);
+      await tester.tap(outline);
+      await tester.pumpAndSettle();
+      expect(annotationDisplay, ReaderAnnotationDisplay.outline);
+      expect(tester.widget<ChoiceChip>(outline).selected, isTrue);
+      expect(saved!.annotationDisplay, ReaderAnnotationDisplay.filled);
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       expect(panel, findsNothing);
+      final canvases = tester.widgetList<AnnotationCanvas>(
+        find.byType(AnnotationCanvas),
+      );
+      expect(canvases, isNotEmpty);
+      expect(
+        canvases.map((canvas) => canvas.displayMode),
+        everyElement(ReaderAnnotationDisplay.outline),
+      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
@@ -1476,16 +1597,16 @@ void main() {
       expect(nativeCalls, isEmpty);
       expect(tester.widgetList<Tab>(find.byType(Tab)).map((tab) => tab.text), [
         '目录 2',
-        '笔记 0',
+        '笔记 1',
         '页面',
       ]);
       expect(find.text('第一话'), findsOneWidget);
       expect(find.text('第二话'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(find.text('我的页面书签'), findsNothing);
-      await tester.tap(find.text('笔记 0'));
+      await tester.tap(find.text('笔记 1'));
       await tester.pumpAndSettle();
-      expect(find.text('我的页面书签'), findsNothing);
+      expect(find.text('我的页面书签'), findsOneWidget);
       await tester.tap(find.text('页面'));
       await tester.pumpAndSettle();
       expect(find.text('我的页面书签'), findsOneWidget);
@@ -1559,6 +1680,12 @@ void main() {
       await tester.tap(find.byTooltip('导航'));
       await tester.pump();
       expect(calls.single.method, 'show');
+      const row = {
+        'title': '我的页面书签',
+        'page': 1,
+        'detail': '第 2 页 · 页面书签',
+        'action': 'annotation:0',
+      };
       expect(calls.single.arguments, {
         'title': '导航',
         'glassBackground': true,
@@ -1573,12 +1700,23 @@ void main() {
               {'title': '第二话', 'page': 2},
             ],
             'notes': [],
-            'bookmarks': [
+            'bookmarks': [row],
+            'initialNoteScope': 0,
+            'noteScopes': [
               {
-                'title': '我的页面书签',
-                'page': 1,
-                'detail': '第 2 页',
-                'action': 'annotation:0',
+                'label': '本页笔记 1',
+                'emptyLabel': '本页还没有笔记或书签。',
+                'items': [row],
+              },
+              {
+                'label': '本卷 1',
+                'emptyLabel': '本卷还没有笔记或书签。',
+                'items': [row],
+              },
+              {
+                'label': '全系列 1',
+                'emptyLabel': '这个系列还没有笔记或书签。',
+                'items': [row],
               },
             ],
           },
@@ -1628,12 +1766,105 @@ void main() {
             'chapters': [],
             'notes': [],
             'bookmarks': [],
+            'initialNoteScope': 2,
+            'noteScopes': [
+              for (final scope in ReaderNavigatorScope.values)
+                {
+                  'label': '${scope.label} 0',
+                  'emptyLabel': scope.emptyLabel,
+                  'items': [],
+                },
+            ],
           },
         ],
       });
       expect(find.text('3 / 4'), findsOneWidget);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'iPad navigator scopes include bookmarks and the companion page of a spread',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _TestDocument(4);
+      final date = DateTime.utc(2026);
+      Annotation entry(
+        String title,
+        int index, {
+        DocumentId? otherDocument,
+        AnnotationKind kind = AnnotationKind.pageNote,
+        AnnotationSpreadCapture? spread,
+      }) => Annotation(
+        id: title,
+        documentId: otherDocument ?? document.id,
+        pageId: document.pageAt(index).id,
+        pageIndex: index,
+        kind: kind,
+        title: title,
+        body: '',
+        createdAt: date,
+        updatedAt: date,
+        spread: spread,
+      );
+      final notes = [
+        entry('当前页的书签', 1, kind: AnnotationKind.bookmark),
+        entry('当前页的整页笔记', 1),
+        entry(
+          '以相邻页为起点的双页笔记',
+          2,
+          spread: AnnotationSpreadCapture(
+            left: AnnotationSpreadPage(
+              pageId: document.pageAt(1).id,
+              pageIndex: 1,
+              region: NormalizedRect(0, 0, 1, 1),
+            ),
+            right: AnnotationSpreadPage(
+              pageId: document.pageAt(2).id,
+              pageIndex: 2,
+              region: NormalizedRect(0, 0, 1, 1),
+            ),
+          ),
+        ),
+        entry('本卷其他页笔记', 3),
+        entry('其他卷同 ID 页面笔记', 1, otherDocument: const DocumentId('other')),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            initialPage: 1,
+            navigatorAnnotations: () => [
+              for (final note in notes)
+                ReaderNavigatorAnnotation(
+                  annotation: note,
+                  pageIndex: note.pageIndex,
+                  volumeLabel: '卷册',
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记 5'));
+      await tester.pumpAndSettle();
+      expect(find.text('本页笔记 3'), findsOneWidget);
+      expect(find.text('当前页的书签'), findsOneWidget);
+      expect(find.text('当前页的整页笔记'), findsOneWidget);
+      expect(find.text('以相邻页为起点的双页笔记'), findsOneWidget);
+      expect(find.text('本卷其他页笔记'), findsNothing);
+      expect(find.text('其他卷同 ID 页面笔记'), findsNothing);
+      await tester.tap(find.text('本卷 4'));
+      await tester.pumpAndSettle();
+      expect(find.text('本卷其他页笔记'), findsOneWidget);
+      expect(find.text('其他卷同 ID 页面笔记'), findsNothing);
+      await tester.tap(find.text('全系列 5'));
+      await tester.pumpAndSettle();
+      expect(find.text('其他卷同 ID 页面笔记'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets('notes navigate by stable page identity without editing notes', (

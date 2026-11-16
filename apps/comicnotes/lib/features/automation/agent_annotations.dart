@@ -30,6 +30,7 @@ extension _AgentAnnotations on AgentLibraryService {
       'annotationId': note.id.value,
       'pageId': note.pageId.value,
       'kind': note.kind.name,
+      if (note.point case final point?) 'point': point.toJson(),
       if (note.pageIndex case final index? when index >= 0) 'pageIndex': index,
       if (title.isNotEmpty) 'title': title,
       if (summary.isNotEmpty) 'summary': summary,

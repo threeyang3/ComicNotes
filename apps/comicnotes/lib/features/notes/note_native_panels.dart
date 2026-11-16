@@ -98,7 +98,7 @@ Future<void> showNativeNoteFilters({
       choice('kind', '内容类型', current.kind, {
         'all': '全部类型',
         'region': '区域摘录',
-        'pageNote': '整页笔记',
+        'pageNote': '整页笔记与点批注',
         if (current.kind == 'bookmark') 'bookmark': '旧视图的页面书签',
       }),
       choice('reviewStatus', '整理状态', current.reviewStatus, const {

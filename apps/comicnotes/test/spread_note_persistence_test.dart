@@ -156,6 +156,91 @@ void main() {
       );
     },
   );
+
+  test(
+    'point anchor and whole-page image survive edits, export, backup and sync',
+    () async {
+      final origin = device('origin');
+      const point = NormalizedPoint(.3, .8);
+      final note = Annotation.fromJson({
+        ...(_note(kind: AnnotationKind.pageNote).toJson()..remove('spread')),
+        'id': 'point-note',
+        'point': point.toJson(),
+      });
+      final document = _SpreadDocument();
+      addTearDown(document.close);
+      final image = await readNoteSourceImage(document, note, fromPdf: false);
+      expect(document.reads, [0]);
+      await origin.attachments.commit(
+        note,
+        image,
+        saveNote: () async => origin.store.save(note),
+      );
+      final edited = NoteService(
+        origin.store,
+      ).update(note, body: '对白位置', tags: const []);
+      expect(edited.point, point);
+      expect(
+        origin.store.forPage(note.documentId, note.pageId).single.point,
+        point,
+      );
+      final durable = (await origin.attachments.read(edited))!;
+
+      final exported = await AnnotationExportService(
+        resolveImage: (value) async => (await origin.attachments.read(value))!,
+      ).export(destination: root.path, title: '点批注', annotations: [edited]);
+      final exportedPixels = img.decodePng(
+        await File(
+          p.join(exported.directory, 'assets', 'point-note.png'),
+        ).readAsBytes(),
+      )!;
+      expect((exportedPixels.width, exportedPixels.height), (12, 8));
+      expect(exportedPixels.getPixel(0, 0).r, 255);
+      expect(exportedPixels.getPixel(11, 7).r, 255);
+      final markdown = await File(exported.markdownPath).readAsString();
+      expect(markdown, contains('点批注（页面归一化坐标）：x = 0.3000，y = 0.8000'));
+      final manifest =
+          jsonDecode(
+                await File(
+                  p.join(exported.directory, 'manifest.json'),
+                ).readAsString(),
+              )
+              as Map<String, dynamic>;
+      expect(manifest['annotations'][0]['point'], point.toJson());
+
+      final backup = await NoteBackup(
+        store: origin.store,
+        attachments: origin.attachments,
+      ).create(root.path);
+      final restored = device('restored');
+      final result = await NoteBackup(
+        store: restored.store,
+        attachments: restored.attachments,
+      ).restore(backup.directory);
+      expect(result.created, 1);
+      expect(restored.store.noteForSync(note.id)?.point, point);
+      expect((await restored.attachments.read(edited))?.bytes, durable.bytes);
+
+      final assets = <String, Uint8List>{};
+      final outgoing = await origin.snapshot(
+        uploadAsset: (digest, bytes) async => assets[digest] = bytes,
+      );
+      expect(outgoing.version, 4);
+      final wire = NotesSyncManifest.decode(outgoing.encode());
+      expect(wire.records.single.note.point, point);
+      expect(
+        () => NotesSyncManifest.fromJson({...wire.toJson(), 'version': 3}),
+        throwsFormatException,
+      );
+      final peer = device('peer');
+      final merged = await peer.merge([
+        wire,
+      ], fetchAsset: (digest) async => assets[digest]);
+      expect(merged.changed, 1);
+      expect(peer.store.noteForSync(note.id)?.point, point);
+      expect((await peer.attachments.read(edited))?.bytes, durable.bytes);
+    },
+  );
 }
 
 Annotation _note({AnnotationKind kind = AnnotationKind.region}) {

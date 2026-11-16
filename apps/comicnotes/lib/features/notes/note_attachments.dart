@@ -139,6 +139,7 @@ class NoteAttachments {
     'documentId': note.documentId.value,
     'pageId': pageId ?? note.pageId.value,
     'region': note.toJson()['region'],
+    if (note.point case final point?) 'point': point.toJson(),
     if (note.spread case final spread?) 'spread': spread.toJson(),
     'coordinateSpaceVersion': note.coordinateSpaceVersion,
   });
@@ -481,6 +482,7 @@ class NoteAttachments {
     'publicationId': note.publicationId?.value,
     'pageIndex': image.provenance?['pageIndex'] ?? note.pageIndex,
     'region': note.toJson()['region'],
+    if (note.point case final point?) 'point': point.toJson(),
   };
 
   Map<String, Object?> _record(

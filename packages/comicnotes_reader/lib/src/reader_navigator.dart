@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 
@@ -10,26 +11,88 @@ class ReaderNavigatorAnnotation {
     required this.annotation,
     required this.pageIndex,
     required this.volumeLabel,
+    this.localDocumentId,
+    this.localPageIds,
   });
 
   final Annotation annotation;
   final int? pageIndex;
   final String volumeLabel;
+  final DocumentId? localDocumentId;
+  final Set<PageId>? localPageIds;
+
+  DocumentId get documentId => localDocumentId ?? annotation.documentId;
+
+  Set<PageId> get pageIds =>
+      localPageIds ??
+      {
+        annotation.pageId,
+        if (annotation.spread case final spread?) ...[
+          spread.left.pageId,
+          spread.right.pageId,
+        ],
+      };
+
+  String get kindLabel => switch (annotation.kind) {
+    AnnotationKind.region => '画面收藏',
+    AnnotationKind.pageNote => annotation.point != null ? '点批注' : '整页笔记',
+    AnnotationKind.bookmark => '页面书签',
+  };
 
   String get title => annotation.title.trim().isNotEmpty
       ? annotation.title
       : annotation.body.isNotEmpty
       ? annotation.body
-      : switch (annotation.kind) {
-          AnnotationKind.region => '画面收藏',
-          AnnotationKind.pageNote => '整页笔记',
-          AnnotationKind.bookmark => '页面书签',
-        };
+      : kindLabel;
 
   String get detail => [
     if (volumeLabel.isNotEmpty) volumeLabel,
     if (pageIndex case final page?) '第 ${page + 1} 页' else '页码待核对',
+    kindLabel,
   ].join(' · ');
+}
+
+enum ReaderNavigatorScope {
+  page('本页笔记', '本页还没有笔记或书签。'),
+  volume('本卷', '本卷还没有笔记或书签。'),
+  series('全系列', '这个系列还没有笔记或书签。');
+
+  const ReaderNavigatorScope(this.label, this.emptyLabel);
+  final String label, emptyLabel;
+}
+
+class ReaderNavigatorNotes {
+  ReaderNavigatorNotes(
+    this.series, {
+    required DocumentId currentDocument,
+    required Set<PageId> visiblePages,
+  }) {
+    for (final item in series) {
+      if (item.documentId != currentDocument) continue;
+      volume.add(item);
+      if (item.pageIds.any(visiblePages.contains)) page.add(item);
+    }
+  }
+
+  final List<ReaderNavigatorAnnotation> series;
+  final List<ReaderNavigatorAnnotation> volume = [];
+  final List<ReaderNavigatorAnnotation> page = [];
+
+  ReaderNavigatorScope get initialScope => page.isNotEmpty
+      ? ReaderNavigatorScope.page
+      : volume.isNotEmpty
+      ? ReaderNavigatorScope.volume
+      : ReaderNavigatorScope.series;
+
+  List<ReaderNavigatorAnnotation> forScope(ReaderNavigatorScope scope) =>
+      switch (scope) {
+        ReaderNavigatorScope.page => page,
+        ReaderNavigatorScope.volume => volume,
+        ReaderNavigatorScope.series => series,
+      };
+
+  String label(ReaderNavigatorScope scope) =>
+      '${scope.label} ${forScope(scope).length}';
 }
 
 enum ReaderNavigatorAction { editDocument }
@@ -41,12 +104,14 @@ class ReaderNavigator extends StatefulWidget {
     required this.document,
     required this.page,
     required this.annotations,
+    this.visiblePages,
     this.chapters,
     this.canEditDocument = false,
   });
   final ComicDocument document;
   final int page;
   final List<ReaderNavigatorAnnotation> annotations;
+  final Set<PageId>? visiblePages;
   final List<ComicChapter>? chapters;
   final bool canEditDocument;
   @override
@@ -55,6 +120,13 @@ class ReaderNavigator extends StatefulWidget {
 
 class _ReaderNavigatorState extends State<ReaderNavigator> {
   late final _pageNumber = TextEditingController(text: '${widget.page + 1}');
+  late final _notes = ReaderNavigatorNotes(
+    widget.annotations,
+    currentDocument: widget.document.id,
+    visiblePages:
+        widget.visiblePages ?? {widget.document.pageAt(widget.page).id},
+  );
+  late var _scope = _notes.initialScope;
   String? _error;
   void _jump() {
     final page = int.tryParse(_pageNumber.text);
@@ -116,13 +188,9 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
 
   @override
   Widget build(BuildContext context) {
-    final notes = <ReaderNavigatorAnnotation>[];
-    final bookmarks = <ReaderNavigatorAnnotation>[];
-    for (final item in widget.annotations) {
-      (item.annotation.kind == AnnotationKind.bookmark ? bookmarks : notes).add(
-        item,
-      );
-    }
+    final bookmarks = widget.annotations
+        .where((item) => item.annotation.kind == AnnotationKind.bookmark)
+        .toList(growable: false);
     final chapters =
         widget.chapters ??
         widget.document.embeddedComicInfo?.chapters ??
@@ -139,7 +207,24 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
         Expanded(child: _annotationList(bookmarks, '这个系列还没有页面书签。')),
       ],
     );
-    final notesTab = _annotationList(notes, '这个系列还没有笔记。');
+    final notesCount = _notes.series.length;
+    final notesTab = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        CNSegmentedButton<ReaderNavigatorScope>(
+          segments: [
+            for (final scope in ReaderNavigatorScope.values)
+              ButtonSegment(value: scope, label: Text(_notes.label(scope))),
+          ],
+          selected: {_scope},
+          onSelectionChanged: (value) => setState(() => _scope = value.single),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _annotationList(_notes.forScope(_scope), _scope.emptyLabel),
+        ),
+      ],
+    );
     return DefaultTabController(
       length: 3,
       child: CNDialog(
@@ -184,7 +269,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                           ),
                           ButtonSegment(
                             value: 1,
-                            label: Text('笔记 ${notes.length}'),
+                            label: Text('笔记 $notesCount'),
                           ),
                           const ButtonSegment(value: 2, label: Text('页面')),
                         ],
@@ -197,7 +282,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                     TabBar(
                       tabs: [
                         Tab(text: '目录 ${chapters.length}'),
-                        Tab(text: '笔记 ${notes.length}'),
+                        Tab(text: '笔记 $notesCount'),
                         const Tab(text: '页面'),
                       ],
                     ),

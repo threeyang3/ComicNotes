@@ -201,7 +201,11 @@ class NoteBackup {
       await File(p.join(stage.path, _manifest)).writeAsString(
         const JsonEncoder.withIndent('  ').convert({
           'format': _format,
-          'schemaVersion': exported.any((note) => note.spread != null) ? 2 : 1,
+          'schemaVersion': switch (exported) {
+            _ when exported.any((note) => note.point != null) => 3,
+            _ when exported.any((note) => note.spread != null) => 2,
+            _ => 1,
+          },
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'annotations': exported.map((n) => n.toJson()).toList(),
           'assets': assets,
@@ -241,7 +245,7 @@ class NoteBackup {
     }
     try {
       return switch (json['schemaVersion']) {
-        int version when version == 1 || version == 2 => await _readArchive(
+        int version when version >= 1 && version <= 3 => await _readArchive(
           root,
           json,
         ),
@@ -261,8 +265,9 @@ class NoteBackup {
     final notes = (json['annotations'] as List)
         .map((n) => Annotation.fromJson(Map<String, Object?>.from(n as Map)))
         .toList();
-    if (json['schemaVersion'] == 1 &&
-        notes.any((note) => note.spread != null)) {
+    final version = json['schemaVersion'] as int;
+    if ((version < 2 && notes.any((note) => note.spread != null)) ||
+        (version < 3 && notes.any((note) => note.point != null))) {
       throw const FormatException('不支持的笔记备份格式或版本');
     }
     final ids = notes.map((n) => n.id.value).toSet();
