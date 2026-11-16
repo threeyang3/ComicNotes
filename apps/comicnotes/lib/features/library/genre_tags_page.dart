@@ -2,6 +2,9 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'library_window_toolbar.dart'
+    show LibraryPageHeading, LibraryPageToolsBuilder;
+
 /// A stable system-color accent for a genre, independent of list order.
 Color genreTagColor(String tag, {required bool dark}) {
   const light = [
@@ -43,7 +46,7 @@ class GenreTagsPage extends StatefulWidget {
   final Map<String, int> tagCounts;
   final ValueChanged<String> onSelected;
   final TextEditingController? searchController;
-  final Widget Function(List<Widget> actions)? pageTools;
+  final LibraryPageToolsBuilder? pageTools;
 
   @override
   State<GenreTagsPage> createState() => _GenreTagsPageState();
@@ -99,6 +102,14 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
             final count = widget.tagCounts[b]!.compareTo(widget.tagCounts[a]!);
             return count == 0 ? a.compareTo(b) : count;
           });
+    final heading = Text(
+      '题材标签',
+      style: Theme.of(context).textTheme.displaySmall!.copyWith(
+        fontSize: 28,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0,
+      ),
+    );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
@@ -116,18 +127,10 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (widget.pageTools case final buildTools?) ...[
-                    buildTools(const []),
-                    const SizedBox(height: 8),
-                  ],
-                  Text(
-                    '题材标签',
-                    style: Theme.of(context).textTheme.displaySmall!.copyWith(
-                      fontSize: 28,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 0,
-                    ),
-                  ),
+                  if (widget.pageTools case final buildTools?)
+                    LibraryPageHeading(heading: heading, buildTools: buildTools)
+                  else
+                    heading,
                   const SizedBox(height: 18),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 600),

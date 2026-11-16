@@ -5,6 +5,8 @@ import '../discovery/discovery_screen.dart';
 import '../documents/document_capabilities.dart';
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/import_title.dart';
+import '../library/library_window_toolbar.dart'
+    show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
 import '../library/volume_display_name.dart';
 import '../folders/folder_settings_scope.dart';
 import '../folders/folder_settings_editor.dart';
@@ -32,7 +34,7 @@ class SourcesScreen extends StatefulWidget {
   final VoidCallback? onSettings;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
-  final Widget Function(List<Widget> actions)? pageTools;
+  final LibraryPageToolsBuilder? pageTools;
   final DocumentCapabilities capabilities;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
@@ -342,11 +344,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       );
       final touchStyle = widget.pageTools == null
           ? null
-          : IconButton.styleFrom(
-              minimumSize: const Size.square(44),
-              fixedSize: const Size.square(44),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            );
+          : LibraryPageTools.buttonStyle(context);
       final actions = [
         if (model.discovery != null)
           CNPopupMenuButton<String>(
@@ -412,11 +410,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.pageTools case final buildTools?) ...[
-              buildTools(actions),
-              const SizedBox(height: 8),
-              heading,
-            ] else
+            if (widget.pageTools case final buildTools?)
+              LibraryPageHeading(
+                heading: heading,
+                buildTools: buildTools,
+                actions: actions,
+              )
+            else
               Row(
                 children: [
                   const Expanded(child: heading),

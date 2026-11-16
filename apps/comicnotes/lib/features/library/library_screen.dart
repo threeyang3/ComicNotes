@@ -1194,19 +1194,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
           )
         : null;
 
-    Widget withSettingsNavigation(Widget page) => pageTools == null
-        ? page
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                child: pageTools(const []),
-              ),
-              Expanded(child: page),
-            ],
-          );
-
     return CallbackShortcuts(
       bindings: {
         for (final binding in AppShortcut.settings.bindings(
@@ -1322,37 +1309,36 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               Expanded(
                 child: _filter == '设置'
-                    ? withSettingsNavigation(
-                        SettingsPage(
-                          initialCategory: _initialSettingsCategory,
-                          appPreferences: _appPreferences,
-                          readerPreferences: _readerPreferences,
-                          readStatuses: _readSettingsStatuses,
-                          statusChanges: _settingsStatusChanges,
-                          onAccounts: widget.onAccounts,
-                          onBangumi: _bangumi == null ? null : _openBangumi,
-                          onICloudDriveSync: _openICloudDriveSync(),
-                          onBaiduUpload: _openBaiduUpload,
-                          onNutstoreSync: _openNutstoreSync,
-                          onNutstoreSyncNow: _syncNutstoreNow,
-                          onAgentSettings: _openAgentSettings,
-                          onLocalStorage: _openLocalStorage,
-                          onLibraryFolders: _openLibraryFolders,
-                          onFileAssociations:
-                              defaultTargetPlatform == TargetPlatform.iOS
-                              ? () => showFileAssociations(context)
-                              : null,
-                          onBackup: widget.documentsDirectory == null
-                              ? null
-                              : () => showBackupPanel(
-                                  context,
-                                  LibraryBackup(
-                                    p.dirname(widget.documentsDirectory!),
-                                  ),
-                                  _downloadBusy,
+                    ? SettingsPage(
+                        pageTools: pageTools,
+                        initialCategory: _initialSettingsCategory,
+                        appPreferences: _appPreferences,
+                        readerPreferences: _readerPreferences,
+                        readStatuses: _readSettingsStatuses,
+                        statusChanges: _settingsStatusChanges,
+                        onAccounts: widget.onAccounts,
+                        onBangumi: _bangumi == null ? null : _openBangumi,
+                        onICloudDriveSync: _openICloudDriveSync(),
+                        onBaiduUpload: _openBaiduUpload,
+                        onNutstoreSync: _openNutstoreSync,
+                        onNutstoreSyncNow: _syncNutstoreNow,
+                        onAgentSettings: _openAgentSettings,
+                        onLocalStorage: _openLocalStorage,
+                        onLibraryFolders: _openLibraryFolders,
+                        onFileAssociations:
+                            defaultTargetPlatform == TargetPlatform.iOS
+                            ? () => showFileAssociations(context)
+                            : null,
+                        onBackup: widget.documentsDirectory == null
+                            ? null
+                            : () => showBackupPanel(
+                                context,
+                                LibraryBackup(
+                                  p.dirname(widget.documentsDirectory!),
                                 ),
-                          onNotes: () => _selectSection('笔记'),
-                        ),
+                                _downloadBusy,
+                              ),
+                        onNotes: () => _selectSection('笔记'),
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
@@ -1364,16 +1350,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         pageTools: pageTools,
                         series: summarizeSeries(allEntries),
                         layout: _appPreferences.value.homeLayout,
-                        onLayoutChanged: (layout) {
-                          try {
-                            _appPreferences.setHomeLayout(layout);
-                          } catch (_) {
-                            _showMessage(
-                              '主页布局未能保存，请重试。',
-                              kind: CNNoticeKind.error,
-                            );
-                          }
-                        },
                         coverWidth: _appPreferences.value.homeCoverWidth,
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
@@ -4472,16 +4448,22 @@ class _LibraryHeader extends StatelessWidget {
             icon: const Icon(CupertinoIcons.chevron_left, size: 13),
             label: const Text('全部题材标签'),
           );
+    final padding = listView
+        ? const EdgeInsets.fromLTRB(24, 16, 24, 8)
+        : const EdgeInsets.fromLTRB(32, 20, 24, 14);
     if (pageTools case final buildTools?) {
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        padding: padding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 8,
           children: [
-            buildTools([...viewControls, ...libraryActions]),
             ?tagLink,
-            heading,
+            LibraryPageHeading(
+              heading: heading,
+              buildTools: buildTools,
+              actions: [...viewControls, ...libraryActions],
+            ),
             ?batchActions,
           ],
         ),
@@ -4514,9 +4496,7 @@ class _LibraryHeader extends StatelessWidget {
       ],
     );
     return Padding(
-      padding: listView
-          ? const EdgeInsets.fromLTRB(24, 16, 24, 8)
-          : const EdgeInsets.fromLTRB(32, 20, 24, 14),
+      padding: padding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

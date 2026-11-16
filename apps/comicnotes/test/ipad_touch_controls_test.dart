@@ -34,7 +34,13 @@ void main() {
       const windowToolbar = ValueKey('library-window-toolbar');
       expect(toolbar, findsOneWidget);
       expect(find.byKey(windowToolbar), findsNothing);
-      expect(button('home-layout-menu'), findsOneWidget);
+      expect(find.byKey(const ValueKey('home-layout-menu')), findsNothing);
+      final homeTitle = find.byKey(const ValueKey('home-title'));
+      expect(
+        tester.getRect(homeTitle).left,
+        lessThan(tester.getRect(toolbar).left),
+      );
+      expect(tester.getRect(homeTitle).bottom, tester.getRect(toolbar).bottom);
       final collapse = button('sidebar-collapse');
       expect(
         tester.getCenter(search).dx,
@@ -51,8 +57,11 @@ void main() {
 
       await tester.tap(sidebar('全部'));
       await tester.pumpAndSettle();
+      final heading = find.byKey(const ValueKey('library-heading'));
       final filter = button('library-table-filters');
       expect(filter, findsOneWidget);
+      expect(tester.getRect(toolbar).bottom, tester.getRect(heading).bottom);
+      expect(tester.getRect(toolbar).right, 1100 - 24);
       expect(tester.getCenter(filter).dy, tester.getCenter(search).dy);
       await tester.tap(filter);
       await tester.pumpAndSettle();
@@ -60,8 +69,24 @@ void main() {
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
 
+      await tester.tap(import);
+      await tester.pumpAndSettle();
+      final createEntry = find.text('手动创建条目…');
+      expect(createEntry, findsOneWidget);
+      final mountedImport = tester.element(import);
       tester.view.physicalSize = const Size(390, 900);
       await tester.pumpAndSettle();
+      expect(tester.element(import), same(mountedImport));
+      await tester.tap(createEntry);
+      await tester.pumpAndSettle();
+      expect(find.text('添加条目'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(toolbar).top,
+        greaterThan(tester.getRect(heading).bottom),
+      );
+      expect(tester.getRect(toolbar).right, 390 - 24);
       final drawer = button('sidebar-expand');
       expect(drawer.hitTestable(), findsOneWidget);
       expect(filter.hitTestable(), findsOneWidget);
@@ -72,6 +97,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
       expect(find.text('笔记工作区'), findsOneWidget);
+      expect(button('notes-filter-action').hitTestable(), findsOneWidget);
+      expect(inTools(find.byTooltip('已保存视图')).hitTestable(), findsOneWidget);
+      final noteSearch = find.byKey(const ValueKey('note-search'));
+      expect(
+        tester.getRect(noteSearch).bottom,
+        lessThan(tester.getRect(toolbar).top),
+      );
+
+      final mountedNotesImport = tester.element(import);
+      tester.view.physicalSize = const Size(1100, 920);
+      await tester.pumpAndSettle();
+      expect(tester.element(import), same(mountedNotesImport));
+      expect(tester.getCenter(noteSearch).dy, tester.getCenter(toolbar).dy);
+      tester.view.physicalSize = const Size(390, 900);
+      await tester.pumpAndSettle();
 
       await tester.tap(search);
       await tester.pumpAndSettle();
@@ -95,6 +135,11 @@ void main() {
       expect(tester.element(field), same(mountedField));
       expect(tester.widget<TextField>(field).controller!.text, '月亮');
       expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+
+      await tester.tap(sidebar('设置'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('settings-search')), findsOneWidget);
+      expect(find.byKey(const ValueKey('setting-homeLayout')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: iPad,

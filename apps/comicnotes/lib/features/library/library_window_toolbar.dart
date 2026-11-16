@@ -7,6 +7,64 @@ import 'library_macos_chrome.dart';
 /// Inserts the iPad shell actions into a page's own functional toolbar.
 typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
 
+class LibraryPageHeading extends StatefulWidget {
+  const LibraryPageHeading({
+    super.key,
+    required this.heading,
+    required this.buildTools,
+    this.actions = const [],
+  });
+
+  final Widget heading;
+  final LibraryPageToolsBuilder buildTools;
+  final List<Widget> actions;
+
+  @override
+  State<LibraryPageHeading> createState() => _LibraryPageHeadingState();
+}
+
+class _LibraryPageHeadingState extends State<LibraryPageHeading> {
+  final _toolsKey = GlobalKey(debugLabel: 'library-heading-tools');
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      const headingSpace = 124.0;
+      final toolWidth = LibraryPageTools._widthForIconActions(
+        widget.actions.length,
+      );
+      // Keep open popup menus attached when the toolbar moves to a new row.
+      final tools = KeyedSubtree(
+        key: _toolsKey,
+        child: widget.buildTools(widget.actions),
+      );
+      if (constraints.maxWidth >= headingSpace + toolWidth) {
+        return Row(
+          spacing: 16,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: widget.heading),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: constraints.maxWidth - headingSpace,
+              ),
+              child: tools,
+            ),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 8,
+        children: [
+          widget.heading,
+          Align(alignment: AlignmentDirectional.centerEnd, child: tools),
+        ],
+      );
+    },
+  );
+}
+
 class LibraryPageTools extends StatelessWidget {
   const LibraryPageTools({
     super.key,
@@ -27,10 +85,17 @@ class LibraryPageTools extends StatelessWidget {
   final List<Widget> actions;
   final Widget? search;
 
+  static const _buttonExtent = 44.0;
+  static const _padding = EdgeInsets.symmetric(horizontal: 3, vertical: 2);
+
+  /// Width of the shell controls and the given number of icon actions.
+  static double _widthForIconActions(int count) =>
+      _padding.horizontal + (3 + count) * _buttonExtent;
+
   static ButtonStyle buttonStyle(BuildContext context) => IconButton.styleFrom(
     foregroundColor: CNPalette.of(context).textSecondary,
-    fixedSize: const Size.square(44),
-    minimumSize: const Size.square(44),
+    fixedSize: const Size.square(_buttonExtent),
+    minimumSize: const Size.square(_buttonExtent),
     padding: EdgeInsets.zero,
     visualDensity: VisualDensity.standard,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -62,6 +127,7 @@ class LibraryPageTools extends StatelessWidget {
     const radius = 17.0;
     return Align(
       alignment: AlignmentDirectional.centerStart,
+      widthFactor: search == null ? 1 : null,
       child: CNLiquidGlass(
         key: const ValueKey('library-page-toolbar'),
         radius: radius,
@@ -70,7 +136,7 @@ class LibraryPageTools extends StatelessWidget {
           radius: radius,
         ),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+          padding: _padding,
           child: search == null
               ? Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,

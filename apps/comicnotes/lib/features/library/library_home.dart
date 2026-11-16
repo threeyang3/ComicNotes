@@ -13,7 +13,8 @@ import 'library_card_hover.dart';
 import 'library_context_menu.dart';
 import 'library_home_feature.dart';
 import 'library_resource_link_menu.dart';
-import 'library_window_toolbar.dart' show LibraryPageToolsBuilder;
+import 'library_window_toolbar.dart'
+    show LibraryPageHeading, LibraryPageToolsBuilder;
 import 'series_cover.dart';
 import 'series_volume_count.dart';
 import 'publication_status.dart';
@@ -34,7 +35,6 @@ class LibraryHome extends StatelessWidget {
     required this.onShowReading,
     required this.onShowRecentAdded,
     this.layout = HomeLayout.coverShelves,
-    this.onLayoutChanged,
     this.pageTools,
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
@@ -52,7 +52,6 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded;
   final HomeLayout layout;
-  final ValueChanged<HomeLayout>? onLayoutChanged;
   final LibraryPageToolsBuilder? pageTools;
   final bool opening;
   final bool showPublicationStatusOnCovers;
@@ -258,27 +257,10 @@ class LibraryHome extends StatelessWidget {
         ).copyWith(height: 1.25),
       ),
     );
-    final chooser = onLayoutChanged == null
-        ? null
-        : _HomeLayoutChooser(layout: layout, onChanged: onLayoutChanged!);
     if (pageTools case final buildTools?) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          buildTools([?chooser]),
-          title,
-        ],
-      );
+      return LibraryPageHeading(heading: title, buildTools: buildTools);
     }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      spacing: 12,
-      children: [
-        Expanded(child: title),
-        ?chooser,
-      ],
-    );
+    return title;
   }
 
   Widget _readingFeature(
@@ -313,62 +295,6 @@ class LibraryHome extends StatelessWidget {
         onRead: opening ? null : () => onRead(entry),
         onShowSeries: () => onShowSeries(summary),
         onToggleWantToRead: () => onToggleWantToRead(summary),
-      ),
-    );
-  }
-}
-
-class _HomeLayoutChooser extends StatelessWidget {
-  const _HomeLayoutChooser({required this.layout, required this.onChanged});
-  final HomeLayout layout;
-  final ValueChanged<HomeLayout> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
-    return CNPopupMenuButton<HomeLayout>(
-      key: const ValueKey('home-layout-menu'),
-      tooltip: '主页布局',
-      onSelected: onChanged,
-      itemBuilder: (_) => [
-        for (final option in HomeLayout.values)
-          CNCheckedMenuItem(
-            value: option,
-            checked: option == layout,
-            child: Text(option.label),
-          ),
-      ],
-      child: Container(
-        constraints: BoxConstraints(minHeight: touch ? 44 : 32, maxWidth: 180),
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-        decoration: BoxDecoration(
-          border: Border.all(color: palette.separator),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 6,
-          children: [
-            Icon(
-              CupertinoIcons.rectangle_grid_1x2,
-              size: 15,
-              color: palette.textSecondary,
-            ),
-            Flexible(
-              child: Text(
-                layout.label,
-                style: _text(palette.textPrimary, 13, FontWeight.w500),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 10,
-              color: palette.textSecondary,
-            ),
-          ],
-        ),
       ),
     );
   }
