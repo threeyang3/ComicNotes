@@ -51,6 +51,7 @@ void main() {
         final text = await response.transform(utf8.decoder).join();
         if (body == null && response.statusCode == HttpStatus.ok) {
           expect(text, contains('发送漫画到漫笺'));
+          expect(text, contains('accept=".cbz,.pdf,.epub,.mobi"'));
           expect(
             response.headers.value(HttpHeaders.cacheControlHeader),
             'no-store',
@@ -82,7 +83,6 @@ void main() {
         HttpStatus.badRequest,
       );
       expect(await fetch(upload('资料.html'), body: [1]), HttpStatus.badRequest);
-      expect(await fetch(upload('漫画.pdf'), body: [1]), HttpStatus.badRequest);
       expect(session.paths, isEmpty);
 
       expect(
@@ -101,6 +101,10 @@ void main() {
         HttpStatus.requestEntityTooLarge,
       );
       expect(session.paths, [received.path]);
+      final pdf = ascii.encode('%PDF-');
+      expect(await fetch(upload('另一本.PDF'), body: pdf), HttpStatus.created);
+      expect(p.basename(session.paths.last), '另一本.PDF');
+      expect(await File(session.paths.last).readAsBytes(), pdf);
 
       await session.stopReceiving();
       expect(session.accepting, isFalse);

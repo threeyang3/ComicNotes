@@ -6,8 +6,6 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../documents/document_capabilities.dart';
-import '../documents/local_document_factory.dart';
 import 'ipad_computer_import_page.dart';
 import 'local_comic_import.dart';
 
@@ -172,13 +170,10 @@ class IPadComputerImportSession extends ChangeNotifier {
         utf8.encode(name).length > 255 ||
         name.startsWith('.') ||
         name.contains(RegExp(r'[/\\\x00-\x1f\x7f]')) ||
-        !isLocalComicPath(name) ||
-        !DocumentCapabilities.ipad.supports(
-          LocalDocumentFactory.formatForPath(name),
-        )) {
+        !isLocalComicPath(name)) {
       throw const _UploadError(
         HttpStatus.badRequest,
-        '请选择名称有效的 CBZ、图片 EPUB 或 MOBI 文件。',
+        '请选择名称有效的 CBZ、PDF、图片 EPUB 或 MOBI 文件。',
       );
     }
     if (request.headers.contentType?.mimeType != 'application/octet-stream') {

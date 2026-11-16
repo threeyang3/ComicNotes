@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/ipad_comicnotes_app.dart';
 import 'package:comicnotes/features/accounts/account_sheet.dart';
-import 'package:comicnotes/features/documents/document_capabilities.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/offline_actions.dart';
@@ -524,18 +523,10 @@ void main() {
       await showSeries(entry);
       final pdfRow = volumeRow(restored.catalog.browseDocument(pdfId)!);
       expect(pdfRow, findsOneWidget);
-      expect(
-        find.text(DocumentCapabilities.ipadPdfUnavailable),
-        findsOneWidget,
-      );
-      expect(tester.widget<ListTile>(pdfRow).onTap, isNull);
+      expect(tester.widget<ListTile>(pdfRow).onTap, isNotNull);
       expect(
         find.descendant(of: pdfRow, matching: find.byType(OfflineActions)),
         findsNothing,
-      );
-      await expectLater(
-        restored.preparations.open(pdfId),
-        throwsA(isA<DocumentCapabilityException>()),
       );
       expect(restored.catalog.browseDocument(pdfId)?.progress?.pageIndex, 1);
       await close();

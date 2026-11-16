@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes/platform/ipad_original_files.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
@@ -44,6 +45,67 @@ void main() {
         .setMockMethodCallHandler(channel, null);
     await directory.delete(recursive: true);
   });
+
+  test(
+    'iPad PDF original uses the copied file identity and keeps its lease',
+    () async {
+      const channel = MethodChannel('test/pdf-original');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final bytes = await input.readAsBytes();
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return switch (call.method) {
+          'openOriginalReference' => {
+            'path': '${directory.path}/coordinated.pdf',
+            'lease': 'original-lease',
+            'size': bytes.length,
+          },
+          'readOriginalReference' => Uint8List.sublistView(
+            bytes,
+            call.arguments['offset'] as int,
+            (call.arguments['offset'] as int) +
+                (call.arguments['length'] as int),
+          ),
+          'closeOriginalReference' => releases++,
+          _ => throw StateError(call.method),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const originals = IPadOriginalFiles(channel: channel);
+      const locator = 'ios-bookmark:64751702-5c87-4738-a2f7-af3e2320c14f';
+      const id = DocumentId('original-and-copy');
+      const factory = LocalDocumentFactory();
+      final copy = await factory.inspect(
+        id: id,
+        format: DocumentFormat.pdf,
+        source: await LocalFileDataSource.open(input.path),
+      );
+      final fingerprint = copy.fingerprint;
+      final pageMap = copy.documentPages;
+      await copy.close();
+      final original = await factory.inspect(
+        id: id,
+        format: DocumentFormat.pdf,
+        source: await originals.openReference(locator),
+        expectedFingerprint: fingerprint,
+        pageMap: pageMap,
+      );
+      try {
+        expect(original.fingerprint, 'pdf-sha256:${sha256.convert(bytes)}');
+        expect(
+          original.pages.map((page) => page.id),
+          pageMap.map((page) => page.id),
+        );
+        expect(calls.last.method, 'openRemote');
+        expect(await original.readPage(1), [1, 2, 1]);
+        expect(releases, 0);
+      } finally {
+        await original.close();
+      }
+      expect(releases, 1);
+    },
+  );
 
   test(
     'range signature preserves page IDs, checks revisions and opens offline copies',

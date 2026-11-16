@@ -13,7 +13,7 @@
 | 主要使用平台 | macOS，主要使用与验收环境为 Apple Silicon Mac |
 | 系统版本 | 工程最低声明为 macOS 12.0；主要原生界面验收在 macOS 26，旧系统控件外观可能不同 |
 | Intel Mac | macOS Beta 6 的通用 DMG 包含 arm64 与 x86_64；Intel 真机体验尚未完成全面验收 |
-| iPad | iPadOS 15 及以上的 arm64 设备；需自行签名安装。当前支持 CBZ、图片 EPUB 和经典图片 MOBI |
+| iPad | iPadOS 15 及以上的 arm64 设备；需自行签名安装。支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI |
 | 登录要求 | 本地阅读和笔记不要求账号；使用某个网盘或同步时再连接对应服务 |
 
 macOS Beta 6 使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能需要手动允许。其他构建的签名、架构和升级兼容性见随包说明。
@@ -31,7 +31,7 @@ macOS Beta 6 使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能需�
 
 iPad Beta 提供未签名 IPA，需要使用自己的 Apple 开发签名和适配设备的描述文件签名。首次安装时按设备提示开启开发者模式并信任开发者证书。已有 Xcode 环境的测试用户可查看[签名安装步骤](../release/IPADOS.md)。
 
-在 iPad 的页面工具栏打开「导入漫画」，从「文件」选一本 CBZ 开始。较新的构建在文件提供器允许时提供「复制到漫笺」和「直接读取原文件」两种方式。直接读取保留原位置，离线阅读需要原文件已下载到设备。iPad 当前不支持 PDF 阅读或整册下载。[iPad 工作区与文件操作](ipad-private-testing.md)
+在 iPad 的页面工具栏打开「导入漫画」，从「文件」选一本 CBZ 开始。较新的构建在文件提供器允许时提供「复制到漫笺」和「直接读取原文件」两种方式。直接读取保留原位置，离线阅读需要原文件已下载到设备。PDF 也支持这两种导入方式。[iPad 工作区与文件操作](ipad-private-testing.md)
 
 ![iPad 横屏阅读界面显示《雨后书店》的页码、工具栏和点批注](../media/ipad-reader-real.webp)
 

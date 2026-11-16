@@ -1,4 +1,3 @@
-#if os(macOS)
 import Foundation
 import zlib
 
@@ -394,6 +393,7 @@ public enum PDFIncrementalOutline {
 
     /// Returns false for an unsupported cross-reference layout; the caller can
     /// try a verified system copy instead. I/O or cancellation errors propagate.
+    #if os(macOS)
     static func append(source: URL, destination: URL, pageCount: Int,
                        chapters: [CBZCopyWriter.Chapter], check: () throws -> Void) throws -> Bool {
         let bytes = try Data(contentsOf: source, options: .mappedIfSafe)
@@ -567,5 +567,5 @@ public enum PDFIncrementalOutline {
         add("\nstartxref\n\(newXref)\n%%EOF\n")
         return revision
     }
+    #endif
 }
-#endif

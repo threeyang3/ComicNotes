@@ -20,7 +20,7 @@
 
 当前 EPUB 和 MOBI 支持面向图片漫画。经典 MOBI 6 的原始或 PalmDOC 压缩可以处理；KF8-only／AZW3、HUFF/CDIC、DRM 和文字书重排不在支持范围。EPUB 的复杂混合排版也不等于已经兼容。
 
-CBZ 支持 ZIP 内漫画图片；RAR／CBR 不能仅通过改扩展名变成 CBZ。PDF 使用 macOS 原生页面渲染，当前 iPad 试用版不支持 PDF 阅读或离线下载。
+CBZ 支持 ZIP 内漫画图片；RAR／CBR 不能仅通过改扩展名变成 CBZ。Mac 和 iPad 都使用系统原生 PDF 渲染，支持导入阅读和整册下载。需要密码的文件须先解锁。
 
 ### 支持 Windows、Android、iPad 吗？
 

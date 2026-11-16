@@ -22,7 +22,10 @@ String downloadQueueReason(String? reason) => switch (reason) {
   'missingDocument' => '书库已没有此文件',
   'notFound' => '所选来源找不到此文件',
   'unsupported' => '此文件或来源不支持离线下载',
-  'formatUnavailableOnDevice' => DocumentCapabilities.ipadPdfUnavailable,
+  'formatUnavailableOnDevice' =>
+    DocumentCapabilities.all.pdf
+        ? '此任务上次因设备格式限制暂停，可以重试'
+        : DocumentCapabilities.pdfUnavailable,
   'rangeUnsupported' => '服务器不支持分段读取，请将文件下载到本机后导入',
   'alreadyLocal' => '已有本机副本，已跳过',
   'interrupted' => '上次下载中断，继续时可能从头开始',

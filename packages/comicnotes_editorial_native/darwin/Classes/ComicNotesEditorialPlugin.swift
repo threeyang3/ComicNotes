@@ -33,6 +33,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
         let channel = FlutterMethodChannel(name: "comicnotes/editorial", binaryMessenger: messenger)
         let instance = ComicNotesEditorialPlugin()
         registrar.addMethodCallDelegate(instance, channel: channel)
+        ComicNotesPDFService.register(with: messenger)
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {

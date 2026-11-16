@@ -5,7 +5,6 @@ import Foundation
 /// without exporting the credentials as part of the snapshot.
 final class IPadOriginalFiles {
   private static let locatorPrefix = "ios-bookmark:"
-  private static let comicExtensions: Set<String> = ["cbz", "epub", "mobi"]
   private static let maximumReadSize = 8 * 1024 * 1024
   private let worker = DispatchQueue(label: "com.manjian.original-files", qos: .userInitiated)
   private let directory: URL
@@ -112,7 +111,7 @@ final class IPadOriginalFiles {
     run(completion) {
       let requested = URL(fileURLWithPath: path).standardizedFileURL
       guard selection.canReference, path.hasPrefix("/"), !path.contains("\0"),
-            Self.comicExtensions.contains(requested.pathExtension.lowercased()),
+            ManjianLocalFilesInbox.extensions.contains(requested.pathExtension.lowercased()),
             Self.isDurableSelection(requested, container: self.container) else {
         throw CocoaError(.fileReadNoPermission)
       }

@@ -65,6 +65,7 @@ class _ComputerImportDialog extends StatefulWidget {
 
 class _ComputerImportDialogState extends State<_ComputerImportDialog> {
   late final AppLifecycleListener _lifecycle;
+  bool _copied = false;
 
   @override
   void initState() {
@@ -76,6 +77,11 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
   }
 
   void _stopReceiving() => unawaited(widget.session.stopReceiving());
+
+  Future<void> _copyAddress() async {
+    await Clipboard.setData(ClipboardData(text: widget.session.url.toString()));
+    if (mounted) setState(() => _copied = true);
+  }
 
   @override
   void dispose() {
@@ -89,6 +95,23 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
     builder: (context, _) {
       final session = widget.session;
       final paths = session.paths;
+      final palette = CNPalette.of(context);
+      final textTheme = Theme.of(context).textTheme;
+      final secondary = textTheme.bodySmall?.copyWith(
+        color: palette.textSecondary,
+      );
+      final (status, statusIcon) = switch ((
+        session.accepting,
+        session.receiving,
+      )) {
+        (_, true) => ('正在接收文件…', CupertinoIcons.arrow_down_circle),
+        (false, false) => ('接收已停止', CupertinoIcons.pause_circle),
+        (true, false) when paths.isEmpty => ('等待电脑发送', CupertinoIcons.wifi),
+        (true, false) => (
+          '已接收 ${paths.length} 个文件',
+          CupertinoIcons.check_mark_circled,
+        ),
+      };
       return CNDialog(
         title: const Text('从电脑接收漫画'),
         content: SizedBox(
@@ -96,43 +119,109 @@ class _ComputerImportDialogState extends State<_ComputerImportDialog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
             children: [
               if (session.accepting) ...[
-                const Text('让电脑和 iPad 连接同一网络，在电脑浏览器打开这个网址。接收时让漫笺保持在前台。'),
-                Row(
-                  children: [
-                    Expanded(child: SelectableText(session.url.toString())),
-                    IconButton(
-                      tooltip: '复制接收网址',
-                      icon: const Icon(CupertinoIcons.doc_on_doc),
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(text: session.url.toString()),
-                      ),
+                Text('在电脑浏览器打开接收网址', style: textTheme.titleSmall),
+                const SizedBox(height: CNSpace.xs),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: palette.canvas,
+                    border: Border.all(color: palette.separator),
+                    borderRadius: CNRadius.control,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: CNSpace.sm),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              vertical: CNSpace.xs,
+                            ),
+                            child: SelectableText(
+                              session.url.toString(),
+                              style: textTheme.bodyMedium,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: CNSpace.xs),
+                        Tooltip(
+                          message: '复制接收网址',
+                          child: TextButton(
+                            onPressed: _copyAddress,
+                            style: TextButton.styleFrom(
+                              minimumSize: const Size(44, 44),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: CNSpace.xs,
+                              ),
+                            ),
+                            child: Semantics(
+                              liveRegion: true,
+                              child: Text(_copied ? '已复制' : '复制'),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
+                  ),
+                ),
+                const SizedBox(height: CNSpace.xs),
+                Text('让电脑和 iPad 连接同一网络，接收时保持漫笺在前台。', style: secondary),
+                const SizedBox(height: CNSpace.md),
+                Divider(height: 1, color: palette.separator),
+                const SizedBox(height: CNSpace.sm),
+              ],
+              Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: [
+                    Icon(statusIcon, size: 18, color: palette.textSecondary),
+                    const SizedBox(width: CNSpace.xs),
+                    Expanded(child: Text(status, style: textTheme.titleSmall)),
                   ],
                 ),
-              ] else
-                Text(
-                  paths.isEmpty ? '接收已停止。可以关闭并重新开启接收。' : '接收已停止，可以继续导入这批文件。',
-                ),
-              if (session.receiving) const LinearProgressIndicator(),
-              Text(
-                session.receiving
-                    ? '正在接收文件…'
-                    : paths.isNotEmpty
-                    ? '已接收 ${paths.length} 个文件'
-                    : session.accepting
-                    ? '等待电脑发送'
-                    : '',
-                semanticsLabel: session.receiving ? '正在接收文件' : null,
               ),
-              for (final path in paths)
-                Text(
-                  p.basename(path),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+              if (session.receiving) ...[
+                const SizedBox(height: CNSpace.xs),
+                const LinearProgressIndicator(
+                  semanticsLabel: '正在接收文件',
+                  borderRadius: CNRadius.pill,
                 ),
+              ],
+              if (paths.isNotEmpty) ...[
+                const SizedBox(height: CNSpace.xs),
+                if (!session.accepting || session.receiving)
+                  Text('已接收 ${paths.length} 个文件', style: secondary),
+                for (final path in paths)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: CNSpace.xxs),
+                    child: Row(
+                      children: [
+                        Icon(
+                          CupertinoIcons.doc,
+                          size: 16,
+                          color: palette.textSecondary,
+                        ),
+                        const SizedBox(width: CNSpace.xs),
+                        Expanded(
+                          child: Text(
+                            p.basename(path),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: textTheme.bodyMedium,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+              if (!session.accepting) ...[
+                const SizedBox(height: CNSpace.xs),
+                Text(
+                  paths.isEmpty ? '关闭窗口后，可以重新开启接收。' : '可以继续检查并导入已收到的文件。',
+                  style: secondary,
+                ),
+              ],
             ],
           ),
         ),

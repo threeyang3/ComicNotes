@@ -338,9 +338,7 @@ Future<AppDependencies> openAppDependencies({
       row.enabled &&
       row.lifecycle == SourceLifecycle.repairRequired &&
       !sources.contains(row.id);
-  final capabilities = Platform.isIOS
-      ? DocumentCapabilities.ipad
-      : DocumentCapabilities.all;
+  const capabilities = DocumentCapabilities.all;
   final factory = LocalDocumentFactory(
     capabilities: capabilities,
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),

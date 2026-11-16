@@ -118,13 +118,15 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         expectedFingerprint: expectedFingerprint,
       );
     }
-    if (expectedFingerprint == null ||
+    if (source is IPadOriginalDataSource ||
+        expectedFingerprint == null ||
         expectedFingerprint.startsWith('pdf-range-v1:')) {
       return PdfComicDocument.openRemote(
         source,
         id: id,
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
+        fingerprintWholeFile: source is IPadOriginalDataSource,
       );
     }
     final cache = Directory(

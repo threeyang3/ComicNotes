@@ -1,9 +1,10 @@
+import Foundation
+import PDFKit
 #if os(macOS)
 import AppKit
 import CoreGraphics
 import CryptoKit
-import Foundation
-import PDFKit
+#endif
 
 /// Local PDF reading and export use the same destination resolution.
 public enum ManjianPDFOutline {
@@ -31,6 +32,7 @@ public enum ManjianPDFOutline {
     }
 }
 
+#if os(macOS)
 enum PDFCopyWriter {
     static func write(source: URL, destination: URL, pageCount: Int,
                       chapters: [CBZCopyWriter.Chapter],
