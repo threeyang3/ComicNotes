@@ -2,7 +2,7 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [项目首页](../README.md) · [功能地图](guide/features.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [静态网站源码](../website/README.md)
 
 > 功能基线为 2026-11-16 的 `main` 提交 `120c845f`（`0.1.0+7`）。私有测试包为 macOS Beta 6 与 iPad Beta 1，均来自更早的提交。安装、授权和设备支持范围以随包说明为准。
 

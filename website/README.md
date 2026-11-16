@@ -1,6 +1,6 @@
 # 漫笺静态说明网站
 
-[已部署的漫笺说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site)保持私密访问，需要使用所有者的 ChatGPT 账号登录。
+[漫笺公开说明网站](https://threeyang.top/ComicNotes/)由 GitHub Pages 从 `gh-pages` 分支的根目录发布。
 
 首页介绍系列书库与阅读、画面笔记、聚合目录、卷册元数据和本机 MCP。说明中心与八篇使用指南从 `docs/guide/` 和 `docs/manjian-agent.md` 生成。读者可以点击首页实拍图查看原尺寸。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
 

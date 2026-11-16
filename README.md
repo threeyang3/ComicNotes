@@ -10,7 +10,7 @@
 
 **当前测试包为 macOS Beta 6 和 iPad Beta 1。** 通过维护者或有权限的私有 GitHub Release 获取。下文功能与截图依据 **2026-11-16** 的 `main` 提交 `120c845f`（`0.1.0+7`）核对。主分支包含在这两份测试包之后合入的功能，安装与授权请以随包说明为准。[主分支提交](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf)
 
-[在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [聚合目录与元数据](docs/guide/metadata-and-chapters.md) · [MCP 接入](docs/manjian-agent.md)
+[在线说明网站](https://threeyang.top/ComicNotes/) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [聚合目录与元数据](docs/guide/metadata-and-chapters.md) · [MCP 接入](docs/manjian-agent.md)
 
 ![漫笺主页按系列展示继续阅读、欲读清单和最近加入](docs/media/library-overview-real.webp)
 
