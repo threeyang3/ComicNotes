@@ -175,6 +175,41 @@ void main() {
   );
 
   test(
+    'detail decodes account for the height budget of portrait pages',
+    () async {
+      final bytes = img.encodePng(img.Image(width: 2400, height: 4000));
+      final base = readerImageProvider(bytes, width: 4096);
+      final coarse = await _decode(base);
+      try {
+        expect(coarse.image.width, lessThan(2400));
+        final width = readerDetailDecodeWidth(
+          3800,
+          image: coarse.image,
+          current: base,
+        );
+        expect(width, isNotNull);
+        final provider = readerImageProvider(bytes, width: width!);
+        final detailed = await _decode(provider);
+        try {
+          expect([detailed.image.width, detailed.image.height], [2400, 4000]);
+          expect(
+            readerDetailDecodeWidth(
+              6000,
+              image: detailed.image,
+              current: provider,
+            ),
+            isNull,
+          );
+        } finally {
+          detailed.dispose();
+        }
+      } finally {
+        coarse.dispose();
+      }
+    },
+  );
+
+  test(
     'releasing a preview keeps the full page variant and allows later reuse',
     () async {
       final bytes = img.encodePng(img.Image(width: 24, height: 36));

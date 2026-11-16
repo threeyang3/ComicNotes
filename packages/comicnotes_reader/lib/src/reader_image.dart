@@ -6,16 +6,51 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/painting.dart';
 
+const _maxDecodedPixels = 12 * 1024 * 1024;
+const _maxDecodeWidth = 4096;
+const _maxDecodeHeight = 8192;
+
 /// Bound the decoded surface as well as the encoded page cache. Width alone
 /// leaves very tall scans free to allocate hundreds of megabytes per frame.
 ResizeImage readerImageProvider(Uint8List bytes, {required int width}) {
-  final targetWidth = width.clamp(1, 4096);
-  final targetHeight = math.min(8192, 12 * 1024 * 1024 ~/ targetWidth);
+  final targetWidth = width.clamp(1, _maxDecodeWidth);
+  final targetHeight = math.min(
+    _maxDecodeHeight,
+    _maxDecodedPixels ~/ targetWidth,
+  );
   return _ReaderResizeImage(
     MemoryImage(bytes),
     width: targetWidth,
     height: targetHeight,
   );
+}
+
+/// Picks a finer image from the physical size of the projected source page.
+/// Fit the width and height together so a wider request cannot shrink tall
+/// pages by lowering their allowed decode height.
+int? readerDetailDecodeWidth(
+  double physicalWidth, {
+  required ui.Image image,
+  required ResizeImage current,
+}) {
+  if (!physicalWidth.isFinite || physicalWidth <= image.width) return null;
+  if (image.width < current.width! - 1 && image.height < current.height! - 1) {
+    // Both limits had spare room, so the decoder already used the original.
+    return null;
+  }
+  final aspect = image.width / image.height;
+  final maximum = math.min(
+    _maxDecodeWidth,
+    math.min(
+      (_maxDecodeHeight * aspect).floor(),
+      math.sqrt(_maxDecodedPixels * aspect).floor(),
+    ),
+  );
+  const step = 256;
+  final target =
+      (math.min(physicalWidth, _maxDecodeWidth) / step).ceil() * step;
+  final width = math.min(maximum, target);
+  return width > image.width && width != current.width ? width : null;
 }
 
 /// Keep ResizeImage's key and fitting policy, including its rounding for normal
@@ -87,7 +122,7 @@ class ReaderImageScope {
     if (entry == null) return;
     final widths = entry.widths;
     if (width != null) {
-      final targetWidth = width.clamp(1, 4096);
+      final targetWidth = width.clamp(1, _maxDecodeWidth);
       if (widths.remove(targetWidth)) _evict(bytes, {targetWidth});
       if (widths.isEmpty) {
         _byBytes[bytes] = null;

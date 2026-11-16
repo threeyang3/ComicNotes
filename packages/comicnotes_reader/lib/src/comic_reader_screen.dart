@@ -235,6 +235,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   late int _page = widget.initialPage.clamp(0, widget.document.pageCount - 1);
   ({int? fromPage, int page, Stopwatch clock})? _pageTiming;
   final _readerImages = ReaderImageScope();
+  ({int page, Uint8List bytes, ResizeImage provider})? _pageDetail;
+  Timer? _pageDetailTimer;
+  int _pageDetailGeneration = 0;
+  bool _decodingPageDetail = false;
+  bool _pageDetailRefreshPending = false;
   late final ReaderPageCache _pageCache = ReaderPageCache(
     readPage: widget.document.readPage,
     pageCount: widget.document.pageCount,
@@ -329,6 +334,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _previewCache.clear();
     setState(() {
       _pageTurnMemoryPressure = Stopwatch()..start();
+      _clearPageDetail();
       _stopPageTurn();
     });
     _readerImages.clear();
@@ -338,6 +344,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _applicationActive = state == AppLifecycleState.resumed;
     if (!_applicationActive) {
+      _clearPageDetail();
       _pointersDown.clear();
       _clearPageTap();
       _clearRecentControlTap();
@@ -1006,9 +1013,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _onZoomChanged() {
     final scale = _transform.value.getMaxScaleOnAxis();
-    if (scale == _zoomScale) return;
-    setState(() => _zoomScale = scale);
+    if (scale != _zoomScale) {
+      final wasZoomed = _isZoomed;
+      setState(() {
+        _zoomScale = scale;
+        if (wasZoomed && !_isZoomed) _clearPageDetail();
+      });
+    }
     if (_isZoomed) {
+      _schedulePageDetail();
       _trackpadCanTurn = false;
       if (_returnHomeLayout != null || _returnHomeCompleting) {
         _cancelReturnHomeGesture();
@@ -1025,6 +1038,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final scene = _transform.toScene(point);
     setState(() {
       _zoomScale = target;
+      if (!_isZoomed) _clearPageDetail();
       _transform.value = target == 1
           ? Matrix4.identity()
           : (Matrix4.diagonal3Values(target, target, 1)..setTranslationRaw(
@@ -1135,6 +1149,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final wasContinuous = _layout == ReaderLayout.continuous;
     final oldPaging = _paging;
     setState(() {
+      _clearPageDetail();
       change();
       final anchor = _pendingAnchor;
       if (anchor != null) _page = anchor.page;
@@ -1175,6 +1190,139 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ? (half: painter.half, rotation: painter.rotation)
           : null,
     );
+  }
+
+  ResizeImage _pageImage(Uint8List bytes, int page, int baseWidth) {
+    final detail = _pageDetail;
+    if (detail != null &&
+        detail.page == page &&
+        identical(detail.bytes, bytes)) {
+      return detail.provider;
+    }
+    return _readerImages.image(bytes, width: baseWidth);
+  }
+
+  void _clearPageDetail() {
+    _pageDetailTimer?.cancel();
+    _pageDetailGeneration++;
+    _pageDetailRefreshPending = false;
+    _releasePageDetail();
+  }
+
+  void _releasePageDetail() {
+    if (_pageDetail case final detail?) {
+      _readerImages.evict(detail.bytes, width: detail.provider.width);
+      _pageDetail = null;
+    }
+  }
+
+  void _schedulePageDetail() {
+    if (!_applicationActive || _leavingReader) return;
+    _pageDetailTimer?.cancel();
+    _pageDetailTimer = Timer(const Duration(milliseconds: 160), () {
+      if (_decodingPageDetail) {
+        _pageDetailRefreshPending = true;
+      } else {
+        unawaited(_refreshPageDetail());
+      }
+    });
+  }
+
+  int? _detailPageInView() {
+    final viewport = _viewportBox;
+    if (viewport == null) return null;
+    final bounds = MatrixUtils.transformRect(
+      viewport.getTransformTo(null),
+      Offset.zero & viewport.size,
+    );
+    final pages = _layout == ReaderLayout.continuous
+        ? [_closestContinuousPage(bounds.center)]
+        : _pagesFor(_page);
+    int? frontPage;
+    var largestArea = 0.0;
+    for (final page in pages) {
+      final visible = _geometryFor(page)?.globalBounds.intersect(bounds);
+      if (visible == null || visible.isEmpty) continue;
+      final area = visible.width * visible.height;
+      if (!area.isFinite || area <= largestArea) continue;
+      frontPage = page;
+      largestArea = area;
+    }
+    return frontPage;
+  }
+
+  bool get _canRefreshPageDetail =>
+      mounted &&
+      _applicationActive &&
+      !_readerInteractionBlocked &&
+      !_openingPagePending &&
+      !_interactivePageTurn &&
+      _pageTurnFrame == null &&
+      _animatedPosition == null &&
+      (_pageTurnMemoryPressure?.elapsed ?? const Duration(seconds: 30)) >=
+          const Duration(seconds: 30);
+
+  Future<void> _refreshPageDetail() async {
+    if (!_canRefreshPageDetail) return;
+    final page = _detailPageInView();
+    if (_pageDetail != null && _pageDetail!.page != page) {
+      setState(_releasePageDetail);
+    }
+    final pageContext = _imageKeys[page]?.currentContext;
+    final geometry = page == null ? null : _geometryFor(page);
+    if (page == null || pageContext == null || geometry == null) return;
+    final box = pageContext.findRenderObject();
+    final painter = box is RenderCustomPaint ? box.painter : null;
+    final image = box is RenderImage
+        ? box.image
+        : (painter is _SplitHalfPainter ? painter.image : null);
+    final widget = pageContext.widget;
+    final provider = widget is Image
+        ? widget.image
+        : pageContext
+              .findAncestorWidgetOfExactType<_SplitWidePageImage>()
+              ?.imageProvider;
+    if (image == null ||
+        provider is! ResizeImage ||
+        provider.imageProvider is! MemoryImage) {
+      return;
+    }
+    final bounds = geometry.fullGlobalBounds;
+    final sourceWidth = _rotationFor(page).quarterTurns.isOdd
+        ? bounds.height
+        : bounds.width;
+    final width = readerDetailDecodeWidth(
+      sourceWidth * MediaQuery.devicePixelRatioOf(context),
+      image: image,
+      current: provider,
+    );
+    if (width == null) return;
+    final bytes = (provider.imageProvider as MemoryImage).bytes;
+    final detail = _readerImages.image(bytes, width: width);
+    final generation = _pageDetailGeneration;
+    var failed = false;
+    _decodingPageDetail = true;
+    try {
+      // Keep the visible frame and its layout while the finer image decodes.
+      await precacheImage(detail, context, onError: (_, _) => failed = true);
+      if (!failed &&
+          _canRefreshPageDetail &&
+          generation == _pageDetailGeneration &&
+          _detailPageInView() == page) {
+        setState(() {
+          _releasePageDetail();
+          _pageDetail = (page: page, bytes: bytes, provider: detail);
+        });
+      } else {
+        _readerImages.evict(bytes, width: width);
+      }
+    } finally {
+      _decodingPageDetail = false;
+      if (mounted && _pageDetailRefreshPending) {
+        _pageDetailRefreshPending = false;
+        _schedulePageDetail();
+      }
+    }
   }
 
   Offset? get _viewportCenter {
@@ -2608,6 +2756,7 @@ Shift + ↑ / ↓  左转／右转当前页
         _layout == ReaderLayout.continuous && page == _continuousOrigin;
     _forgetAnchor();
     setState(() {
+      _clearPageDetail();
       _page = page;
       _zoomScale = 1;
       _transform.value = Matrix4.identity();
@@ -3147,7 +3296,10 @@ Shift + ↑ / ↓  左转／右转当前页
         curve: Curves.easeInOutCubic,
       );
     } finally {
-      if (mounted && generation == _turnGeneration) _animatedPosition = null;
+      if (mounted && generation == _turnGeneration) {
+        _animatedPosition = null;
+        _schedulePageDetail();
+      }
     }
   }
 
@@ -3662,6 +3814,7 @@ Shift + ↑ / ↓  左转／右转当前页
     _clearRecentControlTap();
     _leavingReader = true;
     if (_canCancelOpening) widget.onCancelOpening?.call();
+    _clearPageDetail();
     _releasePageTurn();
     _pageReveal.dispose();
     _returnHomePull.dispose();
@@ -4781,6 +4934,7 @@ Shift + ↑ / ↓  左转／右转当前页
     final backwards = closestPage < _page;
     _pageTiming = null;
     setState(() {
+      _clearPageDetail();
       _page = closestPage;
     });
     _pageCache.focus([closestPage], backwards: backwards);
@@ -4892,7 +5046,12 @@ Shift + ↑ / ↓  左转／右转当前页
   }
 
   void _onPageAspectRatioDetected(int page, double ratio) {
-    if (!mounted || !ratio.isFinite || ratio <= 0) return;
+    if (!mounted ||
+        _pageDetail?.page == page ||
+        !ratio.isFinite ||
+        ratio <= 0) {
+      return;
+    }
     final firstDetection = !_sourceAspectRatios.containsKey(page);
     final rotation = ReaderPageRotation(
       quarterTurns: _rotationFor(page).quarterTurns,
@@ -4953,8 +5112,11 @@ Shift + ↑ / ↓  左转／右转当前页
       return _tonePage(
         _SplitWidePageImage(
           imageKey: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
-          imageProvider: _readerImages.image(bytes, width: cacheWidth),
+          imageProvider: _pageImage(bytes, pageIndex, cacheWidth),
           rotation: rotation,
+          wide: _sourceAspectRatios.containsKey(pageIndex)
+              ? rotation.isWide
+              : null,
           fit: _fit.boxFit,
           halfFromLeft: _splitHalfFromLeft(readingHalf),
           onAspectRatioChanged: (ratio) =>
@@ -4969,10 +5131,11 @@ Shift + ↑ / ↓  左转／右转当前页
       RotatedBox(
         quarterTurns: rotation.quarterTurns,
         child: Image(
-          image: _readerImages.image(bytes, width: cacheWidth),
+          image: _pageImage(bytes, pageIndex, cacheWidth),
           key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
           fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
           excludeFromSemantics: true,
+          gaplessPlayback: true,
           filterQuality: FilterQuality.medium,
           errorBuilder: (_, error, _) => _pageImageFailure(pageIndex, error),
           frameBuilder: (_, child, frame, _) {
@@ -5024,6 +5187,9 @@ Shift + ↑ / ↓  左转／右转当前页
     final turnGeneration = _turnGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      if (page == _page || _pagesFor(_page).contains(page)) {
+        _schedulePageDetail();
+      }
       if (!_interactivePageTurn &&
           _pageTurnFrame != null &&
           turnGeneration == _turnGeneration &&
@@ -5166,16 +5332,14 @@ Shift + ↑ / ↓  左转／右转当前页
                   RotatedBox(
                     quarterTurns: rotation.quarterTurns,
                     child: Image(
-                      image: _readerImages.image(
-                        bytes,
-                        width: _cacheWidth(context),
-                      ),
+                      image: _pageImage(bytes, page, _cacheWidth(context)),
                       key: _continuousImages.putIfAbsent(page, GlobalKey.new),
                       fit: _fitForRotation(
                         BoxFit.fitWidth,
                         rotation.quarterTurns,
                       ),
                       excludeFromSemantics: true,
+                      gaplessPlayback: true,
                       width: rotation.quarterTurns.isEven
                           ? double.infinity
                           : null,
@@ -5191,8 +5355,15 @@ Shift + ↑ / ↓  左转／右转当前页
                             _hasVolumeEnd &&
                             ready != _continuousLastImageReady) {
                           WidgetsBinding.instance.addPostFrameCallback((_) {
-                            if (mounted && ready != _continuousLastImageReady) {
-                              setState(() => _continuousLastImageReady = ready);
+                            if (!mounted) return;
+                            final box = _continuousImages[page]?.currentContext
+                                ?.findRenderObject();
+                            final hasImage =
+                                box is RenderImage && box.image != null;
+                            if (hasImage != _continuousLastImageReady) {
+                              setState(
+                                () => _continuousLastImageReady = hasImage,
+                              );
                             }
                           });
                         }
@@ -5484,6 +5655,7 @@ class _SplitWidePageImage extends StatefulWidget {
     required this.imageKey,
     required this.imageProvider,
     required this.rotation,
+    required this.wide,
     required this.fit,
     required this.halfFromLeft,
     required this.onAspectRatioChanged,
@@ -5495,6 +5667,7 @@ class _SplitWidePageImage extends StatefulWidget {
   final GlobalKey imageKey;
   final ImageProvider imageProvider;
   final ReaderPageRotation rotation;
+  final bool? wide;
   final BoxFit fit;
   final int halfFromLeft;
   final ValueChanged<double> onAspectRatioChanged;
@@ -5544,8 +5717,6 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
     final stream = widget.imageProvider.resolve(const ImageConfiguration());
     if (_stream?.key == stream.key) return;
     _stream?.removeListener(_listener);
-    _image?.dispose();
-    _image = null;
     _failed = false;
     _stream = stream;
     stream.addListener(_listener);
@@ -5573,7 +5744,7 @@ class _SplitWidePageImageState extends State<_SplitWidePageImage> {
     final turns = widget.rotation.quarterTurns;
     final width = (turns.isOdd ? image.height : image.width).toDouble();
     final height = (turns.isOdd ? image.width : image.height).toDouble();
-    if (width <= height) {
+    if (!(widget.wide ?? (width > height))) {
       return RotatedBox(
         quarterTurns: turns,
         child: RawImage(
