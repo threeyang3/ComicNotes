@@ -10,6 +10,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:sqlite3/sqlite3.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'remote_fixture.dart';
 
@@ -50,6 +52,37 @@ void main() {
     newSeriesTitle: 'Series',
     cancellation: (cancellation ?? CancellationController()).token,
   );
+
+  test('the inferred edition is committed before prepared metadata', () async {
+    remote.bytes = remoteArchive(
+      count: 1,
+      comicInfo: '<ComicInfo><Publisher>集英社</Publisher></ComicInfo>',
+    );
+    String? beforeMetadata;
+    importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: checkImage,
+      onPreparedMetadata: (id, fingerprint, info) {
+        beforeMetadata = catalog
+            .findRemote(remote.id, candidate.locator)
+            ?.edition;
+        fillComicSourceMetadata(catalog, id, fingerprint, info);
+      },
+    );
+    final result = await importer.execute(
+      binding: binding,
+      entry: candidate,
+      title: 'Volume',
+      newSeriesTitle: 'Series',
+      edition: '台版 · 东立',
+      cancellation: CancellationController().token,
+    );
+    expect(beforeMetadata?.split(' · '), unorderedEquals(['台版', '东立']));
+    expect(result.entry.editionPublisher, '集英社');
+    expect(editionIdentityForEntry(result.entry).publisher, '集英社');
+    expect(result.entry.edition ?? '', isNot(contains('东立')));
+    expect(result.entry.editionIsManual, isFalse);
+  });
 
   test(
     'D13 inspection cleanup cannot replace the original image error',

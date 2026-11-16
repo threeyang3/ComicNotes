@@ -3,6 +3,7 @@ import 'package:comicnotes_core/comicnotes_core.dart'
     show normalizeDocumentEdition;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import 'document_edition_editor.dart' show fileEdition;
 import 'import_title.dart' show ImportTitle;
@@ -115,6 +116,9 @@ String canonicalEditionQualifier(String label) =>
       '愛藏版': '爱藏版',
       '豪華版': '豪华版',
       '合訂本': '合订本',
+      '精裝版': '精装版',
+      '紀念版': '纪念版',
+      '復刻版': '复刻版',
       '8k': '8K',
       '８Ｋ': '8K',
       '８ｋ': '8K',
@@ -178,6 +182,14 @@ const _specialEditions = {
   '豪华版',
   '合订本',
   '彩版',
+  '珍藏版',
+  '收藏版',
+  '典藏版',
+  '精装版',
+  '限定版',
+  '特装版',
+  '纪念版',
+  '复刻版',
   '附录',
   '外传',
   '番外',
@@ -236,6 +248,9 @@ final _knownTerms = [
     ..._tonesByLabel.keys,
     ...editionMarkets,
     ..._knownPublishers,
+    ..._specialEditions.where(
+      (label) => !const {'附录', '外传', '番外'}.contains(label),
+    ),
   },
 ]..sort((a, b) => b.length.compareTo(a.length));
 final _knownAlternation = _knownTerms.map(RegExp.escape).join('|');
@@ -312,6 +327,232 @@ bool _isKnownFilenameTag(String label) =>
     editionMarkets.contains(label) ||
     (_translationName(label) == null && _isPublisher(_publisherName(label)));
 
+/// Parent names in priority order. The archive name and filesystem root are
+/// excluded.
+List<String> editionDirectoriesForFilePath(String path) {
+  final context = path.contains(r'\') || RegExp(r'^[A-Za-z]:').hasMatch(path)
+      ? p.windows
+      : p.posix;
+  final normalized = context.normalize(path);
+  final root = context.rootPrefix(normalized);
+  return context
+      .split(context.dirname(normalized))
+      .reversed
+      .where((name) => name != root && name != '.' && name != '..')
+      .toList(growable: false);
+}
+
+enum _EditionHint {
+  origin,
+  group,
+  market,
+  language,
+  edition,
+  color,
+  medium,
+  layout,
+  resolution,
+}
+
+_EditionHint? _editionHint(String label, {bool explicit = false}) {
+  final value = canonicalEditionQualifier(_displayLabel(label));
+  if (value == '民间') return _EditionHint.origin;
+  if (_translationName(label) != null) return _EditionHint.group;
+  if (_isPublisher(value)) return _EditionHint.origin;
+  if (editionMarkets.contains(value)) return _EditionHint.market;
+  if (_editionLanguages.contains(value)) return _EditionHint.language;
+  if (value == '黑白' || value == '彩版') return _EditionHint.color;
+  if (value == '单页' || value == '双页') return _EditionHint.layout;
+  if (const {'1080P', '2K', '4K', '8K'}.contains(value)) {
+    return _EditionHint.resolution;
+  }
+  if (_fileQualifiers.contains(value)) return _EditionHint.medium;
+  if (_ordinaryEditions.contains(value) ||
+      _specialEditions.contains(value) ||
+      (explicit && _isSpecialEdition(value))) {
+    return _EditionHint.edition;
+  }
+  return null;
+}
+
+bool _isFanGroupHint(String label) =>
+    _translationGroupTag.hasMatch(label) ||
+    _translationGroupName.hasMatch(label);
+
+List<String> _knownHints(String text) {
+  final labels = splitEditionValue(text).map(_displayLabel).toList();
+  return labels.every(
+        (label) => label.length <= 80 && _editionHint(label) != null,
+      )
+      ? labels
+      : const [];
+}
+
+({String series, List<String> labels}) _parseEditionDirectory(String name) {
+  final whole = _knownHints(name);
+  if (whole.isNotEmpty) return (series: '', labels: whole);
+  final labels = <String>[];
+  var series = name.replaceAllMapped(_bracketed, (match) {
+    final bracket = _knownHints(match.group(1)!);
+    if (bracket.isEmpty) return match.group(0)!;
+    labels.addAll(bracket);
+    return '';
+  }).trim();
+  while (series.isNotEmpty) {
+    final whole = _knownHints(series);
+    if (whole.isNotEmpty) {
+      labels.addAll(whole);
+      series = '';
+      break;
+    }
+    final suffix = editionHintSuffix(series);
+    if (suffix == null) break;
+    labels.addAll(suffix.labels);
+    series = series.substring(0, suffix.start).trimRight();
+  }
+  return (series: series, labels: labels);
+}
+
+/// Returns the possible series name, or an empty string for a version-only
+/// directory.
+String editionDirectorySeriesName(String name) =>
+    _parseEditionDirectory(name).series;
+
+/// A recognized suffix can be removed from an import title without removing
+/// arbitrary comments or unmarked series-name text.
+({int start, List<String> labels})? editionHintSuffix(String name) {
+  final bracket = _bracketedSuffix.firstMatch(name);
+  if (bracket != null) {
+    final labels = _knownHints(bracket.group(1)!);
+    return labels.isEmpty ? null : (start: bracket.start, labels: labels);
+  }
+  return _tagSuffix(name);
+}
+
+List<String> _filenameHints(String? fileName) {
+  if (fileName == null) return const [];
+  var stem = fileName.replaceFirst(_fileExtension, '').trimRight();
+  final labels = <String>{
+    for (final match in _bracketed.allMatches(stem))
+      ..._knownHints(match.group(1)!),
+  };
+  while (true) {
+    final hint = editionHintSuffix(stem);
+    if (hint == null) break;
+    labels.addAll(hint.labels);
+    stem = stem.substring(0, hint.start).trimRight();
+  }
+  return labels.toList(growable: false);
+}
+
+List<String> _mergeEditionHints(
+  String? edition, {
+  required Iterable<String> directories,
+  String? fileName,
+  String? publisher,
+  String? translator,
+  bool keepOpaqueEdition = false,
+}) {
+  final labels = splitEditionValue(edition).map(_displayLabel).toSet();
+  final occupied = labels
+      .map((label) => _editionHint(label, explicit: true))
+      .nonNulls
+      .toSet();
+  if (keepOpaqueEdition && labels.isNotEmpty && occupied.isEmpty) {
+    return labels.toList(growable: false);
+  }
+  if (!labels.contains('民间') &&
+      !occupied.contains(_EditionHint.origin) &&
+      labels.any(_isFanGroupHint) &&
+      publisher?.trim().isNotEmpty != true) {
+    labels.add('民间');
+  }
+  var origin = labels.contains('民间')
+      ? '民间'
+      : publisher?.trim().isNotEmpty == true
+      ? _publisherName(publisher!)
+      : labels.map(_publisherName).where(_isPublisher).firstOrNull;
+  if (origin == '民间' && labels.any((label) => _editionHint(label) == null)) {
+    occupied.add(_EditionHint.group);
+  }
+  final sourceGroup = translator
+      ?.replaceAll(RegExp(r'[·、,/，|｜;；+＋\n]+'), ' ')
+      .trim();
+
+  void addSourceGroup() {
+    if (origin == '民间' &&
+        sourceGroup != null &&
+        sourceGroup.isNotEmpty &&
+        occupied.add(_EditionHint.group)) {
+      labels.add('译者：$sourceGroup');
+    }
+  }
+
+  void addHints(List<String> values) {
+    final incoming = values
+        .where((label) => _translationName(label) == null)
+        .map(_publisherName)
+        .where(_isPublisher)
+        .firstOrNull;
+    final incomingOrigin =
+        values.contains('民间') ||
+            (incoming == null && values.any(_isFanGroupHint))
+        ? '民间'
+        : incoming;
+    if (origin != null && incomingOrigin != null && origin != incomingOrigin) {
+      return;
+    }
+    if (origin == null && incomingOrigin != null) {
+      origin = incomingOrigin;
+      labels.add(incomingOrigin);
+      occupied.add(_EditionHint.origin);
+    }
+    addSourceGroup();
+    for (final label in values) {
+      final kind = _editionHint(label);
+      if (kind == null || kind == _EditionHint.origin) continue;
+      if (kind == _EditionHint.group && origin != '民间') continue;
+      if (!occupied.add(kind)) continue;
+      labels.add(label);
+    }
+  }
+
+  addSourceGroup();
+  addHints(_filenameHints(fileName));
+  for (final directory in directories) {
+    addHints(_parseEditionDirectory(directory).labels);
+  }
+  return labels.toList(growable: false);
+}
+
+/// Uses closer directories first, filling only categories absent from the
+/// explicit edition, source publisher or original filename.
+String? editionWithDirectoryHints(
+  String? edition, {
+  required Iterable<String> directories,
+  String? fileName,
+  String? publisher,
+  String? translator,
+}) {
+  final labels = _mergeEditionHints(
+    edition,
+    directories: directories,
+    fileName: fileName,
+    publisher: publisher,
+    translator: translator,
+    keepOpaqueEdition: true,
+  );
+  final kept = <String>[];
+  var length = 0;
+  for (final label in labels) {
+    final added = label.length + (kept.isEmpty ? 0 : 3);
+    if (length + added > 80) continue;
+    kept.add(label);
+    length += added;
+  }
+  return normalizeDocumentEdition(kept.join(' · '));
+}
+
 /// Keeps filename annotations out of a generated display subtitle.
 String withoutEditionTagSuffix(String title) {
   final suffix = _fileExtension.firstMatch(title);
@@ -384,8 +625,7 @@ EditionIdentity editionIdentityForEntry(LibraryEntry entry) =>
 EditionIdentity editionIdentityForSource(String? edition, {String? fileName}) =>
     _editionIdentity(
       _classifyEdition(
-        buildEditionLabels(edition, fileName: fileName),
-        fileName: fileName,
+        _mergeEditionHints(edition, directories: const [], fileName: fileName),
       ),
     );
 
@@ -421,17 +661,22 @@ _EditionLabels _entryEdition(
     return (visibleLabels: const [], publisher: null, translatorGroup: null);
   }
   final fileName = entry.editionIsManual ? null : originalVolumeFilename(entry);
-  final stored = inferFromTitle
+  final filenameEdition = entry.editionIsManual
+      ? null
+      : fileName != null
+      ? ImportTitle.parse(fileName).edition
+      : inferFromTitle
       ? fileEdition(entry)
-      : entry.edition ??
-            (fileName == null ? null : ImportTitle.parse(fileName).edition);
-  final labels = buildEditionLabels(
-    stored ?? fallbackEdition,
+      : null;
+  final labels = _mergeEditionHints(
+    entry.edition ?? fallbackEdition,
+    directories: [?filenameEdition],
     fileName: fileName,
+    publisher: entry.editionPublisher ?? publisher,
+    translator: translator,
   );
   return _classifyEdition(
     labels,
-    fileName: fileName,
     metadataPublisher: entry.editionPublisher ?? publisher,
     translator: translator,
     manual: entry.editionIsManual,
@@ -440,19 +685,11 @@ _EditionLabels _entryEdition(
 
 _EditionLabels _classifyEdition(
   List<String> labels, {
-  String? fileName,
   String? metadataPublisher,
   String? translator,
   bool manual = false,
 }) {
   final isFan = labels.contains('民间');
-  final fileGroups = <String>{
-    if (isFan && fileName != null)
-      for (final match in _bracketed.allMatches(fileName))
-        ...splitEditionValue(
-          match.group(1),
-        ).where((label) => _translationName(label) != null),
-  };
   final credited = translator?.trim();
   final namedPublisher = labels
       .where((label) => _translationName(label) == null)
@@ -469,7 +706,7 @@ _EditionLabels _classifyEdition(
       : _publisherName(sourcePublisher);
   final groups = <String>{};
   final visible = <String>{};
-  for (final label in {...labels, ...fileGroups}) {
+  for (final label in labels) {
     final canonical = canonicalEditionQualifier(label);
     final credit = _translationName(label);
     final isCredit = credit != null || label == credited;

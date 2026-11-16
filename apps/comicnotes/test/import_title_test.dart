@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -80,6 +81,75 @@ void main() {
     expect(subtitle.series, '作品');
     expect(subtitle.publication, '第 2 卷 · 风之声');
     expect(ImportTitle.forLocalPath('/漫画/作品/2024.cbz').number, isNull);
+  });
+
+  test(
+    'edition folders combine with ancestors without replacing series names',
+    () {
+      const path = '/漫画/台版/作品/[東立][珍藏版]/PDF/01.cbz';
+      final directories = editionDirectoriesForFilePath(path);
+      expect(directories, ['PDF', '[東立][珍藏版]', '作品', '台版', '漫画']);
+      expect(editionDirectoriesForFilePath(r'C:\漫画\作品\東立\01.cbz'), [
+        '東立',
+        '作品',
+        '漫画',
+      ]);
+      for (final title in [
+        ImportTitle.forLocalPath(path),
+        ImportTitle.forScan('01.cbz', 'PDF', ancestors: directories.skip(1)),
+      ]) {
+        expect(title.series, '作品');
+        expect(title.number, 1);
+        expect(
+          splitEditionValue(title.edition),
+          unorderedEquals(['台版', '东立', '珍藏版']),
+        );
+      }
+      expect(editionWithDirectoryHints(null, directories: ['作品 台版']), '台版');
+      expect(ImportTitle.forScan('01.cbz', '作品 台版').series, '作品');
+      expect(ImportTitle.forScan('01.cbz', '作品 台版').edition, '台版');
+    },
+  );
+
+  test('edition evidence is conservative and follows source precedence', () {
+    expect(
+      editionWithDirectoryHints('台版 · 收藏家修订版', directories: ['東立', '完全版']),
+      '东立 · 台版 · 收藏家修订版',
+    );
+    final file = ImportTitle.forScan(
+      '作品 第01卷 [尖端][珍藏版].cbz',
+      '東立',
+      ancestors: ['完全版', '台版', '作品'],
+    );
+    expect(file.series, '作品');
+    expect(file.number, 1);
+    expect(
+      splitEditionValue(file.edition),
+      unorderedEquals(['尖端', '珍藏版', '台版']),
+    );
+    expect(
+      editionWithDirectoryHints(
+        null,
+        directories: ['甲汉化组', '乙汉化组', '东立', '批次2024', '我保留的旧版本'],
+      ),
+      '民间 · 甲汉化组',
+    );
+    expect(
+      editionWithDirectoryHints(
+        null,
+        directories: ['2024', '待整理的漫画', '我保留的旧版本'],
+      ),
+      isNull,
+    );
+  });
+
+  test('long filename markings keep the title and fit the catalog limit', () {
+    final group = '${'长' * 75}汉化组';
+    final title = ImportTitle.forScan('作品 第01卷 [$group][台版].cbz', '作品');
+    expect(title.series, '作品');
+    expect(title.number, 1);
+    expect(title.edition, isNotNull);
+    expect(title.edition!.length, lessThanOrEqualTo(80));
   });
 
   test('keeps a subtitle after an explicit volume marker', () {

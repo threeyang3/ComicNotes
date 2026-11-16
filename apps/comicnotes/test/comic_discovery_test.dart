@@ -133,6 +133,84 @@ void main() {
   });
 
   test(
+    'scan uses provider root metadata and retains nested opaque ancestry',
+    () async {
+      final scanFolder = SourceLocator('opaque-scan-folder');
+      final work = SourceLocator('opaque-book-folder');
+      final format = SourceLocator('opaque-format-folder');
+      remote.directories[scanFolder] = [
+        SourceEntry(locator: work, name: '作品', kind: SourceEntryKind.directory),
+      ];
+      remote.directories[work] = [
+        SourceEntry(
+          locator: format,
+          name: 'CBZ',
+          kind: SourceEntryKind.directory,
+        ),
+      ];
+      remote.directories[format] = [
+        file('opaque-book-1', '01.cbz'),
+        file('opaque-book-2', '02.cbz'),
+      ];
+      remote.statOverrides[scanFolder] = SourceStat(
+        locator: scanFolder,
+        kind: SourceEntryKind.directory,
+        name: '東立',
+        path: '/漫画/台版/東立',
+      );
+      root = model.add(remote.id.value, scanFolder.value, '港版');
+      await model.scan(root);
+      expect(remote.stats, 1);
+      expect(model.items(root.id).map((entry) => entry.series).toSet(), {'作品'});
+      expect(
+        item('opaque-book-1').edition,
+        allOf(contains('台版'), contains('东立')),
+      );
+      expect(
+        item('opaque-book-2').edition,
+        allOf(contains('台版'), contains('东立')),
+      );
+
+      final edited = item('opaque-book-2');
+      edited.data['edition'] = null;
+      edited.data['editionManual'] = true;
+      model.save(root.id, edited);
+      await model.scan(root);
+      expect(item('opaque-book-2').edition, isNull);
+      expect(item('opaque-book-1').edition, contains('东立'));
+      await model.confirm(root, '作品');
+
+      final first = catalog.findRemote(
+        remote.id,
+        SourceLocator('opaque-book-1'),
+      )!;
+      final second = catalog.findRemote(
+        remote.id,
+        SourceLocator('opaque-book-2'),
+      )!;
+      expect(first.edition, allOf(contains('台版'), contains('东立')));
+      expect(first.editionIsManual, isFalse);
+      expect(second.edition, isNull);
+      expect(second.editionIsManual, isTrue);
+      expect(remote.opens, 0, reason: 'Directory registration stays local');
+    },
+  );
+
+  test(
+    'an unverified scan label can name a work without supplying edition',
+    () async {
+      final locator = SourceLocator('label-only-folder');
+      remote.directories[locator] = [file('label-only-file', '01.cbz')];
+      root = model.add(remote.id.value, locator.value, '作品[港版]');
+      await model.scan(root);
+      final result = item('label-only-file');
+      expect(result.series, '作品');
+      expect(result.number, 1);
+      expect(result.edition, isNull);
+    },
+  );
+
+  test(
     'first remote registration matches once and adopts a unique title',
     () async {
       late Future<void> lookup;

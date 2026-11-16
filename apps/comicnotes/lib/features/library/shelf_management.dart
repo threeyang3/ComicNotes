@@ -143,12 +143,14 @@ class ShelfBatchScreen extends StatefulWidget {
     required this.singleBooks,
     this.currentShelf,
     this.selectionFixed = false,
+    this.onBackfillEditions,
   });
   final LibraryCatalog catalog;
   final List<LibraryEntry> entries;
   final bool singleBooks;
   final Shelf? currentShelf;
   final bool selectionFixed;
+  final Future<bool> Function(Iterable<LibraryEntry>)? onBackfillEditions;
   @override
   State<ShelfBatchScreen> createState() => _ShelfBatchScreenState();
 }
@@ -159,6 +161,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
       : <String>{};
   ShelfId? _target;
   bool _busy = false;
+  bool _fillingEditions = false;
   late final Map<String, List<LibraryEntry>> _groups = _groupEntries();
 
   Map<String, List<LibraryEntry>> _groupEntries() {
@@ -215,6 +218,26 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _fillEditions() async {
+    final fill = widget.onBackfillEditions;
+    if (fill == null || _busy || _selected.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _fillingEditions = true;
+    });
+    try {
+      final updated = await fill(_selected.expand((key) => _groups[key]!));
+      if (mounted && updated) Navigator.pop(context, true);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _fillingEditions = false;
+        });
+      }
     }
   }
 
@@ -297,6 +320,13 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                         ? null
                         : () => _apply(true),
                     child: const Text('移出当前书架'),
+                  ),
+                if (widget.onBackfillEditions != null)
+                  TextButton(
+                    onPressed: _busy || _selected.isEmpty
+                        ? null
+                        : _fillEditions,
+                    child: Text(_fillingEditions ? '正在识别目录版别…' : '从目录补齐版别'),
                   ),
               ],
             ),

@@ -15,7 +15,11 @@ import 'package:comicnotes/features/reader/reader_volume_sequence.dart';
 
 import 'database_schema_fixture.dart';
 
-LibraryEntry entry(String id, {String? fingerprint}) => LibraryEntry(
+LibraryEntry entry(
+  String id, {
+  String? fingerprint,
+  String fileName = 'Series 第01卷[台版][4K].cbz',
+}) => LibraryEntry(
   series: Series(id: const SeriesId('s'), title: 'Series'),
   publication: const Publication(
     id: PublicationId('p'),
@@ -29,7 +33,7 @@ LibraryEntry entry(String id, {String? fingerprint}) => LibraryEntry(
     pageCount: 2,
     fingerprint: fingerprint,
     title: 'Series 台版第1卷',
-    originalFilename: 'Series 第01卷[台版][4K].cbz',
+    originalFilename: fileName,
   ),
 );
 void main() {
@@ -287,6 +291,88 @@ void main() {
           isFalse,
         );
       }
+    },
+  );
+  test('structured metadata replaces an earlier folder inference', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final catalog = SqliteLibraryCatalog(db);
+    final cases = [
+      (
+        '民间 · 样本汉化组',
+        const ComicInfo(publisher: '東立出版社', translator: '官方译者'),
+        '东立',
+      ),
+      ('珍藏版', const ComicInfo(edition: '普通版', publisher: '尖端'), '尖端'),
+    ];
+    for (final (index, (inferred, info, identity)) in cases.indexed) {
+      final fingerprint = (index == 0 ? 'c' : 'd') * 64;
+      final source = entry(
+        'directory-$index',
+        fingerprint: fingerprint,
+        fileName: index == 0
+            ? 'Series 第01卷[民间][样本汉化组].cbz'
+            : 'Series 第01卷[珍藏版].cbz',
+      );
+      final id = source.document.id;
+      catalog.add(source);
+      catalog.saveDocumentEdition(id, inferred, manual: false);
+      expect(fillComicSourceMetadata(catalog, id, fingerprint, info), isTrue);
+      final saved = catalog.browseDocument(id)!;
+      expect(saved.editionIsManual, isFalse);
+      expect(editionIdentityLabel(saved), identity);
+      expect(editionIdentityForEntry(saved).translatorGroup, isNull);
+      expect(editionLabelsForEntry(saved), isNot(contains('珍藏版')));
+      expect(
+        catalog.editorialContent(id)?.metadata[EditorialField.edition],
+        info.edition,
+      );
+    }
+  });
+  test(
+    'unrelated source metadata preserves the original edition and directory labels',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final fingerprint = 'e' * 64;
+      final source = entry(
+        'separate-edition',
+        fingerprint: fingerprint,
+        fileName: 'Series 第01卷.cbz',
+      );
+      final id = source.document.id;
+      catalog.add(source);
+      catalog.saveDocumentEdition(id, '东立 · 珍藏版', manual: false);
+      expect(
+        fillComicSourceMetadata(
+          catalog,
+          id,
+          fingerprint,
+          const ComicInfo(edition: '台版'),
+        ),
+        isTrue,
+      );
+      expect(catalog.browseDocument(id)?.edition, '东立 · 台版 · 珍藏版');
+      expect(
+        catalog.editorialContent(id)?.metadata[EditorialField.edition],
+        '台版',
+      );
+      expect(
+        fillComicSourceMetadata(
+          catalog,
+          id,
+          fingerprint,
+          const ComicInfo(summary: '作品简介'),
+        ),
+        isTrue,
+      );
+      expect(catalog.browseDocument(id)?.edition, '东立 · 台版 · 珍藏版');
+      expect(
+        catalog.editorialContent(id)?.metadata[EditorialField.edition],
+        '台版',
+      );
+      expect(catalog.libraryEditorialFields(id)[EditorialField.edition], '台版');
     },
   );
   testWidgets('edition chips use shorter text and retain the full label', (

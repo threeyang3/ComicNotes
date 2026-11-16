@@ -1212,13 +1212,7 @@ class _AddRemoteDialog extends StatefulWidget {
   final String? folderName;
   String? get folderMessage =>
       folderName == null ? null : '来自「$folderName」，包含子文件夹中的漫画。';
-  String get initialVolumeTitle {
-    final hint = books.first.$2;
-    final edition = hint.edition;
-    return edition == null
-        ? hint.publication
-        : hint.publication.replaceFirst('$edition · ', '');
-  }
+  String get initialVolumeTitle => books.first.$2.withEdition(null).publication;
 
   @override
   State<_AddRemoteDialog> createState() => _AddRemoteDialogState();

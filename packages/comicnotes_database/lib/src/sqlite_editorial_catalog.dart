@@ -53,6 +53,12 @@ extension EditorialCatalog on SqliteLibraryCatalog {
   Map<EditorialField, String?> libraryEditorialFields(DocumentId id) {
     final entry = summaryForDocument(id);
     if (entry == null) throw StateError('作品已移除。');
+    final source =
+        !entry.editionIsManual &&
+            !entry.document.needsPreparation &&
+            entry.document.fingerprint?.isNotEmpty == true
+        ? editorialContent(id)
+        : null;
     return {
       EditorialField.seriesTitle: entry.series.title,
       EditorialField.originalTitle: entry.series.originalTitle,
@@ -60,7 +66,12 @@ extension EditorialCatalog on SqliteLibraryCatalog {
       EditorialField.seriesSummary: entry.series.description,
       EditorialField.title: entry.publication.title,
       EditorialField.number: entry.publication.number?.toString(),
-      EditorialField.edition: entry.edition,
+      // The directory-backed catalog label can be more specific than the
+      // edition actually supplied by the file.
+      EditorialField.edition:
+          source?.provenance[EditorialField.edition] == '文件资料'
+          ? source!.metadata[EditorialField.edition]
+          : entry.edition,
     };
   }
 

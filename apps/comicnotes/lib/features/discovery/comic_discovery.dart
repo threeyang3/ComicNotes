@@ -15,8 +15,10 @@ import 'discovery_store.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication_service.dart';
+import '../sources/remote_import_titles.dart';
 
 typedef _ScanEdition = ({EditionIdentity identity, String? recorded});
+typedef _ScanFolder = ({String locator, String name, List<String> directories});
 
 class ScanItem {
   ScanItem(this.data);
@@ -153,8 +155,8 @@ class ComicDiscovery extends ChangeNotifier {
         registry,
         registry.require(SourceId(root.sourceId)),
       );
-      final queue = <({String locator, String name})>[
-        (locator: root.locator, name: root.name),
+      final queue = <_ScanFolder>[
+        (locator: root.locator, name: root.name, directories: const []),
       ];
       while (queue.isNotEmpty) {
         await _yield(op.token);
@@ -176,12 +178,32 @@ class ComicDiscovery extends ChangeNotifier {
           store.saveScanReport(root.id, report);
           continue;
         }
+        var directories = folder.directories;
+        if (folder.locator == root.locator &&
+            files.any(
+              (entry) => providerDirectoryNames(
+                entry.path,
+                entryName: entry.name,
+              ).isEmpty,
+            )) {
+          directories = await _scanRootDirectories(binding, root, op.token);
+        }
         final observed = <Map<String, dynamic>>[];
         try {
           for (final file in files) {
             binding.check(op.token);
             if (file.kind == SourceEntryKind.directory) {
-              queue.add((locator: file.locator.value, name: file.name));
+              final providerNames = providerDirectoryNames(
+                file.path,
+                entryName: file.name,
+              );
+              queue.add((
+                locator: file.locator.value,
+                name: file.name,
+                directories: providerNames.isEmpty
+                    ? [file.name, ...directories]
+                    : providerNames,
+              ));
               continue;
             }
             if (remoteDocumentFormat(file.name) == null ||
@@ -189,7 +211,14 @@ class ComicDiscovery extends ChangeNotifier {
               continue;
             }
             observed.add(
-              _observe(root, folder, file, prior[file.locator.value], report),
+              _observe(
+                root,
+                folder.locator,
+                directories,
+                file,
+                prior[file.locator.value],
+                report,
+              ),
             );
           }
         } finally {
@@ -320,14 +349,43 @@ class ComicDiscovery extends ChangeNotifier {
     }
   }
 
+  Future<List<String>> _scanRootDirectories(
+    SourceBinding binding,
+    ComicRoot root,
+    CancellationToken token,
+  ) async {
+    if (!binding.source.capabilities.stat) return const [];
+    final locator = SourceLocator(root.locator);
+    try {
+      final stat = await binding.source.stat(locator, cancellation: token);
+      binding.check(token);
+      if (stat.locator != locator || stat.kind != SourceEntryKind.directory) {
+        return const [];
+      }
+      final names = providerDirectoryNames(stat.path, entryName: stat.name);
+      if (names.isNotEmpty) return names;
+      final name = stat.name;
+      return name == null || name.isEmpty || name == '/' ? const [] : [name];
+    } catch (_) {
+      binding.check(token);
+      // Root metadata is optional. The visible descendant names still work.
+      return const [];
+    }
+  }
+
   Map<String, dynamic> _observe(
     ComicRoot root,
-    ({String locator, String name}) folder,
+    String parent,
+    List<String> directories,
     SourceEntry file,
     ScanItem? old,
     ScanReport report,
   ) {
-    final hint = ImportTitle.forScan(file.name, folder.name);
+    final hint = remoteImportTitle(
+      file,
+      directories,
+      fallbackSeriesFolder: parent == root.locator ? root.name : null,
+    );
     final existing = catalog.findRemote(SourceId(root.sourceId), file.locator);
     final locator = file.locator.value;
     final excluded = old?.state == 'excluded';
@@ -349,21 +407,20 @@ class ComicDiscovery extends ChangeNotifier {
       ...?old?.data,
       'locator': locator,
       'name': file.name,
-      'parent': folder.locator,
+      'parent': parent,
       'series': old?.series ?? hint.series,
       'title': old?.title ?? hint.publication,
       'number': old == null ? hint.number : old.number,
       'edition': existing != null
           ? fileEdition(existing)
-          : old?.data.containsKey('edition') == true
+          : old?.data['editionManual'] == true || old?.edition != null
           ? old!.edition
           : hint.edition,
       'editionManual':
           existing?.editionIsManual ?? old?.data['editionManual'] ?? false,
       'size': file.size ?? oldSize,
       'revision': file.revision ?? oldRevision,
-      'rule':
-          old?.ruleKey ?? jsonEncode([folder.locator, matchName(hint.series)]),
+      'rule': old?.ruleKey ?? jsonEncode([parent, matchName(hint.series)]),
       'state': excluded
           ? 'excluded'
           : existing == null
@@ -454,6 +511,8 @@ class ComicDiscovery extends ChangeNotifier {
       title: item.title,
       originalTitle: ImportTitle.fileStem(item.name),
       volumeNumber: item.number,
+      edition: item.edition,
+      editionIsManual: item.data['editionManual'] == true,
       seriesId: target == null ? null : SeriesId(target),
       newSeriesTitle: item.series,
       notifyNewSeries: false,
@@ -462,14 +521,6 @@ class ComicDiscovery extends ChangeNotifier {
     item.data['target'] = result.entry.series.id.value;
     item.data['state'] = 'imported';
     item.data.remove('message');
-    // Persist volume order without reassigning pre-existing publications.
-    if (result.created) {
-      catalog.saveDocumentEdition(
-        result.entry.document.id,
-        item.edition,
-        manual: item.data['editionManual'] == true,
-      );
-    }
     if (report == null) {
       store.saveItem(root.id, item.data);
     } else {

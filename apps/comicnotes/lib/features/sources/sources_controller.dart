@@ -13,6 +13,7 @@ import 'source_errors.dart';
 import '../library/import_title.dart';
 import '../folders/folder_settings.dart';
 import '../reader/reader_preferences_store.dart';
+import 'remote_import_titles.dart';
 
 class BrowseSourceInfo {
   const BrowseSourceInfo(
@@ -41,9 +42,10 @@ class BrowseSourceInfo {
 }
 
 class DirectoryCrumb {
-  const DirectoryCrumb(this.name, this.locator);
+  const DirectoryCrumb(this.name, this.locator, {this.providerPath});
   final String name;
   final SourceLocator locator;
+  final String? providerPath;
 }
 
 enum DirectoryState { idle, loading, empty, ready, error }
@@ -104,6 +106,7 @@ class SourcesController extends ChangeNotifier {
   int batchCompleted = 0, batchTotal = 0;
   String? importingName;
   final _fileFolders = <SourceLocator, FolderLocation>{};
+  final _collectedTitles = <SourceLocator, ImportTitle>{};
 
   /// The browser view supplies its app's store; a settings-only picker may omit it.
   ReaderPreferencesStore? folderPreferences;
@@ -175,10 +178,27 @@ class SourcesController extends ChangeNotifier {
     _rememberFolders(preferences, locations);
   }
 
+  Iterable<String> _directoryNames(List<DirectoryCrumb> trail) sync* {
+    // The first crumb is the configured source's display alias.
+    for (final crumb in trail.skip(1).toList().reversed) {
+      final providerNames = providerDirectoryNames(
+        crumb.providerPath,
+        entryName: crumb.name,
+      );
+      if (providerNames.isNotEmpty) {
+        yield* providerNames;
+        return;
+      }
+      yield crumb.name;
+    }
+  }
+
   ImportTitle importTitle(SourceEntry file) =>
-      path.length > 1 && quarkSearchQuery == null
-      ? ImportTitle.forScan(file.name, path.last.name)
-      : ImportTitle.parse(file.name);
+      _collectedTitles[file.locator] ??
+      remoteImportTitle(
+        file,
+        quarkSearchQuery == null ? _directoryNames(path) : const [],
+      );
 
   /// Lists a folder tree for review before registering any books.
   Future<List<(SourceEntry, ImportTitle)>?> collectFolder(
@@ -188,9 +208,19 @@ class SourcesController extends ChangeNotifier {
     if (binding == null || adding) return null;
     final request = _generation;
     final operation = _adding = CancellationController();
+    final folderEntry = entries
+        .where((entry) => entry.locator == folder.locator)
+        .firstOrNull;
     final initialTrail = path.lastOrNull?.locator == folder.locator
         ? List<DirectoryCrumb>.of(path)
-        : [...path, folder];
+        : [
+            ...path,
+            DirectoryCrumb(
+              folder.name,
+              folder.locator,
+              providerPath: folder.providerPath ?? folderEntry?.path,
+            ),
+          ];
     final pending = Queue<List<DirectoryCrumb>>()..add(initialTrail);
     final directories = {folder.locator};
     final files = <SourceLocator>{};
@@ -216,13 +246,19 @@ class SourcesController extends ChangeNotifier {
             if (directories.add(child.locator)) {
               pending.add([
                 ...trail,
-                DirectoryCrumb(child.name, child.locator),
+                DirectoryCrumb(
+                  child.name,
+                  child.locator,
+                  providerPath: child.path,
+                ),
               ]);
             }
           } else if (child.kind == SourceEntryKind.file &&
               remoteDocumentFormat(child.name) != null &&
               files.add(child.locator)) {
-            books.add((child, ImportTitle.forScan(child.name, current.name)));
+            final hint = remoteImportTitle(child, _directoryNames(trail));
+            books.add((child, hint));
+            _collectedTitles[child.locator] = hint;
             if (location != null) _fileFolders[child.locator] = location;
           }
         }
@@ -282,15 +318,19 @@ class SourcesController extends ChangeNotifier {
             _notify();
             continue;
           }
-          final hint = hints[file.locator] ?? importTitle(file);
+          final automatic = importTitle(file);
+          final hint = hints[file.locator] ?? automatic;
+          final title = hint.withEdition(null).publication;
+          final manualTitle = title != automatic.withEdition(null).publication;
           final result =
               await (deferredImport ? importer.register : importer.execute)(
                 binding: binding,
                 entry: file,
-                title: hint.publication,
+                title: manualTitle ? hint.publication : title,
                 originalTitle: ImportTitle.fileStem(file.name),
                 volumeNumber: hint.number,
-                manualTitle: hint.publication != importTitle(file).publication,
+                edition: hint.edition,
+                manualTitle: manualTitle,
                 seriesId: target,
                 newSeriesTitle: newSeriesTitle,
                 cancellation: operation.token,
@@ -409,7 +449,10 @@ class SourcesController extends ChangeNotifier {
   Future<void> enter(SourceEntry entry) async {
     if (_binding == null || entry.kind != SourceEntryKind.directory) return;
     quarkSearchQuery = null;
-    path = [...path, DirectoryCrumb(entry.name, entry.locator)];
+    path = [
+      ...path,
+      DirectoryCrumb(entry.name, entry.locator, providerPath: entry.path),
+    ];
     await refresh();
   }
 
@@ -436,6 +479,7 @@ class SourcesController extends ChangeNotifier {
     final request = ++_generation;
     final operation = _listing = CancellationController();
     _fileFolders.clear();
+    _collectedTitles.clear();
     entries = const [];
     state = DirectoryState.loading;
     error = null;
@@ -502,14 +546,20 @@ class SourcesController extends ChangeNotifier {
     error = null;
     _notify();
     try {
+      final hint = importTitle(entry);
+      final automaticTitle = hint.withEdition(null).publication;
+      final manualTitle = title != automaticTitle && title != hint.publication;
       final result =
           await (deferredImport ? importer.register : importer.execute)(
             binding: binding,
             entry: entry,
-            title: title,
+            title: manualTitle ? title : automaticTitle,
             originalTitle: ImportTitle.fileStem(entry.name),
-            volumeNumber: ImportTitle.parse(title).number,
-            manualTitle: title != importTitle(entry).publication,
+            volumeNumber: manualTitle
+                ? ImportTitle.parse(title).number
+                : hint.number,
+            edition: hint.edition,
+            manualTitle: manualTitle,
             seriesId: seriesId,
             newSeriesTitle: newSeriesTitle,
             cancellation: operation.token,
@@ -553,6 +603,7 @@ class SourcesController extends ChangeNotifier {
     _releaseDirectory();
     _selected = null;
     _fileFolders.clear();
+    _collectedTitles.clear();
     path = const [];
     quarkSearchQuery = null;
     state = DirectoryState.idle;

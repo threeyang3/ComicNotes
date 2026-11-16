@@ -15,6 +15,8 @@ class RemoteImport {
     this.newSeriesId,
     this.volumeNumber,
     this.manualTitle = false,
+    this.edition,
+    this.editionIsManual = false,
     this.notifyNewSeries = true,
     this.onRegistered,
   }) : pages = List.unmodifiable(pages);
@@ -28,6 +30,8 @@ class RemoteImport {
   final SeriesId? newSeriesId;
   final int? volumeNumber;
   final bool manualTitle;
+  final String? edition;
+  final bool editionIsManual;
   final bool notifyNewSeries;
   final void Function(RemoteImportResult)? onRegistered;
 
@@ -44,6 +48,8 @@ class RemoteImport {
     document: document,
     replica: replica,
     documentPages: pages,
+    edition: normalizeDocumentEdition(edition),
+    editionIsManual: editionIsManual,
   );
   void validate() {
     if (title.trim().isEmpty ||

@@ -10,7 +10,11 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../documents/local_document_factory.dart';
-import '../library/edition_tags.dart' show editionWithSourceTranslation;
+import '../library/edition_tags.dart'
+    show
+        buildEditionLabels,
+        editionWithDirectoryHints,
+        editionWithSourceTranslation;
 import '../library/import_title.dart';
 
 class MetadataSuggestion {
@@ -188,7 +192,11 @@ class EditorialSession {
     }
     final changes = <EditorialField, String?>{
       for (final item in history.current.metadata.entries)
-        if (item.key.hasLibraryField) item.key: item.value,
+        if (item.key.hasLibraryField &&
+            (item.key != EditorialField.edition ||
+                item.value != expectedLibraryFields[item.key] ||
+                history.current.provenance[item.key] == '用户手动编辑'))
+          item.key: item.value,
     };
     state = catalog.saveEditorial(
       id,
@@ -756,28 +764,36 @@ bool fillComicSourceMetadata(
       fallbackTitle == file ||
       fallbackTitle == ImportTitle.fileStem(file) ||
       fallbackTitle == guessed.publication ||
+      fallbackTitle == guessed.withEdition(null).publication ||
       (entry.publication.number != null &&
           fallbackTitle == ImportTitle.volumeLabel(entry.publication.number!));
   final fields = comicInfoFields(info);
-  final sourceEdition = info.edition ?? entry.edition;
-  final edition = editionWithSourceTranslation(
-    sourceEdition,
-    fileName: file,
-    translator: info.translator,
-  );
+  final storedEdition = entry.edition;
+  final previous = catalog.editorialContent(id);
+  final rawEdition = info.edition?.trim();
+  final sourceEdition =
+      rawEdition?.isNotEmpty == true && rawEdition!.length <= 80
+      ? editionWithSourceTranslation(
+          rawEdition,
+          fileName: null,
+          translator: info.translator,
+        )
+      : null;
+  fields[EditorialField.edition] = sourceEdition;
   String? expectedSourceEdition;
-  if (edition != sourceEdition) {
-    fields[EditorialField.edition] = edition;
-    if (entry.edition case final stored? when !entry.editionIsManual) {
-      final enrichedStored = editionWithSourceTranslation(
-        stored,
-        fileName: file,
-        translator: info.translator,
-      );
-      if (enrichedStored != stored) {
-        expectedSourceEdition = stored;
-        fields[EditorialField.edition] = enrichedStored;
-      }
+  final priorSourceEdition = previous?.metadata[EditorialField.edition];
+  if (!entry.editionIsManual &&
+      priorSourceEdition != null &&
+      (sourceEdition == null ||
+          buildEditionLabels(sourceEdition).contains('民间'))) {
+    final enriched = editionWithSourceTranslation(
+      priorSourceEdition,
+      fileName: null,
+      translator: info.translator,
+    );
+    if (enriched != priorSourceEdition) {
+      expectedSourceEdition = priorSourceEdition;
+      fields[EditorialField.edition] = enriched;
     }
   }
   if (keepNumber) fields.remove(EditorialField.number);
@@ -790,13 +806,43 @@ bool fillComicSourceMetadata(
       fallback: fallbackTitle,
     );
   }
-  return catalog.fillSourceEditorial(
-    id,
-    fields,
-    fingerprint: fingerprint,
-    replaceInferredTitle: inferredTitle && !keepTitle,
-    expectedSourceEdition: expectedSourceEdition,
-  );
+  return catalog.commitOrganizationChanges(() {
+    final changed = catalog.fillSourceEditorial(
+      id,
+      fields,
+      fingerprint: fingerprint,
+      replaceInferredTitle: inferredTitle && !keepTitle,
+      expectedSourceEdition: expectedSourceEdition,
+    );
+    if (entry.editionIsManual) return changed;
+    if (!changed &&
+        (info.translator?.trim().isNotEmpty != true ||
+            catalog.editorialState(id).hasConflicts ||
+            catalog.editorialDraft(id) != null)) {
+      return false;
+    }
+    final source = catalog.editorialContent(id)?.metadata ?? const {};
+    final explicit = source[EditorialField.edition];
+    final publisher = source[EditorialField.publisher];
+    final translator = info.translator;
+    if ((explicit == null && source.containsKey(EditorialField.edition)) ||
+        (explicit == null && publisher == null && translator == null)) {
+      return changed;
+    }
+    final effective = editionWithDirectoryHints(
+      explicit,
+      directories: [?storedEdition],
+      fileName: file,
+      publisher: publisher,
+      translator: translator,
+    );
+    final projected = catalog.summaryForDocument(id)?.edition;
+    if (effective != projected && (effective != null || publisher != null)) {
+      catalog.saveDocumentEdition(id, effective, manual: false);
+      return true;
+    }
+    return changed;
+  }, notify: false);
 }
 
 String sourceVolumeTitle(
