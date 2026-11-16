@@ -118,7 +118,7 @@ void main() {
   );
 
   testWidgets(
-    'home layout chooser and settings use the same persisted selection',
+    'home layout is selected in settings and persists across app restarts',
     (tester) async {
       viewport(tester);
       final directory = (await tester.runAsync(
@@ -126,6 +126,7 @@ void main() {
       ))!;
       addTearDown(() => directory.delete(recursive: true));
       final file = File('${directory.path}/app-preferences.json');
+      file.writeAsStringSync('{"homeLayout":"compactList"}');
       final data = catalog();
       final preferences = AppPreferencesStore(file: file);
       addTearDown(preferences.dispose);
@@ -135,14 +136,8 @@ void main() {
       await tester.pumpAndSettle();
 
       final home = find.byType(LibraryHome);
-      final chooser = find.byKey(const ValueKey('home-layout-menu'));
-      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.coverShelves);
-      await tester.tap(chooser);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('紧凑列表').last);
-      await tester.pumpAndSettle();
-      expect(preferences.value.homeLayout, HomeLayout.compactList);
       expect(tester.widget<LibraryHome>(home).layout, HomeLayout.compactList);
+      expect(find.byKey(const ValueKey('home-layout-menu')), findsNothing);
 
       await tester.tap(find.text('设置').first);
       await tester.pumpAndSettle();
@@ -156,6 +151,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('续读优先').last);
       await tester.pumpAndSettle();
+      expect(preferences.value.homeLayout, HomeLayout.readingFocus);
       await tester.tap(find.text('主页').first);
       await tester.pumpAndSettle();
       expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
@@ -168,10 +164,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
-      expect(
-        find.descendant(of: chooser, matching: find.text('续读优先')),
-        findsOneWidget,
-      );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

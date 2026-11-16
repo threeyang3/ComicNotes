@@ -4,7 +4,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import '../library/library_window_toolbar.dart'
-    show LibraryPageTools, LibraryPageToolsBuilder;
+    show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
 import 'reading_statistics_store.dart';
 
 PreferredSizeWidget _statisticsAppBar(
@@ -71,6 +71,9 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
   late DateTime _anchor = widget.initialAnchor ?? widget.now ?? DateTime.now();
   late int _activityYear = _anchor.year;
 
+  String get _title =>
+      widget.seriesId == null ? '阅读统计' : '${widget.seriesTitle ?? '系列'} · 阅读统计';
+
   void _showDay(DateTime day) => Navigator.of(context).push(
     MaterialPageRoute<void>(
       builder: (_) => _ReadingDayPage(
@@ -87,9 +90,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
         ? null
         : _statisticsAppBar(
             context,
-            title: widget.seriesId == null
-                ? '阅读统计'
-                : '${widget.seriesTitle ?? '系列'} · 阅读统计',
+            title: _title,
             actions: [_helpAction(context)],
           ),
     body: AnimatedBuilder(
@@ -314,13 +315,15 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              buildTools([_helpAction(context)]),
-              Text('阅读统计', style: Theme.of(context).textTheme.headlineSmall),
-            ],
+          child: LibraryPageHeading(
+            heading: Text(
+              _title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            buildTools: buildTools,
+            actions: [_helpAction(context)],
           ),
         ),
         Expanded(child: content),

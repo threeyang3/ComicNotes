@@ -13,6 +13,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import '../../platform/local_file_access.dart';
+import '../library/library_window_toolbar.dart' show LibraryPageTools;
 import 'note_attachments.dart';
 import 'note_editor.dart';
 import 'note_export_service.dart';
@@ -138,6 +139,7 @@ class NotesGalleryState extends State<NotesGallery> {
   late final _preferences = widget.preferences ?? AppPreferencesStore();
   final _search = TextEditingController();
   final _searchKey = GlobalKey(debugLabel: 'notes-workspace-search');
+  final _pageToolsKey = GlobalKey(debugLabel: 'notes-workspace-tools');
   final _filterTags = TextEditingController();
   final _scroll = ScrollController();
   final _focus = FocusNode(debugLabel: 'notes-workspace');
@@ -2594,14 +2596,14 @@ class NotesGalleryState extends State<NotesGallery> {
     _reload(reset: false);
   }
 
-  Widget _savedViewMenu({bool compact = false}) {
+  Widget _savedViewMenu({bool compact = false, ButtonStyle? style}) {
     final palette = CNPalette.of(context);
     final active = _activeView;
     final modified =
         active != null && !_currentViewFilter.sameAs(active.filter);
     return CNPopupMenuButton<({_SavedViewAction action, SavedNoteView? view})>(
       tooltip: '已保存视图',
-      style: CNCompactWindowToolbar.buttonStyle(context),
+      style: style ?? CNCompactWindowToolbar.buttonStyle(context),
       borderRadius: CNRadius.control,
       onSelected: _savedViewAction,
       itemBuilder: (_) => [
@@ -2838,7 +2840,7 @@ class NotesGalleryState extends State<NotesGallery> {
     return _hasSearchFilters ? '当前筛选的全部 $count 则笔记' : '全部 $count 则笔记';
   }
 
-  Widget _exportMenu({bool inSelection = false}) {
+  Widget _exportMenu({bool inSelection = false, ButtonStyle? style}) {
     final count = _checked.isNotEmpty ? _checked.length : _total;
     final scope = _exportScope(count);
     final compactSheet =
@@ -2847,7 +2849,7 @@ class NotesGalleryState extends State<NotesGallery> {
     return CNPopupMenuButton<_ExportFormat>(
       key: const ValueKey('notes-export-menu'),
       tooltip: compactSheet ? '导出 · $scope' : '导出笔记',
-      style: CNCompactWindowToolbar.buttonStyle(context),
+      style: style ?? CNCompactWindowToolbar.buttonStyle(context),
       enabled:
           !_trash && !_exporting && !_maintaining && !_publishing && count > 0,
       icon: inSelection
@@ -2887,103 +2889,127 @@ class NotesGalleryState extends State<NotesGallery> {
     );
   }
 
-  Widget _workspaceActions({required bool wideFilters}) {
+  List<Widget> _workspaceActions({
+    required bool wideFilters,
+    required ButtonStyle style,
+  }) {
     final palette = CNPalette.of(context);
-    final style = CNCompactWindowToolbar.buttonStyle(context);
-    return IconButtonTheme(
-      data: IconButtonThemeData(style: style),
-      child: Row(
-        key: const ValueKey('notes-workspace-actions'),
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!_selectionMode)
-            IconButton(
-              key: const ValueKey('notes-multi-select'),
-              tooltip: '选择笔记',
-              onPressed: _beginSelection,
-              icon: const Icon(CupertinoIcons.checkmark_circle, size: 17),
-            ),
-          IconButton(
-            key: const ValueKey('notes-view-menu'),
-            tooltip: '显示',
-            icon: NoteLayoutGlyph(layout: _preferences.value.noteGalleryLayout),
-            onPressed: _showDisplay,
-          ),
-          IconButton(
-            key: const ValueKey('notes-filter-action'),
-            tooltip: wideFilters
-                ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏')
-                : '筛选',
-            onPressed: wideFilters
-                ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
-                : _showFilters,
-            isSelected: wideFilters && _wideFiltersOpen,
-            icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
-            selectedIcon: Icon(
-              CupertinoIcons.slider_horizontal_3,
-              color: palette.accent,
-              size: 17,
-            ),
-          ),
-          Container(
-            width: 1,
-            height: 16,
-            margin: const EdgeInsets.symmetric(horizontal: 5),
-            color: palette.separator,
-          ),
-          IconButton(
-            tooltip: _trash ? '返回笔记' : '回收站',
-            onPressed: _toggleTrash,
-            icon: Icon(
-              _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
-              size: 17,
-            ),
-          ),
-          if (!_trash && !_selectionMode) _exportMenu(),
-          CNPopupMenuButton<_Maintenance>(
-            tooltip: _trash ? '回收站管理' : '笔记管理',
-            style: style,
-            enabled: !_maintaining && !_exporting,
-            icon: const Icon(CupertinoIcons.ellipsis, size: 17),
-            onSelected: _maintain,
-            itemBuilder: (_) => _trash
-                ? const [
-                    PopupMenuItem(
-                      value: _Maintenance.cleanTrash,
-                      child: Text('清理已满 30 天的笔记…'),
-                    ),
-                  ]
-                : [
-                    const PopupMenuItem(
-                      value: _Maintenance.tags,
-                      child: Text('标签管理…'),
-                    ),
-                    PopupMenuItem(
-                      value: _Maintenance.attachments,
-                      enabled: widget.attachments != null,
-                      child: const Text('附件管理…'),
-                    ),
-                    const PopupMenuDivider(),
-                    PopupMenuItem(
-                      value: _Maintenance.backup,
-                      enabled: widget.attachments != null,
-                      child: const Text('独立备份全部笔记…'),
-                    ),
-                    PopupMenuItem(
-                      value: _Maintenance.restore,
-                      enabled: widget.attachments != null,
-                      child: const Text('恢复笔记备份…'),
-                    ),
-                  ],
-          ),
-        ],
+    return [
+      if (!_selectionMode)
+        IconButton(
+          key: const ValueKey('notes-multi-select'),
+          tooltip: '选择笔记',
+          style: style,
+          onPressed: _beginSelection,
+          icon: const Icon(CupertinoIcons.checkmark_circle, size: 17),
+        ),
+      IconButton(
+        key: const ValueKey('notes-view-menu'),
+        tooltip: '显示',
+        style: style,
+        icon: NoteLayoutGlyph(layout: _preferences.value.noteGalleryLayout),
+        onPressed: _showDisplay,
       ),
-    );
+      IconButton(
+        key: const ValueKey('notes-filter-action'),
+        tooltip: wideFilters ? (_wideFiltersOpen ? '关闭筛选栏' : '打开筛选栏') : '筛选',
+        style: style,
+        onPressed: wideFilters
+            ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
+            : _showFilters,
+        isSelected: wideFilters && _wideFiltersOpen,
+        icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
+        selectedIcon: Icon(
+          CupertinoIcons.slider_horizontal_3,
+          color: palette.accent,
+          size: 17,
+        ),
+      ),
+      if (widget.pageTools == null)
+        Container(
+          width: 1,
+          height: 16,
+          margin: const EdgeInsets.symmetric(horizontal: 5),
+          color: palette.separator,
+        ),
+      IconButton(
+        tooltip: _trash ? '返回笔记' : '回收站',
+        style: style,
+        onPressed: _toggleTrash,
+        icon: Icon(
+          _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
+          size: 17,
+        ),
+      ),
+      if (!_trash && !_selectionMode) _exportMenu(style: style),
+      CNPopupMenuButton<_Maintenance>(
+        tooltip: _trash ? '回收站管理' : '笔记管理',
+        style: style,
+        enabled: !_maintaining && !_exporting,
+        icon: const Icon(CupertinoIcons.ellipsis, size: 17),
+        onSelected: _maintain,
+        itemBuilder: (_) => _trash
+            ? const [
+                PopupMenuItem(
+                  value: _Maintenance.cleanTrash,
+                  child: Text('清理已满 30 天的笔记…'),
+                ),
+              ]
+            : [
+                const PopupMenuItem(
+                  value: _Maintenance.tags,
+                  child: Text('标签管理…'),
+                ),
+                PopupMenuItem(
+                  value: _Maintenance.attachments,
+                  enabled: widget.attachments != null,
+                  child: const Text('附件管理…'),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem(
+                  value: _Maintenance.backup,
+                  enabled: widget.attachments != null,
+                  child: const Text('独立备份全部笔记…'),
+                ),
+                PopupMenuItem(
+                  value: _Maintenance.restore,
+                  enabled: widget.attachments != null,
+                  child: const Text('恢复笔记备份…'),
+                ),
+              ],
+      ),
+    ];
   }
 
   Widget _toolbar(double width) {
-    final inlineActions = width >= 512;
+    final buildTools = widget.pageTools;
+    // The combined iPad buttons need more room alongside the notes search.
+    final inlineActions = width >= (buildTools == null ? 512 : 720);
     final wideFilters = width >= 800;
+    final style = buildTools == null
+        ? CNCompactWindowToolbar.buttonStyle(context)
+        : LibraryPageTools.buttonStyle(context);
+    final actions = _workspaceActions(wideFilters: wideFilters, style: style);
+    const actionsKey = ValueKey('notes-workspace-actions');
+    final controls = buildTools == null
+        ? CNMacControlGroup(
+            liveGlass: inlineActions,
+            child: Row(
+              key: actionsKey,
+              mainAxisSize: MainAxisSize.min,
+              children: actions,
+            ),
+          )
+        : KeyedSubtree(
+            key: _pageToolsKey,
+            child: KeyedSubtree(
+              key: actionsKey,
+              child: buildTools([
+                if (!_trash) _savedViewMenu(compact: true, style: style),
+                ...actions,
+              ]),
+            ),
+          );
     return Padding(
       key: const ValueKey('notes-workspace-header'),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -2992,15 +3018,6 @@ class NotesGalleryState extends State<NotesGallery> {
         children: [
           Row(
             children: [
-              if (widget.pageTools case final buildTools?) ...[
-                Flexible(
-                  flex: 2,
-                  child: buildTools([
-                    if (!_trash) _savedViewMenu(compact: true),
-                  ]),
-                ),
-                const SizedBox(width: 8),
-              ],
               Expanded(
                 child: Wrap(
                   spacing: 10,
@@ -3036,7 +3053,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   ],
                 ),
               ),
-              if (!_trash && widget.pageTools == null) ...[
+              if (!_trash && buildTools == null) ...[
                 const SizedBox(width: 8),
                 _savedViewMenu(compact: width < 480),
               ],
@@ -3048,9 +3065,7 @@ class NotesGalleryState extends State<NotesGallery> {
               children: [
                 Expanded(child: _workspaceSearch()),
                 const SizedBox(width: 12),
-                CNMacControlGroup(
-                  child: _workspaceActions(wideFilters: wideFilters),
-                ),
+                controls,
               ],
             )
           else ...[
@@ -3058,13 +3073,16 @@ class NotesGalleryState extends State<NotesGallery> {
             const SizedBox(height: 8),
             // Keep toolbar actions reachable. Horizontal scrolling is
             // only needed when a window is narrower than the toolbar itself.
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: CNMacControlGroup(
-                liveGlass: false,
-                child: _workspaceActions(wideFilters: wideFilters),
+            if (buildTools == null)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: controls,
+              )
+            else
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: controls,
               ),
-            ),
           ],
           if (_viewRange.scope != _Scope.all)
             Padding(

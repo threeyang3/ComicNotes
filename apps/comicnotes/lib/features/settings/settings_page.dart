@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../library/library_window_toolbar.dart'
+    show LibraryPageHeading, LibraryPageToolsBuilder;
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
@@ -25,6 +27,7 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.appPreferences,
     required this.readerPreferences,
+    this.pageTools,
     this.onAccounts,
     this.onBangumi,
     this.onICloudDriveSync,
@@ -43,6 +46,7 @@ class SettingsPage extends StatefulWidget {
   });
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
+  final LibraryPageToolsBuilder? pageTools;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
@@ -174,6 +178,12 @@ class _SettingsPageState extends State<SettingsPage>
             visible.add((section, items));
           }
         }
+        final heading = Text(
+          '设置',
+          style: iPad
+              ? Theme.of(context).textTheme.headlineSmall
+              : Theme.of(context).textTheme.headlineMedium,
+        );
         return Padding(
           padding: EdgeInsets.fromLTRB(
             compact ? 12 : 24,
@@ -188,12 +198,10 @@ class _SettingsPageState extends State<SettingsPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    '设置',
-                    style: iPad
-                        ? Theme.of(context).textTheme.headlineSmall
-                        : Theme.of(context).textTheme.headlineMedium,
-                  ),
+                  if (widget.pageTools case final buildTools?)
+                    LibraryPageHeading(heading: heading, buildTools: buildTools)
+                  else
+                    heading,
                   if (!iPad) ...[
                     const SizedBox(height: 4),
                     Text(
