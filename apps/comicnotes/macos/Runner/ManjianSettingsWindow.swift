@@ -5,13 +5,14 @@ import FlutterMacOS
 /// or alter global UserDefaults; NSApp.appearance is owned by the app bridge.
 final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate, NSSearchFieldDelegate {
   private enum Category: String, CaseIterable {
-    case general, reading, accounts, data
+    case general, reading, accounts, data, shortcuts
     var title: String {
       switch self {
       case .general: return "通用"
       case .reading: return "阅读"
       case .accounts: return "账号"
       case .data: return "数据"
+      case .shortcuts: return "快捷键"
       }
     }
     var symbol: String {
@@ -20,6 +21,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .reading: return "book"
       case .accounts: return "person.crop.circle"
       case .data: return "externaldrive"
+      case .shortcuts: return "keyboard"
       }
     }
     var identifier: NSToolbarItem.Identifier { .init("manjian.settings.\(rawValue)") }
@@ -78,7 +80,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     window.toolbar = toolbar
     let root = NSView()
     window.contentView = root
-    search.placeholderString = "搜索外观、阅读、账号或数据设置"
+    search.placeholderString = "搜索设置"
     search.delegate = self
     search.sendsSearchStringImmediately = true
     search.translatesAutoresizingMaskIntoConstraints = false
@@ -403,6 +405,10 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       }
       menu.widthAnchor.constraint(equalToConstant: id == "skin" ? 154 : 180).isActive = true
       control = menu
+    case "shortcut":
+      let button = NSButton(title: "", target: self, action: #selector(recordShortcut(_:)))
+      button.bezelStyle = .rounded
+      control = button
     case "toggle": control = NSSwitch()
     case "slider":
       let slider = NSSlider(value: 1, minValue: 0.2, maxValue: 1, target: nil, action: nil)
@@ -419,7 +425,11 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     control.setContentHuggingPriority(.defaultHigh, for: .horizontal)
     control.setContentCompressionResistancePriority(.required, for: .horizontal)
     control.target = self
-    control.action = kind == "action" ? #selector(action(_:)) : #selector(change(_:))
+    switch kind {
+    case "action": control.action = #selector(action(_:))
+    case "shortcut": control.action = #selector(recordShortcut(_:))
+    default: control.action = #selector(change(_:))
+    }
     controls[id] = control
     var rowViews: [NSView] = [image, name, control]
     if kind == "slider" {
@@ -511,7 +521,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       preview.image = libraryPreview(id, value: value(id))
     }
     for (id, control) in controls {
-      if let menu = control as? NSPopUpButton {
+      if id.hasPrefix("shortcut."), let button = control as? NSButton {
+        button.title = valueText(value(id))
+      } else if let menu = control as? NSPopUpButton {
         if let item = menu.itemArray.first(where: {
           valueText($0.representedObject) == valueText(value(id))
         }) { menu.select(item) }
@@ -673,6 +685,61 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       }
     }
   }
+  @objc private func recordShortcut(_ sender: NSControl) {
+    guard !saving, window.attachedSheet == nil, let id = sender.identifier?.rawValue,
+          let keys = snapshot["shortcutKeys"] as? [String: String] else { return }
+    let alert = NSAlert()
+    alert.messageText = sender.accessibilityLabel() ?? "更改快捷键"
+    alert.informativeText = "按下要使用的组合键。"
+    let preview = NSTextField(labelWithString: valueText(value(id)))
+    preview.font = .monospacedSystemFont(ofSize: 14, weight: .medium)
+    preview.frame = NSRect(x: 0, y: 0, width: 250, height: 22)
+    preview.setAccessibilityLabel("选定的快捷键")
+    alert.accessoryView = preview
+    let saveButton = alert.addButton(withTitle: "保存")
+    saveButton.isEnabled = false
+    saveButton.keyEquivalent = ""
+    let cancelButton = alert.addButton(withTitle: "取消")
+    cancelButton.keyEquivalent = "\u{1b}"
+    alert.addButton(withTitle: "恢复默认")
+    alert.addButton(withTitle: "停用")
+    var draft: String?
+    let alertWindow = alert.window
+    let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+      guard event.window === alertWindow,
+            let character = (event.characters(byApplyingModifiers: []) ?? event.charactersIgnoringModifiers)?.lowercased(),
+            let token = keys[character] else { return event }
+      if event.isARepeat { return nil }
+      let flags = event.modifierFlags
+      var modifiers: [String] = []
+      var display = ""
+      if flags.contains(.control) { modifiers.append("control"); display += "Ctrl+" }
+      if flags.contains(.option) { modifiers.append("alt"); display += "⌥" }
+      if flags.contains(.command) { modifiers.append("meta"); display += "⌘" }
+      if flags.contains(.shift) { modifiers.append("shift"); display += "⇧" }
+      draft = (modifiers + [token]).joined(separator: "+")
+      let labels = [
+        "left": "←", "right": "→", "up": "↑", "down": "↓", "space": "空格",
+        "enter": "Return", "backspace": "⌫", "delete": "⌦",
+        "pageUp": "Page Up", "pageDown": "Page Down", "home": "Home", "end": "End",
+      ]
+      preview.stringValue = display + (labels[token] ?? token.uppercased())
+      saveButton.isEnabled = true
+      return nil
+    }
+    alert.beginSheetModal(for: window) { [weak self] response in
+      if let monitor { NSEvent.removeMonitor(monitor) }
+      let next: String?
+      switch response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue {
+      case 0: next = draft
+      case 2: next = "default"
+      case 3: next = "disabled"
+      default: next = nil
+      }
+      if let next { self?.save(id, value: next) }
+    }
+  }
+
   @objc private func change(_ sender: NSControl) {
     guard !saving, let id = sender.identifier?.rawValue else { return }
     let next: Any
@@ -680,6 +747,10 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     else if let toggle = sender as? NSSwitch { next = toggle.state == .on }
     else if let slider = sender as? NSSlider { next = slider.doubleValue }
     else { return }
+    save(id, value: next)
+  }
+
+  private func save(_ id: String, value next: Any) {
     saving = true
     requestGeneration += 1
     let generation = requestGeneration

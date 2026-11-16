@@ -180,10 +180,12 @@ class LibrarySidebar extends StatelessWidget {
         icon: CupertinoIcons.arrow_down,
         label: '下移',
       ),
+      const PopupMenuDivider(),
       libraryContextMenuItem(
         value: _ShelfRailAction.delete,
         icon: CupertinoIcons.trash,
         label: '删除书架',
+        foregroundColor: Theme.of(context).colorScheme.error,
       ),
     ];
     void run(_ShelfRailAction action) {

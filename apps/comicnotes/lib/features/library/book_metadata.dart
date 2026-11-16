@@ -91,6 +91,44 @@ class BookMetadataLoader {
   }
 }
 
+VoidCallback? bookFileLocationsAction(
+  BuildContext context,
+  LibraryEntry entry, {
+  Future<List<BookFilePath>> Function()? loadFilePaths,
+}) {
+  final known = knownBookFilePaths(entry);
+  if (loadFilePaths == null && known.isEmpty) return null;
+  return () {
+    final paths = loadFilePaths == null
+        ? Future<List<BookFilePath>>.value(known)
+        : Future<List<BookFilePath>>.sync(loadFilePaths);
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => CNDialog(
+        title: const Text('文件位置'),
+        maxWidth: 540,
+        content: SizedBox(
+          width: 496,
+          child: FutureBuilder<List<BookFilePath>>(
+            future: paths,
+            initialData: known,
+            builder: (context, snapshot) => _BookPaths(
+              paths: snapshot.data ?? known,
+              loading: snapshot.connectionState != ConnectionState.done,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('完成'),
+          ),
+        ],
+      ),
+    );
+  };
+}
+
 Future<void> showBookMetadata(
   BuildContext context,
   LibraryEntry entry, {
@@ -432,6 +470,12 @@ class _BookDetails {
       volume,
     ]);
     final knownTitles = [seriesTitle, volumeTitle, volume, fileTitle];
+    final editionTags = editionLabelsForEntry(
+      entry,
+      publisher: _known(info?.publisher),
+      fallbackEdition: _known(info?.edition),
+      translator: _known(info?.translator),
+    );
 
     return _BookDetails(
       title: seriesTitle,
@@ -439,11 +483,7 @@ class _BookDetails {
       author: author,
       original: original,
       badges: [?volume],
-      editionTags: editionLabelsForEntry(
-        entry,
-        publisher: _known(info?.publisher),
-        fallbackEdition: _known(info?.edition),
-      ),
+      editionTags: editionTags,
       file: _DetailSection(
         '文件与路径',
         fields: [
@@ -469,12 +509,12 @@ class _BookDetails {
         _DetailSection(
           '出版与创作',
           fields: [
-            ('出版社', info?.publisher),
+            ('出版社', info?.publisher ?? entry.editionPublisher),
             ('出版品牌', info?.imprint),
             ('出版日期', _date(entry.publication.releaseDate ?? info?.releaseDate)),
             ('原版出版', _date(info?.originalReleaseDate)),
             ('绘者', _distinct(info?.penciller, [author])),
-            ('译者', info?.translator),
+            if (editionTags.contains('民间')) ('译者', info?.translator),
             ('ISBN / EAN', info?.gtin),
             ('语言', info?.languageIso),
             ('原作语言', _distinct(info?.originalLanguageIso, [info?.languageIso])),

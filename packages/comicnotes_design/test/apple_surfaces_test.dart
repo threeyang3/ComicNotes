@@ -416,9 +416,15 @@ void main() {
           body: Builder(
             builder: (context) => CNPopupMenuButton<int>(
               tooltip: '操作',
-              itemBuilder: (_) => const [
-                PopupMenuItem(value: 0, enabled: false, child: Text('暂不可用')),
-                PopupMenuItem(value: 1, child: Text('确认删除')),
+              itemBuilder: (_) => [
+                CNCheckedMenuItem(
+                  value: 0,
+                  enabled: false,
+                  checked: true,
+                  child: const Text('已选且暂不可用'),
+                ),
+                const PopupMenuDivider(),
+                const PopupMenuItem(value: 1, child: Text('确认删除')),
               ],
               onSelected: (_) async => selected = await cnConfirm(
                 context,
@@ -433,6 +439,15 @@ void main() {
       ),
     );
     await tester.tap(find.byTooltip('操作'));
+    await tester.pumpAndSettle();
+    final sheet = tester.widget<CupertinoActionSheet>(
+      find.byType(CupertinoActionSheet),
+    );
+    expect(sheet.actions, hasLength(3));
+    expect(sheet.actions![1], isA<ExcludeSemantics>());
+    expect((sheet.actions!.first as Semantics).properties.checked, isTrue);
+    expect(find.byIcon(CupertinoIcons.checkmark), findsOneWidget);
+    await tester.tap(find.text('已选且暂不可用'), warnIfMissed: false);
     await tester.pumpAndSettle();
     expect(find.byType(CupertinoActionSheet), findsOneWidget);
     await tester.tap(find.text('确认删除'));

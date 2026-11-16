@@ -87,15 +87,7 @@ void main() {
           expect(actions.left, closeTo(search.left, .1));
           expect(header.height, lessThan(185));
         }
-        for (final tooltip in [
-          '已保存视图',
-          '笔记显示方式',
-          '按作品分组',
-          if (width < 850) '卡片大小',
-          '回收站',
-          '笔记管理',
-          '导出当前结果（6）',
-        ]) {
+        for (final tooltip in ['已保存视图', '显示', '回收站', '笔记管理', '导出笔记']) {
           expect(find.byTooltip(tooltip).hitTestable(), findsOneWidget);
         }
         expect(
@@ -103,24 +95,20 @@ void main() {
             of: find.byKey(_actions),
             matching: find.byKey(const ValueKey('notes-group-by-work')),
           ),
-          findsOneWidget,
+          findsNothing,
         );
         expect(find.text('按作品分组'), findsNothing);
         expect(
           find.descendant(
-            of: find.byTooltip('笔记显示方式'),
+            of: find.byTooltip('显示'),
             matching: find.byType(NoteLayoutGlyph),
           ),
           findsOneWidget,
         );
-        if (width >= 850) {
-          expect(
-            find.byKey(const ValueKey('notes-thumbnail-scale')),
-            findsOneWidget,
-          );
-        } else {
-          expect(find.byTooltip('卡片大小'), findsOneWidget);
-        }
+        expect(
+          find.byKey(const ValueKey('notes-thumbnail-scale')),
+          findsNothing,
+        );
         expect(
           find.byKey(const ValueKey('notes-results-scrollbar')),
           findsOneWidget,
@@ -256,6 +244,10 @@ void main() {
         expect(find.text('2 则笔记'), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
+      await tester.tap(find.byTooltip('导出笔记'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前筛选的全部 2 则笔记'), findsOneWidget);
+      expect(find.text('全部 6 则笔记'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -273,7 +265,7 @@ void main() {
     expect(count.bottom, lessThan(search.top));
     expect(search.width, closeTo(288, .1));
     expect(find.byTooltip('已保存视图').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('导出当前结果（6）').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('导出笔记').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _capture(tester, repaint, 'dark-320-large-text');
     await tester.pumpWidget(const SizedBox.shrink());

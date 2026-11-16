@@ -34,6 +34,20 @@ class ReaderPreferencesStore extends ChangeNotifier {
             if (pages.isNotEmpty) _pageRotations[document.key] = pages;
           }
         }
+        if (json['gutterMarks'] case final Map<String, dynamic> documents) {
+          for (final document in documents.entries) {
+            if (document.value is! Map<String, dynamic>) continue;
+            final spreads = <String, ReaderGutterBounds>{};
+            for (final spread
+                in (document.value as Map<String, dynamic>).entries) {
+              final bounds = ReaderGutterBounds.tryFromJson(spread.value);
+              if (spread.key.isNotEmpty && bounds != null) {
+                spreads[spread.key] = bounds;
+              }
+            }
+            if (spreads.isNotEmpty) _gutterMarks[document.key] = spreads;
+          }
+        }
         final defaults = ReaderPreferences.fromJson(
           json['defaults'] as Map<String, dynamic>,
         );
@@ -94,6 +108,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
       <String, ({FolderLocation location, FolderSettings settings})>{};
   final _documentFolders = <String, FolderLocation>{};
   final _pageRotations = <String, Map<PageId, ReaderPageRotation>>{};
+  final _gutterMarks = <String, Map<String, ReaderGutterBounds>>{};
   String? _lastReadDocumentId;
 
   String? get lastReadDocumentId => _lastReadDocumentId;
@@ -136,6 +151,32 @@ class ReaderPreferencesStore extends ChangeNotifier {
     _pageRotations
       ..clear()
       ..addAll(next);
+  }
+
+  Map<String, ReaderGutterBounds> gutterMarksForDocument(String id) =>
+      Map.unmodifiable(_gutterMarks[id] ?? const {});
+
+  void saveGutterMark(
+    String documentId,
+    String spread,
+    ReaderGutterBounds? bounds,
+  ) {
+    final spreads = {...?_gutterMarks[documentId]};
+    if (bounds == null) {
+      spreads.remove(spread);
+    } else {
+      spreads[spread] = bounds;
+    }
+    final marks = {..._gutterMarks};
+    if (spreads.isEmpty) {
+      marks.remove(documentId);
+    } else {
+      marks[documentId] = spreads;
+    }
+    _persist(_defaults, _series, gutterMarks: marks);
+    _gutterMarks
+      ..clear()
+      ..addAll(marks);
   }
 
   ReaderPreferences forSeries(
@@ -254,6 +295,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
     ReaderPreferences? defaults,
     Map<String, ReaderPreferences> series, {
     Map<String, Map<PageId, ReaderPageRotation>>? rotations,
+    Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
     Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
     Map<String, FolderLocation>? documentFolders,
   }) {
@@ -285,6 +327,14 @@ class ReaderPreferencesStore extends ChangeNotifier {
           ),
           if (_lastReadDocumentId != null)
             'lastReadDocumentId': _lastReadDocumentId,
+          'gutterMarks': (gutterMarks ?? _gutterMarks).map(
+            (document, spreads) => MapEntry(
+              document,
+              spreads.map(
+                (spread, bounds) => MapEntry(spread, bounds.toJson()),
+              ),
+            ),
+          ),
           'pageRotations': (rotations ?? _pageRotations).map(
             (document, pages) => MapEntry(
               document,

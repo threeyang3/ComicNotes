@@ -266,7 +266,7 @@ void main() {
       );
       await _settle(tester, document);
       await _rotate(tester, document, '向右旋转 90°');
-      await _selectMenu(tester, '分享', '仅放大查看');
+      await _selectMenu(tester, '画面', '整页预览…');
       await tester.pumpAndSettle();
       final preview = find.byKey(const ValueKey('reader-full-page-preview'));
       expect(
@@ -336,7 +336,7 @@ Future<void> _rotate(
   _RotationDocument document,
   String label,
 ) async {
-  await _selectMenu(tester, '旋转当前页', label);
+  await _selectMenu(tester, '画面', label);
   await _settle(tester, document);
 }
 
@@ -353,6 +353,10 @@ Future<void> _selectMenu(
   await tester.ensureVisible(action);
   await tester.tap(action);
   await tester.pumpAndSettle();
+  if (tooltip == '阅读' || (tooltip == '画面' && label != '整页预览…')) {
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
+  }
 }
 
 Future<void> _layout(
@@ -360,7 +364,7 @@ Future<void> _layout(
   _RotationDocument document,
   String label,
 ) async {
-  await _selectMenu(tester, '阅读布局', label);
+  await _selectMenu(tester, '阅读', label);
   await _settle(tester, document);
 }
 

@@ -51,8 +51,18 @@ class AnnotationExportResult {
   final List<String> warnings;
 }
 
-/// Every export is a new complete directory. Existing Markdown is never merged
-/// or overwritten; source images are read only and crops are generated on demand.
+class IncrementalAnnotationExportResult {
+  const IncrementalAnnotationExportResult({
+    required this.added,
+    required this.alreadyPresent,
+  });
+
+  final AnnotationExportResult? added;
+  final int alreadyPresent;
+}
+
+/// Exports publish complete directories. Existing Markdown and assets are
+/// left intact in both the full snapshot and incremental export modes.
 class AnnotationExportService {
   AnnotationExportService({
     required this.resolveImage,
@@ -62,6 +72,8 @@ class AnnotationExportService {
   final String Function() _newId;
 
   static final _safeId = RegExp(r'^[A-Za-z0-9_-]{1,128}$');
+  static final _activeDestinations = <String>{};
+
   static String filename(String title) {
     var value = title.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_').trim();
     value = value.replaceAll(RegExp(r'[. ]+$'), '');
@@ -83,6 +95,182 @@ class AnnotationExportService {
     return String.fromCharCodes(runes);
   }
 
+  Future<IncrementalAnnotationExportResult> exportIncrementally({
+    required String destination,
+    required String title,
+    required List<Annotation> annotations,
+    Map<String, String> sourceTitles = const {},
+    bool Function()? isCancelled,
+  }) async {
+    void check() {
+      if (isCancelled?.call() ?? false) throw const AnnotationExportCancelled();
+    }
+
+    check();
+    final notes = _validatedNotes(annotations);
+    final root = Directory(await Directory(destination).resolveSymbolicLinks());
+    if (_activeDestinations.any(
+      (path) =>
+          path == root.path || FileSystemEntity.identicalSync(path, root.path),
+    )) {
+      throw StateError('Another incremental export is using this directory');
+    }
+    _activeDestinations.add(root.path);
+    try {
+      // Also serialize exports from separate app processes on this device.
+      final lockFile = File(p.join(root.path, '.manjian-notes-export.lock'));
+      final lockType = await FileSystemEntity.type(
+        lockFile.path,
+        followLinks: false,
+      );
+      if (lockType != FileSystemEntityType.file &&
+          lockType != FileSystemEntityType.notFound) {
+        throw FileSystemException(
+          'Export lock path is occupied',
+          lockFile.path,
+        );
+      }
+      final lock = await lockFile.open(mode: FileMode.append);
+      try {
+        await lock.lock(FileLock.exclusive);
+        final pending = {
+          for (final note in notes)
+            (note.documentId.value, note.id.value): note,
+        };
+        final portableNames = {
+          for (final entry in pending.entries)
+            portableNoteFilename(portableNoteKey(entry.value.id)): entry.key,
+        };
+        Future<void> readPortableFile(File file) async {
+          final identity = portableNames[p.basename(file.path)];
+          final note = pending[identity];
+          if (note != null && await _matchesPortableNote(file, note)) {
+            pending.remove(identity);
+          }
+        }
+
+        check();
+        await _removeExportedNotes(root, pending);
+        await for (final entry in root.list(followLinks: false)) {
+          check();
+          if (pending.isEmpty) break;
+          if (entry is File) {
+            await readPortableFile(entry);
+          } else if (entry is Directory &&
+              !p.basename(entry.path).startsWith('.')) {
+            await _removeExportedNotes(entry, pending);
+            if (p.basename(entry.path) == portableNotesFolderName) {
+              await for (final file in entry.list(followLinks: false)) {
+                check();
+                if (pending.isEmpty) break;
+                if (file is File) await readPortableFile(file);
+              }
+            }
+          }
+        }
+        check();
+        final added = pending.isEmpty
+            ? null
+            : await export(
+                destination: root.path,
+                title: title,
+                annotations: pending.values.toList(growable: false),
+                sourceTitles: sourceTitles,
+                isCancelled: isCancelled,
+              );
+        return IncrementalAnnotationExportResult(
+          added: added,
+          alreadyPresent: notes.length - pending.length,
+        );
+      } finally {
+        await lock.close();
+      }
+    } finally {
+      _activeDestinations.remove(root.path);
+    }
+  }
+
+  static Future<bool> _matchesPortableNote(File file, Annotation note) async {
+    bool matches(String line, String field, String expected) {
+      if (!line.startsWith('$field:')) return false;
+      final value = line.substring(field.length + 1).trim();
+      return value == expected ||
+          value == jsonEncode(expected) ||
+          value == "'${expected.replaceAll("'", "''")}'";
+    }
+
+    var first = true, noteId = false, documentId = false;
+    try {
+      await for (final line
+          in file
+              .openRead()
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())) {
+        if (first) {
+          if (line.trim() != '---') return false;
+          first = false;
+          continue;
+        }
+        if (line.trim() == '---') return noteId && documentId;
+        noteId |= matches(line, 'manjian_note_id', note.id.value);
+        documentId |= matches(
+          line,
+          'manjian_document_id',
+          note.documentId.value,
+        );
+      }
+    } on FormatException {
+      // A manually replaced file with the same name must not suppress export.
+      return false;
+    }
+    return false;
+  }
+
+  static Future<void> _removeExportedNotes(
+    Directory directory,
+    Map<(String, String), Annotation> pending,
+  ) async {
+    final manifest = File(p.join(directory.path, 'manifest.json'));
+    if (await FileSystemEntity.type(manifest.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return;
+    }
+    final Object? data;
+    try {
+      data = jsonDecode(await manifest.readAsString());
+    } on FormatException {
+      // The destination can contain manifests from other applications.
+      return;
+    }
+    if (data case {
+      'format': 'manjian-notes-export',
+      'annotations': final List<Object?> records,
+    }) {
+      for (final record in records) {
+        if (record case {
+          'documentId': final String documentId,
+          'id': final String id,
+        }) {
+          pending.remove((documentId, id));
+        }
+      }
+    }
+  }
+
+  static List<Annotation> _validatedNotes(List<Annotation> annotations) {
+    final notes = List<Annotation>.unmodifiable(annotations);
+    if (notes.isEmpty) throw StateError('没有可导出的批注');
+    final ids = <String>{};
+    for (final note in notes) {
+      if (!_safeId.hasMatch(note.id.value) || !ids.add(note.id.value)) {
+        throw ArgumentError(
+          'Invalid, duplicate or cross-document annotation identity',
+        );
+      }
+    }
+    return notes;
+  }
+
   Future<AnnotationExportResult> export({
     required String destination,
     required String title,
@@ -95,16 +283,7 @@ class AnnotationExportService {
     }
 
     check();
-    final notes = List<Annotation>.unmodifiable(annotations);
-    if (notes.isEmpty) throw StateError('没有可导出的批注');
-    final ids = <String>{};
-    for (final note in notes) {
-      if (!_safeId.hasMatch(note.id.value) || !ids.add(note.id.value)) {
-        throw ArgumentError(
-          'Invalid, duplicate or cross-document annotation identity',
-        );
-      }
-    }
+    final notes = _validatedNotes(annotations);
     final exportId = _newId();
     if (!_safeId.hasMatch(exportId) || exportId.length > 64) {
       throw ArgumentError('Invalid export identity');

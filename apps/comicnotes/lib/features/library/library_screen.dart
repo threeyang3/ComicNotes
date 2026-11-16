@@ -24,6 +24,7 @@ import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
 import 'single_book_view.dart';
 import 'library_card_hover.dart';
+import 'library_book_menu.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'library_resource_link_menu.dart';
@@ -65,6 +66,7 @@ import 'library_table_filters.dart';
 import 'library_home.dart';
 import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
+import '../settings/app_shortcuts.dart';
 import '../settings/account_settings_status.dart';
 import '../settings/settings_category.dart';
 import '../settings/settings_page.dart';
@@ -258,7 +260,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _bangumi,
     widget.nutstoreSync,
     widget.icloudDriveSync,
-    widget.readingProgressSync,
   ]);
 
   Map<String, List<SettingsStatus>> _readSettingsStatuses() => {
@@ -269,8 +270,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       'nutstoreSync': [nutstoreSettingsStatus(model)],
     if (widget.icloudDriveSync case final model?)
       'icloudDriveSync': [iCloudDriveSyncSettingsStatus(model)],
-    if (widget.readingProgressSync case final model? when model.supported)
-      'readingSync': [readingSyncSettingsStatus(model)],
   };
 
   void _openBangumi() {
@@ -278,12 +277,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (account != null) showBangumiAccountDialog(context, account);
   }
 
-  VoidCallback? get _openICloudDriveSync {
+  VoidCallback? _openICloudDriveSync({bool parentSettings = false}) {
     final model = widget.icloudDriveSync;
     return model == null
         ? null
         : () => _manageRemoteFolders(
-            () => showICloudDriveSyncPanel(context, model),
+            () => showICloudDriveSyncPanel(
+              context,
+              model,
+              parentSettings: parentSettings,
+            ),
+            restoreSettings: !parentSettings,
           );
   }
 
@@ -360,7 +364,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   bool _managingRemoteFolders = false;
 
-  Future<void> _manageRemoteFolders(Future<void> Function() show) async {
+  Future<void> _manageRemoteFolders(
+    Future<void> Function() show, {
+    bool restoreSettings = true,
+  }) async {
     if (_managingRemoteFolders) return;
     _managingRemoteFolders = true;
     try {
@@ -370,7 +377,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } finally {
       _managingRemoteFolders = false;
     }
-    if (mounted && _useNativeSettings) {
+    if (mounted && _useNativeSettings && restoreSettings) {
       await _openSettings(category: SettingsCategory.data);
     }
   }
@@ -397,8 +404,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onKindle: _kindleAvailable
             ? () => showKindleSettings(_kindleMail)
             : null,
-        onReadingSync: _openReadingSync,
-        onICloudDriveSync: _openICloudDriveSync,
+        onICloudDriveSync: _openICloudDriveSync(parentSettings: true),
         onBaiduUpload: _openBaiduUpload,
         onNutstoreSync: _openNutstoreSync,
         onNutstoreSyncNow: _syncNutstoreNow,
@@ -512,6 +518,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
     },
   );
 
+  Map<AppShortcut, String>? _publishedMenuShortcuts;
+
+  void _publishMenuShortcuts() {
+    if (!_useNativeSettings) return;
+    final shortcuts = _appPreferences.value.shortcuts;
+    if (identical(_publishedMenuShortcuts, shortcuts)) return;
+    _publishedMenuShortcuts = shortcuts;
+    unawaited(
+      _menu
+          .invokeMethod<void>(
+            'updateShortcuts',
+            AppShortcut.nativeMenu(shortcuts),
+          )
+          .catchError((Object _) {}),
+    );
+  }
+
   static const _menu = MethodChannel('comicnotes/menu');
   final _localFiles = LocalFileAccess();
   bool _importingLocal = false;
@@ -526,6 +549,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void initState() {
     super.initState();
     _appPreferences.addListener(_refreshDisplayPreferences);
+    _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
       AppStartupPage.library || AppStartupPage.lastRead => '全部',
@@ -568,6 +592,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
+        _publishMenuShortcuts();
         _agentLinks = widget.agentResourceLinks?.listen((uri) {
           if (uri.scheme != 'manjian-agent') {
             unawaited(_openSourceUrl(uri.toString()));
@@ -719,6 +744,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void dispose() {
     _openingRequest?.cancel();
     _appPreferences.removeListener(_refreshDisplayPreferences);
+    _appPreferences.removeListener(_publishMenuShortcuts);
     _sourceLinks.dispose();
     _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
@@ -1137,16 +1163,59 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
+    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final collapsed = _appPreferences.value.sidebarCollapsed;
+    final VoidCallback? openSources = widget.sources == null
+        ? null
+        : () => _selectSection('网盘来源');
+    final search = _filter == '搜索'
+        ? GlobalSearchField(
+            controller: _globalSearch,
+            compact: !iPad,
+            onClear: _closeSearch,
+          )
+        : null;
+    final LibraryPageToolsBuilder? pageTools = iPad
+        ? (actions) => LibraryPageTools(
+            collapsed: collapsed,
+            onToggleSidebar: _toggleSidebar,
+            onImport: _importCbz,
+            onImportFolder: _importFolder,
+            onAdd: _addPublication,
+            onSources: openSources,
+            onSearch: _openSearch,
+            search: search,
+            actions: actions,
+          )
+        : null;
+
+    Widget withSettingsNavigation(Widget page) => pageTools == null
+        ? page
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+                child: pageTools(const []),
+              ),
+              Expanded(child: page),
+            ],
+          );
 
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.comma, meta: true):
-            _openSettings,
-        const SingleActivator(LogicalKeyboardKey.comma, control: true):
-            _openSettings,
-        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): _openSearch,
-        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
-            _openSearch,
+        for (final binding in AppShortcut.settings.bindings(
+          _appPreferences.value.shortcuts,
+        ))
+          binding: _openSettings,
+        for (final binding in AppShortcut.search.bindings(
+          _appPreferences.value.shortcuts,
+        ))
+          binding: _openSearch,
+        for (final binding in AppShortcut.importFiles.bindings(
+          _appPreferences.value.shortcuts,
+        ))
+          binding: _importCbz,
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
         if (_filter == '搜索')
@@ -1156,51 +1225,51 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
-          appBar: LibraryWindowToolbar(
-            collapsed: _appPreferences.value.sidebarCollapsed,
-            onToggleSidebar: _toggleSidebar,
-            onImport: _importCbz,
-            onImportFolder: _importFolder,
-            onAdd: _addPublication,
-            onSources: widget.sources == null
-                ? null
-                : () => _selectSection('网盘来源'),
-            onSearch: _openSearch,
-            search: _filter == '搜索'
-                ? GlobalSearchField(
-                    controller: _globalSearch,
-                    compact: true,
-                    onClear: _closeSearch,
-                  )
-                : null,
-            trailing: _kindleJob == null
-                ? null
-                : ListenableBuilder(
-                    listenable: _kindleJob!,
-                    builder: (context, _) {
-                      final job = _kindleJob!;
-                      return IconButton(
-                        tooltip: 'Kindle · ${job.status}',
-                        style: CNCompactWindowToolbar.buttonStyle(context),
-                        onPressed: () => _showKindleJob(context, job),
-                        icon: Badge(
-                          isLabelVisible:
-                              job.stage == KindleSendStage.failed ||
-                              job.stage == KindleSendStage.sent,
-                          child: job.running
-                              ? const SizedBox.square(
-                                  dimension: 15,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 1.6,
-                                  ),
-                                )
-                              : const Icon(CupertinoIcons.paperplane, size: 17),
+          appBar: iPad
+              ? null
+              : LibraryWindowToolbar(
+                  collapsed: collapsed,
+                  onToggleSidebar: _toggleSidebar,
+                  onImport: _importCbz,
+                  onImportFolder: _importFolder,
+                  onAdd: _addPublication,
+                  onSources: openSources,
+                  onSearch: _openSearch,
+                  search: search,
+                  trailing: _kindleJob == null
+                      ? null
+                      : ListenableBuilder(
+                          listenable: _kindleJob!,
+                          builder: (context, _) {
+                            final job = _kindleJob!;
+                            return IconButton(
+                              tooltip: 'Kindle · ${job.status}',
+                              style: CNCompactWindowToolbar.buttonStyle(
+                                context,
+                              ),
+                              onPressed: () => _showKindleJob(context, job),
+                              icon: Badge(
+                                isLabelVisible:
+                                    job.stage == KindleSendStage.failed ||
+                                    job.stage == KindleSendStage.sent,
+                                child: job.running
+                                    ? const SizedBox.square(
+                                        dimension: 15,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 1.6,
+                                        ),
+                                      )
+                                    : const Icon(
+                                        CupertinoIcons.paperplane,
+                                        size: 17,
+                                      ),
+                              ),
+                            );
+                          },
                         ),
-                      );
-                    },
-                  ),
-          ),
+                ),
           body: _LibraryOpeningRow(
+            includeStatusBarInset: iPad,
             openingTitle: _openingTitle,
             onCancel: _cancelReaderOpening,
             children: [
@@ -1248,42 +1317,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               Expanded(
                 child: _filter == '设置'
-                    ? SettingsPage(
-                        initialCategory: _initialSettingsCategory,
-                        appPreferences: _appPreferences,
-                        readerPreferences: _readerPreferences,
-                        readStatuses: _readSettingsStatuses,
-                        statusChanges: _settingsStatusChanges,
-                        onAccounts: widget.onAccounts,
-                        onBangumi: _bangumi == null ? null : _openBangumi,
-                        onReadingSync: _openReadingSync,
-                        onICloudDriveSync: _openICloudDriveSync,
-                        onBaiduUpload: _openBaiduUpload,
-                        onNutstoreSync: _openNutstoreSync,
-                        onNutstoreSyncNow: _syncNutstoreNow,
-                        onAgentSettings: _openAgentSettings,
-                        onLocalStorage: _openLocalStorage,
-                        onLibraryFolders: _openLibraryFolders,
-                        onFileAssociations:
-                            defaultTargetPlatform == TargetPlatform.iOS
-                            ? () => showFileAssociations(context)
-                            : null,
-                        onBackup: widget.documentsDirectory == null
-                            ? null
-                            : () => showBackupPanel(
-                                context,
-                                LibraryBackup(
-                                  p.dirname(widget.documentsDirectory!),
+                    ? withSettingsNavigation(
+                        SettingsPage(
+                          initialCategory: _initialSettingsCategory,
+                          appPreferences: _appPreferences,
+                          readerPreferences: _readerPreferences,
+                          readStatuses: _readSettingsStatuses,
+                          statusChanges: _settingsStatusChanges,
+                          onAccounts: widget.onAccounts,
+                          onBangumi: _bangumi == null ? null : _openBangumi,
+                          onICloudDriveSync: _openICloudDriveSync(),
+                          onBaiduUpload: _openBaiduUpload,
+                          onNutstoreSync: _openNutstoreSync,
+                          onNutstoreSyncNow: _syncNutstoreNow,
+                          onAgentSettings: _openAgentSettings,
+                          onLocalStorage: _openLocalStorage,
+                          onLibraryFolders: _openLibraryFolders,
+                          onFileAssociations:
+                              defaultTargetPlatform == TargetPlatform.iOS
+                              ? () => showFileAssociations(context)
+                              : null,
+                          onBackup: widget.documentsDirectory == null
+                              ? null
+                              : () => showBackupPanel(
+                                  context,
+                                  LibraryBackup(
+                                    p.dirname(widget.documentsDirectory!),
+                                  ),
+                                  _downloadBusy,
                                 ),
-                                _downloadBusy,
-                              ),
-                        onNotes: () => _selectSection('笔记'),
+                          onNotes: () => _selectSection('笔记'),
+                        ),
                       )
                     : _filter == '阅读统计'
-                    ? ReadingStatisticsPage(store: _readingStatistics)
+                    ? ReadingStatisticsPage(
+                        store: _readingStatistics,
+                        pageTools: pageTools,
+                      )
                     : _filter == '主页'
                     ? LibraryHome(
+                        pageTools: pageTools,
                         series: summarizeSeries(allEntries),
+                        layout: _appPreferences.value.homeLayout,
+                        onLayoutChanged: (layout) {
+                          try {
+                            _appPreferences.setHomeLayout(layout);
+                          } catch (_) {
+                            _showMessage(
+                              '主页布局未能保存，请重试。',
+                              kind: CNNoticeKind.error,
+                            );
+                          }
+                        },
                         coverWidth: _appPreferences.value.homeCoverWidth,
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
@@ -1312,6 +1397,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '搜索'
                     ? GlobalSearchPage(
+                        pageTools: pageTools,
                         catalog: _catalog,
                         store: widget.annotationStore,
                         controller: _globalSearch,
@@ -1323,6 +1409,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        pageTools: pageTools,
                         key: _notesKey,
                         syncRevision:
                             _nutstoreNotesRevision +
@@ -1343,12 +1430,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '题材标签'
                     ? GenreTagsPage(
+                        pageTools: pageTools,
                         searchController: _genreSearch,
                         tagCounts: countTags(),
                         onSelected: (tag) => _selectSection('tag:$tag'),
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
+                        pageTools: pageTools,
                         controller: widget.sources!,
                         onSettings:
                             widget.onAccounts ??
@@ -1379,6 +1468,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _LibraryHeader(
+                            pageTools: pageTools,
                             onDownloadQueue:
                                 _filter == '已下载' && widget.downloadQueue != null
                                 ? _openDownloadQueue
@@ -1464,6 +1554,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                         _appPreferences
                                             .value
                                             .showPublicationStatusOnCovers,
+                                    downloadAction: (entry) =>
+                                        _bookDownloadAction(
+                                          context,
+                                          entry,
+                                          storage,
+                                        ),
                                     onSendToKindle: _kindleAvailable
                                         ? (entry) =>
                                               _sendToKindle(context, entry)
@@ -2087,6 +2183,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  VoidCallback? _bookDownloadAction(
+    BuildContext context,
+    LibraryEntry entry,
+    LibraryStorage storage,
+  ) {
+    final offline = widget.offline;
+    final queue = widget.downloadQueue;
+    final id = entry.document.id;
+    if (offline == null ||
+        queue == null ||
+        entry.isSyncedOnly ||
+        !supportsQueuedDownload(entry.document.format) ||
+        !storage.remote.contains(id) ||
+        storage.availableLocal.contains(id)) {
+      return null;
+    }
+    return () => showDialog<void>(
+      context: context,
+      builder: (dialogContext) => CNDialog(
+        title: const Text('离线下载'),
+        content: SizedBox(
+          width: 400,
+          child: OfflineActions(
+            coordinator: offline,
+            queue: queue,
+            documentId: id,
+            showRemoveAction: false,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   static const _kindleMail = KindleMail();
   KindleSendJob? _kindleJob;
   bool _kindleOpening = false, _kindleDialogOpen = false;
@@ -2519,6 +2654,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             return _SeriesDetailScreen(
               onBrowseAuthor: _openAuthor,
               personalActivity: _seriesActivity(fullSummary),
+              downloadAction: (entry) =>
+                  _bookDownloadAction(context, entry, storage),
               onSendToKindle: _kindleAvailable
                   ? (entry) => _sendToKindle(context, entry)
                   : null,
@@ -3937,6 +4074,7 @@ String _sortLabel(_LibrarySort sort) => switch (sort) {
 
 class _LibraryHeader extends StatelessWidget {
   const _LibraryHeader({
+    this.pageTools,
     required this.title,
     required this.count,
     required this.listView,
@@ -3956,6 +4094,7 @@ class _LibraryHeader extends StatelessWidget {
     this.onAllTags,
     this.onDownloadQueue,
   });
+  final LibraryPageToolsBuilder? pageTools;
   final String title;
   final VoidCallback? onAllTags, onDownloadQueue;
   final int count;
@@ -3978,7 +4117,9 @@ class _LibraryHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
-    final button = mac
+    final button = pageTools != null
+        ? LibraryPageTools.buttonStyle(context)
+        : mac
         ? macLibraryIconStyle(context)
         : CNCompactWindowToolbar.buttonStyle(context);
     Widget group(List<Widget> children) {
@@ -4147,6 +4288,28 @@ class _LibraryHeader extends StatelessWidget {
         ),
       ],
     ];
+    final tagLink = onAllTags == null
+        ? null
+        : TextButton.icon(
+            onPressed: onAllTags,
+            icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+            label: const Text('全部题材标签'),
+          );
+    if (pageTools case final buildTools?) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            buildTools([...viewControls, ...libraryActions]),
+            ?tagLink,
+            heading,
+            ?batchActions,
+          ],
+        ),
+      );
+    }
     final toolbar = Wrap(
       alignment: WrapAlignment.end,
       key: const ValueKey('library-browse-controls'),
@@ -4180,12 +4343,7 @@ class _LibraryHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (onAllTags != null)
-            TextButton.icon(
-              onPressed: onAllTags,
-              icon: const Icon(CupertinoIcons.chevron_left, size: 13),
-              label: const Text('全部题材标签'),
-            ),
+          ?tagLink,
           LayoutBuilder(
             builder: (context, constraints) {
               final extraButtons =
@@ -4435,7 +4593,7 @@ class _PublicationTile extends StatelessWidget {
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
-      summary.series,
+      summary,
       onOpen,
       onRead,
       wantToRead,
@@ -4504,61 +4662,29 @@ class _PublicationTile extends StatelessWidget {
   }
 }
 
-List<PopupMenuEntry<String>> _seriesMenuItems(bool wantToRead) => [
-  libraryContextMenuItem(
-    value: 'read',
-    icon: CupertinoIcons.book,
-    label: '打开阅读',
-  ),
-  libraryContextMenuItem(
-    value: 'want',
-    icon: wantToRead ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
-    label: wantToRead ? '移出欲读清单' : '加入欲读清单',
-  ),
-  libraryContextMenuItem(
-    value: 'details',
-    icon: CupertinoIcons.collections,
-    label: '查看卷册与书架',
-  ),
-  const PopupMenuDivider(),
-  ..._seriesLinkMenuItems(),
-];
-
-List<PopupMenuItem<String>> _seriesLinkMenuItems() => resourceLinkMenuItems(
-  uriAction: copyResourceUri,
-  markdownAction: copyResourceMarkdown,
-  uriLabel: '复制作品链接',
-);
-
-void _copySeriesMenuLink(BuildContext context, Series series, String? value) {
-  if (value == copyResourceUri || value == copyResourceMarkdown) {
-    copySeriesResourceLink(
-      context,
-      series,
-      markdown: value == copyResourceMarkdown,
-    );
-  }
-}
-
 Future<void> _showSeriesMenu(
   BuildContext context,
   Offset point,
-  Series series,
+  SeriesSummary summary,
   VoidCallback onOpen,
   VoidCallback onRead,
   bool wantToRead,
   VoidCallback onToggleWantToRead,
 ) async {
-  final value = await showLibraryContextMenu(
+  final command = await showLibraryContextMenu(
     context,
     point,
-    _seriesMenuItems(wantToRead),
+    seriesOverviewMenuItems(
+      context,
+      series: summary.series,
+      resume: summary.lastRead?.hasResumePosition == true,
+      wantToRead: wantToRead,
+      onRead: onRead,
+      onDetails: onOpen,
+      onToggleWantToRead: onToggleWantToRead,
+    ),
   );
-  if (!context.mounted) return;
-  if (value == 'read') onRead();
-  if (value == 'details') onOpen();
-  if (value == 'want') onToggleWantToRead();
-  _copySeriesMenuLink(context, series, value);
+  if (context.mounted) command?.run?.call();
 }
 
 class _PublicationList extends StatelessWidget {
@@ -4629,7 +4755,8 @@ class _PublicationList extends StatelessWidget {
         : [
             recent.volume,
             recent.position,
-            if (recent.editionEntry case final entry?) ?fileEdition(entry),
+            if (recent.editionEntry case final entry?)
+              ?editionIdentityLabel(entry),
           ].join(' · ');
   }
 
@@ -4751,24 +4878,26 @@ class _PublicationList extends StatelessWidget {
     onContextMenu: (context, summary, point) => _showSeriesMenu(
       context,
       point,
-      summary.series,
+      summary,
       () => onOpen(summary),
       () => onRead(summary),
       wantToRead.contains(summary.series.id),
       () => onToggleWantToRead(summary),
     ),
-    menu: (context, summary) => CNPopupMenuButton<String>(
+    menu: (context, summary) => CNPopupMenuButton<LibraryMenuCommand>(
       tooltip: '更多操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
-      itemBuilder: (_) =>
-          _seriesMenuItems(wantToRead.contains(summary.series.id)),
-      onSelected: (value) {
-        if (value == 'read') onRead(summary);
-        if (value == 'details') onOpen(summary);
-        if (value == 'want') onToggleWantToRead(summary);
-        _copySeriesMenuLink(context, summary.series, value);
-      },
+      itemBuilder: (_) => seriesOverviewMenuItems(
+        context,
+        series: summary.series,
+        resume: summary.lastRead?.hasResumePosition == true,
+        wantToRead: wantToRead.contains(summary.series.id),
+        onRead: () => onRead(summary),
+        onDetails: () => onOpen(summary),
+        onToggleWantToRead: () => onToggleWantToRead(summary),
+      ),
+      onSelected: (command) => command.run?.call(),
     ),
     preview: (summary) {
       final info = summary.series;
@@ -4891,6 +5020,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.relatedLinks,
     this.personalActivity,
     this.onSendToKindle,
+    this.downloadAction,
     this.onReviewVolume,
     this.onRemarkVolume,
     this.onFolderSettingsVolume,
@@ -4969,6 +5099,7 @@ class _SeriesDetailScreen extends StatelessWidget {
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
       onCropVolumes;
   final ValueChanged<LibraryEntry>? onSendToKindle, onReviewVolume;
+  final VoidCallback? Function(LibraryEntry)? downloadAction;
   final ValueChanged<LibraryEntry>? onRemarkVolume;
   final ValueChanged<LibraryEntry>? onFolderSettingsVolume;
   final ValueChanged<LibraryEntry> onMove;
@@ -5023,117 +5154,97 @@ class _SeriesDetailScreen extends StatelessWidget {
       for (final (index, entry) in visibleDocuments.indexed)
         entry.document.id: index,
     };
-    List<PopupMenuEntry<Object>> menuItems(BuildContext _) => [
-      if (onFillMangaTag != null && summary.documents.isNotEmpty)
-        libraryContextMenuItem(
-          value: 'fill-mangatag',
-          enabled: !fillingMangaTag,
-          icon: CupertinoIcons.doc_text,
-          label: fillingMangaTag ? '正在读取 MangaTag 侧车…' : '从 MangaTag 批量补齐资料',
+    final coverCommands = [
+      if (onChooseSeriesCover case final choose?)
+        LibraryMenuCommand('选择系列封面…', CupertinoIcons.photo, choose),
+      if (onCropSeriesCover case final crop?)
+        LibraryMenuCommand('裁剪系列封面…', CupertinoIcons.crop, crop),
+      if (onResetSeriesCover case final reset?)
+        LibraryMenuCommand(
+          '恢复自动封面',
+          CupertinoIcons.arrow_counterclockwise,
+          reset,
         ),
       if (onRepairCovers != null && summary.documents.isNotEmpty)
-        libraryContextMenuItem(
-          value: 'repair-volume-covers',
-          enabled: !repairingCovers,
-          icon: CupertinoIcons.arrow_clockwise,
-          label: repairingCovers ? '正在补齐卷册封面…' : '补齐卷册封面',
+        LibraryMenuCommand(
+          repairingCovers ? '正在补齐全系列卷册封面…' : '补齐全系列卷册封面',
+          CupertinoIcons.arrow_clockwise,
+          repairingCovers ? null : onRepairCovers,
         ),
-      if (onChooseSeriesCover != null)
-        libraryContextMenuItem(
-          value: 'choose-cover',
-          icon: CupertinoIcons.photo,
-          label: '选择系列封面…',
-        ),
-      if (onCropSeriesCover != null)
-        libraryContextMenuItem(
-          value: 'crop-cover',
-          icon: CupertinoIcons.crop,
-          label: '裁剪系列封面…',
-        ),
-      if (onResetSeriesCover != null)
-        libraryContextMenuItem(
-          value: 'reset-cover',
-          icon: CupertinoIcons.arrow_counterclockwise,
-          label: '恢复自动封面',
-        ),
-      if (onBatchEdition != null)
-        libraryContextMenuItem(
-          value: 'batch-edition',
-          icon: CupertinoIcons.doc_on_doc,
-          label: '批量设置版本…',
-        ),
-      if (discovery != null)
-        libraryContextMenuItem(
-          value: 'publication-reference',
-          icon: CupertinoIcons.book,
-          label: '出版参考…',
-        ),
-      if (onBatchEdition != null || discovery != null)
-        const PopupMenuDivider(height: 8),
-      if (discovery case final model?) ...[
-        for (final action in SeriesMetadataAction.available(
-          model,
-          summary.series.id.value,
-        ))
-          libraryContextMenuItem(
-            value: action,
-            enabled: !model.busy,
-            icon: switch (action) {
-              SeriesMetadataAction.match ||
-              SeriesMetadataAction.rematch => CupertinoIcons.search,
-              SeriesMetadataAction.refresh => CupertinoIcons.arrow_clockwise,
-              SeriesMetadataAction.restoreDescription =>
-                CupertinoIcons.doc_text,
-              SeriesMetadataAction.unlink => CupertinoIcons.xmark_circle,
-            },
-            label: action.label,
+    ];
+    void showCoverActions() =>
+        showLibraryActionPanel(context, title: '系列封面', commands: coverCommands);
+
+    List<PopupMenuEntry<LibraryMenuCommand>> menuItems(BuildContext _) => [
+      if (summary.documents.isEmpty && coverCommands.isNotEmpty)
+        LibraryMenuCommand(
+          '系列封面…',
+          CupertinoIcons.photo,
+          showCoverActions,
+        ).item(context),
+      if (discovery case final model?)
+        LibraryMenuCommand(
+          '在线资料…',
+          CupertinoIcons.info_circle,
+          () => showLibraryActionPanel(
+            context,
+            title: '在线资料',
+            commands: [
+              for (final action in SeriesMetadataAction.available(
+                model,
+                summary.series.id.value,
+              ))
+                LibraryMenuCommand(
+                  action.label,
+                  switch (action) {
+                    SeriesMetadataAction.match ||
+                    SeriesMetadataAction.rematch => CupertinoIcons.search,
+                    SeriesMetadataAction.refresh =>
+                      CupertinoIcons.arrow_clockwise,
+                    SeriesMetadataAction.restoreDescription =>
+                      CupertinoIcons.doc_text,
+                    SeriesMetadataAction.unlink => CupertinoIcons.xmark_circle,
+                  },
+                  model.busy
+                      ? null
+                      : () => action.run(
+                          context,
+                          model: model,
+                          seriesId: summary.series.id.value,
+                          title: summary.series.title,
+                        ),
+                  destructive: action == SeriesMetadataAction.unlink,
+                ),
+              LibraryMenuCommand(
+                '出版参考…',
+                CupertinoIcons.book,
+                () => showSeriesPublicationReferenceDialog(
+                  context,
+                  model: model,
+                  seriesId: summary.series.id.value,
+                ),
+              ),
+            ],
           ),
-        const PopupMenuDivider(height: 8),
-      ],
-      ..._seriesLinkMenuItems(),
+        ).item(context),
+      LibraryMenuCommand(
+        '复制链接…',
+        CupertinoIcons.link,
+        () => showLibraryActionPanel(
+          context,
+          title: '复制链接',
+          commands: seriesResourceLinkCommands(context, summary.series),
+        ),
+      ).item(context),
     ];
 
-    void selectAction(Object value) {
-      if (value == 'fill-mangatag') {
-        onFillMangaTag?.call();
-      } else if (value == 'repair-volume-covers') {
-        onRepairCovers?.call();
-      } else if (value == 'choose-cover') {
-        onChooseSeriesCover?.call();
-      } else if (value == 'crop-cover') {
-        onCropSeriesCover?.call();
-      } else if (value == 'reset-cover') {
-        onResetSeriesCover?.call();
-      } else if (value == 'batch-edition') {
-        onBatchEdition?.call({
-          if (groups.length > 1)
-            for (final entry in visibleDocuments) entry.document.id,
-        });
-      } else if (value is SeriesMetadataAction) {
-        value.run(
-          context,
-          model: discovery!,
-          seriesId: summary.series.id.value,
-          title: summary.series.title,
-        );
-      } else if (value == 'publication-reference') {
-        showSeriesPublicationReferenceDialog(
-          context,
-          model: discovery!,
-          seriesId: summary.series.id.value,
-        );
-      } else if (value is String) {
-        _copySeriesMenuLink(context, summary.series, value);
-      }
-    }
-
     Future<void> showContextMenu(Offset position) async {
-      final value = await showLibraryContextMenu(
+      final command = await showLibraryContextMenu(
         context,
         position,
         menuItems(context),
       );
-      if (context.mounted && value != null) selectAction(value);
+      if (context.mounted) command?.run?.call();
     }
 
     final compactToolbar = CNCompactWindowToolbar.available;
@@ -5154,7 +5265,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         style: buttonStyle,
         icon: Icon(CupertinoIcons.pencil, size: iconSize),
       ),
-      CNPopupMenuButton<Object>(
+      CNPopupMenuButton<LibraryMenuCommand>(
         tooltip: '作品更多操作',
         icon: Icon(CupertinoIcons.ellipsis, size: iconSize),
         style: buttonStyle,
@@ -5164,7 +5275,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         menuPadding: const EdgeInsets.symmetric(vertical: 4),
         position: PopupMenuPosition.under,
         itemBuilder: menuItems,
-        onSelected: selectAction,
+        onSelected: (command) => command.run?.call(),
       ),
     ];
     return Scaffold(
@@ -5276,7 +5387,9 @@ class _SeriesDetailScreen extends StatelessWidget {
                   appPreferences: appPreferences,
                   relatedLinks: relatedLinks,
                   activity: personalActivity,
-                  onContextMenu: showContextMenu,
+                  onManageCover: coverCommands.isEmpty
+                      ? null
+                      : showCoverActions,
                 );
                 final rail = SliverToBoxAdapter(
                   child: compact
@@ -5579,6 +5692,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           ? null
           : () => onFolderSettingsVolume!(entry),
       onRemark: onRemarkVolume == null ? null : () => onRemarkVolume!(entry),
+      onDownload: downloadAction?.call(entry),
       onSendToKindle: onSendToKindle == null
           ? null
           : () => onSendToKindle!(entry),
@@ -5696,10 +5810,40 @@ class _SeriesDetailScreen extends StatelessWidget {
       }
     }
 
-    Widget controls({required bool compact}) {
+    final batchCommands = [
+      if (onBatchEdition case final batch?)
+        LibraryMenuCommand(
+          '批量设置版本…',
+          CupertinoIcons.doc_on_doc,
+          () => batch({
+            if (groups.length > 1)
+              for (final entry in groups[activeGroup].entries)
+                entry.document.id,
+          }),
+        ),
+      if (onFillMangaTag != null && summary.documents.isNotEmpty)
+        LibraryMenuCommand(
+          fillingMangaTag ? '正在读取全系列 MangaTag 侧车…' : '从 MangaTag 补齐全系列资料',
+          CupertinoIcons.doc_text,
+          fillingMangaTag ? null : onFillMangaTag,
+        ),
+    ];
+
+    Widget batchTool() => SeriesVolumeMenuButton<LibraryMenuCommand>(
+      key: const ValueKey('series-volume-batch-tools'),
+      tooltip: '批量整理卷册',
+      icon: CupertinoIcons.square_stack_3d_up,
+      itemBuilder: (context) => [
+        for (final command in batchCommands) command.item(context),
+      ],
+      onSelected: (command) => command.run?.call(),
+    );
+
+    Widget controls({required bool compact, required bool includeBatch}) {
       final gap = compact ? 1.0 : 4.0;
       final displayControls = [
         ?selection.toggleButton,
+        if (includeBatch && batchCommands.isNotEmpty) batchTool(),
         IconButton(
           key: const ValueKey('series-volume-view-toggle'),
           tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
@@ -5872,26 +6016,39 @@ class _SeriesDetailScreen extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               final compact = constraints.maxWidth < 560;
-              final controlRow = controls(compact: compact);
+              final batchInToolbar = constraints.maxWidth >= 400;
+              final controlRow = controls(
+                compact: compact,
+                includeBatch: batchInToolbar,
+              );
               const key = ValueKey('series-volume-toolbar');
-              if ((mac || touch) && constraints.maxWidth < 360) {
-                return Column(
-                  key: key,
-                  spacing: 6,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [heading, controlRow],
-                );
-              }
-              return Row(
-                key: key,
+              final toolbar = (mac || touch) && constraints.maxWidth < 360
+                  ? Column(
+                      key: key,
+                      spacing: 6,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [heading, controlRow],
+                    )
+                  : Row(
+                      key: key,
+                      children: [
+                        Expanded(child: heading),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: math.max(0, constraints.maxWidth - 52),
+                          ),
+                          child: controlRow,
+                        ),
+                      ],
+                    );
+              if (batchInToolbar || batchCommands.isEmpty) return toolbar;
+              return Column(
                 children: [
-                  Expanded(child: heading),
-                  const SizedBox(width: 8),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: math.max(0, constraints.maxWidth - 52),
-                    ),
-                    child: controlRow,
+                  toolbar,
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: batchTool(),
                   ),
                 ],
               );
@@ -6066,6 +6223,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
+    this.onDownload,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
@@ -6105,7 +6263,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
-  final VoidCallback? onReview, onSendToKindle;
+  final VoidCallback? onReview, onSendToKindle, onDownload;
   final VoidCallback? onRemark;
   final VoidCallback? onFolderSettings;
   final VoidCallback? onCropCover, onResetCover;
@@ -6317,7 +6475,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     final trailingActions = touch
         ? VolumeCardActions(
             horizontal: true,
-            details: CNPopupMenuButton<String>(
+            details: CNPopupMenuButton<LibraryMenuCommand>(
               tooltip: '本卷更多操作',
               padding: EdgeInsets.zero,
               position: PopupMenuPosition.under,
@@ -6335,7 +6493,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                     )
                   : const Icon(CupertinoIcons.ellipsis, size: 18),
               itemBuilder: _menuItems,
-              onSelected: (value) => _select(context, value),
+              onSelected: (command) => command.run?.call(),
             ),
             storage: gallery ? null : storageAction,
             selection: decorateAction(selectionMark),
@@ -6577,12 +6735,12 @@ class _SeriesVolumeRow extends StatelessWidget {
     if (selected != null) return card;
 
     Future<void> openMenu(Offset position) async {
-      final value = await showLibraryContextMenu(
+      final command = await showLibraryContextMenu(
         context,
         position,
         _menuItems(context),
       );
-      if (context.mounted && value != null) _select(context, value);
+      if (context.mounted) command?.run?.call();
     }
 
     return GestureDetector(
@@ -6722,139 +6880,69 @@ class _SeriesVolumeRow extends StatelessWidget {
     );
   }
 
-  void _select(BuildContext context, String value) {
-    switch (value) {
-      case 'shelf':
-        onBookShelves();
-      case 'toggleRead':
-        onToggleRead();
-      case 'edition':
-        onEdition();
-      case 'series':
-        onMove();
-      case 'folderSettings':
-        onFolderSettings?.call();
-      case 'remark':
-        onRemark?.call();
-      case 'personalReview':
-        onReview?.call();
-      case 'renameVolume':
-        onRenameVolume?.call();
-      case 'editorial':
-        onEditEditorial?.call();
-      case 'sendKindle':
-        onSendToKindle?.call();
-      case 'uploadBaidu':
-        onUpload?.call();
-      case 'bookMetadata':
-        showBookMetadata(
-          context,
-          entry,
-          openDocument: openMetadataDocument,
-          onEditEditorial: onEditEditorial,
-          loadMetadata: loadMetadata,
-          loadFilePaths: loadFilePaths,
-          covers: covers,
-        );
-      case 'cropCover':
-        onCropCover?.call();
-      case 'resetCover':
-        onResetCover?.call();
-      case 'volumeChapters':
-        onShowChapters?.call();
-      case 'relocateRemote':
-        remoteRelocationAction?.call(entry)?.run();
-      case copyResourceUri:
-      case copyResourceMarkdown:
-        copyDocumentResourceLink(
-          context,
-          entry,
-          markdown: value == copyResourceMarkdown,
-        );
-      case 'removeLocal':
-        onRemoveLocal?.call();
-      case 'removeDownload':
-        onRemoveDownload?.call();
-      case 'permanentlyDelete':
-        onPermanentlyDelete?.call();
-    }
-  }
-
-  List<PopupMenuEntry<String>> _menuItems(BuildContext context) {
+  List<PopupMenuEntry<LibraryMenuCommand>> _menuItems(BuildContext context) {
     final id = entry.document.id;
     final canRemoveDownload =
         onRemoveDownload != null &&
         offline?.active != id &&
         offline?.status(id)?.ownsFinal == true;
-    return [
-      for (final item in [
-        (
-          'toggleRead',
-          entry.isRead ? '标为未读' : '标为已读',
-          CupertinoIcons.check_mark_circled,
-        ),
-        if (onShowChapters != null)
-          ('volumeChapters', '查看本卷目录…', CupertinoIcons.list_bullet),
-        if (onSendToKindle != null &&
-            availability == LibraryFileAvailability.readable)
-          ('sendKindle', '发送到 Kindle…', CupertinoIcons.paperplane),
-        ('shelf', '单本加入书架', CupertinoIcons.bookmark),
-        ('edition', '设置文件版本', CupertinoIcons.doc_on_doc),
-        ('series', '更改所属系列', CupertinoIcons.square_stack_3d_up),
-        if (onFolderSettings != null)
-          ('folderSettings', '所属文件夹设置…', CupertinoIcons.folder),
-        if (onRemark != null) ('remark', '卷册备注…', CupertinoIcons.text_bubble),
-        if (onReview != null) ('personalReview', '单本评价…', CupertinoIcons.star),
-        if (onRenameVolume != null)
-          ('renameVolume', '修改卷名…', CupertinoIcons.pencil),
-        if (onEditEditorial != null)
-          ('editorial', '整理章节与资料…', CupertinoIcons.doc_text),
-        if (onCropCover != null) ('cropCover', '裁剪单本封面…', CupertinoIcons.crop),
-        if (onResetCover != null && entry.publication.coverUri != null)
-          (
-            'resetCover',
-            hasHiddenPublicationVersions ? '恢复原漫画封面（同卷版本共用）' : '恢复原漫画封面',
-            CupertinoIcons.arrow_counterclockwise,
-          ),
+    final relocation = remoteRelocationAction?.call(entry);
+    final unsupported = DocumentCapabilities.all.unavailableReason(
+      entry.document.format,
+    );
+    final readable = availability == LibraryFileAvailability.readable;
+    return libraryBookMenuItems(
+      context,
+      entry,
+      actions: {
+        if (unsupported == null)
+          (readable ? LibraryBookAction.read : LibraryBookAction.status):
+              onOpen,
+        LibraryBookAction.chapters: ?onShowChapters,
+        LibraryBookAction.toggleRead: onToggleRead,
+        LibraryBookAction.shelf: onBookShelves,
         if (canShowBookMetadata(entry))
-          ('bookMetadata', '文件详情…', CupertinoIcons.info_circle),
-        if (Theme.of(context).platform == TargetPlatform.iOS &&
-            showUpload &&
-            onUpload != null)
-          ('uploadBaidu', '上传到百度网盘', CupertinoIcons.cloud_upload),
-        if (remoteRelocationAction?.call(entry) case final relocation?)
-          ('relocateRemote', relocation.label, CupertinoIcons.link),
-      ])
-        libraryContextMenuItem(value: item.$1, label: item.$2, icon: item.$3),
-      const PopupMenuDivider(),
-      ...resourceLinkMenuItems(
-        uriAction: copyResourceUri,
-        markdownAction: copyResourceMarkdown,
-        uriLabel: '复制单本首页链接',
-      ),
-      if (onRemoveLocal != null || canRemoveDownload) const PopupMenuDivider(),
-      if (canRemoveDownload)
-        libraryContextMenuItem(
-          value: 'removeDownload',
-          icon: CupertinoIcons.minus_circle,
-          label: '移除下载…',
+          LibraryBookAction.details: () => showBookMetadata(
+            context,
+            entry,
+            openDocument: openMetadataDocument,
+            onEditEditorial: onEditEditorial,
+            loadMetadata: loadMetadata,
+            loadFilePaths: loadFilePaths,
+            covers: covers,
+          ),
+        LibraryBookAction.download: ?onDownload,
+        if (readable && onSendToKindle != null)
+          LibraryBookAction.kindle: onSendToKindle!,
+        LibraryBookAction.edition: onEdition,
+        LibraryBookAction.rename: ?onRenameVolume,
+        LibraryBookAction.move: onMove,
+        LibraryBookAction.crop: ?onCropCover,
+        if (entry.publication.coverUri != null && onResetCover != null)
+          LibraryBookAction.resetCover: onResetCover!,
+        LibraryBookAction.remark: ?onRemark,
+        LibraryBookAction.review: ?onReview,
+        LibraryBookAction.editorial: ?onEditEditorial,
+        LibraryBookAction.location: ?bookFileLocationsAction(
+          context,
+          entry,
+          loadFilePaths: loadFilePaths,
         ),
-      if (onRemoveLocal != null)
-        libraryContextMenuItem(
-          value: 'removeLocal',
-          icon: CupertinoIcons.folder_badge_minus,
-          label: '删除本地文件…',
-        ),
-      if (onPermanentlyDelete != null) ...[
-        const PopupMenuDivider(),
-        libraryContextMenuItem(
-          value: 'permanentlyDelete',
-          icon: CupertinoIcons.trash,
-          label: '永久删除书库记录…',
-          foregroundColor: Theme.of(context).colorScheme.error,
-        ),
-      ],
-    ];
+        LibraryBookAction.folder: ?onFolderSettings,
+        if (showUpload) LibraryBookAction.upload: ?onUpload,
+        if (relocation != null) LibraryBookAction.relocate: relocation.run,
+        if (canRemoveDownload)
+          LibraryBookAction.removeDownload: onRemoveDownload!,
+        LibraryBookAction.removeLocal: ?onRemoveLocal,
+        LibraryBookAction.delete: ?onPermanentlyDelete,
+      },
+      labels: {
+        if (entry.isRead) LibraryBookAction.toggleRead: '标为未读',
+        if (hasHiddenPublicationVersions)
+          LibraryBookAction.resetCover: '恢复原漫画封面（同卷版本共用）',
+        if (relocation != null) LibraryBookAction.relocate: relocation.label,
+      },
+    );
   }
 }
 
@@ -6986,19 +7074,26 @@ class _LibraryOpeningRow extends StatelessWidget {
     required this.openingTitle,
     required this.onCancel,
     required this.children,
+    required this.includeStatusBarInset,
   });
 
   final String? openingTitle;
   final VoidCallback onCancel;
   final List<Widget> children;
+  final bool includeStatusBarInset;
 
   @override
-  Widget build(BuildContext context) => Stack(
-    fit: StackFit.expand,
-    children: [
-      Row(children: children),
-      if (openingTitle case final title?)
-        ReaderOpeningIndicator(title: title, onCancel: onCancel),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final workspace = Stack(
+      fit: StackFit.expand,
+      children: [
+        Row(children: children),
+        if (openingTitle case final title?)
+          ReaderOpeningIndicator(title: title, onCancel: onCancel),
+      ],
+    );
+    return includeStatusBarInset
+        ? SafeArea(bottom: false, left: false, right: false, child: workspace)
+        : workspace;
+  }
 }

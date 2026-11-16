@@ -64,6 +64,8 @@ void main() {
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
     await tester.longPress(find.byType(CNPosterCard));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('管理副本…'));
+    await tester.pumpAndSettle();
     expect(find.text('移除下载…'), findsNothing);
     expect(find.text('删除本地文件…'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -206,6 +208,8 @@ void main() {
 
       await tester.longPress(find.byKey(ValueKey(fixture.entry.document.id)));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('管理副本…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
       final deleted = _downloadDeleted(fixture);
@@ -259,6 +263,20 @@ void main() {
     await _goShelf(tester, '全部');
     await tester.tap(find.byType(CNPosterCard));
     await tester.pumpAndSettle();
+
+    final firstVolume = find.byKey(ValueKey(ids.first));
+    await tester.longPress(firstVolume);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('离线下载…'));
+    await tester.pumpAndSettle();
+    final downloadPanel = find.widgetWithText(Dialog, '离线下载');
+    expect(
+      find.descendant(of: downloadPanel, matching: find.text('加入队列')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(queue.items, isEmpty);
 
     Future<void> selectBoth() async {
       await tester.tap(find.byTooltip('多选'));
@@ -352,6 +370,8 @@ Iterable<DocumentId> _visibleFiles(WidgetTester tester) => tester
 
 Future<void> _singleMenu(WidgetTester tester, String action) async {
   await tester.longPress(find.byType(CNPosterCard));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('管理副本…'));
   await tester.pumpAndSettle();
   await tester.tap(find.text(action));
   await tester.pumpAndSettle();

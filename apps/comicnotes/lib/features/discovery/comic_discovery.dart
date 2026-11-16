@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import '../library/edition_tags.dart';
 import '../library/import_title.dart';
 import '../library/volume_display_name.dart';
 import '../sources/source_errors.dart';
@@ -14,6 +15,8 @@ import 'discovery_store.dart';
 import 'scan_report.dart';
 import 'series_metadata.dart';
 import 'wikipedia_publication_service.dart';
+
+typedef _ScanEdition = ({EditionIdentity identity, String? recorded});
 
 class ScanItem {
   ScanItem(this.data);
@@ -37,6 +40,17 @@ class ScanItem {
   bool get pending => !isMissing && (state == 'pending' || state == 'conflict');
 
   DateTime? _date(String key) => DateTime.tryParse(data[key] as String? ?? '');
+
+  _ScanEdition get _scanEdition {
+    final recorded = edition;
+    return (
+      recorded: recorded,
+      identity: editionIdentityForSource(
+        recorded,
+        fileName: data['editionManual'] == true ? null : name,
+      ),
+    );
+  }
 }
 
 class ComicDiscovery extends ChangeNotifier {
@@ -202,6 +216,9 @@ class ComicDiscovery extends ChangeNotifier {
       final pending = items(
         root.id,
       ).where((i) => i.pending && seen.contains(i.locator)).toList();
+      final editions = {
+        for (final item in pending) item.locator: item._scanEdition,
+      };
       for (final item in pending) {
         if (item.number != null &&
             pending.any(
@@ -209,7 +226,10 @@ class ComicDiscovery extends ChangeNotifier {
                   other.locator != item.locator &&
                   other.series == item.series &&
                   other.number == item.number &&
-                  _sameEdition(other.edition, item.edition),
+                  _sameEdition(
+                    editions[other.locator]!,
+                    editions[item.locator]!,
+                  ),
             )) {
           item.data['state'] = 'conflict';
           item.data['message'] = '同卷号存在其他文件，请确认版本或分组。';
@@ -371,17 +391,34 @@ class ComicDiscovery extends ChangeNotifier {
     return data;
   }
 
-  bool _sameEdition(String? a, String? b) =>
-      a == null ||
-      b == null ||
-      normalizeDocumentEdition(a) == normalizeDocumentEdition(b);
+  bool _sameEdition(_ScanEdition a, _ScanEdition b) {
+    if (a.identity.labels.isEmpty ||
+        b.identity.labels.isEmpty ||
+        listEquals(a.identity.labels, b.identity.labels)) {
+      return true;
+    }
+    // A remote file's region label may be its only hint until preparation
+    // exposes the publisher. Retain the match on identical recorded labels.
+    return (a.identity.publisher == null) != (b.identity.publisher == null) &&
+        a.recorded != null &&
+        b.recorded != null &&
+        !a.identity.labels.contains('民间') &&
+        !b.identity.labels.contains('民间') &&
+        normalizeDocumentEdition(a.recorded) ==
+            normalizeDocumentEdition(b.recorded);
+  }
+
   bool _conflict(ComicRoot root, ScanItem item, String target) {
     if (item.number == null) return false;
+    final edition = item._scanEdition;
     if (catalog.entries.any(
       (e) =>
           e.series.id.value == target &&
           volumeNumber(e) == item.number &&
-          _sameEdition(fileEdition(e), item.edition) &&
+          _sameEdition((
+            recorded: fileEdition(e),
+            identity: editionIdentityForEntry(e),
+          ), edition) &&
           (e.replica?.sourceId.value != root.sourceId ||
               e.replica?.locator.value != item.locator),
     )) {
@@ -392,7 +429,7 @@ class ComicDiscovery extends ChangeNotifier {
           other.locator != item.locator &&
           other.pending &&
           other.number == item.number &&
-          _sameEdition(other.edition, item.edition) &&
+          _sameEdition(other._scanEdition, edition) &&
           (other.target ?? store.rule(root.id, other.ruleKey)) == target,
     );
   }

@@ -223,7 +223,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(_card(_title(48)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('回顾当前结果'));
+      await tester.tap(find.byTooltip('更多笔记操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('回顾当前结果'));
       await tester.pumpAndSettle();
       expect(find.text('回顾 49 / 50'), findsOneWidget);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
@@ -295,9 +297,9 @@ void main() {
     await tester.enterText(find.byKey(_bodyKey), '发布前未保存的草稿');
 
     Future<void> openPublish() async {
-      await tester.tap(find.byTooltip('导出当前结果（2）'));
+      await tester.tap(find.byTooltip('导出笔记'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('发布到作品随记…'));
+      await tester.tap(find.text('追加到作品随记…'));
       await tester.pumpAndSettle();
     }
 
@@ -349,9 +351,9 @@ void main() {
     await tester.tap(find.byType(Checkbox).at(1));
     await tester.pumpAndSettle();
     expect(find.text('已选 2 则'), findsOneWidget);
-    await tester.tap(find.byTooltip('批量标签'));
+    await tester.tap(find.byTooltip('整理已选笔记'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('添加标签'));
+    await tester.tap(find.text('添加标签…'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byKey(_tagsKey), '新标签');
     await tester.tap(find.widgetWithText(FilledButton, '添加标签'));
@@ -573,7 +575,7 @@ void main() {
       await tester.tap(find.byType(Checkbox).at(0));
       await tester.tap(find.byType(Checkbox).at(1));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('删除所选…'));
+      await tester.tap(find.text('移入回收站…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('移入回收站'));
       await tester.pumpAndSettle();
@@ -648,7 +650,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Checkbox).first);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('批量整理状态'));
+      await tester.tap(find.byTooltip('整理已选笔记'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('标为已整理'));
       await tester.pumpAndSettle();
@@ -840,7 +842,9 @@ void _viewport(WidgetTester tester, {Size size = const Size(1320, 900)}) {
 }
 
 Future<void> _listView(WidgetTester tester) async {
-  await tester.tap(find.byTooltip('笔记显示方式'));
+  await tester.tap(find.byTooltip('显示'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.byTooltip('笔记布局'));
   await tester.pumpAndSettle();
   await tester.tap(
     find
@@ -850,6 +854,8 @@ Future<void> _listView(WidgetTester tester) async {
         )
         .last,
   );
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('完成'));
   await tester.pumpAndSettle();
 }
 

@@ -1,7 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
-import '../library/document_edition_editor.dart' show fileEdition;
+import '../library/edition_tags.dart' show editionIdentityLabel;
 import '../library/import_title.dart' show ImportTitle;
 import '../library/publication_names.dart' show publicationFullName;
 import '../library/volume_display_name.dart'
@@ -134,8 +134,7 @@ class ReaderVolumeTarget {
   }
 }
 
-String? readerVolumeEdition(LibraryEntry entry) =>
-    normalizeDocumentEdition(fileEdition(entry));
+String? readerVolumeEdition(LibraryEntry entry) => editionIdentityLabel(entry);
 
 // Older imports used the same filename for the volume and its document.
 // Reuse its display hint without treating it as a confirmed reading order.

@@ -8,11 +8,10 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart';
 import 'book_metadata.dart';
-import 'document_edition_editor.dart';
 import 'edition_tags.dart';
+import 'library_book_menu.dart';
 import 'library_context_menu.dart';
 import 'library_file_locations.dart';
-import 'library_resource_link_menu.dart';
 import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
@@ -31,6 +30,7 @@ class SingleBookView extends StatelessWidget {
     this.onEditEditorial,
     this.onReview,
     this.onSendToKindle,
+    this.downloadAction,
     this.onRemark,
     this.onFolderSettings,
     required this.listView,
@@ -74,6 +74,7 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final ValueChanged<LibraryEntry>? onReview, onSendToKindle;
+  final VoidCallback? Function(LibraryEntry)? downloadAction;
   final ValueChanged<LibraryEntry>? onRemark;
   final ValueChanged<LibraryEntry>? onFolderSettings;
   final List<LibraryEntry> entries;
@@ -247,7 +248,7 @@ class SingleBookView extends StatelessWidget {
             column: LibraryListColumn.edition,
             width: 112,
             minTableWidth: 460,
-            value: (entry) => fileEdition(entry) ?? '—',
+            value: (entry) => editionIdentityLabel(entry) ?? '—',
             buildValue: (entry) {
               final tags = editionLabelsForEntry(entry);
               return tags.isEmpty
@@ -362,12 +363,12 @@ class SingleBookView extends StatelessWidget {
 
   Widget _menu(BuildContext context, LibraryEntry entry) => CNGlass(
     background: false,
-    child: CNPopupMenuButton<String>(
+    child: CNPopupMenuButton<LibraryMenuCommand>(
       tooltip: '单本操作',
       padding: EdgeInsets.zero,
       icon: const Icon(CupertinoIcons.ellipsis, size: 16),
       itemBuilder: (_) => _menuItems(context, entry),
-      onSelected: (value) => _selectAction(context, entry, value),
+      onSelected: (command) => command.run?.call(),
     ),
   );
 
@@ -376,179 +377,86 @@ class SingleBookView extends StatelessWidget {
     LibraryEntry entry,
     Offset point,
   ) async {
-    final value = await showLibraryContextMenu(
+    final command = await showLibraryContextMenu(
       context,
       point,
       _menuItems(context, entry),
     );
-    if (context.mounted && value != null) _selectAction(context, entry, value);
+    if (context.mounted) command?.run?.call();
   }
 
-  List<PopupMenuEntry<String>> _menuItems(
+  List<PopupMenuEntry<LibraryMenuCommand>> _menuItems(
     BuildContext context,
     LibraryEntry entry,
-  ) => [
-    libraryContextMenuItem(
-      value: 'read',
-      icon: _unavailable(entry)
-          ? CupertinoIcons.info_circle
-          : CupertinoIcons.book,
-      label: _unavailable(entry) ? '查看文件状态' : '打开阅读',
-    ),
-    if (onSendToKindle != null && !_unavailable(entry))
-      libraryContextMenuItem(
-        value: 'sendKindle',
-        icon: CupertinoIcons.paperplane,
-        label: '发送到 Kindle…',
-      ),
-    if (onToggleRead != null)
-      libraryContextMenuItem(
-        value: 'toggleRead',
-        icon: CupertinoIcons.check_mark_circled,
-        label: entry.isRead ? '标为未读' : '标为已读',
-      ),
-    if (onToggleWantToRead != null)
-      libraryContextMenuItem(
-        value: 'wantToRead',
-        icon: CupertinoIcons.bookmark,
-        label: wantToRead.contains(entry.series.id) ? '移出欲读清单' : '加入欲读清单',
-      ),
-    libraryContextMenuItem(
-      value: 'shelves',
-      icon: CupertinoIcons.bookmark,
-      label: '加入书架…',
-    ),
-    libraryContextMenuItem(
-      value: 'details',
-      icon: CupertinoIcons.square_stack_3d_up,
-      label: '查看所属系列',
-    ),
-    if (openMetadataDocument != null && canShowBookMetadata(entry))
-      libraryContextMenuItem(
-        value: 'bookMetadata',
-        icon: CupertinoIcons.info_circle,
-        label: '文件详情…',
-      ),
-    if (onFolderSettings != null)
-      libraryContextMenuItem(
-        value: 'folderSettings',
-        icon: CupertinoIcons.folder,
-        label: '所属文件夹设置…',
-      ),
-    if (onRemark != null)
-      libraryContextMenuItem(
-        value: 'remark',
-        icon: CupertinoIcons.text_bubble,
-        label: '卷册备注…',
-      ),
-    if (onReview != null)
-      libraryContextMenuItem(
-        value: 'personalReview',
-        icon: CupertinoIcons.star,
-        label: '单本评价…',
-      ),
-    if (onRenameVolume != null)
-      libraryContextMenuItem(
-        value: 'renameVolume',
-        icon: CupertinoIcons.pencil,
-        label: '修改卷名…',
-      ),
-    if (onEditEditorial != null)
-      libraryContextMenuItem(
-        value: 'editorial',
-        icon: CupertinoIcons.doc_text,
-        label: '整理章节与资料…',
-      ),
-    if (onCropCover != null)
-      libraryContextMenuItem(
-        value: 'cropCover',
-        icon: CupertinoIcons.crop,
-        label: '裁剪单本封面…',
-      ),
-    if (onResetCover != null && entry.publication.coverUri != null)
-      libraryContextMenuItem(
-        value: 'resetCover',
-        icon: CupertinoIcons.arrow_counterclockwise,
-        label: '恢复原漫画封面',
-      ),
-    if (remoteRelocationAction?.call(entry) case final relocation?)
-      libraryContextMenuItem(
-        value: 'relocateRemote',
-        icon: CupertinoIcons.link,
-        label: relocation.label,
-      ),
-    const PopupMenuDivider(),
-    ...resourceLinkMenuItems(
-      uriAction: copyResourceUri,
-      markdownAction: copyResourceMarkdown,
-      uriLabel: '复制单本首页链接',
-    ),
-    if ((downloaded.contains(entry.document.id) && onRemoveDownload != null) ||
-        (imported.contains(entry.document.id) && onRemoveLocal != null))
-      const PopupMenuDivider(),
-    if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
-      libraryContextMenuItem(
-        value: 'removeDownload',
-        icon: CupertinoIcons.minus_circle,
-        label: '移除下载…',
-      ),
-    if (imported.contains(entry.document.id) && onRemoveLocal != null)
-      libraryContextMenuItem(
-        value: 'removeLocal',
-        icon: CupertinoIcons.folder_badge_minus,
-        label: '删除本地文件…',
-      ),
-    if (onPermanentlyDelete != null) ...[
-      const PopupMenuDivider(),
-      libraryContextMenuItem(
-        value: 'permanentlyDelete',
-        icon: CupertinoIcons.trash,
-        label: '永久删除书库记录…',
-        foregroundColor: Theme.of(context).colorScheme.error,
-      ),
-    ],
-  ];
-
-  void _selectAction(BuildContext context, LibraryEntry entry, String value) {
-    if (value == 'read') onRead(entry);
-    if (value == 'sendKindle') onSendToKindle?.call(entry);
-    if (value == 'toggleRead') onToggleRead?.call(entry);
-    if (value == 'wantToRead') onToggleWantToRead?.call(entry);
-    if (value == 'shelves') onShelves(entry);
-    if (value == 'details') onDetails(entry);
-    if (value == 'folderSettings') onFolderSettings?.call(entry);
-    if (value == 'remark') onRemark?.call(entry);
-    if (value == 'personalReview') onReview?.call(entry);
-    if (value == 'renameVolume') onRenameVolume?.call(entry);
-    if (value == 'editorial') onEditEditorial?.call(entry);
-    if (value == 'cropCover') onCropCover?.call(entry);
-    if (value == 'resetCover') onResetCover?.call(entry);
-    if (value == 'relocateRemote') remoteRelocationAction?.call(entry)?.run();
-    if (value == 'bookMetadata' && openMetadataDocument != null) {
-      showBookMetadata(
-        context,
-        entry,
-        openDocument: openMetadataDocument!,
-        onEditEditorial: onEditEditorial == null
-            ? null
-            : () => onEditEditorial!(entry),
-        loadMetadata: loadMetadata,
-        loadFilePaths: loadFilePaths == null
-            ? null
-            : () => loadFilePaths!(entry),
-        covers: covers,
-      );
-    }
-    if (value == copyResourceUri || value == copyResourceMarkdown) {
-      copyDocumentResourceLink(
-        context,
-        entry,
-        markdown: value == copyResourceMarkdown,
-      );
-    }
-    if (value == 'removeDownload') onRemoveDownload?.call(entry);
-    if (value == 'removeLocal') onRemoveLocal?.call(entry);
-    if (value == 'permanentlyDelete') onPermanentlyDelete?.call(entry);
+  ) {
+    final relocation = remoteRelocationAction?.call(entry);
+    return libraryBookMenuItems(
+      context,
+      entry,
+      actions: {
+        (_unavailable(entry)
+            ? LibraryBookAction.status
+            : LibraryBookAction.read): () =>
+            onRead(entry),
+        if (onToggleRead case final action?)
+          LibraryBookAction.toggleRead: () => action(entry),
+        LibraryBookAction.shelf: () => onShelves(entry),
+        if (onToggleWantToRead case final action?)
+          LibraryBookAction.want: () => action(entry),
+        LibraryBookAction.seriesDetails: () => onDetails(entry),
+        if (openMetadataDocument != null && canShowBookMetadata(entry))
+          LibraryBookAction.details: () => showBookMetadata(
+            context,
+            entry,
+            openDocument: openMetadataDocument!,
+            onEditEditorial: onEditEditorial == null
+                ? null
+                : () => onEditEditorial!(entry),
+            loadMetadata: loadMetadata,
+            loadFilePaths: loadFilePaths == null
+                ? null
+                : () => loadFilePaths!(entry),
+            covers: covers,
+          ),
+        if (onSendToKindle != null && !_unavailable(entry))
+          LibraryBookAction.kindle: () => onSendToKindle!(entry),
+        LibraryBookAction.download: ?downloadAction?.call(entry),
+        if (onRenameVolume case final action?)
+          LibraryBookAction.rename: () => action(entry),
+        if (onCropCover case final action?)
+          LibraryBookAction.crop: () => action(entry),
+        if (onResetCover != null && entry.publication.coverUri != null)
+          LibraryBookAction.resetCover: () => onResetCover!(entry),
+        if (onRemark case final action?)
+          LibraryBookAction.remark: () => action(entry),
+        if (onReview case final action?)
+          LibraryBookAction.review: () => action(entry),
+        if (onEditEditorial case final action?)
+          LibraryBookAction.editorial: () => action(entry),
+        LibraryBookAction.location: ?bookFileLocationsAction(
+          context,
+          entry,
+          loadFilePaths: loadFilePaths == null
+              ? null
+              : () => loadFilePaths!(entry),
+        ),
+        if (onFolderSettings case final action?)
+          LibraryBookAction.folder: () => action(entry),
+        if (relocation != null) LibraryBookAction.relocate: relocation.run,
+        if (downloaded.contains(entry.document.id) && onRemoveDownload != null)
+          LibraryBookAction.removeDownload: () => onRemoveDownload!(entry),
+        if (imported.contains(entry.document.id) && onRemoveLocal != null)
+          LibraryBookAction.removeLocal: () => onRemoveLocal!(entry),
+        if (onPermanentlyDelete case final action?)
+          LibraryBookAction.delete: () => action(entry),
+      },
+      labels: {
+        if (entry.isRead) LibraryBookAction.toggleRead: '标为未读',
+        if (wantToRead.contains(entry.series.id))
+          LibraryBookAction.want: '移出欲读清单',
+        if (relocation != null) LibraryBookAction.relocate: relocation.label,
+      },
+    );
   }
 }
 

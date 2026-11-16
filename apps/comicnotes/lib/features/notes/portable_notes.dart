@@ -6,6 +6,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 
 import 'note_attachments.dart';
+import 'note_export_directory.dart';
 import 'note_export_service.dart';
 
 typedef PortableNoteReplace =
@@ -39,7 +40,7 @@ final class PortableNotesWriter {
     required this.folder,
     required this.attachments,
     required this.replaceIfMatches,
-    List<String> directory = const ['漫笺笔记'],
+    List<String> directory = const [portableNotesFolderName],
   }) : directory = List.unmodifiable(directory) {
     if (directory.any(
       (segment) =>
@@ -68,8 +69,11 @@ final class PortableNotesWriter {
     String? edition,
     String? fingerprint,
   }) async {
-    final key = _sha(utf8.encode(note.id.value));
-    final path = List<String>.unmodifiable([...directory, 'note-$key.md']);
+    final key = portableNoteKey(note.id);
+    final path = List<String>.unmodifiable([
+      ...directory,
+      portableNoteFilename(key),
+    ]);
     PortableNoteWriteResult result(PortableNoteWriteStatus status) =>
         PortableNoteWriteResult(status, path);
     if (note.deletedAt != null) {

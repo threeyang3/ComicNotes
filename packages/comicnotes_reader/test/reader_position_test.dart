@@ -48,7 +48,8 @@ void main() {
       reason: 'Resize should preserve the source pixels under the viewport.',
     );
 
-    await _choose(tester, '阅读布局', '画面调整…');
+    await tester.tap(find.byTooltip('画面'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('适合高度'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('完成'));
@@ -57,9 +58,9 @@ void main() {
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .04),
     );
-    await _choose(tester, '阅读布局', '水平翻页');
+    await _choose(tester, '阅读', '水平翻页');
     expect(_imageFor(document.bytes.first), findsOneWidget);
-    await _choose(tester, '阅读布局', '连续滚动');
+    await _choose(tester, '阅读', '连续滚动');
     expect(
       _sourcePointAtCenter(tester, document.bytes.first).dy,
       closeTo(before.dy, .05),
@@ -183,7 +184,7 @@ void main() {
       ),
     );
 
-    await _choose(tester, '阅读布局', '水平翻页');
+    await _choose(tester, '阅读', '水平翻页');
     expect(find.text('1 / 3'), findsOneWidget);
     _visibleImageCenter(tester, document.bytes.first);
     expect(tester.takeException(), isNull);
@@ -255,7 +256,7 @@ void main() {
       final point = _sourcePointAtCenter(tester, document.bytes[2]);
       expect(point.dy, closeTo(.5, .025));
 
-      await _choose(tester, '阅读布局', '连续滚动');
+      await _choose(tester, '阅读', '连续滚动');
       expect(find.text('3 / 3'), findsOneWidget);
       expect(_imageFor(document.bytes[2]), findsOneWidget);
       expect(
@@ -351,7 +352,7 @@ void main() {
       ),
     );
     await _settleImages(tester);
-    await _choose(tester, '阅读布局', '双页');
+    await _choose(tester, '阅读', '双页');
     expect(find.text('2-3 / 3'), findsOneWidget);
     _visibleImageCenter(tester, document.bytes[1]);
 
@@ -366,7 +367,7 @@ void main() {
 
     await tester.tapAt(_visibleImageCenter(tester, document.bytes[2]));
     await tester.pumpAndSettle();
-    await _choose(tester, '阅读布局', '单页');
+    await _choose(tester, '阅读', '单页');
     expect(find.text('3 / 3'), findsOneWidget);
     _visibleImageCenter(tester, document.bytes[2]);
     expect(pages, isEmpty);
@@ -396,8 +397,8 @@ void main() {
         ),
       );
       await _settleImages(tester);
-      await _choose(tester, '阅读布局', '双页');
-      await _choose(tester, '阅读布局', '宽页分半阅读');
+      await _choose(tester, '阅读', '双页');
+      await _choose(tester, '阅读', '宽页分半阅读');
       expect(find.text('3 / 3'), findsOneWidget);
       final wide = _paintedImage(tester, document.bytes[2]);
       final right = wide.localToGlobal(
@@ -406,7 +407,7 @@ void main() {
       await tester.tapAt(right);
       await tester.pumpAndSettle();
 
-      await _choose(tester, '阅读布局', '单页');
+      await _choose(tester, '阅读', '单页');
       expect(find.text('3b / 3'), findsOneWidget);
       final region = _visibleRegion(tester);
       expect(region.left, closeTo(.4, .0001));
@@ -436,17 +437,17 @@ void main() {
       ),
     );
     await _settleImages(tester);
-    await _choose(tester, '阅读布局', '宽页分半阅读');
+    await _choose(tester, '阅读', '宽页分半阅读');
     expect(find.text('1a / 2'), findsOneWidget);
     await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 2'), findsOneWidget);
     expect(_visibleRegion(tester).left, closeTo(.4, .0001));
 
-    await _choose(tester, '阅读布局', '宽页分半阅读');
+    await _choose(tester, '阅读', '宽页分半阅读');
     expect(find.text('1 / 2'), findsOneWidget);
     expect(_visibleRegion(tester).toJson(), region.toJson());
-    await _choose(tester, '阅读布局', '宽页分半阅读');
+    await _choose(tester, '阅读', '宽页分半阅读');
     expect(find.text('1b / 2'), findsOneWidget);
     final restored = _visibleRegion(tester);
     expect(restored.left, closeTo(.4, .0001));
@@ -489,7 +490,7 @@ void main() {
       ),
     );
     await _settleImages(tester);
-    await _choose(tester, '阅读布局', '宽页分半阅读');
+    await _choose(tester, '阅读', '宽页分半阅读');
     await tester.tap(find.byTooltip('下一页'));
     await tester.pumpAndSettle();
     expect(find.text('1b / 2'), findsOneWidget);
@@ -506,7 +507,8 @@ void main() {
     final draftField = find.byKey(const ValueKey('preview-test-draft'));
     await tester.enterText(draftField, '保留输入');
 
-    await _choose(tester, '阅读布局', '画面调整…');
+    await tester.tap(find.byTooltip('画面'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('放大'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('完成'));
@@ -520,7 +522,7 @@ void main() {
     final pageReads = document.readPages.where((page) => page == 0).length;
     final savedPreferences = preferences.length;
 
-    await _choose(tester, '分享', '仅放大查看');
+    await _choose(tester, '画面', '整页预览…');
     await _settleImages(tester);
     // The active page was painted as a split slice before the preview.
     // The preview should paint its full 2:1 original, without another read.
@@ -541,7 +543,7 @@ void main() {
     expect(preview, findsNothing);
     expect(editing, same(draft));
 
-    await _choose(tester, '分享', '仅放大查看');
+    await _choose(tester, '画面', '整页预览…');
     await _settleImages(tester);
     await tester.tap(find.byTooltip('关闭整页预览'));
     await _settleImages(tester);
@@ -602,6 +604,10 @@ Future<void> _choose(WidgetTester tester, String menu, String label) async {
   await tester.ensureVisible(item);
   await tester.tap(item);
   await _settleImages(tester);
+  if (menu == '阅读') {
+    await tester.tap(find.text('完成'));
+    await _settleImages(tester);
+  }
 }
 
 void _viewport(WidgetTester tester) {

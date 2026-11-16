@@ -1,1 +1,1 @@
-enum SettingsCategory { general, reading, accounts, data }
+enum SettingsCategory { general, reading, accounts, data, shortcuts }

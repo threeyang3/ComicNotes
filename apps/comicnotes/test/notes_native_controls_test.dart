@@ -184,9 +184,14 @@ void main() {
     for (final label in ['来源范围', '内容类型', '排序', '标签匹配方式']) {
       expect(find.byTooltip(label).hitTestable(), findsOneWidget);
     }
-    await tester.tap(find.byTooltip('导出当前结果（1）'));
+    await tester.tap(find.byTooltip('导出笔记'));
     await tester.pumpAndSettle();
-    for (final label in ['Markdown 与原图…', 'HTML 图文快照…', '导入 Eagle…']) {
+    for (final label in [
+      '导出 Markdown 与原图快照…',
+      '增量导出到 Obsidian…',
+      '导出 HTML 图文快照…',
+      '导入到 Eagle…',
+    ]) {
       expect(find.text(label), findsOneWidget);
     }
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -227,7 +232,7 @@ void main() {
     await tester.tap(find.byTooltip('回收站'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('返回笔记'), findsOneWidget);
-    expect(find.byTooltip('笔记管理'), findsOneWidget);
+    expect(find.byTooltip('回收站管理'), findsOneWidget);
     expect(find.text('回收站为空'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -271,8 +276,8 @@ void main() {
       await tester.pumpAndSettle();
 
       for (final (label, extension, saved) in [
-        ('Markdown 与原图…', 'md', true),
-        ('HTML 图文快照…', 'html', false),
+        ('导出 Markdown 与原图快照…', 'md', true),
+        ('导出 HTML 图文快照…', 'html', false),
       ]) {
         Directory? stage;
         messenger.setMockMethodCallHandler(channel, (call) async {
@@ -315,7 +320,7 @@ void main() {
           return saved;
         });
 
-        await tester.tap(find.byTooltip('导出当前结果（1）'));
+        await tester.tap(find.byTooltip('导出笔记'));
         await tester.pumpAndSettle();
         await tester.tap(find.text(label));
         final result = find.textContaining(saved ? '已导出 1 则笔记' : '已取消导出');
@@ -333,6 +338,151 @@ void main() {
         expect(stage, isNotNull);
         expect(stage!.existsSync(), isFalse);
       }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'Obsidian export uses the selected folder and skips old notes on repeat',
+    (tester) async {
+      final destination = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('manjian-obsidian-export-test-'),
+      ))!;
+      addTearDown(() => destination.delete(recursive: true));
+      const channel = MethodChannel('comicnotes/file-access');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      var releases = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pickFolder':
+            return {
+              'paths': [destination.path],
+              'lease': 'test-lease',
+            };
+          case 'release':
+            expect(call.arguments, 'test-lease');
+            releases++;
+            return null;
+          default:
+            throw UnsupportedError(call.method);
+        }
+      });
+
+      final note = Annotation(
+        id: 'obsidian-note',
+        documentId: 'obsidian-doc',
+        pageId: 'obsidian-page',
+        kind: AnnotationKind.pageNote,
+        body: '首次导出的摘录',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NotesGallery(
+              catalog: MemoryLibraryCatalog(),
+              store: MemoryAnnotationStore([note]),
+              openDocument: (_) async => throw StateError('offline'),
+              attachments: const _PreviewAttachment(),
+              onRead: (_, _) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (final (added, skipped) in [(1, 0), (0, 1)]) {
+        await tester.tap(find.byTooltip('导出笔记'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('增量导出到 Obsidian…'));
+        final feedback = find.textContaining(
+          'Obsidian：新增 $added 则，跳过已有 $skipped 则',
+        );
+        for (
+          var attempt = 0;
+          attempt < 200 && feedback.evaluate().isEmpty;
+          attempt++
+        ) {
+          await tester.pump(const Duration(milliseconds: 16));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
+        expect(feedback, findsOneWidget);
+        await tester.pumpAndSettle();
+      }
+      expect(destination.listSync().whereType<Directory>(), hasLength(1));
+      expect(releases, 2);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
+
+  testWidgets(
+    'compact iPad notes show export scope and keep touch copy and selection',
+    (tester) async {
+      tester.view.physicalSize = const Size(480, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final messenger = tester.binding.defaultBinaryMessenger;
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      final note = Annotation(
+        id: 'touch-note',
+        documentId: 'touch-document',
+        pageId: 'touch-page',
+        kind: AnnotationKind.pageNote,
+        body: '可通过触屏复制回源链接',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: NotesGallery(
+              catalog: MemoryLibraryCatalog(),
+              store: MemoryAnnotationStore([note]),
+              openDocument: (_) async => throw StateError('offline'),
+              attachments: const _PreviewAttachment(),
+              onRead: (_, _) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('notes-export-menu')));
+      await tester.pumpAndSettle();
+      expect(find.text('导出 · 全部 1 则笔记'), findsOneWidget);
+      expect(find.text('增量导出到 Obsidian…'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      final card = find.byKey(const ValueKey('note-card-touch-note'));
+      await tester.longPress(card);
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 则'), findsOneWidget);
+      await tester.tap(find.text('完成选择'));
+      await tester.pumpAndSettle();
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多笔记操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('复制回源链接'));
+      await tester.pumpAndSettle();
+      expect(Uri.parse(copied!).queryParameters['annotation'], note.id.value);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

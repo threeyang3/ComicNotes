@@ -92,7 +92,7 @@ Future<void> showNativeNoteFilters({
               for (final page in reference.pages) page.id: page.label,
             })
           else
-            {'label': '在笔记详情中选择「以此出处筛选」可指定页面。'},
+            {'label': '在笔记详情的更多操作中选择「仅看此页的笔记」。'},
       ],
       {'type': 'heading', 'label': '内容'},
       choice('kind', '内容类型', current.kind, {

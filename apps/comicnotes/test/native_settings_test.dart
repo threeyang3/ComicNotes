@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/app_shortcuts.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
@@ -70,6 +71,49 @@ void main() {
   Future<Map<dynamic, dynamic>> change(String key, Object value) async =>
       (await native('change', {'key': key, 'value': value})) as Map;
 
+  test(
+    'native shortcut changes validate, persist and restore defaults',
+    () async {
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      await controller!.show(category: SettingsCategory.shortcuts);
+      final first = calls.single.arguments as Map;
+      expect(first['initialCategory'], 'shortcuts');
+      expect(first['shortcut.search'], '⇧⌘F');
+      expect(first['shortcut.nextPage'], contains('Page Down'));
+
+      final changed = await change('shortcut.nextPage', 'shift+j');
+      expect(changed['shortcut.nextPage'], '⇧J');
+      await expectLater(
+        change('shortcut.previousPage', 'shift+j'),
+        throwsA(
+          isA<PlatformException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_setting',
+          ),
+        ),
+      );
+      final disabled = await change('shortcut.search', 'disabled');
+      expect(disabled['shortcut.search'], '未设定');
+      final loaded = AppPreferencesStore(
+        file: File('${directory.path}/app.json'),
+      );
+      addTearDown(loaded.dispose);
+      expect(loaded.value.shortcuts, {
+        AppShortcut.nextPage: 'shift+j',
+        AppShortcut.search: 'disabled',
+      });
+      final menu = AppShortcut.nativeMenu(loaded.value.shortcuts);
+      expect(menu['search'], containsPair('key', ''));
+      expect(menu['settings'], containsPair('key', ','));
+      final restored = await change('shortcut.nextPage', 'default');
+      expect(restored['shortcut.nextPage'], contains('Page Down'));
+    },
+  );
+
   test('native presentation and reopen use current saved snapshots', () async {
     controller = NativeSettingsController(
       appPreferences: app,
@@ -88,6 +132,7 @@ void main() {
     expect(first['seriesReadingStatusSource'], 'local');
     expect(first['showPublicationStatusOnCovers'], isTrue);
     expect(first['libraryCoverWidth'], 160);
+    expect(first['homeLayout'], 'coverShelves');
     expect(first['seriesVolumesPerPage'], 10);
     expect(first['seriesVolumeLayout'], 'adaptive');
     expect(first['seriesDescriptionPosition'], 'aboveVolumes');
@@ -176,6 +221,7 @@ void main() {
     // AppKit numeric popups retain numeric representedObject values, while
     // named layout/placement options use their shared serialized enum names.
     await change('libraryCoverWidth', 240);
+    await change('homeLayout', 'compactList');
     await change('homeCoverWidth', 128);
     await change('showHomeComicTitles', false);
     await change('sidebarIconsOnly', true);
@@ -193,6 +239,7 @@ void main() {
     await change('seriesDescriptionPosition', 'belowVolumes');
     final saved = await change('seriesResourceOverviewPosition', 'hidden');
     expect(saved['libraryCoverWidth'], 240);
+    expect(saved['homeLayout'], 'compactList');
     expect(saved['homeCoverWidth'], 128);
     expect(saved['showHomeComicTitles'], isFalse);
     expect(saved['sidebarIconsOnly'], isTrue);
@@ -211,12 +258,25 @@ void main() {
     expect(lagoon['label'], '青瓷');
     expect(lagoon['lightCanvas'], 'eaf5f3');
     expect(lagoon['darkCanvas'], '172729');
+    final librarySection = (saved['sections'] as List).singleWhere(
+      (section) => section['id'] == 'library',
+    );
+    final homeLayout = (librarySection['items'] as List).singleWhere(
+      (item) => item['id'] == 'homeLayout',
+    );
+    expect(homeLayout['title'], '主页布局');
+    expect(homeLayout['options'], [
+      {'value': 'coverShelves', 'label': '封面书架'},
+      {'value': 'readingFocus', 'label': '续读优先'},
+      {'value': 'compactList', 'label': '紧凑列表'},
+    ]);
     expect(saved['volumeReadingStyle'], 'tinted');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
     expect(saved['seriesResourceOverviewPosition'], 'hidden');
     final restored = AppPreferencesStore(file: app.file);
     addTearDown(restored.dispose);
     expect(restored.value.libraryCoverWidth, 240);
+    expect(restored.value.homeLayout, HomeLayout.compactList);
     expect(restored.value.homeCoverWidth, 128);
     expect(restored.value.showHomeComicTitles, isFalse);
     expect(restored.value.sidebarIconsOnly, isTrue);

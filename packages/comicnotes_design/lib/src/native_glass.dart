@@ -22,12 +22,16 @@ class CNPreviewSlider extends Slider {
   final ValueChanged<double?> onPreview;
 }
 
-/// Public AppKit surfaces for non-menu controls, after host capability probing.
+/// System glass capabilities and embedded AppKit controls.
 /// Menus deliberately remain Flutter widgets, including inside a glass group.
 abstract final class CNNativeGlass {
   static const _host = MethodChannel('comicnotes/native-glass');
 
   static bool available = false;
+  static bool supports(TargetPlatform platform) =>
+      available &&
+      (platform == TargetPlatform.macOS || platform == TargetPlatform.iOS);
+
   static final systemAllowsGlass = ValueNotifier(true);
   static Future<void> initialize() async {
     try {
@@ -64,7 +68,9 @@ abstract final class CNNativeGlass {
     double radius, {
     bool background = true,
   }) {
-    if (!available) return null;
+    if (!available || Theme.of(context).platform != TargetPlatform.macOS) {
+      return null;
+    }
     final items = <Map<String, Object?>>[];
     final callbacks = <String, void Function(Object?)>{};
     String? symbol(Widget? w) {

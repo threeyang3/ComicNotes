@@ -1,17 +1,22 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/notes/note_source_link.dart';
+import 'package:comicnotes/features/notes/portable_notes.dart';
+import 'package:comicnotes/features/sync/portable_file_folder.dart';
 
 void main() {
   late Directory root;
   late Annotation note;
-  setUp(() {
-    root = Directory.systemTemp.createTempSync('manjian-export-test-');
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('manjian-export-test-');
+    addTearDown(() => root.delete(recursive: true));
     note = Annotation(
       id: 'note-1',
       documentId: 'doc-1',
@@ -27,7 +32,6 @@ void main() {
       updatedAt: DateTime.utc(2026),
     );
   });
-  tearDown(() => root.deleteSync(recursive: true));
   Future<ResolvedAnnotationImage> image(Annotation _) async =>
       ResolvedAnnotationImage(
         bytes: Uint8List.fromList(
@@ -117,4 +121,183 @@ void main() {
     expect(existing.readAsStringSync(), 'keep');
     expect(root.listSync(), hasLength(1));
   });
+
+  test(
+    'incremental export finds old snapshots and adds only new notes',
+    () async {
+      final first = await AnnotationExportService(
+        resolveImage: image,
+      ).export(destination: root.path, title: '漫笺笔记', annotations: [note]);
+      final existing = File(first.markdownPath)
+        ..writeAsStringSync('Obsidian 中改写后的正文');
+      final existingAsset = File('${first.directory}/assets/note-1.png')
+        ..writeAsBytesSync([1, 2, 3]);
+      final newNote = Annotation.fromJson({...note.toJson(), 'id': 'note-2'});
+      final service = AnnotationExportService(
+        resolveImage: (annotation) async {
+          expect(annotation.id, newNote.id, reason: 'Only new images are read');
+          return image(annotation);
+        },
+      );
+      final result = await service.exportIncrementally(
+        destination: root.path,
+        title: '漫笺笔记',
+        annotations: [note, newNote],
+      );
+      expect(result.alreadyPresent, 1);
+      expect(result.added?.annotationCount, 1);
+      expect(
+        File(result.added!.markdownPath).readAsStringSync(),
+        contains('assets/note-2.png'),
+      );
+      expect(existing.readAsStringSync(), 'Obsidian 中改写后的正文');
+      expect(existingAsset.readAsBytesSync(), [1, 2, 3]);
+
+      final repeated = await service.exportIncrementally(
+        destination: root.path,
+        title: '漫笺笔记',
+        annotations: [note, newNote],
+      );
+      expect(repeated.alreadyPresent, 2);
+      expect(repeated.added, isNull);
+      expect(root.listSync().whereType<Directory>(), hasLength(2));
+    },
+  );
+
+  test(
+    'incremental export retries a failed batch without duplicating notes',
+    () async {
+      final second = Annotation.fromJson({...note.toJson(), 'id': 'note-2'});
+      final third = Annotation.fromJson({...note.toJson(), 'id': 'note-3'});
+      final working = AnnotationExportService(resolveImage: image);
+      await working.exportIncrementally(
+        destination: root.path,
+        title: 'Notes',
+        annotations: [note],
+      );
+      final failing = AnnotationExportService(
+        resolveImage: (annotation) async {
+          if (annotation.id == third.id) {
+            throw StateError('temporarily offline');
+          }
+          return image(annotation);
+        },
+      );
+      await expectLater(
+        failing.exportIncrementally(
+          destination: root.path,
+          title: 'Notes',
+          annotations: [note, second, third],
+        ),
+        throwsStateError,
+      );
+      expect(root.listSync().whereType<Directory>(), hasLength(1));
+      final retried = await working.exportIncrementally(
+        destination: root.path,
+        title: 'Notes',
+        annotations: [note, second, third],
+      );
+      expect(retried.alreadyPresent, 1);
+      expect(retried.added?.annotationCount, 2);
+      expect(root.listSync().whereType<Directory>(), hasLength(2));
+    },
+  );
+
+  for (final directory in [
+    const <String>[],
+    const ['漫笺笔记'],
+  ]) {
+    test(
+      'incremental export recognizes portable notes at $directory',
+      () async {
+        final folder = PortableFileFolder(root.path);
+        final writer = PortableNotesWriter(
+          folder: folder,
+          attachments: NoteAttachments(root.path),
+          replaceIfMatches: folder.replaceIfMatches,
+          directory: directory,
+        );
+        final portable = Annotation.fromJson({
+          ...note.toJson(),
+          'kind': 'pageNote',
+          'region': null,
+        });
+        final previous = await writer.write(portable);
+        expect(previous.status, PortableNoteWriteStatus.created);
+        final file = File('${root.path}/${previous.markdownPath.join('/')}');
+        final edited = '${await file.readAsString()}\n在 Obsidian 添加的正文\n'
+            .replaceFirst(
+              'manjian_note_id: "note-1"',
+              'manjian_note_id: note-1',
+            );
+        await file.writeAsString(edited);
+
+        final newNote = Annotation.fromJson({...note.toJson(), 'id': 'note-2'});
+        await writer.write(
+          Annotation.fromJson({
+            ...portable.toJson(),
+            'id': newNote.id.value,
+            'documentId': 'another-document',
+          }),
+        );
+        final service = AnnotationExportService(
+          resolveImage: (annotation) async {
+            expect(annotation.id, newNote.id);
+            return image(annotation);
+          },
+        );
+        final result = await service.exportIncrementally(
+          destination: root.path,
+          title: '漫笺笔记',
+          annotations: [portable, newNote],
+        );
+        expect(result.alreadyPresent, 1);
+        expect(result.added?.annotationCount, 1);
+        expect(await file.readAsString(), edited);
+      },
+    );
+  }
+
+  test(
+    'overlapping incremental exports cannot both publish the same note',
+    () async {
+      final started = Completer<void>();
+      final resume = Completer<void>();
+      final service = AnnotationExportService(
+        resolveImage: (annotation) async {
+          started.complete();
+          await resume.future;
+          return image(annotation);
+        },
+      );
+      final first = service.exportIncrementally(
+        destination: root.path,
+        title: 'Notes',
+        annotations: [note],
+      );
+      await started.future;
+      final otherService = AnnotationExportService(resolveImage: image);
+      final alias = await Link('${root.path}/alias').create(root.path);
+      try {
+        await expectLater(
+          otherService.exportIncrementally(
+            destination: alias.path,
+            title: 'Notes',
+            annotations: [note],
+          ),
+          throwsStateError,
+        );
+      } finally {
+        resume.complete();
+        await first;
+      }
+      final result = await otherService.exportIncrementally(
+        destination: root.path,
+        title: 'Notes',
+        annotations: [note],
+      );
+      expect(result.added, isNull);
+      expect(result.alreadyPresent, 1);
+    },
+  );
 }

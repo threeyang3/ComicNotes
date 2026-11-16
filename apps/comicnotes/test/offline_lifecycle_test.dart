@@ -560,6 +560,8 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await tester.pumpAndSettle();
+      await tester.tap(find.text('管理副本…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('移除下载…'));
       await tester.pumpAndSettle();
       expect(find.textContaining('这是最后一个可用副本'), findsOneWidget);

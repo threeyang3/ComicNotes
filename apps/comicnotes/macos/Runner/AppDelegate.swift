@@ -84,6 +84,30 @@ class AppDelegate: FlutterAppDelegate {
       .invokeMethod(method, arguments: nil)
   }
 
+  func updateMenuShortcuts(_ bindings: [String: [String: Any]]) {
+    let actions = [
+      #selector(showManjianSettings(_:)): "settings",
+      #selector(showManjianSearch(_:)): "search",
+      #selector(importComic(_:)): "importFiles",
+    ]
+    func update(_ menu: NSMenu) {
+      for item in menu.items {
+        if let submenu = item.submenu { update(submenu) }
+        guard let action = item.action, let id = actions[action],
+              let binding = bindings[id], let key = binding["key"] as? String else { continue }
+        let modifiers = Set(binding["modifiers"] as? [String] ?? [])
+        var mask: NSEvent.ModifierFlags = []
+        if modifiers.contains("control") { mask.insert(.control) }
+        if modifiers.contains("alt") { mask.insert(.option) }
+        if modifiers.contains("meta") { mask.insert(.command) }
+        if modifiers.contains("shift") { mask.insert(.shift) }
+        item.keyEquivalent = key
+        item.keyEquivalentModifierMask = mask
+      }
+    }
+    if let menu = NSApp.mainMenu { update(menu) }
+  }
+
   @IBAction func showManjianAbout(_ sender: Any?) {
     NSApp.orderFrontStandardAboutPanel(options: [
       .applicationName: "漫笺 Manjian",

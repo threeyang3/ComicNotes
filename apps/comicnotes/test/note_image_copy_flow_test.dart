@@ -99,9 +99,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byType(Checkbox));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('批量标签'));
+        await tester.tap(find.byTooltip('整理已选笔记'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('添加标签'));
+        await tester.tap(find.text('添加标签…'));
         await tester.pumpAndSettle();
         expect(sourceButton().onPressed, isNull);
         expect(find.text('检查原作版本与页面'), findsNothing);

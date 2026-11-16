@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -69,10 +68,6 @@ typedef _DirectoryEdition = ({
   Map<int, List<LibraryEntry>> volumes,
 });
 
-List<String> _directoryEditionLabels(LibraryEntry entry) =>
-    editionLabelsForEntry(entry).map(canonicalEditionQualifier).toSet().toList()
-      ..sort();
-
 class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   final _chapters = <DocumentId, List<ComicChapter>>{};
   final _errors = <DocumentId, String>{};
@@ -96,16 +91,13 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
         (entry) => entry.document.id == widget.current.document.id,
       ),
     );
-    _selectedEdition = jsonEncode(_directoryEditionLabels(widget.current));
+    _selectedEdition = editionIdentityLabel(widget.current) ?? '';
     for (final (index, volume) in widget.volumes.indexed) {
       for (final candidate in volume.candidates) {
-        final labels = _directoryEditionLabels(candidate);
+        final label = editionIdentityLabel(candidate) ?? '';
         final edition = _editions.putIfAbsent(
-          jsonEncode(labels),
-          () => (
-            label: labels.isEmpty ? '未注明版本' : labels.join(' · '),
-            volumes: {},
-          ),
+          label,
+          () => (label: label.isEmpty ? '未注明版本' : label, volumes: {}),
         );
         edition.volumes.putIfAbsent(index, () => []).add(candidate);
       }

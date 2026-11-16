@@ -537,7 +537,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(book.series.title));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('作品更多操作'));
+    await tester.tap(find.byTooltip('系列封面'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('选择系列封面…'));
     await tester.pumpAndSettle();
@@ -604,8 +604,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('裁剪单本封面…'));
-      await _settleImageWork(tester);
+      await _settleImageWork(tester, until: find.byType(CoverCropDialog));
       expect(find.byType(CoverCropDialog), findsOneWidget);
       await _choosePreset(tester, 'rightHalf');
       await tester.pump();
@@ -648,6 +650,8 @@ void main() {
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('恢复原漫画封面'));
       await tester.pumpAndSettle();

@@ -48,8 +48,9 @@ List<_Action> _actions(ICloudDriveSyncController model) =>
 
 Future<void> showICloudDriveSyncPanel(
   BuildContext context,
-  ICloudDriveSyncController model,
-) async {
+  ICloudDriveSyncController model, {
+  bool parentSettings = false,
+}) async {
   if (CNNativeForms.available) {
     List<Map<String, Object?>> contents() => [
       {'label': _description},
@@ -65,6 +66,7 @@ Future<void> showICloudDriveSyncPanel(
     final panel = CNNativePanel(
       title: _title,
       items: contents(),
+      parentSettings: parentSettings,
       onAction: (id, _) async {
         final action = _Action.values.firstWhere((action) => action.name == id);
         if (action.available(model)) await action.run(model);

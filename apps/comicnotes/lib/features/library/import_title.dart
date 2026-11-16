@@ -255,12 +255,15 @@ class ImportTitle {
   static final _unpaddedHyphenSuffix = RegExp(r'-([1-9１-９][0-9０-９]{0,2})$');
   static final _editionNumber = RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$');
   static final _editionPattern = RegExp(
-    r'[（(\[【]?\s*(台版|臺版|日版|港版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
+    r'[（(\[【]?\s*(台版|臺版|日版|港版|陆版|陸版|大陆版|大陸版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',
   );
   // A delimited language tag is an edition hint, but "日文" inside a
   // normal book title (for example "漫画日文") is still part of that title.
   static final _japaneseLanguageTag = RegExp(
     r'(?:\[\s*日文\s*\]|【\s*日文\s*】|（\s*日文\s*）|\(\s*日文\s*\))\s*$',
+  );
+  static final _fanEditionTag = RegExp(
+    r'[（(\[【]\s*(民[间間](?:版)?)\s*[）)\]】]\s*$',
   );
   static final _editionSeparator = RegExp(r'[\s·_-]+$');
   static final _nonVolumePrefix = RegExp(
@@ -274,7 +277,10 @@ class ImportTitle {
   static String _stripEditions(String title, [List<String>? labels]) {
     while (true) {
       final language = _japaneseLanguageTag.firstMatch(title);
-      final match = language ?? _editionPattern.firstMatch(title);
+      final match =
+          language ??
+          _fanEditionTag.firstMatch(title) ??
+          _editionPattern.firstMatch(title);
       if (match == null) return title;
       labels?.add(language == null ? match.group(1)! : '日版');
       title = title

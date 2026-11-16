@@ -283,13 +283,11 @@ void main() {
 
       expect(find.text('正在打开第 4 卷'), findsOneWidget);
       expect(find.text('取消换卷'), findsOneWidget);
-      for (final action in ['阅读布局', '添加笔记', '分享']) {
-        final button = find.byWidgetPredicate(
-          (widget) => widget is PopupMenuButton && widget.tooltip == action,
-        );
-        expect(tester.widget<PopupMenuButton>(button).enabled, isFalse);
-      }
-      for (final action in ['章节目录', '下一卷']) {
+      final capture = find.byWidgetPredicate(
+        (widget) => widget is PopupMenuButton && widget.tooltip == '添加笔记',
+      );
+      expect(tester.widget<PopupMenuButton>(capture).enabled, isFalse);
+      for (final action in ['导航', '阅读', '画面', '下一卷']) {
         final button = find.byWidgetPredicate(
           (widget) => widget is IconButton && widget.tooltip == action,
         );
@@ -656,7 +654,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('2 / 4'), findsOneWidget);
       expect(find.byType(ReaderNavigator), findsNothing);
-      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('阅读'), findsOneWidget);
       await tester.tap(find.text('取消采集'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('capture-body')), findsNothing);
@@ -1003,7 +1001,7 @@ void main() {
   }
 
   testWidgets(
-    'macOS reading layout groups align and keep independent toggles with glass off',
+    'macOS reading panel keeps grouping, selection and values with glass off',
     (tester) async {
       await _setViewport(tester);
       final glassAvailable = CNNativeGlass.available;
@@ -1050,54 +1048,68 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.tap(find.byTooltip('阅读'));
       await tester.pumpAndSettle();
 
-      const headings = ['翻页方式', '阅读方向', '页面显示', '阅读预设', '调整与设置'];
+      const headings = ['阅读预设', '翻页方式', '阅读方向', '页面显示', '跨页设置', '偏好保存范围'];
       final headingPositions = headings
           .map((label) => tester.getTopLeft(find.text(label)).dy)
           .toList();
       expect(headingPositions, orderedEquals([...headingPositions]..sort()));
-      Finder item(String value) => find.byWidgetPredicate(
-        (widget) => widget is PopupMenuItem<Object> && widget.value == value,
-      );
-      bool? checked(String value) =>
-          (tester.widget<PopupMenuItem<Object>>(item(value)).child as Semantics)
-              .properties
-              .checked;
-      expect(checked('rtl'), isTrue);
-      expect(checked('ltr'), isFalse);
-      expect(checked('double'), isTrue);
-      expect(checked('cover'), isTrue);
-      expect(checked('split'), isTrue);
       expect(
-        tester.widget<PopupMenuItem<Object>>(item('pairPrevious')).enabled,
-        isFalse,
+        tester
+            .widget<CNSegmentedButton<ComicReadingDirection>>(
+              find.byType(CNSegmentedButton<ComicReadingDirection>),
+            )
+            .selected,
+        {ComicReadingDirection.rightToLeft},
       );
       expect(
-        tester.widget<PopupMenuItem<Object>>(item('pairNext')).enabled,
+        tester
+            .widget<CNSegmentedButton<bool>>(
+              find.byType(CNSegmentedButton<bool>),
+            )
+            .selected,
+        {true},
+      );
+      expect(
+        tester
+            .widget<CNSwitchListTile>(
+              find.widgetWithText(CNSwitchListTile, '宽页分半阅读'),
+            )
+            .value,
         isTrue,
       );
       expect(
-        tester.getTopLeft(find.text('双页')).dx,
-        tester.getTopLeft(find.text('双页配对后移一页')).dx,
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '双页配对前移一页'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '双页配对后移一页'))
+            .onPressed,
+        isNotNull,
       );
 
-      final backplate = find.ancestor(
-        of: find.text(headings.first),
+      final panel = find.byKey(const ValueKey('reader-reading-panel'));
+      final glass = find.descendant(
+        of: panel,
         matching: find.byWidgetPredicate(
-          (widget) => widget is Material && widget.type == MaterialType.card,
+          (widget) =>
+              widget is AppKitView &&
+              widget.viewType == 'comicnotes/glass-backdrop',
         ),
       );
-      expect(tester.widget<Material>(backplate).color, Colors.transparent);
-      final bounds = tester.getRect(item('cover'));
+      expect(glass, findsOneWidget);
+      final cover = find.widgetWithText(CNSwitchListTile, '双页时封面独立');
+      await tester.ensureVisible(cover);
+      final bounds = tester.getRect(cover);
       enabled.value = false;
       await tester.pumpAndSettle();
-      expect(
-        tester.widget<Material>(backplate).color,
-        theme.popupMenuTheme.color,
-      );
-      expect(tester.getRect(item('cover')), bounds);
+      expect(glass, findsNothing);
+      expect(tester.getRect(cover), bounds);
 
       await tester.tap(find.text('双页时封面独立'));
       await tester.pumpAndSettle();
@@ -1105,35 +1117,25 @@ void main() {
       expect(saved!.splitWide, isTrue);
       expect(saved!.doublePage, isTrue);
 
-      await tester.tap(find.byTooltip('阅读布局'));
-      await tester.pumpAndSettle();
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.ensureVisible(find.text('垂直翻页'));
+      await tester.tap(find.text('垂直翻页'));
       await tester.pumpAndSettle();
       expect(saved!.layout, 'vertical');
-      expect(find.text(headings.first), findsNothing);
+      expect(panel, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
-    'layout menu and native picture controls preserve double-page mode',
+    'picture controls save live display adjustments without changing double-page mode',
     (tester) async {
       await _setViewport(tester);
-      const channel = MethodChannel('comicnotes/panel');
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final closed = Completer<String?>();
-      final updates = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        updates.add(call);
-        if (call.method == 'show') return closed.future;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       ReaderPreferences? saved;
       await tester.pumpWidget(
         MaterialApp(
@@ -1148,36 +1150,128 @@ void main() {
       await _choose(tester, ReaderPreset.manga.label);
       expect(saved!.direction, 'rightToLeft');
       expect(saved!.doublePage, isTrue);
-      await _choose(tester, '画面调整…');
-      expect(updates.single.method, 'show');
-      expect(updates.single.arguments['dismissOnOutsideClick'], isTrue);
-      expect(updates.single.arguments['glassBackground'], isTrue);
-      Future<void> send(String id, Object value) async {
-        final done = Completer<void>();
-        // ignore: deprecated_member_use
-        messenger.handlePlatformMessage(
-          'comicnotes/panel',
-          const StandardMethodCodec().encodeMethodCall(
-            MethodCall('action', {'id': id, 'value': value}),
-          ),
-          (_) => done.complete(),
-        );
-        await tester.pump();
-        await done.future;
-      }
-
-      await send('fit', 'width');
-      expect(saved!.fit, 'width');
-      await send('brightness', .55);
-      expect(saved!.brightness, .55);
-      expect(updates.where((c) => c.method == 'show').length, 1);
-      expect(updates.where((c) => c.method == 'update').length, 2);
-      closed.complete(null);
+      await tester.tap(find.byTooltip('画面'));
       await tester.pumpAndSettle();
-      await tester.pumpWidget(const SizedBox());
+      final panel = find.byKey(const ValueKey('reader-picture-panel'));
+      expect(panel, findsOneWidget);
+
+      await tester.tap(find.text('适合宽度'));
+      await tester.pumpAndSettle();
+      expect(saved!.fit, 'width');
+      final brightness = find.descendant(
+        of: panel,
+        matching: find.byType(Slider),
+      );
+      tester.widget<Slider>(brightness).onChanged!(.55);
+      await tester.pumpAndSettle();
+      expect(saved!.brightness, .55);
+      expect(saved!.doublePage, isTrue);
+      expect(panel, findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
+
+  testWidgets(
+    'compact iPad panels expose active choices and remain usable with larger text',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(1.6)),
+            child: child!,
+          ),
+          home: ComicReaderScreen(
+            document: _TestDocument(8, portrait: true),
+            preferences: const ReaderPreferences(doublePage: true),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('阅读'));
+      await tester.pumpAndSettle();
+      final effect = find.byType(CNSegmentedButton<ReaderTurnEffect>);
+      expect(
+        tester.widget<CNSegmentedButton<ReaderTurnEffect>>(effect).selected,
+        {ReaderTurnEffect.slide},
+      );
+      await tester.ensureVisible(find.text('仿真翻页'));
+      await tester.tap(find.text('仿真翻页'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<CNSegmentedButton<ReaderTurnEffect>>(effect).selected,
+        {ReaderTurnEffect.curl},
+      );
+      await tester.ensureVisible(find.text('跨页白缝…'));
+      expect(tester.getSize(find.text('跨页白缝…')).width, greaterThan(0));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('画面'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('整页预览…'));
+      expect(find.text('整页预览…').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets('note menu hints follow changed and disabled shortcuts', (
+    tester,
+  ) async {
+    final document = _TestDocument(3);
+    final shortcuts = ValueNotifier<Map<ReaderShortcut, SingleActivator?>>({});
+    addTearDown(shortcuts.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ValueListenableBuilder(
+          valueListenable: shortcuts,
+          builder: (_, bindings, _) => ComicReaderScreen(
+            document: document,
+            keyboardShortcuts: bindings,
+            createAnnotation: (_, _, _, _) =>
+                throw StateError('the menu stays open'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('添加笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('N'), findsOneWidget);
+    expect(find.text('P'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    shortcuts.value = {
+      ReaderShortcut.captureRegion: const SingleActivator(
+        LogicalKeyboardKey.keyB,
+        shift: true,
+      ),
+      ReaderShortcut.capturePage: null,
+    };
+    await tester.pump();
+    await tester.tap(find.byTooltip('添加笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('⇧B'), findsOneWidget);
+    expect(find.text('N'), findsNothing);
+    expect(find.text('P'), findsNothing);
+    expect(find.text('画面笔记'), findsOneWidget);
+    expect(find.text('整页笔记'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(CNModalActivity.active.value, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('pair correction advances one page and then continues paired', (
     tester,
@@ -1314,7 +1408,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       final reads = document.readPages.length;
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       expect(document.readPages.length, reads);
       expect(find.text('此卷没有可用的章节目录'), findsOneWidget);
@@ -1374,7 +1468,7 @@ void main() {
       await tester.pumpAndSettle();
       final reads = document.readPages.length;
       Future<void> openNavigator() async {
-        await tester.tap(find.byTooltip('章节目录'));
+        await tester.tap(find.byTooltip('导航'));
         await tester.pumpAndSettle();
       }
 
@@ -1462,11 +1556,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final reads = document.readPages.length;
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pump();
       expect(calls.single.method, 'show');
       expect(calls.single.arguments, {
-        'title': '章节目录',
+        'title': '导航',
         'glassBackground': true,
         'dismissOnOutsideClick': true,
         'items': [
@@ -1519,11 +1613,11 @@ void main() {
         MaterialApp(home: ComicReaderScreen(document: _TestDocument(4))),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       expect(calls.single.method, 'show');
       expect(calls.single.arguments, {
-        'title': '章节目录',
+        'title': '导航',
         'glassBackground': true,
         'dismissOnOutsideClick': true,
         'items': [
@@ -1562,7 +1656,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('章节目录'));
+    await tester.tap(find.byTooltip('导航'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('笔记 1'));
     await tester.pumpAndSettle();
@@ -1586,7 +1680,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await _choose(tester, '画面调整…');
+      await tester.tap(find.byTooltip('画面'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('放大'));
       await tester.pumpAndSettle();
       expect(
@@ -1652,17 +1747,17 @@ void main() {
       final bounds = tester.getRect(canvas);
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pumpAndSettle();
-      expect(find.byTooltip('阅读布局'), findsNothing);
+      expect(find.byTooltip('阅读'), findsNothing);
       final pointer = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await pointer.addPointer(location: bounds.center);
       await pointer.moveTo(Offset(200, bounds.top + 2));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('阅读'), findsOneWidget);
       expect(find.byTooltip('下一页'), findsOneWidget);
       expect(tester.getRect(canvas), bounds);
-      await pointer.moveTo(tester.getCenter(find.byTooltip('阅读布局')));
+      await pointer.moveTo(tester.getCenter(find.byTooltip('阅读')));
       await tester.pump(const Duration(seconds: 1));
-      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('阅读'), findsOneWidget);
 
       final lookups = document.pageLookups;
       for (var pixel = 0; pixel < 40; pixel++) {
@@ -1677,9 +1772,9 @@ void main() {
       expect(changed, isEmpty);
       await pointer.moveTo(bounds.center);
       await tester.pump(const Duration(milliseconds: 150));
-      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('阅读'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byTooltip('阅读布局'), findsNothing);
+      expect(find.byTooltip('阅读'), findsNothing);
 
       await pointer.moveTo(Offset(200, bounds.bottom - 2));
       await tester.pumpAndSettle();
@@ -1781,7 +1876,7 @@ void main() {
     final center = tester.getCenter(
       find.byKey(const ValueKey('reader-trackpad')),
     );
-    final controls = find.byTooltip('阅读布局');
+    final controls = find.byTooltip('阅读');
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.pump();
     expect(controls, findsNothing);
@@ -1836,7 +1931,7 @@ void main() {
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
       await tester.pump();
-      final controls = find.byTooltip('阅读布局');
+      final controls = find.byTooltip('阅读');
       expect(controls, findsNothing);
       await tester.tapAt(
         Offset(bounds.left + bounds.width * .22, bounds.center.dy),
@@ -1887,11 +1982,11 @@ void main() {
     await tester.pump();
     await tester.tapAt(bounds.center, kind: PointerDeviceKind.mouse);
     await tester.pump();
-    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    expect(find.byTooltip('阅读'), findsOneWidget);
     await lostClick.cancel();
   });
 
-  testWidgets('hover controls survive popup selection and slider dragging', (
+  testWidgets('hover controls survive reading controls and slider dragging', (
     tester,
   ) async {
     await _setViewport(tester);
@@ -1916,7 +2011,7 @@ void main() {
     await tester.pump();
     await pointer.moveTo(Offset(200, bounds.top + 2));
     await tester.pump();
-    final menu = tester.getCenter(find.byTooltip('阅读布局'));
+    final menu = tester.getCenter(find.byTooltip('阅读'));
     await pointer.moveTo(menu);
     await pointer.down(menu);
     await pointer.up();
@@ -1925,13 +2020,15 @@ void main() {
     expect(choice.dy, greaterThan(tester.getRect(find.byType(AppBar)).bottom));
     await pointer.moveTo(choice);
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    expect(find.byTooltip('阅读'), findsOneWidget);
     await pointer.down(choice);
     await pointer.up();
     await tester.pumpAndSettle();
     expect(preferences.single.layout, 'continuous');
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(find.byTooltip('阅读'), findsNothing);
 
     await pointer.moveTo(Offset(200, bounds.bottom - 2));
     await tester.pumpAndSettle();
@@ -1980,10 +2077,10 @@ void main() {
     await tester.pump(kDoubleTapTimeout);
     await tester.tapAt(Offset(200, bounds.bottom - 2));
     await tester.pump(kDoubleTapTimeout);
-    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(find.byTooltip('阅读'), findsNothing);
     await tester.tapAt(bounds.center);
     await tester.pump(kDoubleTapTimeout);
-    expect(find.byTooltip('阅读布局'), findsOneWidget);
+    expect(find.byTooltip('阅读'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
     await tester.pumpAndSettle();
@@ -1991,7 +2088,7 @@ void main() {
     await pointer.addPointer(location: bounds.center);
     await pointer.moveTo(Offset(200, bounds.top + 2));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(find.byTooltip('阅读'), findsNothing);
     tester
         .widget<AnnotationCanvas>(find.byType(AnnotationCanvas).first)
         .onRegionCreated!(NormalizedRect(.1, .2, .5, .6));
@@ -2002,7 +2099,7 @@ void main() {
     );
     await pointer.moveTo(Offset(200, bounds.bottom - 2));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('阅读布局'), findsNothing);
+    expect(find.byTooltip('阅读'), findsNothing);
     expect(editor.text, 'Keep draft');
     expect(
       tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
@@ -2083,7 +2180,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS reader lends its glass backdrop to the active menu and preview',
+    'macOS reader lends its glass backdrop to the active share menu and preview',
     (tester) async {
       await _setViewport(tester);
       final toolbarAvailable = CNCompactWindowToolbar.available;
@@ -2135,7 +2232,18 @@ void main() {
 
       await tester.tap(share);
       await tester.pumpAndSettle();
-      final view = find.text('仅放大查看');
+      final shareImage = find.text('分享图片…');
+      expect(material, findsOneWidget);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(shareImage)),
+        isTrue,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('画面'));
+      await tester.pumpAndSettle();
+      final view = find.text('整页预览…');
+      await tester.ensureVisible(view);
       expect(material, findsOneWidget);
       expect(tester.getRect(material).contains(tester.getCenter(view)), isTrue);
       await tester.tap(view);
@@ -2745,12 +2853,13 @@ void main() {
         .foregroundColor;
     expect(dimmer, findsNothing);
 
-    await tester.tap(find.byTooltip('亮度与色调'));
+    await tester.tap(find.byTooltip('画面'));
     await tester.pumpAndSettle();
-    expect(find.text('100%'), findsOneWidget);
+    final percent = find.byKey(const ValueKey('reader-brightness-value'));
+    expect(tester.widget<Text>(percent).data, '100%');
     tester.widget<Slider>(find.byType(Slider)).onChanged!(.55);
     await tester.pumpAndSettle();
-    expect(find.text('55%'), findsOneWidget);
+    expect(tester.widget<Text>(percent).data, '55%');
     expect(saved!.brightness, .55);
     expect(tester.widget<ColoredBox>(dimmer).color.a, closeTo(.45, .001));
     expect(
@@ -2785,7 +2894,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     final initialReads = document.readPages.where((page) => page == 1).length;
-    await tester.tap(find.byTooltip('亮度与色调'));
+    await tester.tap(find.byTooltip('画面'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(ChoiceChip, '暖纸'));
     await tester.pumpAndSettle();
@@ -2837,7 +2946,7 @@ void main() {
         ink,
         brightness == Brightness.light ? lessThan(.1) : greaterThan(.8),
       );
-      expect(find.byTooltip('阅读布局'), findsOneWidget);
+      expect(find.byTooltip('阅读'), findsOneWidget);
       expect(find.byType(Image), findsWidgets);
       expect(tester.takeException(), isNull);
     }
@@ -3399,10 +3508,12 @@ Future<void> _decodeVisibleImages(WidgetTester tester) async {
 
 Future<void> _choose(WidgetTester tester, String label) async {
   await _decodeVisibleImages(tester);
-  await tester.tap(find.byTooltip('阅读布局'));
+  await tester.tap(find.byTooltip('阅读'));
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
   await tester.tap(find.text(label), warnIfMissed: false);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('完成'));
   await tester.pumpAndSettle();
 }
 

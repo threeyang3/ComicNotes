@@ -5,9 +5,10 @@ import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
+import 'app_shortcuts.dart';
 import 'settings_category.dart';
 
-enum SettingsControl { choice, toggle, slider, action }
+enum SettingsControl { choice, toggle, slider, shortcut, action }
 
 const libraryVisualSettings = {
   'libraryCoverWidth',
@@ -96,7 +97,7 @@ class SettingsSection {
   };
 }
 
-const settingsSections = <SettingsSection>[
+final settingsSections = <SettingsSection>[
   SettingsSection(
     'appearance',
     SettingsCategory.general,
@@ -131,7 +132,7 @@ const settingsSections = <SettingsSection>[
         '液态玻璃',
         'rectangle.on.rectangle',
         SettingsControl.toggle,
-        detail: '为浮动工具栏、阅读控件和短通知使用液态玻璃。',
+        detail: '为支持的工具栏和阅读控件使用系统液态玻璃。',
       ),
       SettingsItem(
         'startupPage',
@@ -165,93 +166,99 @@ const settingsSections = <SettingsSection>[
     ],
     description: '跟随系统时自动响应深浅色变化。减少动态效果与高对比度由系统控制，漫笺不反向改写系统设置。',
   ),
-  SettingsSection(
-    'library',
-    SettingsCategory.general,
-    '书库与作品',
-    [
-      SettingsItem(
-        'libraryCoverWidth',
-        '书库封面尺寸',
-        'rectangle.portrait',
-        SettingsControl.choice,
-        options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
-      ),
-      SettingsItem(
-        'sidebarIconsOnly',
-        '侧栏只显示图标',
-        'sidebar.left',
-        SettingsControl.toggle,
-      ),
-      SettingsItem(
-        'homeCoverWidth',
-        '主页封面尺寸',
-        'rectangle.portrait',
-        SettingsControl.choice,
-        options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
-      ),
-      SettingsItem(
-        'showHomeComicTitles',
-        '主页显示漫画名称',
-        'textformat',
-        SettingsControl.toggle,
-      ),
-      SettingsItem(
-        'homeProgressStyle',
-        '主页阅读进度',
-        'chart.bar',
-        SettingsControl.choice,
-        options: {'bar': '进度条与页码', 'percentage': '百分比'},
-      ),
-      SettingsItem(
-        'showPublicationStatusOnCovers',
-        '封面连载状态',
-        'tag',
-        SettingsControl.toggle,
-      ),
-      SettingsItem(
-        'seriesReadingStatusSource',
-        '作品阅读状况',
-        'book.closed',
-        SettingsControl.choice,
-        options: {'local': '漫笺阅读记录', 'bangumi': 'Bangumi 收藏'},
-      ),
-      SettingsItem(
-        'seriesVolumeCountMode',
-        '库内卷数统计',
-        'number',
-        SettingsControl.choice,
-        options: {'allEditions': '累计所有版本', 'largestEdition': '取卷数最多的版本'},
-      ),
-      SettingsItem(
-        'communityTagVisibility',
-        '社区标签',
-        'tag',
-        SettingsControl.choice,
-        options: {
-          'automatic': '自动（有个人标签时隐藏）',
-          'alwaysShow': '始终显示',
-          'alwaysHide': '始终隐藏',
-        },
-      ),
-      SettingsItem(
-        'communityTagLimit',
-        'Bangumi 社区标签数量',
-        'tag',
-        SettingsControl.choice,
-        options: {
-          'five': '5 个',
-          'eight': '8 个',
-          'ten': '10 个',
-          'fifteen': '15 个',
-          'twenty': '20 个',
-          'all': '全部',
-        },
-        detail: '限制作品详情中显示的 Bangumi 社区标签数量。',
-      ),
-    ],
-    description: '主页和书库共用封面尺寸，修改后立即生效并在下次启动时保留。',
-  ),
+  SettingsSection('library', SettingsCategory.general, '书库与作品', [
+    SettingsItem(
+      'libraryCoverWidth',
+      '书库封面尺寸',
+      'rectangle.portrait',
+      SettingsControl.choice,
+      options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
+    ),
+    SettingsItem(
+      'sidebarIconsOnly',
+      '侧栏只显示图标',
+      'sidebar.left',
+      SettingsControl.toggle,
+    ),
+    SettingsItem(
+      'homeLayout',
+      '主页布局',
+      'house',
+      SettingsControl.choice,
+      options: {
+        for (final layout in HomeLayout.values) layout.name: layout.label,
+      },
+    ),
+    SettingsItem(
+      'homeCoverWidth',
+      '主页封面尺寸',
+      'rectangle.portrait',
+      SettingsControl.choice,
+      options: {'128': '小', '160': '中', '200': '大', '240': '特大'},
+      detail: '适用于主页的封面书架区域。',
+    ),
+    SettingsItem(
+      'showHomeComicTitles',
+      '主页显示漫画名称',
+      'textformat',
+      SettingsControl.toggle,
+      detail: '控制主页封面书架的作品名。续读主卡和紧凑列表始终显示作品名。',
+    ),
+    SettingsItem(
+      'homeProgressStyle',
+      '主页阅读进度',
+      'chart.bar',
+      SettingsControl.choice,
+      options: {'bar': '进度条与页码', 'percentage': '百分比'},
+      detail: '适用于所有主页布局。',
+    ),
+    SettingsItem(
+      'showPublicationStatusOnCovers',
+      '封面连载状态',
+      'tag',
+      SettingsControl.toggle,
+    ),
+    SettingsItem(
+      'seriesReadingStatusSource',
+      '作品阅读状况',
+      'book.closed',
+      SettingsControl.choice,
+      options: {'local': '漫笺阅读记录', 'bangumi': 'Bangumi 收藏'},
+    ),
+    SettingsItem(
+      'seriesVolumeCountMode',
+      '库内卷数统计',
+      'number',
+      SettingsControl.choice,
+      options: {'allEditions': '累计所有版本', 'largestEdition': '取卷数最多的版本'},
+    ),
+    SettingsItem(
+      'communityTagVisibility',
+      '社区标签',
+      'tag',
+      SettingsControl.choice,
+      options: {
+        'automatic': '自动（有个人标签时隐藏）',
+        'alwaysShow': '始终显示',
+        'alwaysHide': '始终隐藏',
+      },
+    ),
+    SettingsItem(
+      'communityTagLimit',
+      'Bangumi 社区标签数量',
+      'tag',
+      SettingsControl.choice,
+      options: {
+        'five': '5 个',
+        'eight': '8 个',
+        'ten': '10 个',
+        'fifteen': '15 个',
+        'twenty': '20 个',
+        'all': '全部',
+      },
+      detail: '限制作品详情中显示的 Bangumi 社区标签数量。',
+    ),
+  ], description: '主页和书库的封面尺寸分别设置。'),
   SettingsSection(
     'series',
     SettingsCategory.general,
@@ -455,14 +462,6 @@ const settingsSections = <SettingsSection>[
       detail: '立即合并本机与远端的书库、进度、笔记和来源配置。',
       button: '同步',
     ),
-    SettingsItem(
-      'readingSync',
-      'iCloud 旧版同步',
-      'icloud',
-      SettingsControl.action,
-      detail: '读取旧版书库和阅读进度。',
-      button: '查看 iCloud 旧记录…',
-    ),
   ]),
   SettingsSection(
     'files',
@@ -524,6 +523,32 @@ const settingsSections = <SettingsSection>[
       button: '管理 Agent 接入…',
     ),
   ]),
+  SettingsSection('appShortcuts', SettingsCategory.shortcuts, '应用快捷键', [
+    for (final action in AppShortcut.values)
+      if (action.reader == null)
+        SettingsItem(
+          action.settingId,
+          action.label,
+          'keyboard',
+          SettingsControl.shortcut,
+        ),
+  ]),
+  SettingsSection(
+    'readerShortcuts',
+    SettingsCategory.shortcuts,
+    '阅读快捷键',
+    [
+      for (final action in AppShortcut.values)
+        if (action.reader != null)
+          SettingsItem(
+            action.settingId,
+            action.label,
+            'keyboard',
+            SettingsControl.shortcut,
+          ),
+    ],
+    description: '默认翻页方向随漫画的阅读方向切换。每项可单独更改、停用或恢复默认。',
+  ),
 ];
 
 SettingsItem? settingFor(String id) => settingsSections
@@ -536,6 +561,7 @@ String settingsCategoryLabel(SettingsCategory category) => switch (category) {
   SettingsCategory.reading => '阅读',
   SettingsCategory.accounts => '账号',
   SettingsCategory.data => '数据',
+  SettingsCategory.shortcuts => '快捷键',
 };
 
 /// One validated write path for either presenter. The stores persist before
@@ -582,35 +608,38 @@ class SettingsMutations {
     };
   }
 
-  static Object? _appValue(
-    AppPreferences preferences,
-    String id,
-  ) => switch (id) {
-    'appearance' => preferences.theme.name,
-    'skin' => preferences.skin.name,
-    'liquidGlass' => preferences.liquidGlass,
-    'sidebarIconsOnly' => preferences.sidebarIconsOnly,
-    'readerControlsAutoHideSeconds' =>
-      preferences.readerControlsAutoHideSeconds,
-    'volumeReadingStyle' => preferences.volumeReadingStyle.name,
-    'startupPage' => preferences.startupPage.name,
-    'communityTagVisibility' => preferences.communityTagVisibility.name,
-    'communityTagLimit' => preferences.communityTagLimit.name,
-    'libraryCoverWidth' => preferences.libraryCoverWidth,
-    'homeCoverWidth' => preferences.homeCoverWidth,
-    'showHomeComicTitles' => preferences.showHomeComicTitles,
-    'homeProgressStyle' => preferences.homeProgressStyle.name,
-    'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
-    'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
-    'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
-    'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
-    'seriesResourceOverviewPosition' =>
-      preferences.seriesResourceOverviewPosition.name,
-    'seriesReadingStatusSource' => preferences.seriesReadingStatusSource.name,
-    'showPublicationStatusOnCovers' =>
-      preferences.showPublicationStatusOnCovers,
-    _ => null,
-  };
+  static Object? _appValue(AppPreferences preferences, String id) {
+    if (AppShortcut.forSetting(id) case final action?) {
+      return action.display(preferences.shortcuts);
+    }
+    return switch (id) {
+      'appearance' => preferences.theme.name,
+      'skin' => preferences.skin.name,
+      'liquidGlass' => preferences.liquidGlass,
+      'sidebarIconsOnly' => preferences.sidebarIconsOnly,
+      'readerControlsAutoHideSeconds' =>
+        preferences.readerControlsAutoHideSeconds,
+      'volumeReadingStyle' => preferences.volumeReadingStyle.name,
+      'startupPage' => preferences.startupPage.name,
+      'communityTagVisibility' => preferences.communityTagVisibility.name,
+      'communityTagLimit' => preferences.communityTagLimit.name,
+      'libraryCoverWidth' => preferences.libraryCoverWidth,
+      'homeLayout' => preferences.homeLayout.name,
+      'homeCoverWidth' => preferences.homeCoverWidth,
+      'showHomeComicTitles' => preferences.showHomeComicTitles,
+      'homeProgressStyle' => preferences.homeProgressStyle.name,
+      'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+      'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
+      'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
+      'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
+      'seriesResourceOverviewPosition' =>
+        preferences.seriesResourceOverviewPosition.name,
+      'seriesReadingStatusSource' => preferences.seriesReadingStatusSource.name,
+      'showPublicationStatusOnCovers' =>
+        preferences.showPublicationStatusOnCovers,
+      _ => null,
+    };
+  }
 
   void change(String id, Object? value) {
     final spec = settingFor(id);
@@ -639,6 +668,9 @@ class SettingsMutations {
         if (value is! num || !value.isFinite || value < .2 || value > 1) {
           throw const FormatException('亮度值无效');
         }
+      case SettingsControl.shortcut:
+        app.setShortcut(AppShortcut.forSetting(id)!, value);
+        return;
       case SettingsControl.action:
         throw const FormatException('此项目不是可写设置');
     }
@@ -683,6 +715,8 @@ class SettingsMutations {
         );
       case 'libraryCoverWidth':
         app.setLibraryCoverWidth(double.parse(normalized as String));
+      case 'homeLayout':
+        app.setHomeLayout(HomeLayout.values.byName(normalized as String));
       case 'homeCoverWidth':
         app.setHomeCoverWidth(double.parse(normalized as String));
       case 'showHomeComicTitles':

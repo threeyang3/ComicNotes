@@ -126,46 +126,51 @@ class _WorkspaceState extends State<_Workspace> {
   bool collapsed = false;
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: LibraryWindowToolbar(
-      collapsed: collapsed,
-      onToggleSidebar: () => setState(() => collapsed = !collapsed),
-      onImport: () {},
-      onImportFolder: () {},
-      onAdd: () {},
-      onSources: () {},
-    ),
-    body: Row(
-      children: [
-        ResizableSidebar(
-          collapsed: collapsed,
-          builder: (width, _) => SizedBox(
-            width: width,
+    body: SafeArea(
+      bottom: false,
+      child: Row(
+        children: [
+          ResizableSidebar(
+            collapsed: collapsed,
+            builder: (width, _) => SizedBox(
+              width: width,
+              child: Column(
+                children: [
+                  for (final label in ['主页', '笔记', '网盘来源', '设置'])
+                    CNSidebarItem(
+                      icon: Icons.book,
+                      label: label,
+                      selected: current == label,
+                      onTap: () => setState(() => current = label),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
             child: Column(
               children: [
-                for (final label in ['主页', '笔记', '网盘来源', '设置'])
-                  CNSidebarItem(
-                    icon: Icons.book,
-                    label: label,
-                    selected: current == label,
-                    onTap: () => setState(() => current = label),
-                  ),
+                LibraryPageTools(
+                  collapsed: collapsed,
+                  onToggleSidebar: () => setState(() => collapsed = !collapsed),
+                  onImport: () {},
+                  onImportFolder: () {},
+                  onAdd: () {},
+                  onSources: () {},
+                  onSearch: () {},
+                  actions: const [],
+                ),
+                Text('当前 $current'),
+                Text('计数 $count'),
+                TextButton(
+                  onPressed: () => setState(() => count++),
+                  child: const Text('增加'),
+                ),
               ],
             ),
           ),
-        ),
-        Expanded(
-          child: Column(
-            children: [
-              Text('当前 $current'),
-              Text('计数 $count'),
-              TextButton(
-                onPressed: () => setState(() => count++),
-                child: const Text('增加'),
-              ),
-            ],
-          ),
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

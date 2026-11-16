@@ -13,6 +13,7 @@ import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
 import '../editorial/editorial_session.dart'
     show fillComicSourceMetadata, sourceVolumeTitle;
+import 'edition_tags.dart' show editionWithSourceTranslation;
 import 'import_title.dart';
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 
@@ -309,10 +310,14 @@ class LocalComicImporter {
           releaseDate: info?.releaseDate,
         ),
         originLocations: [origin],
-        edition:
-            edition ??
-            guessed.edition ??
-            _editionFromLanguage(info?.languageIso, format),
+        edition: editionWithSourceTranslation(
+          edition ??
+              guessed.edition ??
+              _editionFromLanguage(info?.languageIso, format),
+          fileName: p.basename(origin),
+          translator: info?.translator,
+        ),
+        editionPublisher: info?.publisher,
         document: Document(
           id: id,
           format: format,

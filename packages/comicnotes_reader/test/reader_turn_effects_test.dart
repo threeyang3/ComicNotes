@@ -19,21 +19,8 @@ import 'package:image/image.dart' as img;
 
 void main() {
   testWidgets(
-    'menu and native effect form pause reading until dismissed',
+    'reading controls pause page turns until the panel closes',
     (tester) async {
-      CNNativeGlass.available = false;
-      const formsChannel = MethodChannel('comicnotes/forms');
-      final messenger = tester.binding.defaultBinaryMessenger;
-      final form = Completer<Map<String, dynamic>?>();
-      Map? formArguments;
-      messenger.setMockMethodCallHandler(formsChannel, (call) {
-        expect(call.method, 'show');
-        formArguments = call.arguments as Map;
-        return form.future;
-      });
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(formsChannel, null);
-      });
       final paused = <bool>[];
       final pages = <int>[];
       ReaderPreferences? saved;
@@ -46,31 +33,33 @@ void main() {
         onPreferencesChanged: (value) => saved = value,
       );
       expect(paused.last, isFalse);
-      await tester.tap(find.byTooltip('阅读布局'));
-      await tester.pump();
-      expect(find.text('翻页动画…'), findsOneWidget);
-      expect(find.byType(Dialog), findsNothing);
+      await tester.tap(find.byTooltip('阅读'));
+      await tester.pumpAndSettle();
+      final effect = find.byType(CNSegmentedButton<ReaderTurnEffect>);
+      expect(
+        tester.widget<CNSegmentedButton<ReaderTurnEffect>>(effect).selected,
+        {ReaderTurnEffect.slide},
+      );
+      expect(
+        tester
+            .widget<CNSegmentedButton<ReaderTurnEffect>>(effect)
+            .segments
+            .map((segment) => segment.value),
+        ReaderTurnEffect.values,
+      );
       expect(CNModalActivity.active.value, isTrue);
       expect(paused.last, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       expect(pages, isEmpty);
 
-      await tester.tap(find.text('翻页动画…'));
-      await tester.pumpAndSettle();
-      expect(formArguments!['title'], '翻页动画');
-      final field = (formArguments!['fields'] as List).single as Map;
-      expect(field['value'], 'slide');
-      expect((field['options'] as List).map((value) => value['value']), [
-        'none',
-        'slide',
-        'fade',
-        'curl',
-      ]);
-      expect(paused.last, isTrue);
-      form.complete({'effect': 'none'});
+      await tester.ensureVisible(find.text('无动画'));
+      await tester.tap(find.text('无动画'));
       await tester.pumpAndSettle();
       expect(saved!.turnEffect, 'none');
+      expect(paused.last, isTrue);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
       expect(paused.last, isFalse);
       expect(CNModalActivity.active.value, isFalse);
       expect(tester.takeException(), isNull);
@@ -910,14 +899,14 @@ void main() {
       expect(tester.widget<FadeTransition>(finder).opacity.value, 1);
       expect(document.reads.where((page) => page == 1), hasLength(1));
 
-      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.tap(find.byTooltip('阅读'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('翻页动画…'));
-      await tester.tap(find.text('翻页动画…'));
-      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('无动画'));
       await tester.tap(find.text('无动画'));
       await tester.pumpAndSettle();
       expect(saved!.turnEffect, 'none');
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
       expect(find.text('2 / 4'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

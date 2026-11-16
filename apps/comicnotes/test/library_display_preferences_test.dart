@@ -118,6 +118,66 @@ void main() {
   );
 
   testWidgets(
+    'home layout chooser and settings use the same persisted selection',
+    (tester) async {
+      viewport(tester);
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('home-layout-preferences-'),
+      ))!;
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/app-preferences.json');
+      final data = catalog();
+      final preferences = AppPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+
+      final home = find.byType(LibraryHome);
+      final chooser = find.byKey(const ValueKey('home-layout-menu'));
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.coverShelves);
+      await tester.tap(chooser);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('紧凑列表').last);
+      await tester.pumpAndSettle();
+      expect(preferences.value.homeLayout, HomeLayout.compactList);
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.compactList);
+
+      await tester.tap(find.text('设置').first);
+      await tester.pumpAndSettle();
+      final setting = find.byKey(const ValueKey('setting-homeLayout'));
+      await tester.ensureVisible(setting);
+      expect(
+        find.descendant(of: setting, matching: find.text('紧凑列表')),
+        findsOneWidget,
+      );
+      await tester.tap(setting);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('续读优先').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('主页').first);
+      await tester.pumpAndSettle();
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final restored = AppPreferencesStore(file: file);
+      addTearDown(restored.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: restored),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
+      expect(
+        find.descendant(of: chooser, matching: find.text('续读优先')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'largest-edition count updates the gallery, table ordering, and preview',
     (tester) async {
       viewport(tester);

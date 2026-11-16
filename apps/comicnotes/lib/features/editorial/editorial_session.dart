@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../documents/local_document_factory.dart';
+import '../library/edition_tags.dart' show editionWithSourceTranslation;
 import '../library/import_title.dart';
 
 class MetadataSuggestion {
@@ -758,6 +759,27 @@ bool fillComicSourceMetadata(
       (entry.publication.number != null &&
           fallbackTitle == ImportTitle.volumeLabel(entry.publication.number!));
   final fields = comicInfoFields(info);
+  final sourceEdition = info.edition ?? entry.edition;
+  final edition = editionWithSourceTranslation(
+    sourceEdition,
+    fileName: file,
+    translator: info.translator,
+  );
+  String? expectedSourceEdition;
+  if (edition != sourceEdition) {
+    fields[EditorialField.edition] = edition;
+    if (entry.edition case final stored? when !entry.editionIsManual) {
+      final enrichedStored = editionWithSourceTranslation(
+        stored,
+        fileName: file,
+        translator: info.translator,
+      );
+      if (enrichedStored != stored) {
+        expectedSourceEdition = stored;
+        fields[EditorialField.edition] = enrichedStored;
+      }
+    }
+  }
   if (keepNumber) fields.remove(EditorialField.number);
   if (info.title?.trim().isNotEmpty == true) {
     fields[EditorialField.title] = sourceVolumeTitle(
@@ -773,6 +795,7 @@ bool fillComicSourceMetadata(
     fields,
     fingerprint: fingerprint,
     replaceInferredTitle: inferredTitle && !keepTitle,
+    expectedSourceEdition: expectedSourceEdition,
   );
 }
 

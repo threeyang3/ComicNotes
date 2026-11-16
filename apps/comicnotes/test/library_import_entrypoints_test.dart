@@ -295,6 +295,8 @@ void main() {
       await tester.ensureVisible(volume);
       await tester.longPress(volume);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('卷册备注…'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -383,6 +385,8 @@ void main() {
       final volume = find.byType(ListTile).last;
       await tester.ensureVisible(volume);
       await tester.longPress(volume);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('管理副本…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('所属文件夹设置…'));
       await tester.pumpAndSettle();

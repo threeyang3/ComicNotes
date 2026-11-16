@@ -52,9 +52,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('分享'));
+        await tester.tap(find.byTooltip('画面'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('仅放大查看'));
+        await tester.ensureVisible(find.text('整页预览…'));
+        await tester.tap(find.text('整页预览…'));
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('关闭整页预览'));
         await tester.pumpAndSettle();

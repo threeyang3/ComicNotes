@@ -1,4 +1,5 @@
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/library_context_menu.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
 import 'package:comicnotes/features/library/volume_display_name.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -134,9 +135,10 @@ void main() {
 
         await _menu(tester, 0);
         expect(find.text('加入欲读清单'), findsOneWidget);
-        expect(find.text('加入书架…'), findsOneWidget);
-        expect(find.text('移除下载…'), findsOneWidget);
-        expect(find.text('删除本地文件…'), findsOneWidget);
+        expect(find.text('单本加入书架'), findsOneWidget);
+        expect(find.text('管理副本…'), findsOneWidget);
+        expect(find.text('移除下载…'), findsNothing);
+        expect(find.text('删除本地文件…'), findsNothing);
         await tester.tap(find.text('加入欲读清单'));
         await tester.pumpAndSettle();
         expect(wanted, {entries.first.series.id});
@@ -149,7 +151,9 @@ void main() {
           reason:
               'Another volume of the same series shares its wishlist membership',
         );
-        await tester.tap(find.widgetWithText(PopupMenuItem<String>, '打开阅读'));
+        await tester.tap(
+          find.widgetWithText(PopupMenuItem<LibraryMenuCommand>, '打开阅读'),
+        );
         await tester.pumpAndSettle();
         expect(reads, [entries.last.document.id]);
         expect(wanted, {entries.first.series.id});
@@ -166,12 +170,16 @@ void main() {
         expect(toggled, [entries.first.document.id, entries.last.document.id]);
         await _menu(tester, 0);
         expect(find.text('加入欲读清单'), findsOneWidget);
-        await tester.tap(find.text('加入书架…'));
+        await tester.tap(find.text('单本加入书架'));
         await tester.pumpAndSettle();
         await _menu(tester, 0);
+        await tester.tap(find.text('管理副本…'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('移除下载…'));
         await tester.pumpAndSettle();
         await _menu(tester, 0);
+        await tester.tap(find.text('管理副本…'));
+        await tester.pumpAndSettle();
         await tester.tap(find.text('删除本地文件…'));
         await tester.pumpAndSettle();
         expect(shelves, [entries.first.document.id]);
@@ -230,7 +238,7 @@ void main() {
       expect(find.byType(AppKitView), findsNothing);
       await tester.tap(find.byTooltip('单本操作'));
       await tester.pumpAndSettle();
-      final labels = ['打开阅读', '移出欲读清单', '复制单本首页链接'];
+      final labels = ['打开阅读', '移出欲读清单', '复制链接…'];
       for (final label in labels) {
         expect(find.text(label), findsOneWidget);
       }
@@ -244,6 +252,8 @@ void main() {
       await tester.tap(find.byTooltip('单本操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text(labels[2]));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('复制单本首页链接'));
       await tester.pumpAndSettle();
       expect(copiedLink, 'manjian://document?v=1&document=file-0&open=start');
       expect(reads, 0);

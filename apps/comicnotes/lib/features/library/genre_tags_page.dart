@@ -38,10 +38,12 @@ class GenreTagsPage extends StatefulWidget {
     required this.tagCounts,
     required this.onSelected,
     this.searchController,
+    this.pageTools,
   });
   final Map<String, int> tagCounts;
   final ValueChanged<String> onSelected;
   final TextEditingController? searchController;
+  final Widget Function(List<Widget> actions)? pageTools;
 
   @override
   State<GenreTagsPage> createState() => _GenreTagsPageState();
@@ -114,6 +116,10 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (widget.pageTools case final buildTools?) ...[
+                    buildTools(const []),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     '题材标签',
                     style: Theme.of(context).textTheme.displaySmall!.copyWith(

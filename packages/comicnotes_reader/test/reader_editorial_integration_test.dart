@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -31,22 +30,22 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      _selectEditor(tester);
-      _selectEditor(tester);
+      await _selectEditor(tester);
+      await _selectEditor(tester);
       await tester.pump();
       expect(requests, [(0, 0)]);
       chapters = const [ComicChapter(title: '已审核章节', pageIndex: 2)];
       result.complete(2);
       await tester.pumpAndSettle();
       expect(find.text('3 / 4'), findsOneWidget);
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       expect(find.text('已审核章节'), findsOneWidget);
       expect(find.text('原文件目录'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       chapters = const [];
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       expect(find.text('此卷没有可用的章节目录'), findsOneWidget);
       expect(find.text('原文件目录'), findsNothing);
@@ -73,7 +72,7 @@ void main() {
     await tester.tap(find.byTooltip('选择区域添加批注'));
     await tester.pumpAndSettle();
     expect(paused.last, isTrue);
-    _selectEditor(tester);
+    await _selectEditor(tester);
     await tester.pumpAndSettle();
     expect(find.byTooltip('退出批注模式'), findsOneWidget);
     expect(paused.last, isTrue);
@@ -100,7 +99,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      _selectEditor(tester);
+      await _selectEditor(tester);
       await tester.pump();
       await tester.pumpWidget(const SizedBox.shrink());
       result.complete(2);
@@ -135,7 +134,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       final arguments = calls.single.arguments as Map;
       final navigator = (arguments['items'] as List).single as Map;
@@ -143,6 +142,46 @@ void main() {
         {'title': '人工目录', 'page': 2},
       ]);
       expect(find.text('3 / 4'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+  testWidgets(
+    'native navigator hands off to the editor after the sheet closes',
+    (tester) async {
+      _viewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final presented = Completer<String?>();
+      final requests = <(int, int)>[];
+      Map? payload;
+      messenger.setMockMethodCallHandler(channel, (call) {
+        expect(call.method, 'show');
+        payload = (call.arguments['items'] as List).single as Map;
+        return presented.future;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _EditorialDocument(),
+            onEditDocument: (page, turns) async {
+              requests.add((page, turns));
+              return 1;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pump();
+      expect(payload?['editorialAction'], 'editDocument');
+      expect(requests, isEmpty);
+      presented.complete('editDocument');
+      await tester.pumpAndSettle();
+      expect(requests, [(0, 0)]);
+      expect(find.text('2 / 4'), findsOneWidget);
+      expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -156,14 +195,11 @@ void _viewport(WidgetTester tester) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-void _selectEditor(WidgetTester tester) {
-  final menu = tester.widget<CNPopupMenuButton<Object>>(
-    find.byWidgetPredicate(
-      (widget) =>
-          widget is CNPopupMenuButton<Object> && widget.tooltip == '阅读布局',
-    ),
-  );
-  menu.onSelected!('editorial');
+Future<void> _selectEditor(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('导航'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('章节与资料…'));
+  await tester.pumpAndSettle();
 }
 
 class _EditorialDocument implements ComicDocument, ComicInfoDocument {

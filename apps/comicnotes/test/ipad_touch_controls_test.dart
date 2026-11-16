@@ -1,14 +1,104 @@
+import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/library_card_hover.dart';
 import 'package:comicnotes/features/library/volume_card_actions.dart';
 import 'package:comicnotes/features/notes/note_image_clipboard.dart';
 import 'package:comicnotes/features/settings/file_associations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const iPad = TargetPlatformVariant({TargetPlatform.iOS});
+
+  testWidgets(
+    'iPad places search and navigation inside the current page toolbar',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 920);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
+      await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+      await tester.pumpAndSettle();
+
+      final toolbar = find.byKey(const ValueKey('library-page-toolbar'));
+      Finder inTools(Finder matching) =>
+          find.descendant(of: toolbar, matching: matching);
+      Finder button(String key) => inTools(find.byKey(ValueKey(key)));
+      Finder sidebar(String label) => find.widgetWithText(CNSidebarItem, label);
+      final search = button('library-search-button');
+      final import = button('library-import-menu');
+      const windowToolbar = ValueKey('library-window-toolbar');
+      expect(toolbar, findsOneWidget);
+      expect(find.byKey(windowToolbar), findsNothing);
+      expect(button('home-layout-menu'), findsOneWidget);
+      final collapse = button('sidebar-collapse');
+      expect(
+        tester.getCenter(search).dx,
+        lessThan(tester.getCenter(collapse).dx),
+      );
+      expect(
+        tester.getCenter(collapse).dx,
+        lessThan(tester.getCenter(import).dx),
+      );
+      for (final control in [search, collapse, import]) {
+        expect(tester.getSize(control), const Size.square(44));
+        expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(24));
+      }
+
+      await tester.tap(sidebar('全部'));
+      await tester.pumpAndSettle();
+      final filter = button('library-table-filters');
+      expect(filter, findsOneWidget);
+      expect(tester.getCenter(filter).dy, tester.getCenter(search).dy);
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      expect(find.text('应用筛选'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      tester.view.physicalSize = const Size(390, 900);
+      await tester.pumpAndSettle();
+      final drawer = button('sidebar-expand');
+      expect(drawer.hitTestable(), findsOneWidget);
+      expect(filter.hitTestable(), findsOneWidget);
+      expect(inTools(find.byTooltip('书库选项')).hitTestable(), findsOneWidget);
+      await tester.tap(drawer);
+      await tester.pumpAndSettle();
+      await tester.tap(sidebar('笔记'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsNothing);
+      expect(find.text('笔记工作区'), findsOneWidget);
+
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      final field = button('global-search-field');
+      final clear = inTools(find.byTooltip('退出搜索'));
+      expect(field.hitTestable(), findsOneWidget);
+      expect(find.byKey(windowToolbar), findsNothing);
+      expect(
+        tester.getTopLeft(field).dx,
+        lessThan(tester.getTopLeft(drawer).dx),
+      );
+      expect(tester.getSize(clear).width, greaterThanOrEqualTo(44));
+      expect(tester.getSize(clear).height, greaterThanOrEqualTo(44));
+      expect(inTools(find.text('书库')), findsOneWidget);
+      await tester.enterText(field, '月亮');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      final mountedField = tester.element(field);
+      tester.view.physicalSize = const Size(1100, 920);
+      await tester.pumpAndSettle();
+      expect(tester.element(field), same(mountedField));
+      expect(tester.widget<TextField>(field).controller!.text, '月亮');
+      expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+    variant: iPad,
+  );
 
   testWidgets(
     'iPad reveals library actions and cover-only titles without hovering',

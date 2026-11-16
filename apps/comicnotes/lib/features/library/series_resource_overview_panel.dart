@@ -1,4 +1,3 @@
-import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
@@ -22,7 +21,7 @@ class _SeriesResourceOverviewPanelState
     extends State<SeriesResourceOverviewPanel> {
   late String? _selectedEdition = widget.overview.lastRead == null
       ? widget.overview.editions.firstOrNull?.edition
-      : normalizeDocumentEdition(widget.overview.lastRead!.edition);
+      : editionIdentityLabel(widget.overview.lastRead!);
   bool _expanded = false;
 
   @override

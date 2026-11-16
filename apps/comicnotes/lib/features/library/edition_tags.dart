@@ -1,8 +1,11 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_core/comicnotes_core.dart'
+    show normalizeDocumentEdition;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'document_edition_editor.dart' show fileEdition;
+import 'import_title.dart' show ImportTitle;
 import 'publication_names.dart' show originalVolumeFilename;
 
 const _aliases = <String, String>{
@@ -11,6 +14,10 @@ const _aliases = <String, String>{
   '臺灣版': '台版',
   '日本版': '日版',
   '日文': '日版',
+  '香港版': '港版',
+  '大陆版': '陆版',
+  '大陸版': '陆版',
+  '陸版': '陆版',
   '简中': '简体版',
   '簡中': '简体版',
   '簡體版': '简体版',
@@ -22,6 +29,7 @@ const _aliases = <String, String>{
   '全彩版': '彩版',
   '全彩': '彩版',
   '黑白版': '黑白',
+  '新裝版': '新装版',
   '單頁': '单页',
   '雙頁': '双页',
   '連載版': '连载版',
@@ -30,6 +38,10 @@ const _aliases = <String, String>{
   '東立出版社': '东立',
   '尖端出版': '尖端',
   '尖端出版社': '尖端',
+  '長鴻': '长鸿',
+  '文化傳信': '文化传信',
+  '講談社': '讲谈社',
+  '小学館': '小学馆',
   '4k': '4K',
   '４Ｋ': '4K',
   '４ｋ': '4K',
@@ -52,6 +64,7 @@ const _tonesByLabel = <String, _Tone>{
   '台版': _Tone.teal,
   '日版': _Tone.blue,
   '港版': _Tone.orange,
+  '陆版': _Tone.blue,
   '简体版': _Tone.blue,
   '繁体版': _Tone.teal,
   '民间': _Tone.purple,
@@ -71,6 +84,7 @@ const _compactLabels = <String, String>{
   '台版': '台',
   '日版': '日',
   '港版': '港',
+  '陆版': '陆',
   '简体版': '简',
   '繁体版': '繁',
   '连载版': '连载',
@@ -107,6 +121,106 @@ String canonicalEditionQualifier(String label) =>
     }[label] ??
     label;
 
+const editionMarkets = {'台版', '日版', '港版', '陆版', '韩版', '英版', '美版', '民间'};
+const _editionLanguages = {'简体版', '繁体版'};
+const _knownPublishers = {
+  '东立',
+  '尖端',
+  '长鸿',
+  '青文',
+  '玉皇朝',
+  '文化传信',
+  '大然',
+  '集英社',
+  '讲谈社',
+  '小学馆',
+  '秋田書店',
+  '白泉社',
+};
+const _ordinaryEditions = {
+  '普通版',
+  '标准版',
+  '標準版',
+  '通常版',
+  '单行本',
+  '初版',
+  '初刷',
+  '首版',
+  '再版',
+  '普及版',
+  '实体版',
+  '實體版',
+  '平装版',
+  '平裝版',
+  'Standard Edition',
+  'Regular Edition',
+};
+const _fileQualifiers = {
+  '电子版',
+  '扫描版',
+  '纸质版',
+  '紙本版',
+  '纸本版',
+  '单页',
+  '双页',
+  '黑白',
+  '1080P',
+  '2K',
+  '4K',
+  '8K',
+};
+const _specialEditions = {
+  '连载版',
+  '完全版',
+  '文库版',
+  '新装版',
+  '爱藏版',
+  '豪华版',
+  '合订本',
+  '彩版',
+  '附录',
+  '外传',
+  '番外',
+};
+final _publisherSuffix = RegExp(
+  r'(?:出版社?|出版集团|出版集團|書店|书店|書房|书房|書局|书局|書院|書館|书馆)$',
+);
+final _namedEdition = RegExp(
+  r'(?:版(?:本)?|edition)(?:\s*[(（][^()（）]+[)）])?$',
+  caseSensitive: false,
+);
+final _translatorTag = RegExp(r'^[译譯]者\s*[:：]?\s*(.+)$');
+final _translationGroupTag = RegExp(
+  r'^(?:(?:翻[译譯]|[汉漢]化|[扫掃][译譯])(?:组|組)?|translator|scanlator)(?:\s*[:：]\s*|\s+)(.+)$',
+  caseSensitive: false,
+);
+final _translationGroupName = RegExp(
+  r'^(?:翻[译譯]|[汉漢]化|[扫掃][译譯])[组組]|(?:翻[译譯][组組]|[汉漢]化[组組]?|[扫掃][译譯][组組])$',
+);
+
+String? _translationName(String label) {
+  final match =
+      _translatorTag.firstMatch(label) ??
+      _translationGroupTag.firstMatch(label);
+  final remainder = match?.group(1)?.trim();
+  if (remainder != null && remainder.isNotEmpty) return remainder;
+  return _translationGroupName.hasMatch(label) ? label : null;
+}
+
+bool _isPublisher(String label) =>
+    _knownPublishers.contains(label) || _publisherSuffix.hasMatch(label);
+
+bool _isSpecialEdition(String label) =>
+    !_ordinaryEditions.contains(label) &&
+    !_fileQualifiers.contains(label) &&
+    !editionMarkets.contains(label) &&
+    !_editionLanguages.contains(label) &&
+    (_specialEditions.contains(label) || _namedEdition.hasMatch(label));
+
+String _publisherName(String label) => canonicalEditionQualifier(
+  _displayLabel(label.trim().replaceAll(RegExp(r'\s+'), ' ')),
+);
+
 final _fileExtension = RegExp(
   r'\.(cbz|cbr|cb7|cbt|zip|rar|7z|tar|pdf|epub|mobi|azw3)$',
   caseSensitive: false,
@@ -117,7 +231,12 @@ final _editionFieldPattern = RegExp(
   r'[\[【(（［][^\]】)）］]+[\]】)）］]|([·・、,，/／|｜;；+＋]+)',
 );
 final _knownTerms = [
-  ...{..._aliases.keys, ..._tonesByLabel.keys},
+  ...{
+    ..._aliases.keys,
+    ..._tonesByLabel.keys,
+    ...editionMarkets,
+    ..._knownPublishers,
+  },
 ]..sort((a, b) => b.length.compareTo(a.length));
 final _knownAlternation = _knownTerms.map(RegExp.escape).join('|');
 final _knownGroup = RegExp('(?:$_knownAlternation)', caseSensitive: false);
@@ -177,7 +296,7 @@ String _displayLabel(String value) {
     final labels = splitEditionValue(
       bracket.group(1),
     ).map(_displayLabel).toList();
-    if (labels.isNotEmpty && labels.every(_tonesByLabel.containsKey)) {
+    if (labels.isNotEmpty && labels.every(_isKnownFilenameTag)) {
       return (start: bracket.start, labels: labels);
     }
     return null;
@@ -187,6 +306,11 @@ String _displayLabel(String value) {
       ? null
       : (start: match.start, labels: [_displayLabel(match.group(1)!)]);
 }
+
+bool _isKnownFilenameTag(String label) =>
+    _tonesByLabel.containsKey(label) ||
+    editionMarkets.contains(label) ||
+    (_translationName(label) == null && _isPublisher(_publisherName(label)));
 
 /// Keeps filename annotations out of a generated display subtitle.
 String withoutEditionTagSuffix(String title) {
@@ -215,7 +339,7 @@ List<String> buildEditionLabels(
       labels.addAll(
         splitEditionValue(
           match.group(1),
-        ).map(_displayLabel).where(_tonesByLabel.containsKey),
+        ).map(_displayLabel).where(_isKnownFilenameTag),
       );
     }
     while (true) {
@@ -235,11 +359,179 @@ List<String> editionLabelsForEntry(
   LibraryEntry entry, {
   String? fallbackEdition,
   String? publisher,
-}) => buildEditionLabels(
-  entry.editionIsManual ? entry.edition : fileEdition(entry) ?? fallbackEdition,
-  fileName: entry.editionIsManual ? null : originalVolumeFilename(entry),
-  publisher: entry.editionIsManual ? null : publisher,
-);
+  String? translator,
+}) => _entryEdition(
+  entry,
+  fallbackEdition: fallbackEdition,
+  publisher: publisher,
+  translator: translator,
+).visibleLabels;
+
+typedef EditionIdentity = ({
+  List<String> labels,
+  String? publisher,
+  String? translatorGroup,
+});
+typedef _EditionLabels = ({
+  List<String> visibleLabels,
+  String? publisher,
+  String? translatorGroup,
+});
+
+EditionIdentity editionIdentityForEntry(LibraryEntry entry) =>
+    _editionIdentity(_entryEdition(entry, inferFromTitle: false));
+
+EditionIdentity editionIdentityForSource(String? edition, {String? fileName}) =>
+    _editionIdentity(
+      _classifyEdition(
+        buildEditionLabels(edition, fileName: fileName),
+        fileName: fileName,
+      ),
+    );
+
+EditionIdentity _editionIdentity(_EditionLabels edition) {
+  final labels = edition.publisher == null
+      ? {...edition.visibleLabels.map(canonicalEditionQualifier)}
+      : {
+          edition.publisher!,
+          ...edition.visibleLabels
+              .map(canonicalEditionQualifier)
+              .where(_isSpecialEdition),
+        };
+  return (
+    labels: labels.toList()..sort(),
+    publisher: edition.publisher,
+    translatorGroup: edition.translatorGroup,
+  );
+}
+
+String? editionIdentityLabel(LibraryEntry entry) {
+  final labels = editionIdentityForEntry(entry).labels;
+  return labels.isEmpty ? null : labels.join(' · ');
+}
+
+_EditionLabels _entryEdition(
+  LibraryEntry entry, {
+  String? fallbackEdition,
+  String? publisher,
+  String? translator,
+  bool inferFromTitle = true,
+}) {
+  if (entry.editionIsManual && entry.edition == null) {
+    return (visibleLabels: const [], publisher: null, translatorGroup: null);
+  }
+  final fileName = entry.editionIsManual ? null : originalVolumeFilename(entry);
+  final stored = inferFromTitle
+      ? fileEdition(entry)
+      : entry.edition ??
+            (fileName == null ? null : ImportTitle.parse(fileName).edition);
+  final labels = buildEditionLabels(
+    stored ?? fallbackEdition,
+    fileName: fileName,
+  );
+  return _classifyEdition(
+    labels,
+    fileName: fileName,
+    metadataPublisher: entry.editionPublisher ?? publisher,
+    translator: translator,
+    manual: entry.editionIsManual,
+  );
+}
+
+_EditionLabels _classifyEdition(
+  List<String> labels, {
+  String? fileName,
+  String? metadataPublisher,
+  String? translator,
+  bool manual = false,
+}) {
+  final isFan = labels.contains('民间');
+  final fileGroups = <String>{
+    if (isFan && fileName != null)
+      for (final match in _bracketed.allMatches(fileName))
+        ...splitEditionValue(
+          match.group(1),
+        ).where((label) => _translationName(label) != null),
+  };
+  final credited = translator?.trim();
+  final namedPublisher = labels
+      .where((label) => _translationName(label) == null)
+      .map(_publisherName)
+      .where(_isPublisher)
+      .firstOrNull;
+  final sourcePublisher = metadataPublisher?.trim() ?? '';
+  final knownPublisher = isFan
+      ? null
+      : manual && namedPublisher != null
+      ? namedPublisher
+      : sourcePublisher.isEmpty
+      ? namedPublisher
+      : _publisherName(sourcePublisher);
+  final groups = <String>{};
+  final visible = <String>{};
+  for (final label in {...labels, ...fileGroups}) {
+    final canonical = canonicalEditionQualifier(label);
+    final credit = _translationName(label);
+    final isCredit = credit != null || label == credited;
+    if (knownPublisher != null &&
+        (_isPublisher(canonical) || _publisherName(label) == knownPublisher)) {
+      if (_publisherName(label) == knownPublisher) visible.add(knownPublisher);
+      continue;
+    }
+    final ordinaryTag =
+        editionMarkets.contains(canonical) ||
+        _editionLanguages.contains(canonical) ||
+        _fileQualifiers.contains(canonical) ||
+        _ordinaryEditions.contains(canonical) ||
+        _isSpecialEdition(canonical);
+    if (isFan && (isCredit || (!ordinaryTag && !_isPublisher(canonical)))) {
+      final group = credit ?? label;
+      groups.add(group);
+      visible.add(group);
+    } else if (!isCredit && (knownPublisher == null || ordinaryTag)) {
+      visible.add(label);
+    }
+  }
+  if (isFan && credited != null && credited.isNotEmpty && groups.isEmpty) {
+    groups.add(credited);
+    visible.add(credited);
+  }
+  if (knownPublisher != null) visible.add(knownPublisher);
+  return (
+    visibleLabels: visible.toList(growable: false),
+    publisher: knownPublisher,
+    translatorGroup: groups.isEmpty
+        ? null
+        : (groups.toList()..sort()).join(' · '),
+  );
+}
+
+/// Keep file credits separate from editions unless the source is explicitly
+/// classified as a fan translation. Existing edition tags carry the fan label
+/// to offline devices in the same form as manually assigned groups.
+String? editionWithSourceTranslation(
+  String? edition, {
+  required String? fileName,
+  required String? translator,
+}) {
+  final group = translator?.replaceAll(RegExp(r'[·、,/，|｜;；+＋\n]+'), ' ').trim();
+  if (group == null || group.isEmpty) return edition;
+  final labels = buildEditionLabels(edition, fileName: fileName);
+  if (!labels.contains('民间') ||
+      labels.any(
+        (label) => label == group || _translationName(label) != null,
+      )) {
+    return edition;
+  }
+  final translated = [
+    ?edition,
+    if (!buildEditionLabels(edition).contains('民间')) '民间',
+    '译者：$group',
+  ].join(' · ');
+  return translated.length > 80
+      ? edition
+      : normalizeDocumentEdition(translated);
+}
 
 Map<String, Object> nativeEditionTag(String label) {
   final tone = _tonesByLabel[label] ?? _Tone.slate;
