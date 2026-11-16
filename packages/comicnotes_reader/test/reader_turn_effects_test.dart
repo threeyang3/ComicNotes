@@ -9,7 +9,10 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_reader/src/reader_page_curl.dart';
 import 'package:comicnotes_reader/src/reader_page_slide.dart';
 import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -161,6 +164,62 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+  }
+
+  for (final effect in ['slide', 'fade', 'curl']) {
+    testWidgets(
+      'a canceled $effect drag restores the original page without a blank frame',
+      (tester) async {
+        final pages = <int>[];
+        final boundary = GlobalKey();
+        await _mount(
+          tester,
+          _TurnDocument(3),
+          preferences: ReaderPreferences(turnEffect: effect),
+          onPageChanged: pages.add,
+          repaintBoundaryKey: boundary,
+        );
+        final original = await _readerCenterColor(tester, boundary);
+        expect(original, [0, 40, 160, 255]);
+
+        final gesture = await tester.startGesture(
+          const Offset(900, 450),
+          kind: defaultTargetPlatform == TargetPlatform.macOS
+              ? PointerDeviceKind.mouse
+              : PointerDeviceKind.touch,
+        );
+        await gesture.moveBy(
+          const Offset(-85, 0),
+          timeStamp: const Duration(milliseconds: 20),
+        );
+        await tester.pump();
+        final controller = tester
+            .widget<PageView>(find.byType(PageView))
+            .controller!;
+        expect(controller.page, 1);
+        await tester.pump(const Duration(milliseconds: 180));
+        await gesture.up(timeStamp: const Duration(milliseconds: 200));
+        await tester.pump();
+        for (var frame = 0; frame < 12; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (effect != 'fade' || controller.page == 0) {
+            expect(
+              await _readerCenterColor(tester, boundary),
+              original,
+              reason: 'return frame ${frame + 1}',
+            );
+          }
+        }
+        expect(controller.page, 0);
+        expect(pages, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+      }),
+    );
   }
 
   for (final vertical in [false, true]) {
@@ -1006,6 +1065,7 @@ Future<void> _mount(
   Map<PageId, ReaderPageRotation> rotations = const {},
   bool reducedMotion = false,
   bool trackFrames = false,
+  Key? repaintBoundaryKey,
   ValueChanged<int>? onPageChanged,
   ValueChanged<ReaderPreferences>? onPreferencesChanged,
   VoidCallback? onNext,
@@ -1027,7 +1087,9 @@ Future<void> _mount(
     MaterialApp(
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(disableAnimations: reducedMotion),
-        child: child!,
+        child: repaintBoundaryKey == null
+            ? child!
+            : RepaintBoundary(key: repaintBoundaryKey, child: child!),
       ),
       home: ComicReaderScreen(
         document: document,
@@ -1059,6 +1121,24 @@ Future<void> _mount(
     }
   });
   await tester.pumpAndSettle();
+}
+
+Future<List<int>> _readerCenterColor(WidgetTester tester, GlobalKey key) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+  final rect = Rect.fromCenter(
+    center: boundary.size.center(Offset.zero),
+    width: 1,
+    height: 1,
+  );
+  return (await tester.runAsync(() async {
+    final image = await (boundary.debugLayer! as OffsetLayer).toImage(rect);
+    try {
+      final bytes = (await image.toByteData())!.buffer.asUint8List();
+      return bytes.toList();
+    } finally {
+      image.dispose();
+    }
+  }))!;
 }
 
 class _TurnDocument extends ComicDocument {

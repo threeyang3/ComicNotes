@@ -2956,19 +2956,15 @@ Shift + ↑ / ↓  左转／右转当前页
       return; // A new turn/route/zoom has already invalidated this completion.
     }
     if (!mounted || generation != _interactiveTurnGeneration) return;
-    if (!completing) {
+    if (!completing || destination == null) {
       setState(() {
         _restoreDragViewport();
+        _pageReveal.value = 1;
         _releasePageTurn();
       });
-      return;
-    }
-    if (destination == null) {
-      setState(() {
-        _restoreDragViewport();
-        _releasePageTurn();
-      });
-      if (forward == true && _atLastStep) unawaited(_showVolumeCompletion());
+      if (completing && forward == true && _atLastStep) {
+        unawaited(_showVolumeCompletion());
+      }
       return;
     }
     if (destination.page == _page) {
@@ -3904,6 +3900,9 @@ Shift + ↑ / ↓  左转／右转当前页
                                           key: ValueKey(pages.join(',')),
                                           cache: _pageCache,
                                           pages: pages,
+                                          // Keep the committed page ready to
+                                          // paint if the drag is cancelled.
+                                          keepAlive: pages.contains(_page),
                                           builder: (context, pageSnapshot, retry) {
                                             if (pageSnapshot.hasError) {
                                               _settleOpening(
@@ -5216,10 +5215,12 @@ class _ViewportPageBytes extends StatefulWidget {
     required this.cache,
     required this.pages,
     required this.builder,
+    this.keepAlive = false,
   });
 
   final ReaderPageCache cache;
   final List<int> pages;
+  final bool keepAlive;
   final Widget Function(
     BuildContext context,
     AsyncSnapshot<List<Uint8List>> snapshot,
@@ -5231,9 +5232,13 @@ class _ViewportPageBytes extends StatefulWidget {
   State<_ViewportPageBytes> createState() => _ViewportPageBytesState();
 }
 
-class _ViewportPageBytesState extends State<_ViewportPageBytes> {
+class _ViewportPageBytesState extends State<_ViewportPageBytes>
+    with AutomaticKeepAliveClientMixin<_ViewportPageBytes> {
   List<ReaderPageRequest> _requests = [];
   late Future<List<Uint8List>> _bytes = _load();
+
+  @override
+  bool get wantKeepAlive => widget.keepAlive;
 
   Future<List<Uint8List>> _load() {
     final previous = _requests;
@@ -5254,6 +5259,7 @@ class _ViewportPageBytesState extends State<_ViewportPageBytes> {
   @override
   void didUpdateWidget(covariant _ViewportPageBytes oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.keepAlive != widget.keepAlive) updateKeepAlive();
     if (!identical(oldWidget.cache, widget.cache) ||
         !listEquals(oldWidget.pages, widget.pages)) {
       _bytes = _load();
@@ -5275,11 +5281,14 @@ class _ViewportPageBytesState extends State<_ViewportPageBytes> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<List<Uint8List>>(
-    key: ObjectKey(_bytes),
-    future: _bytes,
-    builder: (context, snapshot) => widget.builder(context, snapshot, _retry),
-  );
+  Widget build(BuildContext context) {
+    super.build(context);
+    return FutureBuilder<List<Uint8List>>(
+      key: ObjectKey(_bytes),
+      future: _bytes,
+      builder: (context, snapshot) => widget.builder(context, snapshot, _retry),
+    );
+  }
 }
 
 enum _ReaderPageAction {
