@@ -859,6 +859,14 @@ void main() {
       tester.getRect(find.byTooltip('卷册排序')).right,
       closeTo(compactToolbar.right, 1),
     );
+    final batch = find.byTooltip('批量整理卷册');
+    expect(batch.hitTestable(), findsOneWidget);
+    expect(tester.getCenter(batch).dy, greaterThan(compactY));
+    await tester.tap(batch);
+    await tester.pumpAndSettle();
+    expect(find.text('批量设置版本…'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
@@ -1066,9 +1074,13 @@ void main() {
     );
     await tester.longPress(cover);
     await tester.pumpAndSettle();
-    for (final label in ['单本加入书架', '设置文件版本', '更改所属系列']) {
+    for (final label in ['单本加入书架', '整理卷册…']) {
       expect(find.text(label), findsOneWidget);
     }
+    await tester.tap(find.text('整理卷册…'));
+    await tester.pumpAndSettle();
+    expect(find.text('设置文件版本'), findsOneWidget);
+    expect(find.text('更改所属系列'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(fixture.identity(), before);
@@ -1090,6 +1102,8 @@ void main() {
     });
 
     await tester.longPress(cover);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整理卷册…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置文件版本'));
     await tester.pumpAndSettle();
@@ -1113,6 +1127,8 @@ void main() {
     );
 
     await tester.longPress(cover);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整理卷册…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('更改所属系列'));
     await tester.pumpAndSettle();
@@ -1157,6 +1173,8 @@ void main() {
       expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');
       await tester.tap(find.byTooltip('作品更多操作'));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('在线资料…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('重新匹配'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
@@ -1164,6 +1182,8 @@ void main() {
       expect(fixture.metadata.searches, 0);
       expect(fixture.identity(), before);
       await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('在线资料…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
@@ -1215,6 +1235,8 @@ void main() {
 
     Future<void> openReferenceMenu() async {
       await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('在线资料…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('出版参考…'));
       await tester.pumpAndSettle();
@@ -1476,7 +1498,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> openPicker() async {
-        await tester.tap(find.byTooltip('作品更多操作'));
+        await tester.tap(find.byTooltip('系列封面'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('选择系列封面…'));
         await tester.pumpAndSettle();
@@ -1683,6 +1705,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('作品简介'), findsNothing);
     await tester.tap(find.byTooltip('作品更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在线资料…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('使用 Bangumi 简介'));
     await tester.pumpAndSettle();

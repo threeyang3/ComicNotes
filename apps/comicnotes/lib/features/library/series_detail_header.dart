@@ -354,7 +354,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.onBrowseAuthor,
     this.relatedLinks,
     this.activity,
-    this.onContextMenu,
+    this.onManageCover,
   });
 
   final SeriesSummary summary;
@@ -366,7 +366,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final ValueChanged<String>? onBrowseAuthor;
   final Widget? relatedLinks;
   final Widget? activity;
-  final ValueChanged<Offset>? onContextMenu;
+  final VoidCallback? onManageCover;
 
   @override
   Widget build(BuildContext context) {
@@ -422,25 +422,46 @@ class SeriesDetailCoverRail extends StatelessWidget {
             : double.infinity;
         final cover = GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onSecondaryTapUp: onContextMenu == null
+          onSecondaryTapUp: onManageCover == null
               ? null
-              : (details) => onContextMenu!(details.globalPosition),
-          onLongPressStart: onContextMenu == null
+              : (_) => onManageCover!(),
+          onLongPressStart: onManageCover == null
               ? null
-              : (details) => onContextMenu!(details.globalPosition),
+              : (_) => onManageCover!(),
           child: SizedBox(
             width: coverWidth,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: ComicCover(
-                title: series.title,
-                seriesCover: seriesArtworkUri(summary),
-                applyFolderCover: summary.series.coverUri == null,
-                document: seriesCoverEntry(summary).document,
-                cache: covers,
-                priority: CoverPriority.foreground,
-                adaptiveHeight: true,
-              ),
+            child: Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: ComicCover(
+                    title: series.title,
+                    seriesCover: seriesArtworkUri(summary),
+                    applyFolderCover: summary.series.coverUri == null,
+                    document: seriesCoverEntry(summary).document,
+                    cache: covers,
+                    priority: CoverPriority.foreground,
+                    adaptiveHeight: true,
+                  ),
+                ),
+                if (onManageCover != null)
+                  PositionedDirectional(
+                    top: 4,
+                    end: 4,
+                    child: Material(
+                      borderRadius: CNRadius.control,
+                      color: CNPalette.of(context).surfaceElevated,
+                      child: IconButton(
+                        tooltip: '系列封面',
+                        onPressed: onManageCover,
+                        style: touch
+                            ? seriesVolumeTouchStyle(context)
+                            : CNCompactWindowToolbar.buttonStyle(context),
+                        icon: const Icon(CupertinoIcons.photo, size: 16),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         );

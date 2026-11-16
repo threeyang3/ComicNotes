@@ -132,6 +132,7 @@ void main() {
       expect(entry.document.title, '内嵌卷册标题');
       expect(publicationFullName(entry), '文件名备用（台版）第99卷.cbz');
       expect(entry.edition, '台版');
+      expect(entry.editionPublisher, '测试出版社');
       expect(entry.editionIsManual, isFalse);
       final documentId = entry.document.id;
       final importedChapters = catalog.chapterCache(documentId)!;
@@ -162,11 +163,11 @@ void main() {
       final dialog = find.byType(Dialog);
       Finder inDialog(String value) =>
           find.descendant(of: dialog, matching: find.text(value));
-      await _pumpUntil(tester, () => inDialog('测试出版社').evaluate().isNotEmpty);
+      await _pumpUntil(tester, () => inDialog('测试绘者').evaluate().isNotEmpty);
       expect(inDialog('内嵌卷册标题'), findsOneWidget);
       expect(inDialog('手工作者'), findsOneWidget);
       expect(inDialog('测试绘者'), findsOneWidget);
-      expect(inDialog('测试译者'), findsOneWidget);
+      expect(inDialog('测试译者'), findsNothing);
       expect(inDialog('9786260274078'), findsOneWidget);
       expect(inDialog('2026-04-16'), findsOneWidget);
       expect(inDialog('卷册专属简介'), findsOneWidget);

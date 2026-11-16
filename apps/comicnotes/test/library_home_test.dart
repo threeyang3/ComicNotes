@@ -58,6 +58,7 @@ Widget _app(
   VoidCallback? onRecent,
   Brightness brightness = Brightness.light,
   bool opening = false,
+  HomeLayout layout = HomeLayout.coverShelves,
   double textScale = 1,
   double coverWidth = 160,
   bool showComicTitles = true,
@@ -79,6 +80,7 @@ Widget _app(
         onShowReading: onReading ?? () {},
         onShowRecentAdded: onRecent ?? () {},
         opening: opening,
+        layout: layout,
         coverWidth: coverWidth,
         showComicTitles: showComicTitles,
         progressStyle: progressStyle,
@@ -458,6 +460,9 @@ void main() {
     );
     expect(action.enabled, isFalse);
     expect(reads, 0);
+    await tester.tapAt(const Offset(2, 2));
+    await tester.pumpAndSettle();
+    expect(CNModalActivity.active.value, isFalse);
     expect(tester.takeException(), isNull);
   });
 
@@ -539,6 +544,174 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'reading focus promotes the exact latest volume and keeps the other sections',
+    (tester) async {
+      tester.view.physicalSize = const Size(1050, 1100);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final data = summarizeSeries([
+        _entry('A', 'old', readDay: 1),
+        _entry('B', 'B-earlier', readDay: 3),
+        _entry('B', 'B-current', readDay: 4, pageIndex: 8),
+        _entry('C', 'queued', addedDay: 9),
+      ]);
+      final opened = <DocumentId>[];
+      final detailed = <SeriesId>[];
+      await tester.pumpWidget(
+        _app(
+          data,
+          layout: HomeLayout.readingFocus,
+          wanted: {const SeriesId('C')},
+          onRead: (entry) => opened.add(entry.document.id),
+          onDetails: (summary) => detailed.add(summary.series.id),
+        ),
+      );
+      final feature = _key('home-reading-feature:B');
+      Finder inside(Finder matching) =>
+          find.descendant(of: feature, matching: matching);
+      expect(feature, findsOneWidget);
+      expect(_key('home-reading:B'), findsNothing);
+      expect(_key('home-reading:A'), findsOneWidget);
+      expect(
+        tester.getTopLeft(_key('home-reading:A')).dx,
+        greaterThan(tester.getRect(feature).right),
+      );
+      expect(inside(find.text('第 9 / 40 页')), findsOneWidget);
+      await tester.tap(inside(find.text('继续阅读')));
+      await tester.tap(inside(find.text('查看作品详情')));
+      expect(opened, const [DocumentId('B-current')]);
+      expect(detailed, const [SeriesId('B')]);
+      expect(_key('home-want-to-read:C'), findsOneWidget);
+      expect(_key('home-recent-added:C'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'compact home uses columns in a wide window and keeps row actions',
+    (tester) async {
+      tester.view.physicalSize = const Size(1180, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final data = summarizeSeries([
+        _entry('A', 'resume-A', readDay: 3, pageIndex: 9),
+        _entry('B', 'new-B', addedDay: 3),
+      ]);
+      final opened = <DocumentId>[];
+      final detailed = <SeriesId>[];
+      await tester.pumpWidget(
+        _app(
+          data,
+          layout: HomeLayout.compactList,
+          wanted: {const SeriesId('B')},
+          onRead: (entry) => opened.add(entry.document.id),
+          onDetails: (summary) => detailed.add(summary.series.id),
+          progressStyle: HomeProgressStyle.percentage,
+          showComicTitles: false,
+        ),
+      );
+      final reading = _key('home-reading-open:A');
+      final wanted = _key('home-want-to-read-open:B');
+      final recent = _key('home-recent-added-open:B');
+      expect(tester.getTopLeft(reading).dy, tester.getTopLeft(wanted).dy);
+      expect(tester.getTopLeft(wanted).dy, tester.getTopLeft(recent).dy);
+      expect(
+        tester.getTopLeft(reading).dx,
+        lessThan(tester.getTopLeft(wanted).dx),
+      );
+      expect(
+        tester.getTopLeft(wanted).dx,
+        lessThan(tester.getTopLeft(recent).dx),
+      );
+      expect(
+        find.descendant(of: reading, matching: find.text('A')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: reading, matching: find.text('25%')),
+        findsOneWidget,
+      );
+      await tester.tap(reading);
+      await tester.tap(wanted);
+      expect(opened, const [DocumentId('resume-A')]);
+      expect(detailed, const [SeriesId('B')]);
+      await tester.longPress(recent);
+      await tester.pumpAndSettle();
+      expect(find.text('复制作品链接'), findsOneWidget);
+      await tester.tap(find.text('查看作品详情'));
+      await tester.pumpAndSettle();
+      expect(detailed, const [SeriesId('B'), SeriesId('B')]);
+      expect(CNModalActivity.active.value, isFalse);
+    },
+  );
+
+  for (final layout in [HomeLayout.readingFocus, HomeLayout.compactList]) {
+    testWidgets(
+      '360px ${layout.name} fits long titles at 1.6x and keeps all sections',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 740);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final data = summarizeSeries([
+          for (var i = 0; i < 3; i++)
+            _entry(
+              'series-$i',
+              'document-$i',
+              seriesTitle: '窗口缩窄时需要继续完整呈现的漫画作品 $i',
+              volumeTitle: '需要换行或安全省略的长卷册标题 $i',
+              readDay: i + 1,
+            ),
+        ]);
+        await tester.pumpWidget(
+          _app(
+            data,
+            layout: layout,
+            wanted: {const SeriesId('series-0')},
+            brightness: Brightness.dark,
+            textScale: 1.6,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        if (layout == HomeLayout.readingFocus) {
+          expect(_key('home-reading-feature:series-2'), findsOneWidget);
+        } else {
+          expect(
+            tester.getTopLeft(_key('home-show-reading')).dx,
+            tester.getTopLeft(_key('home-show-want-to-read')).dx,
+          );
+        }
+        await tester.ensureVisible(_key('home-show-want-to-read'));
+        expect(_key('home-show-want-to-read').hitTestable(), findsOneWidget);
+        await tester.ensureVisible(_key('home-show-recent-added'));
+        expect(_key('home-show-recent-added').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'focus mode still offers library and collection access before the first read',
+    (tester) async {
+      var opened = false;
+      await tester.pumpWidget(
+        _app(
+          summarizeSeries([_entry('A', 'unread')]),
+          wanted: {const SeriesId('A')},
+          layout: HomeLayout.readingFocus,
+          onLibrary: () => opened = true,
+        ),
+      );
+      expect(_key('home-reading-feature:A'), findsNothing);
+      expect(_key('home-want-to-read:A'), findsOneWidget);
+      expect(_key('home-recent-added:A'), findsOneWidget);
+      await tester.tap(_key('home-open-library'));
+      expect(opened, isTrue);
+    },
+  );
 
   if (capture) {
     for (final mode in ['light', 'dark', 'narrow']) {

@@ -64,6 +64,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.longPress(find.byType(ComicCover));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('修改卷名…'));
       await tester.pumpAndSettle();
       await _saveTitle(tester, '王虫的森林');
@@ -79,6 +81,21 @@ void main() {
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
 
+      Future<void> checkFileLocation(Finder row) async {
+        await tester.longPress(row);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('管理副本…'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('文件位置…'));
+        await tester.pumpAndSettle();
+        expect(find.text('文件位置'), findsOneWidget);
+        expect(find.text(source.path), findsOneWidget);
+        expect(find.byTooltip('复制路径'), findsOneWidget);
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+      }
+
+      await checkFileLocation(find.byType(ComicCover));
       await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
       await tester.tap(find.byType(CNPosterCard));
@@ -86,6 +103,8 @@ void main() {
       final volume = find.text('王虫的森林');
       expect(volume, findsOneWidget);
       await tester.longPress(volume);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('修改卷名…'));
       await tester.pumpAndSettle();
@@ -98,6 +117,9 @@ void main() {
       await tester.tap(find.text('文件详情…'));
       await tester.pumpAndSettle();
       expect(find.text(source.path), findsOneWidget);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      await checkFileLocation(renamed);
       expect(archiveOpens, 0);
       final saved = catalog.browseDocument(documentId)!;
       expect(saved.publication.title, '腐海深处');

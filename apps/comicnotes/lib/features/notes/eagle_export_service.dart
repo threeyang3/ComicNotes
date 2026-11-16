@@ -266,12 +266,17 @@ class EagleExportService {
   final ResolveAnnotationImage resolveImage;
   final EagleClient client;
   final Duration confirmationTimeout, confirmationInterval;
+  static final _activeLibraries = <(int, String)>{};
+
   Future<EagleConnection> connect() => client.connect();
   void close() => client.close();
 
-  static String _key(Annotation note) => sha256
-      .convert(utf8.encode(jsonEncode([note.documentId.value, note.id.value])))
-      .toString();
+  static String _key(Annotation note) =>
+      _identity(note.documentId.value, note.id.value);
+
+  static String _identity(String documentId, String noteId) =>
+      sha256.convert(utf8.encode(jsonEncode([documentId, noteId]))).toString();
+
   static final _marker = RegExp(
     r'^\[manjian-note:([a-f0-9]{64})\]$',
     multiLine: true,
@@ -284,6 +289,32 @@ class EagleExportService {
     Map<String, String> sourceTitles = const {},
     bool Function()? isCancelled,
     void Function(int completed, int total)? onProgress,
+  }) async {
+    final destination = (client.baseUri.port, target._identity);
+    if (!_activeLibraries.add(destination)) {
+      throw const EagleApiException('此 Eagle 资料库正在导入，请等待当前导入结束。');
+    }
+    try {
+      return await _export(
+        annotations: annotations,
+        target: target,
+        folderId: folderId,
+        sourceTitles: sourceTitles,
+        isCancelled: isCancelled,
+        onProgress: onProgress,
+      );
+    } finally {
+      _activeLibraries.remove(destination);
+    }
+  }
+
+  Future<EagleExportResult> _export({
+    required List<Annotation> annotations,
+    required EagleConnection target,
+    required String? folderId,
+    required Map<String, String> sourceTitles,
+    required bool Function()? isCancelled,
+    required void Function(int completed, int total)? onProgress,
   }) async {
     final notes = List<Annotation>.unmodifiable(annotations);
     if (notes.map((note) => note.id).toSet().length != notes.length) {
@@ -327,7 +358,21 @@ class EagleExportService {
       for (final item in page) {
         if (item['isDeleted'] == true) continue;
         final text = item['annotation'] as String? ?? '';
-        present.addAll(_marker.allMatches(text).map((match) => match[1]!));
+        final markers = _marker.allMatches(text).map((match) => match[1]!);
+        if (markers.isNotEmpty) {
+          present.addAll(markers);
+        } else if (item['url'] ?? item['website'] case final String url
+            when url.startsWith('manjian://note?')) {
+          // Eagle users can rewrite the entire caption while retaining Source.
+          try {
+            final link = NoteSourceLink.parse(url);
+            present.add(
+              _identity(link.documentId.value, link.annotationId.value),
+            );
+          } on FormatException {
+            // An unrelated or incomplete source link is not an export receipt.
+          }
+        }
       }
       if (page.length < 200) break;
     }
@@ -372,17 +417,16 @@ class EagleExportService {
             website: sourceLink,
             folderId: folderId,
           );
-          if (!await _waitForImport(
+          // Cancellation stops subsequent writes. Confirm this accepted item
+          // first so an immediate retry can see it before sending another.
+          await _waitForImport(
             target,
             note,
             pixels,
             name: name,
             id: id,
             folderId: folderId,
-            isCancelled: stop,
-          )) {
-            break;
-          }
+          );
           imported++;
           present.add(_key(note));
         } on EagleApiException catch (error) {
@@ -399,17 +443,17 @@ class EagleExportService {
       processed++;
       onProgress?.call(processed, notes.length);
     }
+    stop();
     return result();
   }
 
-  Future<bool> _waitForImport(
+  Future<void> _waitForImport(
     EagleConnection target,
     Annotation note,
     Uint8List png, {
     required String name,
     String? id,
     String? folderId,
-    required bool Function() isCancelled,
   }) async {
     final header = ByteData.sublistView(png);
     final width = header.getUint32(16, Endian.big);
@@ -427,9 +471,7 @@ class EagleExportService {
     );
     final deadline = DateTime.now().add(confirmationTimeout);
     while (true) {
-      if (isCancelled()) return false;
       await client._assertTarget(target, folderId);
-      if (isCancelled()) return false;
       for (var pageIndex = 0; ; pageIndex++) {
         final page = await client._items(
           target,
@@ -438,7 +480,6 @@ class EagleExportService {
           annotation: '[manjian-note:$key]',
           id: id,
         );
-        if (isCancelled()) return false;
         for (final item in page) {
           if (item['isDeleted'] == true) continue;
           final matchesIdentity = _marker
@@ -448,7 +489,7 @@ class EagleExportService {
               (item['ext'] as String?)?.toLowerCase() == 'png' &&
               item['width'] == width &&
               item['height'] == height) {
-            return true;
+            return;
           }
         }
         if (page.length < 200 || id != null) break;

@@ -42,7 +42,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> openBatchPicker() async {
-        await tester.tap(find.byTooltip('作品更多操作'));
+        await tester.tap(find.byTooltip('批量整理卷册'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('批量设置版本…'));
         await tester.pumpAndSettle();

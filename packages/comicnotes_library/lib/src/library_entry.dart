@@ -11,6 +11,7 @@ class LibraryEntry {
     this.replica,
     this.edition,
     this.editionIsManual = false,
+    this.editionPublisher,
     this.originLocations = const [],
     this.isSyncedOnly = false,
     this.baiduUpload,
@@ -18,6 +19,9 @@ class LibraryEntry {
 
   final String? edition;
   final bool editionIsManual;
+
+  /// The saved publisher of this file's edition, when known.
+  final String? editionPublisher;
   final Series series;
   final Publication publication;
   final Document document;

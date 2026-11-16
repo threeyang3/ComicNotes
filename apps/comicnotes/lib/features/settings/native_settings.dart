@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
+import 'app_shortcuts.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
 import 'settings_status.dart';
@@ -19,7 +20,6 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onAccounts,
     this.onBangumi,
     this.onKindle,
-    this.onReadingSync,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -44,7 +44,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final FutureOr<void> Function()? onAccounts, onBangumi, onKindle;
-  final VoidCallback? onBackup, onNotes, onReadingSync;
+  final VoidCallback? onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
@@ -67,7 +67,6 @@ class NativeSettingsController with WidgetsBindingObserver {
     'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,
-    'readingSync': onReadingSync,
     'icloudDriveSync': onICloudDriveSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,
@@ -95,6 +94,7 @@ class NativeSettingsController with WidgetsBindingObserver {
               }.contains(entry.key))
             entry.key: entry.value != null,
       },
+      'shortcutKeys': ShortcutChord.nativeCaptureKeys,
       'sections': settingsSections
           .map((section) => section.toMessage())
           .toList(),

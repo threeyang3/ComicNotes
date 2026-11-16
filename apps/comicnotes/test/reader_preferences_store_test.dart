@@ -7,6 +7,50 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 
 void main() {
   test(
+    'keeps manual gutter bounds local to the document and physical spread',
+    () {
+      final dir = Directory.systemTemp.createTempSync('reader-gutters-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      const spread = '[["page-2",0],["page-1",0]]';
+      store.save(
+        'series',
+        const ReaderPreferences(gutterMode: ReaderGutterMode.manual),
+      );
+      store.saveGutterMark(
+        'document-a',
+        spread,
+        const ReaderGutterBounds(.94, .07),
+      );
+      store.saveGutterMark(
+        'document-b',
+        spread,
+        const ReaderGutterBounds(.96, .04),
+      );
+
+      final restored = ReaderPreferencesStore(file: file);
+      addTearDown(restored.dispose);
+      expect(restored.forSeries('series').gutterMode, ReaderGutterMode.manual);
+      expect(restored.forSeries('unrelated').gutterMode, ReaderGutterMode.off);
+      expect(restored.gutterMarksForDocument('document-a')[spread]?.toJson(), [
+        .94,
+        .07,
+      ]);
+      expect(restored.gutterMarksForDocument('document-b')[spread]?.toJson(), [
+        .96,
+        .04,
+      ]);
+      restored.saveGutterMark('document-a', spread, null);
+      final reset = ReaderPreferencesStore(file: file);
+      addTearDown(reset.dispose);
+      expect(reset.gutterMarksForDocument('document-a'), isEmpty);
+      expect(reset.gutterMarksForDocument('document-b'), contains(spread));
+    },
+  );
+
+  test(
     'restart isolates rotations by document and stable page, preserving reading defaults and last read',
     () {
       final dir = Directory.systemTemp.createTempSync('reader-rotations-');

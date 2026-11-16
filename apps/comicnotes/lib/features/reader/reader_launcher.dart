@@ -32,6 +32,7 @@ import '../library/library_file_locations.dart';
 import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
 import '../settings/app_preferences.dart';
+import '../settings/app_shortcuts.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -1097,9 +1098,24 @@ class ReaderLauncher {
         fullscreenSession: fullscreenSession,
         preferences: volume.preferences,
         controlsAutoHideSeconds: controlsAutoHideSeconds,
+        keyboardShortcuts: AppShortcut.readerBindings(
+          appPreferences?.value.shortcuts ?? const {},
+        ),
         pageRotations:
             preferences?.rotationsForDocument(entry.document.id.value) ??
             const {},
+        gutterMarks:
+            preferences?.gutterMarksForDocument(entry.document.id.value) ??
+            const {},
+        onGutterMarkChanged: preferences == null
+            ? null
+            : (spread, bounds) => updatePreferences(
+                () => preferences!.saveGutterMark(
+                  entry.document.id.value,
+                  spread,
+                  bounds,
+                ),
+              ),
         onPageRotationChanged: preferences == null
             ? null
             : (page, rotation) => updatePreferences(
@@ -1115,8 +1131,18 @@ class ReaderLauncher {
                   updatePreferences(() => preferences!.save(seriesId, value)),
         onSetDefaults: preferences == null
             ? null
-            : (value) =>
-                  updatePreferences(() => preferences!.setDefaults(value)),
+            : (value) => updatePreferences(() {
+                preferences!.setDefaults(value);
+                if (context.mounted) {
+                  cnShowNotice(
+                    context,
+                    const CNNotice(
+                      title: '已设为全局默认',
+                      kind: CNNoticeKind.success,
+                    ),
+                  );
+                }
+              }),
         onResetPreferences: preferences == null
             ? null
             : () {

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
+import 'app_shortcuts.dart';
+import 'shortcut_recorder.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
 import 'settings_previews.dart';
@@ -25,7 +27,6 @@ class SettingsPage extends StatefulWidget {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
-    this.onReadingSync,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -42,7 +43,7 @@ class SettingsPage extends StatefulWidget {
   });
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
-  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes, onReadingSync;
+  final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
@@ -72,7 +73,6 @@ class _SettingsPageState extends State<SettingsPage>
   Map<String, VoidCallback?> get actions => {
     'accounts': widget.onAccounts,
     'bangumi': widget.onBangumi,
-    'readingSync': widget.onReadingSync,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
@@ -105,6 +105,8 @@ class _SettingsPageState extends State<SettingsPage>
     try {
       settings.change(key, value);
       setState(() => _error = null);
+    } on FormatException catch (error) {
+      setState(() => _error = error.message);
     } catch (_) {
       setState(() => _error = '设置未能保存。请检查本机存储权限后重试。');
     }
@@ -125,7 +127,6 @@ class _SettingsPageState extends State<SettingsPage>
         final query = _search.text.trim().toLowerCase();
         final category = SettingsCategory.values[_tabs.index];
         final platform = Theme.of(context).platform;
-        final macOS = platform == TargetPlatform.macOS;
         final iPad = platform == TargetPlatform.iOS;
         final statuses =
             widget.readStatuses?.call() ??
@@ -142,7 +143,9 @@ class _SettingsPageState extends State<SettingsPage>
                 )
               : section.items;
           final items = platformItems.where((item) {
-            if (!item.available || (item.id == 'liquidGlass' && !macOS)) {
+            if (!item.available ||
+                (item.id == 'liquidGlass' &&
+                    !CNNativeGlass.supports(platform))) {
               return false;
             }
             if (item.control == SettingsControl.action &&
@@ -204,7 +207,7 @@ class _SettingsPageState extends State<SettingsPage>
                     key: const ValueKey('settings-search'),
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      hintText: '搜索外观、阅读、账号或数据设置',
+                      hintText: '搜索设置',
                       prefixIcon: iPad
                           ? const Icon(Icons.search, size: 19)
                           : const Icon(Icons.search),
@@ -520,6 +523,24 @@ class _SettingsPageState extends State<SettingsPage>
             ],
           ),
         );
+      case SettingsControl.shortcut:
+        control = MergeSemantics(
+          child: Semantics(
+            label: item.title,
+            child: OutlinedButton(
+              key: ValueKey('setting-${item.id}'),
+              onPressed: () async {
+                final choice = await showShortcutRecorder(
+                  context,
+                  AppShortcut.forSetting(item.id)!,
+                  widget.appPreferences.value.shortcuts,
+                );
+                if (mounted && choice != null) _change(item.id, choice);
+              },
+              child: Text(value as String),
+            ),
+          ),
+        );
       case SettingsControl.action:
         throw StateError('Action rendered above');
     }
@@ -610,6 +631,7 @@ class _SettingsPageState extends State<SettingsPage>
     SettingsCategory.reading => Icons.menu_book_outlined,
     SettingsCategory.accounts => Icons.person_outline,
     SettingsCategory.data => Icons.storage_outlined,
+    SettingsCategory.shortcuts => Icons.keyboard_outlined,
   };
   IconData _symbol(String symbol) => switch (symbol) {
     'cloud' || 'icloud' => Icons.cloud_outlined,
@@ -627,6 +649,7 @@ class _SettingsPageState extends State<SettingsPage>
     'archivebox' => Icons.archive_outlined,
     'sun.max' => Icons.brightness_6_outlined,
     'command' => Icons.terminal,
+    'keyboard' => Icons.keyboard_outlined,
     'arrow.triangle.2.circlepath' => Icons.sync,
     'arrow.clockwise' => Icons.refresh,
     'book' || 'book.closed' => Icons.menu_book_outlined,

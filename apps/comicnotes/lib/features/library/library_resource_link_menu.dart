@@ -3,29 +3,59 @@ import 'package:comicnotes_design/comicnotes_design.dart' show CupertinoIcons;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import 'document_edition_editor.dart';
+import 'edition_tags.dart' show editionIdentityLabel;
 import 'library_context_menu.dart';
 import 'library_resource_link.dart';
 import 'volume_display_name.dart';
 
-const copyResourceUri = 'copyResourceUri';
-const copyResourceMarkdown = 'copyResourceMarkdown';
-
-List<PopupMenuItem<T>> resourceLinkMenuItems<T>({
-  required T uriAction,
-  required T markdownAction,
+List<LibraryMenuCommand> resourceLinkCommands({
   required String uriLabel,
+  required ValueChanged<bool> copy,
 }) => [
-  libraryContextMenuItem(
-    value: uriAction,
-    icon: CupertinoIcons.link,
-    label: uriLabel,
+  LibraryMenuCommand(uriLabel, CupertinoIcons.link, () => copy(false)),
+  LibraryMenuCommand(
+    '复制 Markdown 链接',
+    CupertinoIcons.doc_text,
+    () => copy(true),
   ),
-  libraryContextMenuItem(
-    value: markdownAction,
-    icon: CupertinoIcons.doc_text,
-    label: '复制 Markdown 链接',
-  ),
+];
+
+List<LibraryMenuCommand> seriesResourceLinkCommands(
+  BuildContext context,
+  Series series,
+) => resourceLinkCommands(
+  uriLabel: '复制作品链接',
+  copy: (markdown) =>
+      copySeriesResourceLink(context, series, markdown: markdown),
+);
+
+List<PopupMenuEntry<LibraryMenuCommand>> seriesOverviewMenuItems(
+  BuildContext context, {
+  required Series series,
+  required bool resume,
+  required bool wantToRead,
+  required VoidCallback? onRead,
+  required VoidCallback onDetails,
+  required VoidCallback onToggleWantToRead,
+}) => [
+  LibraryMenuCommand(
+    resume ? '继续阅读' : '打开阅读',
+    CupertinoIcons.book,
+    onRead,
+  ).item(context),
+  LibraryMenuCommand(
+    '查看作品详情',
+    CupertinoIcons.info_circle,
+    onDetails,
+  ).item(context),
+  LibraryMenuCommand(
+    wantToRead ? '移出欲读清单' : '加入欲读清单',
+    wantToRead ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
+    onToggleWantToRead,
+  ).item(context),
+  const PopupMenuDivider(),
+  for (final command in seriesResourceLinkCommands(context, series))
+    command.item(context),
 ];
 
 Future<void> copySeriesResourceLink(
@@ -48,7 +78,7 @@ Future<void> copyDocumentResourceLink(
   markdownLabel: markdown
       ? [
           volumeDisplayName(entry, includeSeries: true),
-          ?fileEdition(entry),
+          ?editionIdentityLabel(entry),
           '从首页查阅',
         ].join(' · ')
       : null,

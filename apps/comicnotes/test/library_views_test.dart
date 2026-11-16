@@ -685,7 +685,7 @@ void main() {
       );
       await tester.longPress(row('Alpha'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('查看卷册与书架'));
+      await tester.tap(find.text('查看作品详情'));
       await tester.pumpAndSettle();
       expect(find.text('Alpha volume'), findsOneWidget);
       await tester.pageBack();

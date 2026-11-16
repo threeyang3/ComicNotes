@@ -1,6 +1,7 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/rendering.dart';
 
+import 'reader_gutter.dart';
 import 'reader_page_rotation.dart';
 
 /// Maps between window coordinates and the normalized source of a painted page.
@@ -10,20 +11,23 @@ final class ReaderImageGeometry {
     this.source,
     this.destination, {
     ReaderPageRotation? rotation,
-  }) : _rotation = rotation;
+    ReaderPageCrop? crop,
+  }) : _rotation = rotation,
+       _crop = crop;
 
   final RenderBox _box;
 
-  /// The visible region in normalized coordinates of the oriented image.
+  /// The visible region in normalized coordinates before mapping the crop.
   final Rect source;
 
   /// The painted rectangle in the render box's local coordinates.
   final Rect destination;
   final ReaderPageRotation? _rotation;
+  final ReaderPageCrop? _crop;
 
   static ReaderImageGeometry? fromRenderObject(
     RenderObject? box, {
-    ({int half, ReaderPageRotation rotation})? split,
+    ReaderCropPainter? crop,
   }) {
     if (box is! RenderBox ||
         !box.attached ||
@@ -31,12 +35,13 @@ final class ReaderImageGeometry {
         box.size.isEmpty) {
       return null;
     }
-    if (split != null) {
+    if (crop != null) {
       return ReaderImageGeometry._(
         box,
-        Rect.fromLTWH(split.half / 2, 0, .5, 1),
+        const Rect.fromLTWH(0, 0, 1, 1),
         Offset.zero & box.size,
-        rotation: split.rotation,
+        rotation: crop.rotation,
+        crop: crop.crop,
       );
     }
     if (box is! RenderImage || box.image == null) return null;
@@ -66,12 +71,12 @@ final class ReaderImageGeometry {
       destination.contains(_box.globalToLocal(point));
 
   Rect get fullGlobalBounds {
-    final width = destination.width / source.width;
+    final width = destination.width / (_crop?.width ?? source.width);
     final height = destination.height / source.height;
     return MatrixUtils.transformRect(
       _box.getTransformTo(null),
       Rect.fromLTWH(
-        destination.left - source.left * width,
+        destination.left - (_crop?.start ?? source.left) * width,
         destination.top - source.top * height,
         width,
         height,
@@ -81,22 +86,22 @@ final class ReaderImageGeometry {
 
   NormalizedRect? sourceRegionFor(Rect global) {
     final first = pointAt(global.topLeft);
-    final last = pointAt(global.bottomRight);
+    final last = pointAt(global.bottomRight, preferRight: false);
     return NormalizedRect.between(
       NormalizedPoint(first.dx, first.dy),
       NormalizedPoint(last.dx, last.dy),
     );
   }
 
-  Offset pointAt(Offset global) {
+  Offset pointAt(Offset global, {bool preferRight = true}) {
     final local = _box.globalToLocal(global);
+    final x = ((local.dx - destination.left) / destination.width).clamp(
+      0.0,
+      1.0,
+    );
     final display = NormalizedPoint(
-      source.left +
-          source.width *
-              ((local.dx - destination.left) / destination.width).clamp(
-                0.0,
-                1.0,
-              ),
+      _crop?.sourceX(x, preferRight: preferRight) ??
+          source.left + source.width * x,
       source.top +
           source.height *
               ((local.dy - destination.top) / destination.height).clamp(
@@ -115,7 +120,8 @@ final class ReaderImageGeometry {
       Offset(
         destination.left +
             destination.width *
-                ((display.x - source.left) / source.width).clamp(0.0, 1.0),
+                (_crop?.displayX(display.x) ??
+                    ((display.x - source.left) / source.width).clamp(0.0, 1.0)),
         destination.top +
             destination.height *
                 ((display.y - source.top) / source.height).clamp(0.0, 1.0),

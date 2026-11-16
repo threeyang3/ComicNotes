@@ -8,10 +8,12 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../settings/app_preferences.dart'
-    show HomeProgressStyle, SeriesVolumeCountMode;
+    show HomeLayout, HomeProgressStyle, SeriesVolumeCountMode;
 import 'library_card_hover.dart';
 import 'library_context_menu.dart';
+import 'library_home_feature.dart';
 import 'library_resource_link_menu.dart';
+import 'library_window_toolbar.dart' show LibraryPageToolsBuilder;
 import 'series_cover.dart';
 import 'series_volume_count.dart';
 import 'publication_status.dart';
@@ -31,6 +33,9 @@ class LibraryHome extends StatelessWidget {
     required this.onShowWantToRead,
     required this.onShowReading,
     required this.onShowRecentAdded,
+    this.layout = HomeLayout.coverShelves,
+    this.onLayoutChanged,
+    this.pageTools,
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
     this.coverWidth = 160,
@@ -46,6 +51,9 @@ class LibraryHome extends StatelessWidget {
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded;
+  final HomeLayout layout;
+  final ValueChanged<HomeLayout>? onLayoutChanged;
+  final LibraryPageToolsBuilder? pageTools;
   final bool opening;
   final bool showPublicationStatusOnCovers;
   final double coverWidth;
@@ -58,13 +66,20 @@ class LibraryHome extends StatelessWidget {
     color: Theme.of(context).scaffoldBackgroundColor,
     child: FocusTraversalGroup(
       child: LayoutBuilder(
-        builder: (context, constraints) =>
-            _shelves(context, inset: constraints.maxWidth < 500 ? 20 : 32),
+        builder: (context, constraints) => _home(
+          context,
+          width: constraints.maxWidth,
+          inset: constraints.maxWidth < 500 ? 20 : 32,
+        ),
       ),
     ),
   );
 
-  Widget _shelves(BuildContext context, {required double inset}) {
+  Widget _home(
+    BuildContext context, {
+    required double width,
+    required double inset,
+  }) {
     final available = series
         .where((item) => item.documents.isNotEmpty)
         .toList();
@@ -92,11 +107,16 @@ class LibraryHome extends StatelessWidget {
             : a.series.id.value.compareTo(b.series.id.value);
       });
     final palette = CNPalette.of(context);
+    final compact = layout == HomeLayout.compactList;
+    final feature = layout == HomeLayout.readingFocus
+        ? reading.firstOrNull
+        : null;
 
     Widget poster(
       SeriesSummary summary,
       String section, {
       LibraryEntry? readingEntry,
+      bool asRow = false,
     }) => _HomePoster(
       key: ValueKey('home-$section:${summary.series.id.value}'),
       section: section,
@@ -109,6 +129,7 @@ class LibraryHome extends StatelessWidget {
       showComicTitle: showComicTitles,
       progressStyle: progressStyle,
       volumeCountMode: volumeCountMode,
+      compact: compact || asRow,
       onRead: () => onRead(
         readingEntry ??
             _resumeEntry(summary) ??
@@ -120,82 +141,263 @@ class LibraryHome extends StatelessWidget {
       onToggleWantToRead: () => onToggleWantToRead(summary),
     );
 
-    return SingleChildScrollView(
+    final sections = [
+      _HomeSection(
+        id: 'reading',
+        inset: compact ? 0 : inset,
+        coverWidth: coverWidth,
+        title: '继续阅读',
+        onShowAll: reading.isEmpty ? null : onShowReading,
+        large: feature == null,
+        plain: layout != HomeLayout.coverShelves,
+        compact: compact,
+        feature: feature == null ? null : _readingFeature(context, feature),
+        empty: _SectionHint(
+          message: '从书库打开一本漫画，下次就能从这里继续。',
+          action: TextButton(
+            key: const ValueKey('home-open-library'),
+            onPressed: onShowLibrary,
+            style: TextButton.styleFrom(
+              textStyle: _text(palette.accent, 13, FontWeight.w500),
+            ),
+            child: const Text('浏览书库'),
+          ),
+        ),
+        children: [
+          for (final item in reading.take(8).skip(feature == null ? 0 : 1))
+            poster(
+              item.series,
+              'reading',
+              readingEntry: item.entry,
+              asRow: feature != null,
+            ),
+        ],
+      ),
+      _HomeSection(
+        id: 'want-to-read',
+        inset: compact ? 0 : inset,
+        coverWidth: coverWidth,
+        title: '欲读清单',
+        onShowAll: wanted.isEmpty ? null : onShowWantToRead,
+        plain: layout != HomeLayout.coverShelves,
+        compact: compact,
+        empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
+        children: [
+          for (final summary in wanted.take(8)) poster(summary, 'want-to-read'),
+        ],
+      ),
+      _HomeSection(
+        id: 'recent-added',
+        inset: compact ? 0 : inset,
+        coverWidth: coverWidth,
+        title: '最近加入',
+        onShowAll: onShowRecentAdded,
+        plain: layout != HomeLayout.coverShelves,
+        compact: compact,
+        children: [
+          for (final summary in recent.take(8)) poster(summary, 'recent-added'),
+        ],
+      ),
+    ];
+
+    final heading = Padding(
+      padding: EdgeInsets.fromLTRB(
+        inset,
+        pageTools == null ? 15 : 8,
+        inset,
+        12,
+      ),
+      child: _heading(palette),
+    );
+    final scroller = SingleChildScrollView(
       key: const ValueKey('library-home-scroll'),
       padding: const EdgeInsets.only(bottom: 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: EdgeInsets.fromLTRB(inset, 15, inset, 12),
-            child: Semantics(
-              header: true,
-              child: Text(
-                '主页',
-                key: const ValueKey('home-title'),
-                style: _text(
-                  palette.textPrimary,
-                  30,
-                  FontWeight.w700,
-                ).copyWith(height: 1.25),
-              ),
-            ),
-          ),
+          if (pageTools == null) heading,
           if (available.isEmpty)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),
               child: const _EmptyHome(),
             )
-          else ...[
-            _HomeSection(
-              id: 'reading',
-              inset: inset,
-              coverWidth: coverWidth,
-              title: '继续阅读',
-              onShowAll: reading.isEmpty ? null : onShowReading,
-              large: true,
-              empty: _SectionHint(
-                message: '从书库打开一本漫画，下次就能从这里继续。',
-                action: TextButton(
-                  key: const ValueKey('home-open-library'),
-                  onPressed: onShowLibrary,
-                  style: TextButton.styleFrom(
-                    textStyle: _text(palette.accent, 13, FontWeight.w500),
-                  ),
-                  child: const Text('浏览书库'),
-                ),
+          else if (compact)
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: inset),
+              child: _CompactSections(
+                width: width - inset * 2,
+                sections: sections,
               ),
-              children: [
-                for (final item in reading.take(8))
-                  poster(item.series, 'reading', readingEntry: item.entry),
-              ],
-            ),
-            _HomeSection(
-              id: 'want-to-read',
-              inset: inset,
-              coverWidth: coverWidth,
-              title: '欲读清单',
-              onShowAll: wanted.isEmpty ? null : onShowWantToRead,
-              empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
-              children: [
-                for (final summary in wanted.take(8))
-                  poster(summary, 'want-to-read'),
-              ],
-            ),
-            _HomeSection(
-              id: 'recent-added',
-              inset: inset,
-              coverWidth: coverWidth,
-              title: '最近加入',
-              onShowAll: onShowRecentAdded,
-              children: [
-                for (final summary in recent.take(8))
-                  poster(summary, 'recent-added'),
-              ],
-            ),
-          ],
+            )
+          else
+            ...sections,
         ],
       ),
+    );
+    return pageTools == null
+        ? scroller
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading,
+              Expanded(child: scroller),
+            ],
+          );
+  }
+
+  Widget _heading(CNPalette palette) {
+    final title = Semantics(
+      header: true,
+      child: Text(
+        '主页',
+        key: const ValueKey('home-title'),
+        style: _text(
+          palette.textPrimary,
+          30,
+          FontWeight.w700,
+        ).copyWith(height: 1.25),
+      ),
+    );
+    final chooser = onLayoutChanged == null
+        ? null
+        : _HomeLayoutChooser(layout: layout, onChanged: onLayoutChanged!);
+    if (pageTools case final buildTools?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 8,
+        children: [
+          buildTools([?chooser]),
+          title,
+        ],
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.center,
+      spacing: 12,
+      children: [
+        Expanded(child: title),
+        ?chooser,
+      ],
+    );
+  }
+
+  Widget _readingFeature(
+    BuildContext context,
+    ({SeriesSummary series, LibraryEntry entry}) feature,
+  ) {
+    final summary = feature.series;
+    final entry = feature.entry;
+    return HomeReadingFeature(
+      key: ValueKey('home-reading-feature:${summary.series.id.value}'),
+      cover: _homeCover(
+        entry,
+        summary: summary,
+        reading: true,
+        covers: covers,
+        showStatus: showPublicationStatusOnCovers,
+        contain: true,
+      ),
+      title: summary.series.title,
+      volume: _currentVolume(entry, summary.series.title),
+      position: _pagePosition(entry),
+      progress: entry.document.pageCount > 0 ? entry.progressFraction : null,
+      percentageOnly: progressStyle == HomeProgressStyle.percentage,
+      onContinue: opening ? null : () => onRead(entry),
+      onDetails: () => onShowSeries(summary),
+      onMenu: (point) => _showHomeSeriesMenu(
+        context,
+        point,
+        summary: summary,
+        reading: true,
+        wanted: wantToRead.contains(summary.series.id),
+        onRead: opening ? null : () => onRead(entry),
+        onShowSeries: () => onShowSeries(summary),
+        onToggleWantToRead: () => onToggleWantToRead(summary),
+      ),
+    );
+  }
+}
+
+class _HomeLayoutChooser extends StatelessWidget {
+  const _HomeLayoutChooser({required this.layout, required this.onChanged});
+  final HomeLayout layout;
+  final ValueChanged<HomeLayout> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    return CNPopupMenuButton<HomeLayout>(
+      key: const ValueKey('home-layout-menu'),
+      tooltip: '主页布局',
+      onSelected: onChanged,
+      itemBuilder: (_) => [
+        for (final option in HomeLayout.values)
+          CNCheckedMenuItem(
+            value: option,
+            checked: option == layout,
+            child: Text(option.label),
+          ),
+      ],
+      child: Container(
+        constraints: BoxConstraints(minHeight: touch ? 44 : 32, maxWidth: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          border: Border.all(color: palette.separator),
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            Icon(
+              CupertinoIcons.rectangle_grid_1x2,
+              size: 15,
+              color: palette.textSecondary,
+            ),
+            Flexible(
+              child: Text(
+                layout.label,
+                style: _text(palette.textPrimary, 13, FontWeight.w500),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Icon(
+              CupertinoIcons.chevron_down,
+              size: 10,
+              color: palette.textSecondary,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactSections extends StatelessWidget {
+  const _CompactSections({required this.width, required this.sections});
+  final double width;
+  final List<Widget> sections;
+
+  Widget _columns(List<Widget> children) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 26,
+    children: [for (final child in children) Expanded(child: child)],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    if (width >= 980) return _columns(sections);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 12,
+      children: [
+        if (width >= 690) ...[
+          sections.first,
+          _columns(sections.sublist(1)),
+        ] else
+          ...sections,
+      ],
     );
   }
 }
@@ -221,6 +423,65 @@ DateTime _latestAdded(SeriesSummary summary) => summary.documents
 LibraryEntry _coverEntry(SeriesSummary summary) => summary.publications.isEmpty
     ? summary.documents.first
     : seriesCoverEntry(summary);
+
+String _pagePosition(LibraryEntry entry) {
+  final page = entry.progress!.pageIndex + 1;
+  final total = entry.document.pageCount;
+  return total > 0 ? '第 $page / $total 页' : '第 $page 页';
+}
+
+String _currentVolume(LibraryEntry entry, String seriesTitle) {
+  final volume = volumeDisplayName(entry, includeVolumeTitle: true);
+  return volume == seriesTitle ? '' : volume;
+}
+
+Widget _homeCover(
+  LibraryEntry entry, {
+  required SeriesSummary summary,
+  required bool reading,
+  required CoverCache? covers,
+  required bool showStatus,
+  bool contain = false,
+}) => publicationStatusCover(
+  ComicCover(
+    document: entry.document,
+    title: summary.series.title,
+    cache: covers,
+    centerInFrame: contain,
+    applyFolderCover: reading || summary.series.coverUri == null,
+    seriesCover: reading
+        ? entry.publication.coverUri
+        : seriesArtworkUri(summary),
+  ),
+  summary.series.publicationStatus,
+  showStatus: showStatus,
+);
+
+Future<void> _showHomeSeriesMenu(
+  BuildContext context,
+  Offset point, {
+  required SeriesSummary summary,
+  required bool reading,
+  required bool wanted,
+  required VoidCallback? onRead,
+  required VoidCallback onShowSeries,
+  required VoidCallback onToggleWantToRead,
+}) async {
+  final command = await showLibraryContextMenu(
+    context,
+    point,
+    seriesOverviewMenuItems(
+      context,
+      series: summary.series,
+      resume: reading,
+      wantToRead: wanted,
+      onRead: onRead,
+      onDetails: onShowSeries,
+      onToggleWantToRead: onToggleWantToRead,
+    ),
+  );
+  if (context.mounted) command?.run?.call();
+}
 
 TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
   fontFamily: '.AppleSystemUIFont',
@@ -281,15 +542,18 @@ class _HomeSection extends StatefulWidget {
     required this.children,
     this.onShowAll,
     this.empty,
+    this.feature,
     this.large = false,
+    this.plain = false,
+    this.compact = false,
     required this.coverWidth,
     required this.inset,
   });
   final String id, title;
   final List<Widget> children;
   final VoidCallback? onShowAll;
-  final Widget? empty;
-  final bool large;
+  final Widget? empty, feature;
+  final bool large, plain, compact;
   final double coverWidth, inset;
 
   @override
@@ -335,7 +599,7 @@ class _HomeSectionState extends State<_HomeSection> {
     );
     final onShowAll = widget.onShowAll;
     return Material(
-      color: background,
+      color: widget.plain ? Colors.transparent : background,
       child: Padding(
         padding: EdgeInsets.fromLTRB(widget.inset, 15, widget.inset, 16),
         child: Column(
@@ -372,8 +636,12 @@ class _HomeSectionState extends State<_HomeSection> {
                     ),
             ),
             const SizedBox(height: 12),
-            if (widget.children.isEmpty)
+            if (widget.feature case final feature?)
+              _featuredReading(feature, palette.separator)
+            else if (widget.children.isEmpty)
               widget.empty ?? const SizedBox.shrink()
+            else if (widget.compact)
+              _rows(palette.separator)
             else
               LayoutBuilder(
                 builder: (context, constraints) {
@@ -410,9 +678,37 @@ class _HomeSectionState extends State<_HomeSection> {
       ),
     );
   }
-}
 
-enum _HomeAction { read, details, wantToRead, copyLink, copyMarkdownLink }
+  Widget _rows(Color separator) => Column(
+    children: [
+      for (final (index, row) in widget.children.indexed) ...[
+        if (index > 0) Divider(height: 1, color: separator),
+        row,
+      ],
+    ],
+  );
+
+  Widget _featuredReading(Widget feature, Color separator) {
+    if (widget.children.isEmpty) return feature;
+    final rows = _rows(separator);
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth >= 930
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 24,
+              children: [
+                Expanded(flex: 2, child: feature),
+                Expanded(child: rows),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 14,
+              children: [feature, rows],
+            ),
+    );
+  }
+}
 
 class _HomePoster extends StatelessWidget {
   const _HomePoster({
@@ -425,6 +721,7 @@ class _HomePoster extends StatelessWidget {
     required this.showComicTitle,
     required this.progressStyle,
     required this.volumeCountMode,
+    required this.compact,
     required this.onRead,
     required this.onShowSeries,
     required this.onToggleWantToRead,
@@ -435,55 +732,11 @@ class _HomePoster extends StatelessWidget {
   final SeriesSummary summary;
   final LibraryEntry? readingEntry;
   final CoverCache? covers;
-  final bool wanted, opening;
+  final bool wanted, opening, compact;
   final bool showPublicationStatusOnCovers, showComicTitle;
   final HomeProgressStyle progressStyle;
   final SeriesVolumeCountMode volumeCountMode;
   final VoidCallback onRead, onShowSeries, onToggleWantToRead;
-
-  List<PopupMenuEntry<_HomeAction>> _menuItems() => [
-    libraryContextMenuItem(
-      value: _HomeAction.read,
-      enabled: !opening,
-      icon: CupertinoIcons.book,
-      label: readingEntry != null ? '继续阅读' : '打开阅读',
-    ),
-    libraryContextMenuItem(
-      value: _HomeAction.details,
-      icon: CupertinoIcons.info_circle,
-      label: '查看作品详情',
-    ),
-    const PopupMenuDivider(),
-    libraryContextMenuItem(
-      value: _HomeAction.wantToRead,
-      icon: CupertinoIcons.bookmark,
-      label: wanted ? '移出欲读清单' : '加入欲读清单',
-    ),
-    const PopupMenuDivider(),
-    ...resourceLinkMenuItems(
-      uriAction: _HomeAction.copyLink,
-      markdownAction: _HomeAction.copyMarkdownLink,
-      uriLabel: '复制作品链接',
-    ),
-  ];
-
-  void _selectAction(BuildContext context, _HomeAction action) {
-    switch (action) {
-      case _HomeAction.read:
-        onRead();
-      case _HomeAction.details:
-        onShowSeries();
-      case _HomeAction.wantToRead:
-        onToggleWantToRead();
-      case _HomeAction.copyLink:
-      case _HomeAction.copyMarkdownLink:
-        copySeriesResourceLink(
-          context,
-          summary.series,
-          markdown: action == _HomeAction.copyMarkdownLink,
-        );
-    }
-  }
 
   @override
   Widget build(BuildContext context) => LibraryCardHover(builder: _buildCard);
@@ -494,12 +747,7 @@ class _HomePoster extends StatelessWidget {
     final reading = readingEntry != null;
     final primary = reading ? (opening ? null : onRead) : onShowSeries;
     final volume = volumeDisplayName(entry, includeVolumeTitle: true);
-    final progress = entry.progress;
-    final position = !reading
-        ? ''
-        : entry.document.pageCount > 0
-        ? '第 ${progress!.pageIndex + 1} / ${entry.document.pageCount} 页'
-        : '第 ${progress!.pageIndex + 1} 页';
+    final position = reading ? _pagePosition(entry) : '';
 
     final percentageMode = progressStyle == HomeProgressStyle.percentage;
     final progressEntry = readingEntry ?? summary.lastRead;
@@ -530,13 +778,27 @@ class _HomePoster extends StatelessWidget {
         ? captionVolume(volume)
         : '${seriesVolumeCount(summary, volumeCountMode)} 卷';
 
-    Future<void> showMenuAt(Offset point) async {
-      final action = await showLibraryContextMenu(context, point, _menuItems());
-      if (context.mounted && action != null) _selectAction(context, action);
-    }
+    Future<void> showMenuAt(Offset point) => _showHomeSeriesMenu(
+      context,
+      point,
+      summary: summary,
+      reading: reading,
+      wanted: wanted,
+      onRead: opening ? null : onRead,
+      onShowSeries: onShowSeries,
+      onToggleWantToRead: onToggleWantToRead,
+    );
+    final artwork = _homeCover(
+      entry,
+      summary: summary,
+      reading: reading,
+      covers: covers,
+      showStatus: !compact && showPublicationStatusOnCovers,
+      contain: compact,
+    );
 
     return Semantics(
-      label: showComicTitle ? null : title,
+      label: compact || showComicTitle ? null : title,
       child: GestureDetector(
         onLongPressStart: (details) => showMenuAt(details.globalPosition),
         child: InkWell(
@@ -545,96 +807,169 @@ class _HomePoster extends StatelessWidget {
           onSecondaryTapDown: (details) => showMenuAt(details.globalPosition),
           borderRadius: BorderRadius.circular(4),
           focusColor: palette.accent.withValues(alpha: .18),
-          hoverColor: Colors.transparent,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              AspectRatio(
-                aspectRatio: CNLayout.posterAspectRatio,
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(4),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      publicationStatusCover(
-                        ComicCover(
-                          document: entry.document,
-                          title: title,
-                          cache: covers,
-                          applyFolderCover:
-                              reading || summary.series.coverUri == null,
-                          seriesCover: reading
-                              ? entry.publication.coverUri
-                              : seriesArtworkUri(summary),
+          hoverColor: compact ? palette.hover : Colors.transparent,
+          child: compact
+              ? _CompactHomeRow(
+                  artwork: artwork,
+                  title: title,
+                  subtitle: reading
+                      ? _currentVolume(entry, title)
+                      : '${seriesVolumeCount(summary, volumeCountMode)} 卷',
+                  position: percentageMode
+                      ? compactPosition
+                      : reading
+                      ? position
+                      : null,
+                  progress:
+                      !percentageMode && reading && entry.document.pageCount > 0
+                      ? entry.progressFraction
+                      : null,
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: CNLayout.posterAspectRatio,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            artwork,
+                            if (showCoverAction)
+                              PositionedDirectional(
+                                top: 6,
+                                end: 6,
+                                child: Material(
+                                  color: Theme.of(context)
+                                      .scaffoldBackgroundColor
+                                      .withValues(alpha: .92),
+                                  borderRadius: CNRadius.control,
+                                  child: detailsButton(),
+                                ),
+                              ),
+                          ],
                         ),
-                        summary.series.publicationStatus,
-                        showStatus: showPublicationStatusOnCovers,
                       ),
-                      if (showCoverAction)
-                        PositionedDirectional(
-                          top: 6,
-                          end: 6,
-                          child: Material(
-                            color: Theme.of(
-                              context,
-                            ).scaffoldBackgroundColor.withValues(alpha: .92),
-                            borderRadius: CNRadius.control,
-                            child: detailsButton(),
-                          ),
-                        ),
+                    ),
+                    const SizedBox(height: 9),
+                    if (showComicTitle) ...[
+                      Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(palette.textPrimary, 13, FontWeight.w500),
+                      ),
+                      const SizedBox(height: 4),
                     ],
-                  ),
+                    if (percentageMode && compactPosition != null)
+                      _HomeProgressLine(
+                        volume: captionVolume(progressVolume),
+                        shortVolume: captionVolume(shortProgressVolume),
+                        position: compactPosition,
+                      )
+                    else if (subtitle != null)
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(palette.textSecondary, 12),
+                      ),
+                    if (!percentageMode && reading) ...[
+                      const SizedBox(height: 9),
+                      CNProgressBar(
+                        value: entry.progressFraction,
+                        semanticLabel: '$title阅读进度',
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              position,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: _text(palette.textSecondary, 11),
+                            ),
+                          ),
+                          SizedBox.square(
+                            dimension: 30,
+                            child: showDetails ? detailsButton() : null,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
                 ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactHomeRow extends StatelessWidget {
+  const _CompactHomeRow({
+    required this.artwork,
+    required this.title,
+    required this.subtitle,
+    required this.position,
+    required this.progress,
+  });
+
+  final Widget artwork;
+  final String title, subtitle;
+  final String? position;
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        spacing: 10,
+        children: [
+          SizedBox(
+            width: 36,
+            child: AspectRatio(
+              aspectRatio: CNLayout.posterAspectRatio,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: artwork,
               ),
-              const SizedBox(height: 9),
-              if (showComicTitle) ...[
+            ),
+          ),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 3,
+              children: [
                 Text(
                   title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: _text(palette.textPrimary, 13, FontWeight.w500),
+                  style: _text(palette.textPrimary, 13, FontWeight.w600),
                 ),
-                const SizedBox(height: 4),
+                if (subtitle.isNotEmpty)
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _text(palette.textSecondary, 12),
+                  ),
+                if (position case final value?)
+                  Text(
+                    value,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: _text(palette.textSecondary, 11),
+                  ),
+                if (progress case final value?)
+                  CNProgressBar(value: value, semanticLabel: '$title阅读进度'),
               ],
-              if (percentageMode && compactPosition != null)
-                _HomeProgressLine(
-                  volume: captionVolume(progressVolume),
-                  shortVolume: captionVolume(shortProgressVolume),
-                  position: compactPosition,
-                )
-              else if (subtitle != null)
-                Text(
-                  subtitle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _text(palette.textSecondary, 12),
-                ),
-              if (!percentageMode && reading) ...[
-                const SizedBox(height: 9),
-                CNProgressBar(
-                  value: entry.progressFraction,
-                  semanticLabel: '$title阅读进度',
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        position,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: _text(palette.textSecondary, 11),
-                      ),
-                    ),
-                    SizedBox.square(
-                      dimension: 30,
-                      child: showDetails ? detailsButton() : null,
-                    ),
-                  ],
-                ),
-              ],
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

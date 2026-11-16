@@ -7,6 +7,77 @@ void main() {
   setUp(() => CNNativeGlass.available = true);
   tearDown(() => CNNativeGlass.available = false);
 
+  testWidgets(
+    'iPad glass keeps Flutter input and respects accessibility',
+    (tester) async {
+      final allowed = CNNativeGlass.systemAllowsGlass;
+      final originalPermission = allowed.value;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        allowed.value = originalPermission;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      var taps = 0;
+      Future<void> show({bool enabled = true, bool highContrast = false}) =>
+          tester.pumpWidget(
+            MaterialApp(
+              theme: CNTheme.light(),
+              home: MediaQuery(
+                data: MediaQueryData(highContrast: highContrast),
+                child: Scaffold(
+                  body: CNLiquidGlassScope(
+                    enabled: enabled,
+                    child: CNLiquidGlass(
+                      radius: 18,
+                      child: CNGlass(
+                        background: false,
+                        child: IconButton(
+                          tooltip: '搜索',
+                          onPressed: () => taps++,
+                          icon: const Icon(Icons.search),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+      allowed.value = true;
+      await show();
+      final view = find.byType(UiKitView);
+      expect(
+        tester.widget<UiKitView>(view).viewType,
+        'comicnotes/ipad-native-glass',
+      );
+      expect(tester.widget<UiKitView>(view).creationParams, {'radius': 18.0});
+      expect(find.byType(AppKitView), findsNothing);
+      await tester.tap(find.byTooltip('搜索'));
+
+      allowed.value = false;
+      await tester.pump();
+      expect(view, findsNothing);
+      await tester.tap(find.byTooltip('搜索'));
+      expect(taps, 2);
+
+      allowed.value = true;
+      await show(highContrast: true);
+      expect(view, findsNothing);
+      await show(enabled: false);
+      expect(view, findsNothing);
+      await show();
+      expect(view, findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('glass never converts typed popup menus into native tracking', (
     tester,
   ) async {

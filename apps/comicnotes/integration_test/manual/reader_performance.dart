@@ -375,18 +375,23 @@ void main() {
                 'action': 'scroll',
                 'rasterUs': await _visible(tester, boundary, colors[1], clock),
               });
-              await tester.tap(find.byTooltip('阅读布局'));
+              await tester.tap(find.byTooltip('阅读'));
               await tester.pumpAndSettle();
               clock = Stopwatch()..start();
               await tester.tap(find.text('水平翻页'));
+              await tester.pump();
+              await tester.tap(find.text('完成'));
+              await tester.pumpAndSettle();
               await _waitUntil(
                 tester,
                 () => find.byType(PageView).evaluate().isNotEmpty,
                 'horizontal layout',
               );
-              await tester.tap(find.byTooltip('阅读布局'));
+              await tester.tap(find.byTooltip('阅读'));
               await tester.pumpAndSettle();
               await tester.tap(find.text('连续滚动'));
+              await tester.pump();
+              await tester.tap(find.text('完成'));
               final elapsed = await _visible(
                 tester,
                 boundary,

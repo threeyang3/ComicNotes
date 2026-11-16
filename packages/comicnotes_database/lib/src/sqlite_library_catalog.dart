@@ -307,6 +307,14 @@ class SqliteLibraryCatalog
     final rows = _database.select(
       '''
       SELECT s.*, de.label AS document_edition, de.manual AS edition_manual, p.id AS publication_id, p.title AS publication_title,
+             ${forSync ? 'NULL' : r'''
+             json_extract(editorial.state, '$.heads[' || COALESCE((
+                 SELECT revision.key
+                 FROM json_each(editorial.state, '$.heads') AS revision
+                 WHERE json_extract(revision.value, '$.id') = editorial.selected_head
+                 LIMIT 1
+             ), 0) || '].content.metadata.publisher')
+             '''} AS edition_publisher,
              p.full_title AS publication_full_title, p.custom_display_title, d.original_filename,
              p.type AS publication_type, p.number AS publication_number,
              p.sort_order AS publication_sort_order, p.release_date, p.cover_uri AS publication_cover,
@@ -324,6 +332,8 @@ class SqliteLibraryCatalog
       JOIN publication_documents pd ON pd.publication_id = p.id
       JOIN documents d ON d.id = pd.document_id
       LEFT JOIN document_editions de ON de.document_id=d.id
+      ${forSync ? '' : '''LEFT JOIN document_editorial_state editorial
+          ON editorial.document_id = d.id AND editorial.fingerprint = d.fingerprint'''}
       LEFT JOIN document_replicas r ON r.id = (
           SELECT r2.id FROM document_replicas r2
           LEFT JOIN library_baidu_uploads upload ON upload.document_id = r2.document_id
@@ -394,6 +404,7 @@ class SqliteLibraryCatalog
               ),
         edition: row['document_edition'] as String?,
         editionIsManual: row['edition_manual'] == 1,
+        editionPublisher: row['edition_publisher'] as String?,
         series: Series(
           id: SeriesId(row['id'] as String),
           title: row['title'] as String,

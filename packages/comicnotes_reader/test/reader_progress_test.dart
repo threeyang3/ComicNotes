@@ -5,9 +5,96 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('custom reader keys replace defaults, with disable per action', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final pages = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: _Document(),
+          preferences: const ReaderPreferences(direction: 'rightToLeft'),
+          keyboardShortcuts: const {
+            ReaderShortcut.nextPage: SingleActivator(LogicalKeyboardKey.keyJ),
+            ReaderShortcut.previousPage: null,
+          },
+          onPageChanged: pages.add,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pumpAndSettle();
+    expect(pages, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.pumpAndSettle();
+    expect(pages, [1]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(pages, [1]);
+    await tester.sendKeyEvent(LogicalKeyboardKey.home);
+    await tester.pumpAndSettle();
+    expect(pages, [1, 0]);
+  });
+
+  testWidgets('volume loading blocks page jumps while Escape can cancel', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _Document();
+    final progress = <(int, bool)>[];
+    var cancellations = 0;
+    String? loading;
+    late VoidCallback startLoading;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StatefulBuilder(
+          builder: (context, refresh) {
+            startLoading = () => refresh(() => loading = '正在打开下一卷');
+            return ComicReaderScreen(
+              document: document,
+              initialPage: 1,
+              keyboardShortcuts: const {
+                ReaderShortcut.lastPage: SingleActivator(
+                  LogicalKeyboardKey.keyJ,
+                ),
+              },
+              volumeLoadingLabel: loading,
+              onCancelVolume: () => refresh(() {
+                loading = null;
+                cancellations++;
+              }),
+              onProgressChanged: (page, completed) =>
+                  progress.add((page, completed)),
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    startLoading();
+    await tester.pump();
+    for (final key in [LogicalKeyboardKey.home, LogicalKeyboardKey.keyJ]) {
+      await tester.sendKeyEvent(key);
+      await tester.pump();
+    }
+    expect(progress, [(1, false)]);
+    expect(find.text('2 / 3'), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(cancellations, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+    await tester.pumpAndSettle();
+    expect(progress, [(1, false), (2, true)]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final mode in [
     (
       name: 'single page',

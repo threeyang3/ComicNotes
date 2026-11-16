@@ -122,7 +122,7 @@ void main() {
       expect(_byId(store, 0).title, '真正想保留的一页');
       expect(_byId(store, 0).body, '另一入口的新正文');
       expect(_byId(store, 0).tags, ['已更新']);
-      await _context(tester, 0, '复制笔记链接');
+      await _context(tester, 0, '复制回源链接');
       final link = Uri.parse(copied!);
       expect(link.scheme, 'manjian');
       expect(link.queryParameters['annotation'], 'note-0');
@@ -142,7 +142,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
-      await _context(tester, 0, '标为已整理');
+      await _context(tester, 0, '将已选 2 则标为已整理');
       expect(_byId(store, 0).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 1).reviewStatus, AnnotationReviewStatus.organized);
       expect(_byId(store, 2).reviewStatus, AnnotationReviewStatus.inbox);
@@ -155,7 +155,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('check-note-0')));
       await tester.tap(find.byKey(const ValueKey('check-note-1')));
       await tester.pumpAndSettle();
-      await _context(tester, 0, '将所选 2 则移入回收站…');
+      await _context(tester, 0, '将已选 2 则移入回收站…');
       await tester.tap(find.text('移入回收站'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('回收站'));
@@ -177,7 +177,7 @@ void main() {
     _viewport(tester);
     final store = _store();
     await _mount(tester, store);
-    await _context(tester, 1, '标为待整理');
+    await _context(tester, 1, '标为已整理');
     await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
@@ -194,6 +194,37 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('trash management cleans only expired notes', (tester) async {
+    _viewport(tester);
+    final store = _store();
+    final now = DateTime.now().toUtc();
+    store.saveAll([
+      Annotation.fromJson({
+        ..._byId(store, 0).toJson(),
+        'deletedAt': now.subtract(const Duration(days: 31)).toIso8601String(),
+      }),
+      Annotation.fromJson({
+        ..._byId(store, 1).toJson(),
+        'deletedAt': now.subtract(const Duration(days: 29)).toIso8601String(),
+      }),
+    ]);
+    await _mount(tester, store);
+    await tester.tap(find.byTooltip('回收站'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('回收站管理'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清理已满 30 天的笔记…'));
+    await tester.pumpAndSettle();
+    expect(find.text('永久删除 1 则笔记？'), findsOneWidget);
+    await tester.tap(find.text('永久删除'));
+    await tester.pumpAndSettle();
+    final remaining = store.query(
+      AnnotationQuery(deletion: AnnotationDeletion.deleted),
+    );
+    expect(remaining.map((note) => note.id.value), ['note-1']);
+    expect(store.count(AnnotationQuery()), 4);
+  });
+
   testWidgets(
     'card size, layout and grouping persist and work headings filter by identity',
     (tester) async {
@@ -206,13 +237,15 @@ void main() {
       final store = _store();
       await _mount(tester, store, preferences: preferences);
       final initialWidth = tester.getSize(_card(0)).width;
+      await tester.tap(find.byTooltip('显示'));
+      await tester.pumpAndSettle();
       for (var step = 0; step < 2; step++) {
         await tester.tap(find.byTooltip('缩小笔记卡片'));
         await tester.pumpAndSettle();
       }
       expect(tester.getSize(_card(0)).width, lessThan(initialWidth));
       for (final layout in NoteGalleryLayout.values) {
-        await tester.tap(find.byTooltip('笔记显示方式'));
+        await tester.tap(find.byTooltip('笔记布局'));
         await tester.pumpAndSettle();
         await tester.tap(_menuItem(layout.label));
         await tester.pumpAndSettle();
@@ -233,6 +266,8 @@ void main() {
       final groupButton = find.byKey(const ValueKey('notes-group-by-work'));
       await tester.tap(groupButton);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
       expect(
         tester
             .widget<NoteGalleryLayoutView>(find.byType(NoteGalleryLayoutView))
@@ -250,7 +285,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 220));
       await tester.pumpAndSettle();
       expect(find.text('1 则笔记'), findsOneWidget);
-      await tester.tap(find.text('查看全部笔记'));
+      await tester.tap(find.text('仅看这个作品'));
       await tester.pumpAndSettle();
       expect(find.text('3 则笔记'), findsOneWidget);
       expect(find.byKey(const ValueKey('note-card-note-3')), findsNothing);
@@ -267,7 +302,11 @@ void main() {
             .groupByWork,
         isTrue,
       );
+      await tester.tap(find.byTooltip('显示'));
+      await tester.pumpAndSettle();
       await tester.tap(groupButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       expect(reopened.value.noteGalleryGroupByWork, isFalse);
       expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.list);

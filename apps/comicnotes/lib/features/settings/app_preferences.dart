@@ -5,7 +5,18 @@ import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
+import 'app_shortcuts.dart';
+
 enum AppStartupPage { home, library, lastRead, search, notes }
+
+enum HomeLayout {
+  coverShelves('封面书架'),
+  readingFocus('续读优先'),
+  compactList('紧凑列表');
+
+  const HomeLayout(this.label);
+  final String label;
+}
 
 enum HomeProgressStyle { bar, percentage }
 
@@ -107,6 +118,7 @@ class AppPreferences {
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
+    this.homeLayout = HomeLayout.coverShelves,
     this.homeCoverWidth = 160,
     this.showHomeComicTitles = true,
     this.homeProgressStyle = HomeProgressStyle.bar,
@@ -132,6 +144,7 @@ class AppPreferences {
     this.singleBookColumnOrder = const [],
     this.libraryPreviewWidth = 0,
     this.automaticCacheLimitMiB = 0,
+    this.shortcuts = const {},
   });
 
   final ThemeMode theme;
@@ -152,6 +165,7 @@ class AppPreferences {
   static const defaultReaderControlsAutoHideSeconds = 3;
 
   final double libraryCoverWidth;
+  final HomeLayout homeLayout;
   final double homeCoverWidth;
   final bool showHomeComicTitles;
   final HomeProgressStyle homeProgressStyle;
@@ -176,6 +190,7 @@ class AppPreferences {
   final List<String> seriesColumnOrder, singleBookColumnOrder;
   final double libraryPreviewWidth;
   final int automaticCacheLimitMiB;
+  final Map<AppShortcut, String> shortcuts;
 
   AppPreferences copyWith({
     ThemeMode? theme,
@@ -190,6 +205,7 @@ class AppPreferences {
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
+    HomeLayout? homeLayout,
     double? homeCoverWidth,
     bool? showHomeComicTitles,
     HomeProgressStyle? homeProgressStyle,
@@ -209,6 +225,7 @@ class AppPreferences {
     Map<String, double>? singleBookColumnWidths,
     double? libraryPreviewWidth,
     int? automaticCacheLimitMiB,
+    Map<AppShortcut, String>? shortcuts,
   }) => AppPreferences(
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
@@ -225,6 +242,7 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
+    homeLayout: homeLayout ?? this.homeLayout,
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
@@ -257,6 +275,7 @@ class AppPreferences {
     libraryPreviewWidth: libraryPreviewWidth ?? this.libraryPreviewWidth,
     automaticCacheLimitMiB:
         automaticCacheLimitMiB ?? this.automaticCacheLimitMiB,
+    shortcuts: shortcuts ?? this.shortcuts,
   );
 
   AppPreferences _withLibraryColumns(
@@ -277,6 +296,7 @@ class AppPreferences {
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
+    homeLayout: homeLayout,
     homeCoverWidth: homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles,
     homeProgressStyle: homeProgressStyle,
@@ -310,9 +330,11 @@ class AppPreferences {
         : singleBookColumnOrder,
     libraryPreviewWidth: libraryPreviewWidth,
     automaticCacheLimitMiB: automaticCacheLimitMiB,
+    shortcuts: shortcuts,
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
+    shortcuts: AppShortcut.fromJson(json['shortcuts']),
     theme:
         ThemeMode.values
             .where((value) => value.name == json['theme'])
@@ -354,6 +376,11 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
+    homeLayout:
+        HomeLayout.values
+            .where((value) => value.name == json['homeLayout'])
+            .firstOrNull ??
+        HomeLayout.coverShelves,
     homeCoverWidth: _readCoverWidth(
       json['homeCoverWidth'] ?? json['libraryCoverWidth'],
     ),
@@ -523,6 +550,10 @@ class AppPreferences {
 
   Map<String, Object> toJson() => {
     'theme': theme.name,
+    if (shortcuts.isNotEmpty)
+      'shortcuts': shortcuts.map(
+        (action, value) => MapEntry(action.name, value),
+      ),
     'skin': skin.name,
     'liquidGlass': liquidGlass,
     'volumeReadingStyle': volumeReadingStyle.name,
@@ -535,6 +566,7 @@ class AppPreferences {
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
+    'homeLayout': homeLayout.name,
     'homeCoverWidth': homeCoverWidth,
     'showHomeComicTitles': showHomeComicTitles,
     'homeProgressStyle': homeProgressStyle.name,
@@ -595,6 +627,12 @@ class AppPreferencesStore extends ChangeNotifier {
 
   void applySettings(AppPreferences value) => _save(value);
 
+  void setShortcut(AppShortcut action, Object? value) => _save(
+    _value.copyWith(
+      shortcuts: AppShortcut.change(_value.shortcuts, action, value),
+    ),
+  );
+
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
   void setLiquidGlass(bool value) => _save(_value.copyWith(liquidGlass: value));
@@ -622,6 +660,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setHomeLayout(HomeLayout value) =>
+      _save(_value.copyWith(homeLayout: value));
   void setShowHomeComicTitles(bool value) =>
       _save(_value.copyWith(showHomeComicTitles: value));
   void setHomeProgressStyle(HomeProgressStyle value) =>
@@ -738,6 +778,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
+        next.homeLayout == _value.homeLayout &&
         next.homeCoverWidth == _value.homeCoverWidth &&
         next.showHomeComicTitles == _value.showHomeComicTitles &&
         next.homeProgressStyle == _value.homeProgressStyle &&
@@ -768,7 +809,8 @@ class AppPreferencesStore extends ChangeNotifier {
         listEquals(next.seriesColumnOrder, _value.seriesColumnOrder) &&
         listEquals(next.singleBookColumnOrder, _value.singleBookColumnOrder) &&
         next.libraryPreviewWidth == _value.libraryPreviewWidth &&
-        next.automaticCacheLimitMiB == _value.automaticCacheLimitMiB) {
+        next.automaticCacheLimitMiB == _value.automaticCacheLimitMiB &&
+        mapEquals(next.shortcuts, _value.shortcuts)) {
       return;
     }
     if (file case final target?) {

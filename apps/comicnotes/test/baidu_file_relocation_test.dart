@@ -205,6 +205,7 @@ void main() {
     );
     await gesture.up();
     await tester.pumpAndSettle();
+    await _tap(tester, '管理副本…');
     await _tap(tester, '更换百度网盘来源…');
     await _tap(tester, '测试百度账号');
     await _tap(tester, '已移动');

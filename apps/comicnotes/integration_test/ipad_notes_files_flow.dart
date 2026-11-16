@@ -1,16 +1,16 @@
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 /// XCUITest drives the system Files picker while Flutter drives the workspace.
 Future<void> exerciseIPadNotesFiles(WidgetTester tester, Directory run) async {
-  const exportLabel = '导出当前结果（1）';
   final enabledExport = find.byWidgetPredicate(
     (widget) =>
         widget is CNPopupMenuButton &&
-        widget.tooltip == exportLabel &&
+        widget.key == const ValueKey('notes-export-menu') &&
         widget.enabled,
   );
 
@@ -43,8 +43,8 @@ Future<void> exerciseIPadNotesFiles(WidgetTester tester, Directory run) async {
     stdout.writeln('iPad Files $format $outcome');
   }
 
-  await export('Markdown 与原图…', '已取消导出');
-  await export('Markdown 与原图…', '已导出 1 则笔记');
+  await export('导出 Markdown 与原图快照…', '已取消导出');
+  await export('导出 Markdown 与原图快照…', '已导出 1 则笔记');
   // Both success notices have the same text. Dismiss the earlier notice
   // before waiting for the HTML export to report its own success.
   final oldNotice = find.byWidgetPredicate(
@@ -55,5 +55,5 @@ Future<void> exerciseIPadNotesFiles(WidgetTester tester, Directory run) async {
     await tester.pump(const Duration(milliseconds: 100));
   }
   expect(oldNotice, findsNothing);
-  await export('HTML 图文快照…', '已导出 1 则笔记');
+  await export('导出 HTML 图文快照…', '已导出 1 则笔记');
 }

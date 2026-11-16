@@ -30,6 +30,7 @@ Future<({String? edition})?> chooseDocumentEdition(
 );
 
 const _publicationPresets = [
+  '陆版',
   '台版',
   '日版',
   '港版',
@@ -200,7 +201,9 @@ class _EditionEditorState extends State<_EditionEditor> {
               decoration: InputDecoration(
                 labelText: '自定义标签',
                 hintText: '例：特装版 · 修订版',
-                helperText: '多个标签可用间隔号或逗号分隔。',
+                helperText: _selected.contains('民间')
+                    ? '可填写翻译组名称，多个标签用间隔号或逗号分隔。'
+                    : '多个标签可用间隔号或逗号分隔。',
                 errorText: _error,
               ),
               onChanged: _customChanged,
@@ -232,9 +235,13 @@ Future<bool> editDocumentEdition(
   LibraryEntry entry,
 ) async {
   final stored = fileEdition(entry);
-  final extraLabels = editionLabelsForEntry(entry).toSet()
-    ..removeAll(buildEditionLabels(stored));
-  final initial = extraLabels.isEmpty
+  final visible = editionLabelsForEntry(entry).toSet();
+  final storedLabels = buildEditionLabels(stored).toSet();
+  final extraLabels = visible.difference(storedLabels);
+  final hidesLabels = !visible.containsAll(storedLabels);
+  final initial = hidesLabels
+      ? visible.join(' · ')
+      : extraLabels.isEmpty
       ? stored
       : [?stored, ...extraLabels].join(' · ');
   final choice = await chooseDocumentEdition(
@@ -246,7 +253,7 @@ Future<bool> editDocumentEdition(
   if (choice == null || !context.mounted) return false;
   try {
     if (choice.edition != null &&
-        extraLabels.isNotEmpty &&
+        (extraLabels.isNotEmpty || hidesLabels) &&
         choice.edition == normalizeDocumentEdition(initial)) {
       return false;
     }

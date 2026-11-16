@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -6,18 +7,129 @@ import 'package:comicnotes/features/backup/backup_sheet.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/app_shortcuts.dart';
 import 'package:comicnotes/features/settings/local_storage_panel.dart';
 import 'package:comicnotes/features/settings/local_storage_service.dart';
 import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
+import 'package:comicnotes/features/sync/icloud_drive_sync.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('settings records and uses a replacement search shortcut', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1120, 780));
+    final app = AppPreferencesStore();
+    addTearDown(app.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: MemoryLibraryCatalog(), appPreferences: app),
+    );
+    await tester.pumpAndSettle();
+
+    Future<void> command(LogicalKeyboardKey key) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(key);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+    }
+
+    await command(LogicalKeyboardKey.comma);
+    await tester.tap(find.text('快捷键').last);
+    await tester.pumpAndSettle();
+    final searchShortcut = find.byKey(
+      const ValueKey('setting-shortcut.search'),
+    );
+    expect(
+      tester.getSemantics(searchShortcut).label,
+      contains(AppShortcut.search.label),
+    );
+    await tester.tap(searchShortcut);
+    await tester.pumpAndSettle();
+    await command(LogicalKeyboardKey.keyK);
+    await tester.tap(find.widgetWithText(FilledButton, '保存'));
+    await tester.pumpAndSettle();
+    expect(app.value.shortcuts[AppShortcut.search], 'meta+k');
+    await command(LogicalKeyboardKey.keyF);
+    expect(find.byType(SettingsPage), findsOneWidget);
+    await command(LogicalKeyboardKey.keyK);
+    expect(find.byKey(const ValueKey('global-search-field')), findsWidgets);
+    expect(find.byType(SettingsPage), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'the native iCloud action attaches its sheet to the settings window',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        _viewport(tester, const Size(1120, 780));
+        const settings = MethodChannel('comicnotes/settings');
+        const panel = MethodChannel('comicnotes/panel');
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final calls = <MethodCall>[];
+        final sync = _ICloudPanelModel();
+        addTearDown(sync.dispose);
+        messenger.setMockMethodCallHandler(settings, (call) async {
+          calls.add(call);
+          return call.method == 'show' ? true : null;
+        });
+        messenger.setMockMethodCallHandler(panel, (call) async {
+          calls.add(call);
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(settings, null);
+          messenger.setMockMethodCallHandler(panel, null);
+        });
+        await tester.pumpWidget(
+          ComicNotesApp(catalog: MemoryLibraryCatalog(), icloudDriveSync: sync),
+        );
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+        final snapshot =
+            calls.singleWhere((call) => call.method == 'show').arguments as Map;
+        expect((snapshot['actions'] as Map)['icloudDriveSync'], isTrue);
+        expect(
+          (snapshot['actions'] as Map).containsKey('readingSync'),
+          isFalse,
+        );
+
+        final reply = Completer<Object?>();
+        // ignore: deprecated_member_use
+        unawaited(
+          messenger.handlePlatformMessage(
+            settings.name,
+            codec.encodeMethodCall(
+              const MethodCall('action', {'id': 'icloudDriveSync'}),
+            ),
+            (bytes) => reply.complete(codec.decodeEnvelope(bytes!)),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(await reply.future, isNull);
+        final shows = calls.where((call) => call.method == 'show').toList();
+        expect(shows, hasLength(2));
+        expect(shows.last.arguments, containsPair('title', 'iCloud Drive 同步'));
+        expect(shows.last.arguments, containsPair('parentSettings', true));
+        await tester.pumpWidget(const SizedBox.shrink());
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    },
+  );
+
   testWidgets('storage settings can set and remove the automatic cache cap', (
     tester,
   ) async {
@@ -63,7 +175,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Liquid Glass can be toggled in supported macOS settings', (
+  testWidgets('Liquid Glass setting is available on supported Macs and iPads', (
     tester,
   ) async {
     final previousCapability = CNNativeGlass.available;
@@ -84,10 +196,12 @@ void main() {
     CNNativeGlass.available = false;
     await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
     expect(toggle, findsNothing);
-    CNNativeGlass.available = true;
     await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
     expect(toggle, findsNothing);
+    CNNativeGlass.available = true;
     await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
+    expect(toggle, findsOneWidget);
+    await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
     await tester.pumpAndSettle();
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
@@ -297,7 +411,7 @@ void main() {
               initialCategory: SettingsCategory.data,
               onNutstoreSync: () => opened.add('sync'),
               onNutstoreSyncNow: () => opened.add('syncNow'),
-              onReadingSync: () => opened.add('migration'),
+              onICloudDriveSync: () => opened.add('icloud'),
               onAccounts: () => opened.add('accounts'),
               onBangumi: () => opened.add('bangumi'),
               onBaiduUpload: () => opened.add('upload'),
@@ -313,6 +427,7 @@ void main() {
 
       final groups = ['同步与迁移', '文件与存储', '备份与恢复', '自动化'].map(find.text).toList();
       expect(groups.first.hitTestable(), findsOneWidget);
+      expect(find.text('iCloud 旧版同步'), findsNothing);
       expect(find.text('管理网盘账号'), findsNothing);
       for (var index = 1; index < groups.length; index++) {
         expect(
@@ -323,7 +438,7 @@ void main() {
       const dataActions = {
         '管理坚果云同步…': 'sync',
         '立刻同步': 'syncNow',
-        '查看 iCloud 旧记录…': 'migration',
+        '管理 iCloud Drive 同步…': 'icloud',
         '管理上传…': 'upload',
         '管理存储…': 'storage',
         '备份与恢复…': 'backup',
@@ -458,9 +573,11 @@ void main() {
           findsOneWidget,
         );
         await _choose(tester, 'library-cover-width', '大');
+        await _choose(tester, 'homeLayout', '续读优先');
         await _choose(tester, 'series-volume-layout', '单列卡片');
         await _choose(tester, 'series-resource-overview-position', '隐藏');
         expect(app.value.libraryCoverWidth, 200);
+        expect(app.value.homeLayout, HomeLayout.readingFocus);
         expect(app.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
         expect(
           app.value.seriesResourceOverviewPosition,
@@ -571,4 +688,31 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text(value).last);
   await tester.pumpAndSettle();
+}
+
+class _ICloudPanelModel extends ChangeNotifier
+    implements ICloudDriveSyncController {
+  @override
+  int get libraryRevision => 0;
+  @override
+  int get notesRevision => 0;
+  @override
+  bool get syncing => false;
+  @override
+  bool get busy => false;
+  @override
+  bool get enabled => false;
+  @override
+  bool get blockedByNutstore => false;
+  @override
+  bool get canChooseFolder => true;
+  @override
+  String? get folderName => null;
+  @override
+  String? get message => null;
+  @override
+  DateTime? get lastSuccessfulSyncAt => null;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

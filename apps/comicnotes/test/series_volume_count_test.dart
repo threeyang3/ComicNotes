@@ -67,6 +67,23 @@ void main() {
     );
   });
 
+  test('separates publishers, explicit special editions and fan groups', () {
+    expect(
+      largest([
+        entry('a1', 1, '人民文学出版社 · 译者甲 · 扫描版'),
+        entry('a2', 2, '人民文学出版社 · 译者乙 · 电子版'),
+        entry('a3', 3, '人民文学出版社 · 珍藏版'),
+        entry('b1', 1, '上海译文出版社'),
+        entry('b4', 4, '上海译文出版社 · 译者丙'),
+        entry('fan1', 1, '民间 · 甲组'),
+        entry('fan2', 2, '民间 · 甲组'),
+        entry('fan3', 3, '民间 · 乙组'),
+        entry('fan4', 4, '民间'),
+      ]),
+      2,
+    );
+  });
+
   test('does not collapse different unnumbered publications', () {
     expect(
       largest([

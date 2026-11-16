@@ -562,6 +562,7 @@ extension on LibraryEntry {
     readOverride: readOverride ?? this.readOverride,
     edition: edition == null ? this.edition : edition.label,
     editionIsManual: edition?.isManual ?? editionIsManual,
+    editionPublisher: editionPublisher,
     originLocations: originLocations,
     isSyncedOnly: isSyncedOnly,
     baiduUpload: baiduUpload,

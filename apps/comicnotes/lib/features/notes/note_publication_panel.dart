@@ -17,6 +17,7 @@ Future<NotePublicationResult?> showNotePublication(
   required NotePublicationService service,
   required String scopeKey,
   required String scopeTitle,
+  required String exportScope,
   required List<Annotation> annotations,
   required Map<String, String> sourceTitles,
   String? linkedPath,
@@ -47,7 +48,7 @@ Future<NotePublicationResult?> showNotePublication(
     title: scopeTitle,
     linkedPath: linkedPath,
     files: files,
-    count: annotations.length,
+    exportScope: exportScope,
   );
   if (choice == null || !context.mounted) return null;
   final create = choice.isEmpty;
@@ -88,7 +89,7 @@ Future<String?> _chooseNote(
   required String title,
   required String? linkedPath,
   required List<String> files,
-  required int count,
+  required String exportScope,
 }) {
   String? selected = files.where((file) => file == linkedPath).firstOrNull;
   return showDialog<String>(
@@ -96,7 +97,7 @@ Future<String?> _chooseNote(
     builder: (_) => StatefulBuilder(
       builder: (context, refresh) => NoteSheet(
         title: '选择作品随记',
-        subtitle: '$title · $count 则摘录',
+        subtitle: '$title · $exportScope',
         width: 500,
         height: 430,
         content: files.isEmpty

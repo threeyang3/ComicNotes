@@ -401,6 +401,52 @@ void main() {
       );
     },
   );
+  test('scan conflicts follow publisher and fan edition identity', () async {
+    await model.scan(root);
+    await model.confirm(root, 'Series');
+    final existing = {
+      for (final entry in catalog.entries) entry.publication.number: entry,
+    };
+    catalog.saveDocumentEdition(
+      existing[1]!.document.id,
+      '台版 · 东立 · 译者甲 · 扫描版',
+    );
+    catalog.saveDocumentEdition(existing[2]!.document.id, '民间 · 甲组');
+
+    final files = remote.directories[SourceLocator('folder')]!;
+    files.addAll([
+      file('same-publisher', 'Series_01.epub'),
+      file('different-publisher', 'Series_01.mobi'),
+      file('special-edition', 'Series_01.pdf'),
+      file('different-fan-group', 'Series_02.cbz'),
+    ]);
+    await model.scan(root);
+    const choices = {
+      'same-publisher': '台版 · 東立出版社 · 译者乙 · 电子版',
+      'different-publisher': '台版 · 尖端',
+      'special-edition': '台版 · 东立 · 完全版',
+      'different-fan-group': '民间 · 乙组',
+    };
+    for (final choice in choices.entries) {
+      final candidate = item(choice.key);
+      candidate.data['edition'] = choice.value;
+      candidate.data['editionManual'] = true;
+      model.save(root.id, candidate);
+    }
+    await model.scan(root);
+    expect(item('same-publisher').state, 'conflict');
+    expect(report().autoAdded, {
+      'different-publisher',
+      'special-edition',
+      'different-fan-group',
+    });
+    expect(catalog.entries, hasLength(5));
+
+    files.add(file('edition-unknown', 'Series-01.cbz'));
+    await model.scan(root);
+    expect(item('edition-unknown').state, 'conflict');
+    expect(catalog.entries, hasLength(5));
+  });
   testWidgets('directory preview fits Mac window and confirms a group', (
     tester,
   ) async {

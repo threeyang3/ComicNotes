@@ -150,9 +150,11 @@ void main() {
     expect(find.text('Edited note'), findsOneWidget);
     await tester.tap(find.text('Edited note'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('删除'));
+    await tester.tap(find.byTooltip('更多笔记操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('删除笔记'));
+    await tester.tap(find.text('移入回收站…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移入回收站'));
     await tester.pumpAndSettle();
     expect(find.text('Edited note'), findsNothing);
     await tester.tap(find.text('撤销'));
@@ -230,9 +232,11 @@ void main() {
         tester.widget<ComicReaderScreen>(reader).controlsAutoHideSeconds,
         10,
       );
-      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.tap(find.byTooltip('阅读'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('垂直翻页'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('下一页'));
       await tester.pumpAndSettle();

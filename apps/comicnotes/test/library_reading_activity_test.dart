@@ -99,6 +99,8 @@ void main() {
       await tester.ensureVisible(volume);
       await tester.longPress(volume);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('整理卷册…'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('单本评价…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField).first, '7');

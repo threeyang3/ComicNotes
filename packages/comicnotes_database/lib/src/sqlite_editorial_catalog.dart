@@ -66,11 +66,14 @@ extension EditorialCatalog on SqliteLibraryCatalog {
 
   /// Fill source-backed fields without claiming manual ownership of them.
   /// Explicit clears, conflicts, and unpublished drafts remain authoritative.
+  /// A caller can enrich an existing source edition by passing its exact
+  /// previous label. The saved revision and catalog must both still match it.
   bool fillSourceEditorial(
     DocumentId id,
     Map<EditorialField, String?> source, {
     required String fingerprint,
     required bool replaceInferredTitle,
+    String? expectedSourceEdition,
   }) {
     final entry = summaryForDocument(id);
     if (entry == null ||
@@ -103,7 +106,15 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     final added = <EditorialField, String>{};
     for (final item in source.entries) {
       final field = item.key;
-      if (current.metadata.containsKey(field)) continue;
+      final enrichSourceEdition =
+          field == EditorialField.edition &&
+          expectedSourceEdition != null &&
+          fields[field] == expectedSourceEdition &&
+          current.metadata[field] == expectedSourceEdition &&
+          current.provenance[field] == '文件资料';
+      if (current.metadata.containsKey(field) && !enrichSourceEdition) {
+        continue;
+      }
       final eligible = switch (field) {
         EditorialField.seriesTitle || EditorialField.seriesSummary => false,
         EditorialField.title => inferredTitle && sameNumber,

@@ -5,6 +5,7 @@ import 'package:flutter/cupertino.dart'
     show
         CupertinoActionSheet,
         CupertinoActionSheetAction,
+        CupertinoIcons,
         showCupertinoModalPopup;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -135,6 +136,74 @@ List<PopupMenuEntry<T>> _tabletEntries<T>(List<PopupMenuEntry<T>> items) => [
       item,
 ];
 
+List<Widget> _compactMenuActions<T>(
+  BuildContext context,
+  List<PopupMenuEntry<T>> items,
+  T? initialValue,
+  ValueChanged<int> select,
+) {
+  final actions = <Widget>[];
+  PopupMenuDivider? divider;
+  for (final (index, entry) in items.indexed) {
+    if (entry is PopupMenuDivider) {
+      divider = actions.isEmpty ? null : entry;
+      continue;
+    }
+    if (entry is! PopupMenuItem<T>) continue;
+    if (divider != null) {
+      actions.add(
+        ExcludeSemantics(
+          child: SizedBox(
+            height: divider.height,
+            child: ColoredBox(
+              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+            ),
+          ),
+        ),
+      );
+      divider = null;
+    }
+    final checked = switch (entry) {
+      CNCheckedMenuItem<T>() => entry.checked,
+      CheckedPopupMenuItem<T>() => entry.checked,
+      _ => initialValue == null ? null : entry.value == initialValue,
+    };
+    final label = Text(
+      _menuText(entry.child, context),
+      textAlign: TextAlign.center,
+    );
+    actions.add(
+      Semantics(
+        enabled: entry.enabled,
+        checked: checked,
+        child: IgnorePointer(
+          ignoring: !entry.enabled,
+          child: CupertinoActionSheetAction(
+            isDefaultAction: checked == true,
+            onPressed: () {
+              if (entry.enabled) select(index);
+            },
+            child: Opacity(
+              opacity: entry.enabled ? 1 : .4,
+              child: checked == true
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 8,
+                      children: [
+                        const Icon(CupertinoIcons.checkmark, size: 16),
+                        Flexible(child: label),
+                      ],
+                    )
+                  : label,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  return actions;
+}
+
 /// Routes own input and focus. Do not call NSMenu.popUp across a platform
 /// channel: firstResponder restoration alone cannot repair consumed releases.
 Future<T?> cnShowMenu<T>({
@@ -177,29 +246,12 @@ Future<T?> cnShowMenu<T>({
           useRootNavigator: useRootNavigator,
           builder: (sheetContext) => CupertinoActionSheet(
             title: semanticLabel == null ? null : Text(semanticLabel),
-            actions: [
-              for (var index = 0; index < items.length; index++)
-                if (items[index] case final PopupMenuItem<T> item)
-                  Semantics(
-                    enabled: item.enabled,
-                    child: IgnorePointer(
-                      ignoring: !item.enabled,
-                      child: CupertinoActionSheetAction(
-                        isDefaultAction: item is CheckedPopupMenuItem<T>
-                            ? item.checked
-                            : initialValue != null &&
-                                  item.value == initialValue,
-                        onPressed: () {
-                          if (item.enabled) Navigator.pop(sheetContext, index);
-                        },
-                        child: Opacity(
-                          opacity: item.enabled ? 1 : .4,
-                          child: Text(_menuText(item.child, context)),
-                        ),
-                      ),
-                    ),
-                  ),
-            ],
+            actions: _compactMenuActions(
+              context,
+              items,
+              initialValue,
+              (index) => Navigator.pop(sheetContext, index),
+            ),
             cancelButton: CupertinoActionSheetAction(
               onPressed: () => Navigator.pop(sheetContext),
               child: const Text('取消'),

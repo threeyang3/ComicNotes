@@ -10,3 +10,5 @@ export 'src/reader_opening_indicator.dart';
 export 'src/reader_preferences.dart';
 export 'src/reader_page_rotation.dart';
 export 'src/reader_share_image.dart' show encodeReaderSpreadCapture;
+export 'src/reader_shortcuts.dart';
+export 'src/reader_gutter.dart' show ReaderGutterBounds, ReaderGutterMode;

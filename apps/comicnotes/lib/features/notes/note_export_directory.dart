@@ -1,6 +1,16 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+
+const portableNotesFolderName = '漫笺笔记';
+
+String portableNoteKey(AnnotationId id) =>
+    sha256.convert(utf8.encode(id.value)).toString();
+
+String portableNoteFilename(String key) => 'note-$key.md';
 
 /// Writes a complete snapshot beside its final path so one rename publishes it.
 Future<T> publishNoteExportDirectory<T>({

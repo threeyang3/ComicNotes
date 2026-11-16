@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import 'edition_tags.dart' show editionIdentityLabel;
 import 'volume_display_name.dart';
 
 /// A read-only snapshot of the registered files for one series.
@@ -21,7 +22,7 @@ class SeriesResourceOverview {
     final byEdition = <String?, List<LibraryEntry>>{};
     LibraryEntry? lastRead;
     for (final entry in documents.values) {
-      final edition = normalizeDocumentEdition(entry.edition);
+      final edition = editionIdentityLabel(entry);
       byEdition.putIfAbsent(edition, () => []).add(entry);
       if (_isMoreRecent(entry, lastRead)) lastRead = entry;
     }

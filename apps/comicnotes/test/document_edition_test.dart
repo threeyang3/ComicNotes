@@ -3,14 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/library/document_edition_editor.dart';
 import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/import_title.dart';
+import 'package:comicnotes/features/library/series_resource_overview.dart';
+import 'package:comicnotes/features/library/series_volume_editions.dart';
+import 'package:comicnotes/features/reader/reader_volume_sequence.dart';
 
 import 'database_schema_fixture.dart';
 
-LibraryEntry entry(String id) => LibraryEntry(
+LibraryEntry entry(String id, {String? fingerprint}) => LibraryEntry(
   series: Series(id: const SeriesId('s'), title: 'Series'),
   publication: const Publication(
     id: PublicationId('p'),
@@ -22,6 +27,7 @@ LibraryEntry entry(String id) => LibraryEntry(
     id: DocumentId(id),
     format: DocumentFormat.cbz,
     pageCount: 2,
+    fingerprint: fingerprint,
     title: 'Series 台版第1卷',
     originalFilename: 'Series 第01卷[台版][4K].cbz',
   ),
@@ -143,6 +149,146 @@ void main() {
       isEmpty,
     );
   });
+  test(
+    'publisher identity groups ordinary files despite changes in credits',
+    () {
+      LibraryEntry volume(
+        int number,
+        String id,
+        String edition, {
+        String? publisher,
+      }) => LibraryEntry(
+        series: Series(id: const SeriesId('s'), title: 'Series'),
+        publication: Publication(
+          id: PublicationId(id),
+          seriesId: const SeriesId('s'),
+          title: '第 $number 卷',
+          number: number,
+        ),
+        document: entry(id).document,
+        edition: edition,
+        editionPublisher: publisher,
+      );
+      final first = volume(1, 'a', '台版 · 东立 · 译者甲 · 扫描版');
+      final second = volume(2, 'b', '台版 · 王乙 · 电子版', publisher: '東立出版社');
+      final otherPublisher = volume(2, 'c', '台版 · 尖端 · 译者丙');
+      final collector = volume(2, 'd', '台版 · 东立 · 珍藏版');
+      final entries = [first, second, otherPublisher, collector];
+
+      expect(editionLabelsForEntry(first), ['台版', '东立', '扫描版', '4K']);
+      expect(editionLabelsForEntry(second), ['台版', '电子版', '4K', '东立']);
+      expect(editionIdentityLabel(first), '东立');
+      expect(editionIdentityLabel(second), '东立');
+      expect(editionIdentityLabel(collector), '东立 · 珍藏版');
+      expect(
+        ReaderVolumeSequence(entries, first).next!.preferred(first),
+        second,
+      );
+      final overview = SeriesResourceOverview(
+        entries,
+        availableLocalDocuments: const {},
+      );
+      expect(
+        overview.editions
+            .singleWhere((edition) => edition.edition == '东立')
+            .entries,
+        [first, second],
+      );
+      final filters = seriesEditionOptions(
+        entries,
+      ).map((option) => option.label);
+      expect(filters, isNot(anyElement(isIn(['译者甲', '王乙', '译者丙']))));
+    },
+  );
+  test('only fan editions use source credits as version tags', () {
+    final stored = editionWithSourceTranslation(
+      null,
+      fileName: 'Series 第 1 卷 [民間版].cbz',
+      translator: '汉化组甲',
+    );
+    expect(stored, contains('译者：汉化组甲'));
+    expect(
+      editionWithSourceTranslation(
+        '台版',
+        fileName: 'Series 第 1 卷.cbz',
+        translator: '正式译者',
+      ),
+      '台版',
+    );
+    final base = entry('fan');
+    LibraryEntry fan(String? edition) => LibraryEntry(
+      series: base.series,
+      publication: base.publication,
+      document: base.document,
+      edition: edition,
+      editionIsManual: true,
+      editionPublisher: '原作品出版社',
+    );
+    expect(editionLabelsForEntry(fan(stored)), ['民间', '汉化组甲']);
+    expect(
+      editionIdentityLabel(fan(stored)),
+      isNot(editionIdentityLabel(fan('民间 · 汉化组乙'))),
+    );
+  });
+  test('fan source group and existing publisher persist in the catalog', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final catalog = SqliteLibraryCatalog(db);
+    final source = entry('a', fingerprint: 'manga-fingerprint');
+    catalog.add(source);
+    expect(
+      fillComicSourceMetadata(
+        catalog,
+        source.document.id,
+        source.document.fingerprint!,
+        const ComicInfo(edition: '民间', publisher: '原版出版社', translator: '样本翻译组'),
+      ),
+      isTrue,
+    );
+    final reopened = SqliteLibraryCatalog(db).entries.single;
+    expect(reopened.editionPublisher, '原版出版社');
+    expect(editionIdentityForEntry(reopened).translatorGroup, '样本翻译组');
+  });
+  test(
+    'backfills a legacy fan credit while respecting manual edition labels',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      const fileInfo = ComicInfo(edition: '民间', translator: '样本翻译组');
+      for (final manual in [false, true]) {
+        final fingerprint = (manual ? 'b' : 'a') * 64;
+        final source = entry('legacy-$manual', fingerprint: fingerprint);
+        final id = source.document.id;
+        catalog.add(source);
+        expect(
+          catalog.fillSourceEditorial(
+            id,
+            {EditorialField.edition: '民间 · 彩版'},
+            fingerprint: fingerprint,
+            replaceInferredTitle: false,
+          ),
+          isTrue,
+        );
+        if (manual) catalog.saveDocumentEdition(id, '民间 · 彩版');
+        expect(
+          fillComicSourceMetadata(catalog, id, fingerprint, fileInfo),
+          !manual,
+        );
+        final saved = SqliteLibraryCatalog(db).browseDocument(id)!;
+        expect(saved.editionIsManual, manual);
+        expect(editionLabelsForEntry(saved), containsAll(['民间', '彩版']));
+        expect(
+          editionIdentityForEntry(saved).translatorGroup,
+          manual ? null : '样本翻译组',
+        );
+        expect(
+          fillComicSourceMetadata(catalog, id, fingerprint, fileInfo),
+          isFalse,
+        );
+      }
+    },
+  );
   testWidgets('edition chips use shorter text and retain the full label', (
     tester,
   ) async {

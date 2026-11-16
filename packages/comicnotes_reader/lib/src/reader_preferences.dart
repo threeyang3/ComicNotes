@@ -1,3 +1,5 @@
+import 'reader_gutter.dart';
+
 /// Serializable reading defaults; null direction follows the document metadata.
 class ReaderPreferences {
   const ReaderPreferences({
@@ -11,6 +13,7 @@ class ReaderPreferences {
     this.brightness = 1,
     this.tone = ReaderTone.original,
     this.turnEffect = 'slide',
+    this.gutterMode = ReaderGutterMode.off,
   });
   final String fit, layout;
   final String? direction;
@@ -18,6 +21,7 @@ class ReaderPreferences {
   final double brightness;
   final ReaderTone tone;
   final String turnEffect;
+  final ReaderGutterMode gutterMode;
   Map<String, Object?> toJson() => {
     'fit': fit,
     'layout': layout,
@@ -29,6 +33,7 @@ class ReaderPreferences {
     'brightness': brightness,
     'tone': tone.name,
     'turnEffect': turnEffect,
+    'gutterMode': gutterMode.name,
   };
   factory ReaderPreferences.fromJson(
     Map<String, dynamic> json,
@@ -57,6 +62,11 @@ class ReaderPreferences {
     turnEffect: ['none', 'slide', 'fade', 'curl'].contains(json['turnEffect'])
         ? json['turnEffect'] as String
         : 'slide',
+    gutterMode:
+        ReaderGutterMode.values
+            .where((mode) => mode.name == json['gutterMode'])
+            .firstOrNull ??
+        ReaderGutterMode.off,
   );
 }
 
@@ -82,7 +92,7 @@ enum ReaderTurnEffect {
 /// Reading recipes, not assumptions about a book's country or language.
 enum ReaderPreset {
   manga('日漫 · 从右往左', '从右往左翻页和阅读，单／双页单独设置'),
-  leftToRight('页漫 · 从左往右', '从左往右翻页，完整显示单页'),
+  leftToRight('页漫 · 从左往右', '从左往右翻页，适合整页'),
   webtoon('条漫 · 纵向连续', '从上往下滚动，适合宽度');
 
   const ReaderPreset(this.label, this.description);
@@ -99,6 +109,7 @@ enum ReaderPreset {
     brightness: current.brightness,
     tone: current.tone,
     turnEffect: current.turnEffect,
+    gutterMode: current.gutterMode,
   );
 
   bool matches(ReaderPreferences current) {

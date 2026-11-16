@@ -329,7 +329,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       readingProgressSync.handle(call, window: self?.livePanel?.window ?? self?.attachedSheet ?? self, result: result)
     }
     iCloudDriveSync = ICloudDriveSync(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
-      NSApp.keyWindow ?? self
+      self?.livePanel?.window ?? NSApp.keyWindow ?? self
     }
     libraryFolders = LibraryFolders(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
       self?.livePanel?.window ?? NSApp.keyWindow ?? self?.attachedSheet ?? self
@@ -372,6 +372,14 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       case "close": self.settingsWindow?.close(); result(nil)
       default: result(FlutterMethodNotImplemented)
       }
+    }
+    let menuChannel = FlutterMethodChannel(name: "comicnotes/menu", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    menuChannel.setMethodCallHandler { call, result in
+      guard call.method == "updateShortcuts", let bindings = call.arguments as? [String: [String: Any]] else {
+        result(FlutterMethodNotImplemented); return
+      }
+      (NSApp.delegate as? AppDelegate)?.updateMenuShortcuts(bindings)
+      result(nil)
     }
     localFileAccess = MacFileAccess(messenger: flutterViewController.engine.binaryMessenger, window: self, inbox: AppDelegate.localFiles)
     let sourceLinksChannel = FlutterMethodChannel(name: "comicnotes/source-links", binaryMessenger: flutterViewController.engine.binaryMessenger)
@@ -2257,6 +2265,7 @@ private final class ManjianLivePanel: NSObject {
   private let scroll = NSScrollView()
   private let channel: FlutterMethodChannel
   private let done = NSButton()
+  private let navigatorEditorialDestination: String?
   private var doneGlass: ManjianGlassButtons?
   private var glassAppearanceObserver: NSObjectProtocol?
   private var outsideClickMonitor: Any?
@@ -2274,6 +2283,7 @@ private final class ManjianLivePanel: NSObject {
   init(title: String, channel: FlutterMethodChannel, navigator: [String: Any]?,
        providerTabs: [String: Any]?, glassBackground: Bool) {
     self.channel = channel
+    navigatorEditorialDestination = navigator?["editorialAction"] as? String
     super.init()
     window.title = title
     window.minSize = NSSize(width: 420, height: 260)
@@ -2355,6 +2365,17 @@ private final class ManjianLivePanel: NSObject {
     done.keyEquivalent = "\u{1b}"
     done.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(done)
+    if navigatorEditorialDestination != nil {
+      let editorial = NSButton(title: "章节与资料…", target: self,
+                               action: #selector(openNavigatorEditorial))
+      editorial.bezelStyle = .rounded
+      editorial.translatesAutoresizingMaskIntoConstraints = false
+      root.addSubview(editorial)
+      NSLayoutConstraint.activate([
+        editorial.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: horizontalInset),
+        editorial.centerYAnchor.constraint(equalTo: done.centerYAnchor),
+      ])
+    }
     if navigator == nil, self.providerTabs == nil {
       doneGlass = ManjianGlassButtons([done])
     }
@@ -2694,6 +2715,8 @@ private final class ManjianLivePanel: NSObject {
     parent.endSheet(window)
   }
   @objc private func closePanel() { finish(nil) }
+
+  @objc private func openNavigatorEditorial() { finish(navigatorEditorialDestination) }
   private func send(_ id: String?, _ value: Any) {
     guard let id else { return }
     channel.invokeMethod("action", arguments: ["id": id, "value": value])

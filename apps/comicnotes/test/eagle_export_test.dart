@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -125,6 +126,23 @@ void main() {
   );
 
   test(
+    'recognizes a retained Source link when the Eagle caption was replaced',
+    () async {
+      final target = await service.connect();
+      await service.export(annotations: [_note('one')], target: target);
+      final previous = server.items.single..['annotation'] = '在 Eagle 重写的注释';
+      final repeated = await service.export(
+        annotations: [_note('one'), _note('two')],
+        target: target,
+      );
+      expect(repeated.alreadyPresent, 1);
+      expect(repeated.imported, 1);
+      expect(server.added, hasLength(2));
+      expect(previous['annotation'], '在 Eagle 重写的注释');
+    },
+  );
+
+  test(
     'API rejection stops further writes and reports partial progress',
     () async {
       server.failOnAdd = 2;
@@ -143,6 +161,15 @@ void main() {
         expect(item['path'], isNull);
         expect(item['base64'], startsWith('data:image/png;base64,'));
       }
+      server.failOnAdd = null;
+      final retried = await service.export(
+        annotations: [_note('first'), _note('second'), _note('third')],
+        target: target,
+      );
+      expect(retried.alreadyPresent, 1);
+      expect(retried.imported, 2);
+      expect(retried.complete, isTrue);
+      expect(server.items, hasLength(3));
     },
   );
 
@@ -382,25 +409,80 @@ void main() {
     );
   }
 
+  for (final modern in [true, false]) {
+    test(
+      'cancel confirms the accepted item before retry (modern: $modern)',
+      () async {
+        server.modern = modern;
+        server.visibilityDelayReads = 2;
+        service.close();
+        service = _shortConfirmationService(server);
+        var cancelled = false;
+        server.onConfirmationRead = () => cancelled = true;
+        final target = await service.connect();
+        final notes = [_note('queued'), _note('later')];
+        final result = await service.export(
+          annotations: notes,
+          target: target,
+          isCancelled: () => cancelled,
+        );
+        expect(result.cancelled, isTrue);
+        expect(result.imported, 1);
+        expect(result.remaining, 1);
+        expect(result.failures, isEmpty);
+        expect(result.complete, isFalse);
+        expect(server.added, hasLength(1));
+        expect(server.items, hasLength(1));
+
+        final retried = await service.export(
+          annotations: notes,
+          target: target,
+        );
+        expect(retried.alreadyPresent, 1);
+        expect(retried.imported, 1);
+        expect(server.added, hasLength(2));
+      },
+    );
+  }
+
   test(
-    'cancel during confirmation does not claim the queued item or submit later images',
+    'overlapping clients for the same Eagle library cannot both import',
     () async {
-      server.visibilityDelayReads = 50;
-      var cancelled = false;
-      server.onConfirmationRead = () => cancelled = true;
-      final target = await service.connect();
-      final result = await service.export(
-        annotations: [_note('queued'), _note('later')],
-        target: target,
-        isCancelled: () => cancelled,
+      final started = Completer<void>();
+      final resume = Completer<void>();
+      service.close();
+      service = EagleExportService(
+        resolveImage: (note) async {
+          started.complete();
+          await resume.future;
+          return _resolveImage(note);
+        },
+        client: EagleClient(
+          baseUri: Uri.parse('http://127.0.0.1:${server.server.port}'),
+        ),
       );
-      expect(result.cancelled, isTrue);
-      expect(result.imported, 0);
-      expect(result.remaining, 2);
-      expect(result.failures, isEmpty);
-      expect(result.complete, isFalse);
+      final other = _shortConfirmationService(server);
+      addTearDown(other.close);
+      final target = await service.connect();
+      final otherTarget = await other.connect();
+      final notes = [_note('one')];
+      final original = service.export(annotations: notes, target: target);
+      try {
+        await started.future;
+        await expectLater(
+          other.export(annotations: notes, target: otherTarget),
+          throwsA(isA<EagleApiException>()),
+        );
+      } finally {
+        resume.complete();
+        expect((await original).imported, 1);
+      }
+      final retried = await other.export(
+        annotations: notes,
+        target: otherTarget,
+      );
+      expect(retried.alreadyPresent, 1);
       expect(server.added, hasLength(1));
-      expect(server.items, isEmpty);
     },
   );
 

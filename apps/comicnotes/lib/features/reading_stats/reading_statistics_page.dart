@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../library/library_window_toolbar.dart'
+    show LibraryPageTools, LibraryPageToolsBuilder;
 import 'reading_statistics_store.dart';
 
 PreferredSizeWidget _statisticsAppBar(
@@ -51,12 +53,14 @@ class ReadingStatisticsPage extends StatefulWidget {
     this.now,
     this.initialPeriod = ReadingStatisticsPeriod.week,
     this.initialAnchor,
+    this.pageTools,
   });
 
   final ReadingStatisticsStore store;
   final String? seriesId, seriesTitle;
   final DateTime? now, initialAnchor;
   final ReadingStatisticsPeriod initialPeriod;
+  final LibraryPageToolsBuilder? pageTools;
 
   @override
   State<ReadingStatisticsPage> createState() => _ReadingStatisticsPageState();
@@ -79,24 +83,15 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: _statisticsAppBar(
-      context,
-      title: widget.seriesId == null
-          ? '阅读统计'
-          : '${widget.seriesTitle ?? '系列'} · 阅读统计',
-      actions: [
-        IconButton(
-          tooltip: '统计说明',
-          style: CNCompactWindowToolbar.available
-              ? CNCompactWindowToolbar.buttonStyle(context)
-              : IconButton.styleFrom(
-                  foregroundColor: CNPalette.of(context).textSecondary,
-                ),
-          onPressed: () => _showStatisticsHelp(context),
-          icon: const Icon(Icons.info_outline, size: 18),
-        ),
-      ],
-    ),
+    appBar: widget.pageTools != null
+        ? null
+        : _statisticsAppBar(
+            context,
+            title: widget.seriesId == null
+                ? '阅读统计'
+                : '${widget.seriesTitle ?? '系列'} · 阅读统计',
+            actions: [_helpAction(context)],
+          ),
     body: AnimatedBuilder(
       animation: widget.store,
       builder: (context, _) {
@@ -123,7 +118,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             range.start != null &&
             currentStart != null &&
             range.start!.isBefore(currentStart);
-        return Align(
+        final content = Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1000),
@@ -293,9 +288,45 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             ),
           ),
         );
+        return _withPageTools(context, content);
       },
     ),
   );
+
+  Widget _helpAction(BuildContext context) => IconButton(
+    tooltip: '统计说明',
+    style: widget.pageTools != null
+        ? LibraryPageTools.buttonStyle(context)
+        : CNCompactWindowToolbar.available
+        ? CNCompactWindowToolbar.buttonStyle(context)
+        : IconButton.styleFrom(
+            foregroundColor: CNPalette.of(context).textSecondary,
+          ),
+    onPressed: () => _showStatisticsHelp(context),
+    icon: const Icon(Icons.info_outline, size: 18),
+  );
+
+  Widget _withPageTools(BuildContext context, Widget content) {
+    final buildTools = widget.pageTools;
+    if (buildTools == null) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
+            children: [
+              buildTools([_helpAction(context)]),
+              Text('阅读统计', style: Theme.of(context).textTheme.headlineSmall),
+            ],
+          ),
+        ),
+        Expanded(child: content),
+      ],
+    );
+  }
 
   void _showSeries(ReadingSeriesTime series) => Navigator.of(context).push(
     MaterialPageRoute<void>(

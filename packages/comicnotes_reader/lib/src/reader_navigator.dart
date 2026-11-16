@@ -32,6 +32,8 @@ class ReaderNavigatorAnnotation {
   ].join(' · ');
 }
 
+enum ReaderNavigatorAction { editDocument }
+
 /// Uses existing page metadata only; opening navigation never fetches images.
 class ReaderNavigator extends StatefulWidget {
   const ReaderNavigator({
@@ -40,11 +42,13 @@ class ReaderNavigator extends StatefulWidget {
     required this.page,
     required this.annotations,
     this.chapters,
+    this.canEditDocument = false,
   });
   final ComicDocument document;
   final int page;
   final List<ReaderNavigatorAnnotation> annotations;
   final List<ComicChapter>? chapters;
+  final bool canEditDocument;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
 }
@@ -141,15 +145,23 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       child: CNDialog(
         title: Row(
           children: [
-            const Expanded(child: Text('章节目录')),
+            const Expanded(child: Text('导航')),
             IconButton(
-              tooltip: '关闭目录',
+              tooltip: '关闭导航',
               onPressed: () => Navigator.pop(context),
               icon: const Icon(CupertinoIcons.xmark, size: 16),
             ),
           ],
         ),
         scrollable: false,
+        actions: [
+          if (widget.canEditDocument)
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(context, ReaderNavigatorAction.editDocument),
+              child: const Text('章节与资料…'),
+            ),
+        ],
         content: SizedBox(
           width: 520,
           height: 440,

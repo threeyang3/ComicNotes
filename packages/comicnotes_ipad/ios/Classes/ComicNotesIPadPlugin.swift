@@ -38,6 +38,7 @@ public final class ComicNotesIPadPlugin: NSObject, FlutterPlugin, UIAdaptivePres
     }
     registrar.addApplicationDelegate(instance)
     ComicNotesIPadFileTransfer.register(with: registrar)
+    IPadNativeGlass.register(with: registrar)
   }
 
   @discardableResult

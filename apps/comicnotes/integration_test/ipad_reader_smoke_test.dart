@@ -319,10 +319,12 @@ void main() {
         await tester.tap(find.byTooltip('下一页'));
         await tester.pumpAndSettle();
         expect(first.catalog.entries.single.progress?.pageIndex, 1);
-        await tester.tap(find.byTooltip('阅读布局'));
+        await tester.tap(find.byTooltip('阅读'));
         await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('从右向左'));
         await tester.tap(find.text('从右向左'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('完成'));
         await tester.pumpAndSettle();
         final preferences =
             jsonDecode(

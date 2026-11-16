@@ -25,12 +25,14 @@ class SourcesScreen extends StatefulWidget {
     this.onSettings,
     required this.onShow,
     this.onOpenSeries,
+    this.pageTools,
     this.capabilities = DocumentCapabilities.all,
   });
   final SourcesController controller;
   final VoidCallback? onSettings;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
+  final Widget Function(List<Widget> actions)? pageTools;
   final DocumentCapabilities capabilities;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
@@ -330,100 +332,102 @@ class _SourcesScreenState extends State<SourcesScreen> {
       final manageAccountOnError =
           !hasDirectoryBinding ||
           (model.directoryNeedsAuthorization && widget.onSettings != null);
+      const heading = Text(
+        '网盘来源',
+        style: TextStyle(
+          fontSize: 26,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -.5,
+        ),
+      );
+      final touchStyle = widget.pageTools == null
+          ? null
+          : IconButton.styleFrom(
+              minimumSize: const Size.square(44),
+              fixedSize: const Size.square(44),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            );
+      final actions = [
+        if (model.discovery != null)
+          CNPopupMenuButton<String>(
+            tooltip: '漫画目录',
+            style: touchStyle,
+            icon: const Icon(CupertinoIcons.folder_badge_plus, size: 20),
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'add',
+                enabled: hasDirectoryBinding && model.path.isNotEmpty,
+                child: const Text('添加为漫画目录'),
+              ),
+              const PopupMenuItem(value: 'manage', child: Text('管理漫画目录')),
+            ],
+            onSelected: (action) {
+              if (!context.mounted) return;
+              final discovery = model.discovery!;
+              String? root;
+              if (action == 'add') {
+                final binding = model.browsingBinding;
+                if (binding == null || model.path.isEmpty) return;
+                root = discovery
+                    .add(
+                      binding.source.id.value,
+                      model.path.last.locator.value,
+                      model.path.last.name,
+                    )
+                    .id;
+              }
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DiscoveryScreen(
+                    controller: discovery,
+                    initialRoot: root,
+                    onOpenSeries: widget.onOpenSeries,
+                    onManageAccounts: widget.onSettings,
+                  ),
+                ),
+              );
+            },
+          ),
+        if (sources.isNotEmpty && widget.onSettings != null)
+          IconButton(
+            tooltip: '管理网盘账号',
+            style: touchStyle,
+            onPressed: model.adding ? null : widget.onSettings,
+            icon: const Icon(Icons.manage_accounts_outlined, size: 20),
+          ),
+        IconButton(
+          tooltip: '刷新目录',
+          style: touchStyle,
+          onPressed: !hasDirectoryBinding || model.adding
+              ? null
+              : () {
+                  _navigate();
+                  model.refresh();
+                },
+          icon: const Icon(CupertinoIcons.arrow_clockwise, size: 19),
+        ),
+      ];
       return Padding(
         padding: _pageInsets,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    '网盘来源',
-                    style: TextStyle(
-                      fontSize: 26,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -.5,
+            if (widget.pageTools case final buildTools?) ...[
+              buildTools(actions),
+              const SizedBox(height: 8),
+              heading,
+            ] else
+              Row(
+                children: [
+                  const Expanded(child: heading),
+                  CNMacControlGroup(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: actions,
                     ),
                   ),
-                ),
-                CNMacControlGroup(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (model.discovery != null)
-                        CNPopupMenuButton<String>(
-                          tooltip: '漫画目录',
-                          icon: const Icon(
-                            CupertinoIcons.folder_badge_plus,
-                            size: 20,
-                          ),
-                          itemBuilder: (_) => [
-                            PopupMenuItem(
-                              value: 'add',
-                              enabled:
-                                  hasDirectoryBinding && model.path.isNotEmpty,
-                              child: const Text('添加为漫画目录'),
-                            ),
-                            const PopupMenuItem(
-                              value: 'manage',
-                              child: Text('管理漫画目录'),
-                            ),
-                          ],
-                          onSelected: (action) {
-                            if (!context.mounted) return;
-                            final discovery = model.discovery!;
-                            String? root;
-                            if (action == 'add') {
-                              final binding = model.browsingBinding;
-                              if (binding == null || model.path.isEmpty) return;
-                              root = discovery
-                                  .add(
-                                    binding.source.id.value,
-                                    model.path.last.locator.value,
-                                    model.path.last.name,
-                                  )
-                                  .id;
-                            }
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => DiscoveryScreen(
-                                  controller: discovery,
-                                  initialRoot: root,
-                                  onOpenSeries: widget.onOpenSeries,
-                                  onManageAccounts: widget.onSettings,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      if (sources.isNotEmpty && widget.onSettings != null)
-                        IconButton(
-                          tooltip: '管理网盘账号',
-                          onPressed: model.adding ? null : widget.onSettings,
-                          icon: const Icon(
-                            Icons.manage_accounts_outlined,
-                            size: 20,
-                          ),
-                        ),
-                      IconButton(
-                        tooltip: '刷新目录',
-                        onPressed: !hasDirectoryBinding || model.adding
-                            ? null
-                            : () {
-                                _navigate();
-                                model.refresh();
-                              },
-                        icon: const Icon(
-                          CupertinoIcons.arrow_clockwise,
-                          size: 19,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+                ],
+              ),
             if (sources.isNotEmpty) ...[
               const SizedBox(height: 14),
               _sourcePicker(sources, palette),

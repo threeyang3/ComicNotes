@@ -15,8 +15,7 @@ class CNLiquidGlassScope extends InheritedWidget {
   final bool enabled;
 
   static bool isEnabled(BuildContext context) =>
-      CNNativeGlass.available &&
-      Theme.of(context).platform == TargetPlatform.macOS &&
+      CNNativeGlass.supports(Theme.of(context).platform) &&
       !MediaQuery.highContrastOf(context) &&
       (context
               .dependOnInheritedWidgetOfExactType<CNLiquidGlassScope>()
@@ -28,7 +27,7 @@ class CNLiquidGlassScope extends InheritedWidget {
       enabled != oldWidget.enabled;
 }
 
-/// Draws one AppKit material behind a group. Flutter keeps ownership of the
+/// Draws one system material behind a group. Flutter keeps ownership of the
 /// foreground, including its focus tree, shortcuts, menus, and gestures.
 class CNLiquidGlass extends StatelessWidget {
   const CNLiquidGlass({
@@ -47,6 +46,7 @@ class CNLiquidGlass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final prefersGlass = enabled && CNLiquidGlassScope.isEnabled(context);
+    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
     final palette = CNPalette.of(context);
     final fallbackColor = fallbackDecoration?.color ?? palette.surfaceElevated;
     return ValueListenableBuilder(
@@ -60,25 +60,38 @@ class CNLiquidGlass extends StatelessWidget {
               child: active
                   ? ExcludeFocus(
                       child: ExcludeSemantics(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(radius),
-                          child: AppKitView(
-                            key: ValueKey((
-                              radius,
-                              palette.dark,
-                              fallbackColor,
-                            )),
-                            viewType: 'comicnotes/glass-backdrop',
-                            hitTestBehavior:
-                                PlatformViewHitTestBehavior.transparent,
-                            creationParamsCodec: const StandardMessageCodec(),
-                            creationParams: {
-                              'radius': radius,
-                              'dark': palette.dark,
-                              'fallback': fallbackColor.toARGB32(),
-                            },
-                          ),
-                        ),
+                        child: iPad
+                            ? IgnorePointer(
+                                child: UiKitView(
+                                  key: ValueKey(radius),
+                                  viewType: 'comicnotes/ipad-native-glass',
+                                  hitTestBehavior:
+                                      PlatformViewHitTestBehavior.transparent,
+                                  creationParamsCodec:
+                                      const StandardMessageCodec(),
+                                  creationParams: {'radius': radius},
+                                ),
+                              )
+                            : ClipRRect(
+                                borderRadius: BorderRadius.circular(radius),
+                                child: AppKitView(
+                                  key: ValueKey((
+                                    radius,
+                                    palette.dark,
+                                    fallbackColor,
+                                  )),
+                                  viewType: 'comicnotes/glass-backdrop',
+                                  hitTestBehavior:
+                                      PlatformViewHitTestBehavior.transparent,
+                                  creationParamsCodec:
+                                      const StandardMessageCodec(),
+                                  creationParams: {
+                                    'radius': radius,
+                                    'dark': palette.dark,
+                                    'fallback': fallbackColor.toARGB32(),
+                                  },
+                                ),
+                              ),
                       ),
                     )
                   : DecoratedBox(
@@ -87,7 +100,9 @@ class CNLiquidGlass extends StatelessWidget {
             ),
             // Foreground paint bounds keep AppKit from taking Flutter input.
             ColoredBox(
-              color: active ? const Color(0x01000000) : Colors.transparent,
+              color: active && !iPad
+                  ? const Color(0x01000000)
+                  : Colors.transparent,
               child: child,
             ),
           ],
@@ -312,7 +327,11 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       scrolledUnderElevation: 0,
       toolbarHeight: compact ? 48 : null,
       automaticallyImplyLeading: false,
-      leadingWidth: CNNativeGlass.available ? 50 : 42,
+      leadingWidth:
+          CNNativeGlass.available &&
+              Theme.of(context).platform == TargetPlatform.macOS
+          ? 50
+          : 42,
       leading: splitSurface ? null : Center(child: leading),
       excludeHeaderSemantics: splitSurface,
       title: splitSurface
@@ -462,7 +481,7 @@ class CNCheckedMenuItem<T> extends PopupMenuItem<T> {
   CNCheckedMenuItem({
     super.key,
     required super.value,
-    required bool checked,
+    required this.checked,
     required Widget child,
     super.enabled,
     super.onTap,
@@ -498,4 +517,6 @@ class CNCheckedMenuItem<T> extends PopupMenuItem<T> {
            ),
          ),
        );
+
+  final bool checked;
 }

@@ -142,7 +142,7 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 30)),
       );
-      await tester.tap(find.byTooltip('阅读布局'));
+      await tester.tap(find.byTooltip('阅读'));
       await tester.pumpAndSettle();
       expect(statistics.totalMilliseconds(), 0);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -231,10 +231,12 @@ void main() {
         'first page frame',
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.tap(find.byTooltip('画面'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('向右旋转 90°'));
       await tester.tap(find.text('向右旋转 90°'));
       await tester.pumpAndSettle();
+      await _completeReaderPanel(tester, 'reader-picture-panel');
       expect(
         preferences
             .rotationsForDocument('first')[const PageId('first-0')]!
@@ -253,10 +255,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(_reader(tester).pageRotations, isEmpty);
       expect(find.text('1-2 / 3'), findsOneWidget);
-      await tester.tap(find.byTooltip('旋转当前页'));
+      await tester.tap(find.byTooltip('画面'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('旋转 180°'));
       await tester.tap(find.text('旋转 180°'));
       await tester.pumpAndSettle();
+      await _completeReaderPanel(tester, 'reader-picture-panel');
       expect(
         preferences
             .rotationsForDocument('second')[const PageId('second-0')]!
@@ -300,6 +304,30 @@ void main() {
     },
   );
 
+  testWidgets('failed global default write only reports the storage error', (
+    tester,
+  ) async {
+    final temporary = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('reader-defaults-'),
+    ))!;
+    addTearDown(() => temporary.delete(recursive: true));
+    final target = Directory('${temporary.path}/reader-preferences.json');
+    target.createSync();
+    final preferences = ReaderPreferencesStore(file: File(target.path));
+    addTearDown(preferences.dispose);
+    final fixture = _Fixture([_VolumeDocument('first', 1)]);
+    await fixture.mount(tester, preferences: preferences);
+    await _chooseReaderMenu(tester, '阅读', '设为全局默认');
+
+    expect(find.byKey(const ValueKey('reader-reading-panel')), findsNothing);
+    expect(find.text('已设为全局默认'), findsNothing);
+    expect(find.text('阅读设置未能保存，请检查本机存储权限。'), findsOneWidget);
+    expect(target.existsSync(), isTrue);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'saved layout and direction survive volume changes and reopening',
     (tester) async {
@@ -315,13 +343,14 @@ void main() {
         tester,
         preferences: ReaderPreferencesStore(file: file),
       );
+      await tester.tap(find.byTooltip('阅读'));
+      await tester.pumpAndSettle();
       for (final label in ['连续滚动', '从右向左']) {
-        await tester.tap(find.byTooltip('阅读布局'));
-        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text(label));
         await tester.tap(find.text(label));
         await tester.pumpAndSettle();
       }
+      await _completeReaderPanel(tester, 'reader-reading-panel');
       final saved = ReaderPreferencesStore(file: file).forSeries('series');
       expect(saved.layout, 'continuous');
       expect(saved.direction, 'rightToLeft');
@@ -375,7 +404,8 @@ void main() {
         expect(tester.takeException(), isNull);
       }
       for (final layout in ['连续滚动', '垂直翻页', '双页', '从右向左']) {
-        await _chooseReaderMenu(tester, '阅读布局', layout);
+        await _chooseReaderMenu(tester, '阅读', layout);
+        await _completeReaderPanel(tester, 'reader-reading-panel');
         expect(
           tester.state<NoteComposerState>(find.byType(NoteComposer)),
           same(editor),
@@ -782,7 +812,7 @@ void main() {
       expect(rows.map((row) => row.pageIndex), [0, 1, 2]);
       expect(rows.first.volumeLabel, isNot(rows.last.volumeLabel));
 
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('笔记 1'));
       await tester.pumpAndSettle();
@@ -794,7 +824,7 @@ void main() {
         secondReader.document.pageAt(secondReader.initialPage).id,
         secondNote.pageId,
       );
-      await tester.tap(find.byTooltip('章节目录'));
+      await tester.tap(find.byTooltip('导航'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('页面'));
       await tester.pumpAndSettle();
@@ -836,11 +866,19 @@ void main() {
   testWidgets(
     'volume picker defaults to the reading edition and changes it',
     (tester) async {
-      const edition = '东立 · 台版 · 4K · 里歐貝萊';
-      final first = _VolumeDocument('Volume 1', 1, edition: edition);
-      final taiwanese = _VolumeDocument('taiwanese', 2, edition: edition);
-      final japanese = _VolumeDocument('japanese', 2, edition: '日版');
-      final third = _VolumeDocument('third', 3, edition: '日版');
+      final first = _VolumeDocument(
+        'Volume 1',
+        1,
+        edition: '东立 · 台版 · 4K · 里歐貝萊',
+      );
+      final taiwanese = _VolumeDocument(
+        'taiwanese',
+        2,
+        edition: '东立 · 台版 · 4K · 衛星',
+      );
+      const specialEdition = '日版 · 爱藏版';
+      final japanese = _VolumeDocument('japanese', 2, edition: specialEdition);
+      final third = _VolumeDocument('third', 3, edition: specialEdition);
       final fixture = _Fixture([first, taiwanese, japanese, third]);
       final opened = <DocumentId>[];
       await fixture.mount(
@@ -873,15 +911,13 @@ void main() {
       expect(row(japanese), findsNothing);
 
       final editionButton = find.byKey(const ValueKey('reader-volume-edition'));
-      final tagCenters = [
-        for (final tag in ['东立', '台', '4K', '里歐貝萊'])
-          tester
-              .getCenter(
-                find.descendant(of: editionButton, matching: find.text(tag)),
-              )
-              .dy,
-      ];
-      expect(tagCenters, everyElement(closeTo(tagCenters.first, .1)));
+      Finder editionTag(String label) =>
+          find.descendant(of: editionButton, matching: find.text(label));
+      expect(editionTag('东立'), findsOneWidget);
+      expect(editionTag('台'), findsNothing);
+      expect(editionTag('4K'), findsNothing);
+      expect(find.text('里歐貝萊'), findsNothing);
+      expect(find.text('衛星'), findsNothing);
 
       await tester.tapAt(const Offset(12, 12));
       await tester.pumpAndSettle();
@@ -899,6 +935,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(
+        tester.getCenter(editionTag('日')).dy,
+        closeTo(tester.getCenter(editionTag('爱藏版')).dy, .1),
+      );
       expect(rowText(japanese, '第 2 卷'), findsOneWidget);
       expect(rowText(japanese, '日'), findsOneWidget);
       await tester.tap(rowText(japanese, '第 2 卷'));
@@ -1003,6 +1043,13 @@ Future<void> _chooseReaderMenu(
   await tester.pumpAndSettle();
   await tester.ensureVisible(find.text(label));
   await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _completeReaderPanel(WidgetTester tester, String key) async {
+  await tester.tap(
+    find.descendant(of: find.byKey(ValueKey(key)), matching: find.text('完成')),
+  );
   await tester.pumpAndSettle();
 }
 
