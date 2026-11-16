@@ -1,6 +1,6 @@
 # 漫笺 iPad 私有测试发行
 
-适用于 iPadOS 15 及以上的 arm64 iPad。首个 iPad Beta 使用版本 `0.1.0+7`，沿用现有预览版标识 `com.manjian.preview.ipad`。
+适用于 iPadOS 15 及以上的 arm64 iPad。iPad Beta 2 使用版本 `0.1.0+19` 和预览版标识 `com.manjian.preview.ipad`。
 
 ## 安装
 
@@ -10,7 +10,7 @@ GitHub 私有 Release 提供未签名 IPA 和 SHA-256。下载后需要用自己
 
 ```sh
 flutter pub get
-python3 tools/release/build_ipad_beta.py --output /path/to/Manjian-0.1.0+7-iPadOS-arm64-unsigned.ipa
+python3 tools/release/build_ipad_beta.py --output /path/to/Manjian-0.1.0+19-iPadOS-arm64-unsigned.ipa
 ```
 
 本地真机测试可以从同一个提交按 [iPad 本机签名步骤](../guide/ipad-private-testing.md#本机检查和运行) 安装。上传的 IPA 与本机签名使用的描述文件分开保管。
