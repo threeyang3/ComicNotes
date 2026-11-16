@@ -395,6 +395,40 @@ void main() {
       expect(stored.unsupportedReason, isNotEmpty);
     },
   );
+
+  test(
+    'refresh enriches an already linked article with its reported count',
+    () async {
+      client.response = () async => const WikipediaPage(
+        identity: _identity,
+        revision: 104,
+        html: '<p>舊版不能辨識的資訊。</p>',
+      );
+      service.save('work', await service.preview(_link));
+      expect(service.publicationVolumeCount('work'), isNull);
+
+      WikipediaPage reported(int count, {int revision = 104}) => WikipediaPage(
+        identity: _identity,
+        revision: revision,
+        html: '''
+<table class="infobox"><tr><th colspan="2">漫畫</th></tr>
+<tr><th>冊數</th><td>日本：$count 卷</td></tr></table>''',
+      );
+      client.response = () async => reported(4);
+      await service.refresh('work');
+
+      final reopened = WikipediaPublicationService(db, client: client);
+      expect(reopened.publicationVolumeCount('work'), 4);
+      expect(reopened.reference('work')!.range!.reportedCount!.value, '日本：4 卷');
+      expect(reopened.reference('work')!.range!.records, isEmpty);
+      expect(reopened.pendingCorrection('work'), isNull);
+
+      client.response = () async => reported(3, revision: 105);
+      await reopened.refresh('work');
+      expect(reopened.publicationVolumeCount('work'), 4);
+      expect(reopened.pendingCorrection('work')!.range!.japaneseVolumeCount, 3);
+    },
+  );
 }
 
 class _Client implements WikipediaPublicationClient {

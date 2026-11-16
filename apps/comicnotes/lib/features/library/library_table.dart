@@ -85,6 +85,7 @@ class LibraryTable<T> extends StatefulWidget {
     required this.menu,
     required this.preview,
     required this.onOpen,
+    this.onEditMetadata,
     this.onContextMenu,
     this.batchSelection,
     this.onToggleBatchItem,
@@ -108,6 +109,7 @@ class LibraryTable<T> extends StatefulWidget {
   final Widget Function(BuildContext, T) menu;
   final LibraryTablePreviewData Function(T) preview;
   final ValueChanged<T> onOpen;
+  final ValueChanged<T>? onEditMetadata;
   final void Function(BuildContext, T, Offset)? onContextMenu;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
@@ -687,6 +689,20 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
       final styles = widget.columnStyles;
       const leadingInset = 12.0;
       const menuWidth = 36.0;
+      final onEditMetadata = widget.onEditMetadata;
+      final touch = Theme.of(context).platform == TargetPlatform.iOS;
+      final rowHeight = touch && onEditMetadata != null ? 44.0 : 34.0;
+      final editWidth = onEditMetadata == null || widget.batchSelection != null
+          ? 0.0
+          : touch
+          ? 44.0
+          : 30.0;
+      final editStyle = IconButton.styleFrom(
+        foregroundColor: palette.textSecondary,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        visualDensity: VisualDensity.standard,
+        padding: EdgeInsets.zero,
+      );
       final titleName = LibraryListColumn.title.name;
       final byId = {for (final column in widget.columns) column.column: column};
       final columns = [
@@ -711,7 +727,10 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
       ];
       final fixedWidth = widths
           .skip(1)
-          .fold(leadingInset + menuWidth, (sum, width) => sum + width);
+          .fold(
+            leadingInset + menuWidth + editWidth,
+            (sum, width) => sum + width,
+          );
       final hasManualWidth = columns.any(
         (column) => _columnWidths.containsKey(column.column.name),
       );
@@ -785,7 +804,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
             child: SizedBox(
               height: 32,
               child: Padding(
-                padding: const EdgeInsets.only(left: leadingInset),
+                padding: EdgeInsets.only(left: leadingInset + editWidth),
                 child: Row(
                   children: [
                     for (final (index, column) in columns.indexed)
@@ -801,7 +820,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                 ? const Center(child: Text('没有符合筛选条件的漫画'))
                 : ListView.builder(
                     primary: false,
-                    itemExtent: 34,
+                    itemExtent: rowHeight,
                     itemCount: items.length,
                     findChildIndexCallback: (key) =>
                         key is ValueKey ? itemIndices[key.value] : null,
@@ -816,7 +835,16 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                         widget.onContextMenu?.call(context, item, point);
                       }
 
-                      Widget rowArea(Widget child, {bool primary = true}) {
+                      void editMetadata() {
+                        _select(item);
+                        onEditMetadata?.call(item);
+                      }
+
+                      Widget rowArea(
+                        Widget child,
+                        FocusNode? rowFocus, {
+                        bool primary = true,
+                      }) {
                         final area = GestureDetector(
                           onLongPressStart:
                               selecting || widget.onContextMenu == null
@@ -824,6 +852,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                               : (details) => showMenuAt(details.globalPosition),
                           child: InkWell(
                             canRequestFocus: !mac || primary,
+                            focusNode: primary ? rowFocus : null,
                             splashFactory: mac ? NoSplash.splashFactory : null,
                             hoverColor: mac
                                 ? palette.textPrimary.withValues(alpha: .05)
@@ -834,7 +863,10 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                             onTapDown: selecting ? null : (_) => _select(item),
                             onTap: selecting
                                 ? () => widget.onToggleBatchItem?.call(id)
-                                : () => _select(item),
+                                : () {
+                                    rowFocus?.requestFocus();
+                                    _select(item);
+                                  },
                             onDoubleTap: selecting
                                 ? null
                                 : () => widget.onOpen(item),
@@ -853,6 +885,9 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                               LogicalKeyboardKey.enter,
                             ): () =>
                                 widget.onOpen(item),
+                            if (onEditMetadata != null)
+                              const SingleActivator(LogicalKeyboardKey.f2):
+                                  editMetadata,
                           },
                           child: area,
                         );
@@ -866,62 +901,78 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
                         ],
                       );
 
+                      Widget content(FocusNode? rowFocus) => Material(
+                        color: selected
+                            ? selectedRow
+                            : index.isOdd
+                            ? oddRow
+                            : evenRow,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (editWidth > 0)
+                              SizedBox(
+                                width: editWidth,
+                                child: IconButton(
+                                  tooltip: '编辑元数据',
+                                  onPressed: editMetadata,
+                                  icon: Icon(
+                                    CupertinoIcons.pencil,
+                                    size: touch ? 18 : 15,
+                                  ),
+                                  style: editStyle,
+                                ),
+                              ),
+                            if (linksIndex < 0 || selecting)
+                              Expanded(
+                                child: rowArea(
+                                  cells(0, columns.length),
+                                  rowFocus,
+                                ),
+                              )
+                            else ...[
+                              rowArea(cells(0, linksIndex), rowFocus),
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onLongPressStart: widget.onContextMenu == null
+                                    ? null
+                                    : (details) =>
+                                          showMenuAt(details.globalPosition),
+                                onSecondaryTapDown: widget.onContextMenu == null
+                                    ? null
+                                    : (details) =>
+                                          showMenuAt(details.globalPosition),
+                                child: cell(item, linksIndex, selecting: false),
+                              ),
+                              Expanded(
+                                child: rowArea(
+                                  cells(linksIndex + 1, columns.length),
+                                  rowFocus,
+                                  primary: false,
+                                ),
+                              ),
+                            ],
+                            SizedBox(
+                              width: 32,
+                              child: selecting
+                                  ? Checkbox.adaptive(
+                                      value: batchSelected,
+                                      onChanged: (_) =>
+                                          widget.onToggleBatchItem?.call(id),
+                                    )
+                                  : widget.menu(context, item),
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                        ),
+                      );
+
                       return Semantics(
                         key: ValueKey(id),
                         selected: selected,
-                        child: Material(
-                          color: selected
-                              ? selectedRow
-                              : index.isOdd
-                              ? oddRow
-                              : evenRow,
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (linksIndex < 0 || selecting)
-                                Expanded(
-                                  child: rowArea(cells(0, columns.length)),
-                                )
-                              else ...[
-                                rowArea(cells(0, linksIndex)),
-                                GestureDetector(
-                                  behavior: HitTestBehavior.opaque,
-                                  onLongPressStart: widget.onContextMenu == null
-                                      ? null
-                                      : (details) =>
-                                            showMenuAt(details.globalPosition),
-                                  onSecondaryTapDown:
-                                      widget.onContextMenu == null
-                                      ? null
-                                      : (details) =>
-                                            showMenuAt(details.globalPosition),
-                                  child: cell(
-                                    item,
-                                    linksIndex,
-                                    selecting: false,
-                                  ),
-                                ),
-                                Expanded(
-                                  child: rowArea(
-                                    cells(linksIndex + 1, columns.length),
-                                    primary: false,
-                                  ),
-                                ),
-                              ],
-                              SizedBox(
-                                width: 32,
-                                child: selecting
-                                    ? Checkbox.adaptive(
-                                        value: batchSelected,
-                                        onChanged: (_) =>
-                                            widget.onToggleBatchItem?.call(id),
-                                      )
-                                    : widget.menu(context, item),
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                          ),
-                        ),
+                        child: mac && !selecting && onEditMetadata != null
+                            ? _LibraryTableRowFocus(content)
+                            : content(null),
                       );
                     },
                   ),
@@ -944,6 +995,28 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
       );
     },
   );
+}
+
+class _LibraryTableRowFocus extends StatefulWidget {
+  const _LibraryTableRowFocus(this.builder);
+
+  final Widget Function(FocusNode) builder;
+
+  @override
+  State<_LibraryTableRowFocus> createState() => _LibraryTableRowFocusState();
+}
+
+class _LibraryTableRowFocusState extends State<_LibraryTableRowFocus> {
+  final _focusNode = FocusNode();
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_focusNode);
 }
 
 enum _ColumnAction { filter, fit, reset }

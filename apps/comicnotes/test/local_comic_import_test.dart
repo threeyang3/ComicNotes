@@ -74,7 +74,7 @@ Future<File> _comic(String path, {String? metadata, int pageWidth = 8}) =>
             ArchiveFile.bytes(
               'ComicInfo.xml',
               utf8.encode(metadata ?? '<ComicInfo/>'),
-            ),
+            )..compression = CompressionType.none,
           ),
       ),
     );
@@ -149,6 +149,99 @@ class _OriginalFileGrants {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('received comics keep only a managed copy and filename hints', () async {
+    final workspace = await _workspace();
+    final staging = Directory(p.join(workspace.path, '东立'));
+    final received = await _comic(p.join(staging.path, '旅行 第01卷.cbz'));
+    final library = p.join(workspace.path, 'documents');
+    final importer = LocalComicImporter(
+      catalog: _catalog(),
+      directory: library,
+      temporarySources: true,
+    );
+    final entry = (await importer.importFile(received.path)).entry;
+
+    expect(entry.series.title, '旅行');
+    expect(entry.document.originalFilename, '旅行 第01卷.cbz');
+    expect(entry.edition, isNull);
+    expect(entry.originLocations, isNot(contains(received.path)));
+    expect(importer.importedOrigins, isEmpty);
+    expect(entry.replica?.kind, DocumentReplicaKind.managedLocal);
+    expect(await received.exists(), isFalse);
+    await staging.delete(recursive: true);
+    expect(await _managedFiles(library), [entry.replica!.location]);
+  });
+
+  test(
+    'receiving the same archive again preserves the existing record',
+    () async {
+      final workspace = await _workspace();
+      final directory = p.join(workspace.path, 'documents');
+      final catalog = _catalog();
+      LocalComicImporter receiver() => LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        temporarySources: true,
+      );
+      final firstFile = await _comic(
+        p.join(workspace.path, 'upload-1', '旅行 第01卷.cbz'),
+        metadata: '<ComicInfo><Title>甲版</Title></ComicInfo>',
+      );
+      final bytes = await firstFile.readAsBytes();
+      final session = receiver();
+      final first = (await session.importFile(firstFile.path)).entry;
+      catalog.savePublicationTitle(first.publication.id, '手动卷名');
+      final remark = LibraryRemarkTarget.publication(first.publication.id);
+      catalog.saveRemark(remark, '保留批注');
+
+      for (final (importer, folder, name) in [
+        (session, 'upload-2', '旅行 第01卷.cbz'),
+        (receiver(), 'upload-3', '重复下载.cbz'),
+      ]) {
+        final retry = await _file(p.join(workspace.path, folder, name), bytes);
+        final result = await importer.importFile(retry.path);
+        expect(result.existing, isTrue);
+        expect(result.entry.document.id, first.document.id);
+        expect(result.entry.publication.title, '手动卷名');
+        expect(catalog.remarkFor(remark), '保留批注');
+        expect(await retry.exists(), isFalse);
+      }
+      expect(catalog.entries, hasLength(1));
+      expect(await _managedFiles(directory), [first.replica!.location]);
+
+      final otherArchive = await _comic(
+        p.join(workspace.path, 'upload-4', '旅行 乙版 第01卷.cbz'),
+        metadata: '<ComicInfo><Title>乙版</Title></ComicInfo>',
+      );
+      expect(await otherArchive.length(), bytes.length);
+      final other = await session.importFile(otherArchive.path);
+      expect(other.entry.document.fingerprint, first.document.fingerprint);
+      expect(other.existing, isFalse);
+      expect(catalog.entries, hasLength(2));
+      expect(await otherArchive.exists(), isFalse);
+      expect(await _managedFiles(directory), hasLength(2));
+    },
+  );
+
+  test(
+    'a received archive that fails validation remains available to retry',
+    () async {
+      final workspace = await _workspace();
+      final invalid = await _file(p.join(workspace.path, '损坏.cbz'), [1, 2, 3]);
+      final directory = p.join(workspace.path, 'documents');
+      final catalog = _catalog();
+      final receiver = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        temporarySources: true,
+      );
+      await expectLater(receiver.importFile(invalid.path), throwsException);
+      expect(catalog.entries, isEmpty);
+      expect(await _managedFiles(directory), isEmpty);
+      expect(await invalid.readAsBytes(), [1, 2, 3]);
+    },
+  );
 
   test('coordinated iPad MOBI reads do not create a full-file cache', () async {
     final workspace = await _workspace();

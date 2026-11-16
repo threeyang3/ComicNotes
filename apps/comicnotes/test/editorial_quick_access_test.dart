@@ -34,7 +34,7 @@ void main() {
 
   for (final width in [390.0, 1000.0]) {
     testWidgets(
-      'visible metadata entry opens no comic and saves only after confirmation at $width',
+      'volume management opens no comic and saves only after confirmation at $width',
       (tester) async {
         tester.view.physicalSize = Size(width, 900);
         tester.view.devicePixelRatio = 1;
@@ -67,12 +67,7 @@ void main() {
           EditorialTestNative(),
           () => opens++,
         );
-        expect(
-          find.byKey(const ValueKey('series-metadata-entry')),
-          findsOneWidget,
-        );
-        await tester.tap(find.byKey(const ValueKey('series-metadata-entry')));
-        await tester.pumpAndSettle();
+        await _openVolumeEditor(tester);
         expect(find.text('在线匹配本卷'), findsOneWidget);
         expect(
           find.byKey(const ValueKey('metadata-volume-other-book')),
@@ -128,6 +123,113 @@ void main() {
     );
   }
 
+  testWidgets('file metadata opens on the details tab from the volume list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final fixture = EditorialFixture();
+    addTearDown(fixture.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LibraryScreen(
+          catalog: fixture.catalog,
+          openDocument: (_) async => fixture.document,
+        ),
+      ),
+    );
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换到单本'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('切换到列表视图'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('编辑元数据'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('编辑文件元数据…'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<ChoiceChip>(find.byKey(const ValueKey('editorial-tab-1')))
+          .selected,
+      isTrue,
+    );
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑元数据').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'iPad keeps work, link and volume commands in their own menus',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = EditorialFixture();
+      addTearDown(fixture.close);
+      await _mount(
+        tester,
+        fixture,
+        _Search(),
+        EditorialTestNative(),
+        () => fail('Opening a series must not open a comic.'),
+      );
+      final work = find.byTooltip('作品资料');
+      final links = find.byTooltip('复制链接');
+      final volumes = find.byTooltip('卷册管理');
+      for (final action in [work, links, volumes]) {
+        expect(action.hitTestable(), findsOneWidget);
+        final size = tester.getSize(action);
+        expect(size.width, greaterThanOrEqualTo(44));
+        expect(size.height, greaterThanOrEqualTo(44));
+      }
+      expect(tester.getCenter(work).dx, lessThan(tester.getCenter(links).dx));
+      expect(
+        tester.getTopLeft(volumes).dy,
+        greaterThan(tester.getBottomLeft(work).dy),
+      );
+      await tester.tap(work);
+      await tester.pumpAndSettle();
+      expect(find.text('编辑系列…'), findsOneWidget);
+      expect(find.text('卷册资料…'), findsNothing);
+      expect(find.text('补齐全系列卷册封面'), findsNothing);
+      expect(find.text('复制作品链接'), findsNothing);
+      Navigator.of(tester.element(work)).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(links);
+      await tester.pumpAndSettle();
+      expect(find.text('复制作品链接'), findsOneWidget);
+      expect(find.text('复制 Markdown 链接'), findsOneWidget);
+      expect(find.text('卷册资料…'), findsNothing);
+      Navigator.of(tester.element(links)).pop();
+      await tester.pumpAndSettle();
+
+      await tester.tap(volumes);
+      await tester.pumpAndSettle();
+      final metadata = find.text('卷册资料…');
+      final batchEditions = find.text('批量设置版本…');
+      expect(metadata, findsOneWidget);
+      expect(batchEditions, findsOneWidget);
+      expect(
+        tester.getTopLeft(metadata).dy,
+        lessThan(tester.getTopLeft(batchEditions).dy),
+      );
+      expect(find.text('编辑系列…'), findsNothing);
+      expect(find.text('复制作品链接'), findsNothing);
+      Navigator.of(tester.element(volumes)).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
   testWidgets('failed save keeps the candidate draft available for retry', (
     tester,
   ) async {
@@ -151,8 +253,7 @@ void main() {
       native,
       () => throw StateError('Unexpected comic file open'),
     );
-    await tester.tap(find.byKey(const ValueKey('series-metadata-entry')));
-    await tester.pumpAndSettle();
+    await _openVolumeEditor(tester);
     await tester.tap(
       find.byKey(const ValueKey('metadata-volume-editorial-book')),
     );
@@ -213,14 +314,23 @@ Future<void> _mount(
     ),
   );
   await tester.pumpAndSettle();
-  final action = find.byKey(const ValueKey('series-metadata-entry'));
+  final action = find.byKey(const ValueKey('series-volume-batch-tools'));
   expect(action, findsNothing);
   await tester.tap(find.text('全部').first);
   await tester.pumpAndSettle();
   expect(action, findsNothing);
   await tester.tap(find.byKey(ValueKey(editorialSeries.value)));
   await tester.pumpAndSettle();
-  expect(action.hitTestable(), findsOneWidget);
+  expect(action, findsOneWidget);
+}
+
+Future<void> _openVolumeEditor(WidgetTester tester) async {
+  final management = find.byTooltip('卷册管理');
+  await tester.ensureVisible(management);
+  await tester.tap(management);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('卷册资料…'));
+  await tester.pumpAndSettle();
 }
 
 class _Search implements OnlineMetadataSearcher {

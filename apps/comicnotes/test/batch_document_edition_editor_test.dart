@@ -72,7 +72,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('手边漫画'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('批量整理卷册'));
+      await tester.tap(find.byTooltip('卷册管理'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('从目录补齐全系列版别'));
       await tester.pumpAndSettle();
@@ -84,7 +84,7 @@ void main() {
       expect(saved('manual').edition, '尖端');
       expect(saved('selected').edition, isNull);
 
-      Navigator.of(tester.element(find.byTooltip('批量整理卷册'))).pop();
+      Navigator.of(tester.element(find.byTooltip('卷册管理'))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('开启多选'));
       await tester.pumpAndSettle();
@@ -138,7 +138,7 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> openBatchPicker() async {
-        await tester.tap(find.byTooltip('批量整理卷册'));
+        await tester.tap(find.byTooltip('卷册管理'));
         await tester.pumpAndSettle();
         await tester.tap(find.text('批量设置版本…'));
         await tester.pumpAndSettle();

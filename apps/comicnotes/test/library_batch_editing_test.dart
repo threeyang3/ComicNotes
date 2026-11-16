@@ -57,6 +57,67 @@ Future<void> _images(WidgetTester tester, {bool Function()? until}) async {
 }
 
 void main() {
+  testWidgets('series and volume rows can edit metadata in the list', (
+    tester,
+  ) async {
+    _view(tester);
+    final catalog = MemoryLibraryCatalog([_entry(1), _entry(2)]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑元数据'), findsNothing);
+    await tester.tap(find.byTooltip('切换到列表视图'));
+    await tester.pumpAndSettle();
+
+    final seriesEdit = find.byTooltip('编辑元数据');
+    await tester.tap(seriesEdit);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, '系列名称'), '整理后作品');
+    await tester.enterText(find.widgetWithText(TextFormField, '作者（可选）'), '新作者');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final series = catalog.findSeries(const SeriesId('batch-series'))!;
+    expect(series.title, '整理后作品');
+    expect(series.author, '新作者');
+    expect(seriesEdit, findsOneWidget);
+
+    await tester.tap(find.byTooltip('切换到单本'));
+    await tester.pumpAndSettle();
+    const id = DocumentId('file-1');
+    final volumeEdit = find.descendant(
+      of: find.byKey(const ValueKey<Object>(id)),
+      matching: find.byTooltip('编辑元数据'),
+    );
+    await tester.tap(volumeEdit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('修改卷名…'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('publication-title-field')),
+      '整理后卷名',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(catalog.browseDocument(id)!.publication.title, '整理后卷名');
+    expect(catalog.browseDocument(id)!.document.title, 'source-1.cbz');
+
+    await tester.tap(volumeEdit);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置文件版本…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('edition-preset-日版')));
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(catalog.browseDocument(id)!.edition, '日版');
+    expect(catalog.browseDocument(const DocumentId('file-2'))!.edition, isNull);
+
+    await tester.tap(find.byTooltip('开启多选'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('编辑元数据'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'series multi-select edits only the selected local volume titles',
     (tester) async {

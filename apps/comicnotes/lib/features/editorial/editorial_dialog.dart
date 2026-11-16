@@ -26,6 +26,7 @@ Future<EditorialResult?> showEditorialDialog(
   EditorialSession session, {
   int pageIndex = 0,
   int quarterTurns = 0,
+  bool startInMetadata = false,
 }) => showDialog<EditorialResult>(
   context: context,
   barrierDismissible: false,
@@ -33,6 +34,7 @@ Future<EditorialResult?> showEditorialDialog(
     session: session,
     pageIndex: pageIndex,
     quarterTurns: quarterTurns,
+    startInMetadata: startInMetadata,
   ),
 );
 
@@ -42,9 +44,11 @@ class EditorialDialog extends StatefulWidget {
     required this.session,
     this.pageIndex = 0,
     this.quarterTurns = 0,
+    this.startInMetadata = false,
   });
   final EditorialSession session;
   final int pageIndex, quarterTurns;
+  final bool startInMetadata;
   @override
   State<EditorialDialog> createState() => _EditorialDialogState();
 }
@@ -64,7 +68,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       _allowPop = false,
       _resolveConflicts = false;
   bool _selectingChapters = false;
-  int _tab = 0;
+  late int _tab = widget.startInMetadata ? 1 : 0;
   bool _exporting = false, _exportCancelled = false;
   bool get _chapterLocked =>
       _busy || !session.canAnchorPages || !session.documentIsCurrent;

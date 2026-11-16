@@ -153,7 +153,7 @@ void main() {
       matching: surfaces,
     );
     final actionSurface = find.ancestor(
-      of: find.byTooltip('编辑系列'),
+      of: find.byTooltip('作品资料'),
       matching: surfaces,
     );
     final titleRect = tester.getRect(titleSurface);
@@ -165,7 +165,7 @@ void main() {
     );
     expect(back.hitTestable(), findsOneWidget);
     expect(
-      find.descendant(of: actionSurface, matching: find.byTooltip('作品更多操作')),
+      find.descendant(of: actionSurface, matching: find.byTooltip('复制链接')),
       findsOneWidget,
     );
     expect(tester.getTopLeft(detailScroll).dy, toolbarRect.top);
@@ -275,8 +275,8 @@ void main() {
           );
           for (final action in [
             find.byType(BackButton),
-            find.byTooltip('编辑系列'),
-            find.byTooltip('作品更多操作'),
+            find.byTooltip('作品资料'),
+            find.byTooltip('复制链接'),
           ]) {
             expect(
               find.descendant(of: toolbar, matching: action).hitTestable(),
@@ -859,7 +859,7 @@ void main() {
       tester.getRect(find.byTooltip('卷册排序')).right,
       closeTo(compactToolbar.right, 1),
     );
-    final batch = find.byTooltip('批量整理卷册');
+    final batch = find.byTooltip('卷册管理');
     expect(batch.hitTestable(), findsOneWidget);
     expect(tester.getCenter(batch).dy, greaterThan(compactY));
     await tester.tap(batch);
@@ -1171,9 +1171,7 @@ void main() {
       await tester.pump();
       expect(link?.method, 'openMetadataLink');
       expect(link?.arguments['url'], 'https://bgm.tv/subject/240256');
-      await tester.tap(find.byTooltip('作品更多操作'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('在线资料…'));
+      await tester.tap(find.byTooltip('作品资料'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('重新匹配'));
       await tester.pumpAndSettle();
@@ -1181,9 +1179,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fixture.metadata.searches, 0);
       expect(fixture.identity(), before);
-      await tester.tap(find.byTooltip('作品更多操作'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('在线资料…'));
+      await tester.tap(find.byTooltip('作品资料'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
@@ -1234,10 +1230,11 @@ void main() {
     }
 
     Future<void> openReferenceMenu() async {
-      await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.tap(find.byTooltip('作品资料'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('在线资料…'));
-      await tester.pumpAndSettle();
+      expect(find.text('编辑系列…'), findsOneWidget);
+      expect(find.text('复制作品链接'), findsNothing);
+      expect(find.text('卷册资料…'), findsNothing);
       await tester.tap(find.text('出版参考…'));
       await tester.pumpAndSettle();
     }
@@ -1513,8 +1510,7 @@ void main() {
       expect(seriesCoverEntry(selected).document.id.value, 'alternate');
       expect(firstSeriesEntry(selected).document.id.value, 'book');
 
-      await tester.tap(find.byTooltip('编辑系列'));
-      await tester.pumpAndSettle();
+      await _openSeriesEdit(tester);
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(
@@ -1594,8 +1590,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('旧系列'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('编辑系列'));
-      await tester.pumpAndSettle();
+      await _openSeriesEdit(tester);
       await tester.enterText(find.byType(TextFormField).at(0), '自定义系列');
       await tester.enterText(find.byType(TextFormField).at(1), '作者');
       await tester.enterText(find.byType(TextFormField).at(2), '我的简介');
@@ -1614,8 +1609,7 @@ void main() {
       );
       expect(find.text('我的简介'), findsOneWidget);
       expect(find.byTooltip('展开简介'), findsNothing);
-      await tester.tap(find.byTooltip('编辑系列'));
-      await tester.pumpAndSettle();
+      await _openSeriesEdit(tester);
       await tester.enterText(find.byType(TextFormField).first, '不保存');
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
@@ -1653,8 +1647,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('编辑系列'));
-      await tester.pumpAndSettle();
+      await _openSeriesEdit(tester);
       expect(fixture.catalog.findSeries(seriesId)?.author, '我的作者署名');
       expect(fixture.catalog.findSeries(seriesId)?.description, isNull);
 
@@ -1665,8 +1658,7 @@ void main() {
       fixture.model.changed();
       await tester.pumpAndSettle();
       expect(find.text('作品简介'), findsOneWidget);
-      await tester.tap(find.byTooltip('编辑系列'));
-      await tester.pumpAndSettle();
+      await _openSeriesEdit(tester);
       expect(shownDescriptions, ['', 'Bangumi 的简介']);
 
       // The second save explicitly cleared a previously nonempty description.
@@ -1704,9 +1696,7 @@ void main() {
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
     expect(find.text('作品简介'), findsNothing);
-    await tester.tap(find.byTooltip('作品更多操作'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('在线资料…'));
+    await tester.tap(find.byTooltip('作品资料'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('使用 Bangumi 简介'));
     await tester.pumpAndSettle();
@@ -1985,6 +1975,13 @@ ${volumes == 2 ? '<tr><th>2</th><td>2025年2月1日</td><td>ISBN 978-4-08-882120
 </table>''',
     );
   }
+}
+
+Future<void> _openSeriesEdit(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('作品资料'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('编辑系列…'));
+  await tester.pumpAndSettle();
 }
 
 Future<void> _captureDetail(

@@ -501,11 +501,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           if fromSettings, parent.isVisible { parent.makeKeyAndOrderFront(nil) }
           result(panel.resultValue)
         }
-      } else if call.method == "directory" {
+      } else if call.method == "directory" || call.method == "file" {
         let picker = NSOpenPanel()
-        picker.canChooseDirectories = true
-        picker.canChooseFiles = false
-        picker.canCreateDirectories = true
+        let directory = call.method == "directory"
+        picker.canChooseDirectories = directory
+        picker.canChooseFiles = !directory
+        picker.canCreateDirectories = directory
+        if let ext = args["extension"] as? String, !directory {
+          picker.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+        }
         picker.allowsMultipleSelection = false
         picker.prompt = args["prompt"] as? String ?? "选择"
         picker.beginSheetModal(for: self.livePanel?.window ?? self) { response in
@@ -525,7 +529,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let self, ["show", "alert"].contains(call.method), let args = call.arguments as? [String:Any] else {
         result(FlutterMethodNotImplemented); return
       }
-      let parent = self.livePanel?.window ?? self
+      let parent: NSWindow
+      if args["parentSettings"] as? Bool == true {
+        guard let settings = self.settingsWindow?.visibleWindow else {
+          result(FlutterError(code: "settings_closed", message: "请重新打开设置窗口。", details: nil)); return
+        }
+        parent = settings.attachedSheet ?? settings
+      } else {
+        parent = self.livePanel?.window ?? self
+      }
       guard parent.attachedSheet == nil else {
         result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
       }

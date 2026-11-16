@@ -5,7 +5,8 @@ import 'package:comicnotes/features/library/library_columns.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes/features/library/library_table.dart';
 import 'package:comicnotes/features/library/library_table_filters.dart';
-import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
+import 'package:flutter/gestures.dart'
+    show kDoubleTapTimeout, kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,7 @@ const _progressDivider = ValueKey('library-column-resize-progress');
 Widget _app({
   Object? sortResetKey,
   ValueChanged<_Book>? onOpen,
+  ValueChanged<_Book>? onEditMetadata,
   Map<String, double> widths = const {},
   ValueChanged<Map<String, double>>? onWidthsChanged,
   ValueChanged<double>? onPreviewWidthChanged,
@@ -72,6 +74,7 @@ Widget _app({
         relatedLinks: const Text('Bangumi 相关链接'),
       ),
       onOpen: onOpen ?? (_) {},
+      onEditMetadata: onEditMetadata,
     ),
   ),
 );
@@ -119,7 +122,13 @@ void main() {
     'macOS list can select and open a row with the keyboard',
     (tester) async {
       final opened = <String>[];
-      await tester.pumpWidget(_app(onOpen: (book) => opened.add(book.id)));
+      final edited = <String>[];
+      await tester.pumpWidget(
+        _app(
+          onOpen: (book) => opened.add(book.id),
+          onEditMetadata: (book) => edited.add(book.id),
+        ),
+      );
 
       final firstRow = find.byKey(const ValueKey<Object>('ten'));
       final rowText = find.descendant(
@@ -142,8 +151,22 @@ void main() {
       expect(find.text('预览 卷 10'), findsOneWidget);
       expect(opened, isEmpty);
 
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pumpAndSettle();
+      expect(edited, ['ten']);
+      expect(opened, isEmpty);
+
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
+      expect(opened, ['ten']);
+
+      await tester.tap(find.text('卷 2'), kind: PointerDeviceKind.mouse);
+      await tester.pump(kDoubleTapTimeout);
+      expect(find.text('预览 卷 2'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f2);
+      await tester.pumpAndSettle();
+      expect(edited, ['ten', 'two']);
       expect(opened, ['ten']);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),

@@ -319,7 +319,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (current.revision == candidate.revision)
-                const Text('正文修订相同，逐卷发行记录有变化。'),
+                const Text('正文修订相同，发行依据有变化。'),
               for (final (label, reference) in [
                 ('当前', current),
                 ('新结果', candidate),
@@ -330,6 +330,8 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
                   title: Text('$label：${_volumeLabel(reference)}'),
                   subtitle: Text('正文修订：${reference.revision}'),
                   children: [
+                    if (reference.range?.reportedCount case final evidence?)
+                      Text('${evidence.field} · ${evidence.value}'),
                     for (final record in reference.range?.records ?? const [])
                       Text(_recordLabel(record)),
                   ],
@@ -616,7 +618,7 @@ class _SavedPublicationEvidence extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (range != null)
+        if (range != null && range.records.isNotEmpty)
           _PublicationDisclosure(
             title: '逐卷发行记录',
             subtitle: '${range.records.length} 条保存记录',
@@ -675,6 +677,11 @@ class _SavedPublicationEvidence extends StatelessWidget {
                 ),
                 if (range.japanesePublisher case final publisher?)
                   _PublicationMetaRow('日文出版社', publisher),
+                if (range.reportedCount case final evidence?)
+                  _PublicationMetaRow(
+                    '卷数依据',
+                    '${evidence.field} · ${evidence.value}',
+                  ),
                 if (!range.isJapaneseOriginal)
                   const _PublicationMetaRow('核对结果', '该范围不用于日版卷数。')
                 else if (range.japaneseVolumeCount == null)
@@ -995,6 +1002,26 @@ class _PublicationAssociationDialogState
       _preview = preview;
       _error = error;
       _original = original;
+      if (preview != null) {
+        final previous = widget.previous;
+        final ranges = preview.result.ranges;
+        final sameArticle =
+            previous != null && preview.page.sameArticle(previous.page);
+        final savedRange = sameArticle
+            ? ranges
+                  .where((range) => range.key == previous.range?.key)
+                  .singleOrNull
+            : null;
+        final confirmed = ranges.where(
+          (range) => range.japaneseVolumeCount != null,
+        );
+        _range = savedRange?.japaneseVolumeCount != null
+            ? savedRange
+            : confirmed.singleOrNull ?? savedRange ?? ranges.singleOrNull;
+        if (sameArticle && _range?.key == previous.range?.key) {
+          _userLabel.text = previous.userLabel ?? '';
+        }
+      }
     });
   }
 
@@ -1131,6 +1158,8 @@ class _PublicationAssociationDialogState
                     final count? => '预览：$count 卷',
                     null => '预览：记录尚不足以确认日版发行卷数。',
                   }),
+                  if (range.reportedCount case final evidence?)
+                    Text('卷数依据：${evidence.field} · ${evidence.value}'),
                   for (final record in range.records.take(2))
                     Text(
                       _recordLabel(record),

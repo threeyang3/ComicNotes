@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/ipad_original_files.dart';
@@ -136,6 +137,8 @@ class LocalComicImportResult {
   final bool existing;
 }
 
+typedef _ContentIdentity = (DocumentFormat, String, int);
+
 /// A batch owns one importer, one path index, and at most one open document.
 /// Failed/cancelled imports remove only the new managed copy they created.
 class LocalComicImporter {
@@ -151,6 +154,7 @@ class LocalComicImporter {
     this.onImported,
     this.replicaStore,
     this.originalFiles = const IPadOriginalFiles(),
+    this.temporarySources = false,
   }) {
     for (final entry in catalog.browseEntries) {
       for (final path in entry.originLocations) {
@@ -165,6 +169,7 @@ class LocalComicImporter {
             entry.document.id;
       }
       _series[entry.series.title.trim().toLowerCase()] = entry.series;
+      if (temporarySources) _indexContent(entry.document);
     }
   }
 
@@ -180,15 +185,81 @@ class LocalComicImporter {
   final void Function(LibraryEntry, String)? onImported;
   final DocumentReplicaStore? replicaStore;
   final IPadOriginalFiles originalFiles;
+  final bool temporarySources;
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
+  final _content = <_ContentIdentity, Set<DocumentId>>{};
 
   bool isKnownSeries(String title) =>
       _series.containsKey(title.trim().toLowerCase());
 
-  ImportTitle titleForPath(String path) =>
-      ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
+  ImportTitle titleForPath(String path) => temporarySources
+      ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
+      : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
+
+  void _indexContent(Document document) {
+    final fingerprint = document.fingerprint;
+    if (fingerprint == null) return;
+    _content
+        .putIfAbsent((
+          document.format,
+          fingerprint,
+          document.pageCount,
+        ), () => {})
+        .add(document.id);
+  }
+
+  Future<LibraryEntry?> _identicalManagedCopy(
+    _ContentIdentity identity,
+    String importedPath,
+    CancellationToken? cancellation,
+  ) async {
+    final candidates = _content[identity];
+    if (candidates == null) return null;
+    final source = File(importedPath);
+    final length = await source.length();
+    Digest? digest;
+    for (final id in candidates) {
+      final entry = catalog.browseDocument(id);
+      if (entry == null || entry.isSyncedOnly) continue;
+      final replicas =
+          replicaStore?.replicasForDocument(id) ?? [?entry.replica];
+      for (final replica in replicas) {
+        cancellation?.throwIfCancelled();
+        if (replica.sourceId != const SourceId('local') ||
+            replica.kind != DocumentReplicaKind.managedLocal ||
+            replica.availability != DocumentAvailability.available) {
+          continue;
+        }
+        final existing = File(replica.location);
+        try {
+          if (await existing.length() != length) continue;
+        } on FileSystemException {
+          continue;
+        }
+        // Page fingerprints can match archives with different embedded metadata.
+        digest ??= await sha256.bind(source.openRead()).first;
+        cancellation?.throwIfCancelled();
+        try {
+          if (await sha256.bind(existing.openRead()).first == digest) {
+            return entry;
+          }
+        } on FileSystemException {
+          // An unreadable managed file cannot substitute for the received one.
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> _discardStagedFile(String path) async {
+    try {
+      await File(path).delete();
+    } on FileSystemException {
+      // The receive session also cleans up its staging directory on exit.
+    }
+  }
 
   Future<bool> isReadable(
     DocumentId id, {
@@ -243,9 +314,13 @@ class LocalComicImporter {
     ImportedComicDocument? imported;
     String? originalReference;
     var committed = false;
+    var duplicate = false;
     try {
       String? chapterVersion;
       if (mode == LocalImportMode.reference) {
+        if (temporarySources) {
+          throw const ComicDocumentException('接收的文件需要复制到漫笺。');
+        }
         if (selectionLease == null) {
           throw const ComicDocumentException('请从「文件」重新选择原文件，以保存访问授权。');
         }
@@ -302,6 +377,19 @@ class LocalComicImporter {
         await document.close();
       }
       cancellation?.throwIfCancelled();
+      if (temporarySources && reattachTo == null) {
+        final existing = await _identicalManagedCopy(
+          (format, fingerprint, pageCount),
+          imported.replicaLocation,
+          cancellation,
+        );
+        cancellation?.throwIfCancelled();
+        if (existing != null) {
+          duplicate = true;
+          knownPaths[origin] = existing.document.id;
+          return LocalComicImportResult(existing, existing: true);
+        }
+      }
       final guessed = hint ?? titleForPath(origin);
       final seriesTitle = overrideTitles && hint != null
           ? hint.series
@@ -353,7 +441,9 @@ class LocalComicImporter {
       final fileName = p.basename(origin);
       final edition = editionWithDirectoryHints(
         hasSourceEdition ? sourceEdition : null,
-        directories: editionDirectoriesForFilePath(origin),
+        directories: temporarySources
+            ? const []
+            : editionDirectoriesForFilePath(origin),
         fileName: fileName,
         publisher: info?.publisher,
         translator: info?.translator,
@@ -369,7 +459,7 @@ class LocalComicImporter {
           hasDisplayTitle: overrideTitles,
           releaseDate: info?.releaseDate,
         ),
-        originLocations: [origin],
+        originLocations: temporarySources ? const [] : [origin],
         edition:
             edition ??
             (!hasSourceEdition && !hasSourcePublisher
@@ -426,9 +516,10 @@ class LocalComicImporter {
       committed = true;
       final actualId = attached ?? id;
       knownPaths[origin] = actualId;
-      importedOrigins[actualId.value] = origin;
+      if (!temporarySources) importedOrigins[actualId.value] = origin;
       final actual = catalog.browseDocument(actualId) ?? entry;
       _series[actual.series.title.trim().toLowerCase()] = actual.series;
+      if (temporarySources) _indexContent(actual.document);
       try {
         if (chapterVersion != null) {
           onMetadata?.call(actualId, chapterVersion!, info);
@@ -495,6 +586,9 @@ class LocalComicImporter {
             }
           }
         }
+      }
+      if (temporarySources && (committed || duplicate)) {
+        await _discardStagedFile(origin);
       }
     }
   }

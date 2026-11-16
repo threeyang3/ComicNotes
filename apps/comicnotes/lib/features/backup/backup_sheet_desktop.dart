@@ -146,8 +146,9 @@ class _BackupSheetState extends State<BackupSheet> {
 Future<void> showBackupPanel(
   BuildContext context,
   LibraryBackup backup,
-  bool Function() isDownloading,
-) async {
+  bool Function() isDownloading, {
+  bool parentSettings = false,
+}) async {
   if (!CNNativeForms.available) {
     await showDialog<void>(
       context: context,
@@ -182,6 +183,7 @@ Future<void> showBackupPanel(
   panel = CNNativePanel(
     title: '备份与恢复',
     items: content(),
+    parentSettings: parentSettings,
     onAction: (id, _) async {
       if (busy) return;
       if (isDownloading()) {
@@ -212,6 +214,7 @@ Future<void> showBackupPanel(
                     message:
                         '备份时间：${info['createdAt']}\n下次启动使用此备份，当前资料将保留为恢复前副本。',
                     confirm: '准备恢复',
+                    parentSettings: parentSettings,
                   )) {
                 await backup.prepareRestore(path);
                 pending = true;

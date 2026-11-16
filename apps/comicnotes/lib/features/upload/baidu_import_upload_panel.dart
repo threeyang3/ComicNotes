@@ -28,8 +28,10 @@ Future<void> showBaiduImportUploadPanel(
   BuildContext context,
   BaiduImportUploadController model, {
   required SourcesController sources,
+  bool parentSettings = false,
 }) async {
-  while (context.mounted && await _showOptions(context, model)) {
+  while (context.mounted &&
+      await _showOptions(context, model, parentSettings)) {
     if (!context.mounted) return;
     final destination = await chooseRemoteFolder(
       context,
@@ -37,6 +39,7 @@ Future<void> showBaiduImportUploadPanel(
       title: '选择上传目录',
       provider: '百度网盘',
       accepts: model.canChooseFolder,
+      parentSettings: parentSettings,
     );
     if (destination == null || !context.mounted) continue;
     final confirmed = await cnConfirm(
@@ -44,6 +47,7 @@ Future<void> showBaiduImportUploadPanel(
       title: '使用此目录上传？',
       message: '导入本地漫画时，可选择上传到「${destination.displayPath}」。',
       confirm: '设为上传目录',
+      parentSettings: parentSettings,
     );
     if (!confirmed || !context.mounted) continue;
     try {
@@ -65,6 +69,7 @@ Future<void> showBaiduImportUploadPanel(
 Future<bool> _showOptions(
   BuildContext context,
   BaiduImportUploadController model,
+  bool parentSettings,
 ) async {
   if (CNNativeForms.available) {
     List<Map<String, Object?>> content() {
@@ -110,6 +115,7 @@ Future<bool> _showOptions(
     panel = CNNativePanel(
       title: _title,
       items: content(),
+      parentSettings: parentSettings,
       onAction: (id, value) async {
         if (id == 'choose') {
           await panel.close('choose');

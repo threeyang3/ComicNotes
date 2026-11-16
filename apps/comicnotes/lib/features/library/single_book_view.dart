@@ -27,6 +27,9 @@ class SingleBookView extends StatelessWidget {
     this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
+    this.onEditEdition,
+    this.onEditSeries,
+    this.onEditFileMetadata,
     this.onEditEditorial,
     this.onReview,
     this.onSendToKindle,
@@ -71,7 +74,8 @@ class SingleBookView extends StatelessWidget {
   final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
-  final ValueChanged<LibraryEntry>? onRenameVolume;
+  final ValueChanged<LibraryEntry>? onRenameVolume, onEditEdition;
+  final ValueChanged<LibraryEntry>? onEditSeries, onEditFileMetadata;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final ValueChanged<LibraryEntry>? onReview, onSendToKindle;
   final VoidCallback? Function(LibraryEntry)? downloadAction;
@@ -113,6 +117,44 @@ class SingleBookView extends StatelessWidget {
 
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
+
+  bool get _canEditMetadata =>
+      onRenameVolume != null ||
+      onEditEdition != null ||
+      onEditSeries != null ||
+      onEditFileMetadata != null;
+
+  Future<void> _editMetadata(BuildContext context, LibraryEntry entry) =>
+      showLibraryActionPanel(
+        context,
+        title: '编辑元数据',
+        commands: [
+          if (onRenameVolume case final edit?)
+            LibraryMenuCommand(
+              LibraryBookAction.rename.label,
+              LibraryBookAction.rename.icon,
+              () => edit(entry),
+            ),
+          if (onEditEdition case final edit?)
+            LibraryMenuCommand(
+              '设置文件版本…',
+              LibraryBookAction.edition.icon,
+              () => edit(entry),
+            ),
+          if (onEditFileMetadata case final edit?)
+            LibraryMenuCommand(
+              '编辑文件元数据…',
+              CupertinoIcons.doc_text,
+              () => edit(entry),
+            ),
+          if (onEditSeries case final edit?)
+            LibraryMenuCommand(
+              '编辑系列资料…',
+              CupertinoIcons.square_stack_3d_up,
+              () => edit(entry),
+            ),
+        ],
+      );
 
   String _progress(LibraryEntry entry) =>
       entry.progress != null && entry.document.pageCount > 0
@@ -286,6 +328,9 @@ class SingleBookView extends StatelessWidget {
         onContextMenu: _showContextMenu,
         preview: (entry) => _preview(context, entry),
         onOpen: onRead,
+        onEditMetadata: _canEditMetadata
+            ? (entry) => _editMetadata(context, entry)
+            : null,
       );
     }
 
