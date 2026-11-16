@@ -9,7 +9,10 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_reader/src/reader_page_curl.dart';
 import 'package:comicnotes_reader/src/reader_page_slide.dart';
 import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
@@ -161,6 +164,192 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
       });
     }
+  }
+
+  for (final effect in ['slide', 'fade', 'curl']) {
+    testWidgets(
+      'a canceled $effect drag restores the original page without a blank frame',
+      (tester) async {
+        final pages = <int>[];
+        final boundary = GlobalKey();
+        await _mount(
+          tester,
+          _TurnDocument(3),
+          preferences: ReaderPreferences(turnEffect: effect),
+          onPageChanged: pages.add,
+          repaintBoundaryKey: boundary,
+        );
+        final original = await _readerCenterColor(tester, boundary);
+        expect(original, [0, 40, 160, 255]);
+
+        final gesture = await tester.startGesture(
+          const Offset(900, 450),
+          kind: defaultTargetPlatform == TargetPlatform.macOS
+              ? PointerDeviceKind.mouse
+              : PointerDeviceKind.touch,
+        );
+        await gesture.moveBy(
+          const Offset(-85, 0),
+          timeStamp: const Duration(milliseconds: 20),
+        );
+        await tester.pump();
+        final controller = tester
+            .widget<PageView>(find.byType(PageView))
+            .controller!;
+        expect(controller.page, 1);
+        await tester.pump(const Duration(milliseconds: 180));
+        await gesture.up(timeStamp: const Duration(milliseconds: 200));
+        await tester.pump();
+        for (var frame = 0; frame < 12; frame++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          if (effect != 'fade' || controller.page == 0) {
+            expect(
+              await _readerCenterColor(tester, boundary),
+              original,
+              reason: 'return frame ${frame + 1}',
+            );
+          }
+        }
+        expect(controller.page, 0);
+        expect(pages, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+      }),
+    );
+  }
+
+  testWidgets(
+    'iPad resumes paging after pinch inertia returns the page to fit',
+    (tester) async {
+      final pages = <int>[];
+      await _mount(
+        tester,
+        _TurnDocument(3),
+        preferences: const ReaderPreferences(turnEffect: 'none'),
+        onPageChanged: pages.add,
+      );
+      final viewport = find.byKey(const ValueKey('reader-trackpad'));
+      final bounds = tester.getRect(viewport);
+      final viewer = find.descendant(
+        of: viewport,
+        matching: find.byType(InteractiveViewer),
+      );
+      final transform = tester
+          .widget<InteractiveViewer>(viewer)
+          .transformationController!;
+      double scale() => transform.value.getMaxScaleOnAxis();
+      Offset finger(int side, double gap) =>
+          bounds.center + Offset(side * bounds.width * gap, 0);
+
+      var left = await tester.startGesture(finger(-1, .085));
+      var right = await tester.startGesture(finger(1, .085));
+      await left.moveTo(finger(-1, .14));
+      await right.moveTo(finger(1, .14));
+      await left.moveTo(finger(-1, .23));
+      await right.moveTo(finger(1, .23));
+      await left.up();
+      await right.up();
+      await tester.pumpAndSettle();
+      expect(scale(), greaterThan(1.5));
+
+      const start = .24;
+      const stride = .22 / 36;
+      left = await tester.startGesture(finger(-1, start));
+      right = await tester.startGesture(finger(1, start));
+      var time = Duration.zero;
+      for (var step = 1; step <= 36; step++) {
+        final before = scale();
+        final previousGap = start - stride * (step - 1);
+        // Release just short of fit, so only the inertia can reach 100%.
+        final gap = before < 1.14
+            ? previousGap * (1.022 / before)
+            : previousGap - stride;
+        time += const Duration(milliseconds: 10);
+        await left.moveTo(
+          finger(-1, gap),
+          timeStamp: time - const Duration(milliseconds: 1),
+        );
+        await right.moveTo(finger(1, gap), timeStamp: time);
+        await tester.pump(const Duration(milliseconds: 10));
+        if (scale() < 1.045) break;
+      }
+      expect(scale(), inExclusiveRange(1.01, 1.045));
+      await left.up(timeStamp: time + const Duration(milliseconds: 2));
+      await right.up(timeStamp: time + const Duration(milliseconds: 3));
+      await tester.pumpAndSettle();
+      expect(scale(), closeTo(1, 1e-6));
+      expect(tester.widget<InteractiveViewer>(viewer).panEnabled, isFalse);
+      expect(pages, isEmpty);
+      await tester.dragFrom(bounds.center, const Offset(-220, 0));
+      await tester.pumpAndSettle();
+      expect(pages, [1]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  for (final layout in ReaderLayout.values) {
+    testWidgets(
+      'iPad pull to close tracks release and leaves paging separate ($layout)',
+      (tester) async {
+        final pages = <int>[];
+        var returned = 0;
+        await _mount(
+          tester,
+          _TurnDocument(3),
+          preferences: ReaderPreferences(layout: layout.name),
+          reducedMotion: layout == ReaderLayout.continuous,
+          onHome: () => returned++,
+          onPageChanged: pages.add,
+        );
+        final viewport = find.byKey(const ValueKey('reader-trackpad'));
+        final center = tester.getCenter(viewport);
+        final ring = find.byKey(const ValueKey('reader-return-progress'));
+        final horizontal = layout == ReaderLayout.horizontal;
+        Offset pull(double distance) =>
+            horizontal ? Offset(0, distance) : Offset(distance, 0);
+
+        var pointer = await tester.startGesture(center);
+        await pointer.moveBy(pull(40));
+        await tester.pump();
+        expect(tester.widget<CircularProgressIndicator>(ring).value, .5);
+        await pointer.up();
+        await tester.pumpAndSettle();
+        expect(ring, findsNothing);
+        expect(returned, 0);
+        expect(pages, isEmpty);
+
+        if (layout != ReaderLayout.continuous) {
+          await tester.dragFrom(
+            center,
+            horizontal ? const Offset(-220, 0) : const Offset(0, -220),
+          );
+          await tester.pumpAndSettle();
+          expect(pages, [1]);
+          expect(ring, findsNothing);
+          expect(returned, 0);
+          pages.clear();
+        }
+
+        pointer = await tester.startGesture(center);
+        await pointer.moveBy(pull(105));
+        await tester.pump();
+        expect(tester.widget<CircularProgressIndicator>(ring).value, 1);
+        expect(returned, 0);
+        await pointer.up();
+        await tester.pumpAndSettle();
+        expect(returned, 1);
+        expect(pages, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
   }
 
   for (final vertical in [false, true]) {
@@ -1006,6 +1195,7 @@ Future<void> _mount(
   Map<PageId, ReaderPageRotation> rotations = const {},
   bool reducedMotion = false,
   bool trackFrames = false,
+  Key? repaintBoundaryKey,
   ValueChanged<int>? onPageChanged,
   ValueChanged<ReaderPreferences>? onPreferencesChanged,
   VoidCallback? onNext,
@@ -1027,7 +1217,9 @@ Future<void> _mount(
     MaterialApp(
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context).copyWith(disableAnimations: reducedMotion),
-        child: child!,
+        child: repaintBoundaryKey == null
+            ? child!
+            : RepaintBoundary(key: repaintBoundaryKey, child: child!),
       ),
       home: ComicReaderScreen(
         document: document,
@@ -1059,6 +1251,24 @@ Future<void> _mount(
     }
   });
   await tester.pumpAndSettle();
+}
+
+Future<List<int>> _readerCenterColor(WidgetTester tester, GlobalKey key) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+  final rect = Rect.fromCenter(
+    center: boundary.size.center(Offset.zero),
+    width: 1,
+    height: 1,
+  );
+  return (await tester.runAsync(() async {
+    final image = await (boundary.debugLayer! as OffsetLayer).toImage(rect);
+    try {
+      final bytes = (await image.toByteData())!.buffer.asUint8List();
+      return bytes.toList();
+    } finally {
+      image.dispose();
+    }
+  }))!;
 }
 
 class _TurnDocument extends ComicDocument {

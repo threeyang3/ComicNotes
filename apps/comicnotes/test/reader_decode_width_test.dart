@@ -5,6 +5,8 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderImage;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
@@ -77,6 +79,78 @@ void main() {
       },
     );
   }
+
+  testWidgets('settled zoom sharpens the visible page without rereading it', (
+    tester,
+  ) async {
+    cache.clear();
+    cache.clearLiveImages();
+    cache.loads.clear();
+    tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = const Size(1600, 1200);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final bytes = img.encodePng(img.Image(width: 2400, height: 2200));
+    final document = _OnePageDocument(bytes);
+    final pages = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(document: document, onPageChanged: pages.add),
+      ),
+    );
+    await tester.pump();
+    final image = find.byWidgetPredicate((widget) {
+      if (widget is! Image || widget.image is! ResizeImage) return false;
+      final source = (widget.image as ResizeImage).imageProvider;
+      return source is MemoryImage && identical(source.bytes, bytes);
+    });
+    final original = tester.widget<Image>(image).image;
+    final context = tester.element(image);
+    await tester.runAsync(() => precacheImage(original, context));
+    await tester.pump();
+    final base = tester.renderObject<RenderImage>(image).image!;
+    expect(base.width, 1600);
+    final demand = find.byType(InteractiveViewer);
+
+    for (var step = 0; step < 4; step++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.equal);
+      await tester.pump(const Duration(milliseconds: 25));
+      expect(tester.renderObject<RenderImage>(image).image!.width, base.width);
+    }
+    expect(
+      tester
+          .widget<InteractiveViewer>(demand)
+          .transformationController!
+          .value
+          .getMaxScaleOnAxis(),
+      closeTo(2.4414, .001),
+    );
+    expect(cache.loads, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 170));
+    expect(cache.loads, hasLength(2));
+    final detailKey = cache.loads.last;
+
+    for (var attempt = 0; attempt < 100; attempt++) {
+      final shown = tester.renderObject<RenderImage>(image).image;
+      expect(shown, isNotNull);
+      if (shown!.width == 2400) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(tester.renderObject<RenderImage>(image).image!.width, 2400);
+    expect(document.reads, 1);
+    expect(pages, isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+    await tester.pump();
+    expect(tester.renderObject<RenderImage>(image).image!.width, 1600);
+    expect(cache.containsKey(detailKey), isFalse);
+    expect(document.reads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 class _DecodeCountingBinding extends AutomatedTestWidgetsFlutterBinding {
