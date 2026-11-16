@@ -7,6 +7,8 @@ import 'package:comicnotes_documents/comicnotes_documents.dart'
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/ipad_original_files.dart';
+
 class LocalImportRemovalResult {
   const LocalImportRemovalResult({
     required this.deletedFiles,
@@ -38,12 +40,14 @@ class LocalImportRemoval {
     required this.usage,
     required this.offline,
     required String documentsDirectory,
+    this.originalFiles = const IPadOriginalFiles(),
   }) : documentsDirectory = p.normalize(p.absolute(documentsDirectory));
 
   final DocumentReplicaStore replicas;
   final ReplicaUsage usage;
   final OfflineStore offline;
   final String documentsDirectory;
+  final IPadOriginalFiles originalFiles;
 
   /// Include missing/unavailable imports so stale registrations can be cleared.
   /// Every recorded download identity is excluded, including old operations.
@@ -104,6 +108,13 @@ class LocalImportRemoval {
         // No catalog/document deletion: the retained entry still provides note
         // provenance and can use a different replica if one is available.
         replicas.removeReplica(replica.id);
+        if (IPadOriginalFiles.isReference(replica.location)) {
+          try {
+            await originalFiles.forgetReference(replica.location);
+          } on Exception {
+            // The reference is already detached from the library.
+          }
+        }
         if (!removedFile) detached++;
       }
       return LocalImportRemovalResult(

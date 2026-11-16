@@ -229,6 +229,172 @@ void main() {
     },
   );
 
+  for (final (route, useFolder, chooseOriginal) in [
+    ('file', false, true),
+    ('folder', true, true),
+    ('copy by default', false, false),
+  ]) {
+    testWidgets(
+      'iPad local import honors the selected mode for $route',
+      (tester) async {
+        _view(tester, const Size(820, 1000));
+        final folder = Directory(p.join(temporary.path, '漫画原件'));
+        final managed = Directory(p.join(temporary.path, '受管文件'));
+        final files = [
+          File(p.join(folder.path, '风之谷 第1卷.cbz')),
+          if (useFolder) File(p.join(folder.path, '风之谷 第2卷.cbz')),
+        ];
+        await tester.runAsync(() async {
+          await folder.create();
+          final archive = remoteArchive(count: 1);
+          for (final file in files) {
+            await file.writeAsBytes(archive);
+          }
+        });
+
+        final originals = <String, String>{};
+        final opened = <String>[];
+        final openFiles = <String, File>{};
+        final readLeases = <String>{};
+        final closed = <String>[];
+        final released = <String>[];
+        final copied = <String>[];
+        const selectionLease = '原件选择';
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          switch (call.method) {
+            case 'ready':
+              return <Object>[];
+            case 'pickFiles':
+            case 'pickFolder':
+              expect(call.method, useFolder ? 'pickFolder' : 'pickFiles');
+              return {
+                'paths': [useFolder ? folder.path : files.single.path],
+                'lease': selectionLease,
+                'canReference': true,
+              };
+            case 'listDirectory':
+              expect(call.arguments, folder.path);
+              return [
+                for (final file in files)
+                  {'path': file.path, 'directory': false},
+              ];
+            case 'release':
+              released.add(call.arguments as String);
+              return null;
+            case 'createOriginalReference':
+              final args = call.arguments as Map;
+              expect(args['lease'], selectionLease);
+              expect(released, isEmpty);
+              final path = args['path'] as String;
+              final index = files.indexWhere((file) => file.path == path);
+              expect(index, greaterThanOrEqualTo(0));
+              final locator =
+                  'ios-bookmark:00000000-0000-4000-8000-00000000000$index';
+              originals[locator] = path;
+              return locator;
+            case 'openOriginalReference':
+              final locator = call.arguments as String;
+              final file = File(originals[locator]!);
+              opened.add(locator);
+              final lease = '读取 ${opened.length}';
+              openFiles[lease] = file;
+              return {
+                'path': file.path,
+                'lease': lease,
+                'size': await file.length(),
+              };
+            case 'readOriginalReference':
+              final args = call.arguments as Map;
+              final lease = args['lease'] as String;
+              final file = openFiles[lease]!;
+              readLeases.add(lease);
+              final handle = await file.open();
+              try {
+                await handle.setPosition(args['offset'] as int);
+                return await handle.read(args['length'] as int);
+              } finally {
+                await handle.close();
+              }
+            case 'closeOriginalReference':
+              final lease = call.arguments as String;
+              expect(openFiles.remove(lease), isNotNull);
+              closed.add(lease);
+              return null;
+            case 'copyFile':
+              final args = call.arguments as Map;
+              final source = args['source'] as String;
+              copied.add(source);
+              await File(source).copy(args['target'] as String);
+              return null;
+            default:
+              return null;
+          }
+        });
+
+        final catalog = MemoryLibraryCatalog();
+        await tester.pumpWidget(
+          ComicNotesApp(catalog: catalog, documentsDirectory: managed.path),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('导入漫画'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(useFolder ? '导入本地文件夹…' : '导入本地文件…'));
+        await _until(
+          tester,
+          () =>
+              find.text('直接读取原文件').evaluate().isNotEmpty &&
+              (!useFolder || find.text('扫描完成 · 2 本漫画').evaluate().isNotEmpty),
+        );
+        expect(find.text('保存一份本机副本，可离线阅读。'), findsOneWidget);
+        if (chooseOriginal) {
+          await tester.tap(find.text('直接读取原文件'));
+          await tester.pumpAndSettle();
+          expect(find.text('使用原位置。离线阅读取决于原文件是否已下载。'), findsOneWidget);
+        }
+        await tester.runAsync(
+          () => tester.tap(find.text(useFolder ? '导入所选 2 本' : '导入')),
+        );
+        if (useFolder) {
+          await _until(
+            tester,
+            () => find.text('本轮完成 · 已导入 2 本 · 失败 0 次').evaluate().isNotEmpty,
+          );
+          await tester.tap(find.text('完成'));
+        }
+        await _until(tester, () => released.isNotEmpty);
+        expect(catalog.entries, hasLength(files.length));
+        expect(released, [selectionLease]);
+        if (chooseOriginal) {
+          expect(copied, isEmpty);
+          expect(await tester.runAsync(managed.exists), isFalse);
+          expect(
+            originals.values,
+            unorderedEquals(files.map((file) => file.path)),
+          );
+          expect(opened, unorderedEquals(originals.keys));
+          expect(closed, hasLength(files.length));
+          expect(readLeases, unorderedEquals(closed));
+          expect(openFiles, isEmpty);
+          expect(
+            catalog.entries.map((entry) => entry.replica!.location),
+            unorderedEquals(originals.keys),
+          );
+        } else {
+          expect(originals, isEmpty);
+          expect(readLeases, isEmpty);
+          expect(copied, [files.single.path]);
+          expect(
+            p.isWithin(managed.path, catalog.entries.single.replica!.location),
+            isTrue,
+          );
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+    );
+  }
+
   testWidgets('native folder access failure leaves a closable review dialog', (
     tester,
   ) async {

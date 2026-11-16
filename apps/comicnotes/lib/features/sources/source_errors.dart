@@ -1,6 +1,7 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import '../../platform/ipad_original_files.dart';
 import '../documents/document_capabilities.dart';
 
 String sourceMessage(Object error) {
@@ -19,6 +20,9 @@ String sourceMessage(Object error) {
     };
   }
   if (error is SourceException) {
+    if (error.cause case final IPadOriginalFileException original) {
+      return original.message;
+    }
     if (identical(error, WebDavStorageSource.directoryLimit)) {
       return '坚果云目录达到单次读取上限，请拆分成子文件夹后重试。';
     }

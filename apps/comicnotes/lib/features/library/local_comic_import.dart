@@ -8,6 +8,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/ipad_original_files.dart';
 import '../covers/cover_cache.dart';
 import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
@@ -19,6 +20,8 @@ import 'import_title.dart';
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 
 const localComicExtensions = {'cbz', 'epub', 'pdf', 'mobi'};
+
+enum LocalImportMode { copy, reference }
 
 bool isLocalComicPath(String path) {
   final extension = p.extension(path).toLowerCase();
@@ -146,6 +149,8 @@ class LocalComicImporter {
     this.listDirectory,
     this.onMetadata,
     this.onImported,
+    this.replicaStore,
+    this.originalFiles = const IPadOriginalFiles(),
   }) {
     for (final entry in catalog.browseEntries) {
       for (final path in entry.originLocations) {
@@ -173,6 +178,8 @@ class LocalComicImporter {
   final Future<List<FileSystemEntity>> Function(String)? listDirectory;
   final void Function(DocumentId, String, ComicInfo?)? onMetadata;
   final void Function(LibraryEntry, String)? onImported;
+  final DocumentReplicaStore? replicaStore;
+  final IPadOriginalFiles originalFiles;
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
@@ -183,12 +190,32 @@ class LocalComicImporter {
   ImportTitle titleForPath(String path) =>
       ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
 
-  Future<bool> isReadable(DocumentId id) async {
-    final replica = catalog.browseDocument(id)?.replica;
-    return replica != null &&
-        replica.sourceId == const SourceId('local') &&
-        replica.availability == DocumentAvailability.available &&
-        await File(replica.location).exists();
+  Future<bool> isReadable(
+    DocumentId id, {
+    LocalImportMode? mode,
+    bool verifyOriginal = true,
+  }) async {
+    final replicas =
+        replicaStore?.replicasForDocument(id) ??
+        [?catalog.browseDocument(id)?.replica];
+    for (final replica in replicas) {
+      if (replica.sourceId != const SourceId('local') ||
+          replica.availability != DocumentAvailability.available) {
+        continue;
+      }
+      final reference = IPadOriginalFiles.isReference(replica.location);
+      if (mode != null && (mode == LocalImportMode.reference) != reference) {
+        continue;
+      }
+      // A preflight listing must not make File Provider materialize books.
+      if (reference && !verifyOriginal) continue;
+      if (reference
+          ? await originalFiles.isReadable(replica.location)
+          : await File(replica.location).exists()) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<LocalComicImportResult> importFile(
@@ -197,17 +224,15 @@ class LocalComicImporter {
     bool overrideTitles = false,
     DocumentId? reattachTo,
     CancellationToken? cancellation,
+    LocalImportMode mode = LocalImportMode.copy,
+    String? selectionLease,
   }) async {
     cancellation?.throwIfCancelled();
     final origin = normalizedLocalComicPath(selectedPath);
     final known = knownPaths[origin];
     if (reattachTo == null && known != null) {
       final existing = catalog.browseDocument(known);
-      final replica = existing?.replica;
-      if (existing != null &&
-          replica != null &&
-          replica.sourceId == const SourceId('local') &&
-          await File(replica.location).exists()) {
+      if (existing != null && await isReadable(known, mode: mode)) {
         return LocalComicImportResult(existing, existing: true);
       }
       reattachTo = known;
@@ -216,18 +241,40 @@ class LocalComicImporter {
     capabilities.requireSupported(format);
     final id = reattachTo ?? catalog.allocateDocumentId();
     ImportedComicDocument? imported;
+    String? originalReference;
     var committed = false;
     try {
       String? chapterVersion;
-      imported = importCopy == null
-          ? await LocalDocumentFactory.importCopy(
-              origin,
-              directory,
-              id,
-              onChapterVersion: (value) => chapterVersion = value,
-              copyFile: copyFile,
-            )
-          : await importCopy!(origin, directory, id);
+      if (mode == LocalImportMode.reference) {
+        if (selectionLease == null) {
+          throw const ComicDocumentException('请从「文件」重新选择原文件，以保存访问授权。');
+        }
+        originalReference = await originalFiles.createReference(
+          origin,
+          selectionLease,
+        );
+        cancellation?.throwIfCancelled();
+        imported = await LocalDocumentFactory.inspectOriginal(
+          source: await originalFiles.openReference(
+            originalReference,
+            cancellation: cancellation,
+          ),
+          locator: originalReference,
+          id: id,
+          format: format,
+          capabilities: capabilities,
+        );
+      } else {
+        imported = importCopy == null
+            ? await LocalDocumentFactory.importCopy(
+                origin,
+                directory,
+                id,
+                onChapterVersion: (value) => chapterVersion = value,
+                copyFile: copyFile,
+              )
+            : await importCopy!(origin, directory, id);
+      }
       final document = imported.document;
       late ComicInfo? info;
       late int pageCount;
@@ -346,7 +393,9 @@ class LocalComicImporter {
           documentId: id,
           sourceId: const SourceId('local'),
           locator: SourceLocator(imported.replicaLocation),
-          kind: DocumentReplicaKind.managedLocal,
+          kind: mode == LocalImportMode.reference
+              ? DocumentReplicaKind.local
+              : DocumentReplicaKind.managedLocal,
           updatedAt: now,
         ),
       );
@@ -416,7 +465,17 @@ class LocalComicImporter {
       }
       return LocalComicImportResult(actual);
     } finally {
-      if (!committed && imported != null && importCopy == null) {
+      if (!committed && originalReference != null) {
+        try {
+          await originalFiles.forgetReference(originalReference);
+        } on Exception {
+          // Preserve the import error if the native store cannot clean up.
+        }
+      }
+      if (!committed &&
+          mode == LocalImportMode.copy &&
+          imported != null &&
+          importCopy == null) {
         final owned = p.dirname(imported.replicaLocation);
         if (p.equals(p.dirname(owned), directory)) {
           try {

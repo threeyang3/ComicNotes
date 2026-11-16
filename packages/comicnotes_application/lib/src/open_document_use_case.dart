@@ -75,29 +75,32 @@ final class OpenDocumentUseCase {
             replica,
             offline?.latest(id),
           );
-          for (final path in localMangaTagCompanionBases(
-            locator.value,
-            format: format.name,
-            origins: _origins(id, source),
-          )) {
-            final json = await readLocalMangaTagSidecar(
+          final local = await source.withFilePath(locator, (path) async {
+            for (final base in localMangaTagCompanionBases(
               path,
-              requireRead: true,
-            );
-            if (json == null) continue;
-            // Check original-location companions against the managed copy.
-            final digest = path == locator.value
-                ? null
-                : (await sha256.bind(File(locator.value).openRead()).first)
-                      .toString();
-            final info = parseMangaTagMetadata(
-              json,
               format: format.name,
-              fileSha256: digest,
-            );
-            cancellation?.throwIfCancelled();
-            if (info != null) return info;
-          }
+              origins: _origins(id, source),
+            )) {
+              final json = await readLocalMangaTagSidecar(
+                base,
+                requireRead: true,
+              );
+              if (json == null) continue;
+              // Check original-location companions against the managed copy.
+              final digest = base == path
+                  ? null
+                  : (await sha256.bind(File(path).openRead()).first).toString();
+              final info = parseMangaTagMetadata(
+                json,
+                format: format.name,
+                fileSha256: digest,
+              );
+              cancellation?.throwIfCancelled();
+              if (info != null) return info;
+            }
+            return null;
+          }, cancellation: cancellation);
+          if (local != null) return local;
         } else {
           SourceLocator? companion;
           final stat = await source.stat(
@@ -313,8 +316,40 @@ final class OpenDocumentUseCase {
     final document = _document(documentId);
     final candidates = _candidates(documentId);
     (SourceException, StackTrace)? firstMissingRemote;
+    (SourceException, StackTrace)? deferredLocalFailure;
+    bool registeredAvailable(DocumentReplica candidate) =>
+        candidate.availability == DocumentAvailability.available &&
+        sources.contains(candidate.sourceId);
+    // Provider access can recover. Try already registered alternatives for
+    // this open without recording that the external local replica was lost.
+    bool tryAlternate(
+      DocumentReplica replica,
+      StorageSource storage,
+      SourceException error,
+      StackTrace stack,
+    ) {
+      if (error.kind != SourceErrorKind.unavailable) return false;
+      if (deferredLocalFailure == null) {
+        if (replica.kind != DocumentReplicaKind.local ||
+            storage is! LocalStorageSource ||
+            !error.retryable ||
+            !candidates.any(
+              (other) => other.id != replica.id && registeredAvailable(other),
+            )) {
+          return false;
+        }
+        deferredLocalFailure = (error, stack);
+      }
+      candidates.remove(replica);
+      return true;
+    }
+
     while (true) {
       cancellation?.throwIfCancelled();
+      if (deferredLocalFailure case (final failure, final stack)) {
+        candidates.removeWhere((candidate) => !registeredAvailable(candidate));
+        if (candidates.isEmpty) Error.throwWithStackTrace(failure, stack);
+      }
       final replica = resolver.resolve(candidates);
       final storage = _storage(replica);
       final origins = includeSidecar
@@ -383,15 +418,14 @@ final class OpenDocumentUseCase {
           }
           continue;
         }
+        if (tryAlternate(replica, storage, error, stackTrace)) continue;
         if (error.kind != SourceErrorKind.notFound) rethrow;
         candidates.remove(replica);
         if (replica.kind == DocumentReplicaKind.remote) {
           firstMissingRemote ??= (error, stackTrace);
           if (!_hasAvailable(candidates)) {
-            Error.throwWithStackTrace(
-              firstMissingRemote.$1,
-              firstMissingRemote.$2,
-            );
+            final (failure, stack) = deferredLocalFailure ?? firstMissingRemote;
+            Error.throwWithStackTrace(failure, stack);
           }
         } else if (!chaptersOnly) {
           replicas.saveReplica(
@@ -408,7 +442,7 @@ final class OpenDocumentUseCase {
           );
           if (owned?.replicaId == replica.id) offline!.missing(owned!);
         }
-        if (candidates.isEmpty) rethrow;
+        if (candidates.isEmpty && deferredLocalFailure == null) rethrow;
         continue;
       } catch (_) {
         companion?.dispose();
@@ -437,6 +471,10 @@ final class OpenDocumentUseCase {
           ),
           before,
         );
+      } on SourceException catch (error, stackTrace) {
+        release();
+        if (tryAlternate(replica, storage, error, stackTrace)) continue;
+        rethrow;
       } catch (_) {
         release();
         rethrow;
@@ -517,9 +555,10 @@ final class OpenDocumentUseCase {
             requireRead: chaptersOnly,
           );
         } else if (storage is LocalStorageSource) {
+          // The open document still owns the file, including its native grant.
           opened = await attachLocalMangaTagSidecar(
             opened,
-            replica.locator.value,
+            raw.identifier,
             format: document.format.name,
             origins: origins,
             requireRead: chaptersOnly,

@@ -5,11 +5,15 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/app/ipad_managed_imports.dart';
+import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/library/local_import_dialog.dart';
+import 'package:comicnotes/features/library/local_import_removal.dart';
+import 'package:comicnotes/platform/ipad_original_files.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart'
@@ -24,9 +28,12 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel, PlatformException;
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
+
+import 'remote_format_fixture.dart' show mobiFixture;
 
 Future<Directory> _workspace() async {
   final root = await Directory.systemTemp.createTemp('manjian-local-import-');
@@ -83,7 +90,286 @@ Future<List<String>> _managedFiles(String directory) async =>
             ]
       ..sort();
 
+class _OriginalFileGrants {
+  _OriginalFileGrants() {
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(_channel, (call) async {
+      switch (call.method) {
+        case 'createOriginalReference':
+          final arguments = call.arguments as Map<Object?, Object?>;
+          expect(arguments['lease'], 'authorized-selection');
+          final suffix = (++_count).toString().padLeft(12, '0');
+          final locator = 'ios-bookmark:00000000-0000-4000-8000-$suffix';
+          references[locator] = arguments['path'] as String;
+          return locator;
+        case 'openOriginalReference':
+          final locator = call.arguments as String;
+          final path = references[locator];
+          if (path == null || !File(path).existsSync()) {
+            throw PlatformException(code: 'original_file_unavailable');
+          }
+          final lease = 'session-${++_count}';
+          activeLeases[lease] = path;
+          return {
+            'path': path,
+            'lease': lease,
+            'size': File(path).lengthSync(),
+          };
+        case 'readOriginalReference':
+          final arguments = call.arguments as Map<Object?, Object?>;
+          final path = activeLeases[arguments['lease']]!;
+          final file = File(path).openSync();
+          try {
+            file.setPositionSync(arguments['offset'] as int);
+            return file.readSync(arguments['length'] as int);
+          } finally {
+            file.closeSync();
+          }
+        case 'closeOriginalReference':
+          expect(activeLeases.remove(call.arguments), isNotNull);
+          return null;
+        case 'forgetOriginalReference':
+          expect(activeLeases, isEmpty);
+          references.remove(call.arguments);
+          return null;
+        default:
+          throw UnsupportedError(call.method);
+      }
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
+  }
+
+  static const _channel = MethodChannel('comicnotes/test-original-import');
+  final bridge = const IPadOriginalFiles(channel: _channel);
+  final references = <String, String>{};
+  final activeLeases = <String, String>{};
+  int _count = 0;
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('coordinated iPad MOBI reads do not create a full-file cache', () async {
+    final workspace = await _workspace();
+    final source = await _file(
+      p.join(workspace.path, '漫画.mobi'),
+      mobiFixture(),
+    );
+    final owned = p.join(workspace.path, 'documents');
+    final cache = p.join(workspace.path, 'cache');
+    final catalog = _catalog();
+    final grants = _OriginalFileGrants();
+    final entry =
+        (await LocalComicImporter(
+              catalog: catalog,
+              directory: owned,
+              originalFiles: grants.bridge,
+            ).importFile(
+              source.path,
+              mode: LocalImportMode.reference,
+              selectionLease: 'authorized-selection',
+            ))
+            .entry;
+
+    final book = await LocalDocumentFactory(pdfCacheDirectory: cache).open(
+      document: entry.document,
+      source: await grants.bridge.openReference(entry.replica!.location),
+      pageMap: entry.documentPages,
+    );
+    try {
+      expect((await book.readPage(0)).isNotEmpty, isTrue);
+      expect(await _managedFiles(owned), isEmpty);
+      expect(await _managedFiles(cache), isEmpty);
+    } finally {
+      await book.close();
+    }
+    expect(grants.activeLeases, isEmpty);
+  });
+
+  test(
+    'referenced originals reopen and can gain an offline copy of the same book',
+    () async {
+      final workspace = await _workspace();
+      final original = await _comic(
+        p.join(workspace.path, '东立', '作品', '第 1 卷.cbz'),
+      );
+      final originalBytes = await original.readAsBytes();
+      final directory = p.join(workspace.path, 'documents');
+      final databasePath = p.join(workspace.path, 'library.sqlite');
+      var database = sqlite3.open(databasePath);
+      var catalog = SqliteLibraryCatalog(database);
+      addTearDown(() => catalog.close());
+      SqliteDocumentStore replicas() => SqliteDocumentStore(database);
+      final grants = _OriginalFileGrants();
+      LocalComicImporter importer() => LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        replicaStore: replicas(),
+        originalFiles: grants.bridge,
+      );
+      OpenDocumentUseCase reader() => OpenDocumentUseCase(
+        documents: replicas(),
+        replicas: replicas(),
+        pageMaps: catalog,
+        sources: SourceRegistry([
+          IPadReferencedLocalSource(originals: grants.bridge),
+        ]),
+        factory: const LocalDocumentFactory(),
+      );
+
+      final entry = (await importer().importFile(
+        original.path,
+        mode: LocalImportMode.reference,
+        selectionLease: 'authorized-selection',
+      )).entry;
+      final id = entry.document.id;
+      final reference = entry.replica!;
+      expect(reference.kind, DocumentReplicaKind.local);
+      expect(IPadOriginalFiles.isReference(reference.location), isTrue);
+      expect(entry.originLocations, [original.path]);
+      expect(await _managedFiles(directory), isEmpty);
+      expect(grants.activeLeases, isEmpty);
+      final page = catalog.pagesForDocument(id).first;
+      final now = DateTime.utc(2026, 11, 16);
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: id,
+          pageId: page.id,
+          pageIndex: 0,
+          updatedAt: now,
+        ),
+      );
+      final note = Annotation(
+        id: 'keep-note',
+        documentId: id,
+        pageId: page.id,
+        pageIndex: 0,
+        kind: AnnotationKind.pageNote,
+        body: '保留',
+        createdAt: now,
+        updatedAt: now,
+      );
+      SqliteAnnotationStore(database).save(note);
+
+      catalog.close();
+      database = sqlite3.open(databasePath);
+      catalog = SqliteLibraryCatalog(database);
+      final reopened = await reader().execute(id);
+      try {
+        expect((await reopened.readPage(0)).isNotEmpty, isTrue);
+        expect(grants.activeLeases, hasLength(1));
+      } finally {
+        await reopened.close();
+      }
+      expect(grants.activeLeases, isEmpty);
+      expect(await _managedFiles(directory), isEmpty);
+
+      final moved = await original.rename(p.join(workspace.path, '改名后的原件.cbz'));
+      await expectLater(
+        reader().execute(id),
+        throwsA(
+          isA<SourceException>().having(
+            (exception) => exception.cause,
+            'cause',
+            isA<IPadOriginalFileException>(),
+          ),
+        ),
+      );
+      expect(
+        replicas().replicasForDocument(id).single.availability,
+        DocumentAvailability.available,
+      );
+      expect(catalog.browseDocument(id)?.progress?.pageId, page.id);
+      expect(
+        SqliteAnnotationStore(database).query(AnnotationQuery()).single.body,
+        '保留',
+      );
+
+      final restored = (await importer().importFile(
+        moved.path,
+        reattachTo: id,
+        mode: LocalImportMode.reference,
+        selectionLease: 'authorized-selection',
+      )).entry;
+      expect(restored.document.id, id);
+      final copied = (await importer().importFile(moved.path)).entry;
+      expect(copied.document.id, id);
+      expect(copied.replica?.kind, DocumentReplicaKind.managedLocal);
+      expect(await _managedFiles(directory), hasLength(1));
+      expect(
+        await importer().isReadable(id, mode: LocalImportMode.reference),
+        isTrue,
+      );
+      expect(
+        (await importer().importFile(
+          moved.path,
+          mode: LocalImportMode.reference,
+          selectionLease: 'authorized-selection',
+        )).existing,
+        isTrue,
+      );
+      expect(catalog.browseEntries, hasLength(1));
+      final handled = await reader().execute(id);
+      try {
+        expect((await handled.readPage(0)).isNotEmpty, isTrue);
+        expect(
+          grants.activeLeases,
+          isEmpty,
+          reason: 'the explicit offline copy takes priority',
+        );
+      } finally {
+        await handled.close();
+      }
+
+      final removal = LocalImportRemoval(
+        replicas: replicas(),
+        usage: ReplicaUsage(),
+        offline: SqliteOfflineStore(database),
+        documentsDirectory: directory,
+        originalFiles: grants.bridge,
+      );
+      await removal.remove(id);
+      expect(await moved.readAsBytes(), originalBytes);
+      expect(grants.references, isEmpty);
+      expect(await _managedFiles(directory), isEmpty);
+      expect(catalog.browseDocument(id)?.progress?.pageId, page.id);
+      expect(
+        SqliteAnnotationStore(database).query(AnnotationQuery()).single.body,
+        '保留',
+      );
+    },
+  );
+
+  test(
+    'failed direct import discards its grant without copying or deleting the original',
+    () async {
+      final workspace = await _workspace();
+      final original = await _file(p.join(workspace.path, '损坏.cbz'), [1, 2, 3]);
+      final catalog = _catalog();
+      final directory = p.join(workspace.path, 'documents');
+      final grants = _OriginalFileGrants();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        originalFiles: grants.bridge,
+      );
+      await expectLater(
+        importer.importFile(
+          original.path,
+          mode: LocalImportMode.reference,
+          selectionLease: 'authorized-selection',
+        ),
+        throwsException,
+      );
+      expect(grants.references, isEmpty);
+      expect(grants.activeLeases, isEmpty);
+      expect(await _managedFiles(directory), isEmpty);
+      expect(await original.readAsBytes(), [1, 2, 3]);
+      expect(catalog.browseEntries, isEmpty);
+    },
+  );
+
   test(
     'iOS container relocation preserves identities and app-owned imports',
     () async {

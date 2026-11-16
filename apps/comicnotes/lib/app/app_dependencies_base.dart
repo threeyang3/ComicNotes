@@ -46,6 +46,7 @@ import 'account_controller.dart';
 import 'ipad_managed_imports.dart';
 import 'library_startup.dart';
 import '../platform/personal_baidu_configuration.dart';
+import '../platform/ipad_original_files.dart';
 import '../platform/keychain_credential_store.dart';
 import '../platform/library_folder_locations.dart';
 import '../platform/openlist_web_authorization.dart';
@@ -191,7 +192,12 @@ Future<AppDependencies> openAppDependencies({
   if (Platform.isIOS) {
     relocateIPadManagedImports(database, catalog, documentsDirectory);
   }
-  final sources = SourceRegistry([const LocalStorageSource()]);
+  final sources = SourceRegistry([
+    if (Platform.isIOS)
+      const IPadReferencedLocalSource()
+    else
+      const LocalStorageSource(),
+  ]);
   PersonalBaiduConfiguration? personalConfiguration;
   AccountProblem? configurationProblem;
   try {

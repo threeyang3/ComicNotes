@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/cupertino.dart'
@@ -12,14 +13,91 @@ import 'package:flutter/cupertino.dart'
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import '../sources/source_errors.dart';
 import 'import_title.dart';
 import 'local_comic_import.dart';
+
+Future<LocalImportMode?> chooseLocalImportMode(
+  BuildContext context, {
+  required String filename,
+  LocalImportMode initial = LocalImportMode.copy,
+}) {
+  var mode = initial;
+  return showDialog<LocalImportMode>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, update) => CNDialog(
+        title: const Text('导入方式'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(filename, maxLines: 2, overflow: TextOverflow.ellipsis),
+              const SizedBox(height: 12),
+              _ImportModePicker(
+                mode: mode,
+                onChanged: (next) => update(() => mode = next),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, mode),
+            child: const Text('导入'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ImportModePicker extends StatelessWidget {
+  const _ImportModePicker({required this.mode, this.onChanged});
+
+  final LocalImportMode mode;
+  final ValueChanged<LocalImportMode>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      CNSegmentedButton<LocalImportMode>(
+        segments: const [
+          ButtonSegment(value: LocalImportMode.copy, label: Text('复制到漫笺')),
+          ButtonSegment(
+            value: LocalImportMode.reference,
+            label: Text('直接读取原文件'),
+          ),
+        ],
+        selected: {mode},
+        onSelectionChanged: onChanged == null
+            ? null
+            : (values) => onChanged!(values.single),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        mode == LocalImportMode.copy
+            ? '保存一份本机副本，可离线阅读。'
+            : '使用原位置。离线阅读取决于原文件是否已下载。',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+    ],
+  );
+}
 
 Future<void> showLocalImportDialog(
   BuildContext context, {
   required LocalComicImporter importer,
   String? folder,
   List<String> files = const [],
+  String? referenceLease,
   VoidCallback? onChanged,
   Future<void> Function(String)? onFolderSettings,
 }) => showDialog<void>(
@@ -29,6 +107,7 @@ Future<void> showLocalImportDialog(
     importer: importer,
     folder: folder,
     files: files,
+    referenceLease: referenceLease,
     onChanged: onChanged,
     onFolderSettings: onFolderSettings,
   ),
@@ -39,12 +118,14 @@ class _LocalImportDialog extends StatefulWidget {
     required this.importer,
     this.folder,
     required this.files,
+    this.referenceLease,
     this.onChanged,
     this.onFolderSettings,
   });
   final LocalComicImporter importer;
   final String? folder;
   final List<String> files;
+  final String? referenceLease;
   final VoidCallback? onChanged;
   final Future<void> Function(String)? onFolderSettings;
   @override
@@ -60,6 +141,57 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
   int _imported = 0, _skipped = 0, _failed = 0;
   String _query = '', _status = '';
   List<String> _issues = [];
+  LocalImportMode _mode = LocalImportMode.copy;
+
+  Future<bool> _isReadable(DocumentId id, {LocalImportMode? mode}) =>
+      widget.importer.isReadable(
+        id,
+        mode: widget.referenceLease == null ? null : mode ?? _mode,
+        verifyOriginal: false,
+      );
+
+  Future<LocalImportCandidate> _prepareItem(
+    String path, {
+    LocalImportCandidate? previous,
+    LocalImportMode? mode,
+  }) async {
+    final known = widget.importer.knownPaths[normalizedLocalComicPath(path)];
+    final exists = known != null && await _isReadable(known, mode: mode);
+    return LocalImportCandidate(
+        path: path,
+        title: previous?.title ?? widget.importer.titleForPath(path),
+        existing: exists ? known : null,
+      )
+      ..selected = previous?.selected ?? true
+      ..manuallyEdited = previous?.manuallyEdited ?? false;
+  }
+
+  Future<void> _selectMode(LocalImportMode mode) async {
+    if (mode == _mode || _running || _scan != null) return;
+    // Recheck the already listed books without walking the provider again.
+    final check = CancellationController();
+    setState(() {
+      _stop = false;
+      _scan = check;
+    });
+    try {
+      final items = <LocalImportCandidate>[];
+      for (final item in _items) {
+        if (check.token.isCancelled || !mounted) return;
+        items.add(await _prepareItem(item.path, previous: item, mode: mode));
+      }
+      if (mounted && !check.token.isCancelled) {
+        setState(() {
+          _items = items;
+          _mode = mode;
+        });
+      }
+    } catch (_) {
+      if (mounted) setState(() => _status = '无法检查导入方式，请重试。');
+    } finally {
+      if (mounted) setState(() => _scan = null);
+    }
+  }
 
   @override
   void initState() {
@@ -77,16 +209,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     try {
       for (final path in widget.files.toSet()) {
         if (!mounted || _scan!.token.isCancelled) break;
-        final known =
-            widget.importer.knownPaths[normalizedLocalComicPath(path)];
-        final exists = known != null && await widget.importer.isReadable(known);
-        items.add(
-          LocalImportCandidate(
-            path: path,
-            title: widget.importer.titleForPath(path),
-            existing: exists ? known : null,
-          ),
-        );
+        items.add(await _prepareItem(path));
       }
       if (mounted) setState(() => _items = items);
     } catch (_) {
@@ -121,7 +244,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         knownPaths: widget.importer.knownPaths,
         isKnownSeries: widget.importer.isKnownSeries,
         recursive: _recursive,
-        isReadable: widget.importer.isReadable,
+        isReadable: _isReadable,
         listDirectory: widget.importer.listDirectory,
         cancellation: scan.token,
         onProgress: (value) {
@@ -170,6 +293,8 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           item.path,
           hint: item.title,
           overrideTitles: item.manuallyEdited,
+          mode: _mode,
+          selectionLease: widget.referenceLease,
         );
         _completed.add(item.path);
         if (result.existing) {
@@ -183,6 +308,10 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         _failed++;
         _results[item.path] = switch (error) {
           ComicDocumentException() => error.message,
+          SourceException() when _mode == LocalImportMode.reference =>
+            sourceMessage(error),
+          FileSystemException() when _mode == LocalImportMode.reference =>
+            '无法读取原文件，请检查文件位置和访问权限',
           FileSystemException() => '无法读取或复制文件，请检查权限和剩余空间',
           _ => '导入失败，可重试此文件',
         };
@@ -312,9 +441,15 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   ],
                 ),
               ],
-              const Text(
-                '根据文件名、父目录和内嵌资料识别卷册；导入时读取 ComicInfo／MangaTag 资料，并为新系列匹配在线资料。',
-              ),
+              if (widget.referenceLease != null)
+                _ImportModePicker(
+                  mode: _mode,
+                  onChanged: busy || _completed.isNotEmpty ? null : _selectMode,
+                )
+              else
+                const Text(
+                  '根据文件名、父目录和内嵌资料识别卷册；导入时读取 ComicInfo／MangaTag 资料，并为新系列匹配在线资料。',
+                ),
               const SizedBox(height: 8),
               CupertinoSearchTextField(
                 placeholder: '筛选文件、系列或卷名',
