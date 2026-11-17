@@ -129,8 +129,8 @@ void main() {
       tester,
     ) async {
       await _mount(tester, count: 1, width: 280, scale: 2.5, dark: dark);
-      expect(_enabled(tester, false), isFalse);
-      expect(_enabled(tester, true), isFalse);
+      expect(_arrow(false), findsNothing);
+      expect(_arrow(true), findsNothing);
       expect(find.text('第 1 卷 · 漫画卷册'), findsOneWidget);
       expect(tester.getSize(find.byType(SeriesVolumeRail)).width, 280);
       expect(tester.takeException(), isNull);

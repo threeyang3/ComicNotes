@@ -60,7 +60,13 @@ void main() {
             .author,
         _mainAuthor,
       );
-      expect(find.textContaining('第 84 / 180 页'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SeriesDetailHeader),
+          matching: find.textContaining('第 84 / 180 页'),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('从北方的群山出发'), findsOneWidget);
       expect(
         tester
@@ -317,10 +323,10 @@ class _VisualFixture {
       ..setLiquidGlass(false)
       ..setStartupPage(AppStartupPage.library)
       ..setSeriesDetailStyle(SeriesDetailStyle.cinematic)
-      ..setSeriesVolumeLayout(SeriesVolumeLayout.galleryMedium)
+      ..setSeriesCinematicVolumeLayout(SeriesVolumeLayout.galleryMedium)
       ..setSeriesDescriptionPosition(SeriesInfoPosition.aboveVolumes)
       ..setSeriesResourceOverviewPosition(SeriesInfoPosition.belowVolumes)
-      ..setLibraryCoverWidth(160);
+      ..setMediaLibraryCoverWidth(160);
   }
 
   final Directory directory;

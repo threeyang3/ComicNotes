@@ -10,6 +10,7 @@ LibraryEntry _entry(
   String? publicationId,
   PublicationStatus status = PublicationStatus.unknown,
   DateTime? releaseDate,
+  int pageCount = 40,
   int added = 1,
   int? read,
   bool completed = false,
@@ -31,7 +32,7 @@ LibraryEntry _entry(
   document: Document(
     id: DocumentId(id),
     format: DocumentFormat.cbz,
-    pageCount: 40,
+    pageCount: pageCount,
     createdAt: DateTime.utc(2026, 1, added),
   ),
   readOverride: readOverride,
@@ -242,6 +243,97 @@ void main() {
   );
 
   test(
+    'manual read marks count once per unread publication without changing reading identity',
+    () {
+      final first = _entry('first', seriesId: 'A', publicationId: 'A-one');
+      final manuallyRead = _entry(
+        'marked-copy',
+        seriesId: 'A',
+        publicationId: 'A-one',
+        readOverride: true,
+      );
+      final summaries = summarizeSeries([
+        first,
+        manuallyRead,
+        _entry('B-first', seriesId: 'B', publicationId: 'B-one'),
+        _entry(
+          'B-marked-copy',
+          seriesId: 'B',
+          publicationId: 'B-one',
+          readOverride: true,
+        ),
+        _entry('B-second', seriesId: 'B', publicationId: 'B-two'),
+      ]);
+      final index = MediaLibraryIndex(summaries);
+      final completed = index
+          .select(
+            const MediaLibraryFilter(category: MediaLibraryCategory.completed),
+          )
+          .single;
+      expect(completed.summary.series.id, const SeriesId('A'));
+      expect(completed.progress, 1);
+      expect(completed.readingEntry, same(first));
+      expect(summaries.first.publications.single, same(first));
+      expect(first.readOverride, isNull);
+      expect(manuallyRead.progress, isNull);
+      final reading = index
+          .select(
+            const MediaLibraryFilter(category: MediaLibraryCategory.reading),
+          )
+          .single;
+      expect(reading.summary.series.id, const SeriesId('B'));
+      expect(reading.progress, .5);
+      expect(
+        index.select(
+          const MediaLibraryFilter(category: MediaLibraryCategory.unread),
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'unknown page counts keep started progress unknown but retain explicit read states',
+    () {
+      final unknown = _entry('A', pageCount: 0, read: 2);
+      final index = MediaLibraryIndex(
+        summarizeSeries([
+          unknown,
+          _entry('B', pageCount: 0, readOverride: true),
+          _entry('C', pageCount: 0, read: 3, readOverride: false),
+          _entry('known', seriesId: 'D', read: 1, completed: true),
+          _entry('unknown', seriesId: 'D', pageCount: 0, read: 4),
+          _entry('E', pageCount: 0),
+        ]),
+      );
+      final items = {
+        for (final item in index.select(const MediaLibraryFilter()))
+          item.summary.series.id.value: item,
+      };
+      expect(items['A']!.progress, isNull);
+      expect(items['A']!.readingEntry, same(unknown));
+      expect(items['A']!.started, isTrue);
+      expect(items['A']!.completed, isFalse);
+      expect(items['B']!.progress, 1);
+      expect(items['B']!.completed, isTrue);
+      expect(items['C']!.progress, 0);
+      expect(items['C']!.started, isFalse);
+      expect(items['D']!.progress, isNull);
+      expect(items['D']!.started, isTrue);
+      expect(items['E']!.progress, 0);
+      expect(items['E']!.started, isFalse);
+      expect(
+        _ids(
+          index.select(
+            const MediaLibraryFilter(category: MediaLibraryCategory.reading),
+          ),
+        ),
+        ['A', 'D'],
+      );
+    },
+  );
+
+  test(
     'rating and date sorting keep missing values last with stable identities',
     () {
       final data = <String, Map<String, dynamic>>{
@@ -298,6 +390,36 @@ void main() {
             .usesPersonalRating(true),
         isTrue,
       );
+    },
+  );
+
+  test(
+    'Chinese year and month dates stay filterable while invalid dates remain unknown',
+    () {
+      final dates = {
+        'year': '2004年',
+        'month': '2004年5月',
+        'spaced': '2004 年 12 月（首版）',
+        'valid-day': '2024年2月29日',
+        'invalid-day': '2024年2月30日',
+        'invalid-month': '2004年13月',
+      };
+      final index = MediaLibraryIndex(
+        summarizeSeries([for (final id in dates.keys) _entry(id)]),
+        metadataFor: (id) => {'releaseDate': dates[id]},
+      );
+      final items = {
+        for (final item in index.select(const MediaLibraryFilter()))
+          item.summary.series.id.value: item,
+      };
+      expect(items['year']!.publicationDate, DateTime.utc(2004));
+      expect(items['month']!.publicationDate, DateTime.utc(2004, 5));
+      expect(items['spaced']!.publicationDate, DateTime.utc(2004, 12));
+      expect(items['valid-day']!.publicationDate, DateTime.utc(2024, 2, 29));
+      expect(items['invalid-day']!.publicationDate, isNull);
+      expect(items['invalid-month']!.publicationDate, isNull);
+      expect(index.yearCounts, {2004: 3, 2024: 1});
+      expect(index.unlabelledYears, 2);
     },
   );
 

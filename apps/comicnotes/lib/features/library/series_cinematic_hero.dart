@@ -1,14 +1,18 @@
+import 'dart:math' as math;
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'library_macos_chrome.dart';
 import 'series_cover.dart';
+import 'series_volume_actions.dart';
 
-/// A single, bounded cover supplies the large artwork. Reading and metadata
-/// actions remain owned by the existing detail screen and enter through slots.
-/// There is no separate backdrop fetch, extraction, blur or animation.
+/// A compact, cover-led introduction to the existing series detail screen.
+/// The complete book cover shares its original loader and bounded decoding;
+/// reading and metadata actions remain owned by the caller through slots.
 class SeriesCinematicHero extends StatelessWidget {
   const SeriesCinematicHero({
     super.key,
@@ -35,184 +39,141 @@ class SeriesCinematicHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final base = palette.canvas;
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final compact = width < 720;
-        final inset = width < 480 ? 18.0 : (compact ? 24.0 : 36.0);
+        final inset = width < 650 ? CNSpace.md : CNSpace.xl;
+        final available = math.max(0.0, width - inset * 2);
+        final coverWidth = width >= 720
+            ? (available * .18).clamp(160.0, 208.0)
+            : (available * .26).clamp(80.0, 112.0);
+        final artworkWidth = math.min(coverWidth, available);
+        final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;
+        final minimumControlHeight = onManageCover == null
+            ? 0.0
+            : (touch ? 44.0 : 32.0) + CNSpace.xxs * 2;
+        final gap = width < 650 ? CNSpace.md : CNSpace.xl;
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final sideBySide =
+            available - coverWidth - gap >= 280 * math.max(1.0, scale);
         final hasArtwork = summary.publications.isNotEmpty;
+
         final artwork = hasArtwork
-            ? ComicCover(
-                key: ValueKey((summary.series.id, coverRefresh)),
-                document: seriesCoverEntry(summary).document,
-                title: summary.series.title,
-                seriesCover: seriesArtworkUri(summary),
-                applyFolderCover: summary.series.coverUri == null,
-                cache: covers,
-                cachedOnly: cachedOnly,
-                priority: CoverPriority.foreground,
-                fit: BoxFit.cover,
-                alignment: Alignment.topCenter,
+            ? SizedBox(
+                key: const ValueKey('series-cinematic-artwork'),
+                width: artworkWidth,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    // A panorama may be shorter than its manage button; only
+                    // reserve that control's height, never a banner's height.
+                    minHeight: math.min(
+                      minimumControlHeight,
+                      maximumArtworkHeight,
+                    ),
+                    maxHeight: maximumArtworkHeight,
+                  ),
+                  child: Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: CNRadius.card,
+                        child: ExcludeSemantics(
+                          child: ComicCover(
+                            key: ValueKey((summary.series.id, coverRefresh)),
+                            document: seriesCoverEntry(summary).document,
+                            title: summary.series.title,
+                            seriesCover: seriesArtworkUri(summary),
+                            applyFolderCover: summary.series.coverUri == null,
+                            cache: covers,
+                            cachedOnly: cachedOnly,
+                            priority: CoverPriority.foreground,
+                            adaptiveHeight: true,
+                            fit: BoxFit.contain,
+                            alignment: Alignment.topCenter,
+                          ),
+                        ),
+                      ),
+                      if (onManageCover != null)
+                        PositionedDirectional(
+                          top: CNSpace.xxs,
+                          end: CNSpace.xxs,
+                          child: Material(
+                            color: palette.surfaceElevated,
+                            borderRadius: CNRadius.control,
+                            child: IconButton(
+                              tooltip: '系列封面',
+                              onPressed: onManageCover,
+                              style: touch
+                                  ? seriesVolumeTouchStyle(context)
+                                  : usesMacLibraryChrome(context)
+                                  ? macLibraryIconStyle(
+                                      context,
+                                      size: const Size.square(32),
+                                    )
+                                  : CNCompactWindowToolbar.buttonStyle(context),
+                              icon: const Icon(CupertinoIcons.photo, size: 16),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               )
             : null;
 
-        Widget backdrop() => ExcludeSemantics(
-          child: IgnorePointer(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topRight,
-                      end: Alignment.bottomLeft,
-                      colors: [palette.selected, base],
-                    ),
-                  ),
-                ),
-                ?artwork,
-              ],
-            ),
-          ),
-        );
-
-        Widget manageCover() => IconButton(
-          tooltip: '系列封面',
-          onPressed: onManageCover,
-          style: IconButton.styleFrom(
-            minimumSize: const Size.square(44),
-            backgroundColor: base.withValues(alpha: .92),
-            foregroundColor: palette.textPrimary,
-            side: BorderSide(color: palette.separator.withValues(alpha: .7)),
-          ),
-          icon: const Icon(CupertinoIcons.photo, size: 18),
-        );
-
-        final text = Column(
+        Widget information() => Column(
           key: const ValueKey('series-cinematic-content'),
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             header,
             if (synopsis case final value?) ...[
-              const SizedBox(height: 18),
+              const SizedBox(height: CNSpace.md),
               value,
             ],
           ],
         );
-        final content = compact
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+
+        final content = artwork == null
+            ? information()
+            : sideBySide
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (hasArtwork)
-                    SizedBox(
-                      key: const ValueKey('series-cinematic-artwork'),
-                      height: (width * .55).clamp(176.0, 300.0),
-                      child: Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          backdrop(),
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                stops: const [0, .5, 1],
-                                colors: [
-                                  base.withValues(alpha: 0),
-                                  base.withValues(alpha: .05),
-                                  base,
-                                ],
-                              ),
-                            ),
-                          ),
-                          if (onManageCover != null)
-                            PositionedDirectional(
-                              top: 12,
-                              end: 12,
-                              child: manageCover(),
-                            ),
-                        ],
-                      ),
-                    ),
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(inset, 16, inset, 28),
-                    child: text,
-                  ),
+                  artwork,
+                  SizedBox(width: gap),
+                  Expanded(child: information()),
                 ],
               )
-            : Stack(
+            : Column(
+                key: const ValueKey('series-cinematic-content'),
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  PositionedDirectional(
-                    key: const ValueKey('series-cinematic-artwork'),
-                    top: 0,
-                    bottom: 0,
-                    end: 0,
-                    width: width * .64,
-                    child: backdrop(),
+                  // Reading remains before the artwork on narrow or large-text
+                  // layouts, instead of pushing it below a full-width image.
+                  header,
+                  const SizedBox(height: CNSpace.md),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      artwork,
+                      if (synopsis case final value?) ...[
+                        SizedBox(width: gap),
+                        Expanded(child: value),
+                      ],
+                    ],
                   ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: AlignmentDirectional.centerStart,
-                            end: AlignmentDirectional.centerEnd,
-                            stops: const [0, .34, .58, .86, 1],
-                            colors: [
-                              base,
-                              base,
-                              base.withValues(alpha: .84),
-                              base.withValues(alpha: .1),
-                              base.withValues(alpha: 0),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned.fill(
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            stops: const [0, .68, 1],
-                            colors: [
-                              base.withValues(alpha: 0),
-                              base.withValues(alpha: 0),
-                              base,
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: (width * .38).clamp(340.0, 480.0),
-                    ),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 36, inset, 36),
-                      child: SizedBox(width: width * .54 - inset, child: text),
-                    ),
-                  ),
-                  if (onManageCover != null && hasArtwork)
-                    PositionedDirectional(
-                      top: 16,
-                      end: 16,
-                      child: manageCover(),
-                    ),
                 ],
               );
         return ColoredBox(
-          color: base,
-          child: SizedBox(width: width, child: content),
+          color: palette.canvas,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(inset, CNSpace.lg, inset, CNSpace.lg),
+            child: content,
+          ),
         );
       },
     );

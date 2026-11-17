@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
+import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -115,6 +116,12 @@ void main() {
         find.byKey(const ValueKey('series-resource-overview')),
         findsNothing,
       );
+      await _style(tester, '画廊 · 小封面');
+      expect(
+        preferences.value.seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.gallerySmall,
+      );
+      expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
 
       await _tap(
         tester,
@@ -126,6 +133,11 @@ void main() {
         find.byType(SeriesVolumeRail),
       );
       expect(rail.itemCount, 10);
+      expect(rail.itemWidth, 104);
+      expect(
+        find.byKey(const ValueKey('series-cinematic-page-range')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(
           const ValueKey(('series-volume-caption', DocumentId('台版-1'))),
@@ -210,7 +222,13 @@ void main() {
         find.byWidgetPredicate((w) => w is CNPosterCard && w.title == _title),
       );
       expect(find.byType(SeriesCinematicHero), findsOneWidget);
-      expect(find.textContaining('第 8 / 20 页'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(SeriesDetailHeader),
+          matching: find.textContaining('第 8 / 20 页'),
+        ),
+        findsOneWidget,
+      );
       await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
       expect(opened, [documentId]);
       expect(find.byType(ComicReaderScreen), findsOneWidget);

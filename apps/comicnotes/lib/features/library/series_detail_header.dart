@@ -366,6 +366,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.activity,
     this.onManageCover,
     this.showCover = true,
+    this.showSources = true,
   });
 
   final SeriesSummary summary;
@@ -379,6 +380,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final Widget? activity;
   final VoidCallback? onManageCover;
   final bool showCover;
+  final bool showSources;
 
   @override
   Widget build(BuildContext context) {
@@ -407,7 +409,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        sources,
+        if (showSources) sources,
         ListenableBuilder(
           listenable: Listenable.merge([appPreferences]),
           builder: (context, _) =>

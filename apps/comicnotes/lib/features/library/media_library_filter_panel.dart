@@ -101,7 +101,10 @@ class MediaLibraryFilterPanel extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.only(top: 4, bottom: 4),
-          child: Row(
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               TextButton.icon(
                 key: const ValueKey('media-toggle-filters'),
@@ -118,10 +121,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
                   (filter.tag != null ||
                       filter.status != null ||
                       filter.year != null))
-                const Padding(
-                  padding: EdgeInsets.only(left: 6),
-                  child: Text('已筛选', style: TextStyle(fontSize: 11)),
-                ),
+                const Text('已筛选', style: TextStyle(fontSize: 11)),
             ],
           ),
         ),
@@ -300,7 +300,10 @@ class _MediaOption extends StatelessWidget {
               horizontal: prominent ? 16 : 12,
               vertical: 9,
             ),
-            minimumSize: const Size(44, 36),
+            minimumSize: Size(
+              44,
+              Theme.of(context).platform == TargetPlatform.iOS ? 44 : 32,
+            ),
             shape: const StadiumBorder(),
             textStyle: TextStyle(
               fontSize: prominent ? 14 : 12,

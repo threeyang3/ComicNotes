@@ -80,16 +80,53 @@ class MediaLibraryItem {
     this.personalRating,
     this.searchText,
   ) {
-    addedAt = summary.documents.fold(
-      summary.documents.first.document.createdAt,
-      (latest, entry) => entry.document.createdAt.isAfter(latest)
-          ? entry.document.createdAt
-          : latest,
-    );
+    var latestAdded = summary.documents.first.document.createdAt;
+    final progressPublications = <PublicationId>{};
+    final manuallyReadPublications = <PublicationId>{};
+    for (final entry in summary.documents) {
+      if (entry.document.createdAt.isAfter(latestAdded)) {
+        latestAdded = entry.document.createdAt;
+      }
+      if (entry.progress != null) {
+        progressPublications.add(entry.publication.id);
+      }
+      if (entry.readOverride == true) {
+        manuallyReadPublications.add(entry.publication.id);
+      }
+    }
+    addedAt = latestAdded;
     final publications = summary.publications;
-    completed = publications.isNotEmpty && publications.every((e) => e.isRead);
-    started = publications.any((entry) => entry.isRead || entry.isReading);
-    progress = summary.progress;
+    var readCount = 0;
+    var hasStarted = false;
+    var progressUnits = 0.0;
+    var unknownProgress = false;
+    for (final entry in publications) {
+      // Keep the preferred reading version's explicit unread override. Only
+      // publications with no reading record use a manual mark from another file.
+      final read =
+          entry.isRead ||
+          (!progressPublications.contains(entry.publication.id) &&
+              manuallyReadPublications.contains(entry.publication.id));
+      if (read) {
+        readCount++;
+        hasStarted = true;
+        progressUnits++;
+      } else if (entry.isReading) {
+        hasStarted = true;
+        if (entry.document.pageCount <= 0) {
+          unknownProgress = true;
+        } else {
+          progressUnits += entry.progressFraction;
+        }
+      }
+    }
+    completed = publications.isNotEmpty && readCount == publications.length;
+    started = hasStarted;
+    progress = unknownProgress
+        ? null
+        : publications.isEmpty
+        ? 0
+        : progressUnits / publications.length;
   }
 
   final SeriesSummary summary;
@@ -99,7 +136,7 @@ class MediaLibraryItem {
   final String searchText;
   late final DateTime addedAt;
   late final bool completed, started;
-  late final double progress;
+  late final double? progress;
   late final LibraryEntry coverEntry = seriesCoverEntry(summary);
   late final Uri? artworkUri = summary.series.coverUri?.scheme == 'file'
       ? summary.series.coverUri
@@ -256,16 +293,21 @@ double? _rating(Object? value) =>
     ? value.toDouble()
     : null;
 
+final _localizedPublicationDate = RegExp(
+  r'^(\d{4})\s*年(?:\s*(\d{1,2})\s*月(?:\s*(\d{1,2})\s*日?)?)?(?:$|\s|[（(])',
+);
+final _numericPublicationDate = RegExp(
+  r'^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:$|\s|[（(])',
+);
+
 DateTime? _publicationDate(Object? raw, Iterable<LibraryEntry> publications) {
   if (raw is String) {
-    final text = raw
-        .trim()
-        .replaceAll('年', '-')
-        .replaceAll('月', '-')
-        .replaceAll('日', '');
-    final match = RegExp(
-      r'^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:$|\s|[（(])',
-    ).firstMatch(text);
+    final text = raw.trim();
+    final match =
+        _localizedPublicationDate.firstMatch(text) ??
+        _numericPublicationDate.firstMatch(
+          text.replaceAll('年', '-').replaceAll('月', '-').replaceAll('日', ''),
+        );
     if (match != null) {
       final year = int.parse(match[1]!);
       final month = int.parse(match[2] ?? '1');

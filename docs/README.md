@@ -13,7 +13,7 @@
 | 在 Mac 或 iPad 安装测试版，开始读第一本漫画 | [开始使用](guide/getting-started.md) |
 | 了解漫笺的重点与已实现能力 | [功能地图](guide/features.md) |
 | 整理系列、卷册、版本与封面，调整阅读方式 | [书库与阅读](guide/library-and-reading.md) |
-| 使用可选的大图详情，按本地题材与年份浏览海报 | [媒体库与沉浸详情](guide/media-library-and-cinematic-detail.md) |
+| 使用完整封面与横向卷册详情，按本地题材与年份浏览馆藏 | [媒体库与沉浸详情](guide/media-library-and-cinematic-detail.md) |
 | 按版别浏览聚合目录、管理卷册元数据和章节 | [聚合目录与卷册元数据](guide/metadata-and-chapters.md) |
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
 | 在 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |

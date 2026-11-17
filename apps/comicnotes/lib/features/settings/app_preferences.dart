@@ -126,6 +126,7 @@ class AppPreferences {
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
+    this.mediaLibraryCoverWidth = 160,
     this.homeLayout = HomeLayout.coverShelves,
     this.homeCoverWidth = 160,
     this.showHomeComicTitles = true,
@@ -134,6 +135,8 @@ class AppPreferences {
     this.seriesDetailStyle = SeriesDetailStyle.classic,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
+    SeriesVolumeLayout seriesCinematicVolumeLayout =
+        SeriesVolumeLayout.galleryLarge,
     this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
@@ -154,7 +157,11 @@ class AppPreferences {
     this.libraryPreviewWidth = 0,
     this.automaticCacheLimitMiB = 0,
     this.shortcuts = const {},
-  });
+  }) : seriesCinematicVolumeLayout =
+           seriesCinematicVolumeLayout == SeriesVolumeLayout.gallerySmall ||
+               seriesCinematicVolumeLayout == SeriesVolumeLayout.galleryMedium
+           ? seriesCinematicVolumeLayout
+           : SeriesVolumeLayout.galleryLarge;
 
   final ThemeMode theme;
   final CNSkin skin;
@@ -174,6 +181,7 @@ class AppPreferences {
   static const defaultReaderControlsAutoHideSeconds = 3;
 
   final double libraryCoverWidth;
+  final double mediaLibraryCoverWidth;
   final HomeLayout homeLayout;
   final double homeCoverWidth;
   final bool showHomeComicTitles;
@@ -182,6 +190,7 @@ class AppPreferences {
   final SeriesDetailStyle seriesDetailStyle;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
+  final SeriesVolumeLayout seriesCinematicVolumeLayout;
   final SeriesVolumeLayout alternateSeriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
@@ -215,6 +224,7 @@ class AppPreferences {
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
+    double? mediaLibraryCoverWidth,
     HomeLayout? homeLayout,
     double? homeCoverWidth,
     bool? showHomeComicTitles,
@@ -223,6 +233,7 @@ class AppPreferences {
     SeriesDetailStyle? seriesDetailStyle,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
+    SeriesVolumeLayout? seriesCinematicVolumeLayout,
     SeriesVolumeLayout? alternateSeriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
@@ -253,6 +264,8 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
+    mediaLibraryCoverWidth:
+        mediaLibraryCoverWidth ?? this.mediaLibraryCoverWidth,
     homeLayout: homeLayout ?? this.homeLayout,
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
@@ -261,6 +274,8 @@ class AppPreferences {
     seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
+    seriesCinematicVolumeLayout:
+        seriesCinematicVolumeLayout ?? this.seriesCinematicVolumeLayout,
     alternateSeriesVolumeLayout:
         alternateSeriesVolumeLayout ?? this.alternateSeriesVolumeLayout,
     seriesDescriptionPosition:
@@ -308,6 +323,7 @@ class AppPreferences {
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
+    mediaLibraryCoverWidth: mediaLibraryCoverWidth,
     homeLayout: homeLayout,
     homeCoverWidth: homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles,
@@ -316,6 +332,7 @@ class AppPreferences {
     seriesDetailStyle: seriesDetailStyle,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
+    seriesCinematicVolumeLayout: seriesCinematicVolumeLayout,
     alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
@@ -389,6 +406,11 @@ class AppPreferences {
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
+    mediaLibraryCoverWidth: _readCoverWidth(
+      json.containsKey('mediaLibraryCoverWidth')
+          ? json['mediaLibraryCoverWidth']
+          : json['libraryCoverWidth'],
+    ),
     homeLayout:
         HomeLayout.values
             .where((value) => value.name == json['homeLayout'])
@@ -415,6 +437,7 @@ class AppPreferences {
             .where((value) => value.name == json['seriesVolumeLayout'])
             .firstOrNull ??
         SeriesVolumeLayout.adaptive,
+    seriesCinematicVolumeLayout: _readCinematicVolumeLayout(json),
     alternateSeriesVolumeLayout:
         SeriesVolumeLayout.values
             .where((value) => value.name == json['alternateSeriesVolumeLayout'])
@@ -566,6 +589,22 @@ class AppPreferences {
       ? value
       : defaultReaderControlsAutoHideSeconds;
 
+  static SeriesVolumeLayout _readCinematicVolumeLayout(
+    Map<String, dynamic> json,
+  ) {
+    // Earlier cinematic details shared the classic layout's gallery size.
+    final value = json.containsKey('seriesCinematicVolumeLayout')
+        ? json['seriesCinematicVolumeLayout']
+        : json['seriesVolumeLayout'];
+    return SeriesVolumeLayout.values
+            .where(
+              (layout) =>
+                  layout.galleryCoverWidth != null && layout.name == value,
+            )
+            .firstOrNull ??
+        SeriesVolumeLayout.galleryLarge;
+  }
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     if (shortcuts.isNotEmpty)
@@ -584,6 +623,7 @@ class AppPreferences {
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
+    'mediaLibraryCoverWidth': mediaLibraryCoverWidth,
     'homeLayout': homeLayout.name,
     'homeCoverWidth': homeCoverWidth,
     'showHomeComicTitles': showHomeComicTitles,
@@ -592,6 +632,7 @@ class AppPreferences {
     'seriesDetailStyle': seriesDetailStyle.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
+    'seriesCinematicVolumeLayout': seriesCinematicVolumeLayout.name,
     'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
@@ -691,10 +732,17 @@ class AppPreferencesStore extends ChangeNotifier {
   void setLibraryCoverWidth(double value) => _save(
     _value.copyWith(libraryCoverWidth: AppPreferences._readCoverWidth(value)),
   );
+  void setMediaLibraryCoverWidth(double value) => _save(
+    _value.copyWith(
+      mediaLibraryCoverWidth: AppPreferences._readCoverWidth(value),
+    ),
+  );
   void setSeriesVolumeCountMode(SeriesVolumeCountMode value) =>
       _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesDetailStyle(SeriesDetailStyle value) =>
       _save(_value.copyWith(seriesDetailStyle: value));
+  void setSeriesCinematicVolumeLayout(SeriesVolumeLayout value) =>
+      _save(_value.copyWith(seriesCinematicVolumeLayout: value));
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
@@ -799,6 +847,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
+        next.mediaLibraryCoverWidth == _value.mediaLibraryCoverWidth &&
         next.homeLayout == _value.homeLayout &&
         next.homeCoverWidth == _value.homeCoverWidth &&
         next.showHomeComicTitles == _value.showHomeComicTitles &&
@@ -807,6 +856,8 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesDetailStyle == _value.seriesDetailStyle &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
+        next.seriesCinematicVolumeLayout ==
+            _value.seriesCinematicVolumeLayout &&
         next.alternateSeriesVolumeLayout ==
             _value.alternateSeriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&

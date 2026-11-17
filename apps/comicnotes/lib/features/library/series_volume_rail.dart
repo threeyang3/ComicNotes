@@ -107,87 +107,100 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
     final leftAvailable = rtl ? _canForward : _canBack;
     final rightAvailable = rtl ? _canBack : _canForward;
     final style = macLibraryIconStyle(context, size: Size.square(controlSize));
-    return SizedBox(
-      height: widget.itemHeight + 16 + controlSize,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: widget.itemHeight + 12,
-            child: NotificationListener<ScrollMetricsNotification>(
-              onNotification: (notification) {
-                if (notification.depth == 0) _scheduleControls();
-                return false;
-              },
-              child: ScrollConfiguration(
-                behavior: ScrollConfiguration.of(
-                  context,
-                ).copyWith(scrollbars: false),
-                child: Scrollbar(
-                  controller: _scroll,
-                  thumbVisibility: true,
-                  interactive: true,
-                  thickness: 4,
-                  radius: const Radius.circular(2),
-                  scrollbarOrientation: ScrollbarOrientation.bottom,
-                  notificationPredicate: (notification) =>
-                      notification.depth == 0,
-                  child: ListView.builder(
-                    controller: _scroll,
-                    primary: false,
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.only(bottom: 12),
-                    scrollCacheExtent: ScrollCacheExtent.pixels(
-                      widget.itemWidth + _gap,
-                    ),
-                    itemExtent: widget.itemWidth + _gap,
-                    itemCount: widget.itemCount,
-                    itemBuilder: (context, index) => Padding(
-                      padding: const EdgeInsets.only(right: _gap),
-                      child: SizedBox(
-                        width: widget.itemWidth,
-                        height: widget.itemHeight,
-                        child: widget.itemBuilder(context, index),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final overflows =
+            widget.itemCount * (widget.itemWidth + _gap) >
+            constraints.maxWidth + .5;
+        return SizedBox(
+          height: widget.itemHeight + 12 + (overflows ? 4 + controlSize : 0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: widget.itemHeight + 12,
+                child: NotificationListener<ScrollMetricsNotification>(
+                  onNotification: (notification) {
+                    if (notification.depth == 0) _scheduleControls();
+                    return false;
+                  },
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: Scrollbar(
+                      controller: _scroll,
+                      thumbVisibility: true,
+                      interactive: true,
+                      thickness: 4,
+                      radius: const Radius.circular(2),
+                      scrollbarOrientation: ScrollbarOrientation.bottom,
+                      notificationPredicate: (notification) =>
+                          notification.depth == 0,
+                      child: ListView.builder(
+                        controller: _scroll,
+                        primary: false,
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.only(bottom: 12),
+                        scrollCacheExtent: ScrollCacheExtent.pixels(
+                          widget.itemWidth + _gap,
+                        ),
+                        itemExtent: widget.itemWidth + _gap,
+                        itemCount: widget.itemCount,
+                        itemBuilder: (context, index) => Padding(
+                          padding: const EdgeInsets.only(right: _gap),
+                          child: SizedBox(
+                            width: widget.itemWidth,
+                            height: widget.itemHeight,
+                            child: widget.itemBuilder(context, index),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            textDirection: TextDirection.ltr,
-            mainAxisAlignment: MainAxisAlignment.end,
-            spacing: 4,
-            children: [
-              IconButton(
-                key: const ValueKey('series-volume-rail-back'),
-                tooltip: '向左浏览卷册',
-                style: style,
-                onPressed: leftAvailable ? () => _move(rtl ? 1 : -1) : null,
-                icon: Icon(
-                  CupertinoIcons.chevron_left,
-                  size: 16,
-                  color: leftAvailable ? palette.textSecondary : null,
+              if (overflows) ...[
+                const SizedBox(height: 4),
+                Row(
+                  textDirection: TextDirection.ltr,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  spacing: 4,
+                  children: [
+                    IconButton(
+                      key: const ValueKey('series-volume-rail-back'),
+                      tooltip: '向左浏览卷册',
+                      style: style,
+                      onPressed: leftAvailable
+                          ? () => _move(rtl ? 1 : -1)
+                          : null,
+                      icon: Icon(
+                        CupertinoIcons.chevron_left,
+                        size: 16,
+                        color: leftAvailable ? palette.textSecondary : null,
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('series-volume-rail-forward'),
+                      tooltip: '向右浏览卷册',
+                      style: style,
+                      onPressed: rightAvailable
+                          ? () => _move(rtl ? -1 : 1)
+                          : null,
+                      icon: Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 16,
+                        color: rightAvailable ? palette.textSecondary : null,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              IconButton(
-                key: const ValueKey('series-volume-rail-forward'),
-                tooltip: '向右浏览卷册',
-                style: style,
-                onPressed: rightAvailable ? () => _move(rtl ? -1 : 1) : null,
-                icon: Icon(
-                  CupertinoIcons.chevron_right,
-                  size: 16,
-                  color: rightAvailable ? palette.textSecondary : null,
-                ),
-              ),
+              ],
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

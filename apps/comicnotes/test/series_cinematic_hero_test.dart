@@ -14,9 +14,14 @@ import 'package:image/image.dart' as img;
 
 void main() {
   for (final dark in [false, true]) {
-    for (final width in [360.0, 1100.0]) {
+    for (final (width, scale) in [
+      (360.0, 1.0),
+      (360.0, 2.0),
+      (1100.0, 1.0),
+      (1100.0, 2.0),
+    ]) {
       testWidgets(
-        'cinematic details retain actions and fit large text ($dark, $width)',
+        'cover-led details retain actions at $width / $scale (dark=$dark)',
         (tester) async {
           _viewport(tester, Size(width, 700));
           final summary = _summary();
@@ -24,7 +29,7 @@ void main() {
           await tester.pumpWidget(
             _host(
               dark: dark,
-              scale: 1.5,
+              scale: scale,
               child: Column(
                 children: [
                   SeriesCinematicHero(
@@ -53,10 +58,35 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.byType(ComicCover), findsOneWidget);
+          final cover = tester.widget<ComicCover>(find.byType(ComicCover));
+          expect(cover.fit, BoxFit.contain);
+          expect(cover.adaptiveHeight, isTrue);
+          final artwork = tester.getRect(
+            find.byKey(const ValueKey('series-cinematic-artwork')),
+          );
+          expect(
+            artwork.width,
+            width < 720
+                ? inInclusiveRange(80, 112)
+                : inInclusiveRange(160, 208),
+          );
+          if (width < 720) {
+            expect(
+              tester.getTopLeft(find.text('继续阅读')).dy,
+              lessThan(artwork.top),
+            );
+          } else {
+            expect(
+              tester.getTopLeft(find.text(summary.series.title)).dx,
+              greaterThan(artwork.right),
+            );
+          }
           expect(find.byType(BackdropFilter), findsNothing);
           expect(find.text('已有作品链接'), findsOneWidget);
           expect(find.text('已有个人记录'), findsOneWidget);
           expect(tester.takeException(), isNull);
+          await tester.ensureVisible(find.byTooltip('系列封面'));
+          await tester.pumpAndSettle();
           await tester.tap(find.byTooltip('系列封面'));
           expect(coverChanges, 1);
           final read = find.text('继续阅读');
@@ -156,8 +186,102 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final (label, sourceWidth, sourceHeight) in [
+    ('portrait', 1200, 1800),
+    ('landscape', 1800, 1200),
+    ('long strip', 120, 3600),
+    ('wide panorama', 3600, 120),
+  ]) {
+    testWidgets('$label artwork stays complete in a bounded compact header', (
+      tester,
+    ) async {
+      _viewport(tester, const Size(1100, 700));
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('manjian-full-cover-'),
+      ))!;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        PaintingBinding.instance.imageCache.clear();
+        PaintingBinding.instance.imageCache.clearLiveImages();
+        await dir.delete(recursive: true);
+      });
+      final file = (await tester.runAsync(() async {
+        final original = img.Image(width: sourceWidth, height: sourceHeight);
+        img.fill(original, color: img.ColorRgb8(30, 80, 96));
+        img.fillRect(
+          original,
+          x1: 0,
+          y1: 0,
+          x2: original.width - 1,
+          y2: original.height ~/ 5,
+          color: img.ColorRgb8(240, 195, 120),
+        );
+        img.fillRect(
+          original,
+          x1: 0,
+          y1: original.height * 4 ~/ 5,
+          x2: original.width - 1,
+          y2: original.height - 1,
+          color: img.ColorRgb8(180, 120, 145),
+        );
+        return File(
+          '${dir.path}/cover.png',
+        ).writeAsBytes(img.encodePng(original));
+      }))!;
+      final summary = _summary(cover: file.uri);
+      var reads = 0, coverChanges = 0;
+      await tester.pumpWidget(
+        _host(
+          child: SeriesCinematicHero(
+            summary: summary,
+            header: SeriesDetailHeader(
+              summary: summary,
+              headlineSize: 30,
+              onContinue: () => reads++,
+            ),
+            onManageCover: () => coverChanges++,
+            synopsis: const Text('简介跟随实际内容高度。'),
+          ),
+        ),
+      );
+      await _resolveImage(tester);
+      final render = tester.renderObject<RenderImage>(find.byType(RawImage));
+      final aspect = sourceWidth / sourceHeight;
+      final decoded = render.image!;
+      expect(render.fit, BoxFit.contain);
+      expect(render.alignment, Alignment.topCenter);
+      // The decoder may round the short edge down by less than one pixel.
+      final aspectError = aspect >= 1
+          ? (decoded.width / aspect - decoded.height).abs()
+          : (decoded.height * aspect - decoded.width).abs();
+      expect(aspectError, lessThanOrEqualTo(1));
+      final artwork = tester.getSize(
+        find.byKey(const ValueKey('series-cinematic-artwork')),
+      );
+      expect(artwork.height, lessThanOrEqualTo(artwork.width * 1.5 + .01));
+      if (aspect >= 1) {
+        expect(artwork.height, lessThan(artwork.width));
+      }
+      expect(decoded.width, lessThanOrEqualTo(256));
+      expect(decoded.height, lessThanOrEqualTo(384));
+      expect(find.byType(ComicCover), findsOneWidget);
+      expect(
+        tester.getSize(find.byType(SeriesCinematicHero)).height,
+        lessThan(aspect < 1 ? 400 : 320),
+        reason: 'Artwork follows its aspect ratio without a banner minimum',
+      );
+      expect(find.text('继续阅读').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('继续阅读'));
+      expect(reads, 1);
+      expect(find.byTooltip('系列封面').hitTestable(), findsOneWidget);
+      await tester.tap(find.byTooltip('系列封面'));
+      expect(coverChanges, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
-    'cropped hero cover keeps the existing decode ceiling and cache',
+    'full-cover placement keeps the existing decode ceiling and cache',
     (tester) async {
       _viewport(tester, const Size(2400, 2600));
       final dir = (await tester.runAsync(
@@ -173,7 +297,7 @@ void main() {
           '${dir.path}/poster.png',
         ).writeAsBytes(img.encodePng(img.Image(width: 1200, height: 1800))),
       ))!;
-      Widget cover({bool cropped = false}) => MaterialApp(
+      Widget cover({bool aligned = false}) => MaterialApp(
         home: Scaffold(
           body: SizedBox(
             width: 2000,
@@ -182,8 +306,8 @@ void main() {
               document: _summary().documents.single.document,
               title: '已有封面',
               seriesCover: file.uri,
-              fit: cropped ? BoxFit.cover : BoxFit.contain,
-              alignment: cropped ? Alignment.topCenter : null,
+              fit: BoxFit.contain,
+              alignment: aligned ? Alignment.bottomCenter : null,
             ),
           ),
         ),
@@ -195,11 +319,11 @@ void main() {
       try {
         expect(render.fit, BoxFit.contain);
         expect([first.width, first.height], [1024, 1536]);
-        await tester.pumpWidget(cover(cropped: true));
+        await tester.pumpWidget(cover(aligned: true));
         await tester.pumpAndSettle();
         render = tester.renderObject<RenderImage>(find.byType(RawImage));
-        expect(render.fit, BoxFit.cover);
-        expect(render.alignment, Alignment.topCenter);
+        expect(render.fit, BoxFit.contain);
+        expect(render.alignment, Alignment.bottomCenter);
         expect(render.image!.isCloneOf(first), isTrue);
         expect(tester.takeException(), isNull);
       } finally {
@@ -231,12 +355,13 @@ void _viewport(WidgetTester tester, Size size) {
   addTearDown(tester.view.resetPhysicalSize);
 }
 
-SeriesSummary _summary() {
+SeriesSummary _summary({Uri? cover}) {
   final series = Series(
     id: const SeriesId('cinematic-series'),
     title: '穿过长夜与山海之后我们仍将相遇：一部拥有较长标题的漫画作品',
     originalTitle: '夜と山海を越えて、また会いましょう',
     author: '保留完整作者姓名',
+    coverUri: cover,
   );
   return summarizeSeries([
     LibraryEntry(

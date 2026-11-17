@@ -46,7 +46,11 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
 import '../discovery/series_metadata_panel.dart'
-    show BangumiSubjectLink, SeriesCredits, SeriesMetadataAction;
+    show
+        BangumiSubjectLink,
+        SeriesCredits,
+        SeriesMetadataAction,
+        SeriesMetadataPanel;
 import '../discovery/wikipedia_publication_panel.dart';
 import 'series_related_links_bar.dart';
 import 'series_detail_header.dart';
@@ -74,6 +78,8 @@ import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
 import 'media_library_screen.dart';
+import 'media_library_snapshot.dart';
+import 'media_library_view_state.dart';
 import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
 import '../settings/app_shortcuts.dart';
@@ -147,8 +153,7 @@ import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kIsWeb, setEquals;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
 
 class LibraryScreen extends StatefulWidget {
@@ -507,16 +512,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _iCloudLibraryRevision = 0;
   int _iCloudNotesRevision = 0;
   int _agentNotesRevision = 0;
-  int _mediaMetadataRevision = 0;
-  int? _mediaMetadataLoadedRevision;
-  Object? _mediaMetadataStore;
-  Set<String> _mediaMetadataSeriesIds = {};
-  Map<String, Map<String, dynamic>> _mediaMetadata = {};
+  MediaLibrarySnapshot? _mediaSnapshot;
+  final _mediaViewState = MediaLibraryViewState();
+  BangumiAccount? _mediaPersonalAccount;
+  int _mediaPersonalRevision = 0;
   late final _mediaMetadataFor = _readMediaMetadata;
   late final _mediaPersonalRatingFor = _readMediaPersonalRating;
   late final _mediaPersonalTagsFor = _readMediaPersonalTags;
 
-  Map<String, dynamic>? _readMediaMetadata(String id) => _mediaMetadata[id];
+  Map<String, dynamic>? _readMediaMetadata(String id) =>
+      _mediaSnapshot?.metadataFor(id);
 
   num? _readMediaPersonalRating(int id) =>
       _bangumi?.cachedCollection(id)?.rating;
@@ -524,19 +529,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
   List<String>? _readMediaPersonalTags(int id) =>
       _bangumi?.cachedCollection(id)?.tags;
 
-  List<SeriesSummary> _mediaSeries(List<LibraryEntry> entries) {
-    final summaries = summarizeSeries(entries);
-    final ids = {for (final summary in summaries) summary.series.id.value};
+  MediaLibrarySnapshotData _readMediaSnapshot() {
     final store = widget.sources?.discovery?.store;
-    if (_mediaMetadataLoadedRevision != _mediaMetadataRevision ||
-        !identical(store, _mediaMetadataStore) ||
-        !setEquals(ids, _mediaMetadataSeriesIds)) {
-      _mediaMetadata = store?.metadataForSeries(ids) ?? {};
-      _mediaMetadataStore = store;
-      _mediaMetadataSeriesIds = ids;
-      _mediaMetadataLoadedRevision = _mediaMetadataRevision;
+    if (_mediaSnapshot == null ||
+        !identical(_mediaSnapshot!.catalog, _catalog) ||
+        !identical(_mediaSnapshot!.metadataStore, store)) {
+      _releaseMediaSnapshot();
+      _mediaSnapshot = MediaLibrarySnapshot(
+        catalog: _catalog,
+        metadataStore: store,
+        onChanged: _refreshMediaSnapshot,
+      );
+      _mediaPersonalAccount = _bangumi;
+      _mediaPersonalAccount?.addListener(_refreshMediaPersonal);
+      _mediaPersonalRevision++;
     }
-    return summaries;
+    return _mediaSnapshot!.read();
+  }
+
+  void _releaseMediaSnapshot() {
+    _mediaPersonalAccount?.removeListener(_refreshMediaPersonal);
+    _mediaPersonalAccount = null;
+    _mediaSnapshot?.dispose();
+    _mediaSnapshot = null;
+  }
+
+  bool get _mediaVisible =>
+      _filter == '媒体库' && ModalRoute.of(context)?.isCurrent != false;
+
+  void _refreshMediaSnapshot() {
+    if (mounted && _mediaVisible) setState(() {});
+  }
+
+  void _refreshMediaPersonal() {
+    if (!mounted || _mediaPersonalAccount?.busy == true) return;
+    _mediaPersonalRevision++;
+    if (_mediaVisible) setState(() {});
   }
 
   final _storageRevision = ValueNotifier(0);
@@ -627,8 +655,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _startupRestorePending =
         _appPreferences.value.startupPage == AppStartupPage.lastRead;
     widget.preparations?.addListener(_refreshPreparation);
-    widget.sources?.discovery?.addListener(_refreshMediaMetadata);
-    _bangumi?.addListener(_refreshMediaMetadata);
+    widget.sources?.discovery?.addListener(_refreshPreparation);
     _readingSyncRevision = widget.readingProgressSync?.revision ?? 0;
     widget.readingProgressSync?.addListener(_readingProgressSynced);
     _uploadBindingRevision = widget.baiduImportUpload?.bindingRevision ?? 0;
@@ -737,11 +764,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _refreshPreparation() {
-    if (mounted) setState(() {});
-  }
-
-  void _refreshMediaMetadata() {
-    if (mounted) setState(() => _mediaMetadataRevision++);
+    if (!mounted) return;
+    // Scan/preparation status alone does not alter media cards. SQLite row
+    // updates invalidate their snapshot, including preparation errors/results.
+    if (_filter == '媒体库' &&
+        (_catalog is SqliteLibraryCatalog || !_mediaVisible)) {
+      return;
+    }
+    setState(() {});
   }
 
   void _readingProgressSynced() {
@@ -785,6 +815,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _refreshStorage() {
     if (!mounted) return;
     _storageRevision.value++;
+    if (_filter == '媒体库' && !_mediaVisible) return;
     setState(() {});
   }
 
@@ -823,8 +854,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     unawaited(_agentLinks?.cancel());
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
-    widget.sources?.discovery?.removeListener(_refreshMediaMetadata);
-    _bangumi?.removeListener(_refreshMediaMetadata);
+    widget.sources?.discovery?.removeListener(_refreshPreparation);
+    _releaseMediaSnapshot();
     widget.readingProgressSync?.removeListener(_readingProgressSynced);
     widget.baiduImportUpload?.removeListener(_baiduBindingsChanged);
     widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
@@ -1017,6 +1048,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _globalSearch.focusNode.unfocus();
     }
     if (_filter != '搜索' && value == '搜索') _beforeSearch = _filter;
+    if (_filter == '媒体库' && value != '媒体库') _releaseMediaSnapshot();
     setState(() {
       _filter = value;
       _readingFilter = reading;
@@ -1125,6 +1157,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     // Each destination derives only the catalog data it displays in this build.
     late final allEntries = _catalog.browseEntries;
+    late final media = _readMediaSnapshot();
     late final storage = LibraryStorage(allEntries, offline: widget.offline);
     late final wantToRead = _catalog.wantToReadSeriesIds;
     final navigation = _navigation;
@@ -1420,23 +1453,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '媒体库'
                     ? MediaLibraryScreen(
+                        key: ValueKey(_mediaViewState),
+                        viewState: _mediaViewState,
                         pageTools: pageTools,
-                        series: _mediaSeries(allEntries),
-                        wantToRead: wantToRead,
+                        series: media.series,
+                        wantToRead: media.wantToRead,
                         metadataFor: _mediaMetadataFor,
                         personalRatingFor: _mediaPersonalRatingFor,
                         personalTagsFor: _mediaPersonalTagsFor,
-                        metadataRevision: (
-                          _mediaMetadataRevision,
-                          _mediaMetadataStore,
-                        ),
+                        metadataRevision: media.metadataRevision,
+                        personalRevision: _mediaPersonalRevision,
                         preferences: _appPreferences.value,
                         covers: _covers,
                         onShowSeries: _showSeries,
                         onRead: _openEntry,
                         onToggleWantToRead: (summary) =>
                             _toggleWantToRead(summary.series.id),
-                        onCoverWidthChanged: _setCoverWidth,
+                        onCoverWidthChanged: _setMediaCoverWidth,
                         opening: _opening,
                       )
                     : _filter == '主页'
@@ -2020,6 +2053,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _setCoverWidth(double value) {
     try {
       _appPreferences.setLibraryCoverWidth(value);
+    } catch (_) {
+      _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+    }
+  }
+
+  void _setMediaCoverWidth(double value) {
+    try {
+      _appPreferences.setMediaLibraryCoverWidth(value);
     } catch (_) {
       _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
     }
@@ -5540,10 +5581,9 @@ class _SeriesDetailScreen extends StatelessWidget {
       appPreferences.value.seriesDetailStyle == SeriesDetailStyle.cinematic;
 
   SeriesVolumeLayout get _volumeLayout {
-    final selected = appPreferences.value.seriesVolumeLayout;
-    return _cinematic && selected.galleryCoverWidth == null
-        ? SeriesVolumeLayout.galleryLarge
-        : selected;
+    return _cinematic
+        ? appPreferences.value.seriesCinematicVolumeLayout
+        : appPreferences.value.seriesVolumeLayout;
   }
 
   @override
@@ -5781,19 +5821,28 @@ class _SeriesDetailScreen extends StatelessWidget {
                 final railInset = iPad ? 12.0 : 16.0;
                 final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
                 final headerContent = SeriesDetailHeader(
-                  headlineSize: cinematic ? (compact ? 28 : 38) : null,
+                  headlineSize: cinematic ? (compact ? 26 : 30) : null,
                   metadataSummary: cinematic
-                      ? SeriesCredits(
-                          author: summary.series.author,
-                          publisher: {
-                            for (final entry in summary.documents)
-                              if (entry.editionPublisher?.trim()
-                                  case final String publisher
-                                  when publisher.isNotEmpty)
-                                publisher,
-                          }.join(' · '),
-                          onBrowseAuthor: onBrowseAuthor,
-                        )
+                      ? discovery != null
+                            ? SeriesMetadataPanel(
+                                model: discovery!,
+                                seriesId: summary.series.id.value,
+                                title: summary.series.title,
+                                author: summary.series.author,
+                                onBrowseAuthor: onBrowseAuthor,
+                                appPreferences: appPreferences,
+                                relatedLinks: relatedLinks,
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SeriesCredits(
+                                    author: summary.series.author,
+                                    onBrowseAuthor: onBrowseAuthor,
+                                  ),
+                                  ?relatedLinks,
+                                ],
+                              )
                       : null,
                   wantToRead: wantToRead,
                   onToggleWantToRead: onToggleWantToRead,
@@ -5830,6 +5879,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   summary: summary,
                   compact: compact,
                   showCover: !cinematic,
+                  showSources: !cinematic,
                   readingEditions: resourceOverview.editions,
                   covers: covers,
                   key: ValueKey(coverRefresh),
@@ -6445,7 +6495,11 @@ class _SeriesDetailScreen extends StatelessWidget {
           icon: CupertinoIcons.slider_horizontal_3,
           onSelected: (value) => saveDisplaySetting(() {
             if (value is SeriesVolumeLayout) {
-              appPreferences.setSeriesVolumeLayout(value);
+              if (_cinematic) {
+                appPreferences.setSeriesCinematicVolumeLayout(value);
+              } else {
+                appPreferences.setSeriesVolumeLayout(value);
+              }
             } else if (value is SeriesDetailStyle) {
               appPreferences.setSeriesDetailStyle(value);
             } else if (value is int) {
@@ -6668,6 +6722,15 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ],
               ),
             ),
+          if (_cinematic && groups.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${groups[activeGroup].label} · 第 ${activeGroup + 1} / ${groups.length} 组',
+                key: const ValueKey('series-cinematic-page-range'),
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
+            ),
           ?selection.actionBar,
         ],
       ),
@@ -6797,7 +6860,8 @@ double _volumeGalleryTagHeight(BuildContext context) =>
 double _cinematicGalleryCaptionHeight(BuildContext context) =>
     _volumeGalleryTagHeight(context) +
     MediaQuery.textScalerOf(context).scale(12) * 1.3 * 2 +
-    6;
+    MediaQuery.textScalerOf(context).scale(11) * 1.3 +
+    9;
 
 double _iPadGalleryCaptionHeight(BuildContext context) => math.max(
   44,
@@ -6914,6 +6978,17 @@ class _SeriesVolumeRow extends StatelessWidget {
     final currentPage = !preparing && savedPage != null && pageCount > 0
         ? (savedPage + 1).clamp(1, pageCount)
         : null;
+    late final cinematicPosition = unavailable
+        ? '暂不可读'
+        : entry.isRead
+        ? '已读${pageCount > 0 ? ' · $pageCount 页' : ''}'
+        : entry.hasResumePosition && savedPage != null
+        ? pageCount > 0
+              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount 页'
+              : '第 ${savedPage + 1} 页 · 总页数未知'
+        : pageCount > 0
+        ? '未读 · $pageCount 页'
+        : '未读 · 页数未知';
     final details = [
       if (touch || tinted) readingStatus,
       if (touch && !unavailable && (imported || downloaded)) '离线可读',
@@ -7157,6 +7232,24 @@ class _SeriesVolumeRow extends StatelessWidget {
                           ),
                         ),
                         const Spacer(),
+                        Tooltip(
+                          message: cinematicPosition,
+                          child: Text(
+                            cinematicPosition,
+                            key: ValueKey((
+                              'series-volume-position',
+                              entry.document.id,
+                            )),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              height: 1.3,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 3),
                         EditionTags.labels(editions, compact: true),
                       ],
                     ),
