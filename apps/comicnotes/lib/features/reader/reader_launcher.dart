@@ -1178,13 +1178,18 @@ class ReaderLauncher {
             : null,
         showOpeningIndicator: showOpeningIndicator,
         onCancelOpening: onCancelOpening,
-        chapterProvider: catalog is SqliteLibraryCatalog
+        chapterProvider:
+            catalog is SqliteLibraryCatalog &&
+                entry.document.format != DocumentFormat.remotePages
             ? () => editorialReaderChapters(
                 catalog as SqliteLibraryCatalog,
                 opened,
               )
             : null,
-        onEditDocument: preview == null && catalog is SqliteLibraryCatalog
+        onEditDocument:
+            preview == null &&
+                catalog is SqliteLibraryCatalog &&
+                entry.document.format != DocumentFormat.remotePages
             ? (page, turns) async {
                 try {
                   if (!isCurrentVolume()) return null;

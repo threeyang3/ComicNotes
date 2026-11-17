@@ -22,6 +22,9 @@ import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
+import '../catalogs/online_catalog_service.dart';
+import '../catalogs/online_catalog_screen.dart';
+import '../catalogs/online_catalog_dialogs.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -1454,6 +1457,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? SourcesScreen(
                         pageTools: pageTools,
                         controller: widget.sources!,
+                        onOnlineCatalogs:
+                            OnlineCatalogService.maybeOf(_catalog) == null
+                            ? null
+                            : _openOnlineCatalogs,
                         onSettings:
                             widget.onAccounts ??
                             () => _openSettings(
@@ -3584,6 +3591,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   bool _shouldShowFileLocations(LibraryEntry entry) =>
+      OnlineCatalogService.maybeOf(_catalog)?.ownsDocument(entry.document.id) !=
+          true &&
       _fileAvailability(entry) != LibraryFileAvailability.readable &&
       !_canRelocateMissingRemote(entry);
 
@@ -3816,6 +3825,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return false;
   }
 
+  Future<void> _openOnlineCatalogs() async {
+    final online = OnlineCatalogService.maybeOf(_catalog);
+    if (online == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => OnlineCatalogScreen(
+          service: online,
+          onDownloads: _openDownloadQueue,
+          onRead: (request) async {
+            final entry = _catalog.browseDocument(request.documentId);
+            if (mounted && entry != null) {
+              await _openEntry(entry, targetPageIndex: request.pageIndex);
+            }
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -3842,6 +3871,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final request = _openingRequest = CancellationController();
     if (restoreAtStartup) _startupRestoreNavigation = navigation;
     Future<bool> Function()? closeForSource;
+    DocumentId? catalogNewVersion;
+    var readerShown = false;
     final preparations = widget.preparations;
     await ReaderLauncher(
       preferences: _readerPreferences,
@@ -3864,6 +3895,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       entry.document.id,
       openingCancellation: request,
       onReaderShown: () {
+        readerShown = true;
         if (identical(_openingRequest, request)) _openingRequest = null;
         onReaderShown?.call();
       },
@@ -3883,6 +3915,64 @@ class _LibraryScreenState extends State<LibraryScreen> {
         // reader is shown, later user-initiated volume changes keep recovery.
         if (_startupRestoreNavigation == navigation) return false;
         bool isCurrent() => mounted && navigation == _navigation;
+        final online = OnlineCatalogService.maybeOf(_catalog);
+        if (online?.ownsDocument(entry.document.id) == true &&
+            isCatalogContentChanged(error)) {
+          if (readerShown) {
+            // A failed in-reader volume switch keeps the current reader and
+            // its draft alive. Do not schedule a surprise open when it closes.
+            _showMessage('在线文件版本已变化，旧记录已保留。请从在线书库详情确认新的阅读版本。');
+            return false;
+          }
+          final resource = online!.store.resourceForDocument(entry.document.id);
+          final connection = resource == null
+              ? null
+              : online.store.connectionById(resource.connectionId);
+          if (resource != null && connection != null && isCurrent()) {
+            if (await confirmCatalogNewVersion(context) && isCurrent()) {
+              try {
+                final fresh = await online.refreshAccessEntry(
+                  connection,
+                  resource.entryId,
+                  cancellation: request.token,
+                );
+                if (!isCurrent()) return false;
+                final choice = online
+                    .choices(fresh)
+                    .where(
+                      (choice) => choice.resourceKey == resource.resourceKey,
+                    )
+                    .firstOrNull;
+                if (choice == null) {
+                  _showMessage('来源没有提供原阅读格式。请在在线书库中重新选择入口。');
+                  return false;
+                }
+                final next = await online.prepare(
+                  connection,
+                  fresh,
+                  choice,
+                  newVersion: true,
+                );
+                if (isCurrent()) catalogNewVersion = next.documentId;
+              } catch (problem) {
+                if (isCurrent()) _showMessage(sourceMessage(problem));
+              }
+            }
+            return false;
+          }
+        }
+        if (online?.ownsDocument(entry.document.id) == true &&
+            error is SourceException &&
+            error.kind == SourceErrorKind.rangeUnsupported) {
+          final resource = online!.store.resourceForDocument(entry.document.id);
+          if (resource != null && isCurrent()) {
+            if (await confirmCatalogDownload(context, online, resource) &&
+                isCurrent()) {
+              _showMessage('已加入下载队列；可在“已下载”中启动和查看。');
+            }
+            return false;
+          }
+        }
         if (error case SourceException(
           kind: SourceErrorKind.rangeUnsupported,
         )) {
@@ -3997,6 +4087,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _closeReaderForSource = null;
     }
     if (mounted) setState(() {});
+    // Finish releasing the old reader/preparation before opening the explicitly
+    // confirmed version. Old note/page targets must never cross this boundary.
+    if (mounted && navigation == _navigation && catalogNewVersion != null) {
+      final next = _catalog.browseDocument(catalogNewVersion!);
+      if (next != null) await _openEntry(next);
+    }
   }
 
   Future<void> _openSourceUrl(String raw) async {

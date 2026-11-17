@@ -125,10 +125,12 @@ class PortableLibraryArchive extends ChangeNotifier {
     String filename,
   ) async {
     final entries = _catalog.exportLibraryEntries(includeSynced: true).toList();
-    final series = _catalog.readSeriesMetadata();
+    final series = _catalog.readSeriesMetadata(includeCatalogOnly: false);
     final publicationsWithoutDocuments = _catalog
-        .readPublicationsWithoutDocuments();
-    final progress = _catalog.readDocumentProgress();
+        .readPublicationsWithoutDocuments(includeCatalogOnly: false);
+    final progress = _catalog.readDocumentProgress(
+      includeCatalogDocuments: false,
+    );
     final documents = {for (final entry in entries) entry.document.id: entry};
     final volumes = encodeLibraryEntries(entries);
     for (final row in volumes) {

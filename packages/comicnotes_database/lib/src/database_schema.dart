@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 37;
+const comicNotesSchemaVersion = 38;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -158,6 +158,71 @@ void migrateComicNotesDatabase(Database database) {
       )''');
       database.execute('''CREATE INDEX IF NOT EXISTS reading_vocabulary_recent
         ON reading_vocabulary(updated_at DESC,id)''');
+    });
+    version = 37;
+  }
+  if (version == 37) {
+    _migrate(database, 38, () {
+      // A catalog entry is not library membership. Documents only become
+      // library items after the user adds a publication_documents relation.
+      // Connections and saved observations are durable personal data, never
+      // part of the disposable catalog/page cache or legacy sync payload.
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS publication_documents_by_document
+        ON publication_documents(document_id,publication_id)''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_connections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        account_scope TEXT NOT NULL,
+        allow_insecure_http INTEGER NOT NULL DEFAULT 0 CHECK(allow_insecure_http IN (0,1)),
+        connected INTEGER NOT NULL DEFAULT 1 CHECK(connected IN (0,1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_entries (
+        connection_id TEXT NOT NULL REFERENCES catalog_connections(id),
+        entry_id TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        snapshot_revision INTEGER NOT NULL DEFAULT 1 CHECK(snapshot_revision > 0),
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+        local_title TEXT,
+        local_summary TEXT,
+        local_cover_uri TEXT,
+        local_cover_set INTEGER NOT NULL DEFAULT 0 CHECK(local_cover_set IN (0,1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(connection_id,entry_id)
+      )''');
+      database.execute('''CREATE INDEX IF NOT EXISTS catalog_entries_saved
+        ON catalog_entries(connection_id,favorite,updated_at DESC)''');
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_resources (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id),
+        connection_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        content_version TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(connection_id,entry_id) REFERENCES catalog_entries(connection_id,entry_id),
+        UNIQUE(connection_id,entry_id,resource_key,content_version)
+      )''');
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS catalog_resources_latest
+        ON catalog_resources(connection_id,entry_id,resource_key,created_at DESC)''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_local_objects (
+        kind TEXT NOT NULL CHECK(kind IN ('series','publication')),
+        id TEXT NOT NULL,
+        PRIMARY KEY(kind,id)
+      )''');
+      // Retain a note's device-local identity even after an explicit deletion,
+      // so its tombstone cannot leak into the older cross-device contract.
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS catalog_local_annotation_ids (
+        annotation_id TEXT PRIMARY KEY
+      )''',
+      );
     });
   }
 }

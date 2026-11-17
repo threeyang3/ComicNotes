@@ -30,5 +30,15 @@ void dropTranslationSchema(Database database) {
 
 /// Remove saved vocabulary when rewinding a fixture to v36 or earlier.
 void dropVocabularySchema(Database database) {
+  dropCatalogSchema(database);
   database.execute('DROP TABLE IF EXISTS reading_vocabulary');
+}
+
+void dropCatalogSchema(Database database) {
+  database.execute('DROP INDEX IF EXISTS publication_documents_by_document');
+  database.execute('DROP TABLE IF EXISTS catalog_local_annotation_ids');
+  database.execute('DROP TABLE IF EXISTS catalog_local_objects');
+  database.execute('DROP TABLE IF EXISTS catalog_resources');
+  database.execute('DROP TABLE IF EXISTS catalog_entries');
+  database.execute('DROP TABLE IF EXISTS catalog_connections');
 }

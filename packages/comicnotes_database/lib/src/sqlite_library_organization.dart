@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'catalog_sync_scope.dart';
+
 /// Organization fields are independent registers. Each head carries the edits
 /// it has observed, so an old device snapshot cannot revive a removed value.
 final class OrganizationSnapshot {
@@ -166,8 +168,13 @@ final class SqliteLibraryOrganization {
   }) => _transaction(() {
     final previous = _load();
     final current = _read(encodeCover);
-    final fields = {...previous.snapshot._fields};
+    final local = CatalogLocalScope(_db);
+    final fields = {
+      for (final entry in previous.snapshot._fields.entries)
+        if (!_excludedField(local, entry.key)) entry.key: entry.value,
+    };
     for (final field in {...previous.baseline.keys, ...current.keys}) {
+      if (_excludedField(local, field)) continue;
       final before = previous.baseline[field];
       final after = current[field];
       if (before?.json == after?.json ||
@@ -199,12 +206,17 @@ final class SqliteLibraryOrganization {
     Set<String> retiredDocuments = const {},
   }) => _transaction(() {
     final previous = _load();
-    final fields = {...previous.snapshot._fields};
+    final local = CatalogLocalScope(_db);
+    final fields = {
+      for (final entry in previous.snapshot._fields.entries)
+        if (!_excludedField(local, entry.key)) entry.key: entry.value,
+    };
     final localBefore = _read(encodeCover);
     for (final snapshot in incoming) {
       for (final MapEntry(key: original, value: versions)
           in snapshot._fields.entries) {
         final field = original.remapDocument(documentAliases);
+        if (_excludedField(local, field)) continue;
         final mapped = versions.map(
           (version) => version.remapDocument(field, documentAliases),
         );
@@ -302,6 +314,7 @@ final class SqliteLibraryOrganization {
   }
 
   Map<_Field, _Cell> _read(OrganizationCoverEncoder encodeCover) {
+    final local = CatalogLocalScope(_db);
     final locked = _remarks
         ? const <(String, String)>{}
         : <(String, String)>{
@@ -313,6 +326,7 @@ final class SqliteLibraryOrganization {
     final result = <_Field, _Cell>{};
     for (final table in _activeTables.values) {
       for (final row in _db.select('SELECT * FROM ${table.name}')) {
+        if (local.excludes(table.name, row)) continue;
         final ids = [for (final id in table.ids) row[id] as String];
         result[_Field(table, ids, _exists)] = const _Cell(true, false);
         for (final name in table.fields.keys) {
@@ -337,6 +351,7 @@ final class SqliteLibraryOrganization {
     for (final row in _db.select(
       'SELECT * FROM publication_documents ORDER BY publication_id',
     )) {
+      if (local.excludes('publication_documents', row)) continue;
       links.putIfAbsent(row['document_id'] as String, () => []).add([
         row['publication_id'],
         row['sort_order'],
@@ -344,6 +359,7 @@ final class SqliteLibraryOrganization {
     }
     for (final row in _db.select('SELECT id FROM documents')) {
       final id = row['id'] as String;
+      if (local.documents.contains(id)) continue;
       result[_Field(_documentLinks, [id], 'links')] = _Cell(
         links[id] ?? [],
         false,
@@ -358,6 +374,7 @@ final class SqliteLibraryOrganization {
     OrganizationCoverDecoder decodeCover,
     Set<String> retiredDocuments,
   ) {
+    final local = CatalogLocalScope(_db);
     for (final table in _activeTables.values) {
       final rows = <String, Map<String, Object?>>{};
       for (final MapEntry(key: field, value: heads) in fields.entries) {
@@ -371,6 +388,7 @@ final class SqliteLibraryOrganization {
         )[field.name] = heads.first.value;
       }
       for (final row in rows.values) {
+        if (local.excludes(table.name, row)) continue;
         final exists = row.remove(_exists);
         if (exists == false) {
           if (table.deletable) _delete(table, row);
@@ -429,6 +447,7 @@ final class SqliteLibraryOrganization {
     for (final MapEntry(key: field, value: heads) in fields.entries) {
       if (field.table != _documentLinks) continue;
       final id = field.ids.single;
+      if (local.documents.contains(id)) continue;
       final links = heads.first.value as List<Object?>;
       if (retiredDocuments.contains(id) || !_existsIn('documents', id))
         continue;
@@ -458,6 +477,12 @@ final class SqliteLibraryOrganization {
 
   bool _existsIn(String table, Object? id) =>
       _db.select('SELECT 1 FROM $table WHERE id=?', [id]).isNotEmpty;
+
+  static bool _excludedField(CatalogLocalScope local, _Field field) =>
+      local.excludes(field.table.name, {
+        for (var i = 0; i < field.table.ids.length; i++)
+          field.table.ids[i]: field.ids[i],
+      });
 
   bool _parentsExist(_Table table, Map<String, Object?> row) {
     final shelf = row['shelf_id'];

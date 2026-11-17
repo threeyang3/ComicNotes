@@ -129,6 +129,22 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         fingerprintWholeFile: source is IPadOriginalDataSource,
       );
     }
+    if (id.value.startsWith('opds-')) {
+      // A first offline download can establish a whole-file PDF hash. If that
+      // local copy later disappears, verifying the same hash would copy the
+      // entire remote file below. Catalog readers require explicit download
+      // consent for that work, while older non-catalog PDFs keep this fallback.
+      try {
+        await source.close();
+      } catch (_) {
+        // Preserve the actionable download requirement after cleanup.
+      }
+      throw const SourceException(
+        kind: SourceErrorKind.rangeUnsupported,
+        message: '此在线 PDF 需要完整文件校验，请明确下载后阅读。',
+        retryable: false,
+      );
+    }
     final cache = Directory(
       pdfCacheDirectory ??
           p.join(Directory.systemTemp.path, 'manjian-pdf-cache'),
