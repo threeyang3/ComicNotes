@@ -86,6 +86,15 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     Navigator.of(context).pop(region);
   }
 
+  void _continueSelection() {
+    final next = session.request.requestNextSelection;
+    if (next == null || !session.request.isCurrent()) return;
+    // The reader records this intent and waits for this route to finish and
+    // dispose its session before enabling the next selection.
+    next();
+    _close();
+  }
+
   Future<void> _copy(String text, String label) async {
     try {
       await Clipboard.setData(ClipboardData(text: text));
@@ -173,7 +182,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     ReaderTranslationStage.translating => '正在翻译日文…',
     ReaderTranslationStage.preparing => '正在准备系统语言资源，请留意系统提示。',
     ReaderTranslationStage.ready => '修订会自动保存到本机。',
-    ReaderTranslationStage.empty => '未识别到文字。可以关闭面板后缩小框选范围，再试一次。',
+    ReaderTranslationStage.empty => '未识别到文字。请缩小框选范围后重试。',
     ReaderTranslationStage.cancelled => '本次任务已取消，已有结果和人工修订仍然保留。',
     ReaderTranslationStage.unavailable => '当前设备暂时无法完成这项操作。',
     ReaderTranslationStage.unconfigured => '请先配置在线文本服务，再点击翻译。',
@@ -350,6 +359,16 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             }
           },
         ),
+        if (request.requestNextSelection != null)
+          Tooltip(
+            message: '关闭当前结果并框选下一处',
+            child: TextButton.icon(
+              key: const ValueKey('translation-continue-selection'),
+              onPressed: request.isCurrent() ? _continueSelection : null,
+              icon: const Icon(Icons.crop_free, size: 17),
+              label: const Text('继续框选'),
+            ),
+          ),
         if (session.busy)
           OutlinedButton(onPressed: session.cancel, child: const Text('取消任务'))
         else

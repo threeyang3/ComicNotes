@@ -72,6 +72,16 @@ void main() {
       expect(requests, isEmpty);
       expect(toolbarLabels(), originalToolbar);
       expect(document.reads, [0]);
+      await _select(tester, '开启翻译辅助');
+      expect(_quickTools, findsOneWidget);
+      expect(requests, isEmpty);
+      expect(document.reads, [0]);
+      expect(toolbarLabels(), originalToolbar);
+      expect(tester.widget<TextButton>(_quick('reopen')).onPressed, isNull);
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isFalse,
+      );
       await tester.pumpWidget(const SizedBox());
       expect(tester.takeException(), isNull);
     },
@@ -344,6 +354,7 @@ void main() {
     await _select(tester, '翻译当前页（原始整页）');
     final captured = request!;
     expect(captured.isCurrent(), isTrue);
+    captured.requestNextSelection!();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
     expect(captured.isCurrent(), isFalse);
@@ -352,13 +363,351 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.byKey(const ValueKey('source-region-highlight')), findsNothing);
+    expect(_quickTools, findsOneWidget);
+    expect(tester.widget<TextButton>(_quick('reopen')).onPressed, isNull);
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isFalse,
+    );
     await _openTools(tester);
     expect(find.text('重新打开上次翻译'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'active tools support repeated actions and separate cancellation',
+    (tester) async {
+      _viewport(tester);
+      final document = _TranslationDocument(1);
+      final requests = <ReaderTranslationRequest>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onTranslate: (request) async => requests.add(request),
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _select(tester, '开启翻译辅助');
+      await tester.tap(_quick('region'));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isTrue,
+      );
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsOneWidget);
+      expect(requests, isEmpty);
+      await tester.tap(_quick('page'));
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(1));
+      expect(_quickTools, findsOneWidget);
+      await tester.tap(_quick('reopen'));
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(2));
+      expect(requests.last.pageId, requests.first.pageId);
+      expect(document.reads, [0]);
+      await tester.tap(_quick('region'));
+      await tester.pumpAndSettle();
+      await tester.tap(_quick('disable'));
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsNothing);
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'closing the aid leaves an ordinary annotation selection intact',
+    (tester) async {
+      _viewport(tester);
+      final document = _TranslationDocument(1);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onTranslate: (_) async {},
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _select(tester, '开启翻译辅助');
+      await tester.tap(find.byTooltip('选择区域添加批注'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('退出批注模式'), findsOneWidget);
+      await tester.tap(_quick('disable'));
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsNothing);
+      expect(find.byTooltip('退出批注模式'), findsOneWidget);
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isTrue,
+      );
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('closing the aid clears only its temporary source highlight', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _TranslationDocument(1);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onTranslate: (request) async =>
+              request.revealRegion(NormalizedRect(.2, .1, .6, .4)),
+        ),
+      ),
+    );
+    await _settle(tester);
+    await _select(tester, '翻译当前页（原始整页）');
+    expect(
+      find.byKey(const ValueKey('source-region-highlight')),
+      findsOneWidget,
+    );
+    await tester.tap(_quick('disable'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('source-region-highlight')), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('continue selection waits for the panel and never starts work', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _TranslationDocument(1);
+    final done = Completer<void>();
+    final requests = <ReaderTranslationRequest>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onTranslate: (request) {
+            requests.add(request);
+            return done.future;
+          },
+        ),
+      ),
+    );
+    await _settle(tester);
+    await _select(tester, '翻译当前页（原始整页）');
+    requests.single.requestNextSelection!();
+    await tester.pump();
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isFalse,
+    );
+    expect(requests, hasLength(1));
+    done.complete();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isTrue,
+    );
+    expect(requests, hasLength(1));
+    expect(document.reads, [0]);
+    tester
+        .widget<AnnotationCanvas>(find.byType(AnnotationCanvas))
+        .onRegionCreated!(NormalizedRect(.2, .1, .6, .4));
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(2));
+    expect(requests.last.wholePage, isFalse);
+    requests.first.requestNextSelection!();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isFalse,
+    );
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'closing the aid invalidates a queued continue-selection intent',
+    (tester) async {
+      _viewport(tester);
+      final document = _TranslationDocument(1);
+      final done = Completer<void>();
+      ReaderTranslationRequest? request;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onTranslate: (value) {
+              request = value;
+              return done.future;
+            },
+          ),
+        ),
+      );
+      await _settle(tester);
+      await _select(tester, '翻译当前页（原始整页）');
+      request!.requestNextSelection!();
+      await tester.tap(_quick('disable'));
+      await tester.pumpAndSettle();
+      expect(request!.isCurrent(), isFalse);
+      done.complete();
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsNothing);
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final replaceDocument in [false, true]) {
+    testWidgets(
+      'host ${replaceDocument ? 'document replacement' : 'callback withdrawal'} resets the aid',
+      (tester) async {
+        _viewport(tester);
+        final document = _TranslationDocument(1);
+        Future<void> translate(ReaderTranslationRequest _) async {}
+        Widget app(ComicDocument document, {required bool available}) =>
+            MaterialApp(
+              home: ComicReaderScreen(
+                document: document,
+                onTranslate: available ? translate : null,
+              ),
+            );
+        await tester.pumpWidget(app(document, available: true));
+        await _settle(tester);
+        await _select(tester, '框选翻译');
+        expect(_quickTools, findsOneWidget);
+        final current = replaceDocument ? _TranslationDocument(1) : document;
+        await tester.pumpWidget(app(current, available: replaceDocument));
+        await tester.pumpAndSettle();
+        expect(_quickTools, findsNothing);
+        expect(
+          tester
+              .widget<AnnotationCanvas>(find.byType(AnnotationCanvas))
+              .enabled,
+          isFalse,
+        );
+        await tester.pumpWidget(app(current, available: true));
+        await tester.pumpAndSettle();
+        expect(_quickTools, findsNothing);
+        await tester.pumpWidget(const SizedBox());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('active tools fit a narrow window and follow focus controls', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _TranslationDocument(1);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(document: document, onTranslate: (_) async {}),
+      ),
+    );
+    await _settle(tester);
+    await _select(tester, '开启翻译辅助');
+    tester.view.physicalSize = const Size(420, 700);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final tools = tester.getRect(_quickTools);
+    for (final action in ['region', 'page', 'reopen', 'disable']) {
+      final rect = tester.getRect(_quick(action));
+      expect(rect.left, greaterThanOrEqualTo(tools.left));
+      expect(rect.right, lessThanOrEqualTo(tools.right));
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(_quickTools, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+    await tester.pumpAndSettle();
+    expect(_quickTools, findsOneWidget);
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isTrue,
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(_quickTools, findsOneWidget);
+    expect(
+      tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+      isFalse,
+    );
+    await tester.pump(const Duration(seconds: 4));
+    expect(_quickTools, findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.pumpAndSettle();
+    expect(_quickTools, findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'translation keys require activation and preserve custom bindings',
+    (tester) async {
+      _viewport(tester);
+      final document = _TranslationDocument(1);
+      final requests = <ReaderTranslationRequest>[];
+      Widget app({bool custom = false}) => MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          onTranslate: (value) async => requests.add(value),
+          keyboardShortcuts: custom
+              ? {
+                  ReaderShortcut.focusMode: const SingleActivator(
+                    LogicalKeyboardKey.keyT,
+                  ),
+                }
+              : const {},
+        ),
+      );
+      await tester.pumpWidget(app());
+      await _settle(tester);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsNothing);
+      expect(requests, isEmpty);
+      await _select(tester, '开启翻译辅助');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(1));
+      expect(requests.single.wholePage, isTrue);
+      await tester.pumpWidget(app(custom: true));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('框选翻译 · T'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyT);
+      await tester.pumpAndSettle();
+      expect(_quickTools, findsNothing);
+      expect(
+        tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
+        isFalse,
+      );
+      expect(requests, hasLength(1));
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
+
+Finder get _quickTools =>
+    find.byKey(const ValueKey('reader-translation-quick-tools'));
+
+Finder _quick(String action) =>
+    find.byKey(ValueKey('reader-translation-$action'));
 
 void _viewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(1280, 900);
@@ -389,7 +738,12 @@ Future<void> _settle(WidgetTester tester) async {
 
 Future<void> _select(WidgetTester tester, String label) async {
   await _openTools(tester);
-  await tester.tap(find.text(label));
+  await tester.tap(
+    find.descendant(
+      of: find.byKey(const ValueKey('reader-translation-tools')),
+      matching: find.text(label),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

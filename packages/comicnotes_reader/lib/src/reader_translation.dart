@@ -17,6 +17,7 @@ class ReaderTranslationRequest {
     required this.readPage,
     required this.revealRegion,
     required this.isCurrent,
+    this.requestNextSelection,
   });
 
   final DocumentId documentId;
@@ -39,4 +40,10 @@ class ReaderTranslationRequest {
   /// Focus loss to the comparison panel does not invalidate the request. Page,
   /// document and rotation changes, a new operation and disposal do.
   final bool Function() isCurrent;
+
+  /// Request another region after the current comparison panel has fully
+  /// closed. This records an intent only; it does not select a region, read a
+  /// page or start OCR. The reader rechecks the source and active aid state
+  /// when its onTranslate callback completes before entering selection mode.
+  final void Function()? requestNextSelection;
 }

@@ -33,6 +33,7 @@ void main() {
         expect(find.text('重新识别'), findsNothing);
         expect(find.text('关闭').hitTestable(), findsOneWidget);
         expect(find.text('翻译').hitTestable(), findsOneWidget);
+        expect(find.text('继续框选').hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('阅读辅助操作'));
         await tester.pumpAndSettle();
@@ -45,6 +46,72 @@ void main() {
       },
     );
   }
+
+  for (final processing in [false, true]) {
+    testWidgets(
+      'continue selection closes the ${processing ? 'busy' : 'ready'} panel before returning to the reader',
+      (tester) async {
+        final session = _DialogSession()
+          ..busy = processing
+          ..stage = processing
+              ? ReaderTranslationStage.recognizing
+              : ReaderTranslationStage.ready;
+        var returned = false;
+        NormalizedRect? location;
+        await _open(
+          tester,
+          session,
+          onResult: (value) {
+            returned = true;
+            location = value;
+            expect(session.disposed, isTrue);
+          },
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('translation-continue-selection')),
+        );
+        await tester.pump();
+        expect(session.nextSelections, 1);
+        expect(session.continuedBeforeDispose, isTrue);
+        expect(session.cancels, greaterThan(0));
+        expect(returned, isFalse);
+        await tester.pumpAndSettle();
+        expect(returned, isTrue);
+        expect(location, isNull);
+        expect(session.disposed, isTrue);
+        expect(session.starts, 1);
+        expect(session.translations, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('continue selection is absent without a reader continuation', (
+    tester,
+  ) async {
+    final session = _DialogSession(canContinue: false);
+    await _open(tester, session);
+    expect(find.text('继续框选'), findsNothing);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(session.nextSelections, 0);
+  });
+
+  testWidgets('a stale source cannot request another selection', (
+    tester,
+  ) async {
+    final session = _DialogSession();
+    await _open(tester, session);
+    session.sourceCurrent = false;
+    session.notifyListeners();
+    await tester.pump();
+    final button = find.byKey(const ValueKey('translation-continue-selection'));
+    expect(tester.widget<TextButton>(button).onPressed, isNull);
+    await tester.tap(button);
+    expect(session.nextSelections, 0);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'reader selection reaches query and durable vocabulary without auto translation',
@@ -375,6 +442,7 @@ class _DialogSession extends ChangeNotifier
     bool online = false,
     bool historical = false,
     this.vocabulary,
+    this.canContinue = true,
   }) {
     settings.save(
       TranslationSettings(
@@ -410,7 +478,11 @@ class _DialogSession extends ChangeNotifier
   int starts = 0;
   int cancels = 0;
   int reveals = 0;
+  int nextSelections = 0;
+  bool continuedBeforeDispose = false;
+  bool sourceCurrent = true;
   bool disposed = false;
+  final bool canContinue;
   int configurationWrites = 0;
   String? lastApiKey;
   bool lastDeleteKey = false;
@@ -437,7 +509,13 @@ class _DialogSession extends ChangeNotifier
     revealRegion: (_) async {
       reveals++;
     },
-    isCurrent: () => !disposed,
+    isCurrent: () => !disposed && sourceCurrent,
+    requestNextSelection: canContinue
+        ? () {
+            nextSelections++;
+            continuedBeforeDispose = !disposed;
+          }
+        : null,
   );
   @override
   late List<TranslationEntry> entries;

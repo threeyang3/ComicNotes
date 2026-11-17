@@ -351,9 +351,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.document, widget.document)) {
+    if (!identical(oldWidget.document, widget.document) ||
+        (oldWidget.onTranslate != null && widget.onTranslate == null)) {
       _translationGeneration++;
       _lastTranslation = null;
+      _translationEnabled = false;
+      if (_translationSelection || _translationPickPage) {
+        _annotationMode = false;
+      }
+      _translationSelection = false;
+      _translationPickPage = false;
+      _clearTranslationHighlight();
     }
     if ((oldWidget.onReturnHome != null) != (widget.onReturnHome != null)) {
       _listenForTrackpadHomeGestures();
@@ -452,6 +460,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _continuousController = ScrollController(keepScrollOffset: false);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
+  // A reader-local convenience state, independent of selection and work.
+  // Merely enabling the aid never reads a page or pauses normal reading.
+  bool _translationEnabled = false;
   bool _translationSelection = false;
   bool _translationPickPage = false;
   bool _translationOpen = false;
@@ -1165,12 +1176,56 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _focusNode.requestFocus();
   }
 
+  void _enableTranslationTools() {
+    if (widget.onTranslate == null || _leavingReader) return;
+    setState(() => _translationEnabled = true);
+    if (_focusMode) _revealControlsFromTap();
+    _focusNode.requestFocus();
+  }
+
+  void _clearTranslationHighlight() {
+    if (!_sourceHighlightIsTranslation) return;
+    _sourceHighlightTimer?.cancel();
+    _sourceHighlightTimer = null;
+    _sourceRevealGeneration++;
+    _revealingSource = false;
+    _highlightedSource = null;
+    _highlightedSourcePage = null;
+    _sourceHighlightVisible = false;
+    _sourceHighlightStarted = false;
+    _sourceHighlightIsTranslation = false;
+  }
+
+  void _disableTranslationTools() {
+    setState(() {
+      _translationEnabled = false;
+      _translationGeneration++;
+      if (_translationSelection || _translationPickPage) {
+        _annotationMode = false;
+      }
+      _translationSelection = false;
+      _translationPickPage = false;
+      _clearTranslationHighlight();
+    });
+    _focusNode.requestFocus();
+  }
+
   void _chooseTranslation(_ReaderTranslationAction action) {
     if (!_canCapture || widget.onTranslate == null) return;
+    if (action == _ReaderTranslationAction.enable) {
+      _enableTranslationTools();
+      return;
+    }
+    if (action == _ReaderTranslationAction.disable) {
+      _disableTranslationTools();
+      return;
+    }
     if (action == _ReaderTranslationAction.cancel) {
       _cancelTranslationSelection();
       return;
     }
+    if (!_translationEnabled) _enableTranslationTools();
+    if (_focusMode) _revealControlsFromTap();
     if (action == _ReaderTranslationAction.reopen) {
       final previous = _lastTranslation;
       if (previous != null && _canReopenTranslation) {
@@ -1206,6 +1261,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
     final originPage = _page;
     final generation = ++_translationGeneration;
+    var nextSelectionRequested = false;
     bool isCurrent() =>
         mounted &&
         !_leavingReader &&
@@ -1257,6 +1313,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ), translation: true);
           },
           isCurrent: isCurrent,
+          requestNextSelection: () {
+            if (isCurrent() && _translationEnabled) {
+              nextSelectionRequested = true;
+            }
+          },
         ),
       );
     } catch (_) {
@@ -1267,11 +1328,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         );
       }
     } finally {
+      final selectNext =
+          nextSelectionRequested && isCurrent() && _translationEnabled;
       final completedHere = _translationGeneration == generation;
       if (completedHere) _translationGeneration++;
       _translationOpen = false;
       if (mounted) {
-        setState(() {});
+        setState(() {
+          if (selectNext) {
+            _translationSelection = true;
+            _translationPickPage = false;
+            _annotationMode = true;
+          }
+        });
+        if (selectNext && _focusMode) _revealControlsFromTap();
         _publishReadingPause();
         if (completedHere && !_leavingReader) _focusNode.requestFocus();
       }
@@ -1288,7 +1358,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         dialogContext: dialogContext,
         children: [
           for (final action in _ReaderTranslationAction.values)
-            if ((action != _ReaderTranslationAction.cancel || selecting) &&
+            if ((action != _ReaderTranslationAction.enable ||
+                    !_translationEnabled) &&
+                (action != _ReaderTranslationAction.disable ||
+                    _translationEnabled) &&
+                (action != _ReaderTranslationAction.cancel || selecting) &&
                 (action != _ReaderTranslationAction.reopen ||
                     _canReopenTranslation))
               _controlAction(
@@ -1311,6 +1385,92 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _pageIdAt(previous.page) == previous.pageId &&
         _rotationFor(previous.page).quarterTurns == previous.quarterTurns;
   }
+
+  Widget _translationQuickTools() {
+    final palette = CNPalette.of(context);
+    return Padding(
+      key: const ValueKey('reader-translation-quick-tools'),
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+      child: Material(
+        color: palette.surfaceElevated,
+        shape: RoundedRectangleBorder(
+          borderRadius: CNRadius.control,
+          side: BorderSide(color: palette.separator),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            children: [
+              Tooltip(
+                message: _translationShortcutAvailable(shift: false)
+                    ? '框选翻译 · T'
+                    : '框选翻译',
+                child: TextButton.icon(
+                  key: const ValueKey('reader-translation-region'),
+                  onPressed: _canCapture
+                      ? () =>
+                            _chooseTranslation(_ReaderTranslationAction.region)
+                      : null,
+                  icon: const Icon(Icons.crop_free, size: 17),
+                  label: const Text('框选翻译'),
+                ),
+              ),
+              Tooltip(
+                message: _translationShortcutAvailable(shift: true)
+                    ? '翻译当前页（原始整页）· Shift+T'
+                    : '翻译当前页（原始整页）',
+                child: TextButton.icon(
+                  key: const ValueKey('reader-translation-page'),
+                  onPressed: _canCapture
+                      ? () => _chooseTranslation(_ReaderTranslationAction.page)
+                      : null,
+                  icon: const Icon(Icons.description_outlined, size: 17),
+                  label: const Text('当前页'),
+                ),
+              ),
+              Tooltip(
+                message: _canReopenTranslation ? '重新打开本页上次翻译' : '本页尚无可重新打开的翻译',
+                child: TextButton.icon(
+                  key: const ValueKey('reader-translation-reopen'),
+                  onPressed: _canCapture && _canReopenTranslation
+                      ? () =>
+                            _chooseTranslation(_ReaderTranslationAction.reopen)
+                      : null,
+                  icon: const Icon(Icons.history, size: 17),
+                  label: const Text('上次结果'),
+                ),
+              ),
+              IconButton(
+                key: const ValueKey('reader-translation-disable'),
+                tooltip: '关闭翻译辅助',
+                onPressed: _disableTranslationTools,
+                icon: const Icon(Icons.close, size: 18),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _translationShortcutAvailable({required bool shift}) =>
+      !ReaderShortcut.values.any((action) {
+        final bindings = widget.keyboardShortcuts.containsKey(action)
+            ? [widget.keyboardShortcuts[action]]
+            : action.defaults();
+        return bindings.any(
+          (binding) =>
+              binding != null &&
+              binding.trigger == LogicalKeyboardKey.keyT &&
+              binding.shift == shift &&
+              !binding.meta &&
+              !binding.control &&
+              !binding.alt,
+        );
+      });
 
   Future<void> _editDocument() async {
     if (_editorialOpen || _volumeBusy || widget.onEditDocument == null) return;
@@ -3908,6 +4068,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return KeyEventResult.handled;
     }
     if (escape) {
+      if (_translationSelection || _translationPickPage) {
+        _cancelTranslationSelection();
+        return KeyEventResult.handled;
+      }
       if (_volumeBusy) {
         widget.onCancelVolume?.call();
         if (!_fullscreen._ownsFullscreen && !_fullscreen._opening) {
@@ -3932,6 +4096,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }).firstOrNull;
     if (_volumeBusy || _leavingReader) {
       return action == null ? KeyEventResult.ignored : KeyEventResult.handled;
+    }
+    if (action == null &&
+        _translationEnabled &&
+        event.logicalKey == LogicalKeyboardKey.keyT &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isAltPressed) {
+      _chooseTranslation(
+        keyboard.isShiftPressed
+            ? _ReaderTranslationAction.page
+            : _ReaderTranslationAction.region,
+      );
+      return KeyEventResult.handled;
     }
     switch (action) {
       case ReaderShortcut.previousPage:
@@ -4382,6 +4559,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                               borderRadius: CNRadius.control,
                               child: _volumeEnd(),
                             ),
+                          if (_translationEnabled && widget.onTranslate != null)
+                            _translationQuickTools(),
                           ReaderPageScrubber(
                             glass:
                                 liveGlass && _layout != ReaderLayout.continuous,
@@ -6168,10 +6347,12 @@ enum _ReaderShareAction {
 enum _ReaderPanelDestination { gutter, setDefaults, preview, translation }
 
 enum _ReaderTranslationAction {
+  enable('开启翻译辅助'),
   region('框选翻译'),
   page('翻译当前页（原始整页）'),
   reopen('重新打开上次翻译'),
-  cancel('退出翻译选区');
+  cancel('退出翻译选区'),
+  disable('关闭翻译辅助');
 
   const _ReaderTranslationAction(this.label);
   final String label;
