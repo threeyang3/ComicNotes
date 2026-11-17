@@ -22,7 +22,13 @@ void dropCompanionSchema(Database database) {
 
 /// Remove local reading translation tables when rewinding a schema fixture.
 void dropTranslationSchema(Database database) {
+  dropVocabularySchema(database);
   database.execute('DROP TABLE IF EXISTS translation_ocr_cache');
   database.execute('DROP TABLE IF EXISTS translation_machine_cache');
   database.execute('DROP TABLE IF EXISTS translation_regions');
+}
+
+/// Remove saved vocabulary when rewinding a fixture to v36 or earlier.
+void dropVocabularySchema(Database database) {
+  database.execute('DROP TABLE IF EXISTS reading_vocabulary');
 }

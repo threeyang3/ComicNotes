@@ -1,0 +1,385 @@
+import 'dart:async';
+
+import 'package:comicnotes/features/translation/japanese_reading_service.dart';
+import 'package:comicnotes/features/translation/translation_settings.dart';
+import 'package:comicnotes/platform/keychain_credential_store.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_translation/comicnotes_translation.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _phrase = JapaneseLookupRequest(text: '見ちゃった', context: '秘密を見ちゃった。');
+const _answer = JapanesePhraseExplanation(
+  translation: '不小心看到了',
+  reading: 'みちゃった',
+  explanation: '「見てしまった」的口语缩约。',
+);
+
+void main() {
+  test(
+    'constructing configured service performs no native or paid operation',
+    () {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      expect(fixture.credentials.reads, isEmpty);
+      expect(fixture.factories, 0);
+      expect(fixture.apple.availabilityCalls, 0);
+      expect(fixture.apple.translationCalls, 0);
+      expect(fixture.apple.prepareCalls, 0);
+      expect(fixture.online.calls, 0);
+    },
+  );
+
+  test(
+    'ordinary translation uses native text path even with AI selected',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      expect(
+        await fixture.service.translate('見ちゃった', TranslationCancellation()),
+        '不小心看到了',
+      );
+      expect(fixture.apple.lastItems, {'selection': '見ちゃった'});
+      expect(fixture.apple.lastRequestId, startsWith('study-'));
+      expect(fixture.apple.availabilityCalls, 1);
+      expect(fixture.apple.translationCalls, 1);
+      expect(fixture.apple.prepareCalls, 0);
+      expect(fixture.credentials.reads, isEmpty);
+      expect(fixture.factories, 0);
+    },
+  );
+
+  test(
+    'unsupported or unprepared native resources never trigger AI fallback',
+    () async {
+      for (final status in [
+        NativeTranslationStatus.unsupported,
+        NativeTranslationStatus.supported,
+      ]) {
+        final fixture = _Fixture()..apple.status = status;
+        addTearDown(fixture.service.close);
+        await expectLater(
+          fixture.service.translate('見た', TranslationCancellation()),
+          throwsA(
+            isA<TranslationFailure>().having(
+              (e) => e.code,
+              'code',
+              status == NativeTranslationStatus.supported
+                  ? 'resources_not_ready'
+                  : 'unsupported',
+            ),
+          ),
+        );
+        expect(fixture.apple.translationCalls, 0);
+        expect(fixture.apple.prepareCalls, 0);
+        expect(fixture.credentials.reads, isEmpty);
+        expect(fixture.factories, 0);
+      }
+    },
+  );
+
+  test('explicit preparation is separate from translation and AI', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.service.close);
+    await fixture.service.prepare(TranslationCancellation());
+    expect(fixture.apple.prepareCalls, 1);
+    expect(fixture.apple.lastRequestId, startsWith('study-prepare-'));
+    expect(fixture.apple.translationCalls, 0);
+    expect(fixture.factories, 0);
+  });
+
+  test(
+    'explicit lookup captures prompts and scoped key then closes provider',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      final result = await fixture.service.explain(
+        _phrase,
+        TranslationCancellation(),
+      );
+      expect(result.translation, _answer.translation);
+      expect(fixture.factories, 1);
+      expect(fixture.factoryConfig!.translationPrompt, '保留敬语层次。');
+      expect(fixture.factoryConfig!.explanationPrompt, '解释省略和口语缩约。');
+      expect(fixture.factoryKey, 'test-only-secret');
+      expect(fixture.credentials.reads, [
+        fixture.settings.value.credentialReference,
+      ]);
+      expect(fixture.online.lastRequest, same(_phrase));
+      expect(fixture.online.closed, isTrue);
+      expect(fixture.apple.translationCalls, 0);
+    },
+  );
+
+  test(
+    'missing configuration and key stop before constructing paid provider',
+    () async {
+      final unconfigured = _Fixture(configured: false);
+      addTearDown(unconfigured.service.close);
+      await expectLater(
+        unconfigured.service.explain(_phrase, TranslationCancellation()),
+        throwsA(
+          isA<TranslationFailure>().having(
+            (e) => e.code,
+            'code',
+            'configuration',
+          ),
+        ),
+      );
+      expect(unconfigured.credentials.reads, isEmpty);
+      expect(unconfigured.factories, 0);
+
+      final missingKey = _Fixture()..credentials.secret = null;
+      addTearDown(missingKey.service.close);
+      await expectLater(
+        missingKey.service.explain(_phrase, TranslationCancellation()),
+        throwsA(
+          isA<TranslationFailure>().having(
+            (e) => e.code,
+            'code',
+            'configuration',
+          ),
+        ),
+      );
+      expect(missingKey.factories, 0);
+    },
+  );
+
+  test(
+    'closing during credential lookup cannot start a late paid request',
+    () async {
+      final fixture = _Fixture();
+      fixture.credentials.pending = Completer<String?>();
+      final operation = fixture.service.explain(
+        _phrase,
+        TranslationCancellation(),
+      );
+      final checked = expectLater(
+        operation,
+        throwsA(isA<TranslationCancelled>()),
+      );
+      expect(fixture.credentials.reads, hasLength(1));
+      fixture.service.close();
+      await checked;
+      fixture.credentials.pending!.complete('late-test-secret');
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.factories, 0);
+      await expectLater(
+        fixture.service.explain(_phrase, TranslationCancellation()),
+        throwsA(isA<TranslationCancelled>()),
+      );
+    },
+  );
+
+  test(
+    'cancelled lookup closes provider and ignores its late explanation',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.online.pending = Completer<JapanesePhraseExplanation>();
+      final token = TranslationCancellation();
+      final operation = fixture.service.explain(_phrase, token);
+      final checked = expectLater(
+        operation,
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await fixture.online.started.future;
+      token.cancel();
+      await checked;
+      expect(fixture.online.closed, isTrue);
+      fixture.online.pending!.complete(_answer);
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.online.calls, 1);
+    },
+  );
+
+  test(
+    'page invalidation rejects late lookup and still closes provider',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.online.pending = Completer<JapanesePhraseExplanation>();
+      final operation = fixture.service.explain(
+        _phrase,
+        TranslationCancellation(),
+      );
+      final checked = expectLater(
+        operation,
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await fixture.online.started.future;
+      fixture.current = false;
+      fixture.online.pending!.complete(_answer);
+      await checked;
+      expect(fixture.online.closed, isTrue);
+    },
+  );
+
+  test(
+    'cancelling native result sends matching cancellation and ignores late text',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.apple.pendingTranslation = Completer<Map<String, String>>();
+      final token = TranslationCancellation();
+      final operation = fixture.service.translate('見た', token);
+      final checked = expectLater(
+        operation,
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await fixture.apple.started.future;
+      final requestId = fixture.apple.lastRequestId;
+      fixture.service.close();
+      await checked;
+      expect(token.isCancelled, isTrue);
+      expect(fixture.apple.cancelledIds, [requestId]);
+      fixture.apple.pendingTranslation!.complete({'selection': '迟到的译文'});
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.factories, 0);
+    },
+  );
+
+  test(
+    'invalid text and cancelled tokens never read credentials or native state',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      await expectLater(
+        fixture.service.explain(
+          const JapaneseLookupRequest(text: '  '),
+          TranslationCancellation(),
+        ),
+        throwsA(isA<TranslationFailure>()),
+      );
+      final token = TranslationCancellation()..cancel();
+      await expectLater(
+        fixture.service.explain(_phrase, token),
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await expectLater(
+        fixture.service.translate('見る', token),
+        throwsA(isA<TranslationCancelled>()),
+      );
+      expect(fixture.credentials.reads, isEmpty);
+      expect(fixture.apple.availabilityCalls, 0);
+      expect(fixture.factories, 0);
+    },
+  );
+}
+
+final class _Fixture {
+  _Fixture({bool configured = true}) {
+    if (configured) {
+      settings.save(
+        const TranslationSettings(
+          provider: ReadingTranslationProvider.online,
+          endpoint: DeepSeekPreset.endpoint,
+          model: DeepSeekPreset.model,
+          translationPrompt: '保留敬语层次。',
+          explanationPrompt: '解释省略和口语缩约。',
+        ),
+      );
+    }
+    service = JapaneseReadingService(
+      settings: settings,
+      credentials: credentials,
+      apple: apple,
+      isCurrent: () => current,
+      lookupFactory: (config, key) {
+        factories++;
+        factoryConfig = config;
+        factoryKey = key;
+        return online;
+      },
+    );
+  }
+
+  final settings = TranslationSettingsStore();
+  final credentials = _Credentials();
+  final apple = _Apple();
+  final online = _Lookup();
+  late final JapaneseReadingService service;
+  bool current = true;
+  int factories = 0;
+  TranslationSettings? factoryConfig;
+  String? factoryKey;
+}
+
+final class _Credentials extends KeychainCredentialStore {
+  String? secret = 'test-only-secret';
+  Completer<String?>? pending;
+  final reads = <String>[];
+
+  @override
+  Future<String?> readSecret(String reference) {
+    reads.add(reference);
+    return pending?.future ?? Future.value(secret);
+  }
+}
+
+final class _Lookup implements JapaneseLookupProvider {
+  Completer<JapanesePhraseExplanation>? pending;
+  final started = Completer<void>();
+  JapaneseLookupRequest? lastRequest;
+  int calls = 0;
+  bool closed = false;
+
+  @override
+  Future<JapanesePhraseExplanation> explain(
+    JapaneseLookupRequest request, {
+    required TranslationCancellation cancellation,
+  }) {
+    calls++;
+    lastRequest = request;
+    if (!started.isCompleted) started.complete();
+    return pending?.future ?? Future.value(_answer);
+  }
+
+  @override
+  void close() => closed = true;
+}
+
+final class _Apple extends NativeTranslation {
+  NativeTranslationStatus status = NativeTranslationStatus.installed;
+  int availabilityCalls = 0, translationCalls = 0, prepareCalls = 0;
+  Map<String, String>? lastItems;
+  String? lastRequestId;
+  final cancelledIds = <String?>[];
+  final started = Completer<void>();
+  Completer<Map<String, String>>? pendingTranslation;
+
+  @override
+  Future<NativeTranslationAvailability> availability({
+    String sourceLanguage = 'ja',
+    String targetLanguage = 'zh-Hans',
+  }) async {
+    availabilityCalls++;
+    return NativeTranslationAvailability(status: status, message: '测试系统不支持');
+  }
+
+  @override
+  Future<Map<String, String>> translate({
+    required Map<String, String> items,
+    String sourceLanguage = 'ja',
+    String targetLanguage = 'zh-Hans',
+    String? requestId,
+  }) {
+    translationCalls++;
+    lastItems = items;
+    lastRequestId = requestId;
+    if (!started.isCompleted) started.complete();
+    return pendingTranslation?.future ?? Future.value({'selection': '不小心看到了'});
+  }
+
+  @override
+  Future<void> prepare({
+    String sourceLanguage = 'ja',
+    String targetLanguage = 'zh-Hans',
+    String? requestId,
+  }) async {
+    prepareCalls++;
+    lastRequestId = requestId;
+  }
+
+  @override
+  Future<void> cancel([String? requestId]) async => cancelledIds.add(requestId);
+}

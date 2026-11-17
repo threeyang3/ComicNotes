@@ -12,6 +12,7 @@ class LibrarySidebar extends StatelessWidget {
     required this.width,
     required this.iconsOnly,
     this.onSources,
+    this.onVocabulary,
     required this.selected,
     required this.onSelected,
     required this.shelves,
@@ -26,6 +27,7 @@ class LibrarySidebar extends StatelessWidget {
   final double width;
   final bool iconsOnly;
   final VoidCallback? onSources;
+  final VoidCallback? onVocabulary;
   final String selected;
   final ValueChanged<String> onSelected;
   final List<Shelf> shelves;
@@ -121,6 +123,13 @@ class LibrarySidebar extends StatelessWidget {
                           selected == '笔记',
                           () => onSelected('笔记'),
                         ),
+                        if (onVocabulary != null)
+                          item(
+                            '生词本',
+                            CupertinoIcons.book,
+                            false,
+                            onVocabulary!,
+                          ),
                         if (onSources != null)
                           item(
                             '网盘来源',

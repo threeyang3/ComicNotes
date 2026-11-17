@@ -20,6 +20,7 @@ import 'library_remote_reference.dart';
 import 'library_remote_relocation.dart';
 import 'sqlite_library_organization.dart';
 import 'sqlite_translation_store.dart';
+import 'sqlite_vocabulary_store.dart';
 
 part 'sqlite_editorial_catalog.dart';
 
@@ -51,6 +52,7 @@ class SqliteLibraryCatalog
 
   /// Created only when the reader explicitly opens its translation panel.
   late final translations = SqliteTranslationStore(_database);
+  late final vocabulary = SqliteVocabularyStore(_database);
   final _organizationChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get organizationChanges => _organizationChanges.stream;
   final _chapterDirectoryChanges = StreamController<void>.broadcast(sync: true);

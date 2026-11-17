@@ -1,9 +1,5 @@
 import '../notes/note_attachments.dart';
 
-import 'dart:io';
-
-import 'package:path/path.dart' as p;
-
 import '../translation/translation_dialog.dart';
 import '../translation/translation_session.dart';
 import '../translation/translation_settings.dart';
@@ -1152,20 +1148,13 @@ class ReaderLauncher {
         onTranslate: catalog is SqliteLibraryCatalog
             ? (request) async {
                 if (!isCurrentVolume() || !request.isCurrent()) return;
-                final preferenceFile = preferences?.file;
-                final settings = TranslationSettingsStore(
-                  file: preferenceFile == null
-                      ? null
-                      : File(
-                          p.join(
-                            preferenceFile.parent.path,
-                            'translation-settings.json',
-                          ),
-                        ),
+                final settings = TranslationSettingsStore.forPreferencesFile(
+                  preferences?.file,
                 );
                 final session = ReaderTranslationSession(
                   request: request,
                   store: (catalog as SqliteLibraryCatalog).translations,
+                  vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
                   settings: settings,
                 );
                 try {
@@ -1211,6 +1200,10 @@ class ReaderLauncher {
                     ),
                     pageIndex: page,
                     quarterTurns: turns,
+                    translationSettings:
+                        TranslationSettingsStore.forPreferencesFile(
+                          preferences?.file,
+                        ),
                   );
                   return result?.pageIndex;
                 } catch (error) {

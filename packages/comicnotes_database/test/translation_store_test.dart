@@ -55,7 +55,7 @@ void main() {
       VALUES ('book','cbz',1,'fingerprint','2026-11-17','2026-11-17')''');
     migrateComicNotesDatabase(db);
     migrateComicNotesDatabase(db);
-    expect(db.userVersion, 36);
+    expect(db.userVersion, comicNotesSchemaVersion);
     expect(db.select('SELECT id FROM documents').single['id'], 'book');
     expect(db.select('SELECT * FROM translation_regions'), isEmpty);
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);

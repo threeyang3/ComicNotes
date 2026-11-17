@@ -199,6 +199,51 @@ void main() {
     expect(session.config.endpoint, 'https://example.test/v1/chat/completions');
   });
 
+  test(
+    'prompt changes invalidate only matching machine results and preserve human translation',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final session = fixture.session();
+      await session.configureOnline(
+        endpoint: 'https://example.test/v1/chat/completions',
+        model: 'text-model',
+        apiKey: 'test-key',
+      );
+      await session.start();
+      await session.translate();
+      await session.translate();
+      expect(fixture.online.calls, 1);
+      await session.configureOnline(
+        endpoint: session.config.endpoint,
+        model: session.config.model,
+        explanationPrompt: '重点解释日语活用。',
+      );
+      expect(session.entries.single.machineTranslationIsCurrent, isTrue);
+      await session.translate();
+      expect(fixture.online.calls, 1);
+      await session.configureOnline(
+        endpoint: session.config.endpoint,
+        model: session.config.model,
+        translationPrompt: '采用简洁的中文口语。',
+      );
+      expect(fixture.online.calls, 1);
+      expect(session.entries.single.machineTranslationIsCurrent, isFalse);
+      await session.translate();
+      expect(fixture.online.calls, 2);
+      session.editTranslation(session.entries.single.block.id, '我的人工译文');
+      await session.configureOnline(
+        endpoint: session.config.endpoint,
+        model: session.config.model,
+        translationPrompt: '保留原文的敬语层次。',
+      );
+      await session.translate(force: true);
+      expect(fixture.online.calls, 3);
+      expect(session.entries.single.effectiveTranslation, '我的人工译文');
+      expect(session.config.explanationPrompt, '重点解释日语活用。');
+    },
+  );
+
   test('empty OCR results are saved without starting translation', () async {
     final fixture = _Fixture();
     addTearDown(fixture.dispose);

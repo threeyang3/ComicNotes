@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../platform/keychain_credential_store.dart';
+import 'translation_configuration.dart';
 import 'translation_geometry.dart';
 import 'translation_settings.dart';
 
@@ -38,11 +39,13 @@ class ReaderTranslationSession extends ChangeNotifier {
     NativeTranslation? apple,
     this.credentials = const KeychainCredentialStore(),
     this.onlineFactory = _online,
+    this.vocabulary,
   }) : ocr = ocr ?? NativeEditorial(),
        apple = apple ?? NativeTranslation();
 
   final ReaderTranslationRequest request;
   final SqliteTranslationStore store;
+  final SqliteVocabularyStore? vocabulary;
   final TranslationSettingsStore settings;
   final NativeEditorial ocr;
   final NativeTranslation apple;
@@ -69,6 +72,8 @@ class ReaderTranslationSession extends ChangeNotifier {
         endpoint: Uri.parse(value.endpoint),
         model: value.model,
         apiKey: key,
+        translationPrompt: value.translationPrompt,
+        explanationPrompt: value.explanationPrompt,
       );
 
   bool _valid(int generation) =>
@@ -413,52 +418,36 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   Future<bool> hasSavedOnlineKey() async =>
-      config.endpoint.isNotEmpty &&
-      (await credentials.readSecret(config.credentialReference))?.isNotEmpty ==
-          true;
+      hasTranslationCredential(config, credentials);
 
   Future<void> configureOnline({
     required String endpoint,
     required String model,
     String? apiKey,
     bool deleteKey = false,
+    String? translationPrompt,
+    String? explanationPrompt,
   }) async {
     if (busy || _disposed) return;
+    await configureTranslationService(
+      settings: settings,
+      credentials: credentials,
+      edit: OnlineTranslationConfiguration(
+        endpoint: endpoint,
+        model: model,
+        apiKey: apiKey,
+        deleteKey: deleteKey,
+        translationPrompt: translationPrompt ?? config.translationPrompt,
+        explanationPrompt: explanationPrompt ?? config.explanationPrompt,
+      ),
+      isCurrent: () => !_disposed && request.isCurrent(),
+    );
+    if (_disposed || !request.isCurrent()) return;
     if (deleteKey) {
-      if (config.endpoint.isNotEmpty) {
-        await credentials.delete(config.credentialReference);
-      }
       message = '当前服务的密钥已删除。';
       _notify();
       return;
     }
-    final uri = Uri.tryParse(endpoint.trim());
-    if (uri == null) throw const TranslationFailure('configuration', '服务地址无效。');
-    ChatCompletionsTranslationProvider.validateEndpoint(uri);
-    final next = TranslationSettings(
-      provider: ReadingTranslationProvider.online,
-      endpoint: uri.toString(),
-      model: model.trim(),
-    );
-    if (next.model.isEmpty || next.model.length > 256) {
-      throw const TranslationFailure('configuration', '请填写有效的模型名称。');
-    }
-    final secret = apiKey?.trim();
-    if (secret != null && secret.isNotEmpty) {
-      if (secret.length > 16384 ||
-          secret.contains('\r') ||
-          secret.contains('\n')) {
-        throw const TranslationFailure('configuration', '服务密钥格式无效。');
-      }
-      await credentials.writeSecret(next.credentialReference, secret);
-    } else if ((await credentials.readSecret(
-          next.credentialReference,
-        ))?.isNotEmpty !=
-        true) {
-      throw const TranslationFailure('configuration', '此服务尚未保存密钥，请填写。');
-    }
-    if (_disposed) return;
-    settings.save(next);
     _refresh();
     stage = _historicalResults
         ? ReaderTranslationStage.unavailable

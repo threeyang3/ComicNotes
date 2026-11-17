@@ -48,8 +48,14 @@ The application provides a full HTTPS endpoint (for example a service's
 `/v1/chat/completions` URL), model and an in-memory API key. HTTP is allowed only for
 `localhost`, `127.0.0.1` and `::1`. URL credentials, query strings and fragments are
 rejected, and HTTP redirects are not followed with the key. Provider identity is a
-digest of the endpoint, model, prompt version and target language; key rotation
-does not invalidate translations.
+digest of the endpoint, model, protocol version, the actual translation prompt
+and target language; key rotation does not invalidate translations. Use
+`ChatCompletionsTranslationProvider.engineFor` when constructing the same identity
+outside the provider. Changing the explanation prompt does not invalidate page
+translations. Both prompts have built-in Chinese defaults in `TranslationPrompts`
+and accept user edits up to 8,000 characters; empty prompts are rejected. Editable
+style instructions precede the fixed response contract, and strict validation
+still applies regardless of the prompt's requested output format.
 
 Only Japanese source strings and opaque region IDs are sent. The response must be
 one Chat Completions choice with `finish_reason: "stop"` and message content of:
@@ -71,6 +77,40 @@ gets at most one short retry; timeouts, ambiguous network failures, credential
 errors and malformed output are not automatically repeated. Cancellation closes
 active I/O, ignores late responses and prevents subsequent batches. Error text
 never incorporates the server's response body or source text.
+
+## DeepSeek and phrase explanations
+
+`DeepSeekPreset` supplies `https://api.deepseek.com/chat/completions` and
+`deepseek-flash`. Requests to that exact HTTPS host disable thinking, request JSON
+output and bound generated tokens to 16,384 for a translation batch or 4,096 for
+a phrase explanation. These provider-specific options are omitted for other
+Chat Completions-compatible servers. The model remains user-configurable. No SDK,
+model bundle, image upload, web tool or background request is added.
+
+`JapaneseLookupProvider.explain` accepts one `JapaneseLookupRequest`: the selected
+Japanese word/phrase (at most 1,000 characters) and explicitly supplied nearby
+text (at most 8,000 characters). It returns `JapanesePhraseExplanation`, a reading
+aid with `translation`, `reading`, `dictionaryForm`, `partOfSpeech`, `explanation`,
+`example` and `notes`. All seven response fields must be strings; inapplicable
+optional fields can be empty. Unknown fields, oversized values, truncated output,
+blank JSON-mode responses and tool output are rejected. The built-in prompt asks
+the model to disclose ambiguous readings and OCR issues, and never pretend it has
+consulted a dictionary. The application must label these as AI explanations.
+Reading and dictionary-form fields are limited to 4,000 characters each, part of
+speech to 1,000, other fields to 8,000 each, and the result to 20,000 characters in
+total. These bounds fit the local vocabulary store without truncating accepted
+AI output.
+
+Phrase lookup and translation share the same cancellation, response bounds,
+credential handling and one-active-request guard. `explanationCacheKey` includes
+the exact endpoint, model, explanation prompt, selected text and context. It
+contains no API key or document identity. Calling the helper performs no I/O and
+does not itself cache or save anything.
+
+Protocol references (checked 2026-11-17):
+
+- [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
+- [DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)
 
 ## Focused verification
 

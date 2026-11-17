@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 36;
+const comicNotesSchemaVersion = 37;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -129,6 +129,35 @@ void migrateComicNotesDatabase(Database database) {
         '''CREATE INDEX IF NOT EXISTS translation_machine_lookup
         ON translation_machine_cache(scope_key,block_id,engine_key,updated_at)''',
       );
+    });
+    version = 36;
+  }
+  if (version == 36) {
+    _migrate(database, 37, () {
+      // A saved word is personal study data, not a disposable translation
+      // cache. Source IDs deliberately have no cascading foreign keys: removing
+      // the comic must not remove the reader's vocabulary or notes.
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_vocabulary (
+        id TEXT PRIMARY KEY,
+        lookup_key TEXT NOT NULL UNIQUE,
+        term TEXT NOT NULL CHECK(length(trim(term)) > 0),
+        context TEXT NOT NULL,
+        translation TEXT NOT NULL,
+        reading TEXT NOT NULL,
+        dictionary_form TEXT NOT NULL,
+        part_of_speech TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        example TEXT NOT NULL,
+        notes TEXT NOT NULL,
+        document_id TEXT,
+        page_id TEXT,
+        page_index INTEGER CHECK(page_index IS NULL OR page_index >= 0),
+        region_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE INDEX IF NOT EXISTS reading_vocabulary_recent
+        ON reading_vocabulary(updated_at DESC,id)''');
     });
   }
 }

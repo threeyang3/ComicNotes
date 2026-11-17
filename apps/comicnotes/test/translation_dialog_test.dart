@@ -1,17 +1,107 @@
 import 'package:comicnotes/features/translation/translation_dialog.dart';
 import 'package:comicnotes/features/translation/translation_session.dart';
 import 'package:comicnotes/features/translation/translation_settings.dart';
+import 'package:comicnotes/features/translation/japanese_text_selection.dart';
+import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'reader selection reaches query and durable vocabulary without auto translation',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final vocabulary = SqliteVocabularyStore(database);
+      final session = _DialogSession(vocabulary: vocabulary);
+      final copied = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied.add((call.arguments as Map)['text'] as String);
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await _open(tester, session);
+      final source = find.descendant(
+        of: find.byType(JapaneseSelectableText),
+        matching: find.byType(SelectableText),
+      );
+      await tester.tap(source);
+      final editable = tester.state<EditableTextState>(
+        find.descendant(of: source, matching: find.byType(EditableText)),
+      );
+      editable.userUpdateTextEditingValue(
+        editable.textEditingValue.copyWith(
+          selection: const TextSelection(baseOffset: 2, extentOffset: 4),
+        ),
+        SelectionChangedCause.keyboard,
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('japanese-selected-copy')));
+      await tester.pump();
+      expect(copied, ['にち']);
+      await tester.tap(find.byKey(const ValueKey('japanese-lookup')));
+      await tester.pumpAndSettle();
+      expect(find.text('日语词句查询'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('japanese-query-term')),
+            )
+            .controller!
+            .text,
+        'にち',
+      );
+      expect(session.translations, isEmpty);
+      await tester.enterText(
+        find.byKey(const ValueKey('japanese-query-translation')),
+        '先保存，稍后核对',
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save')));
+      await tester.pumpAndSettle();
+      final saved = vocabulary.list().single;
+      expect(saved.term, 'にち');
+      expect(saved.context, 'こんにちは');
+      expect(saved.translation, '先保存，稍后核对');
+      expect(saved.documentId, session.request.documentId.value);
+      expect(saved.pageId, session.request.pageId.value);
+      expect(saved.pageIndex, 3);
+      expect(
+        saved.region!.toJson(),
+        session.entries.single.block.region.toJson(),
+      );
+      await tester.tap(find.text('关闭').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('生词本'));
+      await tester.pumpAndSettle();
+      expect(find.text('日语生词本'), findsOneWidget);
+      expect(find.text('にち'), findsOneWidget);
+      expect(session.translations, isEmpty);
+      await tester.tap(find.text('关闭').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets(
     'manual text stays primary, is copied and survives retranslation',
     (tester) async {
@@ -242,7 +332,11 @@ Future<void> _open(
 
 class _DialogSession extends ChangeNotifier
     implements ReaderTranslationSession {
-  _DialogSession({bool online = false, bool historical = false}) {
+  _DialogSession({
+    bool online = false,
+    bool historical = false,
+    this.vocabulary,
+  }) {
     settings.save(
       TranslationSettings(
         provider: online
@@ -282,6 +376,10 @@ class _DialogSession extends ChangeNotifier
   String? lastApiKey;
   bool lastDeleteKey = false;
   bool savedKey = true;
+  @override
+  final SqliteVocabularyStore? vocabulary;
+  @override
+  final credentials = const KeychainCredentialStore();
   final translations = <(String?, bool)>[];
   final sourceEdits = <(String, String?)>[];
   @override
@@ -375,6 +473,8 @@ class _DialogSession extends ChangeNotifier
     required String model,
     String? apiKey,
     bool deleteKey = false,
+    String? translationPrompt,
+    String? explanationPrompt,
   }) async {
     configurationWrites++;
     lastApiKey = apiKey;
@@ -383,7 +483,14 @@ class _DialogSession extends ChangeNotifier
       savedKey = false;
       return;
     }
-    settings.save(config.copyWith(endpoint: endpoint, model: model));
+    settings.save(
+      config.copyWith(
+        endpoint: endpoint,
+        model: model,
+        translationPrompt: translationPrompt,
+        explanationPrompt: explanationPrompt,
+      ),
+    );
     notifyListeners();
   }
 

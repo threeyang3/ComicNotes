@@ -9,6 +9,10 @@ import 'package:flutter/services.dart';
 
 import 'translation_session.dart';
 import 'translation_settings.dart';
+import 'translation_settings_dialog.dart';
+import 'japanese_text_selection.dart';
+import 'reading_study_dialog.dart';
+import 'vocabulary_dialog.dart';
 
 /// The dialog owns the session. Waiting for the route's departing animation
 /// ensures cancellation and disposal happen before the reader reveals a box.
@@ -123,10 +127,42 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
 
   Future<void> _configureOnline() async {
     if (session.busy) return;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _OnlineTranslationSettingsDialog(session: session),
+    await showOnlineTranslationSettingsDialog(
+      context,
+      initialSettings: session.config,
+      hasSavedKey: session.hasSavedOnlineKey,
+      onSave: (edit) => session.configureOnline(
+        endpoint: edit.endpoint,
+        model: edit.model,
+        apiKey: edit.apiKey,
+        deleteKey: edit.deleteKey,
+        translationPrompt: edit.translationPrompt,
+        explanationPrompt: edit.explanationPrompt,
+      ),
+    );
+  }
+
+  Future<void> _study(
+    TranslationEntry entry,
+    String text, {
+    bool addOnly = false,
+  }) async {
+    final vocabulary = session.vocabulary;
+    if (session.busy || vocabulary == null) return;
+    await showReadingStudyDialog(
+      context,
+      text: text,
+      contextText: entry.effectiveSource,
+      settings: session.settings,
+      vocabulary: vocabulary,
+      documentId: session.request.documentId.value,
+      pageId: session.request.pageId.value,
+      pageIndex: session.request.pageIndex,
+      region: entry.block.region,
+      addOnly: addOnly,
+      credentials: session.credentials,
+      isCurrent: () => mounted && session.request.isCurrent(),
+      onConfigureAi: _configureOnline,
     );
   }
 
@@ -205,7 +241,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                       ),
                       DropdownMenuItem(
                         value: ReadingTranslationProvider.online,
-                        child: Text('在线文本服务'),
+                        child: Text('AI 翻译（在线文本服务）'),
                       ),
                     ],
                     onChanged: session.busy
@@ -217,11 +253,19 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                           },
                   ),
                 ),
-                if (online)
+                TextButton.icon(
+                  onPressed: session.busy ? null : _configureOnline,
+                  icon: const Icon(Icons.settings_outlined, size: 17),
+                  label: const Text('配置服务'),
+                ),
+                if (session.vocabulary case final vocabulary?)
                   TextButton.icon(
-                    onPressed: session.busy ? null : _configureOnline,
-                    icon: const Icon(Icons.settings_outlined, size: 17),
-                    label: const Text('配置服务'),
+                    onPressed: session.busy
+                        ? null
+                        : () =>
+                              showVocabularyDialog(context, store: vocabulary),
+                    icon: const Icon(Icons.bookmarks_outlined, size: 17),
+                    label: const Text('生词本'),
                   ),
                 if (canPrepare)
                   OutlinedButton(
@@ -410,6 +454,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                 onCopy: () => unawaited(_copy(entry.effectiveSource, '原文')),
                 onEdit: () => unawaited(_edit(entry, source: true)),
                 editable: !entry.historicalResult,
+                studyEntry: entry,
                 children: [
                   if (entry.sourceCorrection != null)
                     _reference('原始识别', entry.block.text),
@@ -480,6 +525,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     required VoidCallback? onCopy,
     required VoidCallback onEdit,
     bool editable = true,
+    TranslationEntry? studyEntry,
     required List<Widget> children,
   }) {
     final palette = CNPalette.of(context);
@@ -511,10 +557,21 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ),
             ],
           ),
-          SelectableText(
-            text,
-            style: const TextStyle(fontSize: 15, height: 1.55),
-          ),
+          if (studyEntry != null && session.vocabulary != null)
+            JapaneseSelectableText(
+              key: ValueKey('translation-japanese-${studyEntry.block.id}'),
+              text: text,
+              enabled: !session.busy,
+              style: const TextStyle(fontSize: 15, height: 1.55),
+              onLookup: (text) => _study(studyEntry, text),
+              onAddVocabulary: (text) =>
+                  _study(studyEntry, text, addOnly: true),
+            )
+          else
+            SelectableText(
+              text,
+              style: const TextStyle(fontSize: 15, height: 1.55),
+            ),
           ...children,
         ],
       ),
@@ -643,207 +700,4 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
       FilledButton(onPressed: _save, child: const Text('保存修订')),
     ],
   );
-}
-
-class _OnlineTranslationSettingsDialog extends StatefulWidget {
-  const _OnlineTranslationSettingsDialog({required this.session});
-  final ReaderTranslationSession session;
-
-  @override
-  State<_OnlineTranslationSettingsDialog> createState() =>
-      _OnlineTranslationSettingsDialogState();
-}
-
-class _OnlineTranslationSettingsDialogState
-    extends State<_OnlineTranslationSettingsDialog> {
-  late final _endpoint = TextEditingController(
-    text: widget.session.config.endpoint,
-  );
-  late final _model = TextEditingController(text: widget.session.config.model);
-  final _key = TextEditingController();
-  bool _hasSavedKey = false;
-  bool _checkingKey = true;
-  bool _saving = false;
-  String? _error;
-
-  bool get _endpointChanged =>
-      _endpoint.text.trim() != widget.session.config.endpoint.trim();
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_checkSavedKey());
-  }
-
-  Future<void> _checkSavedKey() async {
-    try {
-      final hasKey = await widget.session.hasSavedOnlineKey();
-      if (mounted) setState(() => _hasSavedKey = hasKey);
-    } catch (_) {
-      if (mounted) setState(() => _error = '暂时无法读取密钥状态，请重试或重新填写。');
-    } finally {
-      if (mounted) setState(() => _checkingKey = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _endpoint.dispose();
-    _model.dispose();
-    _key.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (_saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.session.configureOnline(
-        endpoint: _endpoint.text.trim(),
-        model: _model.text.trim(),
-        apiKey: _key.text.trim().isEmpty ? null : _key.text.trim(),
-      );
-      if (!mounted) return;
-      widget.session.selectProvider(ReadingTranslationProvider.online);
-      Navigator.of(context).pop();
-    } catch (error) {
-      if (mounted) setState(() => _error = _operationError(error));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _deleteSavedKey() async {
-    if (_saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.session.configureOnline(
-        endpoint: widget.session.config.endpoint,
-        model: widget.session.config.model,
-        deleteKey: true,
-      );
-      if (mounted) {
-        setState(() {
-          _hasSavedKey = false;
-          _key.clear();
-        });
-      }
-    } catch (error) {
-      if (mounted) setState(() => _error = _operationError(error));
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final keyHint = _checkingKey
-        ? '正在检查已保存的密钥…'
-        : _endpointChanged
-        ? '修改服务地址后请重新填写密钥。'
-        : _hasSavedKey
-        ? '已保存密钥；留空保留，填写则替换。'
-        : '密钥将保存在此设备的安全存储中。';
-    return PopScope(
-      canPop: !_saving,
-      child: CNDialog(
-        title: const Text('在线文本翻译服务'),
-        maxWidth: 620,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '使用兼容 Chat Completions 的文本接口。只发送识别文字和翻译指令；服务可能收费。保存配置后，点击“翻译”才会发送请求。',
-              style: TextStyle(
-                fontSize: 12,
-                height: 1.5,
-                color: palette.textSecondary,
-              ),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const ValueKey('translation-online-endpoint'),
-              controller: _endpoint,
-              enabled: !_saving,
-              autocorrect: false,
-              keyboardType: TextInputType.url,
-              decoration: const InputDecoration(
-                labelText: '完整接口地址',
-                hintText: 'https://服务地址/v1/chat/completions',
-                helperText: '使用 HTTPS；本机服务可使用 localhost HTTP。',
-                helperMaxLines: 2,
-                border: OutlineInputBorder(),
-              ),
-              onChanged: (_) => setState(() => _error = null),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const ValueKey('translation-online-model'),
-              controller: _model,
-              enabled: !_saving,
-              autocorrect: false,
-              decoration: const InputDecoration(
-                labelText: '模型名称',
-                helperText: '填写服务提供方给出的模型标识。',
-                border: OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              key: const ValueKey('translation-online-key'),
-              controller: _key,
-              enabled: !_saving,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: 'API Key',
-                helperText: keyHint,
-                helperMaxLines: 3,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            if (_hasSavedKey)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: _saving ? null : _deleteSavedKey,
-                  child: const Text('删除已保存密钥'),
-                ),
-              ),
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  error,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ),
-            if (_saving) ...[
-              const SizedBox(height: 10),
-              const LinearProgressIndicator(minHeight: 2),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('保存配置'),
-          ),
-        ],
-      ),
-    );
-  }
 }

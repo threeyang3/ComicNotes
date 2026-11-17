@@ -21,6 +21,7 @@ import 'publication_editor.dart';
 import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
+import '../translation/vocabulary_dialog.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -1308,6 +1309,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   iconsOnly: iconsOnly,
                   selected: _filter,
                   onSelected: _selectSection,
+                  onVocabulary: _catalog is SqliteLibraryCatalog
+                      ? () => showVocabularyDialog(
+                          context,
+                          store: _catalog.vocabulary,
+                        )
+                      : null,
                   onSources: widget.sources == null
                       ? null
                       : () => _selectSection('网盘来源'),
