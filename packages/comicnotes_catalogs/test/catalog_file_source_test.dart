@@ -81,6 +81,123 @@ Matcher _sourceError(SourceErrorKind kind) =>
 
 void main() {
   test(
+    'cancelled random-access open stops waiting for a legacy resolver',
+    () async {
+      final resolving = Completer<void>();
+      final resolved = Completer<CatalogFileResource>();
+      var createdClients = 0;
+      final source = CatalogFileStorageSource(
+        id: const SourceId('cancelled-open'),
+        displayName: 'Cancelled open',
+        createClient: () {
+          createdClients++;
+          throw StateError('A cancelled lookup must not create a client');
+        },
+        resolve: (_) {
+          resolving.complete();
+          return resolved.future;
+        },
+      );
+      final cancellation = CancellationController();
+      Object? outcome;
+      final pending = source
+          .openRandomAccess(
+            SourceLocator('saved-resource'),
+            cancellation: cancellation.token,
+          )
+          .then<void>(
+            (_) {},
+            onError: (Object error) {
+              outcome = error;
+            },
+          );
+      try {
+        await resolving.future;
+        cancellation.cancel();
+        await Future<void>.delayed(Duration.zero);
+        expect(outcome, _sourceError(SourceErrorKind.cancelled));
+        expect(createdClients, 0);
+      } finally {
+        resolved.complete(
+          CatalogFileResource(
+            uri: Uri.parse('https://catalog.test/book.cbz'),
+            name: 'book.cbz',
+          ),
+        );
+        await pending;
+        source.dispose();
+      }
+    },
+  );
+
+  test(
+    'all file entrypoints forward caller and session cancellation to lookup',
+    () async {
+      for (final method in ['stat', 'download', 'randomAccess']) {
+        for (final disconnect in [false, true]) {
+          final started = Completer<CancellationToken>();
+          final resolved = Completer<CatalogFileResource>();
+          var createdClients = 0;
+          final source = CatalogFileStorageSource(
+            id: const SourceId('lookup-cancellation'),
+            displayName: 'Lookup cancellation',
+            createClient: () {
+              createdClients++;
+              throw StateError('Cancelled lookup must not create HTTP');
+            },
+            resolve: (_) => throw StateError('Prefer cancellable resolution'),
+            resolveCancellable: (_, cancellation) {
+              started.complete(cancellation);
+              return cancellation.wait(resolved.future);
+            },
+          );
+          final cancellation = CancellationController();
+          final locator = SourceLocator('saved-resource');
+          final Future<Object?> pending = switch (method) {
+            'stat' => source.stat(locator, cancellation: cancellation.token),
+            'download' =>
+              source
+                  .openDownload(locator, cancellation: cancellation.token)
+                  .drain<Object?>(),
+            _ => source.openRandomAccess(
+              locator,
+              cancellation: cancellation.token,
+            ),
+          };
+          final observed = pending.then<Object?>(
+            (value) => value,
+            onError: (Object error) => error,
+          );
+          try {
+            final forwarded = await started.future;
+            if (disconnect) {
+              source.dispose();
+            } else {
+              cancellation.cancel();
+            }
+            expect(
+              await observed.timeout(const Duration(seconds: 1)),
+              _sourceError(SourceErrorKind.cancelled),
+              reason: '$method / disconnect=$disconnect',
+            );
+            expect(forwarded.isCancelled, isTrue);
+            expect(createdClients, 0);
+          } finally {
+            resolved.complete(
+              CatalogFileResource(
+                uri: Uri.parse('https://catalog.test/book.cbz'),
+                name: 'book.cbz',
+              ),
+            );
+            await observed;
+            source.dispose();
+          }
+        }
+      }
+    },
+  );
+
+  test(
     'range transport opens a real CBZ through the existing block cache',
     () async {
       final archive = Archive()
@@ -338,6 +455,70 @@ void main() {
         throwsA(_sourceError(SourceErrorKind.protocol)),
       );
       expect(received, 0);
+    },
+  );
+
+  test(
+    'CBZ downloads reject PDF before forwarding the first body chunk',
+    () async {
+      for (final mime in const [
+        'application/zip',
+        'application/x-cbz',
+        'application/vnd.comicbook+zip',
+      ]) {
+        final release = Completer<void>();
+        final fixture = await _serve((request) async {
+          request.response.bufferOutput = false;
+          request.response.headers.contentType = ContentType(
+            'application',
+            'octet-stream',
+          );
+          request.response.contentLength = 1024;
+          if (request.method == 'HEAD') {
+            await request.response.close();
+            return;
+          }
+          request.response.add(utf8.encode('%PDF-1.7'));
+          await request.response.flush();
+          await release.future;
+          request.response.add(Uint8List(1016));
+          await request.response.close();
+        });
+        final source = CatalogFileStorageSource(
+          id: const SourceId('wrong-cbz-signature'),
+          displayName: 'Wrong CBZ signature',
+          createClient: fixture.client,
+          resolve: (_) => CatalogFileResource(
+            uri: fixture.uri,
+            name: 'book.cbz',
+            mediaType: mime,
+          ),
+        );
+        final forwarded = Completer<Object>();
+        var received = 0;
+        final done = source
+            .openDownload(SourceLocator('saved-resource'))
+            .forEach((chunk) {
+              received += chunk.length;
+              if (!forwarded.isCompleted) forwarded.complete('forwarded');
+            })
+            .then<Object?>(
+              (_) => 'completed',
+              onError: (Object error) => error,
+            );
+        try {
+          final first = await Future.any([
+            done,
+            forwarded.future,
+          ]).timeout(const Duration(seconds: 2));
+          expect(first, _sourceError(SourceErrorKind.protocol), reason: mime);
+          expect(received, 0);
+        } finally {
+          release.complete();
+          await done;
+          source.dispose();
+        }
+      }
     },
   );
 

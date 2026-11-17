@@ -211,7 +211,7 @@ final class CatalogEntry {
       );
     }
     String linkKind(CatalogLink link) =>
-        '${link.rel}\u0000${link.mediaType ?? ''}\u0000${link.indirect}';
+        '${link.rel}\u0000${link.isDirectAcquisition ? link.mimeType : link.mediaType ?? ''}\u0000${link.indirect}';
     final observedKinds = details.links.map(linkKind).toSet();
     final mergedLinks = [
       ...links.where((link) => !observedKinds.contains(linkKind(link))),

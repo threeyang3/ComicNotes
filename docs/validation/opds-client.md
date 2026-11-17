@@ -16,7 +16,7 @@
 - Keychain 使用可注入、可延迟的内存替身，PDF 原生方法使用测试 channel。它们不等同于 Apple 真机验收。
 - 没有访问真实漫画服务器、调用付费接口、运行 GitHub Actions、安装日常应用或发布构建。
 
-## 已执行的测试
+## 第一轮已执行的测试
 
 各行按其实际范围计数；重复运行不重复累计。
 
@@ -127,6 +127,70 @@ flutter --suppress-analytics --verbose build bundle \
 ```
 
 首次使用默认目标时因容器没有 Android SDK 退出；改为 Linux 目标后，在结束并行测试、独立重跑时完成。本结果验证 Dart 与资源打包，不代表 macOS／iPad 原生编译、签名、系统 Keychain 或原生 PDF／OCR 桥接已通过。
+
+## 第二轮复审（2026-11-18）
+
+本次继续审查 PR #91，以首轮提交 `4b5e0b46046c078438c3c06987b5dce7034a2625` 为起点。下方只记录第二轮发现、修改及重新执行的验证，不将首轮 508 项测试重复累计。没有新增依赖、数据库迁移、后台任务或首页布局调整。
+
+### 确认的问题与处理
+
+| 问题 | 修正与回归证据 |
+| --- | --- |
+| 最近阅读按阅读时间排序，打开时却选最新准备的格式／版本 | 保存条目携带实际最近阅读的 `DocumentId`，详情按这个 ID 恢复；超过最新 20 条资源仍能单点找回。UI 用例保留旧离线副本、笔记和进度，再准备 22 个新版本，确认仍打开原文档 |
+| 较早保留的版本缺少可达选择入口 | 在“更多条目操作”内增加本机版本选择，每页 20 条；UI 用例在 520×420、1.5 倍字、深色主题下翻至下一页并读取旧离线文档，Keychain 读取／写入均为 0。旧版本没有原副本时不借用最新内容 |
+| 旧云端引用／位置迁移同步可绕过在线记录隔离 | 6 处 SQL 路径补充按文档主键检查 `catalog_resources`，覆盖导入、导出和远端同文件复用。4 个公开 API 用例先复现了在线记录被接受、导出或错误合并，再验证修复；普通文档同步和本机主动云端副本修复仍通过 |
+| 文件 resolver 的取消没有传到共享目录刷新 | stat、Range 打开、下载使用可取消 resolver；详情和文件按条目合并刷新。一个等待者退出不取消其他等待者，最后一个退出停止 HTTP、阻止迟到读取回填，并跳过尚未开始的排队观察写入 |
+| 快速取消／重试可绕过尚未返回的系统读取配额 | 共享刷新最多 24 项；已经取消但仍等待本次快照／凭据读取返回或提交退出的任务继续计数。外层取消和 HTTP 错误仍及时返回，新操作不加入已取消任务。已开始的系统写入按原流程提交或处理错误，不承诺可撤销 |
+| 首次连接的数据库写入失败可能遗留孤立凭据 | 在原连接提交队列内清理这次新写入的认证 secret，后续成功登录不受旧清理影响 |
+| 返回目录失败丢失历史；封面离屏后立即重现会复用取消任务 | 只有成功返回上级才出栈；再次可见的封面使用新任务。真实 HTTP 用例分别覆盖 503 后重试、旧请求未退出时立即重新请求 |
+| MIME 写法变化使刷新后的签名链接被误判为两个版本；HTML 段落黏连 | 只对直接获取链接规范化 MIME 分组，保留 Atom 参数语义及真正的多版本歧义保护；纯文本简介保留段落和换行，原解析预算不变 |
+| 声明 CBZ／ZIP 却返回 PDF 的响应会先下载后拒绝 | 3 种支持的 ZIP／CBZ MIME 在文件头阶段要求 ZIP 签名。真实分块 HTTP 在修复前向队列交付错误内容，修复后在后续正文尚未发送时拒绝，交付字节数为 0 |
+
+### 查询开销
+
+最初的最近阅读版本查询会在分页之前重复计算，合成样本中增加约 22–25 ms，未采用该写法。最终实现先排序分页，再为可见条目解析最近阅读版本；版本选择器和阅读按钮另用 `progressForDocument` 按主键取得进度，不构造整个 `LibraryEntry`、枚举所有版本或加载页面映射。
+
+下面是 Python `sqlite3` 内存数据库的最小表／索引基准：单连接、10,000 条保存条目、30,000 个资源版本、20,000 条进度，每页 80 条、`OFFSET 0`。旧、新 SQL 交替执行 9 轮，丢弃前两轮，取后 7 轮中位数。计时含 SQL 与 `fetchall()`，不含样本构造、Dart 模型解析、网络或渲染。
+
+| 查询 | 首轮 SQL | 第二轮最终 SQL | 增量 |
+| --- | ---: | ---: | ---: |
+| 收藏列表 | 4.538 ms | 4.692 ms | +0.154 ms |
+| 最近阅读列表 | 40.211 ms | 40.783 ms | +0.572 ms |
+
+样本同时断言排序未变、最近阅读文档正确。`EXPLAIN QUERY PLAN` 显示分页子查询之后才按 `catalog_resources_latest` 索引前缀和进度主键查找；新增旧同步隔离同样使用资源文档主键。以上只说明本次查询改动的局部开销，不代表实际设备的整屏耗时或总体内存。
+
+### 第二轮重新执行的验证
+
+| 范围 | 结果 | 说明 |
+| --- | --- | --- |
+| `comicnotes_catalogs` 全包 | 47 项通过 | 包含本轮新增 5 项解析、取消和传输用例 |
+| `comicnotes_database` 全包 | 180 项通过 | 包含本轮新增 6 项版本身份、分页和旧同步隔离用例 |
+| 在线应用层 | 57 项通过 | service 25；controller 11；UI 12；reader 7；记录闭环 2；其中本轮新增 12 项 |
+| 原有应用路径定向回归 | 62 项通过 | 完整备份、便携归档、笔记同步、进度同步、笔记出处、下载队列、登出离线阅读、PDF，共 8 个文件 |
+
+合计 **346 项独立测试通过**，本轮新增 **23 项**；没有把分批重复运行的测试重复计数。快照和凭据延迟读取测试在修复前都观察到第 25 个读取仍被启动，修复后第 25 次被限流，释放已有读取后可恢复；另覆盖仅断开 session、没有 caller token 时的及时取消。
+
+协议和数据库在各自包中执行 `dart test --reporter expanded`。本次应用合跑命令为：
+
+```bash
+# apps/comicnotes
+flutter test --no-pub \
+  test/online_catalog_service_test.dart \
+  test/online_catalog_controller_test.dart \
+  test/online_catalog_ui_test.dart \
+  test/online_catalog_reader_integration_test.dart \
+  test/online_catalog_record_flow_test.dart \
+  test/library_backup_test.dart \
+  test/portable_library_archive_test.dart \
+  test/notes_sync_data_test.dart \
+  test/reading_progress_sync_test.dart \
+  test/note_workspace_sources_test.dart \
+  test/download_queue_test.dart \
+  test/downloaded_logged_out_test.dart \
+  test/pdf_document_test.dart --reporter expanded
+```
+
+第二轮修改的 15 个 Dart 文件静态分析无问题，格式检查无变化，`git diff --check` 通过。再次独立执行上文的 Linux debug bundle 构建，退出码 0；这仍是 Dart kernel 与资源打包验证，不代替 Apple 原生编译、系统 Keychain 或真实服务器联调。
 
 ## 最短真机与服务器验收
 

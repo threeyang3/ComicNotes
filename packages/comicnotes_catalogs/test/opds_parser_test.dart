@@ -16,6 +16,86 @@ String entry(
     '<a:entry $attributes><a:id>$id</a:id><a:title>漫画</a:title>$content</a:entry>';
 
 void main() {
+  test(
+    'HTML summaries preserve paragraphs, explicit breaks and inline words',
+    () {
+      final result = parser.parse('''
+      <entry xmlns="$atomNamespace"><id>urn:book:html</id><title>简介</title>
+      <summary type="html">&lt;p&gt;第一段&lt;strong&gt;加粗&lt;/strong&gt;结尾&lt;/p&gt;&lt;p&gt;第二段&lt;br&gt;第三行&lt;script&gt;tracking()&lt;/script&gt;&lt;/p&gt;</summary>
+      </entry>
+    ''', baseUri: base);
+      expect(result.entries.single.summary, '第一段加粗结尾\n\n第二段\n第三行');
+    },
+  );
+
+  test(
+    'acquisition refresh normalizes MIME without merging Atom link roles',
+    () {
+      final original = CatalogEntry(
+        id: 'urn:book:mime',
+        title: '漫画',
+        sourceUri: base,
+        links: [
+          CatalogLink(
+            uri: base.resolve('file?token=old'),
+            rel: 'http://opds-spec.org/acquisition',
+            mediaType: 'application/zip',
+          ),
+          CatalogLink(
+            uri: base.resolve('navigation'),
+            rel: 'alternate',
+            mediaType: 'application/atom+xml;type=feed',
+          ),
+        ],
+      );
+      final replacement = CatalogLink(
+        uri: base.resolve('file?token=new'),
+        rel: 'http://opds-spec.org/acquisition',
+        mediaType: 'Application/ZIP; charset=binary',
+      );
+      final merged = original.mergeDetails(
+        CatalogEntry(
+          id: original.id,
+          title: original.title,
+          sourceUri: base,
+          links: [
+            replacement,
+            CatalogLink(
+              uri: base.resolve('detail'),
+              rel: 'alternate',
+              mediaType: 'application/atom+xml;type=entry',
+            ),
+          ],
+        ),
+      );
+      expect(merged.acquisitions.map((link) => link.uri), [replacement.uri]);
+      expect(
+        merged.links.where((link) => link.rel == 'alternate'),
+        hasLength(2),
+      );
+      final genuineAlternatives = original.mergeDetails(
+        CatalogEntry(
+          id: original.id,
+          title: original.title,
+          sourceUri: base,
+          links: [
+            replacement,
+            CatalogLink(
+              uri: base.resolve('other-edition'),
+              rel: replacement.rel,
+              mediaType: 'application/zip',
+            ),
+          ],
+        ),
+      );
+      expect(genuineAlternatives.acquisitions, hasLength(2));
+      expect(
+        genuineAlternatives.acquisitions.map((link) => link.uri),
+        isNot(contains(original.acquisitions.single.uri)),
+      );
+    },
+  );
+
   test('namespace URI, inherited xml:base and limited legacy cover links', () {
     final result = parser.parse(
       feed(

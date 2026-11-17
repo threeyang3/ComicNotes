@@ -1654,6 +1654,7 @@ class SqliteLibraryCatalog
     SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
     AND d.format=r.format AND d.fingerprint=r.fingerprint AND d.page_count=r.page_count
     WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+    AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
     AND (r.account_key GLOB 'quark:*') = ?
     ORDER BY r.updated_at_us,r.id
   ''',
@@ -1699,6 +1700,7 @@ class SqliteLibraryCatalog
         '''
         SELECT 1 FROM documents d WHERE d.id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
       ''',
         [
           documentId,
@@ -2011,6 +2013,7 @@ class SqliteLibraryCatalog
         AND r.id NOT LIKE 'quark-local-repair-%'
         AND r.id NOT LIKE 'baidu-upload-%'
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
       """)) {
       _recordRemoteReference(row, allowQuarkLocal: allowQuarkLocal);
     }
@@ -2021,6 +2024,7 @@ class SqliteLibraryCatalog
         LEFT JOIN source_accounts a ON r.provider='quark' AND a.provider=r.provider
           AND a.account_id=r.account_id AND a.auth_profile_id=?
         WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=r.document_id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=r.document_id)
         AND (r.provider NOT IN ('baidu','quark') OR (
           SELECT m.previous_file_id=r.file_id FROM library_remote_relocations m JOIN documents d
             ON d.id=m.document_id AND d.format=m.format AND d.fingerprint=m.fingerprint AND d.page_count=m.page_count
@@ -2121,10 +2125,13 @@ class SqliteLibraryCatalog
       // A verified move supersedes stale size/revision evidence as well as
       // old positive references from snapshots that predate the move.
       if (_referenceRelocation(reference, document) != null) continue;
-      if (_database.select(
-        'SELECT 1 FROM publication_documents WHERE document_id=?',
-        [document],
-      ).isEmpty)
+      if (_database
+          .select(
+            '''SELECT 1 FROM publication_documents pd WHERE pd.document_id=?
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=pd.document_id)''',
+            [document],
+          )
+          .isEmpty)
         continue;
       final prior = _database
           .select(
@@ -2446,6 +2453,7 @@ class SqliteLibraryCatalog
         JOIN documents d ON d.id=r.document_id
         WHERE provider=? AND account_id=? AND file_id=? AND size=? AND revision=?
           AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
         """,
         [key.provider, key.accountId, key.fileId, key.size, key.revision],
       )) {

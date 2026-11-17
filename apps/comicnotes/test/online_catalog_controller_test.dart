@@ -363,6 +363,88 @@ void main() {
     },
   );
 
+  _catalogTest('failed back navigation can retry the same parent directory', (
+    fixture,
+    server,
+    model,
+  ) async {
+    final connection = server.connection('back');
+    fixture.service.store.saveConnection(connection);
+    var failRoot = false;
+    server.respond = (request) {
+      if (failRoot && request.uri.path == '/root') {
+        request.response.statusCode = HttpStatus.serviceUnavailable;
+      }
+      return _feed(title: request.uri.path);
+    };
+    await model.select(connection);
+    await model.navigate(server.root.replace(path: '/section'));
+    expect(model.canGoBack, isTrue);
+    failRoot = true;
+    await model.back();
+    expect(model.error, isNotNull);
+    expect(model.feed?.uri.path, '/section');
+    expect(model.canGoBack, isTrue);
+    failRoot = false;
+    await model.back();
+    expect(model.error, isNull);
+    expect(model.feed?.uri.path, '/root');
+    expect(model.canGoBack, isFalse);
+    expect(server.requests.map((uri) => uri.path), [
+      '/root',
+      '/section',
+      '/root',
+      '/root',
+    ]);
+  });
+
+  _catalogTest('returning a visible cover does not reuse its cancelled task', (
+    fixture,
+    server,
+    model,
+  ) async {
+    final connection = server.connection('returning-cover');
+    fixture.service.store.saveConnection(connection);
+    final firstStarted = Completer<void>();
+    final releaseFirst = Completer<void>();
+    var covers = 0;
+    final png = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XkAAAAASUVORK5CYII=',
+    );
+    server.respond = (request) async {
+      if (request.uri.path == '/cover.png') {
+        if (++covers == 1) {
+          firstStarted.complete();
+          await releaseFirst.future;
+        }
+        return png;
+      }
+      return _feed(
+        entries: _entry(
+          'one',
+          '再次可见',
+          links:
+              '<link rel="http://opds-spec.org/image/thumbnail" '
+              'href="/cover.png" type="image/png"/>',
+        ),
+      );
+    };
+    await model.select(connection);
+    final first = model.requestCover(model.entries.single);
+    await firstStarted.future;
+    first.dispose();
+    final returned = model.requestCover(model.entries.single);
+    try {
+      expect(await returned.future.timeout(const Duration(seconds: 3)), png);
+      expect(await first.future, isNull);
+      expect(covers, 2);
+    } finally {
+      returned.dispose();
+      releaseFirst.complete();
+    }
+    _expectNoLibraryWrites(fixture);
+  });
+
   _catalogTest(
     'cover fan-out is capped at two and discarded rows cancel queued work',
     (fixture, server, model) async {

@@ -84,7 +84,11 @@ class OnlineCatalogController extends ChangeNotifier {
     await navigate(selected.uri, push: false);
   }
 
-  Future<void> navigate(Uri uri, {bool push = true}) async {
+  Future<void> navigate(
+    Uri uri, {
+    bool push = true,
+    bool popHistory = false,
+  }) async {
     final session = _session;
     if (session == null) return;
     final previous = feed?.uri;
@@ -101,6 +105,7 @@ class OnlineCatalogController extends ChangeNotifier {
         _history.add(previous);
         if (_history.length > 24) _history.removeAt(0);
       }
+      if (popHistory && _history.isNotEmpty) _history.removeLast();
       _pages = pages;
       feed = result;
       filter = '';
@@ -115,7 +120,9 @@ class OnlineCatalogController extends ChangeNotifier {
   }
 
   Future<void> back() async {
-    if (_history.isNotEmpty) await navigate(_history.removeLast(), push: false);
+    if (!loading && _history.isNotEmpty) {
+      await navigate(_history.last, push: false, popHistory: true);
+    }
   }
 
   Future<void> loadMore() async {
@@ -261,6 +268,12 @@ class OnlineCatalogController extends ChangeNotifier {
       return CatalogCoverRequest(Future.value(_coverCache[key]), () {});
     }
     var task = _coverTasks[key];
+    // A row can return before its cancelled transfer has finished unwinding.
+    // Never attach the new visible waiter to that already-cancelled task.
+    if (task?.cancel.token.isCancelled == true) {
+      _coverTasks.remove(key);
+      task = null;
+    }
     if (task == null) {
       if (_coverTasks.length >= 32) {
         return CatalogCoverRequest(Future.value(null), () {});

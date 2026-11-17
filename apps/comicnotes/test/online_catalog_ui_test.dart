@@ -85,6 +85,7 @@ CatalogResource _seedResource(
   bool offline = false,
   bool inCollection = false,
   bool withNote = false,
+  bool disconnect = true,
 }) {
   final store = fixture.service.store;
   store.saveConnection(_connection);
@@ -160,11 +161,171 @@ CatalogResource _seedResource(
     );
   }
   if (inCollection) store.promote(id, newSeriesTitle: title);
-  store.disconnect(_connection.id);
+  if (disconnect) store.disconnect(_connection.id);
+  return resource;
+}
+
+CatalogResource _addVersion(
+  CatalogTestFixture fixture,
+  CatalogResource original,
+  int version, {
+  DocumentFormat format = DocumentFormat.cbz,
+  bool progress = false,
+}) {
+  final saved = fixture.service.store.savedEntry(
+    original.connectionId,
+    original.entryId,
+  )!;
+  final id = DocumentId('opds-retained-version-$version');
+  final pages = [
+    DocumentPage(
+      id: PageId('${id.value}-page-0'),
+      pageIndex: 0,
+      sourceName: '001.png',
+      locator: const SourcePageLocator(
+        entryName: '001.png',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: 64,
+        crc32: 1,
+      ),
+    ),
+  ];
+  final resource = fixture.service.store.registerDocument(
+    _connection,
+    saved.entry,
+    resourceKey: 'file:${format.name}',
+    contentVersion: 'retained-version-$version',
+    document: Document(
+      id: id,
+      format: format,
+      title: saved.title,
+      fingerprint: 'a' * 64,
+      pageCount: 1,
+    ),
+    pages: pages,
+  );
+  if (progress) {
+    fixture.catalog.updateProgress(
+      DocumentProgress(
+        documentId: id,
+        pageId: pages.first.id,
+        pageIndex: 0,
+        updatedAt: DateTime.utc(2026, 11, 19),
+      ),
+    );
+  }
   return resource;
 }
 
 void main() {
+  testWidgets(
+    'recent reading resumes the actual document beyond the newest resource page',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final original = _seedResource(
+        fixture,
+        offline: true,
+        withNote: true,
+        disconnect: false,
+      );
+      for (var i = 0; i < 22; i++) {
+        _addVersion(
+          fixture,
+          original,
+          i,
+          format: i == 21 ? DocumentFormat.pdf : DocumentFormat.cbz,
+        );
+      }
+      fixture.service.store.disconnect(_connection.id);
+      expect(
+        fixture.service.store
+            .resourcesForEntry(original.connectionId, original.entryId)
+            .any((resource) => resource.documentId == original.documentId),
+        isFalse,
+      );
+      final opened = <CatalogReadRequest>[];
+      await _mount(
+        tester,
+        fixture,
+        onRead: (request) async => opened.add(request),
+      );
+      await tester.tap(find.text('最近阅读'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          ValueKey('saved-${original.connectionId}-${original.entryId}'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(_readButton(tester, label: '离线阅读').onPressed, isNotNull);
+      await tester.tap(find.text('离线阅读'));
+      await tester.pumpAndSettle();
+      expect(opened.single.documentId, original.documentId);
+      expect(fixture.catalog.entries, isEmpty);
+      expect(
+        SqliteAnnotationStore(fixture.db).forDocument(original.documentId),
+        hasLength(1),
+      );
+      expect(fixture.secretReads, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'retained versions are locally paged and an old offline copy stays selectable',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final original = _seedResource(
+        fixture,
+        offline: true,
+        withNote: true,
+        disconnect: false,
+      );
+      for (var i = 0; i < 22; i++) {
+        _addVersion(fixture, original, i, progress: i == 21);
+      }
+      fixture.service.store.disconnect(_connection.id);
+      final opened = <CatalogReadRequest>[];
+      await _mount(
+        tester,
+        fixture,
+        dark: true,
+        scale: 1.5,
+        onRead: (request) async => opened.add(request),
+      );
+      await _openSaved(tester, original.entryId);
+      expect(_readButton(tester).onPressed, isNull);
+      final more = find.byTooltip('更多条目操作');
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择已保留的阅读版本'));
+      await tester.pumpAndSettle();
+      expect(find.text('已保留的阅读版本'), findsOneWidget);
+      expect(
+        find.byKey(ValueKey('retained-${original.documentId.value}')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('下一页'));
+      await tester.pumpAndSettle();
+      final oldVersion = find.byKey(
+        ValueKey('retained-${original.documentId.value}'),
+      );
+      await tester.ensureVisible(oldVersion);
+      await tester.pumpAndSettle();
+      await tester.tap(oldVersion);
+      await tester.pumpAndSettle();
+      expect(_readButton(tester, label: '离线阅读').onPressed, isNotNull);
+      await tester.tap(find.text('离线阅读'));
+      await tester.pumpAndSettle();
+      expect(opened.single.documentId, original.documentId);
+      expect(fixture.secretReads, isEmpty);
+      expect(fixture.secretWrites, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final dark in [false, true]) {
     testWidgets(
       'empty catalog and connection form fit 520x420 with large text in ${dark ? 'dark' : 'light'} theme',

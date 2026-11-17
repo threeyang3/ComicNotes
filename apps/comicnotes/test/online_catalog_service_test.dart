@@ -110,6 +110,11 @@ String _pseXml({
             '<link rel="next" href="/never-scan-next"/></feed>';
 }
 
+String _fileXml(String token) =>
+    '''<feed xmlns="$atomNamespace"><entry><id>urn:book:file</id><title>CBZ</title>
+    <link rel="http://opds-spec.org/acquisition" type="application/vnd.comicbook+zip"
+    href="/book.cbz?signature=$token"/></entry></feed>''';
+
 void main() {
   late CatalogTestFixture f;
   setUp(() async {
@@ -343,6 +348,444 @@ void main() {
       );
       expect(f.vault, isEmpty);
       expect(f.service.store.savedEntries(), isEmpty);
+    },
+  );
+
+  test(
+    'failed initial connection commit removes its orphaned credential',
+    () async {
+      final connection = _connection(username: 'reader');
+      f.db.execute(
+        '''CREATE TRIGGER fail_catalog_connection BEFORE INSERT ON catalog_connections
+      BEGIN SELECT RAISE(ABORT, 'isolated fixture failure'); END''',
+      );
+      await expectLater(
+        f.service.saveConnection(
+          connection,
+          username: 'reader',
+          password: 'fixture-secret',
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect(f.vault, isEmpty);
+      expect(f.service.store.connections, isEmpty);
+      f.db.execute('DROP TRIGGER fail_catalog_connection');
+      await f.service.saveConnection(
+        connection,
+        username: 'reader',
+        password: 'retry-secret',
+      );
+      expect(f.service.store.isConnected(connection.id), isTrue);
+      expect(f.vault.values.single, contains('retry-secret'));
+    },
+  );
+
+  test(
+    'detail and file callers share one refresh while cancellation keeps the other waiter alive',
+    () async {
+      var now = DateTime.utc(2026);
+      f.service.dispose();
+      f.service = f.newService(now: () => now);
+      final received = Completer<void>(), release = Completer<void>();
+      var catalogRequests = 0;
+      final server = await _serve((request) async {
+        if (request.uri.path == '/opds') {
+          catalogRequests++;
+          if (!received.isCompleted) received.complete();
+          await release.future;
+          request.response.headers.contentType = ContentType(
+            'application',
+            'atom+xml',
+            charset: 'utf-8',
+          );
+          request.response.write(_fileXml('fresh'));
+        } else {
+          request.response.headers.set('etag', '"unchanged"');
+          request.response.headers.set(
+            'content-type',
+            'application/vnd.comicbook+zip',
+          );
+          request.response.contentLength = 100;
+        }
+        await request.response.close();
+      });
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _file(connection);
+      final resource = await f.service.prepare(
+        connection,
+        entry,
+        f.service.choices(entry).single,
+      );
+      final beforeWrites = f.secretWrites.length;
+      now = now.add(const Duration(seconds: 31));
+      final cancelled = CancellationController();
+      final detail = f.service.refreshAccessEntry(
+        connection,
+        entry.id,
+        cancellation: cancelled.token,
+      );
+      final rejected = expectLater(detail, _cancelled);
+      final source = f.registry.require(
+        OnlineCatalogService.sourceId(connection.id),
+      );
+      final stat = source.stat(SourceLocator(resource.documentId.value));
+      await received.future;
+      cancelled.cancel();
+      await rejected;
+      expect(catalogRequests, 1);
+      release.complete();
+      expect((await stat).size, 100);
+      expect(catalogRequests, 1);
+      expect(f.secretWrites.length, beforeWrites + 1);
+      expect(f.vault.values.single, contains('signature=fresh'));
+    },
+  );
+
+  test(
+    'last file waiter cancels the old refresh and a retry cannot join or publish that response',
+    () async {
+      var now = DateTime.utc(2026);
+      f.service.dispose();
+      f.service = f.newService(now: () => now);
+      final received = Completer<void>(), release = Completer<void>();
+      final finished = Completer<void>();
+      var catalogRequests = 0;
+      final signatures = <String?>[];
+      final server = await _serve((request) async {
+        if (request.uri.path == '/opds') {
+          final requestNumber = ++catalogRequests;
+          if (requestNumber == 1) {
+            received.complete();
+            await release.future;
+          }
+          try {
+            request.response.headers.contentType = ContentType(
+              'application',
+              'atom+xml',
+              charset: 'utf-8',
+            );
+            request.response.write(
+              _fileXml(requestNumber == 1 ? 'abandoned' : 'retry'),
+            );
+            await request.response.close();
+          } finally {
+            if (requestNumber == 1) finished.complete();
+          }
+        } else {
+          signatures.add(request.uri.queryParameters['signature']);
+          request.response.headers.set('etag', '"unchanged"');
+          request.response.headers.set(
+            'content-type',
+            'application/vnd.comicbook+zip',
+          );
+          request.response.contentLength = 100;
+          await request.response.close();
+        }
+      });
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _file(connection);
+      final resource = await f.service.prepare(
+        connection,
+        entry,
+        f.service.choices(entry).single,
+      );
+      final beforeWrites = f.secretWrites.length;
+      now = now.add(const Duration(seconds: 31));
+      final source = f.registry.require(
+        OnlineCatalogService.sourceId(connection.id),
+      );
+      final locator = SourceLocator(resource.documentId.value);
+      final cancelled = CancellationController();
+      final pending = source.stat(locator, cancellation: cancelled.token);
+      final rejected = expectLater(pending, _cancelled);
+      await received.future;
+      cancelled.cancel();
+      await rejected;
+      // The abandoned response remains held. A fresh explicit retry must not
+      // join it and wait for its URL, even though both requests use one entry.
+      final retry = await source
+          .stat(locator)
+          .timeout(const Duration(seconds: 5));
+      expect(retry.size, 100);
+      expect(catalogRequests, 2);
+      expect(signatures, ['retry']);
+      release.complete();
+      await finished.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(f.secretWrites.length, beforeWrites + 1);
+      expect(f.vault.values.single, contains('signature=retry'));
+      expect(f.vault.values.single, isNot(contains('abandoned')));
+    },
+  );
+
+  test(
+    'cancelled refresh cannot repopulate a late protected snapshot read',
+    () async {
+      var requests = 0;
+      final server = await _serve((request) async {
+        requests++;
+        request.response.headers.contentType = ContentType(
+          'application',
+          'atom+xml',
+          charset: 'utf-8',
+        );
+        request.response.write(_fileXml('server'));
+        await request.response.close();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _file(connection);
+      await f.service.remember(connection, entry);
+      f.service.dispose();
+      f.service = f.newService();
+      final entered = Completer<void>(), release = Completer<void>();
+      f.beforeRead = (_) async {
+        entered.complete();
+        await release.future;
+      };
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final cancellation = CancellationController();
+      final refresh = f.service.refreshAccessEntry(
+        connection,
+        entry.id,
+        cancellation: cancellation.token,
+      );
+      final rejected = expectLater(refresh, _cancelled);
+      await entered.future;
+      cancellation.cancel();
+      await rejected;
+      await f.service.remember(
+        connection,
+        _file(connection, token: 'newer-selection'),
+      );
+      release.complete();
+      await Future<void>.delayed(Duration.zero);
+      final current = await f.service.accessEntry(connection, entry.id);
+      expect(
+        current.links.single.uri.queryParameters['signature'],
+        'newer-selection',
+      );
+      expect(requests, 0);
+    },
+  );
+
+  for (final readingAuthorization in [false, true]) {
+    test(
+      'cancelled refreshes retain the limit until ${readingAuthorization ? 'authorization' : 'snapshot'} reads settle',
+      () async {
+        var requests = 0;
+        final server = await _serve((request) async {
+          requests++;
+          request.response.headers.contentType = ContentType(
+            'application',
+            'atom+xml',
+            charset: 'utf-8',
+          );
+          request.response.write(_fileXml('after-release'));
+          await request.response.close();
+        });
+        final connection = _connection(
+          uri: _uri(server),
+          username: readingAuthorization ? 'reader' : '',
+        );
+        await f.service.saveConnection(
+          connection,
+          username: readingAuthorization ? 'reader' : '',
+          password: readingAuthorization ? 'fixture-secret' : '',
+        );
+        final entry = _file(connection);
+        await f.service.remember(connection, entry);
+        if (!readingAuthorization) {
+          f.service.dispose();
+          f.service = f.newService();
+        }
+        final beforeWrites = f.secretWrites.length;
+        final release = Completer<void>();
+        var entered = Completer<void>();
+        var reads = 0;
+        f.beforeRead = (key) async {
+          if (key.endsWith('/auth') != readingAuthorization) return;
+          reads++;
+          entered.complete();
+          await release.future;
+        };
+        try {
+          // Each retry is a distinct owner; cancelled owners must retain their
+          // slots while an uncancellable platform read is still outstanding.
+          for (var i = 0; i < 24; i++) {
+            final cancellation = CancellationController();
+            final pending = f.service.refreshAccessEntry(
+              connection,
+              entry.id,
+              cancellation: cancellation.token,
+            );
+            final rejected = expectLater(pending, _cancelled);
+            await entered.future.timeout(const Duration(seconds: 5));
+            cancellation.cancel();
+            await rejected.timeout(const Duration(seconds: 5));
+            entered = Completer<void>();
+          }
+          final excessCancellation = CancellationController();
+          final excess = f.service
+              .refreshAccessEntry(
+                connection,
+                entry.id,
+                cancellation: excessCancellation.token,
+              )
+              .then<Object?>(
+                (_) => 'completed',
+                onError: (Object error) => error,
+              );
+          final outcome = await Future.any([
+            excess,
+            entered.future.then<Object?>((_) => 'started extra read'),
+          ]).timeout(const Duration(seconds: 5));
+          excessCancellation.cancel();
+          await excess;
+          expect(
+            outcome,
+            isA<CatalogException>().having(
+              (error) => error.kind,
+              'kind',
+              CatalogErrorKind.unavailable,
+            ),
+          );
+          expect(reads, 24);
+          expect(requests, 0);
+          expect(f.secretWrites.length, beforeWrites);
+
+          release.complete();
+          await Future<void>.delayed(Duration.zero);
+          f.beforeRead = null;
+          final refreshed = await f.service
+              .refreshAccessEntry(connection, entry.id)
+              .timeout(const Duration(seconds: 5));
+          expect(requests, 1);
+          expect(
+            refreshed.links.single.uri.queryParameters['signature'],
+            'after-release',
+          );
+          expect(f.secretWrites.length, beforeWrites + 1);
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await Future<void>.delayed(Duration.zero);
+        }
+      },
+    );
+  }
+
+  test(
+    'disconnect cancels a refresh promptly while its snapshot read remains held',
+    () async {
+      final connection = _connection();
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _file(connection);
+      await f.service.remember(connection, entry);
+      f.service.dispose();
+      f.service = f.newService();
+      final entered = Completer<void>(), release = Completer<void>();
+      f.beforeRead = (_) async {
+        entered.complete();
+        await release.future;
+      };
+      try {
+        // No caller token: revoking the source session must still end the wait.
+        final pending = f.service.refreshAccessEntry(connection, entry.id);
+        final rejected = expectLater(pending, _cancelled);
+        await entered.future;
+        await f.service.disconnect(connection);
+        await rejected.timeout(const Duration(seconds: 5));
+        expect(f.vault, isEmpty);
+      } finally {
+        release.complete();
+        await Future<void>.delayed(Duration.zero);
+      }
+    },
+  );
+
+  test(
+    'cancelled observation skips a queued vault commit but explicit saves complete',
+    () async {
+      final responded = Completer<void>();
+      final server = await _serve((request) async {
+        request.response.headers.contentType = ContentType(
+          'application',
+          'atom+xml',
+          charset: 'utf-8',
+        );
+        request.response.write(_fileXml('cancelled-observation'));
+        await request.response.close();
+        responded.complete();
+      });
+      final connection = _connection(uri: _uri(server));
+      await f.service.saveConnection(connection, username: '', password: '');
+      final entry = _file(connection);
+      await f.service.remember(connection, entry);
+      final entered = Completer<void>(), release = Completer<void>();
+      f.beforeWrite = (_, value) async {
+        if (value.contains('explicit-save')) {
+          entered.complete();
+          await release.future;
+        }
+      };
+      addTearDown(() {
+        if (!release.isCompleted) release.complete();
+      });
+      final saving = f.service.remember(
+        connection,
+        CatalogEntry(
+          id: 'explicit-save',
+          title: 'Explicit',
+          sourceUri: connection.uri,
+        ),
+        favorite: true,
+      );
+      await entered.future;
+      final cancellation = CancellationController();
+      final refresh = f.service.refreshAccessEntry(
+        connection,
+        entry.id,
+        cancellation: cancellation.token,
+      );
+      final rejected = expectLater(refresh, _cancelled);
+      await responded.future;
+      // Let the bounded localhost response reach the client while the earlier
+      // explicit save deterministically holds the vault commit queue.
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      cancellation.cancel();
+      await rejected;
+      release.complete();
+      await saving;
+      // A following explicit write drains the same serialized commit queue.
+      await f.service.remember(
+        connection,
+        CatalogEntry(id: 'drain', title: 'Drain', sourceUri: connection.uri),
+      );
+      expect(
+        f.service.store.savedEntry(connection.id, 'explicit-save')!.favorite,
+        isTrue,
+      );
+      expect(
+        f.vault.values.any((value) => value.contains('cancelled-observation')),
+        isFalse,
+      );
+      expect(
+        (await f.service.accessEntry(
+          connection,
+          entry.id,
+        )).links.single.uri.queryParameters['signature'],
+        'old',
+      );
     },
   );
 

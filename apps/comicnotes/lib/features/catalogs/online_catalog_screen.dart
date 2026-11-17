@@ -5,7 +5,6 @@ import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
@@ -13,6 +12,7 @@ import '../sources/source_errors.dart';
 import 'online_catalog_controller.dart';
 import 'online_catalog_dialogs.dart';
 import 'online_catalog_service.dart';
+import 'online_catalog_versions_dialog.dart';
 
 class CatalogReadRequest {
   const CatalogReadRequest(this.documentId, {this.pageIndex});
@@ -511,6 +511,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   bool _loading = true, _busy = false, _queued = false;
   bool _contentChanged = false;
   String? _error, _choiceKey;
+  DocumentId? _selectedDocumentId;
   OnlineCatalogService get service => widget.service;
   CatalogConnection get connection => widget.connection;
   CatalogSavedEntry? get _saved =>
@@ -518,9 +519,32 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   List<CatalogResource> get _resources =>
       service.store.resourcesForEntry(connection.id, _entry.id);
 
+  CatalogResource? get _selectedResource {
+    final id = _selectedDocumentId;
+    if (id != null) {
+      final resource = service.store.resourceForDocument(id);
+      if (resource?.connectionId == connection.id &&
+          resource?.entryId == _entry.id) {
+        return resource;
+      }
+    }
+    final key = _choiceKey;
+    return key == null
+        ? _resources.firstOrNull
+        : service.store.resourceFor(connection.id, _entry.id, key);
+  }
+
+  bool _isCurrentResource(CatalogResource resource) =>
+      service.store
+          .resourceFor(connection.id, _entry.id, resource.resourceKey)
+          ?.documentId ==
+      resource.documentId;
+
   @override
   void initState() {
     super.initState();
+    _selectedDocumentId =
+        _saved?.lastReadDocumentId ?? _resources.firstOrNull?.documentId;
     unawaited(_load());
   }
 
@@ -533,12 +557,13 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   Future<void> _load() async {
     try {
       final load = widget.loadDetails;
+      final retained = _selectedResource;
       CatalogEntry loaded;
       if (load != null) {
         loaded = await load(_entry, _cancel.token);
-      } else if (_resources.any(
-        (resource) => service.hasOfflineCopy(resource.documentId),
-      )) {
+      } else if (retained != null &&
+          (service.hasOfflineCopy(retained.documentId) ||
+              !_isCurrentResource(retained))) {
         // The verified local copy must remain immediately usable when the
         // server or network is unavailable. Refreshing metadata is optional.
         loaded = _entry;
@@ -561,7 +586,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
 
   CatalogReadChoice? get _choice {
     final choices = service.choices(_entry);
-    final fixedKey = _choiceKey ?? _resources.firstOrNull?.resourceKey;
+    final fixedKey = _choiceKey ?? _selectedResource?.resourceKey;
     if (fixedKey != null) {
       return choices
           .where((choice) => choice.resourceKey == fixedKey)
@@ -584,9 +609,15 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
 
   Future<CatalogResource> _prepare({bool newVersion = false}) async {
     final choice = _choice;
+    final existing = _selectedResource;
+    if (!newVersion &&
+        existing != null &&
+        (choice == null ||
+            service.hasOfflineCopy(existing.documentId) ||
+            !_isCurrentResource(existing))) {
+      return existing;
+    }
     if (choice == null) {
-      final existing = _resources.firstOrNull;
-      if (existing != null && !newVersion) return existing;
       throw const CatalogException(
         kind: CatalogErrorKind.unsupported,
         message: '没有可用的按页或完整漫画文件入口。购买、借阅、样章与文字 EPUB 不会自动转换为完整漫画。',
@@ -620,9 +651,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
       _action(() async {
         final resource = await _prepare(newVersion: newVersion);
         if (!mounted) return;
-        final position = service.catalog
-            .browseDocument(resource.documentId)
-            ?.progress;
+        final position = service.store.progressForDocument(resource.documentId);
         Navigator.pop(
           context,
           CatalogReadRequest(
@@ -644,7 +673,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   });
 
   Future<void> _promote() => _action(() async {
-    final resource = await _prepare();
+    final resource = _selectedResource ?? await _prepare();
     if (!mounted) return;
     await showCatalogPromotionDialog(context, service, resource);
   });
@@ -660,6 +689,30 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   Future<void> _newVersion() async {
     final confirmed = await confirmCatalogNewVersion(context);
     if (confirmed && mounted) await _read(newVersion: true);
+  }
+
+  Future<void> _chooseVersion() async {
+    final resource = await showCatalogVersionsDialog(
+      context,
+      service,
+      connectionId: connection.id,
+      entryId: _entry.id,
+      selected: _selectedResource?.documentId,
+    );
+    if (!mounted || resource == null) return;
+    setState(() {
+      _selectedDocumentId = resource.documentId;
+      _choiceKey = resource.resourceKey;
+      _error = null;
+      _contentChanged = false;
+    });
+    if (!service.hasOfflineCopy(resource.documentId) &&
+        _isCurrentResource(resource) &&
+        service.store.isConnected(connection.id) &&
+        _choice == null) {
+      setState(() => _loading = true);
+      await _load();
+    }
   }
 
   Future<void> _edit() => _action(() async {
@@ -725,11 +778,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     final choices = service.choices(_entry);
     final selected = _choice;
     final resources = _resources;
-    final selectedResource = selected == null
-        ? resources.firstOrNull
-        : resources
-              .where((resource) => resource.resourceKey == selected.resourceKey)
-              .firstOrNull;
+    final selectedResource = _selectedResource;
+    final currentVersion =
+        selectedResource == null || _isCurrentResource(selectedResource);
     final inCollection =
         selectedResource != null &&
         service.store.isInCollection(selectedResource.documentId);
@@ -741,7 +792,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
         !_busy &&
         !_loading &&
         (selected != null || selectedResource != null) &&
-        (connected || offline);
+        (offline || connected && currentVersion);
     final saved = _saved;
     final title = saved?.title ?? _entry.title;
     final summary = saved?.summary ?? _entry.summary;
@@ -776,7 +827,8 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 child: DropdownButtonFormField<String>(
                   initialValue: selected?.resourceKey,
                   isExpanded: true,
-                  decoration: const InputDecoration(labelText: '阅读版本'),
+                  key: ValueKey('catalog-format-${selected?.resourceKey}'),
+                  decoration: const InputDecoration(labelText: '阅读格式'),
                   items: [
                     for (final choice in choices)
                       DropdownMenuItem(
@@ -786,13 +838,23 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   ],
                   onChanged: _busy
                       ? null
-                      : (value) => setState(() => _choiceKey = value),
+                      : (value) => setState(() {
+                          _choiceKey = value;
+                          _selectedDocumentId = null;
+                        }),
                 ),
               ),
             const SizedBox(height: 12),
+            if (selectedResource != null && resources.length > 1)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text('已保留版本：${catalogVersionLabel(selectedResource)}'),
+              ),
             Text(
               offline
                   ? '已有经过校验的完整离线副本。'
+                  : !currentVersion
+                  ? '旧版本的笔记和进度仍保留。没有原版本的离线副本时，不能用新内容替代阅读。'
                   : selected?.format == DocumentFormat.remotePages
                   ? '按需获取当前页面。整册离线下载需要服务器另外提供完整文件入口。'
                   : selected != null
@@ -807,11 +869,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   onPressed:
                       canRead &&
                           (selectedResource == null ||
-                              service.catalog
-                                      .browseDocument(
-                                        selectedResource.documentId,
-                                      )
-                                      ?.progress ==
+                              service.store.progressForDocument(
+                                    selectedResource.documentId,
+                                  ) ==
                                   null)
                       ? () => _read(serverPosition: true)
                       : null,
@@ -884,7 +944,12 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 if (selected?.format != DocumentFormat.remotePages &&
                     selected != null)
                   TextButton(
-                    onPressed: _busy || _loading || !connected || offline
+                    onPressed:
+                        _busy ||
+                            _loading ||
+                            !connected ||
+                            offline ||
+                            !currentVersion
                         ? null
                         : _download,
                     child: const Text('下载完整文件'),
@@ -894,6 +959,11 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   icon: const Icon(Icons.more_horiz, size: 18),
                   enabled: !_busy && !_loading,
                   itemBuilder: (_) => [
+                    if (resources.isNotEmpty)
+                      const PopupMenuItem(
+                        value: 'versions',
+                        child: Text('选择已保留的阅读版本'),
+                      ),
                     const PopupMenuItem(
                       value: 'edit',
                       child: Text('修改本机名称与简介'),
@@ -910,7 +980,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                       ),
                   ],
                   onSelected: (value) {
-                    if (value == 'edit') {
+                    if (value == 'versions') {
+                      unawaited(_chooseVersion());
+                    } else if (value == 'edit') {
                       unawaited(_edit());
                     } else if (value == 'refresh') {
                       unawaited(_refreshDetails());

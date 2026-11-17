@@ -52,7 +52,8 @@ class OnlineCatalogService {
         })
       >{};
   final _access = <String, ({CatalogEntry entry, DateTime? observedAt})>{};
-  final _accessRefreshes = <String, Future<CatalogEntry>>{};
+  final _accessRefreshes = <String, _CatalogAccessRefresh>{};
+  int _runningAccessRefreshes = 0;
   static const _accessLifetime = Duration(seconds: 30);
   bool _disposed = false;
   SqliteCatalogStore get store => catalog.onlineCatalogs;
@@ -170,7 +171,17 @@ class OnlineCatalogService {
         await deleteSecret(_credentialsKey(connection));
         _checkGeneration(connection.id, generation);
       }
-      store.saveConnection(connection);
+      try {
+        store.saveConnection(connection);
+      } catch (_) {
+        // A failed first connection has no database owner through which its
+        // credential could later be removed. This queue still precedes any
+        // newer login, so cleanup cannot delete a later successful write.
+        if (previous == null && username.isNotEmpty) {
+          await deleteSecret(_credentialsKey(connection));
+        }
+        rethrow;
+      }
     });
   }
 
@@ -216,9 +227,11 @@ class OnlineCatalogService {
     _sessions.remove(connectionId)?.revoke();
     registry.unregister(sourceId(connectionId));
     _access.removeWhere((key, _) => key.startsWith('$connectionId\u0000'));
-    _accessRefreshes.removeWhere(
-      (key, _) => key.startsWith('$connectionId\u0000'),
-    );
+    _accessRefreshes.removeWhere((key, refresh) {
+      if (!key.startsWith('$connectionId\u0000')) return false;
+      refresh.cancel();
+      return true;
+    });
     _preparedObservations.removeWhere(
       (_, value) => value.connectionId == connectionId,
     );
@@ -257,40 +270,58 @@ class OnlineCatalogService {
         displayName: connection.name,
         session: session,
         createClient: () => _client(connection),
-        resolve: (locator) async {
-          session.check();
-          final resource = store.resourceForDocument(DocumentId(locator.value));
-          if (resource == null || resource.connectionId != connection.id) {
-            throw const CatalogException(
-              kind: CatalogErrorKind.notFound,
-              message: '在线文件绑定不可用，原记录仍保留。',
-            );
-          }
-          _requireCurrentResource(resource);
-          final entry = await _freshFileAccess(connection, resource.entryId);
-          session.check();
-          _requireCurrentResource(resource);
-          final choice = choices(entry)
-              .where((choice) => choice.resourceKey == resource.resourceKey)
-              .firstOrNull;
-          if (choice?.link == null) {
-            throw const CatalogException(
-              kind: CatalogErrorKind.unavailable,
-              message: '原来选定的文件入口已不可用，请刷新条目后核对。',
-            );
-          }
-          return CatalogFileResource(
-            uri: choice!.link!.uri,
-            name: '${entry.title}.${choice.format.name}',
-            mediaType: choice.link!.mediaType,
-          );
-        },
+        resolve: (locator) => _resolveFile(connection, session, locator),
+        resolveCancellable: (locator, cancellation) =>
+            _resolveFile(connection, session, locator, cancellation),
       ),
     );
     return session;
   }
 
-  CatalogHttpClient _client(CatalogConnection connection) {
+  Future<CatalogFileResource> _resolveFile(
+    CatalogConnection connection,
+    SourceSession session,
+    SourceLocator locator, [
+    CancellationToken? cancellation,
+  ]) async {
+    cancellation?.throwIfCancelled();
+    session.check();
+    final resource = store.resourceForDocument(DocumentId(locator.value));
+    if (resource == null || resource.connectionId != connection.id) {
+      throw const CatalogException(
+        kind: CatalogErrorKind.notFound,
+        message: '在线文件绑定不可用，原记录仍保留。',
+      );
+    }
+    _requireCurrentResource(resource);
+    final entry = await _freshFileAccess(
+      connection,
+      resource.entryId,
+      cancellation: cancellation,
+    );
+    cancellation?.throwIfCancelled();
+    session.check();
+    _requireCurrentResource(resource);
+    final choice = choices(
+      entry,
+    ).where((choice) => choice.resourceKey == resource.resourceKey).firstOrNull;
+    if (choice?.link == null) {
+      throw const CatalogException(
+        kind: CatalogErrorKind.unavailable,
+        message: '原来选定的文件入口已不可用，请刷新条目后核对。',
+      );
+    }
+    return CatalogFileResource(
+      uri: choice!.link!.uri,
+      name: '${entry.title}.${choice.format.name}',
+      mediaType: choice.link!.mediaType,
+    );
+  }
+
+  CatalogHttpClient _client(
+    CatalogConnection connection, {
+    void Function(Future<String?>)? onAuthorizationRead,
+  }) {
     Future<String?>? cachedAuthorization;
     Future<String?> authorization() async {
       if (connection.accountScope == 'anonymous') return null;
@@ -333,7 +364,13 @@ class OnlineCatalogService {
 
     return CatalogHttpClient(
       connection: connection,
-      authorizationProvider: () => cachedAuthorization ??= authorization(),
+      authorizationProvider: () {
+        final cached = cachedAuthorization;
+        if (cached != null) return cached;
+        final pending = cachedAuthorization = authorization();
+        onAuthorizationRead?.call(pending);
+        return pending;
+      },
     );
   }
 
@@ -373,8 +410,10 @@ class OnlineCatalogService {
 
   Future<CatalogEntry> _freshFileAccess(
     CatalogConnection connection,
-    String entryId,
-  ) {
+    String entryId, {
+    CancellationToken? cancellation,
+  }) {
+    cancellation?.throwIfCancelled();
     final key = '${connection.id}\u0000$entryId';
     final cached = _access[key];
     final observedAt = cached?.observedAt;
@@ -384,31 +423,18 @@ class OnlineCatalogService {
         return Future.value(cached!.entry);
       }
     }
-    final pending = _accessRefreshes[key];
-    if (pending != null) return pending;
-    if (_accessRefreshes.length >= 24) {
-      throw const CatalogException(
-        kind: CatalogErrorKind.unavailable,
-        message: '正在刷新的阅读入口过多，请稍后重试。',
-      );
-    }
     // HEAD, Range and full GET share one recent observation. Reading a saved
     // Keychain snapshot does not renew its age, nor does merely resolving it.
-    late final Future<CatalogEntry> refresh;
-    refresh = refreshAccessEntry(connection, entryId).whenComplete(() {
-      if (identical(_accessRefreshes[key], refresh)) {
-        _accessRefreshes.remove(key);
-      }
-    });
-    _accessRefreshes[key] = refresh;
-    return refresh;
+    return refreshAccessEntry(connection, entryId, cancellation: cancellation);
   }
 
   Future<CatalogSavedEntry> remember(
     CatalogConnection connection,
     CatalogEntry entry, {
     bool? favorite,
+    CancellationToken? cancellation,
   }) async {
+    cancellation?.throwIfCancelled();
     final session = _activate(connection);
     final generation = _generations[connection.id] ?? 0;
     if (entry.id.isEmpty ||
@@ -428,6 +454,10 @@ class OnlineCatalogService {
     }
     final key = _accessKey(connection.id, entry.id);
     return _vault(connection.id).run(() async {
+      // Cancelled observations never begin a delayed vault write.
+      // A vault/metadata commit already in progress remains atomic. Explicit
+      // favorite/prepare actions keep their existing uncancelled semantics.
+      cancellation?.throwIfCancelled();
       session.check();
       _checkGeneration(connection.id, generation);
       final existed = store.savedEntry(connection.id, entry.id) != null;
@@ -456,12 +486,15 @@ class OnlineCatalogService {
 
   Future<CatalogEntry> accessEntry(
     CatalogConnection connection,
-    String entryId,
-  ) async {
+    String entryId, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
     final session = _activate(connection);
     final cached = _access['${connection.id}\u0000$entryId'];
     if (cached != null) return cached.entry;
     final encoded = await readSecret(_accessKey(connection.id, entryId));
+    cancellation?.throwIfCancelled();
     session.check();
     if (encoded == null) {
       throw const CatalogException(
@@ -501,19 +534,84 @@ class OnlineCatalogService {
     String entryId, {
     CancellationToken? cancellation,
   }) async {
+    cancellation?.throwIfCancelled();
+    _activate(connection);
+    final key = '${connection.id}\u0000$entryId';
+    var task = _accessRefreshes[key];
+    if (task?.cancelled == true) {
+      _accessRefreshes.remove(key);
+      task = null;
+    }
+    if (task == null) {
+      // Cancelled requests can still be waiting on a platform read or leaving
+      // a vault commit. Keep them counted even if a retry replaces the key.
+      if (_runningAccessRefreshes >= 24) {
+        throw const CatalogException(
+          kind: CatalogErrorKind.unavailable,
+          message: '正在刷新的阅读入口过多，请稍后重试。',
+        );
+      }
+      _runningAccessRefreshes++;
+      Future<void>? pendingProtectedRead;
+      task = _CatalogAccessRefresh(
+        (owner) => _refreshAccessEntry(
+          connection,
+          entryId,
+          cancellation: owner,
+          onProtectedRead: (read) {
+            // Snapshot and credential reads are sequential. Cancellation cannot
+            // interrupt the current native read, so retain its slot separately
+            // from the caller's timely cancellation or HTTP failure.
+            pendingProtectedRead = read.then<void>(
+              (_) {},
+              onError: (Object _) {},
+            );
+          },
+        ),
+        (completed) {
+          if (identical(_accessRefreshes[key], completed)) {
+            _accessRefreshes.remove(key);
+          }
+          if (pendingProtectedRead case final pending?) {
+            unawaited(
+              pending.whenComplete(() {
+                _runningAccessRefreshes--;
+              }),
+            );
+          } else {
+            _runningAccessRefreshes--;
+          }
+        },
+      );
+      _accessRefreshes[key] = task;
+    }
+    return task.wait(cancellation);
+  }
+
+  Future<CatalogEntry> _refreshAccessEntry(
+    CatalogConnection connection,
+    String entryId, {
+    required CancellationToken cancellation,
+    required void Function(Future<Object?>) onProtectedRead,
+  }) async {
     final session = _activate(connection);
     final generation = _generations[connection.id] ?? 0;
     final operation = CancellationController();
     final stopSession = session.cancellation.onCancel(operation.cancel);
-    final stopCaller = cancellation?.onCancel(operation.cancel);
+    final stopCaller = cancellation.onCancel(operation.cancel);
     CatalogHttpClient? http;
     try {
-      final previous = await operation.token.wait(
-        accessEntry(connection, entryId),
+      final snapshot = accessEntry(
+        connection,
+        entryId,
+        cancellation: operation.token,
       );
+      onProtectedRead(snapshot);
+      final previous = await operation.token.wait(snapshot);
+      operation.token.throwIfCancelled();
       session.check();
       _checkGeneration(connection.id, generation);
-      http = _client(connection);
+      http = _client(connection, onAuthorizationRead: onProtectedRead);
       final client = OpdsCatalogClient(http);
       late final CatalogEntry fresh;
       if (previous.detailUri != null) {
@@ -543,14 +641,14 @@ class OnlineCatalogService {
       operation.token.throwIfCancelled();
       session.check();
       _checkGeneration(connection.id, generation);
-      await remember(connection, fresh);
+      await remember(connection, fresh, cancellation: operation.token);
       operation.token.throwIfCancelled();
       session.check();
       _checkGeneration(connection.id, generation);
       return fresh;
     } finally {
       http?.dispose();
-      stopCaller?.call();
+      stopCaller();
       stopSession();
     }
   }
@@ -946,6 +1044,41 @@ class CatalogReadChoice {
   final String resourceKey, label;
   final DocumentFormat format;
   final CatalogLink? link;
+}
+
+/// A retained caller owns one wait, not the shared upstream request. The last
+/// caller leaving cancels both network I/O and any still-queued metadata commit.
+final class _CatalogAccessRefresh {
+  _CatalogAccessRefresh(
+    Future<CatalogEntry> Function(CancellationToken) action,
+    void Function(_CatalogAccessRefresh) onComplete,
+  ) {
+    future = Future<CatalogEntry>.sync(() => action(_owner.token)).whenComplete(
+      () {
+        _completed = true;
+        onComplete(this);
+      },
+    );
+  }
+
+  final _owner = CancellationController();
+  late final Future<CatalogEntry> future;
+  int _waiters = 0;
+  bool _completed = false;
+  bool get cancelled => _owner.token.isCancelled;
+
+  Future<CatalogEntry> wait(CancellationToken? cancellation) async {
+    cancellation?.throwIfCancelled();
+    _waiters++;
+    try {
+      return await (cancellation == null ? future : cancellation.wait(future));
+    } finally {
+      _waiters--;
+      if (_waiters == 0 && !_completed) cancel();
+    }
+  }
+
+  void cancel() => _owner.cancel();
 }
 
 class CatalogBrowserSession {

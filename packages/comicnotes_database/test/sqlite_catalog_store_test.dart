@@ -6,6 +6,7 @@ import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
@@ -125,6 +126,30 @@ DocumentProgress _progress(DocumentId id) => DocumentProgress(
 int _count(Database db, String table) =>
     db.select('SELECT COUNT(*) n FROM $table').single['n'] as int;
 
+void _saveRemoteAccount(Database db) {
+  final now = DateTime.utc(2026, 11, 18);
+  SqliteSourceAccountStore(db).save(
+    SourceAccount(
+      id: const SourceId('cloud-copy-account'),
+      provider: 'baidu',
+      accountId: 'cloud-account',
+      authProfileId: 'test-profile',
+      displayName: 'Local cloud copy',
+      credentialRef: 'test-credential',
+      createdAt: now,
+      updatedAt: now,
+    ),
+  );
+}
+
+DocumentReplica _remoteReplica(DocumentId id, String file) => DocumentReplica(
+  id: DocumentReplicaId('cloud-copy-${id.value}'),
+  documentId: id,
+  sourceId: const SourceId('cloud-copy-account'),
+  locator: SourceLocator('file:$file'),
+  kind: DocumentReplicaKind.remote,
+);
+
 void main() {
   test('v37 migration leaves existing IDs, pages and notes unchanged', () {
     final (db: db, catalog: catalog, store: _) = _setup();
@@ -169,6 +194,110 @@ void main() {
     expect(_count(db, 'publications'), 1);
     expect(store.recentReadEntries(), isEmpty);
   });
+
+  test('saved lists resume the last read version instead of the newest', () {
+    final (db: _, catalog: catalog, store: store) = _setup();
+    final original = _register(store, id: 'read-original');
+    final replacement = _register(
+      store,
+      id: 'newer-prepared-version',
+      version: 'observation-two',
+    );
+    final unreadVersion = _register(
+      store,
+      id: 'unread-other-format',
+      resourceKey: 'pdf:0',
+      version: 'observation-three',
+    );
+    catalog.updateProgress(_progress(replacement.documentId));
+    catalog.updateProgress(
+      DocumentProgress(
+        documentId: original.documentId,
+        pageIndex: 0,
+        pageId: const PageId('read-original-page-0'),
+        updatedAt: DateTime.utc(2026, 11, 19),
+      ),
+    );
+    store.setFavorite(_connection.id, _entry.id, true);
+    final unread = CatalogEntry(
+      id: 'urn:book:unread',
+      title: 'Unread',
+      sourceUri: _connection.uri,
+    );
+    store.remember(_connection, unread, favorite: true);
+
+    expect(
+      store.savedEntry(_connection.id, _entry.id)!.lastReadDocumentId,
+      original.documentId,
+    );
+    expect(
+      store.savedEntries(recentOnly: true).single.lastReadDocumentId,
+      original.documentId,
+    );
+    expect(
+      store
+          .savedEntries(favoritesOnly: true)
+          .singleWhere((saved) => saved.entryId == _entry.id)
+          .lastReadDocumentId,
+      original.documentId,
+    );
+    expect(
+      store.savedEntry(_connection.id, unread.id)!.lastReadDocumentId,
+      isNull,
+    );
+    store.setFavorite(_connection.id, _entry.id, false);
+    store.disconnect(_connection.id);
+    expect(
+      store.savedEntries(recentOnly: true).single.lastReadDocumentId,
+      original.documentId,
+    );
+    final summary = store.readingEntry(original.documentId)!;
+    expect(summary.documentPages, isEmpty);
+    expect(summary.progress!.pageIndex, 0);
+    final progress = store.progressForDocument(original.documentId)!;
+    expect(progress.documentId, original.documentId);
+    expect(progress.pageId, const PageId('read-original-page-0'));
+    expect(progress.pageIndex, 0);
+    expect(progress.updatedAt, DateTime.utc(2026, 11, 19));
+    expect(progress.completed, isFalse);
+    expect(store.progressForDocument(unreadVersion.documentId), isNull);
+  });
+
+  test(
+    'retained versions paginate with stable order and direct old lookup',
+    () {
+      final (db: db, catalog: _, store: store) = _setup();
+      final ids = <DocumentId>[
+        for (var index = 0; index < 23; index++)
+          _register(
+            store,
+            id: 'version-$index',
+            version: 'observation-$index',
+          ).documentId,
+      ];
+      db.execute('UPDATE catalog_resources SET created_at=?', [
+        DateTime.utc(2026, 11, 18).toIso8601String(),
+      ]);
+      final first = store.resourcesForEntry(_connection.id, _entry.id);
+      final next = store.resourcesForEntry(
+        _connection.id,
+        _entry.id,
+        offset: first.length,
+      );
+
+      expect(first.length, 20);
+      expect(next.length, 3);
+      expect(
+        [...first, ...next].map((resource) => resource.documentId),
+        ids.reversed,
+      );
+      expect(store.resourceForDocument(ids.first)!.documentId, ids.first);
+      expect(
+        () => store.resourcesForEntry(_connection.id, _entry.id, offset: -1),
+        throwsRangeError,
+      );
+    },
+  );
 
   test('persistent observations omit all access and signed image URLs', () {
     final (db: db, catalog: _, store: store) = _setup();
@@ -609,6 +738,180 @@ void main() {
     expect(serialized, contains('Curated series'));
     expect(catalog.entries.length, 2);
   });
+
+  test('legacy remote references cannot bind a promoted catalog document', () {
+    final (db: db, catalog: catalog, store: store) = _setup();
+    final ordinary = _addOrdinary(catalog);
+    final resource = _register(store);
+    store.promote(resource.documentId, newSeriesTitle: 'Online only work');
+
+    expect(
+      catalog.mergeRemoteReferences([
+        for (final id in [resource.documentId, ordinary.document.id])
+          LibraryRemoteReference(
+            documentId: id.value,
+            provider: 'baidu',
+            accountId: 'cloud-account',
+            fileId: '42',
+            size: 2048,
+            revision: 'old-version',
+          ),
+      ]),
+      1,
+    );
+    expect(
+      db
+          .select('SELECT document_id FROM library_remote_replicas')
+          .single['document_id'],
+      ordinary.document.id.value,
+    );
+  });
+
+  test('legacy remote relocations cannot rewrite a catalog replica', () {
+    final (db: db, catalog: catalog, store: store) = _setup();
+    final ordinary = _addOrdinary(catalog);
+    final resource = _register(store);
+    final online = store.promote(resource.documentId, newSeriesTitle: 'Work');
+    _saveRemoteAccount(db);
+    final documents = SqliteDocumentStore(db);
+    documents.saveReplica(_remoteReplica(resource.documentId, '11'));
+    documents.saveReplica(_remoteReplica(ordinary.document.id, '12'));
+
+    expect(
+      catalog.mergeRemoteRelocations([
+        for (final (entry, previous, next) in [
+          (online, '11', '21'),
+          (ordinary, '12', '22'),
+        ])
+          LibraryRemoteRelocation(
+            id: 'move-${entry.document.id.value}',
+            documentId: entry.document.id,
+            accountId: 'cloud-account',
+            previousFileId: previous,
+            fileId: next,
+            format: entry.document.format,
+            fingerprint: entry.document.fingerprint!,
+            pageCount: entry.document.pageCount,
+            updatedAt: DateTime.utc(2026, 11, 19),
+            size: 2048,
+            revision: 'new-version',
+          ),
+      ]),
+      1,
+    );
+    expect(
+      documents.replicasForDocument(resource.documentId).single.location,
+      'file:11',
+    );
+    expect(
+      catalog.exportRemoteRelocations().single.documentId,
+      ordinary.document.id,
+    );
+  });
+
+  test('local cloud copies and repairs stay out of legacy remote exports', () {
+    final (db: db, catalog: catalog, store: store) = _setup();
+    final ordinary = _addOrdinary(catalog);
+    final resource = _register(store);
+    final online = store.promote(resource.documentId, newSeriesTitle: 'Work');
+    _saveRemoteAccount(db);
+    final documents = SqliteDocumentStore(db);
+    final onlineReplica = _remoteReplica(resource.documentId, '11');
+    final ordinaryReplica = _remoteReplica(ordinary.document.id, '12');
+    documents.saveReplica(onlineReplica);
+    documents.saveReplica(ordinaryReplica);
+
+    expect(
+      catalog.exportRemoteReferences().single.documentId,
+      ordinary.document.id.value,
+    );
+    for (final (entry, previous, next) in [
+      (online, onlineReplica, '21'),
+      (ordinary, ordinaryReplica, '22'),
+    ]) {
+      expect(
+        catalog.relocateBaiduReplica(
+          previous: previous,
+          verified: entry.document,
+          location: SourceLocator('file:$next'),
+          size: 2048,
+          revision: 'repaired-version',
+        ),
+        isTrue,
+      );
+    }
+    expect(
+      documents.replicasForDocument(resource.documentId).single.location,
+      'file:21',
+    );
+    expect(
+      catalog.exportRemoteReferences().single.documentId,
+      ordinary.document.id.value,
+    );
+    expect(
+      catalog.exportRemoteRelocations().single.documentId,
+      ordinary.document.id,
+    );
+  });
+
+  test(
+    'legacy remote matching cannot alias an ordinary book to a catalog one',
+    () {
+      final (db: db, catalog: catalog, store: store) = _setup();
+      final resource = _register(store);
+      final online = store.promote(resource.documentId, newSeriesTitle: 'Work');
+      _saveRemoteAccount(db);
+      final replica = _remoteReplica(resource.documentId, '11');
+      SqliteDocumentStore(db).saveReplica(replica);
+      expect(
+        catalog.relocateBaiduReplica(
+          previous: replica,
+          verified: online.document,
+          location: SourceLocator('file:21'),
+          size: 2048,
+          revision: 'repaired-version',
+        ),
+        isTrue,
+      );
+      final incoming = LibraryEntry(
+        series: Series(id: const SeriesId('peer-series'), title: 'Peer work'),
+        publication: const Publication(
+          id: PublicationId('peer-publication'),
+          seriesId: SeriesId('peer-series'),
+          title: 'Peer volume',
+        ),
+        document: Document(
+          id: const DocumentId('peer-document'),
+          format: DocumentFormat.cbz,
+          pageCount: 2,
+          fingerprint: 'a' * 64,
+        ),
+      );
+      expect(
+        catalog.mergeLibraryEntries(
+          [incoming],
+          portableReferences: {
+            incoming.document.id: [
+              LibraryRemoteReference(
+                documentId: incoming.document.id.value,
+                provider: 'baidu',
+                accountId: 'cloud-account',
+                fileId: '21',
+                size: 2048,
+                revision: 'repaired-version',
+              ),
+            ],
+          },
+        ),
+        1,
+      );
+      expect(catalog.organizationDocumentAliases(), isEmpty);
+      expect(
+        catalog.entries.map((entry) => entry.document.id),
+        unorderedEquals([resource.documentId, incoming.document.id]),
+      );
+    },
+  );
 
   test(
     'online note deletion is local and remote tombstones cannot delete it',

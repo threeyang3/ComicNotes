@@ -241,6 +241,7 @@ final class CatalogFileStorageSource
     required this.displayName,
     required this.createClient,
     required this.resolve,
+    this.resolveCancellable,
     SourceSession? session,
     this.maxDownloadBytes = 4 * 1024 * 1024 * 1024,
   }) : session = session ?? SourceSession() {
@@ -260,6 +261,14 @@ final class CatalogFileStorageSource
   final SourceSession session;
   final CatalogHttpClient Function() createClient;
   final FutureOr<CatalogFileResource> Function(SourceLocator) resolve;
+
+  /// Allows the application to stop a refresh when its last consumer leaves.
+  /// Legacy resolvers still return promptly to cancelled callers via [_resolve].
+  final FutureOr<CatalogFileResource> Function(
+    SourceLocator,
+    CancellationToken,
+  )?
+  resolveCancellable;
   final int maxDownloadBytes;
   final Set<CatalogHttpClient> _clients = {};
   final LinkedHashMap<SourceLocator, SourceStat> _metadata = LinkedHashMap();
@@ -278,6 +287,19 @@ final class CatalogFileStorageSource
   void _release(CatalogHttpClient client) {
     _clients.remove(client);
     client.dispose();
+  }
+
+  Future<CatalogFileResource> _resolve(
+    SourceLocator locator,
+    CancellationToken cancellation,
+  ) {
+    cancellation.throwIfCancelled();
+    return cancellation.wait(
+      Future.sync(
+        () =>
+            resolveCancellable?.call(locator, cancellation) ?? resolve(locator),
+      ),
+    );
   }
 
   @override
@@ -303,9 +325,8 @@ final class CatalogFileStorageSource
     final stopCaller = cancellation?.onCancel(operation.cancel);
     CatalogHttpClient? client;
     try {
-      final resource = await operation.token.wait(
-        Future.sync(() => resolve(locator)),
-      );
+      final resource = await _resolve(locator, operation.token);
+      operation.token.throwIfCancelled();
       client = _client();
       final response = await client.head(
         resource.uri,
@@ -345,17 +366,25 @@ final class CatalogFileStorageSource
   }) async {
     session.check();
     cancellation?.throwIfCancelled();
-    final resource = await session.protect(() async => resolve(locator));
-    cancellation?.throwIfCancelled();
-    final client = _client();
-    return CatalogFileDataSource.open(
-      client,
-      resource.uri,
-      identity: 'opds-file:${id.value}:${locator.value}',
-      cancellation: cancellation,
-      ownerCancellation: session.cancellation,
-      onClose: () => _clients.remove(client),
-    );
+    final operation = CancellationController();
+    final stopSession = session.cancellation.onCancel(operation.cancel);
+    final stopCaller = cancellation?.onCancel(operation.cancel);
+    try {
+      final resource = await _resolve(locator, operation.token);
+      operation.token.throwIfCancelled();
+      final client = _client();
+      return await CatalogFileDataSource.open(
+        client,
+        resource.uri,
+        identity: 'opds-file:${id.value}:${locator.value}',
+        cancellation: operation.token,
+        ownerCancellation: session.cancellation,
+        onClose: () => _clients.remove(client),
+      );
+    } finally {
+      stopSession();
+      stopCaller?.call();
+    }
   }
 
   @override
@@ -387,9 +416,7 @@ final class CatalogFileStorageSource
           retryable: false,
         );
       }
-      final resource = await operation.token.wait(
-        Future.sync(() => resolve(locator)),
-      );
+      final resource = await _resolve(locator, operation.token);
       operation.token.throwIfCancelled();
       client = _client();
       final chunks = client.streamDownload(
@@ -509,9 +536,15 @@ void _validateFileSignature(Uint8List bytes, String? declaredType) {
       bytes[3] == 0x46 &&
       bytes[4] == 0x2d;
   final mime = (declaredType ?? '').split(';').first.trim().toLowerCase();
+  final requiresZip = const {
+    'application/zip',
+    'application/x-cbz',
+    'application/vnd.comicbook+zip',
+    'application/epub+zip',
+  }.contains(mime);
   if ((!zip && !pdf) ||
       (mime == 'application/pdf' && !pdf) ||
-      (mime == 'application/epub+zip' && !zip))
+      (requiresZip && !zip))
     throw _badFile;
 }
 

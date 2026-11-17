@@ -21,6 +21,7 @@ final class CatalogSavedEntry {
     this.localSummary,
     this.localCoverUri,
     this.localCoverSet = false,
+    this.lastReadDocumentId,
   });
 
   final String connectionId;
@@ -34,6 +35,10 @@ final class CatalogSavedEntry {
   final String? localSummary;
   final Uri? localCoverUri;
   final bool localCoverSet;
+
+  /// The concrete version most recently read, independent of which version
+  /// was prepared most recently. Resolving it never loads document pages.
+  final DocumentId? lastReadDocumentId;
   String get title => localTitle ?? entry.title;
   String? get summary => localSummary ?? entry.summary;
   Uri? get coverUri => localCoverSet ? localCoverUri : null;
@@ -180,10 +185,13 @@ final class SqliteCatalogStore {
   });
 
   CatalogSavedEntry? savedEntry(String connectionId, String entryId) {
-    final row = _db.select(
-      'SELECT * FROM catalog_entries WHERE connection_id=? AND entry_id=?',
-      [connectionId, entryId],
-    ).firstOrNull;
+    final row = _db
+        .select(
+          '''SELECT e.*,$_lastReadDocumentId AS last_read_document_id
+      FROM catalog_entries e WHERE e.connection_id=? AND e.entry_id=?''',
+          [connectionId, entryId],
+        )
+        .firstOrNull;
     return row == null ? null : _saved(row);
   }
 
@@ -203,14 +211,20 @@ final class SqliteCatalogStore {
           ON p.document_id=r.document_id
           WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id)''',
     ];
+    final order =
+        '${recentOnly ? 'last_read_at DESC,' : ''}'
+        'e.updated_at DESC,e.connection_id,e.entry_id';
     return [
       for (final row in _db.select(
-        '''SELECT e.* FROM catalog_entries e
-        ${filters.isEmpty ? '' : 'WHERE ${filters.join(' AND ')}'}
-        ORDER BY ${recentOnly ? '''(SELECT MAX(p.updated_at)
-          FROM catalog_resources r JOIN reading_progress p ON p.document_id=r.document_id
-          WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id) DESC,''' : ''}
-          e.updated_at DESC,e.connection_id,e.entry_id LIMIT ? OFFSET ?''',
+        '''SELECT e.*,$_lastReadDocumentId AS last_read_document_id
+        FROM (
+          SELECT e.*${recentOnly ? ''',(SELECT MAX(p.updated_at)
+            FROM catalog_resources r JOIN reading_progress p ON p.document_id=r.document_id
+            WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id) AS last_read_at''' : ''}
+          FROM catalog_entries e
+          ${filters.isEmpty ? '' : 'WHERE ${filters.join(' AND ')}'}
+          ORDER BY $order LIMIT ? OFFSET ?
+        ) e ORDER BY $order''',
         [if (connectionId != null) connectionId, limit, offset],
       ))
         _saved(row),
@@ -311,14 +325,15 @@ final class SqliteCatalogStore {
     String connectionId,
     String entryId, {
     int limit = 20,
+    int offset = 0,
   }) {
-    _validatePage(limit, 0);
+    _validatePage(limit, offset);
     return [
       for (final row in _db.select(
         '''$_resourceSelect
         WHERE r.connection_id=? AND r.entry_id=?
-        ORDER BY r.created_at DESC,r.rowid DESC LIMIT ?''',
-        [connectionId, entryId, limit],
+        ORDER BY r.created_at DESC,r.rowid DESC LIMIT ? OFFSET ?''',
+        [connectionId, entryId, limit, offset],
       ))
         _resource(row),
     ];
@@ -439,10 +454,6 @@ final class SqliteCatalogStore {
         : _documentSummary(id);
     if (saved == null || connection == null || document == null) return null;
     final seriesId = SeriesId('external-view-${resource.connectionId}');
-    final progress = _db.select(
-      'SELECT * FROM reading_progress WHERE document_id=?',
-      [id.value],
-    ).firstOrNull;
     return LibraryEntry(
       series: Series(
         id: seriesId,
@@ -460,17 +471,23 @@ final class SqliteCatalogStore {
       document: document,
       documentPages: document.pages,
       replica: _documents.replicasForDocument(id).firstOrNull,
-      progress: progress == null
-          ? null
-          : DocumentProgress(
-              documentId: id,
-              pageId: progress['page_id'] == null
-                  ? null
-                  : PageId(progress['page_id'] as String),
-              pageIndex: progress['page_index'] as int,
-              updatedAt: DateTime.parse(progress['updated_at'] as String),
-              completed: progress['completed'] == 1,
-            ),
+      progress: progressForDocument(id),
+    );
+  }
+
+  /// One primary-key lookup, without loading metadata, versions or page maps.
+  DocumentProgress? progressForDocument(DocumentId id) {
+    final row = _db.select(
+      'SELECT * FROM reading_progress WHERE document_id=?',
+      [id.value],
+    ).firstOrNull;
+    if (row == null) return null;
+    return DocumentProgress(
+      documentId: id,
+      pageId: row['page_id'] == null ? null : PageId(row['page_id'] as String),
+      pageIndex: row['page_index'] as int,
+      updatedAt: DateTime.parse(row['updated_at'] as String),
+      completed: row['completed'] == 1,
     );
   }
 
@@ -715,7 +732,18 @@ final class SqliteCatalogStore {
     localSummary: row['local_summary'] as String?,
     localCoverUri: _uri(row['local_cover_uri'] as String?),
     localCoverSet: row['local_cover_set'] == 1,
+    lastReadDocumentId: row['last_read_document_id'] == null
+        ? null
+        : DocumentId(row['last_read_document_id'] as String),
   );
+
+  // The resource index narrows this lookup to one source entry; progress is
+  // joined by its primary key. savedEntries resolves it only after paging,
+  // so sorting thousands of entries does not repeat this version lookup.
+  static const _lastReadDocumentId = '''(SELECT r.document_id
+    FROM catalog_resources r JOIN reading_progress p ON p.document_id=r.document_id
+    WHERE r.connection_id=e.connection_id AND r.entry_id=e.entry_id
+    ORDER BY p.updated_at DESC,p.document_id LIMIT 1)''';
 
   static const _resourceSelect =
       '''SELECT r.*,d.format,d.page_count,d.fingerprint

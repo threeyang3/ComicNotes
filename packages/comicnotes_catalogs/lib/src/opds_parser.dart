@@ -377,17 +377,21 @@ final class OpdsParser {
       final fragment = html.parseFragment(
         source.length > 32768 ? source.substring(0, 32768) : source,
       );
-      final pending = <({dom.Node node, int depth})>[
+      final pending = <({dom.Node? node, int depth})>[
         for (final node in fragment.nodes.reversed) (node: node, depth: 1),
       ];
       final plain = StringBuffer();
       var nodes = 0;
       while (pending.isNotEmpty) {
         final item = pending.removeLast();
+        final node = item.node;
+        if (node == null) {
+          plain.writeln();
+          continue;
+        }
         if (++nodes > 4096 || item.depth > maxDepth) {
           throw _invalid('目录简介的 HTML 超过处理限制');
         }
-        final node = item.node;
         if (node is dom.Text) {
           plain.write(node.data);
         } else if (node is dom.Element &&
@@ -399,12 +403,50 @@ final class OpdsParser {
               'iframe',
               'object',
             }.contains(node.localName)) {
+          final block = const {
+            'address',
+            'article',
+            'aside',
+            'blockquote',
+            'dd',
+            'div',
+            'dl',
+            'dt',
+            'figcaption',
+            'figure',
+            'footer',
+            'h1',
+            'h2',
+            'h3',
+            'h4',
+            'h5',
+            'h6',
+            'header',
+            'hr',
+            'li',
+            'main',
+            'nav',
+            'ol',
+            'p',
+            'pre',
+            'section',
+            'table',
+            'tbody',
+            'td',
+            'th',
+            'thead',
+            'tr',
+            'ul',
+          }.contains(node.localName);
+          if (block || node.localName == 'br') plain.writeln();
+          if (block) pending.add((node: null, depth: 0));
           for (final child in node.nodes.reversed) {
             pending.add((node: child, depth: item.depth + 1));
           }
         }
       }
-      text = plain.toString();
+      // Keep the server's readable paragraph structure without rendering HTML.
+      text = plain.toString().replaceAll(RegExp(r'\n{3,}'), '\n\n');
     }
     final clean = text.trim();
     return clean.length <= 32768 ? clean : clean.substring(0, 32768);
