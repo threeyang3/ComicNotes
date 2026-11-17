@@ -74,6 +74,12 @@ class LibrarySidebar extends StatelessWidget {
                       compact: iconsOnly,
                       children: [
                         item(
+                          '媒体库',
+                          CupertinoIcons.rectangle_grid_2x2,
+                          selected == '媒体库',
+                          () => onSelected('媒体库'),
+                        ),
+                        item(
                           '全部',
                           CupertinoIcons.book,
                           selected == '全部',

@@ -133,6 +133,7 @@ void main() {
     expect(first['showPublicationStatusOnCovers'], isTrue);
     expect(first['libraryCoverWidth'], 160);
     expect(first['homeLayout'], 'coverShelves');
+    expect(first['seriesDetailStyle'], 'classic');
     expect(first['seriesVolumesPerPage'], 10);
     expect(first['seriesVolumeLayout'], 'adaptive');
     expect(first['seriesDescriptionPosition'], 'aboveVolumes');
@@ -259,6 +260,7 @@ void main() {
     await change('readerControlsAutoHideSeconds', '5');
     await change('homeProgressStyle', 'percentage');
     await change('seriesVolumeCountMode', 'largestEdition');
+    await change('seriesDetailStyle', 'cinematic');
     await change('seriesVolumesPerPage', 50);
     await change('seriesVolumeLayout', 'galleryLarge');
     await change('skin', 'lagoon');
@@ -277,6 +279,7 @@ void main() {
     expect(saved['readerControlsAutoHideSeconds'], 5);
     expect(saved['homeProgressStyle'], 'percentage');
     expect(saved['seriesVolumeCountMode'], 'largestEdition');
+    expect(saved['seriesDetailStyle'], 'cinematic');
     expect(saved['seriesVolumesPerPage'], 50);
     expect(saved['seriesVolumeLayout'], 'galleryLarge');
     expect(saved['skin'], 'lagoon');
@@ -301,6 +304,17 @@ void main() {
       {'value': 'readingFocus', 'label': '续读优先'},
       {'value': 'compactList', 'label': '紧凑列表'},
     ]);
+    final seriesSection = (saved['sections'] as List).singleWhere(
+      (section) => section['id'] == 'series',
+    );
+    final detailStyle = (seriesSection['items'] as List).singleWhere(
+      (item) => item['id'] == 'seriesDetailStyle',
+    );
+    expect(detailStyle['title'], '详情样式');
+    expect(detailStyle['options'], [
+      {'value': 'classic', 'label': '经典详情'},
+      {'value': 'cinematic', 'label': '沉浸详情'},
+    ]);
     expect(saved['volumeReadingStyle'], 'tinted');
     expect(saved['seriesDescriptionPosition'], 'belowVolumes');
     expect(saved['seriesResourceOverviewPosition'], 'hidden');
@@ -317,6 +331,7 @@ void main() {
       restored.value.seriesVolumeCountMode,
       SeriesVolumeCountMode.largestEdition,
     );
+    expect(restored.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(restored.value.seriesVolumesPerPage, 50);
     expect(restored.value.seriesVolumeLayout, SeriesVolumeLayout.galleryLarge);
     expect(restored.value.skin, CNSkin.lagoon);
@@ -514,6 +529,8 @@ void main() {
       ('libraryCoverWidth', double.nan),
       ('seriesVolumesPerPage', 0),
       ('seriesVolumesPerPage', 20.0),
+      ('seriesDetailStyle', 'unknown'),
+      ('seriesDetailStyle', false),
       ('seriesVolumeLayout', 'unknown'),
       ('seriesDescriptionPosition', false),
       ('seriesResourceOverviewPosition', 'unknown'),

@@ -17,6 +17,7 @@ void main() {
     preferences.setShowPublicationStatusOnCovers(false);
     preferences.setLibraryCoverWidth(240);
     preferences.setHomeLayout(HomeLayout.readingFocus);
+    preferences.setSeriesDetailStyle(SeriesDetailStyle.cinematic);
     preferences.setSeriesVolumesPerPage(50);
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
@@ -66,6 +67,7 @@ void main() {
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(reopened.value.libraryCoverWidth, 240);
     expect(reopened.value.homeLayout, HomeLayout.readingFocus);
+    expect(reopened.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reopened.value.seriesVolumesPerPage, 50);
     expect(reopened.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.masonry);
@@ -123,6 +125,7 @@ void main() {
     expect(reset.value.showPublicationStatusOnCovers, isFalse);
     expect(reset.value.libraryCoverWidth, 240);
     expect(reset.value.homeLayout, HomeLayout.readingFocus);
+    expect(reset.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reset.value.seriesVolumesPerPage, 50);
     expect(reset.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(reset.value.noteGalleryLayout, NoteGalleryLayout.masonry);
@@ -155,6 +158,8 @@ void main() {
       '[]',
       '{"theme":"unknown","startupPage":"unknown"}',
       '{"homeLayout":"future-layout"}',
+      '{"seriesDetailStyle":"future-style"}',
+      '{"seriesDetailStyle":false}',
       '{"liquidGlass":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
       '{"seriesReadingStatusSource":"unknown"}',
@@ -172,6 +177,7 @@ void main() {
       expect(preferences.value.showPublicationStatusOnCovers, isTrue);
       expect(preferences.value.libraryCoverWidth, 160);
       expect(preferences.value.homeLayout, HomeLayout.coverShelves);
+      expect(preferences.value.seriesDetailStyle, SeriesDetailStyle.classic);
       expect(preferences.value.seriesVolumesPerPage, 10);
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
       expect(preferences.value.noteGalleryLayout, NoteGalleryLayout.grid);

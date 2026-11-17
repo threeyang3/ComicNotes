@@ -265,6 +265,16 @@ final settingsSections = <SettingsSection>[
     '系列详情',
     [
       SettingsItem(
+        'seriesDetailStyle',
+        '详情样式',
+        'rectangle.on.rectangle',
+        SettingsControl.choice,
+        options: {
+          for (final style in SeriesDetailStyle.values) style.name: style.label,
+        },
+        detail: '经典详情保留资料栏；沉浸详情使用大图背景与横向卷册。',
+      ),
+      SettingsItem(
         'seriesVolumesPerPage',
         '每页卷册数',
         'number',
@@ -640,6 +650,7 @@ class SettingsMutations {
       'showHomeComicTitles' => preferences.showHomeComicTitles,
       'homeProgressStyle' => preferences.homeProgressStyle.name,
       'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+      'seriesDetailStyle' => preferences.seriesDetailStyle.name,
       'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
       'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
@@ -745,6 +756,10 @@ class SettingsMutations {
       case 'seriesVolumeCountMode':
         app.setSeriesVolumeCountMode(
           SeriesVolumeCountMode.values.byName(normalized as String),
+        );
+      case 'seriesDetailStyle':
+        app.setSeriesDetailStyle(
+          SeriesDetailStyle.values.byName(normalized as String),
         );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));

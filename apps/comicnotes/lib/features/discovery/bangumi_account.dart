@@ -271,7 +271,7 @@ class BangumiAccount extends ChangeNotifier {
                       (data['rate'] as int) > 10)))) {
         throw _invalidResponse;
       }
-      final previousRating = session.collections[subjectId]?.rating;
+      final previous = session.collections[subjectId];
       final collection = data == null ? null : BangumiCollection._(data);
       if (collection == null) {
         // Reopening the details can pick up a newly added collection.
@@ -279,7 +279,13 @@ class BangumiAccount extends ChangeNotifier {
       } else {
         session.collections[subjectId] = collection;
       }
-      if (collection?.rating != previousRating) notifyListeners();
+      if (collection?.rating != previous?.rating ||
+          !listEquals(
+            collection?.tags ?? const <String>[],
+            previous?.tags ?? const <String>[],
+          )) {
+        notifyListeners();
+      }
       return collection;
     } on BangumiAccountException catch (error) {
       if (_session != session) return null;

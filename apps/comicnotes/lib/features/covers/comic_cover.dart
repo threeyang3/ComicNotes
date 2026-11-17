@@ -22,6 +22,8 @@ class ComicCover extends StatefulWidget {
     this.centerInFrame = false,
     this.centerLandscapeInFrame = false,
     this.applyFolderCover = true,
+    this.fit = BoxFit.contain,
+    this.alignment,
   });
   final Uri? seriesCover;
   final Document document;
@@ -33,6 +35,10 @@ class ComicCover extends StatefulWidget {
   final bool centerInFrame;
   final bool centerLandscapeInFrame;
   final bool applyFolderCover;
+
+  /// Visual placement only; source loading and bounded decoding are unchanged.
+  final BoxFit fit;
+  final Alignment? alignment;
   @override
   State<ComicCover> createState() => _ComicCoverState();
 }
@@ -273,10 +279,10 @@ class _ComicCoverState extends State<ComicCover> {
         if (artwork == null) return waiting;
         return image(
           artwork.file,
-          fit: BoxFit.contain,
-          alignment: artwork.preferred
-              ? Alignment.center
-              : Alignment.bottomCenter,
+          fit: widget.fit,
+          alignment:
+              widget.alignment ??
+              (artwork.preferred ? Alignment.center : Alignment.bottomCenter),
           semanticLabel: '${widget.title}封面',
           preferred: artwork.preferred,
         );

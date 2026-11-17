@@ -46,6 +46,14 @@ enum SeriesReadingStatusSource { local, bangumi }
 
 enum SeriesVolumeCountMode { allEditions, largestEdition }
 
+enum SeriesDetailStyle {
+  classic('经典详情'),
+  cinematic('沉浸详情');
+
+  const SeriesDetailStyle(this.label);
+  final String label;
+}
+
 enum SeriesVolumeLayout {
   adaptive('双列卡片'),
   comfortable('单列卡片'),
@@ -123,6 +131,7 @@ class AppPreferences {
     this.showHomeComicTitles = true,
     this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
+    this.seriesDetailStyle = SeriesDetailStyle.classic,
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
@@ -170,6 +179,7 @@ class AppPreferences {
   final bool showHomeComicTitles;
   final HomeProgressStyle homeProgressStyle;
   final SeriesVolumeCountMode seriesVolumeCountMode;
+  final SeriesDetailStyle seriesDetailStyle;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout alternateSeriesVolumeLayout;
@@ -210,6 +220,7 @@ class AppPreferences {
     bool? showHomeComicTitles,
     HomeProgressStyle? homeProgressStyle,
     SeriesVolumeCountMode? seriesVolumeCountMode,
+    SeriesDetailStyle? seriesDetailStyle,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? alternateSeriesVolumeLayout,
@@ -247,6 +258,7 @@ class AppPreferences {
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
+    seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     alternateSeriesVolumeLayout:
@@ -301,6 +313,7 @@ class AppPreferences {
     showHomeComicTitles: showHomeComicTitles,
     homeProgressStyle: homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode,
+    seriesDetailStyle: seriesDetailStyle,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
@@ -392,6 +405,11 @@ class AppPreferences {
         ? SeriesVolumeCountMode.largestEdition
         : SeriesVolumeCountMode.allEditions,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
+    seriesDetailStyle:
+        SeriesDetailStyle.values
+            .where((value) => value.name == json['seriesDetailStyle'])
+            .firstOrNull ??
+        SeriesDetailStyle.classic,
     seriesVolumeLayout:
         SeriesVolumeLayout.values
             .where((value) => value.name == json['seriesVolumeLayout'])
@@ -571,6 +589,7 @@ class AppPreferences {
     'showHomeComicTitles': showHomeComicTitles,
     'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumeCountMode': seriesVolumeCountMode.name,
+    'seriesDetailStyle': seriesDetailStyle.name,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
@@ -674,6 +693,8 @@ class AppPreferencesStore extends ChangeNotifier {
   );
   void setSeriesVolumeCountMode(SeriesVolumeCountMode value) =>
       _save(_value.copyWith(seriesVolumeCountMode: value));
+  void setSeriesDetailStyle(SeriesDetailStyle value) =>
+      _save(_value.copyWith(seriesDetailStyle: value));
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
@@ -784,6 +805,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.homeProgressStyle == _value.homeProgressStyle &&
         next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
+        next.seriesDetailStyle == _value.seriesDetailStyle &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.alternateSeriesVolumeLayout ==
             _value.alternateSeriesVolumeLayout &&

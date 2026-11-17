@@ -31,6 +31,8 @@ class SeriesDetailHeader extends StatelessWidget {
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.buildShelfMenu,
+    this.headlineSize,
+    this.metadataSummary,
   });
 
   static double actionHeight(BuildContext context) =>
@@ -49,6 +51,8 @@ class SeriesDetailHeader extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final Widget? Function(bool compact)? buildShelfMenu;
+  final double? headlineSize;
+  final Widget? metadataSummary;
 
   Widget _wantToReadAction(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
@@ -189,9 +193,11 @@ class SeriesDetailHeader extends StatelessWidget {
                     child: Text(
                       series.title,
                       style: TextStyle(
-                        fontSize: touch
-                            ? (compact ? 22 : 26)
-                            : (compact ? 24 : (mac ? 28 : 30)),
+                        fontSize:
+                            headlineSize ??
+                            (touch
+                                ? (compact ? 22 : 26)
+                                : (compact ? 24 : (mac ? 28 : 30))),
                         height: 1.18,
                         fontWeight: FontWeight.w700,
                         color: palette.textPrimary,
@@ -225,6 +231,10 @@ class SeriesDetailHeader extends StatelessWidget {
                 ),
               ),
             SizedBox(height: touch ? 8 : 10),
+            if (metadataSummary case final metadata?) ...[
+              metadata,
+              const SizedBox(height: 8),
+            ],
             if (compactActions && constraints.maxWidth >= 260)
               Row(
                 spacing: 8,
@@ -355,6 +365,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
     this.relatedLinks,
     this.activity,
     this.onManageCover,
+    this.showCover = true,
   });
 
   final SeriesSummary summary;
@@ -367,6 +378,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   final Widget? relatedLinks;
   final Widget? activity;
   final VoidCallback? onManageCover;
+  final bool showCover;
 
   @override
   Widget build(BuildContext context) {
@@ -413,6 +425,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
         ?activity,
       ],
     );
+    if (!showCover) return details;
     return LayoutBuilder(
       builder: (context, constraints) {
         final coverWidth = compact

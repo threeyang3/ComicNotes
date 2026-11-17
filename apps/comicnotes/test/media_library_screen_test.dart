@@ -1,0 +1,345 @@
+import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/media_library_screen.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+LibraryEntry _entry(String id, {String? seriesId, int? readDay}) =>
+    LibraryEntry(
+      series: Series(
+        id: SeriesId(seriesId ?? id),
+        title: seriesId ?? id,
+        author: '作者 $id',
+      ),
+      publication: Publication(
+        id: PublicationId(id),
+        seriesId: SeriesId(seriesId ?? id),
+        title: '$id 卷册',
+      ),
+      document: Document(
+        id: DocumentId(id),
+        format: DocumentFormat.cbz,
+        pageCount: 40,
+        createdAt: DateTime.utc(2026, 1, 1),
+      ),
+      progress: readDay == null
+          ? null
+          : DocumentProgress(
+              documentId: DocumentId(id),
+              pageIndex: 7,
+              updatedAt: DateTime.utc(2026, 2, readDay),
+            ),
+    );
+
+Widget _app(
+  List<SeriesSummary> series, {
+  Map<String, dynamic>? Function(String)? metadataFor,
+  num? Function(int)? personalRatingFor,
+  List<String>? Function(int)? personalTagsFor,
+  int metadataRevision = 0,
+  AppPreferences preferences = const AppPreferences(),
+  ValueChanged<LibraryEntry>? onRead,
+  ValueChanged<SeriesSummary>? onDetails,
+  Set<SeriesId> wanted = const {},
+  bool dark = false,
+  double scale = 1,
+}) => MaterialApp(
+  theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+    platform: TargetPlatform.macOS,
+  ),
+  home: MediaQuery(
+    data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+    child: Scaffold(
+      body: MediaLibraryScreen(
+        key: const ValueKey('media-library'),
+        series: series,
+        wantToRead: wanted,
+        metadataFor: metadataFor,
+        personalRatingFor: personalRatingFor,
+        personalTagsFor: personalTagsFor,
+        metadataRevision: metadataRevision,
+        preferences: preferences,
+        onRead: onRead,
+        onShowSeries: onDetails ?? (_) {},
+        onToggleWantToRead: (_) {},
+      ),
+    ),
+  ),
+);
+
+void _size(WidgetTester tester, Size size) {
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPhysicalSize);
+}
+
+Finder _key(String key) => find.byKey(ValueKey(key));
+
+void main() {
+  testWidgets(
+    'fresh summary lists and local filters reuse metadata until its revision changes',
+    (tester) async {
+      _size(tester, const Size(1100, 900));
+      final entries = [_entry('A'), _entry('B'), _entry('C')];
+      var metadataReads = 0, personalReads = 0, personalTagReads = 0;
+      Map<String, dynamic> metadata(String id) {
+        metadataReads++;
+        return {
+          'id': id.codeUnitAt(0),
+          'tags': ['冒险'],
+          'releaseDate': '2018-01-01',
+        };
+      }
+
+      Future<void> mount({int revision = 0, List<LibraryEntry>? values}) async {
+        await tester.pumpWidget(
+          _app(
+            summarizeSeries(values ?? entries),
+            metadataFor: metadata,
+            // A fresh closure is intentional: the explicit revision owns invalidation.
+            personalRatingFor: (_) {
+              personalReads++;
+              return 8;
+            },
+            personalTagsFor: (_) {
+              personalTagReads++;
+              return null;
+            },
+            metadataRevision: revision,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount();
+      expect(metadataReads, 3);
+      expect(personalReads, 3);
+      expect(personalTagReads, 3);
+      await mount();
+      expect(metadataReads, 3);
+      expect(personalReads, 3);
+      expect(personalTagReads, 3);
+      await tester.enterText(_key('media-search'), 'A');
+      await tester.pumpAndSettle();
+      expect(find.text('1 部作品'), findsOneWidget);
+      await tester.tap(_key('media-sort-title'));
+      await tester.pumpAndSettle();
+      expect(metadataReads, 3);
+      await mount(revision: 1);
+      expect(metadataReads, 6);
+      expect(personalReads, 6);
+      expect(personalTagReads, 6);
+      await mount(revision: 1, values: [entries.first, _entry('D')]);
+      expect(metadataReads, 7);
+      expect(personalReads, 7);
+      expect(personalTagReads, 7);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'tag preferences reproject cached metadata and personal tags refresh by revision',
+    (tester) async {
+      _size(tester, const Size(1100, 900));
+      final series = summarizeSeries([_entry('A'), _entry('B')]);
+      var metadataReads = 0, personalTagReads = 0;
+      var personalTags = ['自选'];
+      Map<String, dynamic> metadata(String id) {
+        metadataReads++;
+        return id == 'A'
+            ? {
+                'id': 1,
+                'tags': ['冒险', '剧情', '科幻', '历史', '奇幻', '第六题材'],
+              }
+            : {
+                'id': 2,
+                'tags': ['日常'],
+              };
+      }
+
+      List<String>? tags(int id) {
+        personalTagReads++;
+        return id == 1 ? personalTags : null;
+      }
+
+      Future<void> mount(
+        CommunityTagVisibility visibility, {
+        int revision = 0,
+      }) async {
+        await tester.pumpWidget(
+          _app(
+            series,
+            metadataFor: metadata,
+            personalTagsFor: tags,
+            metadataRevision: revision,
+            preferences: AppPreferences(
+              communityTagVisibility: visibility,
+              communityTagLimit: CommunityTagLimit.five,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await mount(CommunityTagVisibility.automatic);
+      expect(_key('media-tag-自选'), findsOneWidget);
+      expect(_key('media-tag-冒险'), findsNothing);
+      expect(_key('media-tag-日常'), findsOneWidget);
+      await tester.enterText(_key('media-search'), '自选');
+      await tester.pumpAndSettle();
+      expect(find.text('1 部作品'), findsOneWidget);
+
+      await mount(CommunityTagVisibility.alwaysHide);
+      expect(_key('media-tag-自选'), findsOneWidget);
+      expect(_key('media-tag-日常'), findsNothing);
+      expect(find.text('1 部作品'), findsOneWidget);
+      await mount(CommunityTagVisibility.alwaysShow);
+      expect(_key('media-tag-第六题材'), findsOneWidget);
+      expect(metadataReads, 2);
+      expect(personalTagReads, 2);
+
+      personalTags = ['新个人标签'];
+      await mount(CommunityTagVisibility.alwaysShow, revision: 1);
+      expect(_key('media-tag-自选'), findsNothing);
+      expect(find.text('没有符合条件的作品'), findsOneWidget);
+      await tester.enterText(_key('media-search'), '新个人标签');
+      await tester.pumpAndSettle();
+      expect(find.text('1 部作品'), findsOneWidget);
+      expect(metadataReads, 4);
+      expect(personalTagReads, 4);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reading keeps the last-read document and opening details is a separate action',
+    (tester) async {
+      _size(tester, const Size(1000, 900));
+      final lastRead = _entry('read-version', seriesId: '作品 A', readDay: 5);
+      final data = summarizeSeries([
+        _entry('first-volume', seriesId: '作品 A'),
+        lastRead,
+      ]);
+      final reads = <LibraryEntry>[];
+      final details = <SeriesSummary>[];
+      await tester.pumpWidget(
+        _app(data, onRead: reads.add, onDetails: details.add),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(_key('media-read-作品 A'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('media-read-作品 A'));
+      await tester.pumpAndSettle();
+      expect(reads.single, same(lastRead));
+      expect(reads.single.progress!.pageIndex, 7);
+      expect(details, isEmpty);
+      await tester.tap(find.text('作品 A').last);
+      await tester.pumpAndSettle();
+      expect(details.single, same(data.single));
+      expect(reads, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a large collection builds only nearby posters and bounded facet widgets',
+    (tester) async {
+      _size(tester, const Size(1100, 900));
+      final entries = [
+        for (var i = 0; i < 600; i++)
+          _entry('作品 ${i.toString().padLeft(3, '0')}'),
+      ];
+      var reads = 0;
+      await tester.pumpWidget(
+        _app(
+          summarizeSeries(entries),
+          metadataFor: (id) => {
+            'tags': ['题材 $id'],
+          },
+          onRead: (_) => reads++,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('600 部作品'), findsOneWidget);
+      expect(find.byType(ComicCover).evaluate().length, lessThan(35));
+      expect(_key('media-poster-作品 599'), findsNothing);
+      expect(_key('media-tag-题材 作品 599'), findsNothing);
+      await tester.ensureVisible(_key('media-more-tags'));
+      await tester.pumpAndSettle();
+      await tester.tap(_key('media-more-tags'));
+      await tester.pumpAndSettle();
+      expect(find.text('选择题材'), findsOneWidget);
+      expect(find.byType(ListTile).evaluate().length, lessThan(30));
+      expect(reads, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final dark in [false, true]) {
+    testWidgets(
+      'compact media filters remain reachable with large text in ${dark ? 'dark' : 'light'} theme',
+      (tester) async {
+        _size(tester, const Size(520, 420));
+        final data = summarizeSeries([_entry('长一点的作品名称 A'), _entry('作品 B')]);
+        await tester.pumpWidget(
+          _app(
+            data,
+            dark: dark,
+            scale: 1.5,
+            metadataFor: (_) => {
+              'tags': ['冒险', '日常'],
+              'releaseDate': '2017-06-01',
+            },
+            wanted: {const SeriesId('作品 B')},
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(_key('media-tag-冒险'), findsNothing);
+        await tester.ensureVisible(_key('media-category-wanted'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('media-category-wanted'));
+        await tester.pumpAndSettle();
+        expect(find.text('1 部作品'), findsOneWidget);
+        await tester.ensureVisible(_key('media-toggle-filters'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('media-toggle-filters'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_key('media-tag-冒险'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('media-tag-冒险'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_key('media-clear-filters'));
+        await tester.pumpAndSettle();
+        await tester.tap(_key('media-clear-filters'));
+        await tester.pumpAndSettle();
+        expect(find.text('2 部作品'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'zero matches can be cleared without modifying collection records',
+    (tester) async {
+      _size(tester, const Size(700, 800));
+      final data = summarizeSeries([_entry('原作品')]);
+      await tester.pumpWidget(_app(data));
+      await tester.pumpAndSettle();
+      await tester.enterText(_key('media-search'), '没有这个标题');
+      await tester.pumpAndSettle();
+      expect(find.text('没有符合条件的作品'), findsOneWidget);
+      await tester.ensureVisible(find.text('显示全部作品'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('显示全部作品'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 部作品'), findsOneWidget);
+      expect(data.single.series.title, '原作品');
+      expect(data.single.documents.single.progress, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}

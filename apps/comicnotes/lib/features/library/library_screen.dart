@@ -46,10 +46,12 @@ import '../discovery/comic_discovery.dart';
 import '../discovery/bangumi_account.dart';
 import '../discovery/bangumi_account_dialog.dart';
 import '../discovery/series_metadata_panel.dart'
-    show BangumiSubjectLink, SeriesMetadataAction;
+    show BangumiSubjectLink, SeriesCredits, SeriesMetadataAction;
 import '../discovery/wikipedia_publication_panel.dart';
 import 'series_related_links_bar.dart';
 import 'series_detail_header.dart';
+import 'series_cinematic_hero.dart';
+import 'series_volume_rail.dart';
 import 'series_chapter_loader.dart';
 import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
@@ -71,6 +73,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'media_library_screen.dart';
 import 'local_import_removal.dart';
 import '../settings/app_preferences.dart';
 import '../settings/app_shortcuts.dart';
@@ -144,7 +147,8 @@ import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, setEquals;
 import 'package:path/path.dart' as p;
 
 class LibraryScreen extends StatefulWidget {
@@ -503,6 +507,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _iCloudLibraryRevision = 0;
   int _iCloudNotesRevision = 0;
   int _agentNotesRevision = 0;
+  int _mediaMetadataRevision = 0;
+  int? _mediaMetadataLoadedRevision;
+  Object? _mediaMetadataStore;
+  Set<String> _mediaMetadataSeriesIds = {};
+  Map<String, Map<String, dynamic>> _mediaMetadata = {};
+  late final _mediaMetadataFor = _readMediaMetadata;
+  late final _mediaPersonalRatingFor = _readMediaPersonalRating;
+  late final _mediaPersonalTagsFor = _readMediaPersonalTags;
+
+  Map<String, dynamic>? _readMediaMetadata(String id) => _mediaMetadata[id];
+
+  num? _readMediaPersonalRating(int id) =>
+      _bangumi?.cachedCollection(id)?.rating;
+
+  List<String>? _readMediaPersonalTags(int id) =>
+      _bangumi?.cachedCollection(id)?.tags;
+
+  List<SeriesSummary> _mediaSeries(List<LibraryEntry> entries) {
+    final summaries = summarizeSeries(entries);
+    final ids = {for (final summary in summaries) summary.series.id.value};
+    final store = widget.sources?.discovery?.store;
+    if (_mediaMetadataLoadedRevision != _mediaMetadataRevision ||
+        !identical(store, _mediaMetadataStore) ||
+        !setEquals(ids, _mediaMetadataSeriesIds)) {
+      _mediaMetadata = store?.metadataForSeries(ids) ?? {};
+      _mediaMetadataStore = store;
+      _mediaMetadataSeriesIds = ids;
+      _mediaMetadataLoadedRevision = _mediaMetadataRevision;
+    }
+    return summaries;
+  }
+
   final _storageRevision = ValueNotifier(0);
   StreamSubscription<void>? _offlineChanges;
   StreamSubscription<void>? _librarySourceChanges;
@@ -591,7 +627,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _startupRestorePending =
         _appPreferences.value.startupPage == AppStartupPage.lastRead;
     widget.preparations?.addListener(_refreshPreparation);
-    widget.sources?.discovery?.addListener(_refreshPreparation);
+    widget.sources?.discovery?.addListener(_refreshMediaMetadata);
+    _bangumi?.addListener(_refreshMediaMetadata);
     _readingSyncRevision = widget.readingProgressSync?.revision ?? 0;
     widget.readingProgressSync?.addListener(_readingProgressSynced);
     _uploadBindingRevision = widget.baiduImportUpload?.bindingRevision ?? 0;
@@ -703,6 +740,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  void _refreshMediaMetadata() {
+    if (mounted) setState(() => _mediaMetadataRevision++);
+  }
+
   void _readingProgressSynced() {
     final revision = widget.readingProgressSync?.revision ?? 0;
     if (revision == _readingSyncRevision) return;
@@ -782,7 +823,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     unawaited(_agentLinks?.cancel());
     _menu.setMethodCallHandler(null);
     widget.preparations?.removeListener(_refreshPreparation);
-    widget.sources?.discovery?.removeListener(_refreshPreparation);
+    widget.sources?.discovery?.removeListener(_refreshMediaMetadata);
+    _bangumi?.removeListener(_refreshMediaMetadata);
     widget.readingProgressSync?.removeListener(_readingProgressSynced);
     widget.baiduImportUpload?.removeListener(_baiduBindingsChanged);
     widget.nutstoreSync?.removeListener(_nutstoreDataChanged);
@@ -1375,6 +1417,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? ReadingStatisticsPage(
                         store: _readingStatistics,
                         pageTools: pageTools,
+                      )
+                    : _filter == '媒体库'
+                    ? MediaLibraryScreen(
+                        pageTools: pageTools,
+                        series: _mediaSeries(allEntries),
+                        wantToRead: wantToRead,
+                        metadataFor: _mediaMetadataFor,
+                        personalRatingFor: _mediaPersonalRatingFor,
+                        personalTagsFor: _mediaPersonalTagsFor,
+                        metadataRevision: (
+                          _mediaMetadataRevision,
+                          _mediaMetadataStore,
+                        ),
+                        preferences: _appPreferences.value,
+                        covers: _covers,
+                        onShowSeries: _showSeries,
+                        onRead: _openEntry,
+                        onToggleWantToRead: (summary) =>
+                            _toggleWantToRead(summary.series.id),
+                        onCoverWidthChanged: _setCoverWidth,
+                        opening: _opening,
                       )
                     : _filter == '主页'
                     ? LibraryHome(
@@ -5473,11 +5536,22 @@ class _SeriesDetailScreen extends StatelessWidget {
   final RemoteFileRelocationAction? Function(LibraryEntry)?
   remoteRelocationAction;
 
+  bool get _cinematic =>
+      appPreferences.value.seriesDetailStyle == SeriesDetailStyle.cinematic;
+
+  SeriesVolumeLayout get _volumeLayout {
+    final selected = appPreferences.value.seriesVolumeLayout;
+    return _cinematic && selected.galleryCoverWidth == null
+        ? SeriesVolumeLayout.galleryLarge
+        : selected;
+  }
+
   @override
   Widget build(BuildContext context) {
     final documents = [...filteredDocuments]
       ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
     final preferences = appPreferences.value;
+    final cinematic = _cinematic;
     final groups = groupSeriesVolumes(
       documents,
       byNumber: sort.byNumber,
@@ -5696,27 +5770,43 @@ class _SeriesDetailScreen extends StatelessWidget {
             )
           : LayoutBuilder(
               builder: (context, constraints) {
-                final width = constraints.maxWidth.clamp(0.0, 960.0);
+                final width = constraints.maxWidth.clamp(
+                  0.0,
+                  cinematic ? 1440.0 : 960.0,
+                );
                 final compact = width < 650;
                 final railWidth = iPad
                     ? (width * .21).clamp(124.0, 164.0)
                     : (width * .25).clamp(152.0, 208.0);
                 final railInset = iPad ? 12.0 : 16.0;
                 final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
-                final header = SliverToBoxAdapter(
-                  child: SeriesDetailHeader(
-                    wantToRead: wantToRead,
-                    onToggleWantToRead: onToggleWantToRead,
-                    summary: summary,
-                    onContinue: onContinue,
-                    onStart: () => onOpen(firstSeriesEntry(summary)),
-                    fileAvailability: fileAvailability,
-                    discovery: discovery,
-                    onContextMenu: showContextMenu,
-                    buildShelfMenu: (compact) =>
-                        _shelfMenu(context, compact: compact),
-                  ),
+                final headerContent = SeriesDetailHeader(
+                  headlineSize: cinematic ? (compact ? 28 : 38) : null,
+                  metadataSummary: cinematic
+                      ? SeriesCredits(
+                          author: summary.series.author,
+                          publisher: {
+                            for (final entry in summary.documents)
+                              if (entry.editionPublisher?.trim()
+                                  case final String publisher
+                                  when publisher.isNotEmpty)
+                                publisher,
+                          }.join(' · '),
+                          onBrowseAuthor: onBrowseAuthor,
+                        )
+                      : null,
+                  wantToRead: wantToRead,
+                  onToggleWantToRead: onToggleWantToRead,
+                  summary: summary,
+                  onContinue: onContinue,
+                  onStart: () => onOpen(firstSeriesEntry(summary)),
+                  fileAvailability: fileAvailability,
+                  discovery: discovery,
+                  onContextMenu: showContextMenu,
+                  buildShelfMenu: (compact) =>
+                      _shelfMenu(context, compact: compact),
                 );
+                final header = SliverToBoxAdapter(child: headerContent);
                 final resources = SliverToBoxAdapter(
                   key: const ValueKey('series-resource-overview'),
                   child: SeriesResourceOverviewPanel(
@@ -5739,6 +5829,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   onBrowseAuthor: onBrowseAuthor,
                   summary: summary,
                   compact: compact,
+                  showCover: !cinematic,
                   readingEditions: resourceOverview.editions,
                   covers: covers,
                   key: ValueKey(coverRefresh),
@@ -5812,6 +5903,36 @@ class _SeriesDetailScreen extends StatelessWidget {
                       else
                         SliverLayoutBuilder(
                           builder: (context, constraints) {
+                            if (cinematic) {
+                              final target = _volumeLayout.galleryCoverWidth!;
+                              final cardWidth = math.min(
+                                constraints.crossAxisExtent,
+                                iPad ? target * .88 : target,
+                              );
+                              return SliverToBoxAdapter(
+                                child: SeriesVolumeRail(
+                                  key: ValueKey((
+                                    summary.series.id,
+                                    editionFilter,
+                                    visibleDocuments.first.document.id,
+                                  )),
+                                  itemCount: visibleDocuments.length,
+                                  itemWidth: cardWidth,
+                                  itemHeight:
+                                      cardWidth / CNLayout.posterAspectRatio +
+                                      (iPad
+                                          ? _iPadGalleryCaptionHeight(context)
+                                          : _cinematicGalleryCaptionHeight(
+                                              context,
+                                            )),
+                                  itemBuilder: (context, index) => _volumeTile(
+                                    context,
+                                    visibleDocuments[index],
+                                    selection,
+                                  ),
+                                ),
+                              );
+                            }
                             if (preferences.seriesVolumeLayout.galleryCoverWidth
                                 case final target?) {
                               final gap = iPad ? 10.0 : 12.0;
@@ -5921,6 +6042,77 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ],
                   ),
                 );
+                if (cinematic) {
+                  return _SeriesDetailScrollView(
+                    builder: (scrollController) => Align(
+                      alignment: Alignment.topCenter,
+                      child: SizedBox(
+                        width: width,
+                        child: CustomScrollView(
+                          controller: scrollController,
+                          slivers: [
+                            SliverPadding(
+                              padding: EdgeInsets.only(
+                                top: mac && compactToolbar
+                                    ? 0
+                                    : MediaQuery.paddingOf(context).top,
+                              ),
+                              sliver: SliverToBoxAdapter(
+                                child: SeriesCinematicHero(
+                                  summary: summary,
+                                  covers: covers,
+                                  coverRefresh: coverRefresh,
+                                  header: headerContent,
+                                  synopsis:
+                                      description.isNotEmpty &&
+                                          preferences
+                                                  .seriesDescriptionPosition ==
+                                              SeriesInfoPosition.aboveVolumes
+                                      ? SeriesSynopsis(description: description)
+                                      : null,
+                                  onManageCover: coverCommands.isEmpty
+                                      ? null
+                                      : showCoverActions,
+                                ),
+                              ),
+                            ),
+                            SliverPadding(
+                              padding: EdgeInsets.fromLTRB(
+                                contentInset,
+                                8,
+                                contentInset,
+                                32,
+                              ),
+                              sliver: SliverMainAxisGroup(
+                                slivers: [
+                                  if (preferences
+                                          .seriesResourceOverviewPosition ==
+                                      SeriesInfoPosition.aboveVolumes)
+                                    resources,
+                                  volumes,
+                                  if (description.isNotEmpty &&
+                                      preferences.seriesDescriptionPosition ==
+                                          SeriesInfoPosition.belowVolumes)
+                                    synopsis,
+                                  if (preferences
+                                          .seriesResourceOverviewPosition ==
+                                      SeriesInfoPosition.belowVolumes)
+                                    resources,
+                                  SliverPadding(
+                                    padding: const EdgeInsets.only(top: 24),
+                                    sliver: SliverToBoxAdapter(
+                                      child: coverRail,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }
                 return _SeriesDetailScrollView(
                   builder: (scrollController) => Align(
                     alignment: Alignment.topCenter,
@@ -6042,7 +6234,8 @@ class _SeriesDetailScreen extends StatelessWidget {
         entry.baiduUpload == null &&
         !storage.remote.contains(id);
     final row = _SeriesVolumeRow(
-      layout: appPreferences.value.seriesVolumeLayout,
+      layout: _volumeLayout,
+      showGalleryTitle: _cinematic,
       readingStyle: appPreferences.value.volumeReadingStyle,
       hasHiddenPublicationVersions: hiddenVersionPublications.contains(
         entry.publication.id,
@@ -6112,7 +6305,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           : () => onPermanentlyDelete!(entry),
       remoteRelocationAction: remoteRelocationAction,
     );
-    if (appPreferences.value.seriesVolumeLayout.galleryCoverWidth != null) {
+    if (_volumeLayout.galleryCoverWidth != null) {
       return KeyedSubtree(key: ValueKey(id), child: row);
     }
     return Stack(
@@ -6142,7 +6335,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
     final preferences = appPreferences.value;
-    final currentLayout = preferences.seriesVolumeLayout;
+    final currentLayout = _volumeLayout;
     final gallery = currentLayout.galleryCoverWidth != null;
     final editionOptions = seriesEditionOptions(
       summary.documents,
@@ -6228,23 +6421,24 @@ class _SeriesDetailScreen extends StatelessWidget {
       final displayControls = [
         ?selection.toggleButton,
         if (includeBatch && hasManagement) batchTool(),
-        IconButton(
-          key: const ValueKey('series-volume-view-toggle'),
-          tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
-          style: mac
-              ? macLibraryIconStyle(context, size: const Size.square(32))
-              : touch
-              ? seriesVolumeTouchStyle(context)
-              : CNCompactWindowToolbar.buttonStyle(context),
-          onPressed: () =>
-              saveDisplaySetting(appPreferences.toggleSeriesVolumeView),
-          icon: Icon(
-            gallery
-                ? CupertinoIcons.list_bullet
-                : CupertinoIcons.square_grid_2x2,
-            size: 16,
+        if (!_cinematic)
+          IconButton(
+            key: const ValueKey('series-volume-view-toggle'),
+            tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
+            style: mac
+                ? macLibraryIconStyle(context, size: const Size.square(32))
+                : touch
+                ? seriesVolumeTouchStyle(context)
+                : CNCompactWindowToolbar.buttonStyle(context),
+            onPressed: () =>
+                saveDisplaySetting(appPreferences.toggleSeriesVolumeView),
+            icon: Icon(
+              gallery
+                  ? CupertinoIcons.list_bullet
+                  : CupertinoIcons.square_grid_2x2,
+              size: 16,
+            ),
           ),
-        ),
         SeriesVolumeMenuButton<Object>(
           key: const ValueKey('series-display-settings'),
           tooltip: '卷册显示设置',
@@ -6252,6 +6446,8 @@ class _SeriesDetailScreen extends StatelessWidget {
           onSelected: (value) => saveDisplaySetting(() {
             if (value is SeriesVolumeLayout) {
               appPreferences.setSeriesVolumeLayout(value);
+            } else if (value is SeriesDetailStyle) {
+              appPreferences.setSeriesDetailStyle(value);
             } else if (value is int) {
               if (groups.isNotEmpty) {
                 onVolumeGroupChanged(
@@ -6262,6 +6458,13 @@ class _SeriesDetailScreen extends StatelessWidget {
             }
           }),
           itemBuilder: (_) => [
+            for (final style in SeriesDetailStyle.values)
+              CNCheckedMenuItem(
+                value: style,
+                checked: preferences.seriesDetailStyle == style,
+                child: Text(style.label),
+              ),
+            const PopupMenuDivider(),
             for (final layout in SeriesVolumeLayout.values)
               if ((layout.galleryCoverWidth != null) == gallery)
                 CNCheckedMenuItem(
@@ -6591,6 +6794,11 @@ class _VolumePairKey extends ValueKey<DocumentId> {
 double _volumeGalleryTagHeight(BuildContext context) =>
     MediaQuery.textScalerOf(context).scale(10.5) * 1.2 + 9;
 
+double _cinematicGalleryCaptionHeight(BuildContext context) =>
+    _volumeGalleryTagHeight(context) +
+    MediaQuery.textScalerOf(context).scale(12) * 1.3 * 2 +
+    6;
+
 double _iPadGalleryCaptionHeight(BuildContext context) => math.max(
   44,
   _volumeGalleryTagHeight(context) +
@@ -6604,6 +6812,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const _SeriesVolumeRow({
     this.layout = SeriesVolumeLayout.adaptive,
+    this.showGalleryTitle = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
@@ -6644,6 +6853,7 @@ class _SeriesVolumeRow extends StatelessWidget {
 
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
+  final bool showGalleryTitle;
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
@@ -6923,6 +7133,34 @@ class _SeriesVolumeRow extends StatelessWidget {
                   editions: editions,
                   status: unavailable ? '暂不可读' : readingStatus,
                   storageAction: selected == null ? storageAction : null,
+                )
+              else if (showGalleryTitle)
+                SizedBox(
+                  height: _cinematicGalleryCaptionHeight(context),
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          key: ValueKey((
+                            'series-volume-caption',
+                            entry.document.id,
+                          )),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            height: 1.3,
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                        const Spacer(),
+                        EditionTags.labels(editions, compact: true),
+                      ],
+                    ),
+                  ),
                 )
               else
                 SizedBox(
