@@ -172,6 +172,34 @@ void main() {
     },
   );
 
+  test(
+    'configuring AI retains system provider and its visible cached results',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final session = fixture.session();
+      await session.start();
+      final engine = session.config.engine.cacheKey;
+      expect(session.entries.single.effectiveTranslation, '译：こんにちは');
+      await session.configureOnline(
+        endpoint: 'https://example.test/v1/chat/completions',
+        model: 'text-model',
+        apiKey: 'phrase-explanation-test-key',
+        explanationPrompt: '给初学者解释活用。',
+      );
+      expect(session.config.provider, ReadingTranslationProvider.apple);
+      expect(session.config.engine.cacheKey, engine);
+      expect(session.entries.single.effectiveTranslation, '译：こんにちは');
+      expect(fixture.online.calls, 0);
+      expect(fixture.apple.calls, 1);
+      final reopened = fixture.session(settings: session.settings);
+      await reopened.start();
+      expect(reopened.entries.single.effectiveTranslation, '译：こんにちは');
+      expect(fixture.online.calls, 0);
+      expect(fixture.apple.calls, 1);
+    },
+  );
+
   test('configured online provider waits for explicit translate', () async {
     final fixture = _Fixture();
     addTearDown(fixture.dispose);
@@ -181,6 +209,7 @@ void main() {
       model: 'text-model',
       apiKey: 'saved-secret',
     );
+    session.selectProvider(ReadingTranslationProvider.online);
     expect(fixture.online.calls, 0);
     await session.start();
     expect(fixture.online.calls, 0);
@@ -210,6 +239,7 @@ void main() {
         model: 'text-model',
         apiKey: 'test-key',
       );
+      session.selectProvider(ReadingTranslationProvider.online);
       await session.start();
       await session.translate();
       await session.translate();

@@ -7,6 +7,17 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'unreadable settings warning stays inside the explicit configuration dialog',
+    (tester) async {
+      const warning = '翻译设置未能读取，请重新配置。已保存的识别结果和人工修订仍保留。';
+      await _open(tester, onSave: (_) async {}, loadWarning: warning);
+      expect(find.text(warning), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text(warning), findsNothing);
+    },
+  );
+  testWidgets(
     'DeepSeek preset changes fields without saving and keeps key empty',
     (tester) async {
       final saves = <OnlineTranslationConfiguration>[];
@@ -181,6 +192,7 @@ Future<void> _open(
   required Future<void> Function(OnlineTranslationConfiguration) onSave,
   Size size = const Size(1000, 1000),
   TargetPlatform platform = TargetPlatform.android,
+  String? loadWarning,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -195,6 +207,7 @@ Future<void> _open(
             onPressed: () => showOnlineTranslationSettingsDialog(
               context,
               initialSettings: initial,
+              loadWarning: loadWarning,
               hasSavedKey: () async => hasSavedKey,
               onSave: onSave,
             ),

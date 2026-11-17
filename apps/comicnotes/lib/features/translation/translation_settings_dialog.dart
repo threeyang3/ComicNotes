@@ -12,6 +12,7 @@ Future<void> showOnlineTranslationSettingsDialog(
   required TranslationSettings initialSettings,
   required Future<bool> Function() hasSavedKey,
   required Future<void> Function(OnlineTranslationConfiguration) onSave,
+  String? loadWarning,
 }) => showDialog<void>(
   context: context,
   barrierDismissible: false,
@@ -19,6 +20,7 @@ Future<void> showOnlineTranslationSettingsDialog(
     initialSettings: initialSettings,
     hasSavedKey: hasSavedKey,
     onSave: onSave,
+    loadWarning: loadWarning,
   ),
 );
 
@@ -30,10 +32,12 @@ class _OnlineTranslationSettingsDialog extends StatefulWidget {
     required this.initialSettings,
     required this.hasSavedKey,
     required this.onSave,
+    this.loadWarning,
   });
   final TranslationSettings initialSettings;
   final Future<bool> Function() hasSavedKey;
   final Future<void> Function(OnlineTranslationConfiguration) onSave;
+  final String? loadWarning;
 
   @override
   State<_OnlineTranslationSettingsDialog> createState() =>
@@ -161,6 +165,13 @@ class _OnlineTranslationSettingsDialogState
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.loadWarning case final warning?) ...[
+              Text(
+                warning,
+                style: const TextStyle(fontSize: 12, color: CNColors.warning),
+              ),
+              const SizedBox(height: 10),
+            ],
             Text(
               'DeepSeek 或兼容 Chat Completions 的 AI 服务。只发送选定文字、可编辑的上下文和提示词；服务可能收费。保存配置不会发起请求。',
               style: TextStyle(

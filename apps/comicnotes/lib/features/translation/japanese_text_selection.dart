@@ -42,8 +42,7 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
   }
 
   String get _selectedText => _selected(_selection);
-  String get _actionText =>
-      _selectedText.trim().isEmpty ? widget.text : _selectedText;
+  String get _actionText => _selectedText.isEmpty ? widget.text : _selectedText;
   bool get _enabled => widget.enabled && !_opening;
 
   @override
@@ -128,47 +127,82 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
           );
         },
       ),
-      const SizedBox(height: 6),
-      Wrap(
-        spacing: 6,
-        runSpacing: 2,
-        children: [
-          TextButton.icon(
-            key: const ValueKey('japanese-selected-copy'),
-            onPressed: _selectedText.isEmpty
-                ? null
-                : () => unawaited(_copySelection()),
-            icon: const Icon(Icons.copy_outlined, size: 15),
-            label: const Text('复制所选'),
-          ),
-          TextButton.icon(
-            key: const ValueKey('japanese-lookup'),
-            onPressed: !_enabled || _actionText.trim().isEmpty
-                ? null
-                : () => unawaited(_open(widget.onLookup, _actionText)),
-            icon: const Icon(Icons.search, size: 16),
-            label: const Text('查询词句'),
-          ),
-          TextButton.icon(
-            key: const ValueKey('japanese-add-vocabulary'),
-            onPressed: !_enabled || _actionText.trim().isEmpty
-                ? null
-                : () => unawaited(_open(widget.onAddVocabulary, _actionText)),
-            icon: const Icon(Icons.bookmark_add_outlined, size: 16),
-            label: const Text('加入生词本'),
-          ),
-        ],
-      ),
-      Text(
-        _message ??
-            (_selectedText.isEmpty
-                ? '可拖选或长按选中个别词句；未选中时打开整段，可在查询框内修改。'
-                : '已选中 ${_selectedText.characters.length} 个字符'),
-        style: TextStyle(
-          fontSize: 11,
-          color: CNPalette.of(context).textSecondary,
+      if (_selectedText.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 2,
+          children: [
+            TextButton.icon(
+              key: const ValueKey('japanese-selected-copy'),
+              onPressed: _selectedText.isEmpty
+                  ? null
+                  : () => unawaited(_copySelection()),
+              icon: const Icon(Icons.copy_outlined, size: 15),
+              label: const Text('复制所选'),
+            ),
+            TextButton.icon(
+              key: const ValueKey('japanese-lookup'),
+              onPressed: !_enabled || _actionText.trim().isEmpty
+                  ? null
+                  : () => unawaited(_open(widget.onLookup, _actionText)),
+              icon: const Icon(Icons.search, size: 16),
+              label: const Text('查询词句'),
+            ),
+            TextButton.icon(
+              key: const ValueKey('japanese-add-vocabulary'),
+              onPressed: !_enabled || _actionText.trim().isEmpty
+                  ? null
+                  : () => unawaited(_open(widget.onAddVocabulary, _actionText)),
+              icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+              label: const Text('加入生词本'),
+            ),
+          ],
         ),
-      ),
+      ] else if (widget.text.trim().isNotEmpty)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: CNPopupMenuButton<String>(
+            key: const ValueKey('japanese-text-menu'),
+            tooltip: '词句操作',
+            enabled: _enabled,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '词句操作',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: CNPalette.of(context).textSecondary,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  const Icon(Icons.expand_more, size: 14),
+                ],
+              ),
+            ),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'lookup', child: Text('查询这段文字…')),
+              PopupMenuItem(value: 'save', child: Text('收藏这段文字…')),
+            ],
+            onSelected: (action) => unawaited(
+              _open(
+                action == 'lookup' ? widget.onLookup : widget.onAddVocabulary,
+                widget.text,
+              ),
+            ),
+          ),
+        ),
+      if (_message case final message?)
+        Text(
+          message,
+          style: TextStyle(
+            fontSize: 11,
+            color: CNPalette.of(context).textSecondary,
+          ),
+        ),
     ],
   );
 }

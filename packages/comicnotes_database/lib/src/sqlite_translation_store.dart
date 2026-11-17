@@ -78,8 +78,17 @@ final class SqliteTranslationStore {
           ],
         );
       }
+      final affectedScopes = {
+        key.scopeKey,
+        for (final row in database.select(
+          '''SELECT scope_key FROM translation_ocr_cache
+          ORDER BY updated_at DESC,cache_key LIMIT -1 OFFSET ?''',
+          [maximumOcrCacheEntries],
+        ))
+          row['scope_key'] as String,
+      };
       _trim('translation_ocr_cache', maximumOcrCacheEntries);
-      _pruneUneditedRegions();
+      _pruneUneditedRegions(affectedScopes);
     });
   }
 
@@ -251,44 +260,90 @@ final class SqliteTranslationStore {
     required int expectedSourceRevision,
     required TranslationEngine engine,
     required String text,
+  }) => saveTranslationBatch(
+    key,
+    engine: engine,
+    translations: {
+      blockId: (expectedSourceRevision: expectedSourceRevision, text: text),
+    },
+  ).contains(blockId);
+
+  /// Persist one received response without re-decoding its OCR page and
+  /// re-sorting the machine cache for every line. Each source retains its own
+  /// compare-and-set check, so one changed line does not discard valid peers.
+  /// The transaction rolls back all accepted writes if storage fails.
+  Set<String> saveTranslationBatch(
+    TranslationOcrKey key, {
+    required TranslationEngine engine,
+    required Map<String, ({int expectedSourceRevision, String text})>
+    translations,
   }) {
-    if (text.trim().isEmpty || text.length > 16000) {
-      throw ArgumentError('Machine translation is empty or too large');
+    if (translations.isEmpty) return const {};
+    if (translations.length > 256 ||
+        translations.values.any(
+          (value) => value.text.trim().isEmpty || value.text.length > 16000,
+        )) {
+      throw ArgumentError('Machine translation batch is empty or too large');
     }
-    var accepted = false;
+    final accepted = <String>{};
     _transaction(() {
-      final block = _findBlock(key, blockId);
-      if (block == null) return;
-      final row = _region(key, blockId);
-      if (row == null ||
-          _sourceRevision(row, block) != expectedSourceRevision) {
-        return;
+      final blocks = {
+        for (final block in readOcr(key) ?? const <TranslationBlock>[])
+          block.id: block,
+      };
+      final scope = key.scopeKey;
+      final engineKey = engine.cacheKey;
+      final placeholders = List.filled(translations.length, '?').join(',');
+      final rows = {
+        for (final row in database.select(
+          'SELECT * FROM translation_regions WHERE scope_key=? '
+          'AND block_id IN ($placeholders)',
+          [scope, ...translations.keys],
+        ))
+          row['block_id'] as String: row,
+      };
+      final now = _now();
+      for (final item in translations.entries) {
+        final row = rows[item.key];
+        if (row == null) continue;
+        final block =
+            blocks[item.key] ??
+            (row['source_correction'] != null ||
+                    row['translation_correction'] != null
+                ? _decodeBlock(row['block_json'] as String)
+                : null);
+        if (block == null ||
+            _sourceRevision(row, block) != item.value.expectedSourceRevision) {
+          continue;
+        }
+        final sourceDigest = translationDigest(
+          row['source_correction'] as String? ?? block.text,
+        );
+        final cacheKey = translationDigest(
+          jsonEncode([scope, item.key, sourceDigest, engineKey]),
+        );
+        database.execute(
+          '''INSERT INTO translation_machine_cache
+          (cache_key,scope_key,block_id,engine_key,source_digest,translated_text,updated_at)
+          VALUES (?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET
+            translated_text=excluded.translated_text,updated_at=excluded.updated_at''',
+          [
+            cacheKey,
+            scope,
+            item.key,
+            engineKey,
+            sourceDigest,
+            item.value.text,
+            now,
+          ],
+        );
+        accepted.add(item.key);
       }
-      final sourceDigest = translationDigest(
-        row['source_correction'] as String? ?? block.text,
-      );
-      final cacheKey = translationDigest(
-        jsonEncode([key.scopeKey, blockId, sourceDigest, engine.cacheKey]),
-      );
-      database.execute(
-        '''INSERT INTO translation_machine_cache
-        (cache_key,scope_key,block_id,engine_key,source_digest,translated_text,updated_at)
-        VALUES (?,?,?,?,?,?,?) ON CONFLICT(cache_key) DO UPDATE SET
-          translated_text=excluded.translated_text,updated_at=excluded.updated_at''',
-        [
-          cacheKey,
-          key.scopeKey,
-          blockId,
-          engine.cacheKey,
-          sourceDigest,
-          text,
-          _now(),
-        ],
-      );
-      _trim('translation_machine_cache', maximumTranslationCacheEntries);
-      accepted = true;
+      if (accepted.isNotEmpty) {
+        _trim('translation_machine_cache', maximumTranslationCacheEntries);
+      }
     });
-    return accepted;
+    return Set.unmodifiable(accepted);
   }
 
   /// Reconstructible cache cleanup deliberately leaves independent human work.
@@ -297,7 +352,8 @@ final class SqliteTranslationStore {
     _transaction(() {
       database.execute('DELETE FROM translation_ocr_cache');
       database.execute('DELETE FROM translation_machine_cache');
-      _pruneUneditedRegions();
+      database.execute('''DELETE FROM translation_regions
+        WHERE source_correction IS NULL AND translation_correction IS NULL''');
     });
   }
 
@@ -367,14 +423,24 @@ final class SqliteTranslationStore {
     [limit],
   );
 
-  void _pruneUneditedRegions() => database.execute('''
-    DELETE FROM translation_regions
-    WHERE source_correction IS NULL AND translation_correction IS NULL
-      AND (scope_key,block_id) NOT IN (
-        SELECT c.scope_key,json_extract(block.value,'\$.id')
-        FROM translation_ocr_cache c,json_each(c.blocks_json) AS block
-      )
-  ''');
+  void _pruneUneditedRegions(Iterable<String> scopes) {
+    // Replacing one OCR job can orphan boxes on its page; evicting a job can
+    // orphan boxes on that evicted page. No other page's JSON needs decoding.
+    // Include every retained ROI job for each affected page before pruning.
+    for (final scope in scopes) {
+      database.execute(
+        '''DELETE FROM translation_regions
+        WHERE scope_key=?
+          AND source_correction IS NULL AND translation_correction IS NULL
+          AND block_id NOT IN (
+            SELECT json_extract(block.value,'\$.id')
+            FROM translation_ocr_cache c,json_each(c.blocks_json) AS block
+            WHERE c.scope_key=?
+          )''',
+        [scope, scope],
+      );
+    }
+  }
 
   void _transaction(void Function() work) {
     database.execute('SAVEPOINT translation_write');

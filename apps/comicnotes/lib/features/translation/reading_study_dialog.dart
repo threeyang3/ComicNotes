@@ -47,6 +47,7 @@ Future<void> showReadingStudyDialog(
           () => showOnlineTranslationSettingsDialog(
             context,
             initialSettings: settings.value,
+            loadWarning: settings.loadWarning,
             hasSavedKey: () =>
                 hasTranslationCredential(settings.value, credentials),
             onSave: (edit) => configureTranslationService(
@@ -82,7 +83,7 @@ Future<void> showReadingStudyDialog(
           region: region,
         );
         return existing == null
-            ? '已加入生词本，可从书库或翻译工具打开。'
+            ? '已加入生词本，可从笔记管理或阅读辅助工具打开。'
             : '此词句已收藏，保留原有释义和笔记。可在生词本中编辑。';
       },
     );

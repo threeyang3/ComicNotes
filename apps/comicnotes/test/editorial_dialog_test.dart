@@ -364,6 +364,32 @@ void main() {
   );
 
   testWidgets(
+    'non-Japanese OCR retains copy and chapter tools without Japanese study actions',
+    (tester) async {
+      final fixture = EditorialFixture(document: _TrackedDocument());
+      addTearDown(fixture.close);
+      final native = _OcrNative(text: 'Chapter Two');
+      await _openEditor(tester, _session(fixture, native));
+      await _openOcr(tester);
+      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('en-US').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('识别选区'));
+      await tester.pumpAndSettle();
+      expect(native.requests.single.language, 'en-US');
+      expect(find.byType(JapaneseSelectableText), findsNothing);
+      expect(find.text('Chapter Two'), findsOneWidget);
+      expect(find.text('复制文字'), findsOneWidget);
+      expect(find.text('创建章节'), findsOneWidget);
+      expect(find.text('审核章节候选'), findsOneWidget);
+      expect(find.text('生词本'), findsNothing);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'OCR previews the current page and passes Japanese rotation and drag selection',
     (tester) async {
       final document = _TrackedDocument();
@@ -758,8 +784,13 @@ class _TrackedDocument extends EditorialTestDocument {
 }
 
 class _OcrNative extends EditorialTestNative {
-  _OcrNative({this.available = true, this.defer = false});
+  _OcrNative({
+    this.available = true,
+    this.defer = false,
+    this.text = '第二話 風の門',
+  });
   final bool available, defer;
+  final String text;
   final requests = <_Recognition>[];
   final cancelled = <String?>[];
 
@@ -789,7 +820,7 @@ class _OcrNative extends EditorialTestNative {
       requestId!,
     );
     requests.add(request);
-    if (!defer) request.complete('第二話 風の門');
+    if (!defer) request.complete(text);
     return request.completer.future;
   }
 

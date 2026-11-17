@@ -337,18 +337,21 @@ class ReaderTranslationSession extends ChangeNotifier {
         timing: 'translation_batch',
       );
       _check(generation);
+      final updates = <String, ({int expectedSourceRevision, String text})>{};
       for (final entry in batch) {
         final text = translated[entry.block.id];
         if (text == null) throw const FormatException('译文条目不完整，未采用。');
-        final accepted = store.saveTranslation(
-          key,
-          entry.block.id,
+        updates[entry.block.id] = (
           expectedSourceRevision: entry.sourceRevision,
-          engine: engine,
           text: text,
         );
-        if (!accepted) superseded++;
       }
+      final accepted = store.saveTranslationBatch(
+        key,
+        engine: engine,
+        translations: updates,
+      );
+      superseded += batch.length - accepted.length;
       completed += batch.length;
       _refresh();
       _notify();
@@ -444,7 +447,7 @@ class ReaderTranslationSession extends ChangeNotifier {
     );
     if (_disposed || !request.isCurrent()) return;
     if (deleteKey) {
-      message = '当前服务的密钥已删除。';
+      message = '所选服务的密钥已删除。';
       _notify();
       return;
     }
@@ -454,7 +457,9 @@ class ReaderTranslationSession extends ChangeNotifier {
         : ReaderTranslationStage.ready;
     message = _historicalResults
         ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
-        : '设置已保存。点击“翻译”将文字发送到此服务。';
+        : config.provider == ReadingTranslationProvider.online
+        ? '设置已保存。点击“翻译”将文字发送到此服务。'
+        : 'AI 设置已保存。页面仍使用系统翻译；可在词句查询中按需使用 AI 讲解。';
     _notify();
   }
 

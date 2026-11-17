@@ -316,6 +316,61 @@ void main() {
   });
 
   test(
+    'immediate OCR cancellation stays owned by its request after a new task starts',
+    () async {
+      final firstReply = Completer<Object?>();
+      final secondReply = Completer<Object?>();
+      final secondStarted = Completer<MethodCall>();
+      MethodCall? firstCall;
+      final cancelled = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final id = (call.arguments as Map)['requestId'] as String;
+        if (call.method == 'cancel') {
+          cancelled.add(id);
+          return null;
+        }
+        if (id == 'first') {
+          firstCall = call;
+          return firstReply.future;
+        }
+        secondStarted.complete(call);
+        return secondReply.future;
+      });
+      final first = native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        requestId: 'first',
+      );
+      final rejected = expectLater(
+        first,
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'cancelled',
+          ),
+        ),
+      );
+      // Intent is sent without waiting for the native worker to bind a request.
+      await native.cancel('first');
+      expect(cancelled, ['first']);
+      firstReply.complete(ocr(firstCall!));
+      await rejected;
+      final second = native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        requestId: 'second',
+      );
+      final secondCall = await secondStarted.future;
+      await native.cancel('first');
+      expect(cancelled, ['first']);
+      secondReply.complete(ocr(secondCall));
+      expect((await second).requestId, 'second');
+      expect(native.busy, isFalse);
+    },
+  );
+
+  test(
     'staging distinguishes no chapter change from explicit chapter deletion',
     () async {
       final seen = <Map>[];

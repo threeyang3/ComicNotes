@@ -372,7 +372,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                         ),
                   child: const Text('普通翻译'),
                 ),
-                FilledButton.tonal(
+                OutlinedButton(
                   key: const ValueKey('japanese-ai-explain'),
                   onPressed: _busy || _saving || widget.explain == null
                       ? null

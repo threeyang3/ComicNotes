@@ -202,7 +202,7 @@ class ComicReaderScreen extends StatefulWidget {
   final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
 
   /// Optional, on-demand translation UI. No translation work happens unless
-  /// the user chooses an operation from the reader's translation menu.
+  /// the user chooses an operation under Reading → Japanese reading aid.
   final Future<void> Function(ReaderTranslationRequest request)? onTranslate;
   final Future<Annotation?> Function(
     int pageIndex,
@@ -1278,29 +1278,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
-  Widget _translationMenu(ButtonStyle? toolbarButton) {
+  Future<void> _openTranslationTools() async {
+    if (!_canCapture || widget.onTranslate == null) return;
     final selecting = _translationSelection || _translationPickPage;
-    return CNPopupMenuButton<_ReaderTranslationAction>(
-      tooltip: '翻译',
-      enabled: _canCapture,
-      style: toolbarButton,
-      padding: toolbarButton == null
-          ? const EdgeInsets.all(8)
-          : EdgeInsets.zero,
-      icon: Icon(
-        Icons.translate,
-        size: toolbarButton == null ? null : 14,
-        color: selecting ? CNPalette.of(context).accent : null,
+    final action = await _showReaderDialog<_ReaderTranslationAction>(
+      (dialogContext) => _readerControlPanel(
+        key: const ValueKey('reader-translation-tools'),
+        title: '日文阅读辅助',
+        dialogContext: dialogContext,
+        children: [
+          for (final action in _ReaderTranslationAction.values)
+            if ((action != _ReaderTranslationAction.cancel || selecting) &&
+                (action != _ReaderTranslationAction.reopen ||
+                    _canReopenTranslation))
+              _controlAction(
+                action.label,
+                () => Navigator.pop(dialogContext, action),
+              ),
+        ],
       ),
-      itemBuilder: (_) => [
-        for (final action in _ReaderTranslationAction.values)
-          if ((action != _ReaderTranslationAction.cancel || selecting) &&
-              (action != _ReaderTranslationAction.reopen ||
-                  _canReopenTranslation))
-            PopupMenuItem(value: action, child: Text(action.label)),
-      ],
-      onSelected: _chooseTranslation,
     );
+    if (!mounted || _leavingReader || action == null) return;
+    _chooseTranslation(action);
   }
 
   bool get _canReopenTranslation {
@@ -2191,6 +2190,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   ],
                 ),
               ],
+              if (widget.onTranslate != null) ...[
+                const Divider(height: 28),
+                _controlAction(
+                  '日文阅读辅助…',
+                  _canCapture
+                      ? () => Navigator.pop(
+                          context,
+                          _ReaderPanelDestination.translation,
+                        )
+                      : null,
+                ),
+              ],
             ],
           );
         },
@@ -2202,6 +2213,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         await _openGutterTools();
       case _ReaderPanelDestination.setDefaults:
         widget.onSetDefaults?.call(_preferences);
+      case _ReaderPanelDestination.translation:
+        await _openTranslationTools();
       case _ReaderPanelDestination.preview:
       case null:
         break;
@@ -4054,7 +4067,6 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         ),
       _annotationMenu(toolbarButton),
-      if (widget.onTranslate != null) _translationMenu(toolbarButton),
       if (_supportsNativeSharing) _shareMenu(toolbarButton),
       if (!compact) SizedBox(width: iPad ? 4 : 12),
     ];
@@ -6153,7 +6165,7 @@ enum _ReaderShareAction {
   final String label;
 }
 
-enum _ReaderPanelDestination { gutter, setDefaults, preview }
+enum _ReaderPanelDestination { gutter, setDefaults, preview, translation }
 
 enum _ReaderTranslationAction {
   region('框选翻译'),

@@ -412,7 +412,9 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                       children: [
                         if (result.text.isEmpty)
                           const Text('没有识别到文字。')
-                        else
+                        else if (result.languages.any(
+                          (language) => language.startsWith('ja'),
+                        ))
                           JapaneseSelectableText(
                             key: ValueKey('editorial-ocr-text-$_page'),
                             text: result.text,
@@ -420,23 +422,14 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                             onLookup: _study,
                             onAddVocabulary: (text) =>
                                 _study(text, addOnly: true),
-                          ),
+                          )
+                        else
+                          SelectableText(result.text),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
                           runSpacing: 8,
                           children: [
-                            TextButton.icon(
-                              onPressed: () => showVocabularyDialog(
-                                context,
-                                store: widget.session.catalog.vocabulary,
-                              ),
-                              icon: const Icon(
-                                Icons.bookmarks_outlined,
-                                size: 18,
-                              ),
-                              label: const Text('生词本'),
-                            ),
                             TextButton.icon(
                               onPressed: result.text.isEmpty
                                   ? null
@@ -465,6 +458,20 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                               ),
                               child: const Text('审核章节候选'),
                             ),
+                            if (result.languages.any(
+                              (language) => language.startsWith('ja'),
+                            ))
+                              TextButton.icon(
+                                onPressed: () => showVocabularyDialog(
+                                  context,
+                                  store: widget.session.catalog.vocabulary,
+                                ),
+                                icon: const Icon(
+                                  Icons.bookmarks_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('生词本'),
+                              ),
                           ],
                         ),
                         const Divider(),

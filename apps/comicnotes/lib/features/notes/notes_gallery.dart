@@ -68,7 +68,7 @@ typedef _Scope = NoteViewScope;
 
 enum _ExportFormat { markdown, obsidian, html, eagle, publication }
 
-enum _Maintenance { backup, restore, attachments, tags, cleanTrash }
+enum _Maintenance { backup, restore, attachments, tags, cleanTrash, vocabulary }
 
 enum _SelectionAction { page, invertPage, all }
 
@@ -93,6 +93,7 @@ class NotesGallery extends StatefulWidget {
     this.preferences,
     this.syncRevision = 0,
     this.pageTools,
+    this.onOpenVocabulary,
   });
   final LibraryCatalog catalog;
   final AnnotationStore store;
@@ -102,6 +103,9 @@ class NotesGallery extends StatefulWidget {
   final AppPreferencesStore? preferences;
   final int syncRevision;
   final Widget Function(List<Widget> actions)? pageTools;
+
+  /// Optional reading aid, reached through the existing management menu.
+  final Future<void> Function()? onOpenVocabulary;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<void> Function(LibraryEntry, Annotation) onRead;
   @override
@@ -2238,6 +2242,12 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _maintain(_Maintenance action) async {
+    if (action == _Maintenance.vocabulary) {
+      if (!_maintaining && !_exporting) {
+        await widget.onOpenVocabulary?.call();
+      }
+      return;
+    }
     if (_maintaining || !await confirmLeave() || !mounted) return;
     if (_reviewing) _closeDetail();
     if (action == _Maintenance.tags) {
@@ -2965,6 +2975,11 @@ class NotesGalleryState extends State<NotesGallery> {
                   enabled: widget.attachments != null,
                   child: const Text('附件管理…'),
                 ),
+                if (widget.onOpenVocabulary != null)
+                  const PopupMenuItem(
+                    value: _Maintenance.vocabulary,
+                    child: Text('生词本…'),
+                  ),
                 const PopupMenuDivider(),
                 PopupMenuItem(
                   value: _Maintenance.backup,

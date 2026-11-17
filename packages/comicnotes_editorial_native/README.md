@@ -28,7 +28,11 @@ OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一�
 按配置版本 1、最长边 2400 处理。OCR 缓存必须包含配置版本、Vision revision 和旋转参数。
 这一调整保留了更多选区原始像素，真实日漫识别精度与内存峰值仍需设备验证。
 插件只有一个有界串行任务；取消请求后等待该任务释放资源，再接受下一项。
-Vision 不保证立即终止正在进行的识别，Dart 和 Swift 都会丢弃已取消的结果。
+取消令牌会调用当前 OCR 的 [`VNRequest.cancel()`](https://developer.apple.com/documentation/vision/vnrequest/cancel())，
+也处理请求绑定前就收到取消的情况；任务完成时解除绑定，旧请求 ID 不会取消后续任务。
+底层图像解码或 Vision 的资源释放仍可能需要时间，Dart 和 Swift 都会丢弃已取消的结果。
+这条原生取消路径仍需在 Mac/iPad 验证「启动即取消」「识别中取消」以及后续新请求可正常执行；
+Dart 通道测试不能代替 Xcode 编译或真机资源释放验证。
 
 ## 坐标契约
 

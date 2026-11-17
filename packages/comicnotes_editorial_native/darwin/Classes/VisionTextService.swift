@@ -8,7 +8,30 @@ import CoreGraphics
 final class EditorialCancellation {
     private let lock = NSLock()
     private var value = false
-    func cancel() { lock.lock(); value = true; lock.unlock() }
+    private var cancellationHandler: (() -> Void)?
+
+    func cancel() {
+        lock.lock()
+        value = true
+        let handler = cancellationHandler
+        cancellationHandler = nil
+        lock.unlock()
+        // A native cancellation callback may itself inspect this token.
+        // Invoke it outside the lock, and only once for an installed handler.
+        handler?()
+    }
+
+    /// The worker binds its request after the platform task has been accepted.
+    /// Cancellation before that bind is delivered immediately; clearing the
+    /// handler when the worker finishes releases its reference to the request.
+    func setCancellationHandler(_ handler: (() -> Void)?) {
+        lock.lock()
+        let alreadyCancelled = value
+        cancellationHandler = alreadyCancelled ? nil : handler
+        lock.unlock()
+        if alreadyCancelled { handler?() }
+    }
+
     var isCancelled: Bool { lock.lock(); defer { lock.unlock() }; return value }
     func check() throws { if isCancelled { throw EditorialFileError.cancelled } }
 }
@@ -43,6 +66,9 @@ enum VisionTextService {
         }
         return try autoreleasepool {
             let request = VNRecognizeTextRequest()
+            cancellation.setCancellationHandler { request.cancel() }
+            defer { cancellation.setCancellationHandler(nil) }
+            try cancellation.check()
             request.recognitionLevel = .accurate
             request.usesLanguageCorrection = false
             let supported = try request.supportedRecognitionLanguages()

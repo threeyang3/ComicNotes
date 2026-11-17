@@ -16,6 +16,36 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    testWidgets(
+      'auxiliary panel keeps secondary actions tucked away in a short ${platform.name} window',
+      (tester) async {
+        final session = _DialogSession();
+        await _open(
+          tester,
+          session,
+          width: 520,
+          height: 420,
+          platform: platform,
+        );
+        expect(find.text('配置服务与提示词…'), findsNothing);
+        expect(find.text('生词本…'), findsNothing);
+        expect(find.text('重新识别'), findsNothing);
+        expect(find.text('关闭').hitTestable(), findsOneWidget);
+        expect(find.text('翻译').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byTooltip('阅读辅助操作'));
+        await tester.pumpAndSettle();
+        expect(find.text('配置服务与提示词…'), findsOneWidget);
+        await tester.tapAt(const Offset(5, 5));
+        await tester.pumpAndSettle();
+        expect(session.translations, isEmpty);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+      },
+    );
+  }
+
   testWidgets(
     'reader selection reaches query and durable vocabulary without auto translation',
     (tester) async {
@@ -90,7 +120,7 @@ void main() {
       );
       await tester.tap(find.text('关闭').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('生词本'));
+      await _auxiliaryAction(tester, '生词本…');
       await tester.pumpAndSettle();
       expect(find.text('日语生词本'), findsOneWidget);
       expect(find.text('にち'), findsOneWidget);
@@ -169,7 +199,7 @@ void main() {
     (tester) async {
       final session = _DialogSession(online: true);
       await _open(tester, session);
-      await tester.tap(find.text('配置服务'));
+      await _auxiliaryAction(tester, '配置服务与提示词…');
       await tester.pumpAndSettle();
       final key = tester.widget<TextField>(
         find.byKey(const ValueKey('translation-online-key')),
@@ -191,7 +221,7 @@ void main() {
       await tester.tap(find.text('翻译'));
       await tester.pump();
       expect(session.translations, [(null, false)]);
-      await tester.tap(find.text('配置服务'));
+      await _auxiliaryAction(tester, '配置服务与提示词…');
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除已保存密钥'));
       await tester.pumpAndSettle();
@@ -298,19 +328,28 @@ Finder _selectable(String value) => find.byWidgetPredicate(
   (widget) => widget is SelectableText && widget.data == value,
 );
 
+Future<void> _auxiliaryAction(WidgetTester tester, String label) async {
+  await tester.tap(find.byTooltip('阅读辅助操作'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
 Future<void> _open(
   WidgetTester tester,
   _DialogSession session, {
   double width = 1200,
+  double height = 940,
+  TargetPlatform? platform,
   ValueChanged<NormalizedRect?>? onResult,
 }) async {
-  tester.view.physicalSize = Size(width, 940);
+  tester.view.physicalSize = Size(width, height);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      theme: CNTheme.light(),
+      theme: CNTheme.light().copyWith(platform: platform),
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(

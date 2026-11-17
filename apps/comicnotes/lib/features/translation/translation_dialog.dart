@@ -130,6 +130,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     await showOnlineTranslationSettingsDialog(
       context,
       initialSettings: session.config,
+      loadWarning: session.settings.loadWarning,
       hasSavedKey: session.hasSavedOnlineKey,
       onSave: (edit) => session.configureOnline(
         endpoint: edit.endpoint,
@@ -191,7 +192,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     final error =
         _localError != null || session.stage == ReaderTranslationStage.failed;
     return CNDialog(
-      maxWidth: 920,
+      maxWidth: 840,
       scrollable: false,
       title: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -211,8 +212,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
         ],
       ),
       content: SizedBox(
-        width: 860,
-        height: 590,
+        width: 780,
+        height: 480,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -253,20 +254,6 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                           },
                   ),
                 ),
-                TextButton.icon(
-                  onPressed: session.busy ? null : _configureOnline,
-                  icon: const Icon(Icons.settings_outlined, size: 17),
-                  label: const Text('配置服务'),
-                ),
-                if (session.vocabulary case final vocabulary?)
-                  TextButton.icon(
-                    onPressed: session.busy
-                        ? null
-                        : () =>
-                              showVocabularyDialog(context, store: vocabulary),
-                    icon: const Icon(Icons.bookmarks_outlined, size: 17),
-                    label: const Text('生词本'),
-                  ),
                 if (canPrepare)
                   OutlinedButton(
                     onPressed: session.busy
@@ -333,19 +320,35 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       ),
       actions: [
         CNPopupMenuButton<String>(
-          tooltip: '翻译数据操作',
+          tooltip: '阅读辅助操作',
           enabled: !session.busy,
           icon: const Icon(Icons.more_horiz),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'clear', child: Text('清理机器缓存（保留人工修订）')),
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'settings', child: Text('配置服务与提示词…')),
+            if (session.vocabulary != null)
+              const PopupMenuItem(value: 'vocabulary', child: Text('生词本…')),
+            const PopupMenuDivider(),
+            const PopupMenuItem(value: 'recognize', child: Text('重新识别')),
+            const PopupMenuItem(
+              value: 'clear',
+              child: Text('清理机器缓存（保留人工修订和生词本）'),
+            ),
           ],
-          onSelected: (_) => _perform(session.clearMachineCaches),
-        ),
-        TextButton(
-          onPressed: session.busy
-              ? null
-              : () => unawaited(_run(() => session.start(forceOcr: true))),
-          child: const Text('重新识别'),
+          onSelected: (action) {
+            switch (action) {
+              case 'settings':
+                unawaited(_configureOnline());
+              case 'vocabulary':
+                final vocabulary = session.vocabulary;
+                if (vocabulary != null) {
+                  unawaited(showVocabularyDialog(context, store: vocabulary));
+                }
+              case 'recognize':
+                unawaited(_run(() => session.start(forceOcr: true)));
+              case 'clear':
+                _perform(session.clearMachineCaches);
+            }
+          },
         ),
         if (session.busy)
           OutlinedButton(onPressed: session.cancel, child: const Text('取消任务'))

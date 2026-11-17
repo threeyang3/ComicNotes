@@ -21,8 +21,61 @@ void main() {
     await _settle(tester);
     expect(find.byTooltip('翻译'), findsNothing);
     expect(document.reads, [0]);
+    await tester.tap(find.byTooltip('阅读'));
+    await tester.pumpAndSettle();
+    expect(find.text('日文阅读辅助…'), findsNothing);
+    await tester.tap(find.text('完成'));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets(
+    'reading aid does not add primary controls or start work on open',
+    (tester) async {
+      _viewport(tester);
+      final document = _TranslationDocument(1);
+      final requests = <ReaderTranslationRequest>[];
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: document)),
+      );
+      await _settle(tester);
+      List<String?> toolbarLabels() => tester
+          .widgetList<Tooltip>(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byType(Tooltip),
+            ),
+          )
+          .map((tooltip) => tooltip.message)
+          .toList();
+      final originalToolbar = toolbarLabels();
+      expect(originalToolbar, contains('阅读'));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onTranslate: (request) async => requests.add(request),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(toolbarLabels(), originalToolbar);
+      expect(find.byTooltip('翻译'), findsNothing);
+      expect(find.text('日文阅读辅助…'), findsNothing);
+      await _openTools(tester);
+      expect(find.text('框选翻译'), findsOneWidget);
+      expect(find.text('翻译当前页（原始整页）'), findsOneWidget);
+      expect(requests, isEmpty);
+      expect(document.reads, [0]);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(requests, isEmpty);
+      expect(toolbarLabels(), originalToolbar);
+      expect(document.reads, [0]);
+      await tester.pumpWidget(const SizedBox());
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets(
     'explicit page request reuses bytes and reveals a transient box',
@@ -44,6 +97,9 @@ void main() {
       );
       await _settle(tester);
       expect(request, isNull);
+      expect(find.byTooltip('翻译'), findsNothing);
+      expect(find.byIcon(Icons.translate), findsNothing);
+      expect(find.text('日文阅读辅助…'), findsNothing);
       await _select(tester, '翻译当前页（原始整页）');
       final captured = request!;
       expect(captured.documentId, document.id);
@@ -296,8 +352,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('2 / 2'), findsOneWidget);
     expect(find.byKey(const ValueKey('source-region-highlight')), findsNothing);
-    await tester.tap(find.byTooltip('翻译'));
-    await tester.pumpAndSettle();
+    await _openTools(tester);
     expect(find.text('重新打开上次翻译'), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -333,9 +388,18 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 Future<void> _select(WidgetTester tester, String label) async {
-  await tester.tap(find.byTooltip('翻译'));
-  await tester.pumpAndSettle();
+  await _openTools(tester);
   await tester.tap(find.text(label));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openTools(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('阅读'));
+  await tester.pumpAndSettle();
+  final entry = find.text('日文阅读辅助…');
+  await tester.ensureVisible(entry);
+  await tester.pumpAndSettle();
+  await tester.tap(entry);
   await tester.pumpAndSettle();
 }
 

@@ -177,6 +177,7 @@ void main() {
       );
       expect(settings.value.endpoint, DeepSeekPreset.endpoint);
       expect(settings.value.model, DeepSeekPreset.model);
+      expect(settings.value.provider, ReadingTranslationProvider.apple);
       expect(settings.value.translationPrompt, '保留敬语。\n译文自然。');
       expect(settings.value.explanationPrompt, '用简短例句讲解缩约。');
       expect(credentials.values, {
@@ -257,6 +258,56 @@ void main() {
       expect(settings.value.toJson(), edited.toJson());
       expect(credentials.writes, isEmpty);
       expect(credentials.reads, [_configured.credentialReference]);
+    },
+  );
+
+  test(
+    'saving AI settings retains a provider choice made during credential lookup',
+    () async {
+      final settings = TranslationSettingsStore()..save(_configured);
+      final credentials = _Credentials()..pendingRead = Completer<String?>();
+      final operation = configureTranslationService(
+        settings: settings,
+        credentials: credentials,
+        edit: _edit(_configured.copyWith(explanationPrompt: '优先说明语境。')),
+      );
+      settings.save(
+        settings.value.copyWith(provider: ReadingTranslationProvider.apple),
+      );
+      credentials.pendingRead!.complete('saved-test-key');
+      await operation;
+      expect(settings.value.provider, ReadingTranslationProvider.apple);
+      expect(settings.value.explanationPrompt, '优先说明语境。');
+    },
+  );
+
+  test(
+    'deleting a saved key targets the opened settings form destination',
+    () async {
+      final newer = _configured.copyWith(
+        endpoint: 'https://another.example/v1/chat/completions',
+      );
+      final settings = TranslationSettingsStore()..save(newer);
+      final credentials = _Credentials()
+        ..values[_configured.credentialReference] = 'original-test-key'
+        ..values[newer.credentialReference] = 'newer-test-key';
+      await configureTranslationService(
+        settings: settings,
+        credentials: credentials,
+        edit: OnlineTranslationConfiguration(
+          endpoint: _configured.endpoint,
+          model: _configured.model,
+          translationPrompt: _configured.translationPrompt,
+          explanationPrompt: _configured.explanationPrompt,
+          deleteKey: true,
+        ),
+      );
+      expect(
+        credentials.values.containsKey(_configured.credentialReference),
+        isFalse,
+      );
+      expect(credentials.values[newer.credentialReference], 'newer-test-key');
+      expect(settings.value.toJson(), newer.toJson());
     },
   );
 

@@ -1309,12 +1309,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   iconsOnly: iconsOnly,
                   selected: _filter,
                   onSelected: _selectSection,
-                  onVocabulary: _catalog is SqliteLibraryCatalog
-                      ? () => showVocabularyDialog(
-                          context,
-                          store: _catalog.vocabulary,
-                        )
-                      : null,
                   onSources: widget.sources == null
                       ? null
                       : () => _selectSection('网盘来源'),
@@ -1424,6 +1418,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        onOpenVocabulary: _catalog is SqliteLibraryCatalog
+                            ? () => showVocabularyDialog(
+                                context,
+                                store: _catalog.vocabulary,
+                              )
+                            : null,
                         pageTools: pageTools,
                         key: _notesKey,
                         syncRevision:

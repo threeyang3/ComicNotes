@@ -310,6 +310,217 @@ void main() {
     );
   });
 
+  test('OCR replacement does not decode or prune unrelated cached pages', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqliteTranslationStore(db);
+    final current = key();
+    final unrelated = key(page: 'unrelated');
+    store.saveOcr(current, [block(id: 'old')]);
+    store.saveOcr(unrelated, [block(id: 'other')]);
+    db.execute(
+      'UPDATE translation_ocr_cache SET blocks_json=? WHERE cache_key=?',
+      ['malformed unrelated page', unrelated.cacheKey],
+    );
+    final unrelatedBefore = db
+        .select('SELECT * FROM translation_regions WHERE scope_key=?', [
+          unrelated.scopeKey,
+        ])
+        .map(Map<String, Object?>.from)
+        .toList();
+    store.saveOcr(current, [block(id: 'new')]);
+    expect(
+      db
+          .select(
+            'SELECT block_id FROM translation_regions WHERE scope_key=?',
+            [current.scopeKey],
+          )
+          .map((row) => row['block_id']),
+      ['new'],
+    );
+    expect(
+      db
+          .select('SELECT * FROM translation_regions WHERE scope_key=?', [
+            unrelated.scopeKey,
+          ])
+          .map(Map<String, Object?>.from)
+          .toList(),
+      unrelatedBefore,
+    );
+  });
+
+  test(
+    'OCR eviction keeps surviving ROI boxes and human work on affected pages',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final store = SqliteTranslationStore(db, maximumOcrCacheEntries: 2);
+      final whole = key();
+      final roi = key(region: NormalizedRect(.5, 0, 1, .5));
+      store.saveOcr(whole, [
+        block(id: 'full-only'),
+        block(id: 'shared'),
+        block(id: 'manual'),
+      ]);
+      store.editSource(whole, 'manual', '保留原文修订');
+      store.saveOcr(roi, [block(id: 'shared'), block(id: 'roi-only')]);
+      db.execute(
+        'UPDATE translation_ocr_cache SET updated_at=? WHERE cache_key=?',
+        ['2020-01-01', whole.cacheKey],
+      );
+      final other = key(page: 'other');
+      store.saveOcr(other, [block(id: 'other')]);
+      expect(store.readOcr(whole), isNull);
+      expect(
+        db
+            .select(
+              'SELECT block_id FROM translation_regions WHERE scope_key=?',
+              [whole.scopeKey],
+            )
+            .map((row) => row['block_id'])
+            .toSet(),
+        {'shared', 'roi-only', 'manual'},
+      );
+      db.execute(
+        'UPDATE translation_ocr_cache SET updated_at=? WHERE cache_key=?',
+        ['2020-01-01', roi.cacheKey],
+      );
+      store.saveOcr(key(page: 'new-page'), [block(id: 'new-page')]);
+      expect(store.readOcr(roi), isNull);
+      expect(
+        db
+            .select(
+              'SELECT block_id FROM translation_regions WHERE scope_key=?',
+              [whole.scopeKey],
+            )
+            .map((row) => row['block_id']),
+        ['manual'],
+      );
+      expect(store.readOcr(other)!.single.id, 'other');
+      expect(
+        store.savedCorrections(whole, engine: system).single.effectiveSource,
+        '保留原文修订',
+      );
+      expect(db.select('SELECT * FROM translation_ocr_cache'), hasLength(2));
+    },
+  );
+
+  test('batch keeps per-line revision checks and manual translations', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqliteTranslationStore(db);
+    final input = key();
+    store.saveOcr(input, [block(id: 'first'), block(id: 'second')]);
+    store.editTranslation(input, 'second', '手写译文');
+    final before = store.entries(input, engine: system);
+    store.editSource(input, 'first', '已修改的原文');
+    final accepted = store.saveTranslationBatch(
+      input,
+      engine: system,
+      translations: {
+        'first': (
+          expectedSourceRevision: before.first.sourceRevision,
+          text: '迟到译文',
+        ),
+        'second': (
+          expectedSourceRevision: before.last.sourceRevision,
+          text: '新机器译文',
+        ),
+        'unknown': (expectedSourceRevision: 0, text: '未知条目'),
+      },
+    );
+    expect(accepted, {'second'});
+    final after = store.entries(input, engine: system);
+    expect(after.first.effectiveSource, '已修改的原文');
+    expect(after.first.machineTranslation, isNull);
+    expect(after.last.effectiveTranslation, '手写译文');
+    expect(after.last.machineTranslation!.text, '新机器译文');
+    expect(db.select('SELECT * FROM translation_machine_cache'), hasLength(1));
+  });
+
+  test('storage failure rolls back the complete received batch', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqliteTranslationStore(db);
+    final input = key();
+    store.saveOcr(input, [block(id: 'first'), block(id: 'second')]);
+    final before = store.entries(input, engine: system);
+    db.execute('''CREATE TEMP TRIGGER reject_second_translation
+      BEFORE INSERT ON translation_machine_cache
+      WHEN NEW.block_id='second'
+      BEGIN SELECT RAISE(ABORT,'simulated write failure'); END''');
+    expect(
+      () => store.saveTranslationBatch(
+        input,
+        engine: system,
+        translations: {
+          for (final entry in before)
+            entry.block.id: (
+              expectedSourceRevision: entry.sourceRevision,
+              text: '新译文',
+            ),
+        },
+      ),
+      throwsA(isA<SqliteException>()),
+    );
+    expect(db.select('SELECT * FROM translation_machine_cache'), isEmpty);
+    expect(store.readOcr(input), hasLength(2));
+  });
+
+  test(
+    'batch validation prevents partial writes and bounded eviction preserves edits',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final store = SqliteTranslationStore(
+        db,
+        maximumTranslationCacheEntries: 1,
+      );
+      final input = key();
+      store.saveOcr(input, [block(id: 'first'), block(id: 'second')]);
+      store.editTranslation(input, 'first', '保留人工译文');
+      final before = store.entries(input, engine: system);
+      expect(
+        () => store.saveTranslationBatch(
+          input,
+          engine: system,
+          translations: {
+            'first': (
+              expectedSourceRevision: before.first.sourceRevision,
+              text: '新译文',
+            ),
+            'second': (
+              expectedSourceRevision: before.last.sourceRevision,
+              text: '',
+            ),
+          },
+        ),
+        throwsArgumentError,
+      );
+      expect(db.select('SELECT * FROM translation_machine_cache'), isEmpty);
+      final accepted = store.saveTranslationBatch(
+        input,
+        engine: system,
+        translations: {
+          for (final entry in before)
+            entry.block.id: (
+              expectedSourceRevision: entry.sourceRevision,
+              text: '新译文',
+            ),
+        },
+      );
+      expect(accepted, {'first', 'second'});
+      expect(
+        db.select('SELECT * FROM translation_machine_cache'),
+        hasLength(1),
+      );
+      expect(
+        store.entries(input, engine: system).first.effectiveTranslation,
+        '保留人工译文',
+      );
+    },
+  );
+
   test(
     'old OS and OCR results stay readable without becoming current cache hits',
     () {

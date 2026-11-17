@@ -38,8 +38,18 @@ Future<void> configureTranslationService({
   bool current() => isCurrent?.call() ?? true;
   if (!current()) return;
   if (edit.deleteKey) {
-    if (settings.value.endpoint.isNotEmpty) {
-      await credentials.delete(settings.value.credentialReference);
+    // The edit belongs to the destination shown when its form was opened.
+    // A different view may have changed the current destination meanwhile.
+    final endpoint = edit.endpoint.trim();
+    if (endpoint.isNotEmpty) {
+      final uri = Uri.tryParse(endpoint);
+      if (uri == null) {
+        throw const TranslationFailure('configuration', '服务地址无效。');
+      }
+      ChatCompletionsTranslationProvider.validateEndpoint(uri);
+      await credentials.delete(
+        TranslationSettings(endpoint: uri.toString()).credentialReference,
+      );
     }
     return;
   }
@@ -50,8 +60,7 @@ Future<void> configureTranslationService({
   ChatCompletionsTranslationProvider.validateEndpoint(uri);
   TranslationPrompts.validate(edit.translationPrompt);
   TranslationPrompts.validate(edit.explanationPrompt);
-  final next = TranslationSettings(
-    provider: ReadingTranslationProvider.online,
+  final next = settings.value.copyWith(
     endpoint: uri.toString(),
     model: edit.model.trim(),
     translationPrompt: edit.translationPrompt,
@@ -71,5 +80,9 @@ Future<void> configureTranslationService({
   } else if (!await hasTranslationCredential(next, credentials)) {
     throw const TranslationFailure('configuration', '此服务尚未保存密钥，请填写。');
   }
-  if (current()) settings.save(next);
+  // AI credentials and prompts may be configured only for phrase explanations.
+  // The page provider is changed solely by the explicit provider selector.
+  if (current()) {
+    settings.save(next.copyWith(provider: settings.value.provider));
+  }
 }

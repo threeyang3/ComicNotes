@@ -103,13 +103,56 @@ void main() {
       await _select(tester, 3, 7);
       await tester.pumpWidget(build('こんにちは'));
       await tester.pumpAndSettle();
-      final copy = tester.widget<TextButton>(
+      expect(
         find.byKey(const ValueKey('japanese-selected-copy')),
+        findsNothing,
       );
-      expect(copy.onPressed, isNull);
-      await tester.tap(find.byKey(const ValueKey('japanese-lookup')));
+      expect(find.byKey(const ValueKey('japanese-lookup')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('japanese-add-vocabulary')),
+        findsNothing,
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-text-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('查询这段文字…'));
       await tester.pumpAndSettle();
       expect(queried, ['こんにちは']);
+    },
+  );
+
+  testWidgets(
+    'idle text keeps study actions secondary and whitespace cannot query whole paragraph',
+    (tester) async {
+      final queried = <String>[];
+      await tester.pumpWidget(
+        _host(
+          JapaneseSelectableText(
+            text: '日文 词句',
+            onLookup: (text) async => queried.add(text),
+            onAddVocabulary: (_) async {},
+          ),
+        ),
+      );
+      expect(find.text('查询词句'), findsNothing);
+      expect(find.text('加入生词本'), findsNothing);
+      expect(find.text('复制所选'), findsNothing);
+      expect(find.byKey(const ValueKey('japanese-text-menu')), findsOneWidget);
+      await _select(tester, 2, 3);
+      expect(
+        tester
+            .widget<TextButton>(find.byKey(const ValueKey('japanese-lookup')))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<TextButton>(
+              find.byKey(const ValueKey('japanese-add-vocabulary')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(queried, isEmpty);
     },
   );
 }
