@@ -43,7 +43,11 @@ void main() {
       );
       expect((jsonDecode(file.readAsStringSync()) as Map)['version'], 1);
       settings.save(settings.value);
-      expect((jsonDecode(file.readAsStringSync()) as Map)['version'], 2);
+      expect((jsonDecode(file.readAsStringSync()) as Map)['version'], 3);
+      expect(
+        settings.value.deeplEndpoint,
+        DeepLTranslationProvider.apiEndpoint,
+      );
     },
   );
 
@@ -194,6 +198,7 @@ void main() {
           'provider',
           'endpoint',
           'model',
+          'deeplEndpoint',
           'translationPrompt',
           'explanationPrompt',
         ]),
@@ -366,6 +371,452 @@ void main() {
       expect(memory.file, isNull);
     },
   );
+
+  test(
+    'v2 migration preserves AI settings and starts with a separate DeepL endpoint',
+    () {
+      final file = _temporarySettings();
+      final old = {..._configured.toJson(), 'version': 2}
+        ..remove('deeplEndpoint');
+      file.writeAsStringSync(jsonEncode(old));
+      final settings = TranslationSettingsStore(file: file);
+      expect(settings.loadWarning, isNull);
+      expect(settings.value.provider, ReadingTranslationProvider.online);
+      expect(settings.value.endpoint, _configured.endpoint);
+      expect(settings.value.model, _configured.model);
+      expect(settings.value.translationPrompt, _configured.translationPrompt);
+      expect(settings.value.explanationPrompt, _configured.explanationPrompt);
+      expect(
+        settings.value.deeplEndpoint,
+        DeepLTranslationProvider.apiEndpoint,
+      );
+      expect(
+        settings.value.credentialReference,
+        _configured.credentialReference,
+      );
+      expect((jsonDecode(file.readAsStringSync()) as Map)['version'], 2);
+      settings.save(
+        settings.value.copyWith(provider: ReadingTranslationProvider.deepl),
+      );
+      final reopened = TranslationSettingsStore(file: file);
+      expect(reopened.value.provider, ReadingTranslationProvider.deepl);
+      expect(reopened.value.endpoint, _configured.endpoint);
+      expect((jsonDecode(file.readAsStringSync()) as Map)['version'], 3);
+    },
+  );
+
+  test('DeepL engine and key identity are independent of AI settings', () {
+    final standard = _configured.copyWith(
+      provider: ReadingTranslationProvider.deepl,
+    );
+    final changedAi = standard.copyWith(
+      endpoint: 'https://another.example/v1/chat/completions',
+      model: 'another-model',
+      translationPrompt: '另一套翻译提示词。',
+      explanationPrompt: '另一套讲解提示词。',
+    );
+    expect(changedAi.engine.cacheKey, standard.engine.cacheKey);
+    expect(
+      changedAi.deeplCredentialReference,
+      standard.deeplCredentialReference,
+    );
+    expect(standard.engine.cacheKey, isNot(_configured.engine.cacheKey));
+    expect(
+      standard.engine.cacheKey,
+      isNot(const TranslationSettings().engine.cacheKey),
+    );
+    expect(
+      standard.engine.cacheKey,
+      DeepLTranslationProvider.engineFor(
+        endpoint: Uri.parse(standard.deeplEndpoint),
+      ).cacheKey,
+    );
+    final free = standard.copyWith(
+      deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+    );
+    expect(free.engine.cacheKey, isNot(standard.engine.cacheKey));
+    expect(
+      free.deeplCredentialReference,
+      isNot(standard.deeplCredentialReference),
+    );
+    final sameUrl = standard.copyWith(endpoint: standard.deeplEndpoint);
+    expect(
+      sameUrl.deeplCredentialReference,
+      isNot(sameUrl.credentialReference),
+    );
+  });
+
+  test('DeepL endpoint validation protects saved and loaded settings', () {
+    final file = _temporarySettings();
+    final settings = TranslationSettingsStore(file: file)..save(_configured);
+    final saved = file.readAsStringSync();
+    for (final endpoint in [
+      'https://api.deepl.com.evil.example/v2/translate',
+      'http://api.deepl.com/v2/translate',
+      'https://api.deepl.com/v2/translate?auth_key=secret',
+      'https://[',
+    ]) {
+      expect(
+        () => settings.save(_configured.copyWith(deeplEndpoint: endpoint)),
+        throwsA(isA<TranslationFailure>()),
+      );
+      expect(settings.value.toJson(), _configured.toJson());
+      expect(file.readAsStringSync(), saved);
+      file.writeAsStringSync(
+        jsonEncode({..._configured.toJson(), 'deeplEndpoint': endpoint}),
+      );
+      final invalid = TranslationSettingsStore(file: file);
+      expect(invalid.loadWarning, isNotNull);
+      expect(invalid.value.provider, ReadingTranslationProvider.apple);
+      expect(invalid.value.deeplEndpoint, DeepLTranslationProvider.apiEndpoint);
+      file.writeAsStringSync(saved);
+    }
+  });
+
+  test(
+    'DeepL configuration persists only its endpoint and scoped key',
+    () async {
+      final file = _temporarySettings();
+      final settings = TranslationSettingsStore(file: file)..save(_configured);
+      final credentials = _Credentials()
+        ..values[_configured.credentialReference] = 'ai-test-key';
+      await configureDeepLService(
+        settings: settings,
+        credentials: credentials,
+        edit: const DeepLTranslationConfiguration(
+          endpoint: '  ${DeepLTranslationProvider.freeApiEndpoint}  ',
+          apiKey: '  deepl-test-key:fx  ',
+        ),
+      );
+      final expected = _configured.copyWith(
+        deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+      );
+      expect(settings.value.toJson(), expected.toJson());
+      expect(credentials.values, {
+        _configured.credentialReference: 'ai-test-key',
+        expected.deeplCredentialReference: 'deepl-test-key:fx',
+      });
+      expect(await hasDeepLCredential(settings.value, credentials), isTrue);
+      expect(file.readAsStringSync(), isNot(contains('deepl-test-key')));
+      expect(file.readAsStringSync(), isNot(contains('ai-test-key')));
+      final reopened = TranslationSettingsStore(file: file);
+      expect(reopened.loadWarning, isNull);
+      expect(reopened.value.toJson(), expected.toJson());
+    },
+  );
+
+  test('DeepL cannot reuse the other endpoint or AI key', () async {
+    final settings = TranslationSettingsStore()..save(_configured);
+    final free = _configured.copyWith(
+      deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+    );
+    final credentials = _Credentials()
+      ..values[_configured.credentialReference] = 'ai-test-key'
+      ..values[free.deeplCredentialReference] = 'free-test-key:fx';
+    await expectLater(
+      configureDeepLService(
+        settings: settings,
+        credentials: credentials,
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.apiEndpoint,
+        ),
+      ),
+      throwsA(isA<TranslationFailure>()),
+    );
+    expect(credentials.reads, [_configured.deeplCredentialReference]);
+    expect(credentials.writes, isEmpty);
+    expect(settings.value.toJson(), _configured.toJson());
+    await configureDeepLService(
+      settings: settings,
+      credentials: credentials,
+      edit: const DeepLTranslationConfiguration(
+        endpoint: DeepLTranslationProvider.freeApiEndpoint,
+      ),
+    );
+    expect(
+      settings.value.deeplEndpoint,
+      DeepLTranslationProvider.freeApiEndpoint,
+    );
+    expect(credentials.writes, isEmpty);
+  });
+
+  test('deleting a DeepL key targets only the form endpoint', () async {
+    final free = _configured.copyWith(
+      deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+    );
+    final settings = TranslationSettingsStore()..save(free);
+    final credentials = _Credentials()
+      ..values[_configured.credentialReference] = 'ai-test-key'
+      ..values[_configured.deeplCredentialReference] = 'standard-test-key'
+      ..values[free.deeplCredentialReference] = 'free-test-key:fx';
+    await configureDeepLService(
+      settings: settings,
+      credentials: credentials,
+      edit: const DeepLTranslationConfiguration(
+        endpoint: DeepLTranslationProvider.apiEndpoint,
+        deleteKey: true,
+      ),
+    );
+    expect(credentials.values, {
+      _configured.credentialReference: 'ai-test-key',
+      free.deeplCredentialReference: 'free-test-key:fx',
+    });
+    expect(settings.value.toJson(), free.toJson());
+  });
+
+  test(
+    'an AI save merges without overwriting a concurrent DeepL edit',
+    () async {
+      final settings = TranslationSettingsStore()..save(_configured);
+      final credentials = _Credentials()..pendingRead = Completer<String?>();
+      final pendingAi = configureTranslationService(
+        settings: settings,
+        credentials: credentials,
+        edit: _edit(_configured.copyWith(translationPrompt: '新 AI 翻译提示词。')),
+      );
+      await configureDeepLService(
+        settings: settings,
+        credentials: credentials,
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+          apiKey: 'free-test-key:fx',
+        ),
+      );
+      settings.save(
+        settings.value.copyWith(provider: ReadingTranslationProvider.deepl),
+      );
+      credentials.pendingRead!.complete('ai-test-key');
+      await pendingAi;
+      expect(settings.value.provider, ReadingTranslationProvider.deepl);
+      expect(
+        settings.value.deeplEndpoint,
+        DeepLTranslationProvider.freeApiEndpoint,
+      );
+      expect(settings.value.translationPrompt, '新 AI 翻译提示词。');
+      expect(
+        credentials.values[settings.value.deeplCredentialReference],
+        'free-test-key:fx',
+      );
+    },
+  );
+
+  test(
+    'a DeepL save merges without overwriting a concurrent AI edit',
+    () async {
+      final settings = TranslationSettingsStore()..save(_configured);
+      final credentials = _Credentials()..pendingRead = Completer<String?>();
+      final pendingDeepL = configureDeepLService(
+        settings: settings,
+        credentials: credentials,
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+        ),
+      );
+      final nextAi = _configured.copyWith(
+        endpoint: 'https://another.example/v1/chat/completions',
+        model: 'new-ai-model',
+        translationPrompt: '新的翻译规则。',
+        explanationPrompt: '新的讲解规则。',
+      );
+      await configureTranslationService(
+        settings: settings,
+        credentials: credentials,
+        edit: _edit(nextAi, apiKey: 'new-ai-test-key'),
+      );
+      settings.save(
+        settings.value.copyWith(provider: ReadingTranslationProvider.apple),
+      );
+      credentials.pendingRead!.complete('free-test-key:fx');
+      await pendingDeepL;
+      expect(
+        settings.value.toJson(),
+        nextAi
+            .copyWith(
+              provider: ReadingTranslationProvider.apple,
+              deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+            )
+            .toJson(),
+      );
+    },
+  );
+
+  test('closed DeepL settings do not apply a late credential result', () async {
+    final settings = TranslationSettingsStore()..save(_configured);
+    final credentials = _Credentials()..pendingRead = Completer<String?>();
+    var current = true;
+    final pending = configureDeepLService(
+      settings: settings,
+      credentials: credentials,
+      edit: const DeepLTranslationConfiguration(
+        endpoint: DeepLTranslationProvider.freeApiEndpoint,
+      ),
+      isCurrent: () => current,
+    );
+    current = false;
+    credentials.pendingRead!.complete('free-test-key:fx');
+    await pending;
+    expect(settings.value.toJson(), _configured.toJson());
+    expect(credentials.writes, isEmpty);
+    final reads = credentials.reads.length;
+    await configureDeepLService(
+      settings: settings,
+      credentials: credentials,
+      edit: const DeepLTranslationConfiguration(
+        endpoint: DeepLTranslationProvider.apiEndpoint,
+        apiKey: 'must-not-save',
+      ),
+      isCurrent: () => false,
+    );
+    expect(credentials.writes, isEmpty);
+    expect(credentials.reads, hasLength(reads));
+  });
+
+  test(
+    'invalid DeepL endpoint or key cannot mutate credentials or settings',
+    () async {
+      final settings = TranslationSettingsStore()..save(_configured);
+      final credentials = _Credentials();
+      for (final edit in [
+        const DeepLTranslationConfiguration(
+          endpoint: 'https://api.deepl.com.evil.example/v2/translate',
+          apiKey: 'must-not-send',
+        ),
+        const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.apiEndpoint,
+          apiKey: 'bad\nkey',
+        ),
+        const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.apiEndpoint,
+          apiKey: 'bad key',
+        ),
+        const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.apiEndpoint,
+          apiKey: '非密钥',
+        ),
+        DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.apiEndpoint,
+          apiKey: 'x' * 4097,
+        ),
+      ]) {
+        await expectLater(
+          configureDeepLService(
+            settings: settings,
+            credentials: credentials,
+            edit: edit,
+          ),
+          throwsA(isA<TranslationFailure>()),
+        );
+      }
+      expect(credentials.reads, isEmpty);
+      expect(credentials.writes, isEmpty);
+      expect(settings.value.toJson(), _configured.toJson());
+    },
+  );
+
+  test(
+    'equivalent official DeepL URLs share keys and cache identities',
+    () async {
+      for (final (address, canonical) in [
+        (
+          'HTTPS://API.DEEPL.COM/v2/translate',
+          DeepLTranslationProvider.apiEndpoint,
+        ),
+        (
+          'https://api.deepl.com:443/v2/translate',
+          DeepLTranslationProvider.apiEndpoint,
+        ),
+        (
+          'HTTPS://API-FREE.DEEPL.COM:443/v2/translate',
+          DeepLTranslationProvider.freeApiEndpoint,
+        ),
+      ]) {
+        final canonicalSettings = _configured.copyWith(
+          provider: ReadingTranslationProvider.deepl,
+          deeplEndpoint: canonical,
+        );
+        final equivalent = canonicalSettings.copyWith(deeplEndpoint: address);
+        expect(TranslationSettings.canonicalDeepLEndpoint(address), canonical);
+        expect(
+          equivalent.deeplCredentialReference,
+          canonicalSettings.deeplCredentialReference,
+        );
+        expect(equivalent.engine.cacheKey, canonicalSettings.engine.cacheKey);
+
+        final settings = TranslationSettingsStore()..save(_configured);
+        final credentials = _Credentials()
+          ..values[canonicalSettings.deeplCredentialReference] =
+              'deepl-existing-key'
+          ..values[_configured.credentialReference] = 'ai-existing-key';
+        await configureDeepLService(
+          settings: settings,
+          credentials: credentials,
+          edit: DeepLTranslationConfiguration(endpoint: address),
+        );
+        expect(credentials.reads, [canonicalSettings.deeplCredentialReference]);
+        expect(credentials.writes, isEmpty);
+        expect(settings.value.deeplEndpoint, canonical);
+        expect(settings.value.provider, _configured.provider);
+        await configureDeepLService(
+          settings: settings,
+          credentials: credentials,
+          edit: DeepLTranslationConfiguration(
+            endpoint: address,
+            deleteKey: true,
+          ),
+        );
+        expect(
+          credentials.values.containsKey(
+            canonicalSettings.deeplCredentialReference,
+          ),
+          isFalse,
+        );
+        expect(
+          credentials.values[_configured.credentialReference],
+          'ai-existing-key',
+        );
+      }
+    },
+  );
+
+  test('v3 reading and saving normalize equivalent DeepL endpoint URLs', () {
+    for (final (address, canonical) in [
+      (
+        'HTTPS://API.DEEPL.COM:443/v2/translate',
+        DeepLTranslationProvider.apiEndpoint,
+      ),
+      (
+        'HTTPS://API-FREE.DEEPL.COM:443/v2/translate',
+        DeepLTranslationProvider.freeApiEndpoint,
+      ),
+    ]) {
+      final file = _temporarySettings();
+      final raw = _configured.copyWith(
+        provider: ReadingTranslationProvider.deepl,
+        deeplEndpoint: address,
+      );
+      file.writeAsStringSync(jsonEncode(raw.toJson()));
+      final settings = TranslationSettingsStore(file: file);
+      expect(settings.loadWarning, isNull);
+      expect(settings.value.deeplEndpoint, canonical);
+      expect(settings.value.provider, ReadingTranslationProvider.deepl);
+      expect(settings.value.translationPrompt, raw.translationPrompt);
+      expect(settings.value.explanationPrompt, raw.explanationPrompt);
+
+      settings.save(raw);
+      expect(settings.value.deeplEndpoint, canonical);
+      final persisted = jsonDecode(file.readAsStringSync()) as Map;
+      expect(persisted['version'], 3);
+      expect(persisted['deeplEndpoint'], canonical);
+      final reopened = TranslationSettingsStore(file: file);
+      expect(reopened.loadWarning, isNull);
+      expect(reopened.value.deeplEndpoint, canonical);
+      expect(
+        reopened.value.deeplCredentialReference,
+        raw.deeplCredentialReference,
+      );
+      expect(reopened.value.engine.cacheKey, raw.engine.cacheKey);
+    }
+  });
 }
 
 File _temporarySettings() {

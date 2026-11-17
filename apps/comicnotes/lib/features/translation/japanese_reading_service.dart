@@ -14,6 +14,7 @@ final class JapaneseReadingService {
     this.credentials = const KeychainCredentialStore(),
     NativeTranslation? apple,
     this.lookupFactory = _online,
+    this.deeplFactory = _deepl,
     this.isCurrent,
   }) : apple = apple ?? NativeTranslation();
 
@@ -22,10 +23,17 @@ final class JapaneseReadingService {
   final NativeTranslation apple;
   final JapaneseLookupProvider Function(TranslationSettings, String)
   lookupFactory;
+  final TranslationProvider Function(TranslationSettings, String) deeplFactory;
   final bool Function()? isCurrent;
   final _active = <TranslationCancellation>{};
   bool _closed = false;
   static int _sequence = 0;
+
+  static TranslationProvider _deepl(TranslationSettings value, String key) =>
+      DeepLTranslationProvider(
+        endpoint: Uri.parse(value.deeplEndpoint),
+        apiKey: key,
+      );
 
   static JapaneseLookupProvider _online(
     TranslationSettings value,
@@ -100,6 +108,48 @@ final class JapaneseReadingService {
       await _wait(apple.prepare(requestId: id), token);
     } finally {
       unsubscribe();
+      _active.remove(token);
+    }
+  }
+
+  Future<String> translateDeepL(
+    String text,
+    TranslationCancellation token,
+  ) async {
+    JapaneseLookupRequest(text: text).validate();
+    _check(token);
+    final config = settings.value;
+    _active.add(token);
+    TranslationProvider? provider;
+    void Function()? unsubscribe;
+    try {
+      final key = await _wait(
+        credentials.readSecret(config.deeplCredentialReference),
+        token,
+      );
+      if (key == null || key.trim().isEmpty) {
+        throw const TranslationFailure(
+          'configuration',
+          '请先在 DeepL 设置中填写此 API 地址的密钥。',
+        );
+      }
+      final created = deeplFactory(config, key);
+      provider = created;
+      unsubscribe = token.onCancel(created.close);
+      final result = await _wait(
+        created.translate([
+          TranslationText('selection', text),
+        ], cancellation: token),
+        token,
+      );
+      final translated = result['selection'];
+      if (translated == null || translated.trim().isEmpty) {
+        throw const TranslationFailure('response', 'DeepL 没有返回此词句的译文。');
+      }
+      return translated;
+    } finally {
+      unsubscribe?.call();
+      provider?.close();
       _active.remove(token);
     }
   }

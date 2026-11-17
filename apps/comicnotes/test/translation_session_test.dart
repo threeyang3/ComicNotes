@@ -229,6 +229,170 @@ void main() {
   });
 
   test(
+    'DeepL settings preserve system results and wait for explicit page or line translation',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final session = fixture.session();
+      await session.start();
+      final appleEngine = session.config.engine.cacheKey;
+      await session.configureDeepL(
+        endpoint: DeepLTranslationProvider.apiEndpoint,
+        apiKey: 'deepl-test-key',
+      );
+      expect(session.config.provider, ReadingTranslationProvider.apple);
+      expect(session.config.engine.cacheKey, appleEngine);
+      expect(session.entries.single.effectiveTranslation, '译：こんにちは');
+      expect(await session.hasSavedDeepLKey(), isTrue);
+      expect(
+        await session.hasSavedDeepLKey(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+        ),
+        isFalse,
+      );
+      expect(
+        session.config.deeplEndpoint,
+        DeepLTranslationProvider.apiEndpoint,
+      );
+      expect(fixture.deepl.calls, 0);
+
+      session.selectProvider(ReadingTranslationProvider.deepl);
+      await session.start();
+      expect(session.entries.single.machineTranslation, isNull);
+      expect(fixture.deepl.calls, 0);
+      expect(fixture.apple.calls, 1);
+      await session.translate();
+      expect(fixture.deepl.calls, 1);
+      expect(fixture.deepLKeys, ['deepl-test-key']);
+      expect(session.entries.single.effectiveTranslation, 'DeepL：こんにちは');
+      final id = session.entries.single.block.id;
+      session.editSource(id, 'こんばんは');
+      session.editTranslation(id, '我的译文');
+      await session.translate(blockId: id, force: true);
+      expect(fixture.deepl.calls, 2);
+      expect(session.entries.single.machineTranslation?.text, 'DeepL：こんばんは');
+      expect(session.entries.single.effectiveTranslation, '我的译文');
+      expect(fixture.online.calls, 0);
+    },
+  );
+
+  test('DeepL cannot use the separately saved AI credential', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final session = fixture.session();
+    await session.configureOnline(
+      endpoint: 'https://example.test/v1/chat/completions',
+      model: 'model-a',
+      apiKey: 'ai-only-key',
+    );
+    session.selectProvider(ReadingTranslationProvider.deepl);
+    await session.start();
+    expect(session.stage, ReaderTranslationStage.ready);
+    expect(await session.hasSavedDeepLKey(), isFalse);
+    await session.translate();
+    expect(session.stage, ReaderTranslationStage.unconfigured);
+    expect(session.message, contains('DeepL'));
+    expect(session.message, contains('密钥'));
+    expect(fixture.deepl.calls, 0);
+    expect(fixture.online.calls, 0);
+    expect(fixture.apple.calls, 0);
+  });
+
+  test(
+    'AI prompt edits do not invalidate DeepL cache or switch its provider',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.dispose);
+      final session = fixture.session();
+      await session.configureDeepL(
+        endpoint: DeepLTranslationProvider.freeApiEndpoint,
+        apiKey: 'deepl-test-key:fx',
+      );
+      session.selectProvider(ReadingTranslationProvider.deepl);
+      await session.start();
+      await session.translate();
+      final deeplEngine = session.config.engine.cacheKey;
+      await session.configureOnline(
+        endpoint: 'https://example.test/v1/chat/completions',
+        model: 'model-a',
+        apiKey: 'ai-test-key',
+        translationPrompt: '采用简洁口语。',
+        explanationPrompt: '解释活用。',
+      );
+      expect(session.config.provider, ReadingTranslationProvider.deepl);
+      expect(session.config.engine.cacheKey, deeplEngine);
+      expect(session.message, contains('页面仍使用 DeepL'));
+      expect(session.entries.single.effectiveTranslation, 'DeepL：こんにちは');
+      expect(session.entries.single.machineTranslationIsCurrent, isTrue);
+      final reopened = fixture.session(settings: session.settings);
+      await reopened.start();
+      await reopened.translate();
+      expect(reopened.entries.single.effectiveTranslation, 'DeepL：こんにちは');
+      expect(fixture.deepl.calls, 1);
+      expect(fixture.online.calls, 0);
+      reopened.selectProvider(ReadingTranslationProvider.online);
+      expect(reopened.entries.single.machineTranslation, isNull);
+      reopened.selectProvider(ReadingTranslationProvider.deepl);
+      expect(reopened.entries.single.effectiveTranslation, 'DeepL：こんにちは');
+    },
+  );
+
+  test('cancelled DeepL reply cannot write a late translation', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final session = fixture.session();
+    await session.configureDeepL(
+      endpoint: DeepLTranslationProvider.apiEndpoint,
+      apiKey: 'deepl-test-key',
+    );
+    session.selectProvider(ReadingTranslationProvider.deepl);
+    await session.start();
+    fixture.deepl.pending = Completer<Map<String, String>>();
+    final running = session.translate();
+    await fixture.deepl.started.future;
+    session.cancel();
+    await running;
+    fixture.deepl.pending!.complete({
+      fixture.deepl.lastItems!.single.id: '迟到 DeepL 译文',
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(session.stage, ReaderTranslationStage.cancelled);
+    expect(session.entries.single.machineTranslation, isNull);
+    expect(fixture.deepl.closes, greaterThan(0));
+    fixture.deepl.pending = null;
+    await session.translate();
+    expect(session.entries.single.effectiveTranslation, 'DeepL：こんにちは');
+    expect(fixture.deepl.calls, 2);
+  });
+
+  test('system preparation cannot implicitly request DeepL', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    final session = fixture.session();
+    await session.start();
+    await session.configureDeepL(
+      endpoint: DeepLTranslationProvider.apiEndpoint,
+      apiKey: 'deepl-test-key',
+    );
+    fixture.apple.preparing = Completer<void>();
+    final preparing = session.prepareApple();
+    await fixture.apple.prepareStarted.future;
+    session.settings.save(
+      session.config.copyWith(provider: ReadingTranslationProvider.deepl),
+    );
+    fixture.apple.preparing!.complete();
+    await preparing;
+    expect(fixture.deepl.calls, 0);
+    expect(session.message, contains('翻译服务已改变'));
+    expect(session.stage, ReaderTranslationStage.ready);
+    await session.prepareApple();
+    expect(fixture.apple.prepares, 1);
+    expect(fixture.deepl.calls, 0);
+    await session.translate();
+    expect(fixture.deepl.calls, 1);
+  });
+
+  test(
     'prompt changes invalidate only matching machine results and preserve human translation',
     () async {
       final fixture = _Fixture();
@@ -409,8 +573,11 @@ class _FakeOcr extends NativeEditorial {
 
 class _FakeApple extends NativeTranslation {
   int calls = 0;
+  int prepares = 0;
   final started = Completer<void>();
+  final prepareStarted = Completer<void>();
   Completer<Map<String, String>>? pending;
+  Completer<void>? preparing;
   Map<String, String>? lastItems;
   @override
   Future<NativeTranslationAvailability> availability({
@@ -437,6 +604,17 @@ class _FakeApple extends NativeTranslation {
 
   @override
   Future<void> cancel([String? requestId]) async {}
+
+  @override
+  Future<void> prepare({
+    String sourceLanguage = 'ja',
+    String targetLanguage = 'zh-Hans',
+    String? requestId,
+  }) async {
+    prepares++;
+    if (!prepareStarted.isCompleted) prepareStarted.complete();
+    await preparing?.future;
+  }
 }
 
 class _Credentials extends KeychainCredentialStore {
@@ -455,7 +633,13 @@ class _Credentials extends KeychainCredentialStore {
 }
 
 class _Online implements TranslationProvider {
+  _Online({this.prefix = '在线'});
+  final String prefix;
   int calls = 0;
+  int closes = 0;
+  final started = Completer<void>();
+  Completer<Map<String, String>>? pending;
+  List<TranslationText>? lastItems;
   @override
   TranslationEngine get engine => const TranslationEngine(
     id: 'test-online',
@@ -468,12 +652,16 @@ class _Online implements TranslationProvider {
     required TranslationCancellation cancellation,
   }) async {
     calls++;
+    lastItems = items;
+    if (!started.isCompleted) started.complete();
     cancellation.throwIfCancelled();
-    return {for (final item in items) item.id: '在线：${item.text}'};
+    return pending == null
+        ? {for (final item in items) item.id: '$prefix：${item.text}'}
+        : await pending!.future;
   }
 
   @override
-  void close() {}
+  void close() => closes++;
 }
 
 class _Fixture {
@@ -483,6 +671,8 @@ class _Fixture {
   final apple = _FakeApple();
   final credentials = _Credentials();
   final online = _Online();
+  final deepl = _Online(prefix: 'DeepL');
+  final deepLKeys = <String>[];
   final sessions = <ReaderTranslationSession>[];
   bool current = true;
   ReaderTranslationSession session({TranslationSettingsStore? settings}) {
@@ -504,6 +694,10 @@ class _Fixture {
       apple: apple,
       credentials: credentials,
       onlineFactory: (_, _) => online,
+      deeplFactory: (_, key) {
+        deepLKeys.add(key);
+        return deepl;
+      },
     );
     sessions.add(session);
     return session;

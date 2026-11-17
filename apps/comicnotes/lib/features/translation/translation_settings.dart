@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:path/path.dart' as p;
 
-enum ReadingTranslationProvider { apple, online }
+enum ReadingTranslationProvider { apple, online, deepl }
 
 /// Small local preferences only. API keys belong to the existing Keychain.
 final class TranslationSettings {
@@ -12,6 +12,7 @@ final class TranslationSettings {
     this.provider = ReadingTranslationProvider.apple,
     this.endpoint = '',
     this.model = '',
+    this.deeplEndpoint = DeepLTranslationProvider.apiEndpoint,
     this.translationPrompt = TranslationPrompts.defaultTranslation,
     this.explanationPrompt = TranslationPrompts.defaultExplanation,
   });
@@ -19,6 +20,7 @@ final class TranslationSettings {
   final ReadingTranslationProvider provider;
   final String endpoint;
   final String model;
+  final String deeplEndpoint;
   final String translationPrompt;
   final String explanationPrompt;
 
@@ -26,40 +28,68 @@ final class TranslationSettings {
     ReadingTranslationProvider? provider,
     String? endpoint,
     String? model,
+    String? deeplEndpoint,
     String? translationPrompt,
     String? explanationPrompt,
   }) => TranslationSettings(
     provider: provider ?? this.provider,
     endpoint: endpoint ?? this.endpoint,
     model: model ?? this.model,
+    deeplEndpoint: deeplEndpoint ?? this.deeplEndpoint,
     translationPrompt: translationPrompt ?? this.translationPrompt,
     explanationPrompt: explanationPrompt ?? this.explanationPrompt,
   );
 
   bool get onlineConfigured => endpoint.isNotEmpty && model.isNotEmpty;
 
+  /// Equivalent official URLs must select the same UI option, credential and
+  /// cache. Validation still rejects all non-official hosts and request paths.
+  static String canonicalDeepLEndpoint(String endpoint) {
+    final Uri uri;
+    try {
+      uri = Uri.parse(endpoint);
+    } on FormatException {
+      throw const TranslationFailure('configuration', 'DeepL 服务地址无效。');
+    }
+    DeepLTranslationProvider.validateEndpoint(uri);
+    return uri.host == 'api-free.deepl.com'
+        ? DeepLTranslationProvider.freeApiEndpoint
+        : DeepLTranslationProvider.apiEndpoint;
+  }
+
   /// Credential scope follows the destination, so changing servers never
   /// forwards the previous server's credential to the new endpoint.
   String get credentialReference =>
       'comicnotes/translation/${translationDigest(endpoint)}';
 
-  TranslationEngine get engine => provider == ReadingTranslationProvider.apple
-      ? TranslationEngine(
-          id: 'apple-translation',
-          model: Platform.operatingSystemVersion,
-          promptVersion: 'apple-text-v1',
-        )
-      : ChatCompletionsTranslationProvider.engineFor(
-          endpoint: Uri.parse(endpoint),
-          model: model,
-          translationPrompt: translationPrompt,
-        );
+  /// DeepL credentials are independent of the AI endpoint, even if a user
+  /// happens to enter a DeepL URL in the generic AI service form.
+  String get deeplCredentialReference =>
+      'comicnotes/translation/deepl/${translationDigest(canonicalDeepLEndpoint(deeplEndpoint))}';
+
+  TranslationEngine get engine => switch (provider) {
+    ReadingTranslationProvider.apple => TranslationEngine(
+      id: 'apple-translation',
+      model: Platform.operatingSystemVersion,
+      promptVersion: 'apple-text-v1',
+    ),
+    ReadingTranslationProvider.online =>
+      ChatCompletionsTranslationProvider.engineFor(
+        endpoint: Uri.parse(endpoint),
+        model: model,
+        translationPrompt: translationPrompt,
+      ),
+    ReadingTranslationProvider.deepl => DeepLTranslationProvider.engineFor(
+      endpoint: Uri.parse(canonicalDeepLEndpoint(deeplEndpoint)),
+    ),
+  };
 
   Map<String, Object?> toJson() => {
-    'version': 2,
+    'version': 3,
     'provider': provider.name,
     'endpoint': endpoint,
     'model': model,
+    'deeplEndpoint': deeplEndpoint,
     'translationPrompt': translationPrompt,
     'explanationPrompt': explanationPrompt,
   };
@@ -83,7 +113,7 @@ final class TranslationSettingsStore {
     try {
       if (source.lengthSync() > 131072) throw const FormatException();
       final json = jsonDecode(source.readAsStringSync());
-      if (json is! Map || !const [1, 2].contains(json['version'])) {
+      if (json is! Map || !const [1, 2, 3].contains(json['version'])) {
         throw const FormatException();
       }
       final endpoint = json['endpoint'], model = json['model'];
@@ -98,6 +128,13 @@ final class TranslationSettingsStore {
           Uri.parse(endpoint),
         );
       }
+      final deeplEndpoint = json['version'] == 3
+          ? json['deeplEndpoint']
+          : DeepLTranslationProvider.apiEndpoint;
+      if (deeplEndpoint is! String) throw const FormatException();
+      final canonicalDeepLEndpoint = TranslationSettings.canonicalDeepLEndpoint(
+        deeplEndpoint,
+      );
       final translationPrompt = json['version'] == 1
           ? TranslationPrompts.defaultTranslation
           : json['translationPrompt'];
@@ -110,11 +147,14 @@ final class TranslationSettingsStore {
       TranslationPrompts.validate(translationPrompt);
       TranslationPrompts.validate(explanationPrompt);
       _value = TranslationSettings(
-        provider: json['provider'] == 'online'
-            ? ReadingTranslationProvider.online
-            : ReadingTranslationProvider.apple,
+        provider: switch (json['provider']) {
+          'online' => ReadingTranslationProvider.online,
+          'deepl' when json['version'] == 3 => ReadingTranslationProvider.deepl,
+          _ => ReadingTranslationProvider.apple,
+        },
         endpoint: endpoint,
         model: model,
+        deeplEndpoint: canonicalDeepLEndpoint,
         translationPrompt: translationPrompt,
         explanationPrompt: explanationPrompt,
       );
@@ -131,18 +171,26 @@ final class TranslationSettingsStore {
   void save(TranslationSettings value) {
     TranslationPrompts.validate(value.translationPrompt);
     TranslationPrompts.validate(value.explanationPrompt);
+    final normalized = value.copyWith(
+      deeplEndpoint: TranslationSettings.canonicalDeepLEndpoint(
+        value.deeplEndpoint,
+      ),
+    );
     final destination = file;
     if (destination != null) {
       destination.parent.createSync(recursive: true);
       final temporary = File('${destination.path}.tmp');
       try {
-        temporary.writeAsStringSync(jsonEncode(value.toJson()), flush: true);
+        temporary.writeAsStringSync(
+          jsonEncode(normalized.toJson()),
+          flush: true,
+        );
         temporary.renameSync(destination.path);
       } finally {
         if (temporary.existsSync()) temporary.deleteSync();
       }
     }
-    _value = value;
+    _value = normalized;
     loadWarning = null;
   }
 }

@@ -22,9 +22,11 @@ Future<void> showJapaneseLookupDialog(
   required String text,
   String contextText = '',
   JapanesePhraseTranslate? translate,
+  JapanesePhraseTranslate? translateDeepL,
   JapanesePhraseExplain? explain,
   required SaveJapaneseVocabulary onSave,
   Future<void> Function()? onConfigureAi,
+  Future<void> Function()? onConfigureDeepL,
   bool Function()? isAiConfigured,
   Future<void> Function(TranslationCancellation)? prepareTranslation,
   bool addOnly = false,
@@ -38,9 +40,11 @@ Future<void> showJapaneseLookupDialog(
       text: text,
       contextText: contextText,
       translate: translate,
+      translateDeepL: translateDeepL,
       explain: explain,
       onSave: onSave,
       onConfigureAi: onConfigureAi,
+      onConfigureDeepL: onConfigureDeepL,
       isAiConfigured: isAiConfigured,
       prepareTranslation: prepareTranslation,
       addOnly: addOnly,
@@ -58,9 +62,11 @@ class JapaneseLookupDialog extends StatefulWidget {
     required this.text,
     this.contextText = '',
     this.translate,
+    this.translateDeepL,
     this.explain,
     required this.onSave,
     this.onConfigureAi,
+    this.onConfigureDeepL,
     this.isAiConfigured,
     this.prepareTranslation,
     this.addOnly = false,
@@ -69,9 +75,11 @@ class JapaneseLookupDialog extends StatefulWidget {
   final String text;
   final String contextText;
   final JapanesePhraseTranslate? translate;
+  final JapanesePhraseTranslate? translateDeepL;
   final JapanesePhraseExplain? explain;
   final SaveJapaneseVocabulary onSave;
   final Future<void> Function()? onConfigureAi;
+  final Future<void> Function()? onConfigureDeepL;
   final bool Function()? isAiConfigured;
   final Future<void> Function(TranslationCancellation)? prepareTranslation;
   final bool addOnly;
@@ -241,6 +249,16 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     }
   }
 
+  Future<void> _configureDeepL() async {
+    if (_busy || _saving || widget.onConfigureDeepL == null) return;
+    try {
+      await widget.onConfigureDeepL!();
+      if (mounted) setState(() => _error = null);
+    } catch (_) {
+      if (mounted) setState(() => _error = '未能打开 DeepL 设置，请重试。');
+    }
+  }
+
   Future<void> _save() async {
     if (_busy || _saving) return;
     final request = _request();
@@ -318,7 +336,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              '先核对识别文字。普通翻译使用系统服务；AI 讲解仅在点击后发送这里的词句和上下文。',
+              widget.translateDeepL == null
+                  ? '先核对识别文字。普通翻译使用系统服务；AI 讲解仅在点击后发送这里的词句和上下文。'
+                  : '普通翻译使用系统服务；DeepL 仅发送这里的词句；AI 讲解会发送词句和上下文。均由你点击后执行。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
             const SizedBox(height: 12),
@@ -372,6 +392,27 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                         ),
                   child: const Text('普通翻译'),
                 ),
+                if (widget.translateDeepL != null)
+                  OutlinedButton(
+                    key: const ValueKey('japanese-deepl-translate'),
+                    onPressed: _busy || _saving
+                        ? null
+                        : () => unawaited(
+                            _run(
+                              (request, token) async =>
+                                  JapanesePhraseExplanation(
+                                    translation: await widget.translateDeepL!(
+                                      request.text,
+                                      token,
+                                    ),
+                                  ),
+                              progress: '正在使用 DeepL 翻译词句…',
+                              completed: 'DeepL 翻译已完成，可修改后收藏。',
+                              translationOnly: true,
+                            ),
+                          ),
+                    child: const Text('DeepL 翻译'),
+                  ),
                 OutlinedButton(
                   key: const ValueKey('japanese-ai-explain'),
                   onPressed: _busy || _saving || widget.explain == null
@@ -389,6 +430,11 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                   TextButton(
                     onPressed: _busy || _saving ? null : _configure,
                     child: Text(aiConfigured ? 'AI 设置与提示词' : '配置 AI 服务'),
+                  ),
+                if (widget.onConfigureDeepL != null)
+                  TextButton(
+                    onPressed: _busy || _saving ? null : _configureDeepL,
+                    child: const Text('DeepL 设置'),
                   ),
                 if (widget.prepareTranslation != null)
                   TextButton(

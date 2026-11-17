@@ -16,6 +16,45 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'DeepL is selected and configured independently before translating',
+    (tester) async {
+      final session = _DialogSession();
+      final initial = session.config;
+      await _open(tester, session);
+      await tester.tap(find.text('Apple 系统翻译（本机）'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('DeepL（在线文本翻译）').last);
+      await tester.pumpAndSettle();
+      expect(session.config.provider, ReadingTranslationProvider.deepl);
+      expect(session.translations, isEmpty);
+      expect(find.text('准备系统语言资源'), findsNothing);
+      await _auxiliaryAction(tester, 'DeepL 设置…');
+      expect(find.text('DeepL 翻译设置'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('translation-online-key')),
+        findsNothing,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('translation-deepl-key')),
+        'test-deepl-only',
+      );
+      await tester.tap(find.text('保存配置'));
+      await tester.pumpAndSettle();
+      expect(session.deepLConfigurationWrites, 1);
+      expect(session.configurationWrites, 0);
+      expect(session.config.provider, ReadingTranslationProvider.deepl);
+      expect(session.config.endpoint, initial.endpoint);
+      expect(session.config.translationPrompt, initial.translationPrompt);
+      expect(session.translations, isEmpty);
+      await tester.tap(find.text('翻译'));
+      await tester.pump();
+      expect(session.translations, [(null, false)]);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+  );
+
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
     testWidgets(
       'auxiliary panel keeps secondary actions tucked away in a short ${platform.name} window',
@@ -28,7 +67,7 @@ void main() {
           height: 420,
           platform: platform,
         );
-        expect(find.text('配置服务与提示词…'), findsNothing);
+        expect(find.text('AI 服务与提示词…'), findsNothing);
         expect(find.text('生词本…'), findsNothing);
         expect(find.text('重新识别'), findsNothing);
         expect(find.text('关闭').hitTestable(), findsOneWidget);
@@ -37,7 +76,7 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.tap(find.byTooltip('阅读辅助操作'));
         await tester.pumpAndSettle();
-        expect(find.text('配置服务与提示词…'), findsOneWidget);
+        expect(find.text('AI 服务与提示词…'), findsOneWidget);
         await tester.tapAt(const Offset(5, 5));
         await tester.pumpAndSettle();
         expect(session.translations, isEmpty);
@@ -266,7 +305,7 @@ void main() {
     (tester) async {
       final session = _DialogSession(online: true);
       await _open(tester, session);
-      await _auxiliaryAction(tester, '配置服务与提示词…');
+      await _auxiliaryAction(tester, 'AI 服务与提示词…');
       await tester.pumpAndSettle();
       final key = tester.widget<TextField>(
         find.byKey(const ValueKey('translation-online-key')),
@@ -288,7 +327,7 @@ void main() {
       await tester.tap(find.text('翻译'));
       await tester.pump();
       expect(session.translations, [(null, false)]);
-      await _auxiliaryAction(tester, '配置服务与提示词…');
+      await _auxiliaryAction(tester, 'AI 服务与提示词…');
       await tester.pumpAndSettle();
       await tester.tap(find.text('删除已保存密钥'));
       await tester.pumpAndSettle();
@@ -484,6 +523,7 @@ class _DialogSession extends ChangeNotifier
   bool disposed = false;
   final bool canContinue;
   int configurationWrites = 0;
+  int deepLConfigurationWrites = 0;
   String? lastApiKey;
   bool lastDeleteKey = false;
   bool savedKey = true;
@@ -584,6 +624,19 @@ class _DialogSession extends ChangeNotifier
   void clearMachineCaches() {}
   @override
   Future<bool> hasSavedOnlineKey() async => savedKey;
+  @override
+  Future<bool> hasSavedDeepLKey({String? endpoint}) async => false;
+  @override
+  Future<void> configureDeepL({
+    required String endpoint,
+    String? apiKey,
+    bool deleteKey = false,
+  }) async {
+    deepLConfigurationWrites++;
+    if (!deleteKey) settings.save(config.copyWith(deeplEndpoint: endpoint));
+    notifyListeners();
+  }
+
   @override
   Future<void> configureOnline({
     required String endpoint,

@@ -13,6 +13,7 @@ import 'translation_settings_dialog.dart';
 import 'japanese_text_selection.dart';
 import 'reading_study_dialog.dart';
 import 'vocabulary_dialog.dart';
+import 'deepl_settings_dialog.dart';
 
 /// The dialog owns the session. Waiting for the route's departing animation
 /// ensures cancellation and disposal happen before the reader reveals a box.
@@ -152,6 +153,21 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     );
   }
 
+  Future<void> _configureDeepL() async {
+    if (session.busy) return;
+    await showDeepLSettingsDialog(
+      context,
+      initialSettings: session.config,
+      loadWarning: session.settings.loadWarning,
+      hasSavedKey: (endpoint) => session.hasSavedDeepLKey(endpoint: endpoint),
+      onSave: (edit) => session.configureDeepL(
+        endpoint: edit.endpoint,
+        apiKey: edit.apiKey,
+        deleteKey: edit.deleteKey,
+      ),
+    );
+  }
+
   Future<void> _study(
     TranslationEntry entry,
     String text, {
@@ -173,6 +189,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       credentials: session.credentials,
       isCurrent: () => mounted && session.request.isCurrent(),
       onConfigureAi: _configureOnline,
+      onConfigureDeepL: _configureDeepL,
     );
   }
 
@@ -185,7 +202,10 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     ReaderTranslationStage.empty => '未识别到文字。请缩小框选范围后重试。',
     ReaderTranslationStage.cancelled => '本次任务已取消，已有结果和人工修订仍然保留。',
     ReaderTranslationStage.unavailable => '当前设备暂时无法完成这项操作。',
-    ReaderTranslationStage.unconfigured => '请先配置在线文本服务，再点击翻译。',
+    ReaderTranslationStage.unconfigured =>
+      session.config.provider == ReadingTranslationProvider.deepl
+          ? '请先配置 DeepL API 密钥，再点击翻译。'
+          : '请先配置在线文本服务，再点击翻译。',
     ReaderTranslationStage.failed => '本次处理未完成，可以重试。',
   };
 
@@ -193,7 +213,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final request = session.request;
-    final online = session.config.provider == ReadingTranslationProvider.online;
+    final online = session.config.provider != ReadingTranslationProvider.apple;
+    final deepl = session.config.provider == ReadingTranslationProvider.deepl;
     final canPrepare =
         !online &&
         session.appleAvailability?.status == NativeTranslationStatus.supported;
@@ -250,6 +271,10 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                         child: Text('Apple 系统翻译（本机）'),
                       ),
                       DropdownMenuItem(
+                        value: ReadingTranslationProvider.deepl,
+                        child: Text('DeepL（在线文本翻译）'),
+                      ),
+                      DropdownMenuItem(
                         value: ReadingTranslationProvider.online,
                         child: Text('AI 翻译（在线文本服务）'),
                       ),
@@ -274,7 +299,9 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              online
+              deepl
+                  ? '仅将识别出的日文发送给 DeepL，使用你的 API 额度；不使用 AI 提示词。'
+                  : online
                   ? '仅发送识别出的日文和必要翻译指令，费用由所选服务提供方收取。'
                   : session.appleAvailability?.message ?? '识别和系统翻译在本机进行。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
@@ -333,7 +360,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
           enabled: !session.busy,
           icon: const Icon(Icons.more_horiz),
           itemBuilder: (_) => [
-            const PopupMenuItem(value: 'settings', child: Text('配置服务与提示词…')),
+            const PopupMenuItem(value: 'settings', child: Text('AI 服务与提示词…')),
+            const PopupMenuItem(value: 'deepl', child: Text('DeepL 设置…')),
             if (session.vocabulary != null)
               const PopupMenuItem(value: 'vocabulary', child: Text('生词本…')),
             const PopupMenuDivider(),
@@ -347,6 +375,8 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             switch (action) {
               case 'settings':
                 unawaited(_configureOnline());
+              case 'deepl':
+                unawaited(_configureDeepL());
               case 'vocabulary':
                 final vocabulary = session.vocabulary;
                 if (vocabulary != null) {

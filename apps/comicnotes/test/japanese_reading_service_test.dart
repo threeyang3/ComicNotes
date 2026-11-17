@@ -26,6 +26,8 @@ void main() {
       expect(fixture.apple.translationCalls, 0);
       expect(fixture.apple.prepareCalls, 0);
       expect(fixture.online.calls, 0);
+      expect(fixture.deeplFactories, 0);
+      expect(fixture.deepl.calls, 0);
     },
   );
 
@@ -259,9 +261,196 @@ void main() {
         fixture.service.translate('見る', token),
         throwsA(isA<TranslationCancelled>()),
       );
+      await expectLater(
+        fixture.service.translateDeepL('見る', token),
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await expectLater(
+        fixture.service.translateDeepL('  ', TranslationCancellation()),
+        throwsA(isA<TranslationFailure>()),
+      );
       expect(fixture.credentials.reads, isEmpty);
       expect(fixture.apple.availabilityCalls, 0);
       expect(fixture.factories, 0);
+      expect(fixture.deeplFactories, 0);
+    },
+  );
+
+  test(
+    'explicit DeepL phrase translation uses its own key and selected text',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.settings.save(
+        fixture.settings.value.copyWith(
+          deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+        ),
+      );
+      final token = TranslationCancellation();
+      final result = await fixture.service.translateDeepL(_phrase.text, token);
+      expect(result, 'DeepL 词句译文');
+      expect(fixture.deeplFactories, 1);
+      expect(
+        fixture.deeplConfig!.deeplEndpoint,
+        DeepLTranslationProvider.freeApiEndpoint,
+      );
+      expect(fixture.deeplKey, 'deepl-test-secret');
+      expect(fixture.credentials.reads, [
+        fixture.settings.value.deeplCredentialReference,
+      ]);
+      expect(fixture.deepl.lastItems!.single.id, 'selection');
+      expect(fixture.deepl.lastItems!.single.text, _phrase.text);
+      expect(fixture.deepl.lastCancellation, same(token));
+      expect(fixture.deepl.closed, isTrue);
+      expect(
+        fixture.settings.value.provider,
+        ReadingTranslationProvider.online,
+      );
+      expect(fixture.factories, 0);
+      expect(fixture.online.calls, 0);
+      expect(fixture.apple.availabilityCalls, 0);
+      expect(fixture.apple.translationCalls, 0);
+      expect(fixture.apple.prepareCalls, 0);
+    },
+  );
+
+  test('missing DeepL key never reuses the AI key or falls back', () async {
+    for (final key in [null, '   ']) {
+      final fixture = _Fixture()..credentials.deeplSecret = key;
+      addTearDown(fixture.service.close);
+      await expectLater(
+        fixture.service.translateDeepL(_phrase.text, TranslationCancellation()),
+        throwsA(
+          isA<TranslationFailure>().having(
+            (error) => error.code,
+            'code',
+            'configuration',
+          ),
+        ),
+      );
+      expect(fixture.credentials.reads, [
+        fixture.settings.value.deeplCredentialReference,
+      ]);
+      expect(fixture.deeplFactories, 0);
+      expect(fixture.factories, 0);
+      expect(fixture.apple.availabilityCalls, 0);
+      expect(fixture.apple.translationCalls, 0);
+    }
+  });
+
+  test(
+    'cancelling or closing during DeepL key lookup rejects its late key',
+    () async {
+      for (final close in [false, true]) {
+        final fixture = _Fixture();
+        addTearDown(fixture.service.close);
+        fixture.credentials.pending = Completer<String?>();
+        final token = TranslationCancellation();
+        final operation = fixture.service.translateDeepL(_phrase.text, token);
+        final checked = expectLater(
+          operation,
+          throwsA(isA<TranslationCancelled>()),
+        );
+        expect(fixture.credentials.reads, [
+          fixture.settings.value.deeplCredentialReference,
+        ]);
+        if (close) {
+          fixture.service.close();
+        } else {
+          token.cancel();
+        }
+        await checked;
+        fixture.credentials.pending!.complete('late-deepl-key');
+        await Future<void>.delayed(Duration.zero);
+        expect(token.isCancelled, isTrue);
+        expect(fixture.deeplFactories, 0);
+        expect(fixture.factories, 0);
+        expect(fixture.apple.translationCalls, 0);
+      }
+    },
+  );
+
+  test(
+    'cancelling or closing DeepL closes provider and rejects late text',
+    () async {
+      for (final close in [false, true]) {
+        final fixture = _Fixture();
+        addTearDown(fixture.service.close);
+        fixture.deepl.pending = Completer<Map<String, String>>();
+        final token = TranslationCancellation();
+        final operation = fixture.service.translateDeepL(_phrase.text, token);
+        final checked = expectLater(
+          operation,
+          throwsA(isA<TranslationCancelled>()),
+        );
+        await fixture.deepl.started.future;
+        if (close) {
+          fixture.service.close();
+        } else {
+          token.cancel();
+        }
+        await checked;
+        expect(token.isCancelled, isTrue);
+        expect(fixture.deepl.closed, isTrue);
+        fixture.deepl.pending!.complete({'selection': '迟到的 DeepL 译文'});
+        await Future<void>.delayed(Duration.zero);
+        expect(fixture.deepl.calls, 1);
+        expect(fixture.factories, 0);
+        expect(fixture.apple.translationCalls, 0);
+      }
+    },
+  );
+
+  test(
+    'invalidated phrase source rejects DeepL result and releases provider',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.deepl.pending = Completer<Map<String, String>>();
+      final operation = fixture.service.translateDeepL(
+        _phrase.text,
+        TranslationCancellation(),
+      );
+      final checked = expectLater(
+        operation,
+        throwsA(isA<TranslationCancelled>()),
+      );
+      await fixture.deepl.started.future;
+      fixture.current = false;
+      fixture.deepl.pending!.complete({'selection': '旧来源的 DeepL 译文'});
+      await checked;
+      expect(fixture.deepl.closed, isTrue);
+      expect(fixture.deepl.calls, 1);
+    },
+  );
+
+  test(
+    'AI explanation keeps its own service and key with DeepL selected for pages',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.settings.save(
+        fixture.settings.value.copyWith(
+          provider: ReadingTranslationProvider.deepl,
+        ),
+      );
+      final result = await fixture.service.explain(
+        _phrase,
+        TranslationCancellation(),
+      );
+      expect(result.translation, _answer.translation);
+      expect(fixture.factoryKey, 'test-only-secret');
+      expect(fixture.factoryConfig!.endpoint, DeepSeekPreset.endpoint);
+      expect(fixture.factoryConfig!.explanationPrompt, '解释省略和口语缩约。');
+      expect(fixture.credentials.reads, [
+        fixture.settings.value.credentialReference,
+      ]);
+      expect(fixture.online.lastRequest, same(_phrase));
+      expect(fixture.online.closed, isTrue);
+      expect(fixture.deeplFactories, 0);
+      expect(fixture.deepl.calls, 0);
+      expect(fixture.apple.translationCalls, 0);
+      expect(fixture.settings.value.provider, ReadingTranslationProvider.deepl);
     },
   );
 }
@@ -290,6 +479,12 @@ final class _Fixture {
         factoryKey = key;
         return online;
       },
+      deeplFactory: (config, key) {
+        deeplFactories++;
+        deeplConfig = config;
+        deeplKey = key;
+        return deepl;
+      },
     );
   }
 
@@ -297,22 +492,32 @@ final class _Fixture {
   final credentials = _Credentials();
   final apple = _Apple();
   final online = _Lookup();
+  final deepl = _DeepL();
   late final JapaneseReadingService service;
   bool current = true;
   int factories = 0;
   TranslationSettings? factoryConfig;
   String? factoryKey;
+  int deeplFactories = 0;
+  TranslationSettings? deeplConfig;
+  String? deeplKey;
 }
 
 final class _Credentials extends KeychainCredentialStore {
   String? secret = 'test-only-secret';
+  String? deeplSecret = 'deepl-test-secret';
   Completer<String?>? pending;
   final reads = <String>[];
 
   @override
   Future<String?> readSecret(String reference) {
     reads.add(reference);
-    return pending?.future ?? Future.value(secret);
+    return pending?.future ??
+        Future.value(
+          reference.startsWith('comicnotes/translation/deepl/')
+              ? deeplSecret
+              : secret,
+        );
   }
 }
 
@@ -332,6 +537,36 @@ final class _Lookup implements JapaneseLookupProvider {
     lastRequest = request;
     if (!started.isCompleted) started.complete();
     return pending?.future ?? Future.value(_answer);
+  }
+
+  @override
+  void close() => closed = true;
+}
+
+final class _DeepL implements TranslationProvider {
+  @override
+  final engine = const TranslationEngine(
+    id: 'deepl-test',
+    model: 'test',
+    promptVersion: '1',
+  );
+  Completer<Map<String, String>>? pending;
+  final started = Completer<void>();
+  List<TranslationText>? lastItems;
+  TranslationCancellation? lastCancellation;
+  int calls = 0;
+  bool closed = false;
+
+  @override
+  Future<Map<String, String>> translate(
+    List<TranslationText> items, {
+    required TranslationCancellation cancellation,
+  }) {
+    calls++;
+    lastItems = List.of(items);
+    lastCancellation = cancellation;
+    if (!started.isCompleted) started.complete();
+    return pending?.future ?? Future.value({'selection': 'DeepL 词句译文'});
   }
 
   @override

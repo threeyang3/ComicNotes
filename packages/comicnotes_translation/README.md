@@ -1,8 +1,8 @@
 # Reading translation core
 
 This package contains only Dart text models, an explicit text-provider interface,
-and one Chat Completions-compatible HTTP adapter. Constructing a provider does not
-perform any I/O. There are no image models, downloaded executables or background
+and small Chat Completions and official DeepL HTTP adapters. Constructing a
+provider does not perform any I/O. There are no image models, downloaded executables or background
 jobs. Apple Vision and Apple Translation remain in the existing native package.
 
 ## Identity and local storage
@@ -42,7 +42,7 @@ whole-library SQLite backups include them and restore them with the library. API
 keys must be stored by the application in its existing platform credential store,
 never in translation models, cache keys, settings JSON, backup or logs.
 
-## Online protocol
+## AI translation protocol
 
 The application provides a full HTTPS endpoint (for example a service's
 `/v1/chat/completions` URL), model and an in-memory API key. HTTP is allowed only for
@@ -111,6 +111,45 @@ Protocol references (checked 2026-11-17):
 
 - [DeepSeek Chat Completions](https://api-docs.deepseek.com/api/create-chat-completion/)
 - [DeepSeek JSON Output](https://api-docs.deepseek.com/guides/json_mode/)
+
+## DeepL text translation
+
+`DeepLTranslationProvider` uses the official `/v2/translate` endpoint on either
+`https://api.deepl.com` or `https://api-free.deepl.com`, with a user-supplied
+DeepL API key in the `DeepL-Auth-Key` authorization scheme. Only these two HTTPS
+destinations are accepted, with no credentials, query, fragment or non-default
+port. The shared HTTP transport does not follow redirects with credentials.
+
+Each request contains only `text`, `source_lang: JA` and `target_lang: ZH-HANS`.
+It sends no opaque IDs, images, document metadata, AI prompts or phrase context.
+DeepL returns translations in input order; the adapter checks the exact response
+count and each text before mapping results back to local region IDs. Additional
+provider metadata is tolerated, while malformed, missing, empty or oversized
+translation entries reject the whole batch.
+
+The same 256-item / 64,000-character page limit and 8,000-character item limit
+apply. All input is validated and snapshotted before the first request. Sequential
+batches contain at most 24 items / 12,000 characters; every encoded request is
+checked against DeepL's 128 KiB limit. Responses use the shared 512 KiB transport
+cap, with each translated text limited to 16,000 characters. The default timeout
+is 40 seconds. No HTTP or ambiguous network failure is automatically retried;
+403, 429 and 456 produce distinct credential, rate and quota messages without
+including server text. Cancellation stops active I/O and subsequent batches.
+
+Use `DeepLTranslationProvider.engineFor` to obtain its cache identity. The
+endpoint, fixed Japanese-to-Simplified-Chinese protocol and target language are
+independent of API key rotation and editable AI prompts. DeepL provides plain
+translation here; AI phrase explanations remain a separate provider operation.
+
+Protocol references (checked 2026-11-18):
+
+- [DeepL text translation](https://developers.deepl.com/api-reference/translate/request-translation)
+- [Access and authentication](https://developers.deepl.com/docs/getting-started/auth)
+- [Usage and request limits](https://developers.deepl.com/docs/resources/usage-limits)
+- [Current API plans](https://support.deepl.com/hc/en-us/articles/360021200939-DeepL-API-plans)
+
+Plan names and allowances can change. The endpoint constants describe service
+destinations, not a bundled subscription or a promised free quota.
 
 ## Focused verification
 

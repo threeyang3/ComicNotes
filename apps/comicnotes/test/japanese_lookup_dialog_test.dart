@@ -6,6 +6,76 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'DeepL phrase translation is explicit and its result can be saved',
+    (tester) async {
+      final requests = <String>[];
+      final saves = <JapanesePhraseExplanation>[];
+      var configurations = 0;
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: '気が利く',
+          contextText: '送らない文脈',
+          translateDeepL: (text, _) async {
+            requests.add(text);
+            return '很周到';
+          },
+          onConfigureDeepL: () async {
+            configurations++;
+          },
+          onSave: (_, result) {
+            saves.add(result);
+            return '已保存';
+          },
+        ),
+      );
+      expect(requests, isEmpty);
+      await tester.tap(find.text('DeepL 设置'));
+      await tester.pumpAndSettle();
+      expect(configurations, 1);
+      expect(requests, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('japanese-deepl-translate')));
+      await tester.pumpAndSettle();
+      expect(requests, ['気が利く']);
+      expect(_field(tester, 'japanese-query-translation').text, '很周到');
+      expect(saves, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save')));
+      await tester.pumpAndSettle();
+      expect(saves.single.translation, '很周到');
+      await _close(tester);
+    },
+  );
+
+  testWidgets('changing a phrase cancels DeepL and rejects its late text', (
+    tester,
+  ) async {
+    final pending = Completer<String>();
+    TranslationCancellation? cancellation;
+    await _open(
+      tester,
+      JapaneseLookupDialog(
+        text: '古い言葉',
+        translateDeepL: (_, token) {
+          cancellation = token;
+          return pending.future;
+        },
+        onSave: (_, _) => '已保存',
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('japanese-deepl-translate')));
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey('japanese-query-term')),
+      '新しい言葉',
+    );
+    expect(cancellation!.isCancelled, isTrue);
+    pending.complete('旧词的译文');
+    await tester.pumpAndSettle();
+    expect(_field(tester, 'japanese-query-translation').text, isEmpty);
+    await _close(tester);
+  });
+
   testWidgets('only an explicit AI action sends phrase and editable context', (
     tester,
   ) async {

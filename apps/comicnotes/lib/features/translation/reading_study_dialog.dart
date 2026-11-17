@@ -9,6 +9,7 @@ import 'japanese_reading_service.dart';
 import 'translation_configuration.dart';
 import 'translation_settings.dart';
 import 'translation_settings_dialog.dart';
+import 'deepl_settings_dialog.dart';
 
 /// Connects the same selection workflow to the reader and the editorial OCR
 /// tool. Page provenance is only written to the local vocabulary database.
@@ -25,6 +26,7 @@ Future<void> showReadingStudyDialog(
   bool addOnly = false,
   bool Function()? isCurrent,
   Future<void> Function()? onConfigureAi,
+  Future<void> Function()? onConfigureDeepL,
   KeychainCredentialStore credentials = const KeychainCredentialStore(),
 }) async {
   final service = JapaneseReadingService(
@@ -38,6 +40,7 @@ Future<void> showReadingStudyDialog(
       text: text,
       contextText: _boundedContext(contextText, text),
       translate: service.translate,
+      translateDeepL: service.translateDeepL,
       explain: service.explain,
       prepareTranslation: service.prepare,
       addOnly: addOnly,
@@ -51,6 +54,23 @@ Future<void> showReadingStudyDialog(
             hasSavedKey: () =>
                 hasTranslationCredential(settings.value, credentials),
             onSave: (edit) => configureTranslationService(
+              settings: settings,
+              credentials: credentials,
+              edit: edit,
+              isCurrent: isCurrent,
+            ),
+          ),
+      onConfigureDeepL:
+          onConfigureDeepL ??
+          () => showDeepLSettingsDialog(
+            context,
+            initialSettings: settings.value,
+            loadWarning: settings.loadWarning,
+            hasSavedKey: (endpoint) => hasDeepLCredential(
+              settings.value.copyWith(deeplEndpoint: endpoint),
+              credentials,
+            ),
+            onSave: (edit) => configureDeepLService(
               settings: settings,
               credentials: credentials,
               edit: edit,
