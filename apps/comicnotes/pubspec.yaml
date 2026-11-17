@@ -9,6 +9,8 @@ environment:
   flutter: '>=3.44.9'
 
 dependencies:
+  comicnotes_translation:
+    path: ../../packages/comicnotes_translation
   comicnotes_ipad:
     path: ../../packages/comicnotes_ipad
   comicnotes_editorial_native:

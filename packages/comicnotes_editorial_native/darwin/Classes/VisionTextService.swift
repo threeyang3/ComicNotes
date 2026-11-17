@@ -16,6 +16,9 @@ final class EditorialCancellation {
 @available(macOS 12.0, iOS 15.0, *)
 enum VisionTextService {
     static let maximumEncodedBytes = 32 * 1024 * 1024
+    static let configurationVersion = 2
+    static let maximumPageEdge = 2400
+    static let maximumRegionEdge = 4096
     static func capabilities() throws -> [String: Any] {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
@@ -23,7 +26,8 @@ enum VisionTextService {
         return ["version": 1, "available": true, "engine": "apple-vision",
                 "onDevice": true, "revision": request.revision,
                 "languages": try request.supportedRecognitionLanguages(),
-                "maximumInputBytes": maximumEncodedBytes, "maximumEdge": 2400]
+                "maximumInputBytes": maximumEncodedBytes, "maximumEdge": maximumPageEdge,
+                "configurationVersion": configurationVersion, "maximumRegionEdge": maximumRegionEdge]
     }
 
     /// region is measured in the EXIF-upright, user-rotated preview. Returned
@@ -53,11 +57,26 @@ enum VisionTextService {
                 let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                 let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
                 let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
-                width > 0, height > 0, width <= 65536, height <= 65536, width * height <= 64 * 1024 * 1024,
-                let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                width > 0, height > 0, width <= 65536, height <= 65536, width * height <= 64 * 1024 * 1024 else {
+                throw EditorialFileError.rejected("图片不可识别或原始像素超过 OCR 安全上限；没有启动识别。")
+            }
+            // Preserve more original detail for a small selection. Ask ImageIO
+            // for a bounded thumbnail instead of a full-resolution CGImage.
+            // Full-page requests retain the previous 2400 edge. ROI thumbnails
+            // are bounded at 4096 (16 Mi pixels per thumbnail/rotation buffer).
+            let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+            let exifSwapsAxes = (5...8).contains(orientation)
+            let swapsAxes = exifSwapsAxes != (turns % 2 == 1)
+            let displayedWidth = swapsAxes ? height : width
+            let displayedHeight = swapsAxes ? width : height
+            let selectedFraction = max(region[2] * displayedWidth, region[3] * displayedHeight)
+                / max(displayedWidth, displayedHeight)
+            let thumbnailEdge = min(maximumRegionEdge,
+                Int(ceil(Double(maximumPageEdge) / max(selectedFraction, 0.001))))
+            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 2400,
+                    kCGImageSourceThumbnailMaxPixelSize: thumbnailEdge,
                     kCGImageSourceShouldCacheImmediately: true
                 ] as CFDictionary) else {
                 throw EditorialFileError.rejected("图片不可识别或原始像素超过 OCR 安全上限；没有启动识别。")
@@ -91,7 +110,8 @@ enum VisionTextService {
                         "box": [Double(full.minX), Double(full.minY), Double(full.width), Double(full.height)]]
             }
             return ["version": 1, "engine": "apple-vision", "requestId": requestId,
-                    "revision": request.revision, "languages": [language],
+                    "revision": request.revision, "configurationVersion": configurationVersion,
+                    "languages": [language],
                     "coordinateSpace": "normalized-top-left-displayed-page",
                     "quarterTurns": turns, "pixelWidth": upright.width, "pixelHeight": upright.height,
                     "region": [Double(displayedRegion.minX), Double(displayedRegion.minY), Double(displayedRegion.width), Double(displayedRegion.height)],

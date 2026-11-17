@@ -7,6 +7,8 @@ environment:
   sdk: '>=3.8.0 <4.0.0'
 
 dependencies:
+  comicnotes_translation:
+    path: ../comicnotes_translation
   comicnotes_sources:
     path: ../comicnotes_sources
   comicnotes_annotations:

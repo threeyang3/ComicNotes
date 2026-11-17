@@ -1,5 +1,5 @@
 name: comicnotes_editorial_native
-description: On-demand Apple Vision OCR and verified copy-only CBZ editing.
+description: On-demand Apple Vision OCR, system translation and verified copy-only comic editing.
 publish_to: 'none'
 version: 0.1.0
 resolution: workspace

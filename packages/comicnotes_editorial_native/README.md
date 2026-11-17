@@ -1,6 +1,6 @@
 # 漫笺原生整理支持
 
-本包提供按需调用的 Apple Vision OCR、macOS CBZ／PDF／EPUB 新副本写入与 JSON 导出。
+本包提供按需调用的 Apple Vision OCR、Apple Translation、macOS CBZ／PDF／EPUB 新副本写入与 JSON 导出。
 创建 Dart 对象和注册插件均不会载入图片、预热识别模型、启动子进程或扫描书库。
 不新增 Python、Qt、OCR 模型、PDFium 或其他运行时。Python 测试脚本仅是开发工具。
 
@@ -21,7 +21,12 @@
 
 OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一个系统实际支持的语言，
 不静默降级到英语或其他引擎。用户主动请求后才执行，编码图像最多 32 MiB，原始像素
-最多 64 Mi 像素，单边最多 65536。ImageIO 下采样后的最长边为 2400。
+最多 64 Mi 像素，单边最多 65536。整页 ImageIO 下采样后的最长边为 2400。
+选区请求根据选区在正向页面中的大小，最多提高到 4096；每个缩图/旋转缓冲仍限制在
+16 Mi 像素以内。此路径先进行有界下采样再裁切，不无条件解码原始巨图。
+`configurationVersion: 2` 与 `maximumRegionEdge: 4096` 声明这一设置；缺少字段的旧插件
+按配置版本 1、最长边 2400 处理。OCR 缓存必须包含配置版本、Vision revision 和旋转参数。
+这一调整保留了更多选区原始像素，真实日漫识别精度与内存峰值仍需设备验证。
 插件只有一个有界串行任务；取消请求后等待该任务释放资源，再接受下一项。
 Vision 不保证立即终止正在进行的识别，Dart 和 Swift 都会丢弃已取消的结果。
 
@@ -39,6 +44,40 @@ revision、实际语言、预览像素大小和实际取整后的选区。OCR �
 
 关闭 OCR 面板或切换页面时，调用方应只取消自己保存的 `requestId`，并用会话/页面代数
 丢弃旧结果。不要取消同一 `NativeEditorial` 对象中另一个界面刚发起的文件任务。
+
+## 系统翻译
+
+`NativeTranslation` 使用独立的 `comicnotes/translation` 通道，只传文字和条目 ID。
+`availability()` 返回 `installed`（可直接翻译）、`supported`（需要用户准备语言资源）或
+`unsupported`。查询不会创建视图或下载模型。只有显式调用 `prepare()` 才准备资源，
+由 Apple 展示下载许可；`translate()` 遇到缺少资源时返回 `resources_not_ready`。
+
+该能力需 macOS 15 / iPadOS 18。旧系统、未包含新 TranslationSession 的 SDK，以及
+iOS 模拟器会得到明确的不可用状态，原有应用最低系统版本不变。编译使用
+`canImport(Translation)`、Xcode 16 对应编译器判断和运行时 `#available`。不使用系统 26
+才提供的直接初始化 API，不要求 Apple Intelligence，也没有在线服务回退。
+
+每次操作临时向该 Flutter 引擎的实际原生视图附着一个 SwiftUI 宿主，通过
+`translationTask` 获得会话。系统语言下载提示由此宿主呈现。会话只存在于闭包内；
+成功、失败、取消、窗口关闭/场景断开时释放宿主，旧返回不能更新已经取消的请求。
+每次至多 128 条、单条 8192 UTF-16 单元、合计 32768 单元；返回按 `clientIdentifier`
+校验缺失、重复和未知 ID，不依赖返回位置。Swift/Dart 均有输入与输出限制。
+
+调用方必须保存请求 ID，在关闭面板或切换页时取消自己的操作。翻译默认超时 2 分钟，
+资源准备 10 分钟；超时会请求原生取消，不继续等待迟到返回。用户可随时主动取消。
+SwiftUI 的取消和系统语言下载的实际中断能力最终由 Apple 管理。
+
+2026-11-17 在 Linux 使用固定 Flutter 3.44.9 / Dart 3.12.2 完成本包 28 项测试、
+`flutter --no-version-check analyze --no-pub` 和 Dart 格式检查，全部通过。测试包括
+原有 14 项、选区配置协议 1 项，以及新增系统翻译通道 13 项。新增测试使用 mock，覆盖
+可用性、请求/语言归属、响应 ID 校验、取消、单任务限制、超时与输入边界。
+这些测试不能替代 Apple SDK 类型检查、链接和真实设备翻译。
+本次 Linux 环境不能进行 macOS/iPad 原生构建。应在 Mac 构建后验证首次下载、拒绝/取消
+下载、已有资源离线翻译、关闭窗口与重复打开面板。iOS 模拟器不支持实际系统翻译。
+
+参考：[Apple 翻译示例](https://developer.apple.com/documentation/translation/translating-text-within-your-app)、
+[TranslationSession](https://developer.apple.com/documentation/translation/translationsession)、
+[LanguageAvailability](https://developer.apple.com/documentation/translation/languageavailability)。
 
 ## CBZ 副本的实际边界
 

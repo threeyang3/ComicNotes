@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 /// Remove the schema additions after v31 when rewinding a current fixture.
 void dropCompanionSchema(Database database) {
+  dropTranslationSchema(database);
   if (database
       .select('PRAGMA table_info(offline_operations)')
       .any((column) => column['name'] == 'location_id')) {
@@ -17,4 +18,11 @@ void dropCompanionSchema(Database database) {
   database.execute('DROP INDEX IF EXISTS documents_companion_identity');
   database.execute('DROP TABLE IF EXISTS document_companion_publications');
   database.execute('DROP TABLE IF EXISTS document_companion_identities');
+}
+
+/// Remove local reading translation tables when rewinding a schema fixture.
+void dropTranslationSchema(Database database) {
+  database.execute('DROP TABLE IF EXISTS translation_ocr_cache');
+  database.execute('DROP TABLE IF EXISTS translation_machine_cache');
+  database.execute('DROP TABLE IF EXISTS translation_regions');
 }

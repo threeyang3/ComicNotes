@@ -71,7 +71,52 @@ void main() {
     expect(caps.languages, ['ja-JP', 'zh-Hans']);
     expect(caps.revision, 3);
     expect(caps.cbzCopy, isTrue);
+    expect(caps.configurationVersion, 1);
+    expect(caps.maximumRegionEdge, 2400);
   });
+
+  test(
+    'bounded detailed ROI requires its declared configuration version',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...ocr(call),
+          'configurationVersion': 2,
+          'pixelWidth': 2731,
+          'pixelHeight': 4096,
+        },
+      );
+      final result = await native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        region: [0.2, 0.3, 0.2, 0.2],
+      );
+      expect(result.configurationVersion, 2);
+      expect(result.pixelHeight, 4096);
+
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {...ocr(call), 'pixelHeight': 4096},
+      );
+      await expectLater(
+        native.recognize(bytes: Uint8List(1), language: 'ja-JP'),
+        throwsFormatException,
+      );
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...ocr(call),
+          'configurationVersion': 2,
+          'pixelHeight': 4097,
+        },
+      );
+      await expectLater(
+        native.recognize(bytes: Uint8List(1), language: 'ja-JP'),
+        throwsFormatException,
+      );
+    },
+  );
 
   test(
     'OCR retains rotation, crop, text, confidence and display coordinates',

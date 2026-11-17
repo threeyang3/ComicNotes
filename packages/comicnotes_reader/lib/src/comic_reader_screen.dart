@@ -33,6 +33,7 @@ import 'reader_preview_cache.dart';
 import 'reader_share_image.dart';
 import 'reader_shortcuts.dart';
 import 'reader_slider.dart';
+import 'reader_translation.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -96,6 +97,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onRevealAnnotation,
     this.chapterProvider,
     this.onEditDocument,
+    this.onTranslate,
     this.onRegionCreated,
     this.createAnnotation,
     this.createPointAnnotation,
@@ -198,6 +200,10 @@ class ComicReaderScreen extends StatefulWidget {
   onRevealAnnotation;
   final List<ComicChapter> Function()? chapterProvider;
   final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
+
+  /// Optional, on-demand translation UI. No translation work happens unless
+  /// the user chooses an operation from the reader's translation menu.
+  final Future<void> Function(ReaderTranslationRequest request)? onTranslate;
   final Future<Annotation?> Function(
     int pageIndex,
     PageId pageId,
@@ -345,6 +351,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   @override
   void didUpdateWidget(covariant ComicReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.document, widget.document)) {
+      _translationGeneration++;
+      _lastTranslation = null;
+    }
     if ((oldWidget.onReturnHome != null) != (widget.onReturnHome != null)) {
       _listenForTrackpadHomeGestures();
     }
@@ -442,15 +452,30 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   final _continuousController = ScrollController(keepScrollOffset: false);
   late final List<Annotation> _annotations = [...widget.annotations];
   bool _annotationMode = false;
+  bool _translationSelection = false;
+  bool _translationPickPage = false;
+  bool _translationOpen = false;
+  int _translationGeneration = 0;
+  ({
+    ComicDocument document,
+    PageId pageId,
+    int page,
+    int quarterTurns,
+    NormalizedRect? region,
+  })?
+  _lastTranslation;
   _ReaderCapture _selectionCapture = _ReaderCapture.region;
-  bool get _pointCapture => _selectionCapture == _ReaderCapture.point;
+  bool get _pointCapture =>
+      _translationPickPage ||
+      (!_translationSelection && _selectionCapture == _ReaderCapture.point);
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
   bool _leavingReader = false;
   bool _continuousLastImageReady = false;
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
-  bool get _canChangeVolume => !_volumeBusy && !_savingCapture;
+  bool get _canChangeVolume =>
+      !_volumeBusy && !_savingCapture && !_translationOpen;
   bool get _canCapture => _canChangeVolume && _draft == null;
   // Preserve the finger-down corner even if the first touch movement crosses
   // the drag threshold in a single frame.
@@ -464,6 +489,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _showsSpreadCapture =>
       _supportsSpreadCapture && _pagesFor(_page).length == 2;
   String get _captureHint {
+    if (_translationPickPage) {
+      return '点按要翻译的那一页 · 识别原始整页';
+    }
+    if (_translationSelection) {
+      return '拖动框选日文 · 选区限于起始页 · 按 Esc 取消';
+    }
     if (_pointCapture) return '点按画面选择批注位置 · 按 Esc 取消';
     final target = _showsSpreadCapture ? '框选单页或跨两页的画面' : '框选画面';
     return _selectionCapture == _ReaderCapture.quick
@@ -478,6 +509,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   late bool _lookupOnly = widget.lookupOnly;
   late Annotation? _highlightedSource = widget.sourceAnnotation;
   late PageId? _highlightedSourcePage = widget.sourceAnnotation?.pageId;
+  bool _sourceHighlightIsTranslation = false;
   bool _sourceHighlightVisible = true;
   bool _sourceHighlightStarted = false;
   int _sourceRevealGeneration = 0;
@@ -524,6 +556,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     NormalizedRect? region, {
     AnnotationKind kind = AnnotationKind.region,
   }) async {
+    if (_translationSelection) {
+      if (region != null) await _translatePage(pageIndex, region);
+      return;
+    }
     if (!_canCapture) return;
     final create = widget.createAnnotation;
     if (create == null) {
@@ -800,6 +836,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _savingCapture ||
       _sharingPage ||
       _editorialOpen ||
+      _translationOpen ||
       _volumeBusy ||
       _leavingReader ||
       CNModalActivity.active.value ||
@@ -1054,6 +1091,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ? 0
         : (previous.quarterTurns + action.turns) % 4;
     if (turns == previous.quarterTurns) return;
+    _translationGeneration++;
     final id = _pageIdAt(page);
     final rotation = ReaderPageRotation(
       quarterTurns: turns,
@@ -1117,6 +1155,163 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _nativeEditorialDestination = 'editDocument';
   static const _annotationActionPrefix = 'annotation:';
   bool _editorialOpen = false;
+
+  void _cancelTranslationSelection() {
+    setState(() {
+      _annotationMode = false;
+      _translationSelection = false;
+      _translationPickPage = false;
+    });
+    _focusNode.requestFocus();
+  }
+
+  void _chooseTranslation(_ReaderTranslationAction action) {
+    if (!_canCapture || widget.onTranslate == null) return;
+    if (action == _ReaderTranslationAction.cancel) {
+      _cancelTranslationSelection();
+      return;
+    }
+    if (action == _ReaderTranslationAction.reopen) {
+      final previous = _lastTranslation;
+      if (previous != null && _canReopenTranslation) {
+        unawaited(_translatePage(previous.page, previous.region));
+      }
+      return;
+    }
+    final wholePage = action == _ReaderTranslationAction.page;
+    if (wholePage && _pagesFor(_page).length == 1) {
+      unawaited(_translatePage(_page, null));
+      return;
+    }
+    setState(() {
+      _translationSelection = !wholePage;
+      _translationPickPage = wholePage;
+      _annotationMode = true;
+    });
+    _focusNode.requestFocus();
+  }
+
+  Future<void> _translatePage(int page, NormalizedRect? region) async {
+    final callback = widget.onTranslate;
+    if (callback == null || !_canCapture || _translationOpen) return;
+    final document = widget.document;
+    final pageId = _pageIdAt(page);
+    final turns = _rotationFor(page).quarterTurns;
+    _lastTranslation = (
+      document: document,
+      pageId: pageId,
+      page: page,
+      quarterTurns: turns,
+      region: region,
+    );
+    final originPage = _page;
+    final generation = ++_translationGeneration;
+    bool isCurrent() =>
+        mounted &&
+        !_leavingReader &&
+        !_volumeBusy &&
+        identical(widget.document, document) &&
+        _translationGeneration == generation &&
+        _page == originPage &&
+        _rotationFor(page).quarterTurns == turns;
+    setState(() {
+      _annotationMode = false;
+      _translationSelection = false;
+      _translationPickPage = false;
+      _translationOpen = true;
+    });
+    _publishReadingPause();
+    try {
+      await callback(
+        ReaderTranslationRequest(
+          documentId: document.id,
+          pageId: pageId,
+          pageIndex: page,
+          quarterTurns: turns,
+          region: region ?? NormalizedRect(0, 0, 1, 1),
+          wholePage: region == null,
+          readPage: () async {
+            if (!isCurrent()) throw StateError('翻译来源页已关闭或改变。');
+            final bytes = await _bytesForPage(page);
+            if (!isCurrent()) throw StateError('翻译来源页已关闭或改变。');
+            return bytes;
+          },
+          revealRegion: (source) async {
+            if (!isCurrent()) return;
+            // Reuse the source reveal geometry, but never add this transient
+            // marker to annotations, persistence or synchronization.
+            final now = DateTime.now().toUtc();
+            _revealNavigatorDestination((
+              page: page,
+              annotation: Annotation(
+                id: 'translation-preview-$generation',
+                documentId: document.id,
+                pageId: pageId,
+                pageIndex: page,
+                kind: AnnotationKind.region,
+                body: '',
+                region: source,
+                createdAt: now,
+                updatedAt: now,
+              ),
+            ), translation: true);
+          },
+          isCurrent: isCurrent,
+        ),
+      );
+    } catch (_) {
+      if (isCurrent()) {
+        cnShowNotice(
+          context,
+          const CNNotice(title: '翻译未完成，请重新打开翻译面板。', kind: CNNoticeKind.error),
+        );
+      }
+    } finally {
+      final completedHere = _translationGeneration == generation;
+      if (completedHere) _translationGeneration++;
+      _translationOpen = false;
+      if (mounted) {
+        setState(() {});
+        _publishReadingPause();
+        if (completedHere && !_leavingReader) _focusNode.requestFocus();
+      }
+    }
+  }
+
+  Widget _translationMenu(ButtonStyle? toolbarButton) {
+    final selecting = _translationSelection || _translationPickPage;
+    return CNPopupMenuButton<_ReaderTranslationAction>(
+      tooltip: '翻译',
+      enabled: _canCapture,
+      style: toolbarButton,
+      padding: toolbarButton == null
+          ? const EdgeInsets.all(8)
+          : EdgeInsets.zero,
+      icon: Icon(
+        Icons.translate,
+        size: toolbarButton == null ? null : 14,
+        color: selecting ? CNPalette.of(context).accent : null,
+      ),
+      itemBuilder: (_) => [
+        for (final action in _ReaderTranslationAction.values)
+          if ((action != _ReaderTranslationAction.cancel || selecting) &&
+              (action != _ReaderTranslationAction.reopen ||
+                  _canReopenTranslation))
+            PopupMenuItem(value: action, child: Text(action.label)),
+      ],
+      onSelected: _chooseTranslation,
+    );
+  }
+
+  bool get _canReopenTranslation {
+    final previous = _lastTranslation;
+    return previous != null &&
+        identical(previous.document, widget.document) &&
+        previous.page < widget.document.pageCount &&
+        _pagesFor(_page).contains(previous.page) &&
+        _pageIdAt(previous.page) == previous.pageId &&
+        _rotationFor(previous.page).quarterTurns == previous.quarterTurns;
+  }
 
   Future<void> _editDocument() async {
     if (_editorialOpen || _volumeBusy || widget.onEditDocument == null) return;
@@ -2158,7 +2353,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _toggleAnnotationSelection(_ReaderCapture selection) {
     setState(() {
-      final wasActive = _annotationMode && _selectionCapture == selection;
+      final wasActive =
+          _annotationMode &&
+          !_translationSelection &&
+          !_translationPickPage &&
+          _selectionCapture == selection;
+      _translationSelection = false;
+      _translationPickPage = false;
       _selectionCapture = selection;
       _annotationMode = !wasActive;
     });
@@ -2178,7 +2379,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       case _ReaderCapture.bookmark:
         unawaited(_capture(_page, null, kind: AnnotationKind.bookmark));
       case _ReaderCapture.cancel:
-        setState(() => _annotationMode = false);
+        _cancelTranslationSelection();
     }
   }
 
@@ -2204,10 +2405,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Widget _annotationMenu(ButtonStyle? toolbarButton) {
     final iconSize = toolbarButton == null ? null : 14.0;
-    final accent = _annotationMode ? CNPalette.of(context).accent : null;
+    final annotationActive =
+        _annotationMode && !_translationSelection && !_translationPickPage;
+    final accent = annotationActive ? CNPalette.of(context).accent : null;
     if (widget.createAnnotation == null) {
       return IconButton(
-        tooltip: _annotationMode ? '退出批注模式' : '选择区域添加批注',
+        tooltip: annotationActive ? '退出批注模式' : '选择区域添加批注',
         onPressed: _canCapture
             ? () => _toggleAnnotationSelection(_ReaderCapture.region)
             : null,
@@ -2236,7 +2439,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               (action != _ReaderCapture.spread || _showsSpreadCapture))
             CNCheckedMenuItem(
               value: action,
-              checked: _annotationMode && action == _selectionCapture,
+              checked: annotationActive && action == _selectionCapture,
               child: _shortcutCaption(action.label, action.shortcut),
             ),
       ],
@@ -2673,6 +2876,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     bool fromScroll = false,
   }) {
     if (page < 0 || page >= widget.document.pageCount || page == _page) return;
+    _translationGeneration++;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
     final slide = _effectiveTurnEffect == ReaderTurnEffect.slide;
@@ -3699,7 +3903,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       _setFocusMode(false);
       if (_isNativeMacOS) unawaited(_exitFullscreen());
-      if (_annotationMode) setState(() => _annotationMode = false);
+      if (_annotationMode) _cancelTranslationSelection();
       return KeyEventResult.handled;
     }
 
@@ -3850,6 +4054,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         ),
       _annotationMenu(toolbarButton),
+      if (widget.onTranslate != null) _translationMenu(toolbarButton),
       if (_supportsNativeSharing) _shareMenu(toolbarButton),
       if (!compact) SizedBox(width: iPad ? 4 : 12),
     ];
@@ -4262,12 +4467,27 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                               borderRadius: CNRadius.control,
                               child: Padding(
                                 padding: const EdgeInsets.all(8),
-                                child: Text(
-                                  _captureHint,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: CNPalette.of(context).textSecondary,
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        _captureHint,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: CNPalette.of(
+                                            context,
+                                          ).textSecondary,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_translationSelection ||
+                                        _translationPickPage)
+                                      TextButton(
+                                        onPressed: _cancelTranslationSelection,
+                                        child: const Text('取消'),
+                                      ),
+                                  ],
                                 ),
                               ),
                             ),
@@ -4797,7 +5017,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return null;
   }
 
-  void _revealNavigatorDestination(ReaderAnnotationDestination destination) {
+  void _revealNavigatorDestination(
+    ReaderAnnotationDestination destination, {
+    bool translation = false,
+  }) {
     final (page: anchorPage, annotation: note) = destination;
     if (anchorPage < 0 ||
         anchorPage >= widget.document.pageCount ||
@@ -4824,6 +5047,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     setState(() {
       _splitHalf = half;
       _highlightedSource = focus == null ? null : note;
+      _sourceHighlightIsTranslation = translation;
       _highlightedSourcePage = focus == null ? null : pageId;
       _sourceHighlightVisible = focus != null;
       _sourceHighlightStarted = false;
@@ -4851,7 +5075,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (!mounted || _sourceHighlightTimer != null || !_sourceHighlightStarted)
       return;
     _sourceHighlightTimer = Timer(const Duration(seconds: 4), () {
-      if (mounted) setState(() => _sourceHighlightVisible = false);
+      if (mounted) {
+        setState(() {
+          _sourceHighlightVisible = false;
+          if (_sourceHighlightIsTranslation) {
+            _highlightedSource = null;
+            _highlightedSourcePage = null;
+            _sourceHighlightIsTranslation = false;
+          }
+        });
+      }
     });
   }
 
@@ -4932,7 +5165,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             ? 'source-region-highlight'
                             : 'source-region-highlight-companion',
                       ),
-                      label: '笔记来源选区',
+                      label: _sourceHighlightIsTranslation
+                          ? '翻译来源选区'
+                          : '笔记来源选区',
                       child: DecoratedBox(
                         key: target ? _sourceRegionKey : null,
                         decoration: BoxDecoration(
@@ -4992,6 +5227,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final closestPage = _closestContinuousPage(center);
     _lastAnchor = _capturePosition();
     if (closestPage == _page) return;
+    _translationGeneration++;
     final backwards = closestPage < _page;
     _pageTiming = null;
     setState(() {
@@ -5211,7 +5447,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   ) {
     final bounds = _visibleGutterBounds(pages, bytes);
     final spreadSelection =
-        pages.length == 2 && _supportsSpreadCapture && !_pointCapture;
+        pages.length == 2 &&
+        _supportsSpreadCapture &&
+        !_pointCapture &&
+        !_translationSelection;
     final strip = Row(
       mainAxisSize: MainAxisSize.min,
       // The layout engine already supplies pages in physical left-to-right order.
@@ -5296,7 +5535,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return AnnotationCanvas(
       enabled: enabled,
       displayMode: _annotationDisplay,
-      dragStartBehavior: _annotationDragStart,
+      // Keep the pointer-down corner even if a fast first movement leaves the
+      // starting page. The translation selection is clipped to this one page.
+      dragStartBehavior: _translationSelection
+          ? DragStartBehavior.down
+          : _annotationDragStart,
       regions: _displayRegions(
         page,
         annotations.map(regionOnPage).nonNulls.toList(),
@@ -5315,7 +5558,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ? null
           : _displayPoint(page, draftPoint, crop: crop),
       onPointTapped: enabled && _pointCapture
-          ? (position) => _capturePoint(page, position)
+          ? (position) {
+              if (_translationPickPage) {
+                if (_geometryFor(page)?.containsGlobal(position) ?? false) {
+                  unawaited(_translatePage(page, null));
+                }
+              } else {
+                _capturePoint(page, position);
+              }
+            }
           : null,
       onRegionCreated: (region) =>
           _capture(page, _regionOnSourcePage(page, region, crop: crop)),
@@ -5903,6 +6154,16 @@ enum _ReaderShareAction {
 }
 
 enum _ReaderPanelDestination { gutter, setDefaults, preview }
+
+enum _ReaderTranslationAction {
+  region('框选翻译'),
+  page('翻译当前页（原始整页）'),
+  reopen('重新打开上次翻译'),
+  cancel('退出翻译选区');
+
+  const _ReaderTranslationAction(this.label);
+  final String label;
+}
 
 enum _ReaderRotation {
   left('向左旋转 90°', -1, ReaderShortcut.rotateLeft),
