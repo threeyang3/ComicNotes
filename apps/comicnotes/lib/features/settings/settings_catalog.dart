@@ -265,6 +265,16 @@ final settingsSections = <SettingsSection>[
     '系列详情',
     [
       SettingsItem(
+        'seriesDetailStyle',
+        '详情样式',
+        'rectangle.on.rectangle',
+        SettingsControl.choice,
+        options: {
+          for (final style in SeriesDetailStyle.values) style.name: style.label,
+        },
+        detail: '经典详情保留资料栏；沉浸详情按阅读、资源、资料和笔记分为四页。',
+      ),
+      SettingsItem(
         'seriesVolumesPerPage',
         '每页卷册数',
         'number',
@@ -284,6 +294,7 @@ final settingsSections = <SettingsSection>[
           'galleryMedium': '画廊 · 中封面',
           'galleryLarge': '画廊 · 大封面',
         },
+        detail: '用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。',
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -302,6 +313,7 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；阅读首页显示简短简介，也遵循「隐藏」设置。',
       ),
       SettingsItem(
         'seriesResourceOverviewPosition',
@@ -313,6 +325,7 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。',
       ),
     ],
     description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。',
@@ -640,6 +653,7 @@ class SettingsMutations {
       'showHomeComicTitles' => preferences.showHomeComicTitles,
       'homeProgressStyle' => preferences.homeProgressStyle.name,
       'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+      'seriesDetailStyle' => preferences.seriesDetailStyle.name,
       'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
       'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
@@ -745,6 +759,10 @@ class SettingsMutations {
       case 'seriesVolumeCountMode':
         app.setSeriesVolumeCountMode(
           SeriesVolumeCountMode.values.byName(normalized as String),
+        );
+      case 'seriesDetailStyle':
+        app.setSeriesDetailStyle(
+          SeriesDetailStyle.values.byName(normalized as String),
         );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));

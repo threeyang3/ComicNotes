@@ -12,6 +12,50 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test(
+    'collection refresh notifies tag-only changes without notifying unchanged tags',
+    () async {
+      var tags = ['自选'];
+      var collectionRequests = 0;
+      final api = await _serve((request) {
+        if (request.uri.path == '/v0/me') {
+          _reply(request, _profile(1, 'reader'));
+        } else {
+          collectionRequests++;
+          _reply(request, {'subject_id': 101, 'tags': tags});
+        }
+      });
+      final account = BangumiAccount(credentials: _Credentials(), apiBase: api);
+      addTearDown(account.dispose);
+      await account.signIn('test-token');
+      var changes = 0;
+      account.addListener(() => changes++);
+
+      await account.collection(101);
+      expect(changes, 1);
+      expect(account.cachedCollection(101)?.rating, isNull);
+      expect(account.cachedCollection(101)?.tags, ['自选']);
+      await account.collection(101);
+      expect(collectionRequests, 1);
+      expect(changes, 1);
+
+      tags = ['新标签'];
+      await account.collection(101, refresh: true);
+      expect(changes, 2);
+      expect(account.cachedCollection(101)?.tags, ['新标签']);
+      tags = [' 新标签 ', '新标签'];
+      await account.collection(101, refresh: true);
+      expect(changes, 2);
+      tags = [];
+      await account.collection(101, refresh: true);
+      expect(changes, 3);
+      expect(account.cachedCollection(101)?.tags, isEmpty);
+      await account.collection(101, refresh: true);
+      expect(changes, 3);
+      expect(collectionRequests, 5);
+    },
+  );
+
+  test(
     'review snapshots preserve missing fields, explicit clears and exact account identity',
     () async {
       var data = <String, Object?>{

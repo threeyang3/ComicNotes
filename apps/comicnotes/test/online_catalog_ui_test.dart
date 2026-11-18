@@ -22,7 +22,10 @@ final _connection = CatalogConnection(
 
 Future<CatalogTestFixture> _fixture(WidgetTester tester) async {
   final fixture = (await tester.runAsync(CatalogTestFixture.create))!;
-  addTearDown(fixture.close);
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await fixture.close();
+  });
   return fixture;
 }
 
@@ -34,6 +37,7 @@ Future<void> _mount(
   double scale = 1,
   Size size = const Size(520, 420),
   Future<void> Function(CatalogReadRequest)? onRead,
+  Future<void> Function(DocumentId)? onOpenCollection,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = size;
@@ -53,6 +57,7 @@ Future<void> _mount(
       home: OnlineCatalogScreen(
         service: fixture.service,
         onRead: onRead ?? (_) async {},
+        onOpenCollection: onOpenCollection,
       ),
     ),
   );
@@ -63,6 +68,13 @@ Future<void> _openSaved(WidgetTester tester, String entryId) async {
   await tester.tap(find.text('外部收藏'));
   await tester.pumpAndSettle();
   await tester.tap(find.byKey(ValueKey('saved-${_connection.id}-$entryId')));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openEntryMenu(WidgetTester tester) async {
+  final more = find.byTooltip('更多条目操作');
+  await tester.ensureVisible(more);
+  await tester.tap(more);
   await tester.pumpAndSettle();
 }
 
@@ -483,6 +495,143 @@ void main() {
         fixture.db.select('SELECT COUNT(*) AS n FROM documents').single['n'],
         1,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'linked collection remains reachable offline without opening the reader or changing records',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final resource = _seedResource(
+        fixture,
+        inCollection: true,
+        withNote: true,
+      );
+      final originalEntry = fixture.catalog.summaryForDocument(
+        resource.documentId,
+      )!;
+      final originalNote = SqliteAnnotationStore(
+        fixture.db,
+      ).forDocument(resource.documentId).single.toJson();
+      final read = <CatalogReadRequest>[];
+      final opened = <DocumentId>[];
+      await _mount(
+        tester,
+        fixture,
+        dark: true,
+        scale: 1.5,
+        onRead: (request) async => read.add(request),
+        onOpenCollection: (id) async => opened.add(id),
+      );
+      await _openSaved(tester, resource.entryId);
+      expect(_readButton(tester).onPressed, isNull);
+      expect(_button(tester, '打开已有馆藏').onPressed, isNull);
+      await _openEntryMenu(tester);
+      expect(find.text('查看所属作品'), findsOneWidget);
+      await tester.tap(find.text('查看所属作品'));
+      await tester.pumpAndSettle();
+
+      expect(opened, [resource.documentId]);
+      expect(read, isEmpty);
+      expect(find.byType(CNDialog), findsNothing);
+      expect(
+        find.byKey(ValueKey('saved-${_connection.id}-${resource.entryId}')),
+        findsOneWidget,
+      );
+      final current = fixture.catalog.summaryForDocument(resource.documentId)!;
+      expect(current.series.id, originalEntry.series.id);
+      expect(current.publication.id, originalEntry.publication.id);
+      expect(current.progress!.pageId, originalEntry.progress!.pageId);
+      expect(
+        SqliteAnnotationStore(
+          fixture.db,
+        ).forDocument(resource.documentId).single.toJson(),
+        originalNote,
+      );
+      expect(fixture.catalog.entries, hasLength(1));
+      expect(fixture.secretReads, isEmpty);
+      expect(fixture.secretWrites, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final inCollection in [false, true]) {
+    testWidgets(
+      'collection destination is hidden without ${inCollection ? 'a host callback' : 'confirmed membership'}',
+      (tester) async {
+        final fixture = await _fixture(tester);
+        final resource = _seedResource(
+          fixture,
+          offline: true,
+          inCollection: inCollection,
+        );
+        final opened = <DocumentId>[];
+        await _mount(
+          tester,
+          fixture,
+          onOpenCollection: inCollection ? null : (id) async => opened.add(id),
+        );
+        await _openSaved(tester, resource.entryId);
+        await _openEntryMenu(tester);
+        expect(find.text('查看所属作品'), findsNothing);
+        expect(opened, isEmpty);
+        expect(
+          fixture.service.store.isInCollection(resource.documentId),
+          inCollection,
+        );
+        expect(fixture.secretReads, isEmpty);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'collection navigation follows the selected retained version only',
+    (tester) async {
+      final fixture = await _fixture(tester);
+      final original = _seedResource(
+        fixture,
+        inCollection: true,
+        withNote: true,
+        disconnect: false,
+      );
+      final newer = _addVersion(fixture, original, 1, progress: true);
+      fixture.service.store.disconnect(_connection.id);
+      final read = <CatalogReadRequest>[];
+      final opened = <DocumentId>[];
+      await _mount(
+        tester,
+        fixture,
+        onRead: (request) async => read.add(request),
+        onOpenCollection: (id) async => opened.add(id),
+      );
+      await _openSaved(tester, original.entryId);
+      expect(find.text('家里的漫画书库 · 外部条目'), findsOneWidget);
+      await _openEntryMenu(tester);
+      expect(find.text('查看所属作品'), findsNothing);
+      await tester.tap(find.text('选择已保留的阅读版本'));
+      await tester.pumpAndSettle();
+      final oldVersion = find.byKey(
+        ValueKey('retained-${original.documentId.value}'),
+      );
+      await tester.ensureVisible(oldVersion);
+      await tester.tap(oldVersion);
+      await tester.pumpAndSettle();
+      expect(find.text('家里的漫画书库 · 已加入馆藏'), findsOneWidget);
+      await _openEntryMenu(tester);
+      await tester.tap(find.text('查看所属作品'));
+      await tester.pumpAndSettle();
+      expect(opened, [original.documentId]);
+      expect(read, isEmpty);
+      expect(fixture.service.store.isInCollection(newer.documentId), isFalse);
+      expect(fixture.service.store.isInCollection(original.documentId), isTrue);
+      expect(
+        SqliteAnnotationStore(fixture.db).forDocument(original.documentId),
+        hasLength(1),
+      );
+      expect(fixture.secretReads, isEmpty);
+      expect(fixture.secretWrites, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );

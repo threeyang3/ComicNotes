@@ -128,6 +128,7 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 | --- | --- |
 | Mac 与 iPad 安装、首次使用、覆盖更新 | [开始使用](docs/guide/getting-started.md) |
 | 书库整理、阅读模式、批量操作 | [书库与阅读](docs/guide/library-and-reading.md) |
+| 可选的完整封面详情、横向卷册与馆藏筛选 | [媒体库与沉浸详情](docs/guide/media-library-and-cinematic-detail.md) |
 | 日文框选／整页识别、原译对照与人工修订 | [日文漫画对照阅读（第一期）](docs/guide/japanese-translation.md) |
 | 聚合目录、章节编辑与卷册元数据 | [聚合目录与卷册元数据](docs/guide/metadata-and-chapters.md) |
 | 画面摘录、连续回顾、随记与 Eagle | [笔记与导出](docs/guide/notes-and-export.md) |

@@ -296,6 +296,12 @@ Database _v29(String path) {
       fingerprint TEXT,
       page_count INTEGER NOT NULL
     );
+    CREATE TABLE publication_documents (
+      publication_id TEXT NOT NULL REFERENCES publications(id) ON DELETE CASCADE,
+      document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(publication_id, document_id)
+    );
     CREATE TABLE offline_operations (id TEXT PRIMARY KEY NOT NULL);
     PRAGMA user_version=29;
   ''');

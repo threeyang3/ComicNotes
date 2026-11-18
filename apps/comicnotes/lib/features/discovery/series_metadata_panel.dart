@@ -292,6 +292,7 @@ class SeriesMetadataPanel extends StatelessWidget {
     this.onBrowseAuthor,
     this.appPreferences,
     this.relatedLinks,
+    this.summaryOnly = false,
   });
   final ComicDiscovery model;
   final String seriesId, title;
@@ -299,6 +300,10 @@ class SeriesMetadataPanel extends StatelessWidget {
   final ValueChanged<String>? onBrowseAuthor;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
+
+  /// Reading-home summary uses saved data only and leaves matching, provenance
+  /// and diagnostics on the work's metadata page.
+  final bool summaryOnly;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -323,7 +328,10 @@ class SeriesMetadataPanel extends StatelessWidget {
                   SeriesRatingSource.personal);
       final score = usePersonal ? personal : community;
       final canChoose =
-          community != null && personal != null && appPreferences != null;
+          community != null &&
+          personal != null &&
+          appPreferences != null &&
+          !summaryOnly;
       final ratingValue = score?.toStringAsFixed(usePersonal ? 0 : 1);
       final rating = ratingValue == null
           ? null
@@ -360,7 +368,7 @@ class SeriesMetadataPanel extends StatelessWidget {
             runSpacing: 2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (data == null)
+              if (data == null && !summaryOnly)
                 TextButton.icon(
                   onPressed: model.busy
                       ? null
@@ -377,7 +385,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                   icon: const Icon(Icons.auto_awesome_outlined, size: 16),
                   label: Text(SeriesMetadataAction.match.label),
                 )
-              else ...[
+              else if (data != null) ...[
                 if (canChoose)
                   CNPopupMenuButton<SeriesRatingSource>(
                     tooltip: '选择评分来源',
@@ -398,13 +406,14 @@ class SeriesMetadataPanel extends StatelessWidget {
                   )
                 else
                   ?rating,
-                if (data['id'] case final int id when id > 0)
-                  BangumiSubjectLink(id: id),
+                if (!summaryOnly)
+                  if (data['id'] case final int id when id > 0)
+                    BangumiSubjectLink(id: id),
               ],
-              ?relatedLinks,
+              if (!summaryOnly) ?relatedLinks,
             ],
           ),
-          if (model.busy)
+          if (!summaryOnly && model.busy)
             const Padding(
               padding: EdgeInsets.only(top: 10),
               child: SizedBox(
@@ -412,7 +421,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                 child: LinearProgressIndicator(minHeight: 2),
               ),
             ),
-          if (model.error != null)
+          if (!summaryOnly && model.error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(

@@ -23,8 +23,12 @@ class LibraryBackup {
   static const _databaseFile = 'comicnotes.sqlite';
   static const _syncSettings = 'nutstore-sync.json';
   static const _agentFlag = 'agent-enabled';
+  static const _backgrounds = 'series_backgrounds';
   static const _settings = [_syncSettings, _agentFlag];
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
+  static final _backgroundAsset = RegExp(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$',
+  );
   static const _files = [
     _databaseFile,
     'reader-preferences.json',
@@ -39,6 +43,7 @@ class LibraryBackup {
     'organization-covers',
     'metadata-covers',
   ];
+  static const _v3Folders = [..._v2Folders, _backgrounds];
 
   Future<String> create(String destination) async {
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||
@@ -78,7 +83,9 @@ class LibraryBackup {
       }
       for (final name in [
         ..._files.skip(1),
-        ..._v2Folders.where((name) => name != 'metadata-covers'),
+        ..._v3Folders.where(
+          (name) => name != 'metadata-covers' && name != _backgrounds,
+        ),
       ]) {
         final path = p.join(dataDirectory, name);
         if (await FileSystemEntity.type(path, followLinks: false) !=
@@ -86,6 +93,7 @@ class LibraryBackup {
           await _copy(path, p.join(stage.path, name));
         }
       }
+      await _copySeriesBackgrounds(stage.path);
       await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
       final hashes = await _hashes(stage.path);
@@ -110,6 +118,69 @@ class LibraryBackup {
       }
     }
   }
+
+  Future<void> _copySeriesBackgrounds(String stage) async {
+    final root = Directory(p.join(dataDirectory, _backgrounds));
+    final type = await FileSystemEntity.type(root.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return;
+    if (type != FileSystemEntityType.directory) {
+      throw StateError('作品背景目录不能包含链接');
+    }
+    await for (final series in root.list(followLinks: false)) {
+      final key = p.basename(series.path);
+      if (!_sha256.hasMatch(key)) continue;
+      if (series is! Directory) {
+        throw StateError('作品背景目录格式无效');
+      }
+      final manifest = File(p.join(series.path, 'background.json'));
+      final manifestType = await FileSystemEntity.type(
+        manifest.path,
+        followLinks: false,
+      );
+      if (manifestType == FileSystemEntityType.notFound) continue;
+      if (manifestType != FileSystemEntityType.file) {
+        throw StateError('作品背景设置不能包含链接');
+      }
+      if (await manifest.length() > 4096) continue;
+      final selection = await manifest.readAsString();
+      Object? value;
+      try {
+        value = jsonDecode(selection);
+      } on FormatException {
+        continue;
+      }
+      // Invalid optional artwork uses the normal cover in the app. Do not
+      // let a missing background stop an otherwise complete library backup.
+      if (value is! Map<String, dynamic> ||
+          value['version'] != 1 ||
+          value['asset'] is! String ||
+          !_backgroundAsset.hasMatch(value['asset'] as String)) {
+        continue;
+      }
+      final name = value['asset'] as String;
+      final asset = File(p.join(series.path, name));
+      final assetType = await FileSystemEntity.type(
+        asset.path,
+        followLinks: false,
+      );
+      if (assetType == FileSystemEntityType.notFound) continue;
+      if (assetType != FileSystemEntityType.file) {
+        throw StateError('作品背景图片不能包含链接');
+      }
+      // Copy only the committed selection. Pending writes and unused previous
+      // images are excluded, without recursively scanning each series folder.
+      final target = p.join(stage, _backgrounds, key);
+      await _copy(asset.path, p.join(target, name));
+      final copiedManifest = File(p.join(target, 'background.json'));
+      await _copy(manifest.path, copiedManifest.path);
+      if (await copiedManifest.readAsString() != selection) {
+        throw StateError('作品背景在备份时变化，请稍后重试');
+      }
+    }
+  }
+
+  static bool _isBackgroundFile(String name) =>
+      name == 'background.json' || _backgroundAsset.hasMatch(name);
 
   Future<void> _copyAutomationSettings(String stage) async {
     for (final name in _settings) {
@@ -218,7 +289,7 @@ class LibraryBackup {
       int v when v == 2 => _readFiles(json['files'], _v2Folders),
       int v when v == _version => _readFiles(
         json['files'],
-        _v2Folders,
+        _v3Folders,
         includeSettings: true,
       ),
       _ => throw const FormatException('不支持的资料库备份版本'),
@@ -261,7 +332,12 @@ class LibraryBackup {
           p.normalize(name) != name ||
           !(_files.contains(name) ||
               (includeSettings && _settings.contains(name)) ||
-              (parts.length > 1 && folders.contains(parts.first)))) {
+              (parts.length > 1 &&
+                  folders.contains(parts.first) &&
+                  (parts.first != _backgrounds ||
+                      (parts.length == 3 &&
+                          _sha256.hasMatch(parts[1]) &&
+                          _isBackgroundFile(parts.last)))))) {
         throw FormatException('备份包含不支持的路径: $name');
       }
       final digest = entry.value;
@@ -370,7 +446,7 @@ class LibraryBackup {
       int v when v == 2 => _readFiles(request['files'], _v2Folders),
       int v when v == _version => _readFiles(
         request['files'],
-        _v2Folders,
+        _v3Folders,
         includeSettings: true,
       ),
       _ => throw const FormatException('不支持的恢复请求版本'),

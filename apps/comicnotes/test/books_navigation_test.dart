@@ -92,7 +92,10 @@ void main() {
       final library = tester.widget<CNSidebarSection>(
         find.byWidgetPredicate((w) => w is CNSidebarSection && w.title == '书库'),
       );
-      expect(library.children.whereType<CNSidebarItem>().first.label, '全部');
+      expect(
+        library.children.whereType<CNSidebarItem>().take(2).map((e) => e.label),
+        ['媒体库', '全部'],
+      );
       await _section(tester, '全部');
       expect(find.byType(LibraryHome), findsNothing);
       expect(

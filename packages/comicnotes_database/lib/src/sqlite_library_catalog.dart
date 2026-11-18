@@ -18,6 +18,7 @@ import 'editorial_model.dart';
 import 'library_chapter_directory.dart';
 import 'library_remote_reference.dart';
 import 'library_remote_relocation.dart';
+import 'library_browse_observer.dart';
 import 'sqlite_library_organization.dart';
 import 'sqlite_translation_store.dart';
 import 'sqlite_vocabulary_store.dart';
@@ -48,6 +49,11 @@ class SqliteLibraryCatalog
   }
 
   final Database _database;
+
+  /// Subscribe only while a collection view needs a reusable browse snapshot.
+  LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
+      LibraryBrowseObserver(_database, onChanged);
+
   late final _sourceMetadataActor = 'file-metadata-${generateUuidV4()}';
   late final organization = SqliteLibraryOrganization(_database);
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);

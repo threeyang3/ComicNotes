@@ -20,6 +20,20 @@ class CatalogReadRequest {
   final int? pageIndex;
 }
 
+sealed class _CatalogEntryResult {
+  const _CatalogEntryResult();
+}
+
+final class _CatalogReadResult extends _CatalogEntryResult {
+  const _CatalogReadResult(this.request);
+  final CatalogReadRequest request;
+}
+
+final class _CatalogCollectionResult extends _CatalogEntryResult {
+  const _CatalogCollectionResult(this.documentId);
+  final DocumentId documentId;
+}
+
 /// A secondary source screen. No new top-level library or reader layout.
 class OnlineCatalogScreen extends StatefulWidget {
   const OnlineCatalogScreen({
@@ -27,10 +41,15 @@ class OnlineCatalogScreen extends StatefulWidget {
     required this.service,
     required this.onRead,
     this.onDownloads,
+    this.onOpenCollection,
   });
   final OnlineCatalogService service;
   final Future<void> Function(CatalogReadRequest) onRead;
   final VoidCallback? onDownloads;
+
+  /// Opens the selected reading version's confirmed collection destination.
+  /// This local management action remains available when its source is offline.
+  final Future<void> Function(DocumentId)? onOpenCollection;
   @override
   State<OnlineCatalogScreen> createState() => _OnlineCatalogScreenState();
 }
@@ -152,22 +171,34 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       await _model.navigate(entry.navigationUri!);
       return;
     }
-    final request = await showDialog<CatalogReadRequest>(
+    final result = await showDialog<_CatalogEntryResult>(
       context: context,
       builder: (_) => _CatalogEntryDialog(
         service: widget.service,
         connection: connection,
         initial: entry,
+        canOpenCollection: widget.onOpenCollection != null,
         loadDetails: saved
             ? null
             : (entry, token) => _model.details(entry, cancellation: token),
       ),
     );
     if (!mounted) return;
-    if (request != null) {
+    if (result != null) {
       _model.setReading(true);
       try {
-        await widget.onRead(request);
+        switch (result) {
+          case _CatalogReadResult(:final request):
+            await widget.onRead(request);
+          case _CatalogCollectionResult(:final documentId):
+            final open = widget.onOpenCollection;
+            if (open != null &&
+                widget.service.store.isInCollection(documentId)) {
+              await open(documentId);
+            } else {
+              _notice('当前阅读版本已不在馆藏中。');
+            }
+        }
       } finally {
         if (mounted) _model.setReading(false);
       }
@@ -495,10 +526,12 @@ class _CatalogEntryDialog extends StatefulWidget {
     required this.connection,
     required this.initial,
     this.loadDetails,
+    this.canOpenCollection = false,
   });
   final OnlineCatalogService service;
   final CatalogConnection connection;
   final CatalogEntry initial;
+  final bool canOpenCollection;
   final Future<CatalogEntry> Function(CatalogEntry, CancellationToken)?
   loadDetails;
   @override
@@ -654,11 +687,13 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
         final position = service.store.progressForDocument(resource.documentId);
         Navigator.pop(
           context,
-          CatalogReadRequest(
-            resource.documentId,
-            pageIndex: serverPosition && position == null
-                ? _entry.pse?.lastReadIndex
-                : null,
+          _CatalogReadResult(
+            CatalogReadRequest(
+              resource.documentId,
+              pageIndex: serverPosition && position == null
+                  ? _entry.pse?.lastReadIndex
+                  : null,
+            ),
           ),
         );
       });
@@ -677,6 +712,17 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     if (!mounted) return;
     await showCatalogPromotionDialog(context, service, resource);
   });
+
+  void _openCollection() {
+    if (!mounted || _busy || _loading || !widget.canOpenCollection) return;
+    final resource = _selectedResource;
+    if (resource == null ||
+        !service.store.isInCollection(resource.documentId)) {
+      setState(() => _error = '当前阅读版本已不在馆藏中。');
+      return;
+    }
+    Navigator.pop(context, _CatalogCollectionResult(resource.documentId));
+  }
 
   Future<void> _download() => _action(() async {
     final resource = await _prepare();
@@ -959,6 +1005,11 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   icon: const Icon(Icons.more_horiz, size: 18),
                   enabled: !_busy && !_loading,
                   itemBuilder: (_) => [
+                    if (inCollection && widget.canOpenCollection)
+                      const PopupMenuItem(
+                        value: 'collection',
+                        child: Text('查看所属作品'),
+                      ),
                     if (resources.isNotEmpty)
                       const PopupMenuItem(
                         value: 'versions',
@@ -980,7 +1031,9 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                       ),
                   ],
                   onSelected: (value) {
-                    if (value == 'versions') {
+                    if (value == 'collection') {
+                      _openCollection();
+                    } else if (value == 'versions') {
                       unawaited(_chooseVersion());
                     } else if (value == 'edit') {
                       unawaited(_edit());
