@@ -16,4 +16,5 @@ export 'src/sqlite_source_account_store.dart';
 export 'src/sqlite_offline_store.dart';
 export 'src/sqlite_translation_store.dart';
 export 'src/sqlite_vocabulary_store.dart';
+export 'src/vocabulary_text_source.dart';
 export 'src/sqlite_catalog_store.dart';

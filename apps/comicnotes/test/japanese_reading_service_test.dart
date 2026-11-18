@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes/features/translation/japanese_reading_service.dart';
 import 'package:comicnotes/features/translation/translation_settings.dart';
@@ -28,6 +29,8 @@ void main() {
       expect(fixture.online.calls, 0);
       expect(fixture.deeplFactories, 0);
       expect(fixture.deepl.calls, 0);
+      expect(fixture.translationFactories, 0);
+      expect(fixture.aiTranslation.calls, 0);
     },
   );
 
@@ -453,10 +456,259 @@ void main() {
       expect(fixture.settings.value.provider, ReadingTranslationProvider.deepl);
     },
   );
+
+  test(
+    'AI plain translation reuses the configured model, prompt and AI key',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      fixture.settings.save(
+        fixture.settings.value.copyWith(
+          provider: ReadingTranslationProvider.deepl,
+        ),
+      );
+      expect(
+        await fixture.service.translateAi(
+          '静かな朝だった。',
+          TranslationCancellation(),
+        ),
+        'AI 段落译文',
+      );
+      expect(fixture.translationFactories, 1);
+      expect(fixture.translationConfig!.endpoint, DeepSeekPreset.endpoint);
+      expect(fixture.translationConfig!.model, DeepSeekPreset.model);
+      expect(fixture.translationConfig!.translationPrompt, '保留敬语层次。');
+      expect(fixture.translationKey, 'test-only-secret');
+      expect(fixture.credentials.reads, [
+        fixture.settings.value.credentialReference,
+      ]);
+      expect(fixture.aiTranslation.lastItems!.single.text, '静かな朝だった。');
+      expect(fixture.aiTranslation.closed, isTrue);
+      expect(fixture.online.calls, 0);
+      expect(fixture.deepl.calls, 0);
+      expect(fixture.apple.translationCalls, 0);
+      expect(fixture.settings.value.provider, ReadingTranslationProvider.deepl);
+    },
+  );
+
+  test(
+    'paragraph translation retains the complete 8192 UTF-16 selection',
+    () async {
+      final text = '${'日' * 8190}😀';
+      expect(text.length, 8192);
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      await fixture.service.translate(text, TranslationCancellation());
+      await fixture.service.translateDeepL(text, TranslationCancellation());
+      await fixture.service.translateAi(text, TranslationCancellation());
+      expect(fixture.apple.lastItems, {'selection': text});
+      expect(fixture.deepl.lastItems!.single.text, text);
+      expect(fixture.aiTranslation.lastItems!.single.text, text);
+      expect(fixture.online.calls, 0);
+    },
+  );
+
+  test(
+    'oversized selections and phrase explanations stop before any service access',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.service.close);
+      final text = '日' * 8193;
+      for (final operation in [
+        fixture.service.translate,
+        fixture.service.translateDeepL,
+        fixture.service.translateAi,
+      ]) {
+        await expectLater(
+          operation(text, TranslationCancellation()),
+          throwsA(
+            isA<TranslationFailure>().having(
+              (error) => error.code,
+              'code',
+              'input',
+            ),
+          ),
+        );
+      }
+      await expectLater(
+        fixture.service.explain(
+          JapaneseLookupRequest(text: '日' * 1001),
+          TranslationCancellation(),
+        ),
+        throwsA(
+          isA<TranslationFailure>().having(
+            (error) => error.code,
+            'code',
+            'input',
+          ),
+        ),
+      );
+      expect(fixture.credentials.reads, isEmpty);
+      expect(fixture.apple.availabilityCalls, 0);
+      expect(fixture.translationFactories, 0);
+      expect(fixture.factories, 0);
+      expect(fixture.deeplFactories, 0);
+    },
+  );
+
+  test(
+    'AI plain translation never falls back when configuration or key is missing',
+    () async {
+      for (final configured in [false, true]) {
+        final fixture = _Fixture(configured: configured)
+          ..credentials.secret = null;
+        addTearDown(fixture.service.close);
+        await expectLater(
+          fixture.service.translateAi('日本語', TranslationCancellation()),
+          throwsA(
+            isA<TranslationFailure>().having(
+              (error) => error.code,
+              'code',
+              'configuration',
+            ),
+          ),
+        );
+        expect(fixture.credentials.reads.length, configured ? 1 : 0);
+        expect(fixture.translationFactories, 0);
+        expect(fixture.deeplFactories, 0);
+        expect(fixture.apple.availabilityCalls, 0);
+      }
+    },
+  );
+
+  test(
+    'closing while AI translation waits for its key prevents a paid call',
+    () async {
+      final fixture = _Fixture();
+      fixture.credentials.pending = Completer<String?>();
+      final token = TranslationCancellation();
+      final checked = expectLater(
+        fixture.service.translateAi('日本語', token),
+        throwsA(isA<TranslationCancelled>()),
+      );
+      expect(fixture.credentials.reads, hasLength(1));
+      fixture.service.close();
+      await checked;
+      fixture.credentials.pending!.complete('late-secret');
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.translationFactories, 0);
+      expect(token.isCancelled, isTrue);
+    },
+  );
+
+  test(
+    'cancellation and source invalidation reject late AI paragraph results',
+    () async {
+      for (final cancel in [false, true]) {
+        final fixture = _Fixture();
+        addTearDown(fixture.service.close);
+        fixture.aiTranslation.pending = Completer<Map<String, String>>();
+        final token = TranslationCancellation();
+        final checked = expectLater(
+          fixture.service.translateAi('日本語', token),
+          throwsA(isA<TranslationCancelled>()),
+        );
+        await fixture.aiTranslation.started.future;
+        if (cancel) {
+          token.cancel();
+        } else {
+          fixture.current = false;
+        }
+        fixture.aiTranslation.pending!.complete({'selection': '迟到的译文'});
+        await checked;
+        expect(fixture.aiTranslation.closed, isTrue);
+        expect(fixture.aiTranslation.calls, 1);
+        expect(fixture.deepl.calls, 0);
+      }
+    },
+  );
+  test(
+    'explicit online operations reload destination prompts and scoped key from another reader',
+    () async {
+      final work = Directory.systemTemp.createTempSync('manjian-study-reload-');
+      final fixture = _Fixture(
+        settingsFile: File('${work.path}/translation-settings.json'),
+      );
+      addTearDown(() {
+        fixture.service.close();
+        work.deleteSync(recursive: true);
+      });
+      final other = TranslationSettingsStore(file: fixture.settings.file);
+      final latest = other.value.copyWith(
+        endpoint: 'https://updated.example/v1/chat/completions',
+        model: 'updated-model',
+        translationPrompt: '另一阅读器的译文规则。',
+        explanationPrompt: '另一阅读器的讲解规则。',
+        deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint,
+      );
+      other.save(latest);
+      expect(fixture.credentials.reads, isEmpty);
+      await fixture.service.translateAi('日本語', TranslationCancellation());
+      await fixture.service.explain(_phrase, TranslationCancellation());
+      await fixture.service.translateDeepL('日本語', TranslationCancellation());
+      expect(fixture.translationConfig!.toJson(), latest.toJson());
+      expect(fixture.factoryConfig!.toJson(), latest.toJson());
+      expect(fixture.deeplConfig!.toJson(), latest.toJson());
+      expect(fixture.credentials.reads, [
+        latest.credentialReference,
+        latest.credentialReference,
+        latest.deeplCredentialReference,
+      ]);
+    },
+  );
+
+  test(
+    'corrupt shared settings block online operations before any credential lookup',
+    () async {
+      final work = Directory.systemTemp.createTempSync(
+        'manjian-study-corrupt-',
+      );
+      final file = File('${work.path}/translation-settings.json');
+      final fixture = _Fixture(settingsFile: file);
+      addTearDown(() {
+        fixture.service.close();
+        work.deleteSync(recursive: true);
+      });
+      final previous = fixture.settings.value;
+      file.writeAsStringSync('{broken');
+      for (final operation in [
+        fixture.service.translateAi,
+        fixture.service.translateDeepL,
+      ]) {
+        await expectLater(
+          operation('日本語', TranslationCancellation()),
+          throwsA(
+            isA<TranslationFailure>().having(
+              (error) => error.code,
+              'code',
+              'configuration',
+            ),
+          ),
+        );
+      }
+      await expectLater(
+        fixture.service.explain(_phrase, TranslationCancellation()),
+        throwsA(
+          isA<TranslationFailure>().having(
+            (error) => error.code,
+            'code',
+            'configuration',
+          ),
+        ),
+      );
+      expect(fixture.credentials.reads, isEmpty);
+      expect(fixture.translationFactories, 0);
+      expect(fixture.factories, 0);
+      expect(fixture.deeplFactories, 0);
+      expect(fixture.settings.value.toJson(), previous.toJson());
+      expect(fixture.settings.loadWarning, isNotNull);
+    },
+  );
 }
 
 final class _Fixture {
-  _Fixture({bool configured = true}) {
+  _Fixture({bool configured = true, File? settingsFile})
+    : settings = TranslationSettingsStore(file: settingsFile) {
     if (configured) {
       settings.save(
         const TranslationSettings(
@@ -479,6 +731,12 @@ final class _Fixture {
         factoryKey = key;
         return online;
       },
+      translationFactory: (config, key) {
+        translationFactories++;
+        translationConfig = config;
+        translationKey = key;
+        return aiTranslation;
+      },
       deeplFactory: (config, key) {
         deeplFactories++;
         deeplConfig = config;
@@ -488,11 +746,12 @@ final class _Fixture {
     );
   }
 
-  final settings = TranslationSettingsStore();
+  final TranslationSettingsStore settings;
   final credentials = _Credentials();
   final apple = _Apple();
   final online = _Lookup();
   final deepl = _DeepL();
+  final aiTranslation = _DeepL(result: 'AI 段落译文');
   late final JapaneseReadingService service;
   bool current = true;
   int factories = 0;
@@ -501,6 +760,9 @@ final class _Fixture {
   int deeplFactories = 0;
   TranslationSettings? deeplConfig;
   String? deeplKey;
+  int translationFactories = 0;
+  TranslationSettings? translationConfig;
+  String? translationKey;
 }
 
 final class _Credentials extends KeychainCredentialStore {
@@ -544,6 +806,8 @@ final class _Lookup implements JapaneseLookupProvider {
 }
 
 final class _DeepL implements TranslationProvider {
+  _DeepL({this.result = 'DeepL 词句译文'});
+  final String result;
   @override
   final engine = const TranslationEngine(
     id: 'deepl-test',
@@ -566,7 +830,7 @@ final class _DeepL implements TranslationProvider {
     lastItems = List.of(items);
     lastCancellation = cancellation;
     if (!started.isCompleted) started.complete();
-    return pending?.future ?? Future.value({'selection': 'DeepL 词句译文'});
+    return pending?.future ?? Future.value({'selection': result});
   }
 
   @override

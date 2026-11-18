@@ -17,24 +17,32 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
     if (!mounted || _closing) return;
     final wasShowingNotes = _panel == _EpubPanel.notes;
     if (!_notesEnabled) {
-      _selection = null;
+      if (!_studyActive) _selection = null;
       if (_panel == _EpubPanel.notes) _panel = null;
     }
     _refresh();
     if (wasShowingNotes && _panel == null) {
-      widget.onPaused?.call(_error != null);
+      widget.onPaused?.call(_pausedForUi);
     }
     unawaited(_syncNoteHighlights());
   }
 
   void _receiveSelection(Map<String, Object?>? value) {
-    if (!mounted || _closing || !_notesEnabled) return;
+    if (!mounted || _closing || (!_notesEnabled && !_studyActive)) return;
     if (value == null) {
       _selection = null;
       _refresh();
       return;
     }
     try {
+      final href = value['href'];
+      final chapterPath = href is String
+          ? Uri.tryParse(href)?.pathSegments.join('/')
+          : null;
+      final chapter = _publication.spine.indexWhere(
+        (item) => item.path == chapterPath,
+      );
+      if (chapter < 0) throw const FormatException('章节不存在');
       final anchor = LightNovelTextAnchor.fromJson({
         'documentId': _documentId,
         'fingerprint': _fingerprint,
@@ -43,13 +51,20 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
         'quote': value['text'],
         'prefix': value['prefix'] ?? '',
         'suffix': value['suffix'] ?? '',
-        'chapterTitle': _chapterTitle,
+        'chapterTitle': _epubSourceTitle(
+          _publication.spine[chapter].title,
+          256,
+        ),
       });
-      if (anchor.cfi == null || anchor.quote.trim().isEmpty) return;
+      if (anchor.cfi == null || anchor.quote.trim().isEmpty) {
+        throw const FormatException('未选择正文');
+      }
       _selection = anchor;
       _refresh();
     } on FormatException {
       // Ignore malformed/oversized selections without losing the reading view.
+      _selection = null;
+      _refresh();
     }
   }
 
@@ -91,7 +106,7 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
         onSave: save,
       );
       if (!mounted || _closing) return;
-      widget.onPaused?.call(_panel != null || _error != null);
+      widget.onPaused?.call(_pausedForUi);
       if (edited == null) return;
     }
     try {
@@ -166,35 +181,70 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
     color: Theme.of(context).colorScheme.surfaceContainer,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              _selection!.quote,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Wrap(
+      child: LayoutBuilder(
+        builder: (context, bounds) {
+          final quote = Text(
+            _selection!.quote,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          );
+          final actions = Wrap(
             spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              TextButton(
-                onPressed: () => _saveSelection(withNote: false),
-                child: const Text('保存摘录'),
-              ),
-              TextButton(
-                onPressed: () => _saveSelection(withNote: true),
-                child: const Text('写笔记'),
-              ),
+              if (_studyActive) ...[
+                TextButton(
+                  key: const ValueKey('epub-study-selection'),
+                  onPressed: _busy || _studyUiOpen
+                      ? null
+                      : () => _studySelection(),
+                  child: const Text('翻译 / 查词'),
+                ),
+                TextButton(
+                  key: const ValueKey('epub-study-add-vocabulary'),
+                  onPressed: _busy || _studyUiOpen
+                      ? null
+                      : () => _studySelection(addOnly: true),
+                  child: const Text('加入生词本'),
+                ),
+              ],
+              if (_notesEnabled) ...[
+                TextButton(
+                  onPressed: _busy || _studyUiOpen
+                      ? null
+                      : () => _saveSelection(withNote: false),
+                  child: const Text('保存摘录'),
+                ),
+                TextButton(
+                  onPressed: _busy || _studyUiOpen
+                      ? null
+                      : () => _saveSelection(withNote: true),
+                  child: const Text('写笔记'),
+                ),
+              ],
               IconButton(
                 tooltip: '取消选中',
-                onPressed: _clearTextSelection,
+                onPressed: _studyUiOpen ? null : _clearTextSelection,
                 icon: const Icon(Icons.close, size: 18),
               ),
             ],
-          ),
-        ],
+          );
+          if (bounds.maxWidth < 820) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [quote, const SizedBox(height: 4), actions],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: quote),
+              const SizedBox(width: 8),
+              actions,
+            ],
+          );
+        },
       ),
     ),
   );

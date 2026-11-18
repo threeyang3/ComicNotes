@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 38;
+const comicNotesSchemaVersion = 39;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -223,6 +223,21 @@ void migrateComicNotesDatabase(Database database) {
         annotation_id TEXT PRIMARY KEY
       )''',
       );
+    });
+    version = 38;
+  }
+  if (version == 38) {
+    _migrate(database, 39, () {
+      // EPUB words share the existing personal vocabulary. Keep comic source
+      // columns and lookup keys intact; the nullable payload carries a semantic
+      // position tied to one file revision rather than a viewport page number.
+      if (!database
+          .select('PRAGMA table_info(reading_vocabulary)')
+          .any((column) => column['name'] == 'text_source_json')) {
+        database.execute(
+          'ALTER TABLE reading_vocabulary ADD COLUMN text_source_json TEXT',
+        );
+      }
     });
   }
 }

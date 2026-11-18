@@ -30,6 +30,7 @@ async function main() {
     <a id="foreign" epub:type="doc-noteref" href="manjian-epub://ffffffffffffffffffffffffffffffff/book/OPS/Notes/notes.xhtml#remote">其他会话</a>
     <div class="illus duokan-image-single"><img id="portrait" src="../Images/portrait.jpg" alt="纵图"/></div>
     <div class="illus duokan-image-single"><img id="landscape" src="../Images/landscape.jpg" alt="横图"/></div>
+    <section id="ruby-fixture"><p><ruby>昨日<rp>（</rp><rt>きのう</rt><rp>）</rp></ruby>、</p><p id="ruby-quote">彼女は<ruby id="ruby-school"><rb>学校</rb><rp>（</rp><rt><span>がっこう</span></rt><rp>）</rp></ruby>へ<strong>行く</strong>。<a epub:type="noteref" href="#note1">※</a><img src="../Images/local.png" alt="画像"/></p><p><ruby>明日<rt>あした</rt></ruby>も会う。</p></section>
     </body></html>`;
   const chapter = new JSDOM(source, {url:origin+'/book/OPS/Text/chapter.xhtml',
     runScripts:'outside-only', pretendToBeVisual:true});
@@ -162,6 +163,94 @@ async function main() {
     interactions.command('clearSelection');
     assert(selection.isCollapsed);
     assert.equal(events.filter(event => event.kind === 'selection').at(-1).value, null);
+    checks++;
+
+    async function selectRange(value) {
+      selection.removeAllRanges(); selection.addRange(value);
+      doc.dispatchEvent(new chapter.window.Event('selectionchange')); await wait(150);
+      return events.filter(event => event.kind === 'selection').at(-1).value;
+    }
+    const rubyQuote = doc.getElementById('ruby-quote');
+    const rubyMarkup = rubyQuote.innerHTML;
+    const rubyRange = doc.createRange(); rubyRange.selectNodeContents(rubyQuote);
+    assert.equal(rubyRange.toString(), '彼女は学校（がっこう）へ行く。※',
+      'Raw DOM Range text includes furigana and its fallback parentheses');
+    const rubySelected = await selectRange(rubyRange);
+    assert.equal(rubySelected.text, '彼女は学校へ行く。※',
+      'Reading aids receive base text while retaining meaningful noteref text');
+    assert.equal(contents.range(rubySelected.cfi).toString(), rubyRange.toString(),
+      'CFI still identifies the original ruby-containing DOM range');
+    assert.equal(rubyRange.startContainer, rubyQuote);
+    assert.equal(rubyRange.startOffset, 0);
+    assert.equal(rubyRange.endContainer, rubyQuote);
+    assert.equal(rubyRange.endOffset, rubyQuote.childNodes.length,
+      'Canonical text endpoints do not mutate the native element-boundary selection');
+    assert.equal(rubyQuote.innerHTML, rubyMarkup, 'Selection extraction never rewrites publication DOM');
+    assert.equal(rubyQuote.querySelector('img').getAttribute('alt'), '画像');
+    checks++;
+
+    const rubyBase = doc.querySelector('#ruby-school rb').firstChild;
+    const rubyReading = doc.querySelector('#ruby-school rt span').firstChild;
+    const rubyVerb = rubyQuote.querySelector('strong').firstChild;
+    const partialRuby = doc.createRange(); partialRuby.setStart(rubyBase, 1); partialRuby.setEnd(rubyVerb, 1);
+    const partialSelected = await selectRange(partialRuby);
+    assert.equal(partialSelected.text, '校へ行');
+    assert(partialSelected.prefix.endsWith('昨日、彼女は学'), 'Prefix uses preceding ruby base text');
+    assert(partialSelected.suffix.startsWith('く。※明日も会う。'), 'Suffix uses following ruby base text');
+    assert(!/きのう|がっこう|あした|[（）]/.test(partialSelected.prefix + partialSelected.suffix));
+    assert(partialSelected.prefix.length <= 128 && partialSelected.suffix.length <= 128);
+    const restoredPartial = contents.range(partialSelected.cfi);
+    assert.equal(restoredPartial.startContainer, rubyBase);
+    assert.equal(restoredPartial.startOffset, 1);
+    assert.equal(restoredPartial.endContainer, rubyVerb);
+    assert.equal(restoredPartial.endOffset, 1);
+    assert.equal(partialSelected.cfi, contents.cfiFromRange(partialRuby),
+      'Already textual selection endpoints preserve the exact original CFI');
+    checks++;
+
+    const annotationOnly = doc.createRange(); annotationOnly.selectNodeContents(doc.querySelector('#ruby-school rt'));
+    assert.equal(await selectRange(annotationOnly), null, 'Annotation-only ranges contain no base text to submit');
+    const annotationBoundary = doc.createRange(); annotationBoundary.setStart(rubyReading, 2); annotationBoundary.setEnd(rubyVerb, 1);
+    const boundarySelected = await selectRange(annotationBoundary);
+    assert.equal(boundarySelected.text, 'へ行');
+    assert(boundarySelected.prefix.endsWith('昨日、彼女は学校'), 'Context starts outside an annotation boundary');
+    assert(boundarySelected.suffix.startsWith('く。※明日も会う。'));
+    assert.equal(contents.range(boundarySelected.cfi).toString(), annotationBoundary.toString());
+    checks++;
+
+    const bounded = doc.createElement('p');
+    bounded.innerHTML = '<ruby><rb></rb><rt>よみ</rt></ruby>';
+    bounded.querySelector('rb').textContent = 'あ'.repeat(8192);
+    doc.body.appendChild(bounded);
+    const boundedRange = doc.createRange(); boundedRange.selectNodeContents(bounded);
+    const atLimit = await selectRange(boundedRange);
+    assert.equal(atLimit.text.length, 8192, 'Base text at the limit is retained in full');
+    assert.equal(atLimit.text, 'あ'.repeat(8192));
+    assert.equal(contents.range(atLimit.cfi).toString(), boundedRange.toString(),
+      'Paragraph selection ending with ruby retains the complete source range');
+    bounded.appendChild(doc.createTextNode('い'));
+    boundedRange.selectNodeContents(bounded);
+    assert.equal(await selectRange(boundedRange), null, 'An oversized multi-node paragraph is rejected, not truncated');
+    bounded.textContent = 'う'.repeat(8193);
+    boundedRange.selectNodeContents(bounded.firstChild);
+    assert.equal(await selectRange(boundedRange), null, 'An oversized single text node is also rejected');
+    bounded.remove();
+    interactions.command('clearSelection');
+    checks++;
+
+    const unicodeContext = doc.createElement('p');
+    const unicodeSelected = doc.createElement('strong'); unicodeSelected.textContent = '語';
+    unicodeContext.append(doc.createTextNode('😀'.repeat(64) + 'A'), unicodeSelected,
+      doc.createTextNode('B' + '😀'.repeat(64)));
+    doc.body.appendChild(unicodeContext);
+    const unicodeRange = doc.createRange();
+    unicodeRange.setStart(unicodeSelected.firstChild, 0); unicodeRange.setEnd(unicodeSelected.firstChild, 1);
+    const unicodeResult = await selectRange(unicodeRange);
+    assert.equal(unicodeResult.prefix, '😀'.repeat(63) + 'A');
+    assert.equal(unicodeResult.suffix, 'B' + '😀'.repeat(63));
+    assert(unicodeResult.prefix.length <= 128 && unicodeResult.suffix.length <= 128);
+    unicodeContext.remove();
+    interactions.command('clearSelection');
     checks++;
 
     function view() {

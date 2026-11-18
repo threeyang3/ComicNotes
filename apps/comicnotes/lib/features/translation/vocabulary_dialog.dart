@@ -8,14 +8,28 @@ import 'package:flutter/services.dart';
 Future<void> showVocabularyDialog(
   BuildContext context, {
   required SqliteVocabularyStore store,
-}) => showDialog<void>(
-  context: context,
-  builder: (_) => VocabularyDialog(store: store),
-);
+  Future<void> Function(VocabularyEntry entry)? onOpenSource,
+}) async {
+  final selected = await showDialog<VocabularyEntry>(
+    context: context,
+    builder: (_) => VocabularyDialog(
+      store: store,
+      allowSourceNavigation: onOpenSource != null,
+    ),
+  );
+  if (selected != null && context.mounted && onOpenSource != null) {
+    await onOpenSource(selected);
+  }
+}
 
 class VocabularyDialog extends StatefulWidget {
-  const VocabularyDialog({super.key, required this.store});
+  const VocabularyDialog({
+    super.key,
+    required this.store,
+    this.allowSourceNavigation = false,
+  });
   final SqliteVocabularyStore store;
+  final bool allowSourceNavigation;
 
   @override
   State<VocabularyDialog> createState() => _VocabularyDialogState();
@@ -80,6 +94,21 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
     }
   }
 
+  void _openSource(VocabularyEntry entry) {
+    try {
+      final saved = widget.store.get(entry.id);
+      if (saved?.textSource == null || saved?.documentId == null) {
+        setState(() => _error = '此词条的原文位置已不可用，释义和笔记仍然保留。');
+        return;
+      }
+      // Finish the modal before opening a reader, keeping the caller's route
+      // (and any note draft beneath it) intact for the return journey.
+      Navigator.of(context).pop(saved);
+    } catch (_) {
+      setState(() => _error = '原文位置未能读取，请重试。');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
@@ -126,7 +155,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                     ? Center(
                         child: Text(
                           _search.text.trim().isEmpty
-                              ? '还没有收藏词句。在 OCR 文字或原译对照中选中日语，点击「加入生词本」。'
+                              ? '还没有收藏词句。在 EPUB 正文、OCR 文字或原译对照中选中日语，点击「加入生词本」。'
                               : '没有匹配的词句。',
                           textAlign: TextAlign.center,
                         ),
@@ -175,13 +204,41 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     '来源第 ${page + 1} 页',
                                     style: const TextStyle(fontSize: 11),
                                   ),
+                                if (entry.textSource case final source?)
+                                  Text(
+                                    _sourceLabel(source),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
                               ],
                             ),
                             onTap: () => unawaited(_edit(entry)),
-                            trailing: IconButton(
-                              tooltip: '复制词句',
-                              onPressed: () => unawaited(_copy(entry)),
-                              icon: const Icon(Icons.copy_outlined, size: 18),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.allowSourceNavigation &&
+                                    entry.textSource != null)
+                                  IconButton(
+                                    key: ValueKey(
+                                      'vocabulary-source-${entry.id}',
+                                    ),
+                                    tooltip: '回到 EPUB 原文',
+                                    onPressed: () => _openSource(entry),
+                                    icon: const Icon(
+                                      Icons.menu_book_outlined,
+                                      size: 18,
+                                    ),
+                                  ),
+                                IconButton(
+                                  tooltip: '复制词句',
+                                  onPressed: () => unawaited(_copy(entry)),
+                                  icon: const Icon(
+                                    Icons.copy_outlined,
+                                    size: 18,
+                                  ),
+                                ),
+                              ],
                             ),
                           );
                         },
@@ -200,6 +257,12 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
     );
   }
 }
+
+String _sourceLabel(VocabularyTextSource source) => [
+  'EPUB',
+  if (source.bookTitle.isNotEmpty) source.bookTitle,
+  if (source.chapterTitle.isNotEmpty) source.chapterTitle,
+].join(' · ');
 
 class _VocabularyEditor extends StatefulWidget {
   const _VocabularyEditor({required this.store, required this.entry});
@@ -332,6 +395,19 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.entry.textSource case final source?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_sourceLabel(source)),
+                const SizedBox(height: 6),
+                const Text('收藏时的原文（编辑词条不会改变定位）'),
+                SelectableText(source.quote),
+              ],
+            ),
+          ),
         if (widget.entry.pageIndex case final page?)
           Padding(
             padding: const EdgeInsets.only(bottom: 12),
@@ -352,7 +428,7 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
           children: [
             _field(
               'vocabulary-context',
-              '漫画中的上下文',
+              '原文上下文',
               _context,
               maxLines: 6,
               maxLength: SqliteVocabularyStore.maximumContextLength,

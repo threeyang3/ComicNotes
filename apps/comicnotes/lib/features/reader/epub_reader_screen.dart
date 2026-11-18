@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,9 +14,12 @@ import 'epub_reader_state.dart';
 import '../light_novel/light_novel_store.dart';
 import '../light_novel/light_novel_note_editor.dart';
 import '../light_novel/light_novel_notes_list.dart';
+import '../translation/reading_study_dialog.dart';
+import '../translation/translation_settings.dart';
 
 part 'epub_reader_panels.dart';
 part 'epub_reader_notes.dart';
+part 'epub_reader_study.dart';
 
 /// A text reading route. The document lease belongs to this screen until the
 /// WebView is disposed and all resource reads have settled.
@@ -25,6 +30,10 @@ class EpubReaderScreen extends StatefulWidget {
     required this.title,
     this.stateStore,
     this.lightNovels,
+    this.translationSettings,
+    this.vocabulary,
+    this.onOpenVocabulary,
+    this.isCurrent,
     this.seriesId,
     this.publicationId,
     this.initialTextAnchor,
@@ -50,6 +59,13 @@ class EpubReaderScreen extends StatefulWidget {
   final String title;
   final EpubReaderStateStore? stateStore;
   final LightNovelStore? lightNovels;
+  final TranslationSettingsStore? translationSettings;
+  final SqliteVocabularyStore? vocabulary;
+  final Future<void> Function()? onOpenVocabulary;
+
+  /// The host may replace the active volume while a study dialog is open.
+  /// A modal above this reader does not itself make the document stale.
+  final bool Function()? isCurrent;
   final SeriesId? seriesId;
   final PublicationId? publicationId;
   final LightNovelTextAnchor? initialTextAnchor;
@@ -93,6 +109,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   LightNovelTextAnchor? _selection;
   final _highlightedNotes = <String, String>{};
   bool _syncingHighlights = false, _highlightsDirty = false;
+  bool _studyEnabled = false, _studyUiOpen = false;
+  int _studyRevision = 0;
 
   void _refresh() => setState(() {});
 
@@ -102,6 +120,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   String get _documentId => widget.document.id.value;
   String get _fingerprint => widget.document.fingerprint;
   bool get _busy => _closing || _leaving || widget.volumeLoadingLabel != null;
+  bool get _pausedForUi => _panel != null || _error != null || _studyUiOpen;
   String get _bookTitle =>
       widget.title.trim().isEmpty ? _publication.title : widget.title;
   int get _spineIndex => (_location?.spineIndex ?? widget.initialSpineIndex)
@@ -181,7 +200,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       _error = null;
     });
     widget.onReady?.call();
-    widget.onPaused?.call(_panel != null);
+    widget.onPaused?.call(_pausedForUi);
     unawaited(_syncNoteHighlights());
   }
 
@@ -280,14 +299,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
 
   void _togglePanel(_EpubPanel panel) {
     setState(() => _panel = _panel == panel ? null : panel);
-    widget.onPaused?.call(_panel != null || _error != null);
+    widget.onPaused?.call(_pausedForUi);
   }
 
   Future<void> _display(String target) async {
     await _run(() => _controller.display(target));
     if (!mounted || _closing) return;
     setState(() => _panel = null);
-    widget.onPaused?.call(_error != null);
+    widget.onPaused?.call(_pausedForUi);
   }
 
   Future<void> _addBookmark() async {
@@ -316,12 +335,13 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       _appliedSettings = _settings;
       _initialLocation = _location?.toJson() ?? _initialLocation;
       _surfaceVersion++;
+      _studyRevision++;
       _ready = false;
       _error = null;
       _highlightedNotes.clear();
       _selection = null;
     });
-    widget.onPaused?.call(_panel != null);
+    widget.onPaused?.call(_pausedForUi);
   }
 
   Future<void> _leave() async {
@@ -603,7 +623,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           appBar: _toolbar(),
           body: Column(
             children: [
-              if (_notesEnabled && _selection != null) _selectionActions(),
+              if ((_notesEnabled || _studyActive) && _selection != null)
+                _selectionActions(),
               if (_lookupOnly)
                 MaterialBanner(
                   content: const Text('正在查阅，未更新阅读进度'),

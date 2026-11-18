@@ -11,8 +11,9 @@ import 'translation_settings.dart';
 import 'translation_settings_dialog.dart';
 import 'deepl_settings_dialog.dart';
 
-/// Connects the same selection workflow to the reader and the editorial OCR
-/// tool. Page provenance is only written to the local vocabulary database.
+/// Shared selection workflow for EPUB, the image reader and editorial OCR.
+/// Page/EPUB provenance is written only to the local vocabulary database; it
+/// is never included in a translation or explanation request.
 Future<void> showReadingStudyDialog(
   BuildContext context, {
   required String text,
@@ -23,12 +24,16 @@ Future<void> showReadingStudyDialog(
   String? pageId,
   int? pageIndex,
   NormalizedRect? region,
+  VocabularyTextSource? textSource,
   bool addOnly = false,
+  bool allowParagraph = false,
+  JapanesePhraseSaveNote? onSaveNote,
   bool Function()? isCurrent,
   Future<void> Function()? onConfigureAi,
   Future<void> Function()? onConfigureDeepL,
   KeychainCredentialStore credentials = const KeychainCredentialStore(),
 }) async {
+  settings.reload();
   final service = JapaneseReadingService(
     settings: settings,
     credentials: credentials,
@@ -41,42 +46,67 @@ Future<void> showReadingStudyDialog(
       contextText: _boundedContext(contextText, text),
       translate: service.translate,
       translateDeepL: service.translateDeepL,
+      translateAi: service.translateAi,
       explain: service.explain,
       prepareTranslation: service.prepare,
       addOnly: addOnly,
+      allowParagraph: allowParagraph,
+      preferredProvider: () => settings.value.provider,
+      settingsWarning: () => settings.loadWarning,
+      onSaveNote: onSaveNote == null
+          ? null
+          : (request, explanation) async {
+              if (!(isCurrent?.call() ?? true)) {
+                throw const TranslationFailure(
+                  'cancelled',
+                  '原页面已关闭，请重新打开后保存文字笔记。',
+                );
+              }
+              return await onSaveNote(request, explanation);
+            },
       isAiConfigured: () => settings.value.onlineConfigured,
-      onConfigureAi:
-          onConfigureAi ??
-          () => showOnlineTranslationSettingsDialog(
-            context,
-            initialSettings: settings.value,
-            loadWarning: settings.loadWarning,
-            hasSavedKey: () =>
-                hasTranslationCredential(settings.value, credentials),
-            onSave: (edit) => configureTranslationService(
-              settings: settings,
-              credentials: credentials,
-              edit: edit,
-              isCurrent: isCurrent,
-            ),
+      onConfigureAi: () async {
+        settings.reload();
+        if (onConfigureAi != null) {
+          await onConfigureAi();
+          return;
+        }
+        await showOnlineTranslationSettingsDialog(
+          context,
+          initialSettings: settings.value,
+          loadWarning: settings.loadWarning,
+          hasSavedKey: () =>
+              hasTranslationCredential(settings.value, credentials),
+          onSave: (edit) => configureTranslationService(
+            settings: settings,
+            credentials: credentials,
+            edit: edit,
+            isCurrent: isCurrent,
           ),
-      onConfigureDeepL:
-          onConfigureDeepL ??
-          () => showDeepLSettingsDialog(
-            context,
-            initialSettings: settings.value,
-            loadWarning: settings.loadWarning,
-            hasSavedKey: (endpoint) => hasDeepLCredential(
-              settings.value.copyWith(deeplEndpoint: endpoint),
-              credentials,
-            ),
-            onSave: (edit) => configureDeepLService(
-              settings: settings,
-              credentials: credentials,
-              edit: edit,
-              isCurrent: isCurrent,
-            ),
+        );
+      },
+      onConfigureDeepL: () async {
+        settings.reload();
+        if (onConfigureDeepL != null) {
+          await onConfigureDeepL();
+          return;
+        }
+        await showDeepLSettingsDialog(
+          context,
+          initialSettings: settings.value,
+          loadWarning: settings.loadWarning,
+          hasSavedKey: (endpoint) => hasDeepLCredential(
+            settings.value.copyWith(deeplEndpoint: endpoint),
+            credentials,
           ),
+          onSave: (edit) => configureDeepLService(
+            settings: settings,
+            credentials: credentials,
+            edit: edit,
+            isCurrent: isCurrent,
+          ),
+        );
+      },
       onSave: (request, explanation) {
         if (!(isCurrent?.call() ?? true)) {
           throw const TranslationFailure('cancelled', '原页面已关闭，请重新打开后收藏。');
@@ -86,6 +116,7 @@ Future<void> showReadingStudyDialog(
           context: request.context,
           documentId: documentId,
           pageId: pageId,
+          textSource: textSource,
         );
         vocabulary.add(
           term: request.text,
@@ -101,6 +132,7 @@ Future<void> showReadingStudyDialog(
           pageId: pageId,
           pageIndex: pageIndex,
           region: region,
+          textSource: textSource,
         );
         return existing == null
             ? '已加入生词本，可从笔记管理或阅读辅助工具打开。'

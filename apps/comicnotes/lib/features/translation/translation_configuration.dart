@@ -60,6 +60,7 @@ Future<void> configureTranslationService({
 }) async {
   bool current() => isCurrent?.call() ?? true;
   if (!current()) return;
+  settings.reload();
   if (edit.deleteKey) {
     // The edit belongs to the destination shown when its form was opened.
     // A different view may have changed the current destination meanwhile.
@@ -106,6 +107,7 @@ Future<void> configureTranslationService({
   // Merge only this form's AI fields into the latest settings. A DeepL edit or
   // explicit provider choice may have completed while Keychain was awaited.
   if (current()) {
+    settings.reload();
     settings.save(
       settings.value.copyWith(
         endpoint: next.endpoint,
@@ -125,6 +127,7 @@ Future<void> configureDeepLService({
 }) async {
   bool current() => isCurrent?.call() ?? true;
   if (!current()) return;
+  settings.reload();
   final endpoint = TranslationSettings.canonicalDeepLEndpoint(
     edit.endpoint.trim(),
   );
@@ -145,6 +148,7 @@ Future<void> configureDeepLService({
   }
   if (current()) {
     // Preserve AI fields and the user's latest explicit page provider choice.
+    settings.reload();
     settings.save(settings.value.copyWith(deeplEndpoint: next.deeplEndpoint));
   }
 }

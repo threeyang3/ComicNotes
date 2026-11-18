@@ -108,9 +108,23 @@ final class TranslationSettingsStore {
       );
 
   TranslationSettingsStore({this.file}) {
+    reload();
+  }
+
+  /// Refresh only at explicit operation boundaries. A reader can stay mounted
+  /// beneath another reader/window that edits the same file, so its stable
+  /// store instance must not keep using or later overwrite stale preferences.
+  /// Malformed files leave the last valid snapshot readable for repair; online
+  /// operations must check [loadWarning] before using any credentials.
+  void reload() {
     final source = file;
-    if (source == null || !source.existsSync()) return;
+    if (source == null) return;
     try {
+      if (!source.existsSync()) {
+        _value = const TranslationSettings();
+        loadWarning = null;
+        return;
+      }
       if (source.lengthSync() > 131072) throw const FormatException();
       final json = jsonDecode(source.readAsStringSync());
       if (json is! Map || !const [1, 2, 3].contains(json['version'])) {
@@ -158,6 +172,7 @@ final class TranslationSettingsStore {
         translationPrompt: translationPrompt,
         explanationPrompt: explanationPrompt,
       );
+      loadWarning = null;
     } on Object {
       loadWarning = '翻译设置未能读取，请重新配置。已保存的识别结果和人工修订仍保留。';
     }

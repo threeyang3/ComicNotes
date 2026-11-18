@@ -23,6 +23,7 @@ class LightNovelLibraryPage extends StatefulWidget {
     required this.onImport,
     required this.onManageModule,
     this.onShowBookDetails,
+    this.onOpenVocabulary,
     this.covers,
     this.pageTools,
   });
@@ -33,6 +34,7 @@ class LightNovelLibraryPage extends StatefulWidget {
   final void Function(LibraryEntry, LightNovelTextNote) onReadNote;
   final VoidCallback onImport, onManageModule;
   final ValueChanged<SeriesSummary>? onShowBookDetails;
+  final VoidCallback? onOpenVocabulary;
   final CoverCache? covers;
   final LibraryPageToolsBuilder? pageTools;
 
@@ -435,6 +437,13 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     _query = '';
                   }),
                 ),
+                if (widget.onOpenVocabulary != null)
+                  TextButton.icon(
+                    key: const ValueKey('novel-vocabulary'),
+                    onPressed: widget.onOpenVocabulary,
+                    icon: const Icon(Icons.book_outlined, size: 18),
+                    label: const Text('日语生词本'),
+                  ),
                 SizedBox(
                   width: 220,
                   child: TextField(

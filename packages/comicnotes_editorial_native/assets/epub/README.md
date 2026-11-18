@@ -42,8 +42,24 @@ Large illustrations fit the available page height; the supplied Duokan/`illus`
 containers get a complete column in paginated mode. Note icons remain inline.
 Standard images can open a fit/zoom overlay (`imageZoom: false` disables that
 interaction). Native selection stays available. The selection bridge emits a CFI
-range, an encoded archive-root href, exact text (at most 8,192 UTF-16 units), and
-at most 128 units of prefix/suffix context. Highlight commands use stable note IDs
+range, an encoded archive-root href, selected base text (at most 8,192 UTF-16
+units), and at most 128 units of prefix/suffix context. Only ruby annotation
+elements `rt` and `rp` are omitted from this plain text and its context: the
+publication DOM, ruby display, punctuation and meaningful note-reference text
+remain unchanged. Selections containing only annotations or exceeding the text
+limit are rejected rather than truncated. The range walk is bounded to 65,536
+visited elements/text nodes, and context boundaries avoid splitting UTF-16
+surrogate pairs.
+
+CFIs always address the original DOM. Text-node endpoints are retained exactly;
+element-offset endpoints (for example selecting a complete paragraph) are
+canonicalized on a cloned range to equivalent first/last selected text-node
+endpoints. This prevents EPUB.js from losing trailing punctuation or note-reference
+text while leaving the user's native selection unchanged. The CFI can therefore
+include ruby annotation nodes even though its accompanying reading-aid text
+contains only the base characters.
+
+Highlight commands use stable note IDs
 and named colors, with at most 2,000 active IDs. Multiple notes on the same CFI
 share one visual mark; removing one retains the others. Invalid/stale ranges are
 not drawn and cannot abort chapter rendering. These bounds do not limit the
@@ -72,7 +88,8 @@ The DOM test script installs the pinned **development-only** jsdom dependency in
 a fresh temporary directory, disables dependency install scripts and removes the
 directory on exit. It exercises real DOM events, Selection/Range and the actual
 EPUB.js CFI code: popup targeting/closing, cross-document isolation and sanitizing,
-late responses, image zoom controls, selection context, highlight identity and
+late responses, image zoom controls, ruby base-text selection/context, partial
+and paragraph CFI round trips, selection/UTF-16 bounds, highlight identity and
 re-rendering, bounded highlight lists, and publisher font preservation. jsdom has
 no layout engine; these checks do not validate rendered pagination, text glyphs,
 image decoding, touch behavior or WKWebView integration. Set `EPUB_SAMPLE` to a

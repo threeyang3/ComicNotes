@@ -22,6 +22,7 @@ import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
+import '../translation/vocabulary_source.dart';
 import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
 import '../catalogs/online_catalog_dialogs.dart';
@@ -1213,6 +1214,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _openVocabulary() async {
+    final catalog = _catalog;
+    if (catalog is! SqliteLibraryCatalog) return;
+    await showVocabularyDialog(
+      context,
+      store: catalog.vocabulary,
+      onOpenSource: (vocabulary) async {
+        if (!mounted) return;
+        try {
+          final target = resolveVocabularyTextSource(_catalog, vocabulary);
+          await _openEntry(
+            target.entry,
+            targetTextAnchor: target.anchor,
+            lookupOnly: true,
+          );
+        } on VocabularySourceUnavailable catch (error) {
+          if (mounted) _showMessage(error.message);
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Each destination derives only the catalog data it displays in this build.
@@ -1524,6 +1547,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onImport: _importLightNovels,
                         onManageModule: () =>
                             showLightNovelModulePanel(context, _lightNovels),
+                        onOpenVocabulary: _catalog is SqliteLibraryCatalog
+                            ? _openVocabulary
+                            : null,
                         onShowBookDetails: _showSeries,
                       )
                     : _filter == '阅读统计'
@@ -1598,10 +1624,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : _filter == '笔记'
                     ? NotesGallery(
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
-                            ? () => showVocabularyDialog(
-                                context,
-                                store: _catalog.vocabulary,
-                              )
+                            ? _openVocabulary
                             : null,
                         pageTools: pageTools,
                         key: _notesKey,

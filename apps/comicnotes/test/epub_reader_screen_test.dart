@@ -706,7 +706,8 @@ void main() {
       );
       addTearDown(() => directory.delete(recursive: true));
       final original = File('${directory.path}/novel.epub');
-      await original.writeAsBytes(_textEpub());
+      final sourceBytes = _textEpub();
+      await original.writeAsBytes(sourceBytes);
       final imported = await LocalDocumentFactory.importCopy(
         original.path,
         '${directory.path}/managed',
@@ -721,7 +722,7 @@ void main() {
         final chapter = await document.readEpubResource('OPS/first.xhtml');
         expect(utf8.decode(chapter.bytes), contains('第一段正文'));
         expect(File(imported.replicaLocation).existsSync(), isTrue);
-        expect(await original.readAsBytes(), _textEpub());
+        expect(await original.readAsBytes(), sourceBytes);
       } finally {
         await document.close();
       }

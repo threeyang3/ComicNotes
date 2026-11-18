@@ -6,14 +6,15 @@ import 'package:comicnotes_translation/comicnotes_translation.dart';
 import '../../platform/keychain_credential_store.dart';
 import 'translation_settings.dart';
 
-/// An explicitly invoked phrase operation. It never reads a page, writes a
-/// vocabulary entry, or silently falls back from system translation to AI.
+/// An explicitly invoked phrase or paragraph operation. It never reads a page,
+/// writes vocabulary, or silently falls back from system translation to AI.
 final class JapaneseReadingService {
   JapaneseReadingService({
     required this.settings,
     this.credentials = const KeychainCredentialStore(),
     NativeTranslation? apple,
     this.lookupFactory = _online,
+    this.translationFactory = _online,
     this.deeplFactory = _deepl,
     this.isCurrent,
   }) : apple = apple ?? NativeTranslation();
@@ -23,6 +24,8 @@ final class JapaneseReadingService {
   final NativeTranslation apple;
   final JapaneseLookupProvider Function(TranslationSettings, String)
   lookupFactory;
+  final TranslationProvider Function(TranslationSettings, String)
+  translationFactory;
   final TranslationProvider Function(TranslationSettings, String) deeplFactory;
   final bool Function()? isCurrent;
   final _active = <TranslationCancellation>{};
@@ -35,7 +38,7 @@ final class JapaneseReadingService {
         apiKey: key,
       );
 
-  static JapaneseLookupProvider _online(
+  static ChatCompletionsTranslationProvider _online(
     TranslationSettings value,
     String key,
   ) => ChatCompletionsTranslationProvider(
@@ -53,6 +56,16 @@ final class JapaneseReadingService {
     }
   }
 
+  TranslationSettings _currentSettings() {
+    settings.reload();
+    if (settings.loadWarning case final warning?) {
+      // An unreadable destination cannot authorize forwarding a saved key.
+      // Explicit settings repair remains available in the shared dialog.
+      throw TranslationFailure('configuration', warning);
+    }
+    return settings.value;
+  }
+
   Future<T> _wait<T>(Future<T> work, TranslationCancellation token) async {
     _check(token);
     final result = await Future.any([
@@ -64,7 +77,7 @@ final class JapaneseReadingService {
   }
 
   Future<String> translate(String text, TranslationCancellation token) async {
-    JapaneseLookupRequest(text: text).validate();
+    JapaneseLookupRequest(text: text).validateTranslation();
     _check(token);
     _active.add(token);
     final id = 'study-${DateTime.now().microsecondsSinceEpoch}-${_sequence++}';
@@ -116,9 +129,9 @@ final class JapaneseReadingService {
     String text,
     TranslationCancellation token,
   ) async {
-    JapaneseLookupRequest(text: text).validate();
+    JapaneseLookupRequest(text: text).validateTranslation();
     _check(token);
-    final config = settings.value;
+    final config = _currentSettings();
     _active.add(token);
     TranslationProvider? provider;
     void Function()? unsubscribe;
@@ -154,13 +167,58 @@ final class JapaneseReadingService {
     }
   }
 
+  /// Plain text AI translation shares the existing endpoint, selected model,
+  /// user prompt and destination-scoped key. It does not invoke OCR or include
+  /// EPUB filenames, anchors, surrounding text or vocabulary metadata.
+  Future<String> translateAi(String text, TranslationCancellation token) async {
+    JapaneseLookupRequest(text: text).validateTranslation();
+    _check(token);
+    final config = _currentSettings();
+    if (!config.onlineConfigured) {
+      throw const TranslationFailure(
+        'configuration',
+        '请先配置 DeepSeek 或其他 AI 服务。',
+      );
+    }
+    _active.add(token);
+    TranslationProvider? provider;
+    void Function()? unsubscribe;
+    try {
+      final key = await _wait(
+        credentials.readSecret(config.credentialReference),
+        token,
+      );
+      if (key == null || key.trim().isEmpty) {
+        throw const TranslationFailure('configuration', '请在 AI 服务设置中填写密钥。');
+      }
+      final created = translationFactory(config, key);
+      provider = created;
+      unsubscribe = token.onCancel(created.close);
+      final result = await _wait(
+        created.translate([
+          TranslationText('selection', text),
+        ], cancellation: token),
+        token,
+      );
+      final translated = result['selection'];
+      if (translated == null || translated.trim().isEmpty) {
+        throw const TranslationFailure('response', 'AI 服务没有返回所选正文的译文。');
+      }
+      return translated;
+    } finally {
+      unsubscribe?.call();
+      provider?.close();
+      _active.remove(token);
+    }
+  }
+
   Future<JapanesePhraseExplanation> explain(
     JapaneseLookupRequest request,
     TranslationCancellation token,
   ) async {
     request.validate();
     _check(token);
-    final config = settings.value;
+    final config = _currentSettings();
     if (!config.onlineConfigured) {
       throw const TranslationFailure(
         'configuration',

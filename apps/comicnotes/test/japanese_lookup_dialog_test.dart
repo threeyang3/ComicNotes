@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes/features/translation/japanese_lookup_dialog.dart';
+import 'package:comicnotes/features/translation/translation_settings.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -265,6 +266,216 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(saves, 0);
   });
+
+  testWidgets(
+    'shared preferred provider is primary and all actions stay idle on open',
+    (tester) async {
+      final calls = <String>[];
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: '静かな朝だった。',
+          allowParagraph: true,
+          preferredProvider: () => ReadingTranslationProvider.online,
+          translate: (_, _) async {
+            calls.add('apple');
+            return '系统译文';
+          },
+          translateDeepL: (_, _) async {
+            calls.add('deepl');
+            return 'DeepL 译文';
+          },
+          translateAi: (_, _) async {
+            calls.add('ai');
+            return 'AI 译文';
+          },
+          onSave: (_, _) => '已保存',
+        ),
+      );
+      expect(calls, isEmpty);
+      expect(
+        tester.widget(find.byKey(const ValueKey('japanese-ai-translate'))),
+        isA<FilledButton>(),
+      );
+      expect(find.text('沿用默认翻译：AI 服务。也可单次选用其他服务。'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('japanese-ai-translate')));
+      await tester.pumpAndSettle();
+      expect(calls, ['ai']);
+      expect(_field(tester, 'japanese-query-translation').text, 'AI 译文');
+      await _close(tester);
+    },
+  );
+
+  testWidgets(
+    'long selected paragraphs translate and save notes without truncation or vocabulary writes',
+    (tester) async {
+      final paragraph = '${'静かな朝だった。' * 400}😀';
+      final translated = <String>[];
+      final noted = <(JapaneseLookupRequest, JapanesePhraseExplanation)>[];
+      var saves = 0;
+      var explanations = 0;
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: paragraph,
+          allowParagraph: true,
+          translateAi: (text, _) async {
+            translated.add(text);
+            return '那是一个安静的早晨。';
+          },
+          explain: (_, _) async {
+            explanations++;
+            return const JapanesePhraseExplanation(translation: '不应发送');
+          },
+          onSave: (_, _) {
+            saves++;
+            return '已保存';
+          },
+          onSaveNote: (request, result) {
+            noted.add((request, result));
+            return true;
+          },
+        ),
+      );
+      expect(_field(tester, 'japanese-query-term').text, paragraph);
+      expect(translated, isEmpty);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('japanese-ai-translate')),
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-ai-translate')));
+      await tester.pumpAndSettle();
+      expect(translated, [paragraph]);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('japanese-ai-explain')),
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-ai-explain')));
+      await tester.pumpAndSettle();
+      expect(explanations, 0);
+      expect(find.textContaining('1–1000'), findsOneWidget);
+      expect(_field(tester, 'japanese-query-term').text, paragraph);
+      expect(_field(tester, 'japanese-query-translation').text, '那是一个安静的早晨。');
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save')));
+      await tester.pumpAndSettle();
+      expect(saves, 0);
+      expect(find.textContaining('1–2000'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save-note')));
+      await tester.pumpAndSettle();
+      expect(noted.single.$1.text, paragraph);
+      expect(noted.single.$2.translation, '那是一个安静的早晨。');
+      expect(find.text('已保存到文字笔记。'), findsOneWidget);
+      expect(saves, 0);
+      await _close(tester);
+    },
+  );
+
+  testWidgets(
+    'oversized original is retained and rejected before translation or note save',
+    (tester) async {
+      final paragraph = '日' * 8193;
+      var translations = 0;
+      var notes = 0;
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: paragraph,
+          allowParagraph: true,
+          translateAi: (_, _) async {
+            translations++;
+            return '不应翻译';
+          },
+          onSave: (_, _) => '不应收藏',
+          onSaveNote: (_, _) {
+            notes++;
+            return true;
+          },
+        ),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('japanese-ai-translate')),
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-ai-translate')));
+      await tester.pumpAndSettle();
+      expect(translations, 0);
+      expect(_field(tester, 'japanese-query-term').text, paragraph);
+      expect(find.textContaining('1–8192'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save-note')));
+      await tester.pumpAndSettle();
+      expect(notes, 0);
+      await _close(tester);
+    },
+  );
+
+  testWidgets(
+    'note editor cancellation or write failure keeps editable results for retry',
+    (tester) async {
+      var attempts = 0;
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: '静かな朝だった。',
+          allowParagraph: true,
+          onSave: (_, _) => '已收藏',
+          onSaveNote: (_, result) {
+            expect(result.translation, '手动修订的译文');
+            attempts++;
+            if (attempts == 1) return false;
+            if (attempts == 2) throw StateError('test storage failure');
+            return true;
+          },
+        ),
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('japanese-query-translation')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('japanese-query-translation')),
+        '手动修订的译文',
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save-note')));
+      await tester.pumpAndSettle();
+      expect(find.text('已取消保存，查询结果仍保留。'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save-note')));
+      await tester.pumpAndSettle();
+      expect(find.text('文字笔记未能保存，查询结果仍保留，请重试。'), findsOneWidget);
+      expect(_field(tester, 'japanese-query-translation').text, '手动修订的译文');
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save-note')));
+      await tester.pumpAndSettle();
+      expect(find.text('已保存到文字笔记。'), findsOneWidget);
+      expect(attempts, 3);
+      await _close(tester);
+    },
+  );
+
+  testWidgets(
+    'editing a paragraph cancels plain AI translation and rejects late text',
+    (tester) async {
+      final pending = Completer<String>();
+      TranslationCancellation? token;
+      await _open(
+        tester,
+        JapaneseLookupDialog(
+          text: '前の段落。',
+          allowParagraph: true,
+          translateAi: (_, cancellation) {
+            token = cancellation;
+            return pending.future;
+          },
+          onSave: (_, _) => '已保存',
+        ),
+      );
+      await tester.tap(find.byKey(const ValueKey('japanese-ai-translate')));
+      await tester.pump();
+      await tester.enterText(
+        find.byKey(const ValueKey('japanese-query-term')),
+        '次の段落。',
+      );
+      pending.complete('旧段落的译文');
+      await tester.pumpAndSettle();
+      expect(token!.isCancelled, isTrue);
+      expect(_field(tester, 'japanese-query-translation').text, isEmpty);
+      await _close(tester);
+    },
+  );
 }
 
 TextEditingController _field(WidgetTester tester, String key) =>

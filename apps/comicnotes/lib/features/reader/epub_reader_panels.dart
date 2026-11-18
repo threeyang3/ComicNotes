@@ -295,6 +295,11 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
         onPressed: () => _changeSettings(const EpubReaderSettings()),
         child: const Text('恢复默认排版'),
       ),
+      if (_studyAvailable) ...[
+        const SizedBox(height: 12),
+        const Divider(),
+        _studyControls(),
+      ],
     ],
   );
 

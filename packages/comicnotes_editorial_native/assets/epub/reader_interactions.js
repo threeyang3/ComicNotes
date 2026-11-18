@@ -246,10 +246,53 @@
       selectionOwner = value ? owner : null;
       options.emit("selection", value);
     }
+    function isRubyAnnotation(node) {
+      return node && node.nodeType === 1 && ["rt", "rp"].includes(node.localName);
+    }
+    function selectionText(range) {
+      const common = range.commonAncestorContainer;
+      // Keep the original DOM and Range for EPUB.js CFI/highlight positioning.
+      // Plain-text reading aids must not interleave furigana with its base text.
+      if (closest(common, isRubyAnnotation)) return {text:"", cfiRange:range};
+      const filter = hostWindow.NodeFilter;
+      let visited = 0, characters = 0;
+      let firstText = null, lastText = null;
+      const walker = common.nodeType === 3 ? null : common.ownerDocument.createTreeWalker(
+        common, filter.SHOW_ELEMENT | filter.SHOW_TEXT, {
+          acceptNode(node) {
+            if (++visited > 65536) throw new Error("Selection DOM exceeds limit");
+            if (!range.intersectsNode(node)) return filter.FILTER_REJECT;
+            return node.nodeType === 3 ? filter.FILTER_ACCEPT : filter.FILTER_SKIP;
+          }
+        });
+      const parts = [];
+      for (let node = walker ? walker.nextNode() : common; node; node = walker ? walker.nextNode() : null) {
+        const start = node === range.startContainer ? range.startOffset : 0;
+        const end = node === range.endContainer ? range.endOffset : node.length;
+        if (end <= start) continue;
+        firstText = firstText || node; lastText = node;
+        if (closest(node, isRubyAnnotation)) continue;
+        characters += end - start;
+        // Reject the entire selection before allocating an oversized piece;
+        // never submit a truncated paragraph while retaining its full CFI.
+        if (characters > 8192) throw new Error("Selection text exceeds limit");
+        parts.push(node.data.slice(start, end));
+      }
+      let cfiRange = range;
+      if (firstText && lastText && (range.startContainer.nodeType !== 3 || range.endContainer.nodeType !== 3)) {
+        // EPUB.js loses trailing text for some element-offset boundaries (such
+        // as selecting a whole paragraph). Canonicalize an equivalent textual
+        // range in the original DOM; never mutate the native selection itself.
+        cfiRange = range.cloneRange();
+        if (range.startContainer.nodeType !== 3) cfiRange.setStart(firstText, 0);
+        if (range.endContainer.nodeType !== 3) cfiRange.setEnd(lastText, lastText.length);
+      }
+      return {text:parts.join(""), cfiRange};
+    }
     function textEdge(node, before) {
       if (!node) return null;
       if (node.nodeType === 3) return node;
-      if (node.nodeType === 1 && node.hasAttribute("data-manjian-popup-note")) return null;
+      if (node.nodeType === 1 && (isRubyAnnotation(node) || node.hasAttribute("data-manjian-popup-note"))) return null;
       const children = Array.from(node.childNodes);
       if (before) children.reverse();
       for (const child of children) { const found = textEdge(child, before); if (found) return found; }
@@ -267,18 +310,25 @@
       return null;
     }
     function contextText(container, offset, before, root) {
-      let text = "", node = container;
-      if (container.nodeType === 3) text = before ? container.data.slice(0, offset).slice(-128) : container.data.slice(offset, offset + 128);
-      else {
-        const child = container.childNodes[before ? offset - 1 : offset];
-        if (child) {
-          node = textEdge(child, before) || child;
-          if (node.nodeType === 3) text = before ? node.data.slice(-128) : node.data.slice(0, 128);
+      const annotation = closest(container, isRubyAnnotation);
+      let text = "", node = annotation || container;
+      if (!annotation) {
+        if (container.nodeType === 3) text = before ? container.data.slice(Math.max(0, offset - 128), offset) : container.data.slice(offset, offset + 128);
+        else {
+          const child = container.childNodes[before ? offset - 1 : offset];
+          if (child) {
+            node = textEdge(child, before) || child;
+            if (node.nodeType === 3) text = before ? node.data.slice(-128) : node.data.slice(0, 128);
+          }
         }
       }
       while (text.length < 128 && (node = adjacentText(node, before, root))) {
-        text = before ? (node.data + text).slice(-128) : (text + node.data).slice(0, 128);
+        text = before ? (node.data.slice(-128) + text).slice(-128) : (text + node.data.slice(0, 128)).slice(0, 128);
       }
+      // Bounds are UTF-16 units; do not leave half an emoji or rare kanji at
+      // the retained outer edge. Trim after traversal so context stays contiguous.
+      if (before && text.charCodeAt(0) >= 0xDC00 && text.charCodeAt(0) <= 0xDFFF) return text.slice(1);
+      if (!before && text.charCodeAt(text.length - 1) >= 0xD800 && text.charCodeAt(text.length - 1) <= 0xDBFF) return text.slice(0, -1);
       return text;
     }
     function selectionChanged(contents) {
@@ -291,11 +341,12 @@
         }
         const range = selected.getRangeAt(0);
         const root = contents.content || contents.document.body;
-        const text = range.toString();
-        if (!root.contains(range.commonAncestorContainer) || !text.trim() || text.length > 8192) {
+        if (!root.contains(range.commonAncestorContainer)) { setSelection(null); return; }
+        const {text, cfiRange} = selectionText(range);
+        if (!text.trim()) {
           setSelection(null); return;
         }
-        const cfi = contents.cfiFromRange(range);
+        const cfi = contents.cfiFromRange(cfiRange);
         if (cfi.length > 8192 || !new hostWindow.ePub.CFI(cfi).range) { setSelection(null); return; }
         const section = sectionFor(contents);
         setSelection({cfi, href: options.archiveHref(section.url), text,

@@ -3,6 +3,8 @@ import '../notes/note_attachments.dart';
 import '../translation/translation_dialog.dart';
 import '../translation/translation_session.dart';
 import '../translation/translation_settings.dart';
+import '../translation/vocabulary_dialog.dart';
+import '../translation/vocabulary_source.dart';
 import '../editorial/editorial_dialog.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_session.dart';
@@ -102,6 +104,26 @@ class ReaderLauncher {
         )
       : target.preferred(current, remembered: remembered);
 
+  /// Open a saved text selection as a separate lookup route. Back returns to
+  /// the caller's exact reading position and any existing draft stays mounted.
+  Future<void> openVocabularySource(
+    BuildContext context,
+    VocabularyEntry vocabulary,
+  ) async {
+    if (!context.mounted) return;
+    try {
+      final target = resolveVocabularyTextSource(catalog, vocabulary);
+      await open(
+        context,
+        target.entry.document.id,
+        targetTextAnchor: target.anchor,
+        lookupOnly: true,
+      );
+    } on VocabularySourceUnavailable catch (error) {
+      if (context.mounted) _message(context, error.message);
+    }
+  }
+
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -133,7 +155,10 @@ class ReaderLauncher {
         (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
-      if (active() && (targetPageId != null || targetAnnotation != null)) {
+      if (active() && targetTextAnchor != null) {
+        _message(context, '原书已不在当前资料库中，收藏的文字和笔记仍然保留。');
+      } else if (active() &&
+          (targetPageId != null || targetAnnotation != null)) {
         _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
       } else if (active() && targetPageIndex != null) {
         _message(context, '这章所属的卷册已不在当前书库。');
@@ -852,7 +877,7 @@ class ReaderLauncher {
           (targetTextAnchor.documentId != document.id ||
               targetTextAnchor.fingerprint != document.fingerprint ||
               publication == null)) {
-        throw const ReaderSourceUnavailable('这则文字笔记的原文件版本已变化。摘录仍保留，未跳到其他版本。');
+        throw const ReaderSourceUnavailable('收藏文字的原文件版本已变化。摘录仍保留，未跳到其他版本。');
       }
       final firstChapter = publication == null
           ? 0
@@ -1205,6 +1230,32 @@ class ReaderLauncher {
           title: entry.publication.title,
           stateStore: preferences?.epub,
           lightNovels: lightNovels,
+          translationSettings: catalog is SqliteLibraryCatalog
+              ? volume.translationSettings ??=
+                    TranslationSettingsStore.forPreferencesFile(
+                      preferences?.file,
+                    )
+              : null,
+          vocabulary: catalog is SqliteLibraryCatalog
+              ? (catalog as SqliteLibraryCatalog).vocabulary
+              : null,
+          // A study/configuration dialog covers the route without invalidating
+          // it. The EPUB screen also guards its own lifecycle and generation.
+          isCurrent: () =>
+              context.mounted && ModalRoute.of(context)?.isActive == true,
+          onOpenVocabulary: catalog is SqliteLibraryCatalog
+              ? () async {
+                  if (!isCurrentVolume()) return;
+                  await showVocabularyDialog(
+                    context,
+                    store: (catalog as SqliteLibraryCatalog).vocabulary,
+                    onOpenSource: (vocabulary) async {
+                      if (!context.mounted || !isCurrentVolume()) return;
+                      await openVocabularySource(context, vocabulary);
+                    },
+                  );
+                }
+              : null,
           seriesId: entry.series.id,
           publicationId: entry.publication.id,
           initialTextAnchor: volume.targetTextAnchor,
@@ -1222,10 +1273,13 @@ class ReaderLauncher {
           onContinueReading: () {
             volume.recordProgress = true;
             activity?.setReadingEnabled(true);
+            preferences?.rememberLastRead(entry.document.id.value);
           },
           onReady: () {
             activity?.markFrameReady();
-            preferences?.rememberLastRead(entry.document.id.value);
+            if (volume.recordProgress) {
+              preferences?.rememberLastRead(entry.document.id.value);
+            }
           },
           onPaused: (paused) => activity?.setReaderPaused(paused),
           onPreviousVolume: onPrevious,
@@ -1809,6 +1863,7 @@ class _ReaderVolume {
   final QuarkReaderPreviewDocument? preview;
   final bool resumeTextPosition;
   final LightNovelTextAnchor? targetTextAnchor;
+  TranslationSettingsStore? translationSettings;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};

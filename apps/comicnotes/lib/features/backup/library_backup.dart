@@ -34,6 +34,9 @@ class LibraryBackup {
     _databaseFile,
     'reader-preferences.json',
     'app-preferences.json',
+    // Comic and EPUB readers share these provider/model/prompt preferences.
+    // API credentials stay in Keychain and are never part of this file.
+    'translation-settings.json',
     LightNovelStore.fileName,
     SavedNoteViews.fileName,
     NotePublicationStore.fileName,

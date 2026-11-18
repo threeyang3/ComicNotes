@@ -116,6 +116,8 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 
 文字 EPUB 是新增源码能力，需使用包含此变更的 Mac／iPad 构建。字体、行距、页边距、分页／滚动、主题、目录和文字书签可在独立阅读界面调整。精确文字位置与书签目前保存在本机；原生编译、实机体验与安装包增量见[验收状态](docs/validation/epub-reflow-20261118.md)。
 
+轻小说模块提供系列书架、卷册译本与文字笔记。日文 EPUB 可在「文字与排版」中按需开启阅读辅助，直接选字翻译、查询词句、加入生词本并返回原文；它复用漫画的翻译服务、提示词、密钥与词句资料。[轻小说模块](docs/guide/light-novel-module.md) · [日语阅读辅助](docs/guide/japanese-translation.md#epub-轻小说日语阅读辅助)
+
 ## 数据、同步与更新
 
 应用程序与资料目录分开存放。正常覆盖同一身份的应用包，通常不会覆盖资料库；**测试阶段仍应在升级前备份，保留旧包，并按随包说明操作**。签名或应用身份变化可能影响资料路径及 Keychain 访问，不能把换包写成无条件无风险。
@@ -131,6 +133,7 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 | Mac 与 iPad 安装、首次使用、覆盖更新 | [开始使用](docs/guide/getting-started.md) |
 | 书库整理、阅读模式、批量操作 | [书库与阅读](docs/guide/library-and-reading.md) |
 | EPUB 字体重排、目录、文字位置与书签 | [EPUB 文字阅读](docs/guide/epub-reading.md) |
+| 漫画与轻小说的日语翻译、词句学习及生词本 | [日语阅读辅助](docs/guide/japanese-translation.md) |
 | 可选的完整封面详情、横向卷册与馆藏筛选 | [媒体库与沉浸详情](docs/guide/media-library-and-cinematic-detail.md) |
 | 日文框选／整页识别、原译对照与人工修订 | [日文漫画对照阅读（第一期）](docs/guide/japanese-translation.md) |
 | 聚合目录、章节编辑与卷册元数据 | [聚合目录与卷册元数据](docs/guide/metadata-and-chapters.md) |
