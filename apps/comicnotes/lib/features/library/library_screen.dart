@@ -3287,7 +3287,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     } finally {
       backgroundClosed = true;
       backgroundUri.dispose();
-      await backgrounds?.dispose();
+      unawaited(backgrounds?.dispose());
       if (identical(_seriesRoute, route)) _seriesRoute = null;
     }
     if (selected != null && mounted && navigation == _navigation) {
