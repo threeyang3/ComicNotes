@@ -1,10 +1,13 @@
 import 'dart:typed_data';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes/features/library/library_sidebar.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
+import 'package:comicnotes/features/library/shelf_grid.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -76,6 +79,108 @@ Future<void> _style(WidgetTester tester, String label) async {
 }
 
 void main() {
+  testWidgets(
+    'media browsing keeps the original home and library destinations independent',
+    (tester) async {
+      _viewport(tester, const Size(1200, 1000));
+      final original = [_entry(1), _entry(3, read: true)];
+      final catalog = MemoryLibraryCatalog(original)
+        ..setWantToRead(_seriesId, true);
+      final preferences = AppPreferencesStore()..setLibraryCoverWidth(200);
+      addTearDown(preferences.dispose);
+      var opens = 0;
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: preferences,
+          openDocument: (id) async {
+            opens++;
+            return _Pages(id);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final home = find.byType(LibraryHome);
+      Finder sidebar(String label) => find.descendant(
+        of: find.byType(LibrarySidebar),
+        matching: find.text(label),
+      );
+      expect(preferences.value.startupPage, AppStartupPage.home);
+      expect(home, findsOneWidget);
+      expect(find.byType(MediaLibraryScreen), findsNothing);
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.coverShelves);
+
+      preferences
+        ..setHomeLayout(HomeLayout.readingFocus)
+        ..setHomeCoverWidth(128);
+      await tester.pumpAndSettle();
+      final recentPoster = find.byKey(
+        const ValueKey('home-recent-added:cinematic-library-series'),
+      );
+      final originalPosterWidth = tester.getSize(recentPoster).width;
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
+      expect(tester.widget<LibraryHome>(home).coverWidth, 128);
+
+      await _tap(tester, sidebar('媒体库'));
+      expect(home, findsNothing);
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      final mediaPoster = find.byKey(
+        const ValueKey('media-poster-cinematic-library-series'),
+      );
+      final originalMediaWidth = tester.getSize(mediaPoster).width;
+      await _tap(tester, find.byTooltip('媒体库封面尺寸'));
+      await _tap(
+        tester,
+        find.ancestor(
+          of: find.text('特大封面'),
+          matching: find.byType(CheckedPopupMenuItem<double>),
+        ),
+      );
+      expect(preferences.value.mediaLibraryCoverWidth, 240);
+      expect(
+        tester.getSize(mediaPoster).width,
+        greaterThan(originalMediaWidth),
+      );
+
+      await _tap(tester, sidebar('主页'));
+      expect(home, findsOneWidget);
+      expect(find.byType(MediaLibraryScreen), findsNothing);
+      expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
+      expect(tester.widget<LibraryHome>(home).coverWidth, 128);
+      expect(
+        tester.getSize(recentPoster).width,
+        closeTo(originalPosterWidth, .01),
+      );
+      expect(
+        find.byKey(
+          const ValueKey('home-reading-feature:cinematic-library-series'),
+        ),
+        findsOneWidget,
+      );
+      for (final label in ['继续阅读', '欲读清单', '最近加入']) {
+        expect(
+          find.descendant(of: home, matching: find.text(label)),
+          findsWidgets,
+        );
+      }
+
+      await _tap(tester, sidebar('全部'));
+      expect(home, findsNothing);
+      expect(find.byType(MediaLibraryScreen), findsNothing);
+      expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 200);
+      expect(preferences.value.homeLayout, HomeLayout.readingFocus);
+      expect(preferences.value.homeCoverWidth, 128);
+      expect(preferences.value.libraryCoverWidth, 200);
+      expect(preferences.value.mediaLibraryCoverWidth, 240);
+      expect(catalog.entries, original);
+      expect(opens, 0, reason: 'Browsing destinations must not open comics');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets(
     'cinematic detail preserves edition filtering, paging and classic layout',
     (tester) async {

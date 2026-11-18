@@ -57,8 +57,13 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(ComicCover), findsOneWidget);
-          final cover = tester.widget<ComicCover>(find.byType(ComicCover));
+          expect(find.byType(ComicCover), findsNWidgets(2));
+          final cover = tester.widget<ComicCover>(
+            find.descendant(
+              of: _foreground(),
+              matching: find.byType(ComicCover),
+            ),
+          );
           expect(cover.fit, BoxFit.contain);
           expect(cover.adaptiveHeight, isTrue);
           final artwork = tester.getRect(
@@ -244,8 +249,12 @@ void main() {
           ),
         ),
       );
-      await _resolveImage(tester);
-      final render = tester.renderObject<RenderImage>(find.byType(RawImage));
+      final foregroundImage = find.descendant(
+        of: _foreground(),
+        matching: find.byType(RawImage),
+      );
+      await _resolveImage(tester, image: foregroundImage);
+      final render = tester.renderObject<RenderImage>(foregroundImage);
       final aspect = sourceWidth / sourceHeight;
       final decoded = render.image!;
       expect(render.fit, BoxFit.contain);
@@ -264,7 +273,10 @@ void main() {
       }
       expect(decoded.width, lessThanOrEqualTo(256));
       expect(decoded.height, lessThanOrEqualTo(384));
-      expect(find.byType(ComicCover), findsOneWidget);
+      expect(
+        find.descendant(of: _foreground(), matching: find.byType(ComicCover)),
+        findsOneWidget,
+      );
       expect(
         tester.getSize(find.byType(SeriesCinematicHero)).height,
         lessThan(aspect < 1 ? 400 : 320),
@@ -385,14 +397,16 @@ SeriesSummary _summary({Uri? cover}) {
   ]).single;
 }
 
-Future<void> _resolveImage(WidgetTester tester) async {
+Finder _foreground() => find.byKey(const ValueKey('series-cinematic-artwork'));
+
+Future<void> _resolveImage(WidgetTester tester, {Finder? image}) async {
+  final target = image ?? find.byType(RawImage);
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 100; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
       await tester.pump();
-      final image = find.byType(RawImage);
-      if (image.evaluate().isNotEmpty &&
-          tester.renderObject<RenderImage>(image).image != null) {
+      if (target.evaluate().isNotEmpty &&
+          tester.renderObject<RenderImage>(target).image != null) {
         return;
       }
     }

@@ -7,6 +7,7 @@ import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
+import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
@@ -42,42 +43,78 @@ void main() {
 
   setUpAll(_loadPreviewFonts);
 
-  testWidgets(
-    'dark cinematic detail renders the real series route',
-    (tester) async {
-      final fixture = await _mount(tester, ThemeMode.dark);
-      await _tap(tester, find.text('媒体库'));
-      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
-      await _settleCovers(tester);
+  for (final (theme, label) in [
+    (ThemeMode.dark, 'dark'),
+    (ThemeMode.light, 'light'),
+  ]) {
+    testWidgets(
+      '$label cinematic detail renders the real series route',
+      (tester) async {
+        final fixture = await _mount(tester, theme);
+        await _tap(tester, find.text('媒体库'));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('media-poster-preview-0')),
+        );
+        await _settleCovers(tester);
 
-      expect(find.byType(SeriesCinematicHero), findsOneWidget);
-      expect(find.byType(SeriesVolumeRail), findsOneWidget);
-      expect(
-        tester
-            .widget<SeriesDetailHeader>(find.byType(SeriesDetailHeader))
-            .summary
-            .series
-            .author,
-        _mainAuthor,
+        expect(find.byType(SeriesCinematicHero), findsOneWidget);
+        expect(find.byType(SeriesVolumeRail), findsOneWidget);
+        expect(
+          tester
+              .widget<SeriesDetailHeader>(find.byType(SeriesDetailHeader))
+              .summary
+              .series
+              .author,
+          _mainAuthor,
+        );
+        expect(
+          find.descendant(
+            of: find.byType(SeriesDetailHeader),
+            matching: find.textContaining('第 84 / 180 页'),
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('从北方的群山出发'), findsOneWidget);
+        expect(
+          tester
+              .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
+              .itemCount,
+          10,
+        );
+        expect(fixture.openCount, 0);
+        expect(fixture.metadata.calls, 0);
+        expect(tester.takeException(), isNull);
+        await _capture(tester, fixture.boundary, 'series-cinematic-$label.png');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  testWidgets(
+    'the original home remains a separate destination from the media library',
+    (tester) async {
+      final fixture = await _mount(
+        tester,
+        ThemeMode.light,
+        startupPage: AppStartupPage.home,
       );
-      expect(
-        find.descendant(
-          of: find.byType(SeriesDetailHeader),
-          matching: find.textContaining('第 84 / 180 页'),
-        ),
-        findsOneWidget,
-      );
-      expect(find.textContaining('从北方的群山出发'), findsOneWidget);
-      expect(
-        tester
-            .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
-            .itemCount,
-        10,
-      );
+      expect(find.byType(LibraryHome), findsOneWidget);
+      expect(find.byType(MediaLibraryScreen), findsNothing);
+      expect(find.text('继续阅读'), findsWidgets);
+      expect(find.text('最近加入'), findsOneWidget);
+      await _settleCovers(tester);
+      await _capture(tester, fixture.boundary, 'home-light.png');
+
+      await _tap(tester, find.text('媒体库'));
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      expect(find.byType(LibraryHome), findsNothing);
+      await _tap(tester, find.text('主页'));
+      expect(find.byType(LibraryHome), findsOneWidget);
+      expect(find.byType(MediaLibraryScreen), findsNothing);
       expect(fixture.openCount, 0);
       expect(fixture.metadata.calls, 0);
       expect(tester.takeException(), isNull);
-      await _capture(tester, fixture.boundary, 'series-cinematic-dark.png');
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
@@ -131,7 +168,11 @@ void main() {
   );
 }
 
-Future<_VisualFixture> _mount(WidgetTester tester, ThemeMode theme) async {
+Future<_VisualFixture> _mount(
+  WidgetTester tester,
+  ThemeMode theme, {
+  AppStartupPage startupPage = AppStartupPage.library,
+}) async {
   tester.view.physicalSize = _captureSize;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -142,6 +183,7 @@ Future<_VisualFixture> _mount(WidgetTester tester, ThemeMode theme) async {
     if (directory.existsSync()) directory.deleteSync(recursive: true);
   });
   final fixture = _VisualFixture(directory, theme);
+  fixture.preferences.setStartupPage(startupPage);
   addTearDown(fixture.dispose);
   addTearDown(() async {
     await tester.pumpWidget(const SizedBox.shrink());

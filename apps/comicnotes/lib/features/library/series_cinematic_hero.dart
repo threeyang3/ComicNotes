@@ -10,8 +10,8 @@ import 'library_macos_chrome.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
 
-/// A compact, cover-led introduction to the existing series detail screen.
-/// The complete book cover shares its original loader and bounded decoding;
+/// A complete book cover and compact information over a static artwork backdrop.
+/// The decoration shares the foreground cover's source and decode dimensions;
 /// reading and metadata actions remain owned by the caller through slots.
 class SeriesCinematicHero extends StatelessWidget {
   const SeriesCinematicHero({
@@ -60,6 +60,97 @@ class SeriesCinematicHero extends StatelessWidget {
         final sideBySide =
             available - coverWidth - gap >= 280 * math.max(1.0, scale);
         final hasArtwork = summary.publications.isNotEmpty;
+        final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
+        final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
+        final informationWidth = math.min(
+          720.0,
+          math.max(0.0, available - artworkWidth - gap),
+        );
+        // Keep the text on a calm surface while the unused right-hand area
+        // shows the artwork. This is a pair of ordinary gradient paints, not
+        // an image filter or a separate asset-generation pipeline.
+        final protectedEnd = sideBySide
+            ? ((inset + artworkWidth + gap + informationWidth) / width).clamp(
+                .45,
+                .90,
+              )
+            : .90;
+        final dark = Theme.of(context).brightness == Brightness.dark;
+
+        Widget backdrop() => Positioned.fill(
+          child: ClipRect(
+            key: const ValueKey('series-cinematic-background'),
+            child: IgnorePointer(
+              child: ExcludeSemantics(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    FittedBox(
+                      fit: BoxFit.cover,
+                      alignment: const Alignment(0, -.5),
+                      child: SizedBox(
+                        width: artworkWidth,
+                        height: maximumArtworkHeight,
+                        child: ComicCover(
+                          key: ValueKey((
+                            summary.series.id,
+                            coverRefresh,
+                            'backdrop',
+                          )),
+                          document: selectedEntry!.document,
+                          title: summary.series.title,
+                          seriesCover: selectedArtwork,
+                          applyFolderCover: summary.series.coverUri == null,
+                          cache: covers,
+                          // Share the foreground request even on the first
+                          // cache miss. A cache-only sibling could finish with
+                          // null before the foreground has produced its image.
+                          cachedOnly: cachedOnly,
+                          priority: CoverPriority.foreground,
+                          showPlaceholder: false,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.topCenter,
+                        ),
+                      ),
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [
+                            palette.canvas.withValues(alpha: dark ? .97 : .98),
+                            palette.canvas.withValues(alpha: dark ? .90 : .94),
+                            palette.canvas.withValues(alpha: dark ? .35 : .45),
+                            palette.canvas.withValues(alpha: dark ? .12 : .22),
+                          ],
+                          stops: [
+                            0,
+                            protectedEnd,
+                            protectedEnd + (1 - protectedEnd) * .5,
+                            1,
+                          ],
+                        ),
+                      ),
+                    ),
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [
+                            palette.canvas.withValues(alpha: 0),
+                            palette.canvas.withValues(alpha: .08),
+                            palette.canvas,
+                          ],
+                          stops: const [0, .6, 1],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
 
         final artwork = hasArtwork
             ? SizedBox(
@@ -82,9 +173,9 @@ class SeriesCinematicHero extends StatelessWidget {
                         child: ExcludeSemantics(
                           child: ComicCover(
                             key: ValueKey((summary.series.id, coverRefresh)),
-                            document: seriesCoverEntry(summary).document,
+                            document: selectedEntry!.document,
                             title: summary.series.title,
-                            seriesCover: seriesArtworkUri(summary),
+                            seriesCover: selectedArtwork,
                             applyFolderCover: summary.series.coverUri == null,
                             cache: covers,
                             cachedOnly: cachedOnly,
@@ -144,7 +235,15 @@ class SeriesCinematicHero extends StatelessWidget {
                 children: [
                   artwork,
                   SizedBox(width: gap),
-                  Expanded(child: information()),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 720),
+                        child: information(),
+                      ),
+                    ),
+                  ),
                 ],
               )
             : Column(
@@ -170,9 +269,19 @@ class SeriesCinematicHero extends StatelessWidget {
               );
         return ColoredBox(
           color: palette.canvas,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(inset, CNSpace.lg, inset, CNSpace.lg),
-            child: content,
+          child: Stack(
+            children: [
+              if (hasArtwork && artworkWidth > 0) backdrop(),
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                  inset,
+                  CNSpace.lg,
+                  inset,
+                  CNSpace.lg,
+                ),
+                child: content,
+              ),
+            ],
           ),
         );
       },

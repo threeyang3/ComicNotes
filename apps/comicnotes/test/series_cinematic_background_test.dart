@@ -1,0 +1,318 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:comicnotes/features/covers/cover_cache.dart';
+import 'package:comicnotes/features/library/series_cinematic_hero.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+const _boundaryKey = ValueKey('cinematic-background-capture');
+
+void main() {
+  for (final dark in [false, true]) {
+    for (final ratio in [1.0, 2.0]) {
+      testWidgets(
+        'backdrop shares the decoded cover and visibly fades ($dark, DPR $ratio)',
+        (tester) async {
+          _viewport(tester, ratio);
+          final dir = (await tester.runAsync(
+            () => Directory.systemTemp.createTemp('manjian-backdrop-'),
+          ))!;
+          addTearDown(() async {
+            await _unmount(tester);
+            await dir.delete(recursive: true);
+          });
+          final file = (await tester.runAsync(
+            () => File('${dir.path}/artwork.png').writeAsBytes(_artworkBytes()),
+          ))!;
+          await tester.pumpWidget(_host(_summary(cover: file.uri), dark: dark));
+          await _waitForImages(tester);
+
+          final front = _image(tester, _foreground());
+          final back = _image(tester, _background());
+          expect(back.image!.isCloneOf(front.image!), isTrue);
+          expect(front.fit, BoxFit.contain);
+          expect(front.image!.width, lessThanOrEqualTo(ratio == 1 ? 256 : 448));
+          expect(
+            front.image!.height,
+            lessThanOrEqualTo(ratio == 1 ? 384 : 640),
+          );
+          expect(find.byType(BackdropFilter), findsNothing);
+          expect(find.byType(ImageFiltered), findsNothing);
+
+          // Verify actual pixels: the right side shows artwork, the text area
+          // remains subdued, and the bottom converges into the page canvas.
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(_boundaryKey),
+          );
+          await tester.runAsync(() async {
+            final picture = await boundary.toImage(pixelRatio: 1);
+            try {
+              final bytes = (await picture.toByteData(
+                format: ui.ImageByteFormat.rawRgba,
+              ))!.buffer.asUint8List();
+              final canvas = CNPalette.of(
+                tester.element(find.byType(SeriesCinematicHero)),
+              ).canvas;
+              final upperRight = _pixelDistance(
+                bytes,
+                picture.width,
+                (picture.width * .97).floor(),
+                (picture.height * .2).floor(),
+                canvas,
+              );
+              final textArea = _pixelDistance(
+                bytes,
+                picture.width,
+                (picture.width * .45).floor(),
+                (picture.height * .5).floor(),
+                canvas,
+              );
+              final bottom = _pixelDistance(
+                bytes,
+                picture.width,
+                (picture.width * .97).floor(),
+                picture.height - 2,
+                canvas,
+              );
+              expect(upperRight, greaterThan(75));
+              expect(textArea, lessThan(55));
+              expect(bottom, lessThan(12));
+            } finally {
+              picture.dispose();
+            }
+          });
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets('a first cover load fills both layers with one source request', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-backdrop-first-load-'),
+    ))!;
+    final allowSource = Completer<void>();
+    var opens = 0, reads = 0, closes = 0;
+    final cache = CoverCache(
+      directory: '${dir.path}/covers',
+      openDocument: (id) async {
+        opens++;
+        await allowSource.future;
+        return _CoverDocument(
+          id,
+          _artworkBytes(),
+          onRead: () => reads++,
+          onClose: () => closes++,
+        );
+      },
+    );
+    addTearDown(() async {
+      if (!allowSource.isCompleted) allowSource.complete();
+      await _unmount(tester);
+      await cache.dispose();
+      await dir.delete(recursive: true);
+    });
+    await tester.pumpWidget(_host(_summary(), covers: cache));
+    await tester.runAsync(() async {
+      for (var attempt = 0; attempt < 100 && opens == 0; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await tester.pump();
+      }
+    });
+    expect(opens, 1);
+    expect(find.byType(RawImage), findsNothing);
+    allowSource.complete();
+    await _waitForImages(tester);
+    expect(opens, 1);
+    expect(reads, 1);
+    expect(closes, 1);
+    expect(
+      _image(
+        tester,
+        _background(),
+      ).image!.isCloneOf(_image(tester, _foreground()).image!),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final error in [null, '解析失败']) {
+    testWidgets('decoration omits placeholder and preparation text ($error)', (
+      tester,
+    ) async {
+      _viewport(tester, 1);
+      await tester.pumpWidget(
+        _host(_summary(pageCount: 0, preparationError: error)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(error == null ? '正在准备' : '解析失败 · 点击重试'), findsOneWidget);
+      expect(
+        find.descendant(of: _background(), matching: find.byType(Text)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: _background(),
+          matching: find.byType(CNPosterPlaceholder),
+        ),
+        findsNothing,
+      );
+      expect(find.byType(RawImage), findsNothing);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    });
+  }
+}
+
+void _viewport(WidgetTester tester, double ratio) {
+  tester.view.devicePixelRatio = ratio;
+  tester.view.physicalSize = Size(1400 * ratio, 900 * ratio);
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Widget _host(SeriesSummary summary, {bool dark = false, CoverCache? covers}) =>
+    MaterialApp(
+      theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+        platform: TargetPlatform.macOS,
+      ),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: RepaintBoundary(
+            key: _boundaryKey,
+            child: SeriesCinematicHero(
+              summary: summary,
+              covers: covers,
+              header: const Text('作品名称与阅读操作'),
+              synopsis: const Text('完整漫画封面保留，背景只承担静态装饰。'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+Finder _foreground() => find.byKey(const ValueKey('series-cinematic-artwork'));
+Finder _background() =>
+    find.byKey(const ValueKey('series-cinematic-background'));
+
+RenderImage _image(WidgetTester tester, Finder scope) =>
+    tester.renderObject<RenderImage>(
+      find.descendant(of: scope, matching: find.byType(RawImage)),
+    );
+
+Future<void> _waitForImages(WidgetTester tester) async {
+  await tester.runAsync(() async {
+    for (var attempt = 0; attempt < 200; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await tester.pump();
+      final images = find.byType(RawImage);
+      if (images.evaluate().length == 2 &&
+          tester
+              .renderObjectList<RenderImage>(images)
+              .every((value) => value.image != null)) {
+        return;
+      }
+    }
+    fail('Foreground and backdrop did not finish loading');
+  });
+  await tester.pumpAndSettle();
+}
+
+Future<void> _unmount(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  PaintingBinding.instance.imageCache.clear();
+  PaintingBinding.instance.imageCache.clearLiveImages();
+}
+
+Uint8List _artworkBytes() => img.encodePng(
+  img.fill(
+    img.Image(width: 600, height: 900),
+    color: img.ColorRgb8(30, 160, 200),
+  ),
+);
+
+int _pixelDistance(Uint8List bytes, int width, int x, int y, Color other) {
+  final offset = (y * width + x) * 4;
+  final color = other.toARGB32();
+  return (bytes[offset] - ((color >> 16) & 255)).abs() +
+      (bytes[offset + 1] - ((color >> 8) & 255)).abs() +
+      (bytes[offset + 2] - (color & 255)).abs();
+}
+
+SeriesSummary _summary({
+  Uri? cover,
+  int pageCount = 1,
+  String? preparationError,
+}) => summarizeSeries([
+  LibraryEntry(
+    series: Series(
+      id: const SeriesId('background-series'),
+      title: '漫画背景',
+      coverUri: cover,
+    ),
+    publication: const Publication(
+      id: PublicationId('background-volume'),
+      seriesId: SeriesId('background-series'),
+      title: '第 1 卷',
+    ),
+    document: Document(
+      id: const DocumentId('background-document'),
+      format: DocumentFormat.cbz,
+      pageCount: pageCount,
+      preparationError: preparationError,
+    ),
+  ),
+]).single;
+
+class _CoverDocument extends ComicDocument {
+  _CoverDocument(
+    this.id,
+    this.bytes, {
+    required this.onRead,
+    required this.onClose,
+  });
+
+  @override
+  final DocumentId id;
+  final Uint8List bytes;
+  final VoidCallback onRead, onClose;
+  @override
+  String get fingerprint => 'background-fixture';
+  @override
+  List<ComicPage> get pages => [
+    ComicPage(
+      id: const PageId('background-page'),
+      index: 0,
+      locator: SourcePageLocator(
+        entryName: 'cover.png',
+        entryOccurrence: 0,
+        archiveOrder: 0,
+        uncompressedSize: bytes.length,
+        crc32: 0,
+      ),
+      size: bytes.length,
+    ),
+  ];
+  @override
+  List<DocumentPage> get documentPages => const [];
+  @override
+  Future<Uint8List> readPage(int index) async {
+    onRead();
+    return bytes;
+  }
+
+  @override
+  void close() => onClose();
+}
