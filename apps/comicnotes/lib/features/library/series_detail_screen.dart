@@ -117,8 +117,8 @@ class _SeriesDetailScreen extends StatelessWidget {
       onCropSeriesCover,
       onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
-  final ValueListenable<Uri?>? background;
-  final VoidCallback? onManageSeriesBackground;
+  final ValueListenable<SeriesBackgroundSelection>? background;
+  final ValueChanged<SeriesBackgroundPreviewBuilder>? onManageSeriesBackground;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
@@ -166,6 +166,11 @@ class _SeriesDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cinematic = _cinematic;
+    Size? workspaceViewport;
+    late SeriesBackgroundPreviewBuilder buildBackgroundPreview;
+    final manageBackground = onManageSeriesBackground == null
+        ? null
+        : () => onManageSeriesBackground!(buildBackgroundPreview);
     final coverCommands = [
       if (onChooseSeriesCover case final choose?)
         LibraryMenuCommand('选择系列封面…', CupertinoIcons.photo, choose),
@@ -177,7 +182,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           CupertinoIcons.arrow_counterclockwise,
           reset,
         ),
-      if (onManageSeriesBackground case final manage? when !cinematic)
+      if (manageBackground case final manage? when !cinematic)
         LibraryMenuCommand('作品背景…', CupertinoIcons.photo_on_rectangle, manage),
     ];
     void showCoverActions() => showLibraryActionPanel(
@@ -194,7 +199,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         CupertinoIcons.pencil,
         onEdit,
       ).item(menuContext),
-      if (onManageSeriesBackground case final manage?)
+      if (manageBackground case final manage?)
         LibraryMenuCommand(
           '作品背景…',
           CupertinoIcons.photo_on_rectangle,
@@ -317,13 +322,98 @@ class _SeriesDetailScreen extends StatelessWidget {
       );
     }
 
+    Widget detailHeader(
+      BuildContext context, {
+      required bool cinematic,
+      required bool compact,
+    }) {
+      final description = summary.series.description?.trim() ?? '';
+      final showSynopsis =
+          description.isNotEmpty &&
+          appPreferences.value.seriesDescriptionPosition !=
+              SeriesInfoPosition.hidden;
+      return SeriesDetailHeader(
+        headlineSize: cinematic ? (compact ? 26 : 30) : null,
+        metadataSummary: cinematic ? _readingMetadata(context) : null,
+        iconOnlySecondaryActions: cinematic,
+        synopsis: cinematic && showSynopsis
+            ? SeriesSynopsis(
+                description: description,
+                previewLines: 4,
+                showTitle: false,
+              )
+            : null,
+        readingContext: cinematic ? _lastRead(context) : null,
+        wantToRead: wantToRead,
+        onToggleWantToRead: onToggleWantToRead,
+        summary: summary,
+        onContinue: onContinue,
+        onStart: summary.publications.isEmpty
+            ? null
+            : () => onOpen(firstSeriesEntry(summary)),
+        fileAvailability: fileAvailability,
+        discovery: discovery,
+        onContextMenu: showContextMenu,
+        buildShelfMenu: (compact) => _shelfMenu(context, compact: compact),
+      );
+    }
+
+    Widget readingHero(Widget header, {bool cachedOnly = false}) =>
+        SeriesCinematicHero(
+          summary: summary,
+          covers: covers,
+          coverRefresh: coverRefresh,
+          header: header,
+          cachedOnly: cachedOnly,
+        );
+
+    Widget readingPage(
+      SeriesBackgroundSelection? selection,
+      Widget child, {
+      Uint8List? bytes,
+      bool cachedOnly = false,
+    }) => SeriesReadingBackdrop(
+      summary: summary,
+      covers: covers,
+      coverRefresh: coverRefresh,
+      backgroundSelection: selection,
+      backgroundBytes: bytes,
+      cachedOnly: cachedOnly,
+      child: child,
+    );
+
+    buildBackgroundPreview = (previewContext, selection, bytes) {
+      final viewport =
+          workspaceViewport ?? context.size ?? MediaQuery.sizeOf(context);
+      return SizedBox.fromSize(
+        size: viewport,
+        child: readingPage(
+          selection,
+          SingleChildScrollView(
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            child: readingHero(
+              detailHeader(
+                previewContext,
+                cinematic: true,
+                compact: viewport.width < 650,
+              ),
+              cachedOnly: true,
+            ),
+          ),
+          bytes: bytes,
+          cachedOnly: true,
+        ),
+      );
+    };
+
     final actions = cinematic
         ? [
             actionMenu(
               '更多操作',
               CupertinoIcons.ellipsis,
               (menuContext) => [
-                if (onManageSeriesBackground case final manage?)
+                if (manageBackground case final manage?)
                   LibraryMenuCommand(
                     '作品背景…',
                     CupertinoIcons.photo_on_rectangle,
@@ -409,33 +499,10 @@ class _SeriesDetailScreen extends StatelessWidget {
           final railInset = iPad ? 12.0 : 16.0;
           final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
           final description = summary.series.description?.trim() ?? '';
-          final showSynopsis =
-              description.isNotEmpty &&
-              preferences.seriesDescriptionPosition !=
-                  SeriesInfoPosition.hidden;
-          final headerContent = SeriesDetailHeader(
-            headlineSize: cinematic ? (compact ? 26 : 30) : null,
-            metadataSummary: cinematic ? _readingMetadata(context) : null,
-            iconOnlySecondaryActions: cinematic,
-            synopsis: cinematic && showSynopsis
-                ? SeriesSynopsis(
-                    description: description,
-                    previewLines: 4,
-                    showTitle: false,
-                  )
-                : null,
-            readingContext: cinematic ? _lastRead(context) : null,
-            wantToRead: wantToRead,
-            onToggleWantToRead: onToggleWantToRead,
-            summary: summary,
-            onContinue: onContinue,
-            onStart: summary.publications.isEmpty
-                ? null
-                : () => onOpen(firstSeriesEntry(summary)),
-            fileAvailability: fileAvailability,
-            discovery: discovery,
-            onContextMenu: showContextMenu,
-            buildShelfMenu: (compact) => _shelfMenu(context, compact: compact),
+          final headerContent = detailHeader(
+            context,
+            cinematic: cinematic,
+            compact: compact,
           );
           final header = SliverToBoxAdapter(child: headerContent);
           final resources = SliverToBoxAdapter(
@@ -722,14 +789,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                   key: const PageStorageKey('series-reading-scroll'),
                   controller: scrollController,
                   slivers: [
-                    SliverToBoxAdapter(
-                      child: SeriesCinematicHero(
-                        summary: summary,
-                        covers: covers,
-                        coverRefresh: coverRefresh,
-                        header: headerContent,
-                      ),
-                    ),
+                    SliverToBoxAdapter(child: readingHero(headerContent)),
                     SliverPadding(
                       padding: EdgeInsets.fromLTRB(
                         contentInset,
@@ -748,20 +808,13 @@ class _SeriesDetailScreen extends StatelessWidget {
                     ),
                   ],
                 );
-                Widget readingPage(Uri? uri, Widget content) =>
-                    SeriesReadingBackdrop(
-                      summary: summary,
-                      covers: covers,
-                      coverRefresh: coverRefresh,
-                      backgroundUri: uri,
-                      child: content,
-                    );
                 return background == null
                     ? readingPage(null, scroll)
-                    : ValueListenableBuilder<Uri?>(
+                    : ValueListenableBuilder<SeriesBackgroundSelection>(
                         valueListenable: background!,
                         child: scroll,
-                        builder: (_, uri, child) => readingPage(uri, child!),
+                        builder: (_, selection, child) =>
+                            readingPage(selection, child!),
                       );
               },
             );
@@ -899,78 +952,83 @@ class _SeriesDetailScreen extends StatelessWidget {
               child: SeriesWorkspaceShell(
                 key: ValueKey(summary.series.id),
                 initialPage: initialPage,
-                pageBuilder: (context, page, onSelected) => switch (page) {
-                  SeriesWorkspacePage.reading => volumePage(
-                    readingHome: true,
-                    workspace: true,
-                    onSelected: onSelected,
-                  ),
-                  SeriesWorkspacePage.resources => volumePage(
-                    readingHome: false,
-                    workspace: true,
-                    onSelected: onSelected,
-                  ),
-                  SeriesWorkspacePage.metadata => SeriesWorkspaceMetadata(
-                    summary: summary,
-                    onEdit: onEdit,
-                    covers: covers,
-                    discovery: discovery,
-                    appPreferences: appPreferences,
-                    relatedLinks: relatedLinks,
-                    onBrowseAuthor: onBrowseAuthor,
-                    onManageCover: coverCommands.isEmpty
-                        ? null
-                        : showCoverActions,
-                    onManageBackground: onManageSeriesBackground,
-                    sourceActions: actionMenu(
-                      '资料来源',
-                      CupertinoIcons.ellipsis,
-                      workMenuItems,
-                    ),
-                    coverRefresh: coverRefresh,
-                  ),
-                  SeriesWorkspacePage.activity => _SeriesDetailScrollView(
-                    builder: (scrollController) => SingleChildScrollView(
-                      key: const PageStorageKey('series-activity-scroll'),
-                      controller: scrollController,
-                      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 1000),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(
-                                '笔记与记录',
-                                style: CNTypography.titleLarge.copyWith(
-                                  color: palette.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              SeriesWorkspaceNotes(
-                                store: annotationStore,
-                                documentIds: annotationDocumentIds,
-                                changes: annotationChanges,
-                                onOpen: onOpenAnnotation,
-                              ),
-                              if (personalActivity != null) ...[
-                                const SizedBox(height: 24),
-                                Text(
-                                  '阅读与感受',
-                                  style: CNTypography.headline.copyWith(
-                                    color: palette.textPrimary,
+                pageBuilder: (context, page, onSelected) => LayoutBuilder(
+                  builder: (context, constraints) {
+                    workspaceViewport = constraints.biggest;
+                    return switch (page) {
+                      SeriesWorkspacePage.reading => volumePage(
+                        readingHome: true,
+                        workspace: true,
+                        onSelected: onSelected,
+                      ),
+                      SeriesWorkspacePage.resources => volumePage(
+                        readingHome: false,
+                        workspace: true,
+                        onSelected: onSelected,
+                      ),
+                      SeriesWorkspacePage.metadata => SeriesWorkspaceMetadata(
+                        summary: summary,
+                        onEdit: onEdit,
+                        covers: covers,
+                        discovery: discovery,
+                        appPreferences: appPreferences,
+                        relatedLinks: relatedLinks,
+                        onBrowseAuthor: onBrowseAuthor,
+                        onManageCover: coverCommands.isEmpty
+                            ? null
+                            : showCoverActions,
+                        onManageBackground: manageBackground,
+                        sourceActions: actionMenu(
+                          '资料来源',
+                          CupertinoIcons.ellipsis,
+                          workMenuItems,
+                        ),
+                        coverRefresh: coverRefresh,
+                      ),
+                      SeriesWorkspacePage.activity => _SeriesDetailScrollView(
+                        builder: (scrollController) => SingleChildScrollView(
+                          key: const PageStorageKey('series-activity-scroll'),
+                          controller: scrollController,
+                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 1000),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    '笔记与记录',
+                                    style: CNTypography.titleLarge.copyWith(
+                                      color: palette.textPrimary,
+                                    ),
                                   ),
-                                ),
-                                personalActivity!,
-                              ],
-                            ],
+                                  const SizedBox(height: 20),
+                                  SeriesWorkspaceNotes(
+                                    store: annotationStore,
+                                    documentIds: annotationDocumentIds,
+                                    changes: annotationChanges,
+                                    onOpen: onOpenAnnotation,
+                                  ),
+                                  if (personalActivity != null) ...[
+                                    const SizedBox(height: 24),
+                                    Text(
+                                      '阅读与感受',
+                                      style: CNTypography.headline.copyWith(
+                                        color: palette.textPrimary,
+                                      ),
+                                    ),
+                                    personalActivity!,
+                                  ],
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                },
+                    };
+                  },
+                ),
               ),
             )
           : summary.documents.isEmpty

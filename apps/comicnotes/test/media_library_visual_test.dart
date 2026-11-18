@@ -171,7 +171,8 @@ void main() {
                       .widget<SeriesReadingBackdrop>(
                         find.byType(SeriesReadingBackdrop),
                       )
-                      .backgroundUri !=
+                      .backgroundSelection
+                      ?.uri !=
                   null) {
                 return;
               }
@@ -183,7 +184,8 @@ void main() {
                 .widget<SeriesReadingBackdrop>(
                   find.byType(SeriesReadingBackdrop),
                 )
-                .backgroundUri,
+                .backgroundSelection
+                ?.uri,
             fixture.backgroundUri,
           );
         }
@@ -215,7 +217,11 @@ void main() {
             find.byKey(const ValueKey('series-metadata-manage-background')),
           );
           expect(find.text('恢复自动'), findsOneWidget);
+          await _settleCovers(tester, minimumCovers: 1);
+          await _capture(tester, fixture.boundary, 'artwork-picker-dark.png');
           await tester.tap(find.text('恢复自动'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('应用背景'));
           await tester.runAsync(() async {
             for (var attempt = 0; attempt < 200; attempt++) {
               await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -235,7 +241,8 @@ void main() {
                 .widget<SeriesReadingBackdrop>(
                   find.byType(SeriesReadingBackdrop),
                 )
-                .backgroundUri,
+                .backgroundSelection
+                ?.uri,
             isNull,
           );
           final saved = await tester.runAsync(() async {
@@ -263,6 +270,13 @@ void main() {
             fixture.boundary,
             'workspace-metadata-background-light.png',
           );
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('series-metadata-manage-background')),
+          );
+          await _settleCovers(tester, minimumCovers: 1);
+          await _capture(tester, fixture.boundary, 'artwork-picker-light.png');
+          await _tap(tester, find.text('关闭'));
         }
         expect(
           fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,

@@ -77,6 +77,7 @@ import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'series_cover_picker.dart';
 import 'series_background_picker.dart';
+import 'series_background_selection.dart';
 import 'series_background_store.dart';
 import 'resizable_sidebar.dart';
 import 'library_sidebar.dart';
@@ -3035,16 +3036,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
       null => null,
     };
-    final backgroundUri = ValueNotifier<Uri?>(null);
+    final backgroundSelection = ValueNotifier<SeriesBackgroundSelection>(
+      const SeriesBackgroundSelection(),
+    );
     var backgroundClosed = false;
     var choosingBackground = false;
-    if (backgrounds != null) {
-      unawaited(
-        backgrounds.load(summary.series.id).then((uri) {
-          if (!backgroundClosed) backgroundUri.value = uri;
-        }),
-      );
-    }
+    final backgroundLoaded = backgrounds?.loadSelection(summary.series.id).then(
+      (selection) {
+        if (!backgroundClosed) backgroundSelection.value = selection;
+      },
+    );
+    unawaited(backgroundLoaded);
     _cancelReaderOpening();
     final route = PageRouteBuilder<_SeriesReadingTarget>(
       transitionDuration: Duration.zero,
@@ -3231,19 +3233,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         _saveSeriesCover(fullSummary.series.id, choice.uri);
                       }
                     },
-              background: backgroundUri,
+              background: backgroundSelection,
               onManageSeriesBackground: backgrounds == null
                   ? null
-                  : () async {
+                  : (previewBuilder) async {
                       if (choosingBackground) return;
                       choosingBackground = true;
                       try {
+                        // A slow managed directory must not open the editor
+                        // with the provisional automatic choice.
+                        await backgroundLoaded;
+                        if (!context.mounted || backgroundClosed) return;
                         final choice = await chooseSeriesBackground(
                           context,
                           seriesId: fullSummary.series.id,
                           title: fullSummary.series.title,
                           store: backgrounds,
-                          currentBackground: backgroundUri.value,
+                          currentBackground: backgroundSelection.value.uri,
+                          currentSelection: backgroundSelection.value,
+                          previewBuilder: previewBuilder,
                           loadCover: switch (_covers) {
                             final covers?
                                 when fullSummary.publications.isNotEmpty =>
@@ -3253,29 +3261,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                             _ => null,
                           },
-                          previewCover: fullSummary.publications.isEmpty
-                              ? null
-                              : ConstrainedBox(
-                                  constraints: const BoxConstraints(
-                                    maxWidth: 116,
-                                    maxHeight: 174,
-                                  ),
-                                  child: ComicCover(
-                                    document: seriesCoverEntry(
-                                      fullSummary,
-                                    ).document,
-                                    title: fullSummary.series.title,
-                                    seriesCover: seriesArtworkUri(fullSummary),
-                                    applyFolderCover:
-                                        fullSummary.series.coverUri == null,
-                                    cache: _covers,
-                                    cachedOnly: true,
-                                    showPlaceholder: false,
-                                  ),
-                                ),
                         );
                         if (!backgroundClosed && choice != null) {
-                          backgroundUri.value = choice.uri;
+                          backgroundSelection.value = choice.selection;
                         }
                       } finally {
                         choosingBackground = false;
@@ -3546,7 +3534,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       selected = await Navigator.of(context).push(route);
     } finally {
       backgroundClosed = true;
-      backgroundUri.dispose();
+      backgroundSelection.dispose();
       unawaited(backgrounds?.dispose());
       if (identical(_seriesRoute, route)) _seriesRoute = null;
     }

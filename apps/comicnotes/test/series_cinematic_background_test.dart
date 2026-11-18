@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
+import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -196,12 +197,124 @@ void main() {
     expect(back.size, tester.getSize(_background()));
     expect(front.image!.width / front.image!.height, closeTo(2 / 3, .01));
     expect(back.image!.width / back.image!.height, closeTo(16 / 9, .01));
-    expect(back.image!.width, 1600);
-    expect(back.image!.height, 900);
+    expect(back.image!.width, 1024);
+    expect(back.image!.height, 576);
     expect(back.image!.isCloneOf(front.image!), isFalse);
     expect(summary.series.coverUri, files.$1.uri);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an unsaved image uses the same framing as the saved overview', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-background-draft-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await dir.delete(recursive: true);
+    });
+    final bytes = img.encodePng(
+      img.fill(
+        img.Image(width: 960, height: 240),
+        color: img.ColorRgb8(80, 30, 180),
+      ),
+    );
+    final files = (await tester.runAsync(() async {
+      final cover = await File(
+        '${dir.path}/cover.png',
+      ).writeAsBytes(_artworkBytes());
+      final background = await File(
+        '${dir.path}/background.png',
+      ).writeAsBytes(bytes);
+      return (cover, background);
+    }))!;
+    final summary = _summary(cover: files.$1.uri);
+    const draft = SeriesBackgroundSelection(
+      mode: SeriesBackgroundMode.image,
+      settings: SeriesBackgroundSettings(
+        fit: SeriesBackgroundFit.contain,
+        focalX: .5,
+        focalY: -1,
+      ),
+    );
+    await tester.pumpWidget(
+      _host(summary, backgroundSelection: draft, backgroundBytes: bytes),
+    );
+    await _waitForImages(tester);
+    final previewImage = _image(tester, _background());
+    final before = (
+      previewImage.fit,
+      previewImage.alignment,
+      previewImage.image!.width,
+      previewImage.image!.height,
+    );
+    expect(before.$1, BoxFit.contain);
+    expect(before.$2, const Alignment(.5, -1));
+    final previewSize = tester.getSize(_background());
+    await tester.pumpWidget(
+      _host(summary, backgroundSelection: draft.copyWith(uri: files.$2.uri)),
+    );
+    await _waitForImages(tester);
+    final savedImage = _image(tester, _background());
+    expect((
+      savedImage.fit,
+      savedImage.alignment,
+      savedImage.image!.width,
+      savedImage.image!.height,
+    ), before);
+    expect(tester.getSize(_background()), previewSize);
+    expect(_image(tester, _foreground()).fit, BoxFit.contain);
+    expect(summary.series.coverUri, files.$1.uri);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cache-only overview previews never open an uncached document', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final dir = (await tester.runAsync(
+      () =>
+          Directory.systemTemp.createTemp('manjian-background-preview-cache-'),
+    ))!;
+    var opens = 0;
+    final cache = CoverCache(
+      directory: '${dir.path}/covers',
+      openDocument: (_) async {
+        opens++;
+        throw StateError('Preview must not open a book');
+      },
+    );
+    addTearDown(() async {
+      await _unmount(tester);
+      await cache.dispose();
+      await dir.delete(recursive: true);
+    });
+    final summary = _summary();
+    for (final mode in [
+      SeriesBackgroundMode.automatic,
+      SeriesBackgroundMode.gradient,
+    ]) {
+      await tester.pumpWidget(
+        _host(
+          summary,
+          covers: cache,
+          cachedOnly: true,
+          backgroundSelection: SeriesBackgroundSelection(mode: mode),
+        ),
+      );
+      await tester.runAsync(() async {
+        for (var frame = 0; frame < 3; frame++) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+          await tester.pump();
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(opens, 0);
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('a missing custom background falls back to the selected cover', (
@@ -274,6 +387,146 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final missingImage in [false, true]) {
+    testWidgets(
+      'an explicit ${missingImage ? 'missing image' : 'gradient'} never enlarges the cover',
+      (tester) async {
+        _viewport(tester, 1);
+        final dir = (await tester.runAsync(
+          () => Directory.systemTemp.createTemp('manjian-quiet-background-'),
+        ))!;
+        addTearDown(() async {
+          await _unmount(tester);
+          await dir.delete(recursive: true);
+        });
+        final cover = (await tester.runAsync(
+          () => File('${dir.path}/cover.png').writeAsBytes(_artworkBytes()),
+        ))!;
+        await tester.pumpWidget(
+          _host(
+            _summary(cover: cover.uri),
+            backgroundSelection: missingImage
+                ? SeriesBackgroundSelection(
+                    mode: SeriesBackgroundMode.image,
+                    uri: File('${dir.path}/missing.png').uri,
+                  )
+                : const SeriesBackgroundSelection(
+                    mode: SeriesBackgroundMode.gradient,
+                  ),
+          ),
+        );
+        await tester.runAsync(() async {
+          for (var attempt = 0; attempt < 200; attempt++) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+            await tester.pump();
+            final foreground = find.descendant(
+              of: _foreground(),
+              matching: find.byType(RawImage),
+            );
+            if (foreground.evaluate().isNotEmpty &&
+                tester.renderObject<RenderImage>(foreground).image != null) {
+              break;
+            }
+          }
+        });
+        await tester.pumpAndSettle();
+        expect(_image(tester, _foreground()).image, isNotNull);
+        expect(
+          find.descendant(of: _background(), matching: find.byType(RawImage)),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('series-background-gradient')),
+          findsOneWidget,
+        );
+        expect(find.text('作品名称与阅读操作'), findsOneWidget);
+        expect(find.byType(BackdropFilter), findsNothing);
+        expect(find.byType(ImageFiltered), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('a complete ultra-wide banner retains its edges and placement', (
+    tester,
+  ) async {
+    _viewport(tester, 2);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-contained-background-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await dir.delete(recursive: true);
+    });
+    final files = (await tester.runAsync(() async {
+      final cover = await File(
+        '${dir.path}/cover.png',
+      ).writeAsBytes(_artworkBytes());
+      final banner = img.fill(
+        img.Image(width: 1680, height: 400),
+        color: img.ColorRgb8(220, 150, 70),
+      );
+      final background = await File(
+        '${dir.path}/banner.png',
+      ).writeAsBytes(img.encodePng(banner));
+      return (cover, background);
+    }))!;
+    final summary = _summary(cover: files.$1.uri);
+    await tester.pumpWidget(
+      _host(
+        summary,
+        backgroundSelection: SeriesBackgroundSelection(
+          mode: SeriesBackgroundMode.image,
+          uri: files.$2.uri,
+          settings: const SeriesBackgroundSettings(
+            fit: SeriesBackgroundFit.contain,
+            focalX: .3,
+            focalY: -1,
+          ),
+        ),
+      ),
+    );
+    await _waitForImages(tester);
+    final front = _image(tester, _foreground());
+    final back = _image(tester, _background());
+    expect(back.fit, BoxFit.contain);
+    expect(back.alignment, const Alignment(.3, -1));
+    expect(back.image!.width / back.image!.height, closeTo(4.2, .02));
+    expect(back.image!.width, lessThanOrEqualTo(1024));
+    expect(back.image!.height, lessThanOrEqualTo(768));
+    expect(front.fit, BoxFit.contain);
+    expect(summary.series.coverUri, files.$1.uri);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('an empty series can keep its explicit quiet background', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    await tester.pumpWidget(
+      _host(
+        SeriesSummary(
+          series: Series(id: const SeriesId('gradient-only'), title: '资料作品'),
+          publications: const [],
+          documents: const [],
+        ),
+        backgroundSelection: const SeriesBackgroundSelection(
+          mode: SeriesBackgroundMode.gradient,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_background(), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('series-background-gradient')),
+      findsOneWidget,
+    );
+    expect(find.byType(RawImage), findsNothing);
+    expect(find.text('作品名称与阅读操作'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _unmount(tester);
+  });
+
   for (final error in [null, '解析失败']) {
     testWidgets('decoration omits placeholder and preparation text ($error)', (
       tester,
@@ -313,7 +566,10 @@ Widget _host(
   SeriesSummary summary, {
   bool dark = false,
   CoverCache? covers,
+  bool cachedOnly = false,
   Uri? backgroundUri,
+  SeriesBackgroundSelection? backgroundSelection,
+  Uint8List? backgroundBytes,
 }) => MaterialApp(
   theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
     platform: TargetPlatform.macOS,
@@ -324,13 +580,17 @@ Widget _host(
       child: SeriesReadingBackdrop(
         summary: summary,
         covers: covers,
+        cachedOnly: cachedOnly,
         backgroundUri: backgroundUri,
+        backgroundSelection: backgroundSelection,
+        backgroundBytes: backgroundBytes,
         child: SingleChildScrollView(
           child: SeriesCinematicHero(
             summary: summary,
             covers: covers,
+            cachedOnly: cachedOnly,
             header: const Text('作品名称与阅读操作'),
-            synopsis: const Text('试读简介'),
+            synopsis: const Text('完整漫画封面保留，背景只承担静态装饰。'),
           ),
         ),
       ),

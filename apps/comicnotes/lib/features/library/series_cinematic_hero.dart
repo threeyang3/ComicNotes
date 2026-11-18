@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -8,6 +9,7 @@ import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'library_macos_chrome.dart';
 import 'series_backdrop.dart';
+import 'series_background_selection.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
 
@@ -30,6 +32,9 @@ class SeriesReadingBackdrop extends StatelessWidget {
     this.covers,
     this.coverRefresh = 0,
     this.backgroundUri,
+    this.backgroundSelection,
+    this.backgroundBytes,
+    this.cachedOnly = false,
   });
 
   final SeriesSummary summary;
@@ -37,13 +42,30 @@ class SeriesReadingBackdrop extends StatelessWidget {
   final CoverCache? covers;
   final int coverRefresh;
   final Uri? backgroundUri;
+  final SeriesBackgroundSelection? backgroundSelection;
+  final Uint8List? backgroundBytes;
+  final bool cachedOnly;
 
   @override
   Widget build(BuildContext context) {
-    final entry = summary.publications.isEmpty
+    final selection =
+        backgroundSelection ??
+        SeriesBackgroundSelection(
+          mode: backgroundUri == null
+              ? SeriesBackgroundMode.automatic
+              : SeriesBackgroundMode.image,
+          uri: backgroundUri,
+          settings: SeriesBackgroundSettings.legacy,
+        );
+    final entry =
+        summary.publications.isEmpty ||
+            (backgroundSelection != null &&
+                selection.mode != SeriesBackgroundMode.automatic)
         ? null
         : seriesCoverEntry(summary);
-    if (entry == null && backgroundUri == null) return child;
+    if (entry == null && selection.mode == SeriesBackgroundMode.automatic) {
+      return child;
+    }
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -63,7 +85,8 @@ class SeriesReadingBackdrop extends StatelessWidget {
               child: SeriesBackdrop(
                 key: const ValueKey('series-cinematic-background'),
                 textEdge: textEdge,
-                backgroundUri: backgroundUri,
+                selection: selection,
+                bytes: backgroundBytes,
                 cover: entry == null
                     ? null
                     : ConstrainedBox(
@@ -83,6 +106,7 @@ class SeriesReadingBackdrop extends StatelessWidget {
                           applyFolderCover: summary.series.coverUri == null,
                           cache: covers,
                           priority: CoverPriority.foreground,
+                          cachedOnly: cachedOnly,
                           showPlaceholder: false,
                         ),
                       ),
