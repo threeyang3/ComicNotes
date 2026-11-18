@@ -137,6 +137,18 @@ void main() {
       await _tap(tester, sidebar('媒体库'));
       expect(home, findsNothing);
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+      expect(
+        find.descendant(of: toolbar, matching: find.text('媒体库')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('library-search-button')), findsNothing);
+      expect(find.byKey(const ValueKey('media-library-title')), findsNothing);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(
+        find.descendant(of: toolbar, matching: find.byTooltip('媒体库封面尺寸')),
+        findsOneWidget,
+      );
       final mediaPoster = find.byKey(
         const ValueKey('media-poster-cinematic-library-series'),
       );
@@ -231,7 +243,44 @@ void main() {
       expect(find.byType(SeriesCinematicHero), findsOneWidget);
       expect(find.byType(SeriesVolumeRail), findsOneWidget);
       expect(find.byType(SeriesDetailCoverRail), findsNothing);
-      expect(find.textContaining('穿过群岛'), findsNothing);
+      final backdrop = find.byKey(
+        const ValueKey('series-cinematic-background'),
+      );
+      final readingScroll = find.byKey(
+        const PageStorageKey('series-reading-scroll'),
+      );
+      expect(tester.getRect(backdrop), tester.getRect(readingScroll));
+      expect(
+        find.descendant(
+          of: find.byType(SeriesReadingBackdrop),
+          matching: find.byType(SeriesVolumeRail),
+        ),
+        findsOneWidget,
+      );
+      tester.view.physicalSize = const Size(1200, 680);
+      await tester.pumpAndSettle();
+      final readingBounds = tester.getRect(readingScroll);
+      final reading = tester.widget<CustomScrollView>(readingScroll);
+      final pastHeader = reading.controller!.position.maxScrollExtent;
+      expect(pastHeader, greaterThan(0));
+      reading.controller!.jumpTo(pastHeader);
+      await tester.pumpAndSettle();
+      expect(find.text('最近的笔记').hitTestable(), findsOneWidget);
+      expect(tester.getRect(backdrop), readingBounds);
+      reading.controller!.jumpTo(0);
+      tester.view.physicalSize = const Size(1200, 1000);
+      await tester.pumpAndSettle();
+      final synopsis = find.textContaining('穿过群岛');
+      expect(synopsis, findsNothing);
+      preferences.setSeriesDescriptionPosition(SeriesInfoPosition.aboveVolumes);
+      await tester.pumpAndSettle();
+      expect(synopsis.hitTestable(), findsOneWidget);
+      expect(
+        tester.getBottomLeft(synopsis).dy,
+        lessThan(
+          tester.getTopLeft(find.widgetWithText(FilledButton, '继续阅读')).dy,
+        ),
+      );
       expect(
         find.byKey(const ValueKey('series-resource-overview')),
         findsNothing,

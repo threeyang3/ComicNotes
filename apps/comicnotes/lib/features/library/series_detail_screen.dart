@@ -399,10 +399,9 @@ class _SeriesDetailScreen extends StatelessWidget {
       };
       return LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth.clamp(
-            0.0,
-            workspace ? 1440.0 : 960.0,
-          );
+          final width = cinematic
+              ? constraints.maxWidth
+              : math.min(constraints.maxWidth, workspace ? 1440.0 : 960.0);
           final compact = width < 650;
           final railWidth = iPad
               ? (width * .21).clamp(124.0, 164.0)
@@ -717,53 +716,54 @@ class _SeriesDetailScreen extends StatelessWidget {
             );
           }
           if (cinematic) {
-            Widget cinematicHeader(Uri? backgroundUri) => SeriesCinematicHero(
-              summary: summary,
-              covers: covers,
-              coverRefresh: coverRefresh,
-              backgroundUri: backgroundUri,
-              header: headerContent,
-            );
             return _SeriesDetailScrollView(
-              builder: (scrollController) => Align(
-                alignment: Alignment.topCenter,
-                child: SizedBox(
-                  width: width,
-                  child: CustomScrollView(
-                    key: const PageStorageKey('series-reading-scroll'),
-                    controller: scrollController,
-                    slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.zero,
-                        sliver: SliverToBoxAdapter(
-                          child: background == null
-                              ? cinematicHeader(null)
-                              : ValueListenableBuilder<Uri?>(
-                                  valueListenable: background!,
-                                  builder: (_, uri, _) => cinematicHeader(uri),
-                                ),
-                        ),
+              builder: (scrollController) {
+                final scroll = CustomScrollView(
+                  key: const PageStorageKey('series-reading-scroll'),
+                  controller: scrollController,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: SeriesCinematicHero(
+                        summary: summary,
+                        covers: covers,
+                        coverRefresh: coverRefresh,
+                        header: headerContent,
                       ),
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          contentInset,
-                          8,
-                          contentInset,
-                          32,
-                        ),
-                        sliver: SliverMainAxisGroup(
-                          slivers: [
-                            volumes,
-                            SliverToBoxAdapter(
-                              child: _readingActivity(context, onSelected),
-                            ),
-                          ],
-                        ),
+                    ),
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        contentInset,
+                        8,
+                        contentInset,
+                        32,
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                      sliver: SliverMainAxisGroup(
+                        slivers: [
+                          volumes,
+                          SliverToBoxAdapter(
+                            child: _readingActivity(context, onSelected),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+                Widget readingPage(Uri? uri, Widget content) =>
+                    SeriesReadingBackdrop(
+                      summary: summary,
+                      covers: covers,
+                      coverRefresh: coverRefresh,
+                      backgroundUri: uri,
+                      child: content,
+                    );
+                return background == null
+                    ? readingPage(null, scroll)
+                    : ValueListenableBuilder<Uri?>(
+                        valueListenable: background!,
+                        child: scroll,
+                        builder: (_, uri, child) => readingPage(uri, child!),
+                      );
+              },
             );
           }
           return _SeriesDetailScrollView(

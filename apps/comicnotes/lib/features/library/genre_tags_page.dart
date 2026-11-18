@@ -42,11 +42,13 @@ class GenreTagsPage extends StatefulWidget {
     required this.onSelected,
     this.searchController,
     this.pageTools,
+    this.showHeading = true,
   });
   final Map<String, int> tagCounts;
   final ValueChanged<String> onSelected;
   final TextEditingController? searchController;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
 
   @override
   State<GenreTagsPage> createState() => _GenreTagsPageState();
@@ -129,7 +131,7 @@ class _GenreTagsPageState extends State<GenreTagsPage> {
                 children: [
                   if (widget.pageTools case final buildTools?)
                     LibraryPageHeading(heading: heading, buildTools: buildTools)
-                  else
+                  else if (widget.showHeading)
                     heading,
                   const SizedBox(height: 18),
                   ConstrainedBox(

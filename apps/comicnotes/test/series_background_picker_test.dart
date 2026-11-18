@@ -15,6 +15,93 @@ import 'package:path/path.dart' as p;
 const _series = SeriesId('background-picker-series');
 
 void main() {
+  testWidgets('crop selection is independent and survives reopening', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final old = (await tester.runAsync(
+      () => data.store.importBytes(_series, _landscape()),
+    ))!;
+    final image = img.Image(width: 400, height: 600);
+    img.fillRect(
+      image,
+      x1: 0,
+      y1: 0,
+      x2: 399,
+      y2: 199,
+      color: img.ColorRgb8(255, 0, 0),
+    );
+    img.fillRect(
+      image,
+      x1: 0,
+      y1: 200,
+      x2: 399,
+      y2: 599,
+      color: img.ColorRgb8(0, 0, 255),
+    );
+    final sourceBytes = img.encodePng(image);
+    final cover = (await tester.runAsync(
+      () => File(
+        p.join(data.directory.path, 'cover.png'),
+      ).writeAsBytes(sourceBytes),
+    ))!;
+    SeriesBackgroundChoice? result;
+    await _open(
+      tester,
+      data.store,
+      current: old,
+      loadCover: cover.readAsBytes,
+      pick: () async => null,
+      onResult: (value) => result = value,
+    );
+    await tester.tap(find.text('裁剪封面…'));
+    await _wait(
+      tester,
+      () => _button(tester, '保存背景').onPressed != null,
+      settle: false,
+    );
+    expect(find.text('比例：16:9'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+    expect(await tester.runAsync(() => data.store.load(_series)), old);
+
+    await tester.tap(find.text('裁剪封面…'));
+    await _wait(
+      tester,
+      () => _button(tester, '保存背景').onPressed != null,
+      settle: false,
+    );
+    await tester.drag(
+      find.byKey(const ValueKey('cover-crop-selection')),
+      const Offset(0, -110),
+    );
+    await tester.pump();
+    await tester.tap(find.text('保存背景'));
+    await _wait(tester, () => result != null);
+    final saved = result!.uri!;
+    expect(saved, isNot(old));
+    expect(saved, isNot(cover.uri));
+    expect(await tester.runAsync(() => data.store.load(_series)), saved);
+    await tester.runAsync(() async {
+      final reopened = SeriesBackgroundStore(data.directory);
+      try {
+        expect(await reopened.load(_series), saved);
+        final cropped = img.decodePng(await File.fromUri(saved).readAsBytes())!;
+        expect(cropped.width / cropped.height, closeTo(16 / 9, .01));
+        final center = cropped.getPixel(
+          cropped.width ~/ 2,
+          cropped.height ~/ 2,
+        );
+        expect(center.r, greaterThan(center.b));
+        expect(await cover.readAsBytes(), sourceBytes);
+      } finally {
+        await reopened.dispose();
+      }
+    });
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'cancelling file selection and closing preserve the saved background',
     (tester) async {
@@ -272,6 +359,7 @@ Future<void> _open(
   SeriesBackgroundStore store, {
   Uri? current,
   double scale = 1,
+  Future<Uint8List> Function()? loadCover,
   required Future<XFile?> Function() pick,
   required void Function(SeriesBackgroundChoice?) onResult,
 }) async {
@@ -295,6 +383,7 @@ Future<void> _open(
                 store: store,
                 currentBackground: current,
                 pickImage: pick,
+                loadCover: loadCover,
               ),
             ),
             child: const Text('打开背景设置'),
@@ -317,7 +406,11 @@ ButtonStyleButton _button(WidgetTester tester, String label) =>
       ),
     );
 
-Future<void> _wait(WidgetTester tester, bool Function() condition) async {
+Future<void> _wait(
+  WidgetTester tester,
+  bool Function() condition, {
+  bool settle = true,
+}) async {
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 300; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
@@ -326,7 +419,11 @@ Future<void> _wait(WidgetTester tester, bool Function() condition) async {
     }
     fail('Background dialog did not finish its operation');
   });
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump(const Duration(milliseconds: 300));
+  }
 }
 
 Uint8List _landscape({int width = 160, int height = 90}) => img.encodePng(

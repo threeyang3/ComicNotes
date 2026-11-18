@@ -36,6 +36,7 @@ class LibraryHome extends StatelessWidget {
     required this.onShowRecentAdded,
     this.layout = HomeLayout.coverShelves,
     this.pageTools,
+    this.showHeading = true,
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
     this.coverWidth = 160,
@@ -53,6 +54,7 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback onShowRecentAdded;
   final HomeLayout layout;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
   final bool opening;
   final bool showPublicationStatusOnCovers;
   final double coverWidth;
@@ -214,7 +216,8 @@ class LibraryHome extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (pageTools == null) heading,
+          if (pageTools == null)
+            if (showHeading) heading else const SizedBox(height: 12),
           if (available.isEmpty)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),

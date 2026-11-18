@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import 'library_window_toolbar.dart';
 import 'media_library_filter.dart';
 import 'publication_status.dart';
 
@@ -16,33 +20,24 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     required this.preferPersonalRating,
     required this.onChanged,
     required this.onToggleExpanded,
+    this.showInlineControls = true,
   });
 
   final MediaLibraryIndex index;
   final MediaLibraryFilter filter;
   final TextEditingController search;
-  final bool expanded, preferPersonalRating;
+  final bool expanded, preferPersonalRating, showInlineControls;
   final ValueChanged<MediaLibraryFilter> onChanged;
   final VoidCallback onToggleExpanded;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final shownTags = index.tags.take(8).toSet();
-    if (filter.tag case final String tag when tag.isNotEmpty) {
-      shownTags.add(tag);
-    }
-    final shownYears = index.years.take(6).toSet();
-    if (filter.year case final int year when year != 0) shownYears.add(year);
     final touch = Theme.of(context).platform == TargetPlatform.iOS;
     final controlHeight = touch ? 44.0 : 38.0;
     final height =
         controlHeight + MediaQuery.textScalerOf(context).scale(13) - 13;
     final facetCount = [filter.tag, filter.status, filter.year].nonNulls.length;
-    String sortLabel(MediaLibrarySort sort) => sort == MediaLibrarySort.rating
-        ? (preferPersonalRating ? '我的评分' : '评分')
-        : sort.label;
-
     final searchField = TextField(
       key: const ValueKey('media-search'),
       controller: search,
@@ -78,47 +73,12 @@ class MediaLibraryFilterPanel extends StatelessWidget {
         fillColor: palette.surfaceElevated,
       ),
     );
-    final sort = CNPopupMenuButton<MediaLibrarySort>(
+    final sort = MediaLibrarySortMenu(
       key: const ValueKey('media-sort'),
-      tooltip: '排序方式',
-      position: PopupMenuPosition.under,
-      borderRadius: CNRadius.control,
-      onSelected: (value) => onChanged(filter.copyWith(sort: value)),
-      itemBuilder: (_) => [
-        for (final option in MediaLibrarySort.values)
-          CNCheckedMenuItem(
-            key: ValueKey('media-sort-${option.name}'),
-            value: option,
-            checked: filter.sort == option,
-            child: Text(sortLabel(option)),
-          ),
-      ],
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: height),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 6,
-            children: [
-              Icon(
-                CupertinoIcons.arrow_up_arrow_down,
-                size: 14,
-                color: palette.textSecondary,
-              ),
-              Text(
-                sortLabel(filter.sort),
-                style: const TextStyle(fontSize: 13),
-              ),
-              Icon(
-                CupertinoIcons.chevron_down,
-                size: 10,
-                color: palette.textSecondary,
-              ),
-            ],
-          ),
-        ),
-      ),
+      filter: filter,
+      preferPersonalRating: preferPersonalRating,
+      onChanged: onChanged,
+      labelHeight: height,
     );
     final facets = TextButton.icon(
       key: const ValueKey('media-toggle-filters'),
@@ -141,33 +101,36 @@ class MediaLibraryFilterPanel extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-            if (constraints.maxWidth >= 360 * scale) {
-              return Row(
-                spacing: 8,
+        if (!showInlineControls)
+          searchField
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+              if (constraints.maxWidth >= 360 * scale) {
+                return Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: searchField),
+                    sort,
+                    facets,
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 4,
                 children: [
-                  Expanded(child: searchField),
-                  sort,
-                  facets,
+                  searchField,
+                  Wrap(
+                    spacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [sort, facets],
+                  ),
                 ],
               );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 4,
-              children: [
-                searchField,
-                Wrap(
-                  spacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [sort, facets],
-                ),
-              ],
-            );
-          },
-        ),
+            },
+          ),
         Wrap(
           spacing: 4,
           runSpacing: 4,
@@ -182,92 +145,370 @@ class MediaLibraryFilterPanel extends StatelessWidget {
               ),
           ],
         ),
-        if (expanded) ...[
-          _MediaFilterRow(
-            label: '题材',
-            children: [
-              _MediaOption(
-                label: '全部',
-                selected: filter.tag == null,
-                onPressed: () => onChanged(filter.copyWith(clearTag: true)),
-              ),
-              for (final tag in shownTags)
-                _MediaOption(
-                  key: ValueKey('media-tag-$tag'),
-                  label: tag,
-                  selected: filter.tag == tag,
-                  onPressed: () => onChanged(filter.copyWith(tag: tag)),
-                ),
-              if (index.unlabelledTags > 0 || filter.tag == '')
-                _MediaOption(
-                  label: '未标注',
-                  selected: filter.tag == '',
-                  onPressed: () => onChanged(filter.copyWith(tag: '')),
-                ),
-              if (index.tags.length > 8)
-                _MediaOption(
-                  key: const ValueKey('media-more-tags'),
-                  label: '更多…',
-                  selected: false,
-                  onPressed: () => _chooseTag(context),
-                ),
-            ],
+        if (showInlineControls && expanded)
+          MediaLibraryFacets(
+            index: index,
+            filter: filter,
+            onChanged: onChanged,
           ),
-          _MediaFilterRow(
-            label: '连载',
-            children: [
-              _MediaOption(
-                label: '全部',
-                selected: filter.status == null,
-                onPressed: () => onChanged(filter.copyWith(clearStatus: true)),
-              ),
-              for (final status in [
-                PublicationStatus.ongoing,
-                PublicationStatus.completed,
-                PublicationStatus.unknown,
-              ])
-                _MediaOption(
-                  key: ValueKey('media-status-${status.name}'),
-                  label: status == PublicationStatus.unknown
-                      ? '未标注'
-                      : status.label,
-                  selected: filter.status == status,
-                  onPressed: () => onChanged(filter.copyWith(status: status)),
-                ),
-            ],
-          ),
-          _MediaFilterRow(
-            label: '年份',
-            children: [
-              _MediaOption(
-                label: '全部',
-                selected: filter.year == null,
-                onPressed: () => onChanged(filter.copyWith(clearYear: true)),
-              ),
-              for (final year in shownYears)
-                _MediaOption(
-                  key: ValueKey('media-year-$year'),
-                  label: '$year',
-                  selected: filter.year == year,
-                  onPressed: () => onChanged(filter.copyWith(year: year)),
-                ),
-              if (index.unlabelledYears > 0 || filter.year == 0)
-                _MediaOption(
-                  key: const ValueKey('media-year-unknown'),
-                  label: '未标注',
-                  selected: filter.year == 0,
-                  onPressed: () => onChanged(filter.copyWith(year: 0)),
-                ),
-              if (index.years.length > 6)
-                _MediaOption(
-                  label: '更多…',
-                  selected: false,
-                  onPressed: () => _chooseYear(context),
-                ),
-            ],
-          ),
-        ],
         Divider(height: 1, color: palette.separator),
+      ],
+    );
+  }
+}
+
+class MediaLibrarySortMenu extends StatelessWidget {
+  const MediaLibrarySortMenu({
+    super.key,
+    required this.filter,
+    required this.preferPersonalRating,
+    required this.onChanged,
+    this.labelHeight,
+    this.style,
+  });
+
+  final MediaLibraryFilter filter;
+  final bool preferPersonalRating;
+  final ValueChanged<MediaLibraryFilter> onChanged;
+  final double? labelHeight;
+  final ButtonStyle? style;
+
+  String _label(MediaLibrarySort sort) => sort == MediaLibrarySort.rating
+      ? (preferPersonalRating ? '我的评分' : '评分')
+      : sort.label;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final height = labelHeight;
+    return CNPopupMenuButton<MediaLibrarySort>(
+      tooltip: height == null ? '排序方式：${_label(filter.sort)}' : '排序方式',
+      style: style,
+      icon: height == null
+          ? const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16)
+          : null,
+      position: PopupMenuPosition.under,
+      borderRadius: CNRadius.control,
+      onSelected: (value) => onChanged(filter.copyWith(sort: value)),
+      itemBuilder: (_) => [
+        for (final option in MediaLibrarySort.values)
+          CNCheckedMenuItem(
+            key: ValueKey('media-sort-${option.name}'),
+            value: option,
+            checked: filter.sort == option,
+            child: Text(_label(option)),
+          ),
+      ],
+      child: height == null
+          ? null
+          : ConstrainedBox(
+              constraints: BoxConstraints(minHeight: height),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    Icon(
+                      CupertinoIcons.arrow_up_arrow_down,
+                      size: 14,
+                      color: palette.textSecondary,
+                    ),
+                    Text(
+                      _label(filter.sort),
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    Icon(
+                      CupertinoIcons.chevron_down,
+                      size: 10,
+                      color: palette.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// Desktop filter panel attached to its button in the library toolbar.
+class MediaLibraryFilterPopover extends StatefulWidget {
+  const MediaLibraryFilterPopover({
+    super.key,
+    required this.index,
+    required this.filter,
+    required this.onChanged,
+    required this.onClear,
+  });
+
+  final MediaLibraryIndex index;
+  final MediaLibraryFilter filter;
+  final ValueChanged<MediaLibraryFilter> onChanged;
+  final VoidCallback onClear;
+
+  @override
+  State<MediaLibraryFilterPopover> createState() =>
+      _MediaLibraryFilterPopoverState();
+}
+
+class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
+  final _menu = MenuController();
+  final _buttonFocus = FocusNode(debugLabel: 'Media library filters');
+
+  void _dismiss() {
+    _menu.close();
+    _buttonFocus.requestFocus();
+  }
+
+  @override
+  void dispose() {
+    _buttonFocus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RawMenuAnchor(
+    controller: _menu,
+    builder: (context, controller, child) {
+      final count = widget.filter.conditionCount;
+      return IconButton(
+        key: const ValueKey('media-toggle-filters'),
+        focusNode: _buttonFocus,
+        tooltip: count > 0 ? '筛选（$count）' : '筛选',
+        isSelected: controller.isOpen,
+        style: LibraryWindowToolbar.buttonStyle(
+          context,
+          active: controller.isOpen || count > 0,
+        ),
+        icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 16),
+        onPressed: () {
+          if (controller.isOpen) {
+            _dismiss();
+          } else {
+            controller.open();
+          }
+        },
+      );
+    },
+    overlayBuilder: (context, info) {
+      const margin = 12.0;
+      final width = math.min(
+        460.0,
+        math.max(0.0, info.overlaySize.width - 2 * margin),
+      );
+      final top = info.anchorRect.bottom + 8;
+      final maxLeft = info.overlaySize.width - margin - width;
+      final left = math.max(
+        margin,
+        math.min(info.anchorRect.right - width, maxLeft),
+      );
+      final palette = CNPalette.of(context);
+      return Positioned(
+        left: left,
+        top: top,
+        width: width,
+        child: TapRegion(
+          groupId: info.tapRegionGroupId,
+          onTapOutside: (_) => _menu.close(),
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
+            },
+            child: FocusScope(
+              autofocus: true,
+              child: Material(
+                key: const ValueKey('media-filter-popover'),
+                color: palette.surfaceElevated,
+                elevation: 2,
+                shadowColor: Colors.black12,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: palette.separator),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: math.max(
+                      0.0,
+                      info.overlaySize.height - top - margin,
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 10,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                '筛选',
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              key: const ValueKey('media-clear-filters'),
+                              onPressed: widget.filter.conditionCount == 0
+                                  ? null
+                                  : widget.onClear,
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 30),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('清除筛选'),
+                            ),
+                          ],
+                        ),
+                        MediaLibraryFacets(
+                          index: widget.index,
+                          filter: widget.filter,
+                          onChanged: widget.onChanged,
+                          expandInline: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class MediaLibraryFacets extends StatefulWidget {
+  const MediaLibraryFacets({
+    super.key,
+    required this.index,
+    required this.filter,
+    required this.onChanged,
+    this.expandInline = false,
+  });
+
+  final MediaLibraryIndex index;
+  final MediaLibraryFilter filter;
+  final ValueChanged<MediaLibraryFilter> onChanged;
+  final bool expandInline;
+
+  @override
+  State<MediaLibraryFacets> createState() => _MediaLibraryFacetsState();
+}
+
+class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
+  bool _allTags = false;
+  bool _allYears = false;
+
+  MediaLibraryIndex get index => widget.index;
+  MediaLibraryFilter get filter => widget.filter;
+  ValueChanged<MediaLibraryFilter> get onChanged => widget.onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final shownTags = (_allTags ? index.tags : index.tags.take(8)).toSet();
+    if (filter.tag case final String tag when tag.isNotEmpty) {
+      shownTags.add(tag);
+    }
+    final shownYears = (_allYears ? index.years : index.years.take(6)).toSet();
+    if (filter.year case final int year when year != 0) shownYears.add(year);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: 8,
+      children: [
+        _MediaFilterRow(
+          label: '题材',
+          children: [
+            _MediaOption(
+              label: '全部',
+              selected: filter.tag == null,
+              onPressed: () => onChanged(filter.copyWith(clearTag: true)),
+            ),
+            for (final tag in shownTags)
+              _MediaOption(
+                key: ValueKey('media-tag-$tag'),
+                label: tag,
+                selected: filter.tag == tag,
+                onPressed: () => onChanged(filter.copyWith(tag: tag)),
+              ),
+            if (index.unlabelledTags > 0 || filter.tag == '')
+              _MediaOption(
+                label: '未标注',
+                selected: filter.tag == '',
+                onPressed: () => onChanged(filter.copyWith(tag: '')),
+              ),
+            if (index.tags.length > 8)
+              _MediaOption(
+                key: const ValueKey('media-more-tags'),
+                label: _allTags ? '收起' : '更多…',
+                selected: false,
+                onPressed: widget.expandInline
+                    ? () => setState(() => _allTags = !_allTags)
+                    : () => _chooseTag(context),
+              ),
+          ],
+        ),
+        _MediaFilterRow(
+          label: '连载',
+          children: [
+            _MediaOption(
+              label: '全部',
+              selected: filter.status == null,
+              onPressed: () => onChanged(filter.copyWith(clearStatus: true)),
+            ),
+            for (final status in [
+              PublicationStatus.ongoing,
+              PublicationStatus.completed,
+              PublicationStatus.unknown,
+            ])
+              _MediaOption(
+                key: ValueKey('media-status-${status.name}'),
+                label: status == PublicationStatus.unknown
+                    ? '未标注'
+                    : status.label,
+                selected: filter.status == status,
+                onPressed: () => onChanged(filter.copyWith(status: status)),
+              ),
+          ],
+        ),
+        _MediaFilterRow(
+          label: '年份',
+          children: [
+            _MediaOption(
+              label: '全部',
+              selected: filter.year == null,
+              onPressed: () => onChanged(filter.copyWith(clearYear: true)),
+            ),
+            for (final year in shownYears)
+              _MediaOption(
+                key: ValueKey('media-year-$year'),
+                label: '$year',
+                selected: filter.year == year,
+                onPressed: () => onChanged(filter.copyWith(year: year)),
+              ),
+            if (index.unlabelledYears > 0 || filter.year == 0)
+              _MediaOption(
+                key: const ValueKey('media-year-unknown'),
+                label: '未标注',
+                selected: filter.year == 0,
+                onPressed: () => onChanged(filter.copyWith(year: 0)),
+              ),
+            if (index.years.length > 6)
+              _MediaOption(
+                key: const ValueKey('media-more-years'),
+                label: _allYears ? '收起' : '更多…',
+                selected: false,
+                onPressed: widget.expandInline
+                    ? () => setState(() => _allYears = !_allYears)
+                    : () => _chooseYear(context),
+              ),
+          ],
+        ),
       ],
     );
   }

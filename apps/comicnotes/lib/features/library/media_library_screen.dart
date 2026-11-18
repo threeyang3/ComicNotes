@@ -19,6 +19,9 @@ import 'library_macos_chrome.dart';
 import 'publication_status.dart';
 import 'series_volume_count.dart';
 
+typedef MediaLibraryLayoutBuilder =
+    Widget Function(Widget content, Widget actions, int resultCount);
+
 /// A second way to browse the existing collection. The caller continues to own
 /// reading, collection membership and the surrounding application navigation.
 class MediaLibraryScreen extends StatefulWidget {
@@ -37,6 +40,8 @@ class MediaLibraryScreen extends StatefulWidget {
     this.preferences = const AppPreferences(),
     this.covers,
     this.pageTools,
+    this.desktopLayout,
+    this.showHeading = true,
     this.opening = false,
     this.onCoverWidthChanged,
     this.viewState,
@@ -55,6 +60,8 @@ class MediaLibraryScreen extends StatefulWidget {
   final AppPreferences preferences;
   final CoverCache? covers;
   final LibraryPageToolsBuilder? pageTools;
+  final MediaLibraryLayoutBuilder? desktopLayout;
+  final bool showHeading;
   final bool opening;
   final ValueChanged<double>? onCoverWidthChanged;
   final MediaLibraryViewState? viewState;
@@ -239,13 +246,15 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    return ColoredBox(
+    final desktopLayout = widget.desktopLayout;
+    final content = ColoredBox(
       color: palette.canvas,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final inset = constraints.maxWidth < 520 ? 18.0 : 32.0;
           final expanded = _expanded ?? false;
           final grid = _grid(constraints.maxWidth, inset, context);
+          final showHeading = desktopLayout == null && widget.showHeading;
           final title = Text(
             '媒体库',
             key: const ValueKey('media-library-title'),
@@ -255,28 +264,37 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               color: palette.textPrimary,
             ),
           );
-          final tools = <Widget>[
-            if (widget.onCoverWidthChanged != null) _coverMenu(),
-          ];
           final buildTools = widget.pageTools;
+          final tools = <Widget>[
+            if (showHeading && widget.onCoverWidthChanged != null)
+              MediaLibraryCoverMenu(
+                width: widget.preferences.mediaLibraryCoverWidth,
+                onChanged: widget.onCoverWidthChanged!,
+                style: buildTools != null
+                    ? LibraryPageTools.buttonStyle(context)
+                    : null,
+              ),
+          ];
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(inset, 16, inset, 12),
-                child: buildTools != null
-                    ? LibraryPageHeading(
-                        heading: title,
-                        buildTools: buildTools,
-                        actions: tools,
-                      )
-                    : Row(
-                        children: [
-                          Expanded(child: title),
-                          ...tools,
-                        ],
-                      ),
-              ),
+              if (!showHeading) const SizedBox(height: 12),
+              if (showHeading)
+                Padding(
+                  padding: EdgeInsets.fromLTRB(inset, 16, inset, 12),
+                  child: buildTools != null
+                      ? LibraryPageHeading(
+                          heading: title,
+                          buildTools: buildTools,
+                          actions: tools,
+                        )
+                      : Row(
+                          children: [
+                            Expanded(child: title),
+                            ...tools,
+                          ],
+                        ),
+                ),
               Expanded(
                 child: CustomScrollView(
                   key: const ValueKey('media-library-scroll'),
@@ -291,38 +309,40 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           search: _search,
                           expanded: expanded,
                           preferPersonalRating: _preferPersonal,
+                          showInlineControls: desktopLayout == null,
                           onChanged: _change,
                           onToggleExpanded: () =>
                               setState(() => _expanded = !expanded),
                         ),
                       ),
                     ),
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(inset, 15, inset, 6),
-                      sliver: SliverToBoxAdapter(
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${_visible.length} 部作品',
-                                key: const ValueKey('media-result-count'),
-                                style: TextStyle(
-                                  color: palette.textSecondary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
+                    if (desktopLayout == null)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(inset, 15, inset, 6),
+                        sliver: SliverToBoxAdapter(
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '${_visible.length} 部作品',
+                                  key: const ValueKey('media-result-count'),
+                                  style: TextStyle(
+                                    color: palette.textSecondary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
-                            ),
-                            if (_filter.conditionCount > 0)
-                              TextButton(
-                                key: const ValueKey('media-clear-filters'),
-                                onPressed: _clear,
-                                child: const Text('清除筛选'),
-                              ),
-                          ],
+                              if (_filter.conditionCount > 0)
+                                TextButton(
+                                  key: const ValueKey('media-clear-filters'),
+                                  onPressed: _clear,
+                                  child: const Text('清除筛选'),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                     if (_visible.isEmpty)
                       SliverFillRemaining(
                         hasScrollBody: false,
@@ -330,7 +350,12 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       )
                     else
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(inset, 8, inset, 32),
+                        padding: EdgeInsets.fromLTRB(
+                          inset,
+                          desktopLayout == null ? 8 : 14,
+                          inset,
+                          32,
+                        ),
                         sliver: SliverGrid(
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
@@ -353,6 +378,36 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           );
         },
       ),
+    );
+    if (desktopLayout == null) return content;
+    final style = LibraryWindowToolbar.buttonStyle(context);
+    return desktopLayout(
+      content,
+      Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          MediaLibrarySortMenu(
+            key: const ValueKey('media-sort'),
+            filter: _filter,
+            preferPersonalRating: _preferPersonal,
+            onChanged: _change,
+            style: style,
+          ),
+          MediaLibraryFilterPopover(
+            index: _index,
+            filter: _filter,
+            onChanged: _change,
+            onClear: _clear,
+          ),
+          if (widget.onCoverWidthChanged case final onChanged?)
+            MediaLibraryCoverMenu(
+              width: widget.preferences.mediaLibraryCoverWidth,
+              onChanged: onChanged,
+              style: style,
+            ),
+        ],
+      ),
+      _visible.length,
     );
   }
 
@@ -389,20 +444,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           6,
     );
   }
-
-  Widget _coverMenu() => CNPopupMenuButton<double>(
-    tooltip: '媒体库封面尺寸',
-    icon: const Icon(CupertinoIcons.square_grid_2x2, size: 19),
-    onSelected: widget.onCoverWidthChanged,
-    itemBuilder: (_) => [
-      for (final (index, width) in AppPreferences.libraryCoverWidths.indexed)
-        CheckedPopupMenuItem<double>(
-          value: width,
-          checked: widget.preferences.mediaLibraryCoverWidth == width,
-          child: Text(const ['小封面', '中封面', '大封面', '特大封面'][index]),
-        ),
-    ],
-  );
 
   double _readingFooterHeight(BuildContext context) => math.max(
     Theme.of(context).platform == TargetPlatform.iOS ? 44.0 : 32.0,
@@ -622,5 +663,34 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           ),
       ],
     ),
+  );
+}
+
+class MediaLibraryCoverMenu extends StatelessWidget {
+  const MediaLibraryCoverMenu({
+    super.key,
+    required this.width,
+    required this.onChanged,
+    this.style,
+  });
+
+  final double width;
+  final ValueChanged<double> onChanged;
+  final ButtonStyle? style;
+
+  @override
+  Widget build(BuildContext context) => CNPopupMenuButton<double>(
+    tooltip: '媒体库封面尺寸',
+    icon: const Icon(CupertinoIcons.square_grid_2x2, size: 19),
+    style: style,
+    onSelected: onChanged,
+    itemBuilder: (_) => [
+      for (final (index, option) in AppPreferences.libraryCoverWidths.indexed)
+        CheckedPopupMenuItem<double>(
+          value: option,
+          checked: width == option,
+          child: Text(const ['小封面', '中封面', '大封面', '特大封面'][index]),
+        ),
+    ],
   );
 }

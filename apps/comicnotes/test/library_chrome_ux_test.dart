@@ -100,6 +100,7 @@ void main() {
               enabled: useGlass,
               child: Scaffold(
                 appBar: LibraryWindowToolbar(
+                  title: '书库',
                   collapsed: false,
                   onToggleSidebar: () {},
                   onImport: () {},
@@ -156,6 +157,7 @@ void main() {
           home: StatefulBuilder(
             builder: (context, update) => Scaffold(
               appBar: LibraryWindowToolbar(
+                title: '书库',
                 collapsed: collapsed,
                 onToggleSidebar: () => update(() => collapsed = !collapsed),
                 onImport: () {},

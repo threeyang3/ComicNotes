@@ -38,6 +38,7 @@ enum CoverCropPreset {
   portrait,
   book,
   square,
+  landscape,
   leftHalf,
   rightHalf,
 }
@@ -49,6 +50,7 @@ double? coverCropAspectRatio(CoverCropPreset preset) => switch (preset) {
   CoverCropPreset.portrait => standardCoverAspectRatio,
   CoverCropPreset.book => 3 / 4,
   CoverCropPreset.square => 1,
+  CoverCropPreset.landscape => 16 / 9,
   _ => null,
 };
 
@@ -186,9 +188,14 @@ Future<ui.Image> decodeCoverCropPreview(
   }
 }
 
-/// Export only the selected pixels, at cover-cache dimensions or smaller.
+/// Export only the selected pixels, bounded by the destination dimensions.
 /// Saving never reopens or decodes the original image at full resolution.
-Future<Uint8List> encodeCoverCrop(ui.Image image, ui.Rect crop) async {
+Future<Uint8List> encodeCoverCrop(
+  ui.Image image,
+  ui.Rect crop, {
+  int maxWidth = 440,
+  int maxHeight = 660,
+}) async {
   if (!crop.isFinite ||
       crop.isEmpty ||
       crop.left < -1e-9 ||
@@ -206,7 +213,7 @@ Future<Uint8List> encodeCoverCrop(ui.Image image, ui.Rect crop) async {
   );
   final scale = math.min(
     1.0,
-    math.min(440 / source.width, 660 / source.height),
+    math.min(maxWidth / source.width, maxHeight / source.height),
   );
   final width = math.max(1, (source.width * scale).round());
   final height = math.max(1, (source.height * scale).round());

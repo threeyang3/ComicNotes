@@ -465,6 +465,7 @@ String _presetLabel(CoverCropPreset preset) => switch (preset) {
   CoverCropPreset.portrait => '居中 2:3',
   CoverCropPreset.book => '居中 3:4',
   CoverCropPreset.square => '居中 1:1',
+  CoverCropPreset.landscape => '居中 16:9',
   CoverCropPreset.standardCoverFrame => '标准封面框',
   CoverCropPreset.free => '完整',
 };

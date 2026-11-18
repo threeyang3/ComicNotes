@@ -1,10 +1,12 @@
 import 'dart:io' show FileSystemException;
+import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../covers/cover_crop_dialog.dart';
 import 'series_backdrop.dart';
 import 'series_background_store.dart';
 
@@ -19,6 +21,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   required SeriesBackgroundStore store,
   required Uri? currentBackground,
   Widget? previewCover,
+  Future<Uint8List> Function()? loadCover,
   Future<XFile?> Function()? pickImage,
 }) => showDialog<SeriesBackgroundChoice>(
   context: context,
@@ -29,6 +32,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
     store: store,
     currentBackground: currentBackground,
     previewCover: previewCover,
+    loadCover: loadCover,
     pickImage: pickImage ?? _pickImage,
   ),
 );
@@ -55,6 +59,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
     required this.store,
     required this.currentBackground,
     required this.previewCover,
+    required this.loadCover,
     required this.pickImage,
   });
 
@@ -63,6 +68,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
   final SeriesBackgroundStore store;
   final Uri? currentBackground;
   final Widget? previewCover;
+  final Future<Uint8List> Function()? loadCover;
   final Future<XFile?> Function() pickImage;
 
   @override
@@ -83,6 +89,18 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     final bytes = await file.readAsBytes();
     final uri = await widget.store.importBytes(widget.seriesId, bytes);
     return (uri: uri);
+  });
+
+  Future<void> _cropCover() => _save(() async {
+    final uri = await showCoverBackgroundCropDialog(
+      context,
+      title: widget.title,
+      loadOriginal: widget.loadCover!,
+      maxEdge: SeriesBackgroundStore.maxImageEdge,
+      saveBackground: (bytes) =>
+          widget.store.importBytes(widget.seriesId, bytes),
+    );
+    return uri == null ? null : (uri: uri);
   });
 
   Future<void> _reset() => _save(() async {
@@ -138,7 +156,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                   child: current == null && widget.previewCover == null
                       ? const _BackgroundPlaceholder(label: '自动使用作品封面作为背景')
                       : AspectRatio(
-                          aspectRatio: 2.6,
+                          aspectRatio: 16 / 9,
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
@@ -173,7 +191,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text('预览使用沉浸详情的渐隐效果。横图适合展示更宽的画面。'),
+              const Text('背景会铺满阅读首页。可裁剪作品封面，也可选取一张横图。'),
               const SizedBox(height: 4),
               Text(
                 '本机外观设置 · PNG、JPEG、WebP · 不超过 40 MB',
@@ -218,6 +236,12 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
             onPressed: _busy ? null : () => Navigator.of(context).pop(),
             child: const Text('关闭'),
           ),
+          if (widget.loadCover != null)
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _cropCover,
+              icon: const Icon(Icons.crop, size: 17),
+              label: const Text('裁剪封面…'),
+            ),
           FilledButton.icon(
             onPressed: _busy ? null : _choose,
             icon: const Icon(Icons.image_outlined, size: 17),

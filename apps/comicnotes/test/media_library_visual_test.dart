@@ -25,7 +25,8 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
-import 'package:comicnotes_design/comicnotes_design.dart' show CNPosterCard;
+import 'package:comicnotes_design/comicnotes_design.dart'
+    show CNCompactWindowToolbar, CNPosterCard;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
@@ -56,6 +57,45 @@ void main() {
     (ThemeMode.dark, 'dark'),
     (ThemeMode.light, 'light'),
   ]) {
+    testWidgets(
+      '$label desktop toolbar stays usable at 480px with large text',
+      (tester) async {
+        final nativeControls = CNCompactWindowToolbar.available;
+        CNCompactWindowToolbar.available = true;
+        addTearDown(() => CNCompactWindowToolbar.available = nativeControls);
+        final fixture = await _mount(tester, theme);
+        final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+        final title = find.byKey(const ValueKey('library-window-title'));
+        final search = find.byKey(const ValueKey('library-search-button'));
+        final browse = find.byKey(const ValueKey('library-browse-controls'));
+        expect(tester.widget<Text>(title).data, '全部');
+        expect(
+          tester.getCenter(search).dx,
+          lessThan(tester.getRect(browse).left),
+        );
+        await _capture(tester, fixture.boundary, 'all-books-$label.png');
+
+        tester.view.physicalSize = const Size(480, 820);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(toolbar).contains(tester.getCenter(title)),
+          isTrue,
+        );
+        expect(search.hitTestable(), findsOneWidget);
+        expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
+        await _tap(tester, search);
+        expect(
+          find.byKey(const ValueKey('global-search-field')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(tester.widget<Text>(title).data, '搜索');
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
     testWidgets(
       '$label workspace renders four real pages without opening documents',
       (tester) async {
@@ -128,8 +168,8 @@ void main() {
               await Future<void>.delayed(const Duration(milliseconds: 5));
               await tester.pump();
               if (tester
-                      .widget<SeriesCinematicHero>(
-                        find.byType(SeriesCinematicHero),
+                      .widget<SeriesReadingBackdrop>(
+                        find.byType(SeriesReadingBackdrop),
                       )
                       .backgroundUri !=
                   null) {
@@ -140,7 +180,9 @@ void main() {
           await _settleCovers(tester);
           expect(
             tester
-                .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+                .widget<SeriesReadingBackdrop>(
+                  find.byType(SeriesReadingBackdrop),
+                )
                 .backgroundUri,
             fixture.backgroundUri,
           );
@@ -190,7 +232,9 @@ void main() {
           await _settleCovers(tester);
           expect(
             tester
-                .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+                .widget<SeriesReadingBackdrop>(
+                  find.byType(SeriesReadingBackdrop),
+                )
                 .backgroundUri,
             isNull,
           );
@@ -315,18 +359,30 @@ void main() {
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
       expect(find.text('12 部作品'), findsOneWidget);
 
-      final filters = find.byKey(const ValueKey('media-toggle-filters'));
-      expect(find.byKey(const ValueKey('media-tag-奇幻')), findsNothing);
-      final search = find.byKey(const ValueKey('media-search'));
+      final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+      final actions = find.byKey(const ValueKey('library-window-actions'));
+      final count = find.byKey(const ValueKey('library-window-count'));
       final sort = find.byKey(const ValueKey('media-sort'));
+      final filters = find.byKey(const ValueKey('media-toggle-filters'));
+      final sizes = find.byTooltip('媒体库封面尺寸');
+      final search = find.byKey(const ValueKey('media-search'));
+      expect(find.descendant(of: toolbar, matching: count), findsOneWidget);
+      expect(find.byKey(const ValueKey('library-search-button')), findsNothing);
+      expect(find.descendant(of: toolbar, matching: search), findsNothing);
+      for (final control in [sort, filters, sizes]) {
+        expect(find.descendant(of: actions, matching: control), findsOneWidget);
+      }
+      expect(tester.getCenter(sort).dx, lessThan(tester.getCenter(filters).dx));
       expect(
-        tester.getCenter(search).dy,
-        closeTo(tester.getCenter(sort).dy, 1),
+        tester.getCenter(filters).dx,
+        lessThan(tester.getCenter(sizes).dx),
       );
-      expect(
-        tester.getCenter(search).dy,
-        closeTo(tester.getCenter(filters).dy, 1),
-      );
+      expect(find.byKey(const ValueKey('media-tag-奇幻')), findsNothing);
+      await tester.enterText(search, '不存在的作品');
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(count).data, '0 部作品');
+      await _tap(tester, find.byTooltip('清除搜索'));
+      expect(tester.widget<Text>(count).data, '12 部作品');
       final posters = find.byType(CNPosterCard);
       expect(
         tester.getTopLeft(posters.at(0)).dy,
@@ -338,48 +394,95 @@ void main() {
       );
       await _settleCovers(tester);
       await _capture(tester, fixture.boundary, 'media-library-light.png');
+      final posterPosition = tester.getTopLeft(posters.first);
+      final popover = find.byKey(const ValueKey('media-filter-popover'));
+      final tag = find.byKey(const ValueKey('media-tag-奇幻'));
       await _tap(tester, filters);
-      await _tap(tester, find.byKey(const ValueKey('media-tag-奇幻')));
-      expect(find.text('5 部作品'), findsOneWidget);
-      await _tap(tester, find.byKey(const ValueKey('media-clear-filters')));
-      await _tap(tester, find.byKey(const ValueKey('media-sort')));
-      await _tap(tester, find.byKey(const ValueKey('media-sort-rating')));
-      // ensureVisible scrolls each tapped control into view; the capture should
-      // show the complete search/category/filter header from its initial offset.
-      tester
-          .widget<CustomScrollView>(
-            find.byKey(const ValueKey('media-library-scroll')),
-          )
-          .controller!
-          .jumpTo(0);
-      await _settleCovers(tester);
+      expect(tester.getRect(popover).top, tester.getRect(filters).bottom + 8);
+      expect(tester.getRect(popover).right, tester.getRect(filters).right);
+      expect(tester.getTopLeft(posters.first), posterPosition);
+      expect(find.byType(ModalBarrier).hitTestable(), findsNothing);
 
-      expect(find.text('12 部作品'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('media-search')).hitTestable(),
-        findsOneWidget,
+      final moreYears = find.byKey(const ValueKey('media-more-years'));
+      final olderYear = find.byKey(const ValueKey('media-year-2020'));
+      expect(olderYear, findsNothing);
+      await _tap(tester, moreYears);
+      expect(find.descendant(of: popover, matching: olderYear), findsOneWidget);
+      await _tap(tester, moreYears);
+      expect(olderYear, findsNothing);
+
+      final mountedPopover = tester.element(popover);
+      final preview1 = find.byKey(const ValueKey('media-poster-preview-1'));
+      final recentYear = find.byKey(const ValueKey('media-year-2026'));
+      final completed = find.byKey(const ValueKey('media-status-completed'));
+      final clear = find.byKey(const ValueKey('media-clear-filters'));
+      expect(preview1, findsOneWidget);
+      expect(find.text('应用'), findsNothing);
+      expect(find.text('取消'), findsNothing);
+      await _tap(tester, tag);
+      expect(tester.widget<Text>(count).data, '5 部作品');
+      expect(preview1, findsNothing);
+      expect(tester.element(popover), same(mountedPopover));
+      await _settleCovers(tester);
+      await _capture(
+        tester,
+        fixture.boundary,
+        'media-library-filters-light.png',
       );
+      await _tap(tester, recentYear);
+      expect(tester.widget<Text>(count).data, '2 部作品');
+      await _tap(tester, completed);
+      expect(tester.widget<Text>(count).data, '1 部作品');
+      expect(tester.element(popover), same(mountedPopover));
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(popover, findsNothing);
+      expect(tester.widget<IconButton>(filters).focusNode!.hasFocus, isTrue);
+      expect(tester.widget<Text>(count).data, '1 部作品');
+      await _tap(tester, filters);
+      await _tap(tester, filters);
+      expect(popover, findsNothing);
+      await _tap(tester, filters);
+      await _tap(tester, clear);
+      expect(tester.widget<Text>(count).data, '12 部作品');
+      expect(tester.widget<TextButton>(clear).onPressed, isNull);
+      await _tap(tester, tag);
+      await _tap(tester, search);
+      expect(popover, findsNothing);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.widget<Text>(count).data, '5 部作品');
+      await _tap(tester, filters);
+      await _tap(tester, clear);
+      await _tap(tester, sort);
+      await _tap(tester, find.byKey(const ValueKey('media-sort-rating')));
+      expect(tester.widget<Text>(count).data, '12 部作品');
+      expect(search.hitTestable(), findsOneWidget);
       expect(
         find.byKey(const ValueKey('media-category-all')).hitTestable(),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('media-year-2026')), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('media-status-ongoing')),
         findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('media-poster-preview-0')),
         findsOneWidget,
       );
+      await _tap(tester, sizes);
+      await _tap(tester, find.text('小封面'));
+      expect(sizes.hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(850, 320);
+      await tester.pumpAndSettle();
+      await _tap(tester, filters);
+      expect(tester.getRect(popover).bottom, lessThanOrEqualTo(320 - 12));
+      await _tap(tester, moreYears);
+      await _tap(tester, olderYear);
+      expect(tester.widget<Text>(count).data, '1 部作品');
+      expect(find.descendant(of: popover, matching: olderYear), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(popover, findsNothing);
       expect(fixture.openCount, 0);
       expect(fixture.metadata.calls, 0);
       expect(tester.takeException(), isNull);
-      await _capture(
-        tester,
-        fixture.boundary,
-        'media-library-filters-light.png',
-      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

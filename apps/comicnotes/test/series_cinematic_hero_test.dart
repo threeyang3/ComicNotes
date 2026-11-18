@@ -57,7 +57,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.byType(ComicCover), findsNWidgets(2));
+          expect(find.byType(ComicCover), findsOneWidget);
           final cover = tester.widget<ComicCover>(
             find.descendant(
               of: _foreground(),
