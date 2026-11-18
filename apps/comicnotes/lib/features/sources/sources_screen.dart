@@ -29,6 +29,7 @@ class SourcesScreen extends StatefulWidget {
     required this.onShow,
     this.onOpenSeries,
     this.pageTools,
+    this.showHeading = true,
     this.capabilities = DocumentCapabilities.all,
   });
   final SourcesController controller;
@@ -37,6 +38,7 @@ class SourcesScreen extends StatefulWidget {
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
   final DocumentCapabilities capabilities;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
@@ -428,7 +430,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
             else
               Row(
                 children: [
-                  const Expanded(child: heading),
+                  if (widget.showHeading)
+                    const Expanded(child: heading)
+                  else
+                    const Spacer(),
                   CNMacControlGroup(
                     child: Row(
                       mainAxisSize: MainAxisSize.min,

@@ -142,12 +142,58 @@
     }
   }
 
+  function visibleStartCfi(index, cfi) {
+    const manager = rendition.manager;
+    const view = manager?.views?.find(book.spine.get(index));
+    if (!view?.contents || !view.iframe || !manager.container) return cfi;
+    const range = view.contents.range(cfi);
+    const text = range?.startContainer;
+    if (!range?.collapsed || text.nodeType !== Node.TEXT_NODE) return cfi;
+
+    const viewport = manager.container.getBoundingClientRect();
+    const frame = view.iframe.getBoundingClientRect();
+    let beforeViewport;
+    if (manager.settings.axis === "horizontal") {
+      if (manager.settings.direction === "rtl") {
+        const right = viewport.right - frame.left;
+        beforeViewport = rect => rect.left >= right;
+      } else {
+        const left = viewport.left - frame.left;
+        beforeViewport = rect => rect.right <= left;
+      }
+    } else {
+      const top = viewport.top - frame.top;
+      beforeViewport = rect => rect.bottom <= top;
+    }
+    if (!beforeViewport(range.getBoundingClientRect())) return cfi;
+
+    // EPUB.js splits on spaces. A single Japanese text node can span columns
+    // while its returned start CFI still points to the previous page.
+    let low = range.startOffset + 1;
+    let high = text.length;
+    if (low > high) return cfi;
+    range.setEnd(text, high);
+    if (beforeViewport(range.getBoundingClientRect())) return cfi;
+    while (low < high) {
+      const mid = Math.floor((low + high) / 2);
+      range.setEnd(text, mid);
+      if (beforeViewport(range.getBoundingClientRect())) low = mid + 1;
+      else high = mid;
+    }
+    let offset = low - 1;
+    const unit = text.data.charCodeAt(offset);
+    if (offset > range.startOffset && unit >= 0xDC00 && unit <= 0xDFFF) offset--;
+    range.setStart(text, offset);
+    range.collapse(true);
+    return view.contents.cfiFromRange(range);
+  }
+
   function remember(location) {
     if (!location || !location.start || suppressLocation) return lastLocation;
     const start = location.start;
     const display = start.displayed || {};
     lastLocation = {
-      cfi: typeof start.cfi === "string" ? start.cfi : null,
+      cfi: typeof start.cfi === "string" ? visibleStartCfi(start.index, start.cfi) : null,
       href: archiveHref(start.href),
       spineIndex: Number.isInteger(start.index) ? start.index : 0,
       page: Number.isFinite(display.page) ? display.page : 1,
@@ -191,6 +237,25 @@
     // Interactions owns only the body's inherited font and retains its original
     // inline declaration, so choosing publisher restores it instead of deleting it.
     if (interactions) interactions.refresh();
+  }
+
+  function locateTextAnchors(view) {
+    const contents = view.contents;
+    if (!contents) return;
+    const locate = contents.locationOf.bind(contents);
+    contents.locationOf = (value, ignoreClass) => {
+      if (typeof value === "string" && value.startsWith("epubcfi(")) {
+        const range = contents.range(value, ignoreClass);
+        if (range?.startContainer.nodeType === Node.TEXT_NODE) {
+          // EPUB.js extends the range on WebKit. Its combined rectangle can
+          // start in the preceding column when the CFI is on a page break.
+          range.collapse(true);
+          const rect = range.getBoundingClientRect();
+          if (rect.width || rect.height) return { left: rect.left, top: rect.top };
+        }
+      }
+      return locate(value, ignoreClass);
+    };
   }
 
   function contentReady(contents) {
@@ -245,6 +310,7 @@
       getFontFamily: () => settings.fontFamily === "publisher" ? null : fontFamilies[settings.fontFamily],
       getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit});
     applyTheme();
+    rendition.hooks.render.register(locateTextAnchors);
     rendition.hooks.content.register(contentReady);
     rendition.on("relocated", location => {
       try { remember(location); } catch (_) { emit("error"); }
@@ -255,8 +321,16 @@
     const initial = config.initialLocation || {};
     suppressLocation = true;
     try {
-      try { await rendition.display(target(initial.cfi || initial.href)); }
-      catch (error) {
+      try {
+        const initialTarget = target(initial.cfi || initial.href);
+        await rendition.display(initialTarget);
+        if (initial.cfi) {
+          // The first display can position the CFI before content hooks finish
+          // applying reader typography. Restore it again in the styled layout.
+          await frames();
+          await rendition.display(initialTarget);
+        }
+      } catch (error) {
         if (!initial.cfi || !initial.href) throw error;
         await rendition.display(target(initial.href));
       }

@@ -3,6 +3,7 @@ import '../notes/note_attachments.dart';
 import '../translation/translation_dialog.dart';
 import '../translation/translation_session.dart';
 import '../translation/translation_settings.dart';
+import '../translation/translation_settings_scope.dart';
 import '../translation/vocabulary_dialog.dart';
 import '../translation/vocabulary_source.dart';
 import '../editorial/editorial_dialog.dart';
@@ -1219,6 +1220,10 @@ class ReaderLauncher {
       volume.completedReading = finished;
     }
 
+    TranslationSettingsStore readTranslationSettings() =>
+        TranslationSettingsScope.maybeOf(context) ??
+        TranslationSettingsStore.forPreferencesFile(preferences?.file);
+
     Widget buildScreen(
       ReadingActivityTracker? activity,
       int controlsAutoHideSeconds,
@@ -1231,10 +1236,7 @@ class ReaderLauncher {
           stateStore: preferences?.epub,
           lightNovels: lightNovels,
           translationSettings: catalog is SqliteLibraryCatalog
-              ? volume.translationSettings ??=
-                    TranslationSettingsStore.forPreferencesFile(
-                      preferences?.file,
-                    )
+              ? volume.translationSettings ??= readTranslationSettings()
               : null,
           vocabulary: catalog is SqliteLibraryCatalog
               ? (catalog as SqliteLibraryCatalog).vocabulary
@@ -1304,14 +1306,11 @@ class ReaderLauncher {
           onTranslate: catalog is SqliteLibraryCatalog
               ? (request) async {
                   if (!isCurrentVolume() || !request.isCurrent()) return;
-                  final settings = TranslationSettingsStore.forPreferencesFile(
-                    preferences?.file,
-                  );
                   final session = ReaderTranslationSession(
                     request: request,
                     store: (catalog as SqliteLibraryCatalog).translations,
                     vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
-                    settings: settings,
+                    settings: readTranslationSettings(),
                   );
                   try {
                     final region = await showReaderTranslationDialog(
@@ -1361,10 +1360,7 @@ class ReaderLauncher {
                       ),
                       pageIndex: page,
                       quarterTurns: turns,
-                      translationSettings:
-                          TranslationSettingsStore.forPreferencesFile(
-                            preferences?.file,
-                          ),
+                      translationSettings: readTranslationSettings(),
                     );
                     return result?.pageIndex;
                   } catch (error) {

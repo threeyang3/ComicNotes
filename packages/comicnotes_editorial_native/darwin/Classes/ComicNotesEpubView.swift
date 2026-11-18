@@ -212,11 +212,14 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
     /// Navigation delegates do not cover CSS, image or font fetches. Install a
     /// deny-by-default subresource policy before loading any publication data.
     private func installResourcePolicy() {
+        // WebKit's URL filters do not support alternation.
         let rules = """
         [
           {"trigger":{"url-filter":".*"},"action":{"type":"block"}},
           {"trigger":{"url-filter":"^manjian-epub://[a-f0-9]+/"},"action":{"type":"ignore-previous-rules"}},
-          {"trigger":{"url-filter":"^(data|blob|about):"},"action":{"type":"ignore-previous-rules"}}
+          {"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}},
+          {"trigger":{"url-filter":"^blob:"},"action":{"type":"ignore-previous-rules"}},
+          {"trigger":{"url-filter":"^about:"},"action":{"type":"ignore-previous-rules"}}
         ]
         """
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "comicnotes-epub-local-v1", encodedContentRuleList: rules) { [weak self] policy, error in

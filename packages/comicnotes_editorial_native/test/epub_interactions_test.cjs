@@ -59,7 +59,7 @@ async function main() {
     return url;
   }
   const interactions = host.ManjianEpubInteractions.create({window:host, getBook:() => book,
-    getRendition:() => ({views:() => views}), getSettings:() => settings,
+    getRendition:() => ({views:() => ({all:() => views})}), getSettings:() => settings,
     getFontFamily:() => settings.fontFamily === 'publisher' ? null : 'system-ui',
     getColors:() => ({background:'#f5f0e5',foreground:'#302d29',link:'#496b85'}), internalUrl,
     archiveHref:value => internalUrl(value).pathname.slice('/book/'.length),

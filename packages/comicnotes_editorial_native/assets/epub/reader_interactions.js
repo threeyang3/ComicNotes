@@ -485,7 +485,8 @@
 
     function paintHighlights() {
       const rendition = options.getRendition();
-      const views = rendition && typeof rendition.views === "function" ? rendition.views() : [];
+      const collection = rendition && typeof rendition.views === "function" ? rendition.views() : [];
+      const views = Array.isArray(collection) ? collection : collection.all();
       for (const view of paintedViews.keys()) {
         if (!views.includes(view) || !view.contents) paintedViews.delete(view);
       }

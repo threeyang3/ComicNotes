@@ -93,6 +93,7 @@ class NotesGallery extends StatefulWidget {
     this.preferences,
     this.syncRevision = 0,
     this.pageTools,
+    this.showHeading = true,
     this.onOpenVocabulary,
   });
   final LibraryCatalog catalog;
@@ -103,6 +104,7 @@ class NotesGallery extends StatefulWidget {
   final AppPreferencesStore? preferences;
   final int syncRevision;
   final Widget Function(List<Widget> actions)? pageTools;
+  final bool showHeading;
 
   /// Optional reading aid, reached through the existing management menu.
   final Future<void> Function()? onOpenVocabulary;
@@ -3039,21 +3041,23 @@ class NotesGalleryState extends State<NotesGallery> {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        _trash ? '笔记回收站' : '笔记工作区',
-                        key: const ValueKey('notes-workspace-title'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge!.copyWith(
-                          fontSize: 18,
-                          height: 1.25,
-                          letterSpacing: 0,
-                          fontWeight: FontWeight.w700,
+                    if (widget.showHeading || _trash)
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          _trash ? '笔记回收站' : '笔记工作区',
+                          key: const ValueKey('notes-workspace-title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleLarge!
+                              .copyWith(
+                                fontSize: 18,
+                                height: 1.25,
+                                letterSpacing: 0,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                       ),
-                    ),
                     Text(
                       '$_total 则笔记',
                       key: const ValueKey('notes-workspace-count'),

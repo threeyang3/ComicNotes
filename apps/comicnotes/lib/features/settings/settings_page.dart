@@ -28,8 +28,12 @@ class SettingsPage extends StatefulWidget {
     required this.appPreferences,
     required this.readerPreferences,
     this.pageTools,
+    this.showHeading = true,
     this.onAccounts,
     this.onBangumi,
+    this.onDeepLSettings,
+    this.onAiTranslationSettings,
+    this.onOpdsConnections,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -48,6 +52,7 @@ class SettingsPage extends StatefulWidget {
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
@@ -55,6 +60,9 @@ class SettingsPage extends StatefulWidget {
       onAgentSettings,
       onLocalStorage;
   final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
+  final VoidCallback? onDeepLSettings,
+      onAiTranslationSettings,
+      onOpdsConnections;
   final VoidCallback? onLightNovelModule;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
@@ -79,6 +87,9 @@ class _SettingsPageState extends State<SettingsPage>
   Map<String, VoidCallback?> get actions => {
     'accounts': widget.onAccounts,
     'bangumi': widget.onBangumi,
+    'deeplSettings': widget.onDeepLSettings,
+    'aiTranslationSettings': widget.onAiTranslationSettings,
+    'opdsConnections': widget.onOpdsConnections,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
@@ -203,7 +214,7 @@ class _SettingsPageState extends State<SettingsPage>
                 children: [
                   if (widget.pageTools case final buildTools?)
                     LibraryPageHeading(heading: heading, buildTools: buildTools)
-                  else
+                  else if (widget.showHeading)
                     heading,
                   if (!iPad) ...[
                     const SizedBox(height: 4),

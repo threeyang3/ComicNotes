@@ -21,6 +21,9 @@ class NativeSettingsController with WidgetsBindingObserver {
     required this.readerPreferences,
     this.onAccounts,
     this.onBangumi,
+    this.onDeepLSettings,
+    this.onAiTranslationSettings,
+    this.onOpdsConnections,
     this.onKindle,
     this.onICloudDriveSync,
     this.onBaiduUpload,
@@ -59,6 +62,9 @@ class NativeSettingsController with WidgetsBindingObserver {
   final NativeSettingsAction? onFileAssociations,
       onICloudDriveSync,
       onLibraryFolders;
+  final NativeSettingsAction? onDeepLSettings,
+      onAiTranslationSettings,
+      onOpdsConnections;
   final NativeSettingsAction? onLightNovelModule;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
@@ -73,6 +79,9 @@ class NativeSettingsController with WidgetsBindingObserver {
   Map<String, NativeSettingsAction?> get _actions => {
     'accounts': onAccounts,
     'bangumi': onBangumi,
+    'deeplSettings': onDeepLSettings,
+    'aiTranslationSettings': onAiTranslationSettings,
+    'opdsConnections': onOpdsConnections,
     'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,

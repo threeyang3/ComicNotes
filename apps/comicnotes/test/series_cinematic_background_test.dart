@@ -20,7 +20,7 @@ void main() {
   for (final dark in [false, true]) {
     for (final ratio in [1.0, 2.0]) {
       testWidgets(
-        'backdrop shares the decoded cover and visibly fades ($dark, DPR $ratio)',
+        'cover crop fills the reading viewport with a gradual wash ($dark, DPR $ratio)',
         (tester) async {
           _viewport(tester, ratio);
           final dir = (await tester.runAsync(
@@ -40,6 +40,7 @@ void main() {
           final back = _image(tester, _background());
           expect(back.image!.isCloneOf(front.image!), isTrue);
           expect(front.fit, BoxFit.contain);
+          expect(back.fit, BoxFit.contain);
           expect(front.image!.width, lessThanOrEqualTo(ratio == 1 ? 256 : 448));
           expect(
             front.image!.height,
@@ -49,9 +50,22 @@ void main() {
           expect(find.byType(ImageFiltered), findsNothing);
 
           // Verify actual pixels: the right side shows artwork, the text area
-          // remains subdued, and the bottom converges into the page canvas.
+          // remains subdued, and artwork still reaches the bottom behind the content.
           final boundary = tester.renderObject<RenderRepaintBoundary>(
             find.byKey(_boundaryKey),
+          );
+          final artwork = MatrixUtils.transformRect(
+            back.getTransformTo(boundary),
+            Offset.zero & back.size,
+          );
+          expect(artwork.left, closeTo(0, .01));
+          expect(artwork.right, closeTo(boundary.size.width, .01));
+          expect(artwork.top, lessThan(0));
+          expect(artwork.bottom, greaterThan(boundary.size.height));
+          // More of the cover is clipped below the header than above it.
+          expect(
+            artwork.bottom - boundary.size.height,
+            greaterThan(-artwork.top),
           );
           await tester.runAsync(() async {
             final picture = await boundary.toImage(pixelRatio: 1);
@@ -62,11 +76,11 @@ void main() {
               final canvas = CNPalette.of(
                 tester.element(find.byType(SeriesCinematicHero)),
               ).canvas;
-              final upperRight = _pixelDistance(
+              final artworkCenter = _pixelDistance(
                 bytes,
                 picture.width,
-                (picture.width * .97).floor(),
-                (picture.height * .2).floor(),
+                (picture.width * .92).floor(),
+                (picture.height * .45).floor(),
                 canvas,
               );
               final textArea = _pixelDistance(
@@ -79,13 +93,13 @@ void main() {
               final bottom = _pixelDistance(
                 bytes,
                 picture.width,
-                (picture.width * .97).floor(),
+                (picture.width * .92).floor(),
                 picture.height - 2,
                 canvas,
               );
-              expect(upperRight, greaterThan(75));
+              expect(artworkCenter, greaterThan(40));
               expect(textArea, lessThan(55));
-              expect(bottom, lessThan(12));
+              expect(bottom, inInclusiveRange(13, artworkCenter));
             } finally {
               picture.dispose();
             }
@@ -179,10 +193,11 @@ void main() {
     final back = _image(tester, _background());
     expect(front.fit, BoxFit.contain);
     expect(back.fit, BoxFit.cover);
+    expect(back.size, tester.getSize(_background()));
     expect(front.image!.width / front.image!.height, closeTo(2 / 3, .01));
     expect(back.image!.width / back.image!.height, closeTo(16 / 9, .01));
-    expect(back.image!.width, lessThanOrEqualTo(1024));
-    expect(back.image!.height, lessThanOrEqualTo(768));
+    expect(back.image!.width, 1600);
+    expect(back.image!.height, 900);
     expect(back.image!.isCloneOf(front.image!), isFalse);
     expect(summary.series.coverUri, files.$1.uri);
     expect(find.byType(BackdropFilter), findsNothing);
@@ -304,15 +319,19 @@ Widget _host(
     platform: TargetPlatform.macOS,
   ),
   home: Scaffold(
-    body: SingleChildScrollView(
-      child: RepaintBoundary(
-        key: _boundaryKey,
-        child: SeriesCinematicHero(
-          summary: summary,
-          covers: covers,
-          backgroundUri: backgroundUri,
-          header: const Text('作品名称与阅读操作'),
-          synopsis: const Text('完整漫画封面保留，背景只承担静态装饰。'),
+    body: RepaintBoundary(
+      key: _boundaryKey,
+      child: SeriesReadingBackdrop(
+        summary: summary,
+        covers: covers,
+        backgroundUri: backgroundUri,
+        child: SingleChildScrollView(
+          child: SeriesCinematicHero(
+            summary: summary,
+            covers: covers,
+            header: const Text('作品名称与阅读操作'),
+            synopsis: const Text('试读简介'),
+          ),
         ),
       ),
     ),

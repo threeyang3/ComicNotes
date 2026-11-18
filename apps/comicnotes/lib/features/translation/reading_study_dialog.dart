@@ -6,10 +6,8 @@ import 'package:flutter/material.dart';
 import '../../platform/keychain_credential_store.dart';
 import 'japanese_lookup_dialog.dart';
 import 'japanese_reading_service.dart';
-import 'translation_configuration.dart';
 import 'translation_settings.dart';
-import 'translation_settings_dialog.dart';
-import 'deepl_settings_dialog.dart';
+import 'translation_settings_actions.dart';
 
 /// Shared selection workflow for EPUB, the image reader and editorial OCR.
 /// Page/EPUB provenance is written only to the local vocabulary database; it
@@ -71,18 +69,11 @@ Future<void> showReadingStudyDialog(
           await onConfigureAi();
           return;
         }
-        await showOnlineTranslationSettingsDialog(
+        await editAiTranslationSettings(
           context,
-          initialSettings: settings.value,
-          loadWarning: settings.loadWarning,
-          hasSavedKey: () =>
-              hasTranslationCredential(settings.value, credentials),
-          onSave: (edit) => configureTranslationService(
-            settings: settings,
-            credentials: credentials,
-            edit: edit,
-            isCurrent: isCurrent,
-          ),
+          settings,
+          credentials: credentials,
+          isCurrent: isCurrent,
         );
       },
       onConfigureDeepL: () async {
@@ -91,20 +82,11 @@ Future<void> showReadingStudyDialog(
           await onConfigureDeepL();
           return;
         }
-        await showDeepLSettingsDialog(
+        await editDeepLTranslationSettings(
           context,
-          initialSettings: settings.value,
-          loadWarning: settings.loadWarning,
-          hasSavedKey: (endpoint) => hasDeepLCredential(
-            settings.value.copyWith(deeplEndpoint: endpoint),
-            credentials,
-          ),
-          onSave: (edit) => configureDeepLService(
-            settings: settings,
-            credentials: credentials,
-            edit: edit,
-            isCurrent: isCurrent,
-          ),
+          settings,
+          credentials: credentials,
+          isCurrent: isCurrent,
         );
       },
       onSave: (request, explanation) {

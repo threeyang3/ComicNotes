@@ -46,6 +46,17 @@ enum SeriesReadingStatusSource { local, bangumi }
 
 enum SeriesVolumeCountMode { allEditions, largestEdition }
 
+enum MediaLibraryCardField {
+  title('作品名'),
+  year('年份'),
+  volumeCount('馆藏卷数'),
+  rating('评分'),
+  readingProgress('阅读进度');
+
+  const MediaLibraryCardField(this.label);
+  final String label;
+}
+
 enum SeriesDetailStyle {
   classic('经典详情'),
   cinematic('沉浸详情');
@@ -127,6 +138,7 @@ class AppPreferences {
     this.showPublicationStatusOnCovers = true,
     this.libraryCoverWidth = 160,
     this.mediaLibraryCoverWidth = 160,
+    this.hiddenMediaLibraryCardFields = const {},
     this.homeLayout = HomeLayout.coverShelves,
     this.homeCoverWidth = 160,
     this.showHomeComicTitles = true,
@@ -182,6 +194,7 @@ class AppPreferences {
 
   final double libraryCoverWidth;
   final double mediaLibraryCoverWidth;
+  final Set<MediaLibraryCardField> hiddenMediaLibraryCardFields;
   final HomeLayout homeLayout;
   final double homeCoverWidth;
   final bool showHomeComicTitles;
@@ -225,6 +238,7 @@ class AppPreferences {
     bool? showPublicationStatusOnCovers,
     double? libraryCoverWidth,
     double? mediaLibraryCoverWidth,
+    Set<MediaLibraryCardField>? hiddenMediaLibraryCardFields,
     HomeLayout? homeLayout,
     double? homeCoverWidth,
     bool? showHomeComicTitles,
@@ -266,6 +280,8 @@ class AppPreferences {
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
     mediaLibraryCoverWidth:
         mediaLibraryCoverWidth ?? this.mediaLibraryCoverWidth,
+    hiddenMediaLibraryCardFields:
+        hiddenMediaLibraryCardFields ?? this.hiddenMediaLibraryCardFields,
     homeLayout: homeLayout ?? this.homeLayout,
     homeCoverWidth: homeCoverWidth ?? this.homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles ?? this.showHomeComicTitles,
@@ -324,6 +340,7 @@ class AppPreferences {
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
     libraryCoverWidth: libraryCoverWidth,
     mediaLibraryCoverWidth: mediaLibraryCoverWidth,
+    hiddenMediaLibraryCardFields: hiddenMediaLibraryCardFields,
     homeLayout: homeLayout,
     homeCoverWidth: homeCoverWidth,
     showHomeComicTitles: showHomeComicTitles,
@@ -411,6 +428,11 @@ class AppPreferences {
           ? json['mediaLibraryCoverWidth']
           : json['libraryCoverWidth'],
     ),
+    hiddenMediaLibraryCardFields: Set.unmodifiable({
+      if (json['hiddenMediaLibraryCardFields'] case final List<Object?> names)
+        for (final field in MediaLibraryCardField.values)
+          if (names.contains(field.name)) field,
+    }),
     homeLayout:
         HomeLayout.values
             .where((value) => value.name == json['homeLayout'])
@@ -624,6 +646,11 @@ class AppPreferences {
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
     'libraryCoverWidth': libraryCoverWidth,
     'mediaLibraryCoverWidth': mediaLibraryCoverWidth,
+    if (hiddenMediaLibraryCardFields.isNotEmpty)
+      'hiddenMediaLibraryCardFields': [
+        for (final field in MediaLibraryCardField.values)
+          if (hiddenMediaLibraryCardFields.contains(field)) field.name,
+      ],
     'homeLayout': homeLayout.name,
     'homeCoverWidth': homeCoverWidth,
     'showHomeComicTitles': showHomeComicTitles,
@@ -737,6 +764,14 @@ class AppPreferencesStore extends ChangeNotifier {
       mediaLibraryCoverWidth: AppPreferences._readCoverWidth(value),
     ),
   );
+  void toggleMediaLibraryCardField(MediaLibraryCardField field) {
+    final hidden = {..._value.hiddenMediaLibraryCardFields};
+    if (!hidden.remove(field)) hidden.add(field);
+    _save(
+      _value.copyWith(hiddenMediaLibraryCardFields: Set.unmodifiable(hidden)),
+    );
+  }
+
   void setSeriesVolumeCountMode(SeriesVolumeCountMode value) =>
       _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesDetailStyle(SeriesDetailStyle value) =>
@@ -848,6 +883,10 @@ class AppPreferencesStore extends ChangeNotifier {
             _value.showPublicationStatusOnCovers &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
         next.mediaLibraryCoverWidth == _value.mediaLibraryCoverWidth &&
+        setEquals(
+          next.hiddenMediaLibraryCardFields,
+          _value.hiddenMediaLibraryCardFields,
+        ) &&
         next.homeLayout == _value.homeLayout &&
         next.homeCoverWidth == _value.homeCoverWidth &&
         next.showHomeComicTitles == _value.showHomeComicTitles &&

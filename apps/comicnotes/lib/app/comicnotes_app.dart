@@ -27,6 +27,8 @@ import '../features/settings/app_preferences.dart';
 import '../features/settings/local_storage_service.dart';
 import '../features/settings/native_appearance.dart';
 import '../features/reader/reader_preferences_store.dart';
+import '../features/translation/translation_settings.dart';
+import '../features/translation/translation_settings_scope.dart';
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/sync/reading_progress_sync.dart';
@@ -116,6 +118,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   late final _readerPreferences =
       widget.readerPreferences ??
       ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
+  late final _translationSettings = TranslationSettingsStore.forPreferencesFile(
+    _readerPreferences.file,
+  );
+  TranslationSettingsStore _readTranslationSettings() => _translationSettings;
+
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
   bool? _nativeLiquidGlass;
@@ -255,11 +262,14 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         builder: (context, child) => CNLiquidGlassScope(
           enabled: _appPreferences.value.liquidGlass,
           child: CNNoticeTheme(
-            child: EditorialAccessScope(
-              catalog: widget.catalog,
-              openDocument: _open,
-              onChanged: _editorialChanged,
-              child: child ?? const SizedBox.shrink(),
+            child: TranslationSettingsScope(
+              read: _readTranslationSettings,
+              child: EditorialAccessScope(
+                catalog: widget.catalog,
+                openDocument: _open,
+                onChanged: _editorialChanged,
+                child: child ?? const SizedBox.shrink(),
+              ),
             ),
           ),
         ),

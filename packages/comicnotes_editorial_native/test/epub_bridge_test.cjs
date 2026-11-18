@@ -55,7 +55,7 @@ async function main() {
     publication.locations.generate = () => { throw new Error('Full-book indexing is forbidden'); };
     publication.renderTo = () => ({
       themes: {default() {}, override() {}, font() {}, removeOverride() {}},
-      hooks: {content:{register() {}}},
+      hooks: {render:{register() {}}, content:{register() {}}},
       on() {},
       flow() {},
       resize(...values) { sizes.push(values); },

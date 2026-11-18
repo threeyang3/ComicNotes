@@ -126,6 +126,7 @@ void main() {
       await tester.enterText(_key('media-search'), '海边');
       await tester.pumpAndSettle();
       await _tap(tester, _key('media-category-unread'));
+      await _tap(tester, _key('media-sort'));
       await _tap(tester, _key('media-sort-title'));
       await _tap(tester, _key('media-tag-冒险'));
       expect(find.text('30 部作品'), findsOneWidget);
@@ -192,7 +193,7 @@ void main() {
         expect(tester.takeException(), isNull);
         await _tap(tester, _key('media-toggle-filters'));
         expect(_key('media-tag-冒险'), findsNothing);
-        expect(find.text('已筛选'), findsOneWidget);
+        expect(find.text('筛选 (2)'), findsOneWidget);
         expect(state.expanded, isFalse);
         expect(tester.takeException(), isNull);
       },

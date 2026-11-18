@@ -329,6 +329,7 @@ class CNPosterCard extends StatefulWidget {
     this.subtitle,
     this.metadata,
     this.alignMetadata = false,
+    this.showTitle = true,
     this.revealTitleOnCover = false,
     this.cover,
     this.trailing,
@@ -341,6 +342,7 @@ class CNPosterCard extends StatefulWidget {
     this.placeholderSeed,
   });
   final bool alignMetadata;
+  final bool showTitle;
   final bool revealTitleOnCover;
   final String title;
   final String? subtitle;
@@ -370,7 +372,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
       fit: StackFit.expand,
       children: [
         cover,
-        if (widget.revealTitleOnCover)
+        if (widget.showTitle && widget.revealTitleOnCover)
           Positioned(
             left: 0,
             right: 0,
@@ -459,7 +461,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
                 : cover,
           ),
         ),
-        if (!card.revealTitleOnCover) ...[
+        if (card.showTitle && !card.revealTitleOnCover) ...[
           const SizedBox(height: 9),
           SizedBox(
             height: card.alignMetadata
@@ -477,20 +479,21 @@ class _CNPosterCardState extends State<CNPosterCard> {
           const SizedBox(height: CNSpace.xxs),
           metadata,
         ],
-        if (card.subtitle != null) ...[
+        if (card.subtitle != null || card.trailing != null) ...[
           SizedBox(height: card.revealTitleOnCover ? CNSpace.xs : CNSpace.xxs),
           Row(
             children: [
-              Expanded(
-                child: Text(
-                  card.subtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                    fontWeight: FontWeight.w400,
+              if (card.subtitle != null)
+                Expanded(
+                  child: Text(
+                    card.subtitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium!.copyWith(
+                      fontWeight: FontWeight.w400,
+                    ),
                   ),
                 ),
-              ),
               ?card.trailing,
             ],
           ),

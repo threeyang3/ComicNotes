@@ -21,7 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'remote_fixture.dart';
 
 void main() {
-  testWidgets('home scrolls beneath a fixed window search button', (
+  testWidgets('home scrolls beneath its fixed title and search button', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(420, 650);
@@ -58,7 +58,7 @@ void main() {
     await tester.pumpAndSettle();
     final search = find.byKey(const ValueKey('library-search-button'));
     final home = find.byKey(const ValueKey('library-home-scroll'));
-    final title = find.byKey(const ValueKey('home-title'));
+    final title = find.byKey(const ValueKey('library-window-title'));
     final searchBounds = tester.getRect(search);
     final titleY = tester.getTopLeft(title).dy;
     await tester.dragFrom(
@@ -66,7 +66,7 @@ void main() {
       const Offset(0, -260),
     );
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(title).dy, lessThan(titleY - 50));
+    expect(tester.getTopLeft(title).dy, titleY);
     expect(tester.getRect(search), searchBounds);
     expect(search.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -140,11 +140,13 @@ void main() {
       final importBounds = tester.getRect(import);
       expect(sidebarBounds.width, lessThan(30));
       expect(importBounds.left, sidebarBounds.right);
-      expect(searchBounds.left - importBounds.right, inInclusiveRange(0, 7));
+      final title = find.byKey(const ValueKey('library-window-title'));
+      expect(tester.getRect(title).left, greaterThan(importBounds.right));
+      expect(searchBounds.right, greaterThan(tester.getRect(title).right));
       await tester.tap(search);
       await tester.pumpAndSettle();
       expect(find.byType(GlobalSearchPage), findsOneWidget);
-      expect(tester.getRect(field).left, searchBounds.left);
+      expect(tester.getRect(field).right, closeTo(searchBounds.right, 3));
       expect(tester.getRect(field).width, greaterThan(searchBounds.width));
       expect(
         find.descendant(
