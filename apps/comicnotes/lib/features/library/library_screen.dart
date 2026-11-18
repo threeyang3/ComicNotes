@@ -138,6 +138,9 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import '../light_novel/light_novel_store.dart';
+import '../light_novel/light_novel_library_page.dart';
+import '../light_novel/light_novel_module_panel.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart'
     show ReaderOpeningIndicator;
 import '../reading_stats/reading_statistics_store.dart';
@@ -191,6 +194,7 @@ class LibraryScreen extends StatefulWidget {
     this.onReconnectSource,
     this.appPreferences,
     this.readerPreferences,
+    this.lightNovelStore,
     this.readingStatistics,
     this.personalReviews,
     this.readingProgressSync,
@@ -209,6 +213,7 @@ class LibraryScreen extends StatefulWidget {
   final Future<void> Function(SourceId)? onReconnectSource;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final LightNovelStore? lightNovelStore;
   final ReadingStatisticsStore? readingStatistics;
   final PersonalReviewStore? personalReviews;
   final ReadingProgressSyncController? readingProgressSync;
@@ -283,10 +288,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _lightNovels =
+      widget.lightNovelStore ??
+      LightNovelStore(
+        file: widget.documentsDirectory == null
+            ? null
+            : File(
+                p.join(
+                  p.dirname(widget.documentsDirectory!),
+                  LightNovelStore.fileName,
+                ),
+              ),
+      );
   final _globalSearch = GlobalSearchController();
   final _genreSearch = TextEditingController();
   BangumiAccount? get _bangumi => widget.sources?.discovery?.bangumiAccount;
   late final _settingsStatusChanges = Listenable.merge([
+    _lightNovels,
     widget.sources,
     _bangumi,
     widget.nutstoreSync,
@@ -464,6 +482,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onAgentSettings: _openAgentSettings(parentSettings: true),
         onLocalStorage: _openLocalStorage(parentSettings: true),
         onLibraryFolders: _openLibraryFolders(parentSettings: true),
+        onLightNovelModule: () => showLightNovelModulePanel(
+          context,
+          _lightNovels,
+          parentSettings: true,
+        ),
         onFileAssociations: _useNativeSettings
             ? () => showFileAssociations(context, parentSettings: true)
             : null,
@@ -659,6 +682,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _lightNovels.addListener(_refreshLightNovels);
     _appPreferences.addListener(_refreshDisplayPreferences);
     _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
@@ -871,6 +895,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _openingRequest?.cancel();
     _appPreferences.removeListener(_refreshDisplayPreferences);
     _appPreferences.removeListener(_publishMenuShortcuts);
+    _lightNovels.removeListener(_refreshLightNovels);
+    if (widget.lightNovelStore == null) _lightNovels.dispose();
     _sourceLinks.dispose();
     _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
@@ -1420,6 +1446,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   width: width,
                   iconsOnly: iconsOnly,
                   selected: _filter,
+                  showLightNovels: _lightNovels.enabled,
                   onSelected: _selectSection,
                   onSources: widget.sources == null
                       ? null
@@ -1465,6 +1492,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onAgentSettings: _openAgentSettings(),
                         onLocalStorage: _openLocalStorage(),
                         onLibraryFolders: _openLibraryFolders(),
+                        onLightNovelModule: () =>
+                            showLightNovelModulePanel(context, _lightNovels),
                         onFileAssociations:
                             defaultTargetPlatform == TargetPlatform.iOS
                             ? () => showFileAssociations(context)
@@ -1479,6 +1508,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 _downloadBusy,
                               ),
                         onNotes: () => _selectSection('笔记'),
+                      )
+                    : _filter == '轻小说' && _lightNovels.enabled
+                    ? LightNovelLibraryPage(
+                        catalog: _catalog,
+                        store: _lightNovels,
+                        covers: _covers,
+                        pageTools: pageTools,
+                        onRead: _openEntry,
+                        onReadNote: (entry, note) => _openEntry(
+                          entry,
+                          targetTextAnchor: note.anchor,
+                          lookupOnly: true,
+                        ),
+                        onImport: _importLightNovels,
+                        onManageModule: () =>
+                            showLightNovelModulePanel(context, _lightNovels),
+                        onShowBookDetails: _showSeries,
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
@@ -2082,6 +2128,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _refreshDisplayPreferences() {
     if (mounted) setState(() {});
+  }
+
+  void _refreshLightNovels() {
+    if (!mounted) return;
+    setState(() {
+      if (!_lightNovels.enabled && _filter == '轻小说') _filter = '全部';
+    });
+  }
+
+  Future<void> _importLightNovels() async {
+    final imported = <LibraryEntry>[];
+    await _importCbz(onlyEpub: true, onImported: imported.add);
+    if (!mounted || !_lightNovels.enabled) return;
+    final added = imported.where((entry) => entry.document.isReflowableEpub);
+    try {
+      _lightNovels.setSeriesIds({
+        ..._lightNovels.seriesIds,
+        for (final entry in added) entry.series.id,
+      });
+    } catch (_) {
+      _showMessage('EPUB 已导入，轻小说分类未能保存。可从“管理轻小说系列”重新添加。');
+    }
+    await _selectSection('轻小说');
   }
 
   void _setCoverWidth(double value) {
@@ -3535,6 +3604,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     List<String> files = const [],
     String? referenceLease,
     bool temporarySources = false,
+    ValueChanged<LibraryEntry>? onImported,
   }) async {
     if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
@@ -3547,6 +3617,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       folder: folder,
       files: files,
       referenceLease: referenceLease,
+      onImported: onImported == null
+          ? null
+          : (result) => onImported(result.entry),
+      includeExisting: onImported != null,
       onChanged: () {
         if (mounted) _refreshStorage();
       },
@@ -3637,7 +3711,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _importCbz({DocumentId? reattachTo}) async {
+  Future<void> _importCbz({
+    DocumentId? reattachTo,
+    bool onlyEpub = false,
+    ValueChanged<LibraryEntry>? onImported,
+  }) async {
     if (_importingLocal) return;
     _cancelStartupRestore();
     _importingLocal = true;
@@ -3652,9 +3730,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       if (selection == null || !mounted) return;
       final referenceLease = _referenceLease(selection);
-      final files = selection.paths.where(isLocalComicPath).toList();
+      final files = selection.paths
+          .where(
+            (path) =>
+                isLocalComicPath(path) &&
+                (!onlyEpub || p.extension(path).toLowerCase() == '.epub'),
+          )
+          .toList();
       if (files.isEmpty) {
-        _showMessage('请选择 CBZ、PDF、图片 EPUB 或 MOBI 漫画文件。');
+        _showMessage(
+          onlyEpub ? '请选择 EPUB 小说文件。' : '请选择 CBZ、PDF、EPUB 或 MOBI 文件。',
+        );
         return;
       }
       if (reattachTo != null && files.length != 1) {
@@ -3662,7 +3748,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       if (files.length > 1) {
-        await _importBatch(files: files, referenceLease: referenceLease);
+        await _importBatch(
+          files: files,
+          referenceLease: referenceLease,
+          onImported: onImported,
+        );
         return;
       }
       final path = files.single;
@@ -3692,13 +3782,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         if (!copy || !mounted) return;
       }
-      await _importSingle(
+      final result = await _importSingle(
         path,
         reattachTo: reattachTo,
         offerUpload: true,
         mode: mode,
         selectionLease: referenceLease,
       );
+      if (result != null) onImported?.call(result.entry);
     } catch (error) {
       if (mounted) {
         _showMessage(
@@ -4075,6 +4166,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
     bool lookupOnly = false,
     bool fromStart = false,
     bool restoreAtStartup = false,
@@ -4100,6 +4192,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     var readerShown = false;
     final preparations = widget.preparations;
     await ReaderLauncher(
+      lightNovels: _lightNovels,
       preferences: _readerPreferences,
       appPreferences: _appPreferences,
       readingStatistics: _readingStatistics,
@@ -4127,6 +4220,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
       targetPageIndex: targetPageIndex,
+      targetTextAnchor: targetTextAnchor,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onReturnHome: () {

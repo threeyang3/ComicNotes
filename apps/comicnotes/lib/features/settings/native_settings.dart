@@ -29,6 +29,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onAgentSettings,
     this.onLocalStorage,
     this.onLibraryFolders,
+    this.onLightNovelModule,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
@@ -58,6 +59,7 @@ class NativeSettingsController with WidgetsBindingObserver {
   final NativeSettingsAction? onFileAssociations,
       onICloudDriveSync,
       onLibraryFolders;
+  final NativeSettingsAction? onLightNovelModule;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -81,6 +83,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
     'libraryFolders': onLibraryFolders,
+    'lightNovelModule': onLightNovelModule,
     'fileAssociations': onFileAssociations,
   };
 

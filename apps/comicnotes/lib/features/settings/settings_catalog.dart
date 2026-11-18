@@ -99,6 +99,22 @@ class SettingsSection {
 
 final settingsSections = <SettingsSection>[
   SettingsSection(
+    'optionalModules',
+    SettingsCategory.general,
+    '可选模块',
+    [
+      SettingsItem(
+        'lightNovelModule',
+        '轻小说模块',
+        'text.book.closed',
+        SettingsControl.action,
+        detail: '启用系列与卷册书架、译本信息、文字摘录和段落笔记。',
+        button: '管理模块…',
+      ),
+    ],
+    description: '按需要启用内置模块，停用后保留阅读资料。',
+  ),
+  SettingsSection(
     'appearance',
     SettingsCategory.general,
     '外观与启动',

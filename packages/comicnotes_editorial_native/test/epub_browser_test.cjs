@@ -44,6 +44,7 @@ async function main() {
     '06eae15745107b4aa508c95538275251f69bfb9f1175621fc458d9f42ed082d4');
   new Script(vendor.toString(), {filename:'epub-0.3.93.min.js'});
   new Script(await fs.readFile(path.join(assets, 'reader.js'), 'utf8'), {filename:'reader.js'});
+  new Script(await fs.readFile(path.join(assets, 'reader_interactions.js'), 'utf8'), {filename:'reader_interactions.js'});
   assert((await fs.readFile(path.join(assets, 'EPUBJS-LICENSE.txt'))).length > 1000);
   assert((await fs.readFile(path.join(assets, 'THIRD-PARTY-NOTICES.txt'))).length > 1000);
   if (process.argv.includes('--preflight')) {
@@ -54,7 +55,7 @@ async function main() {
   const server = http.createServer(async (request, response) => {
     try {
       const name = request.url === '/' ? 'index.html' : request.url.slice(1);
-      assert(['index.html', 'epub-0.3.93.min.js', 'reader.js'].includes(name));
+      assert(['index.html', 'epub-0.3.93.min.js', 'reader.js', 'reader_interactions.js'].includes(name));
       response.setHeader('Content-Type', name.endsWith('.html') ? 'text/html' : 'text/javascript');
       response.end(await fs.readFile(path.join(assets, name)));
     } catch (_) { response.writeHead(404); response.end(); }

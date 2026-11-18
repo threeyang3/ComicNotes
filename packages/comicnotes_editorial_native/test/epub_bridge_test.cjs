@@ -35,6 +35,7 @@ async function main() {
     URL, console, setTimeout, clearTimeout, Blob, TextDecoder, TextEncoder,
     requestAnimationFrame: callback => queueMicrotask(callback),
     addEventListener() {},
+    removeEventListener() {},
     location: {href:origin+'/reader/index.html'},
     document: {documentElement:{style:{}}, body:{style:{}}, getElementById:() => host},
   };
@@ -87,6 +88,7 @@ async function main() {
     context.ManjianEpub.resourceResponse(message.id, text === undefined
       ? {error:'Missing fixture: '+name} : {text,mimeType:'application/xml'});
   }}}};
+  vm.runInContext(await fs.readFile(path.join(assets, 'reader_interactions.js'), 'utf8'), context);
   vm.runInContext(await fs.readFile(path.join(assets, 'reader.js'), 'utf8'), context);
   try {
     // A fresh reader always starts with an archive-root href, before any CFI

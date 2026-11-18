@@ -193,10 +193,112 @@ void main() {
           'fontFamily': 'system',
           'theme': 'paper',
           'flow': 'paginated',
+          'imageZoom': true,
         },
       );
     },
   );
+
+  test(
+    'selection bridge retains a bounded CFI range and exact quote context',
+    () {
+      const cfi = 'epubcfi(/6/2[chapter]!/4/2[quote]/2,/1:0,/1:8)';
+      final selection = normalizeEpubSelection({
+        'cfi': cfi,
+        'href': 'OPS/%E7%AB%A0%23%3F%25.xhtml',
+        'text': '可被摘录的文字',
+        'prefix': '前文 ',
+        'suffix': ' 后文。',
+        'spineIndex': 2.0,
+        'untrustedExtra': 'discard',
+      })!;
+      expect(selection['cfi'], cfi);
+      expect(selection['href'], 'OPS/%E7%AB%A0%23%3F%25.xhtml');
+      expect(selection['text'], '可被摘录的文字');
+      expect(selection['prefix'], '前文 ');
+      expect(selection['suffix'], ' 后文。');
+      expect(selection['spineIndex'], 2);
+      expect(selection.containsKey('untrustedExtra'), isFalse);
+      expect(normalizeEpubSelection(null), isNull);
+    },
+  );
+
+  test('invalid selection anchors cannot reach application note storage', () {
+    const valid = <String, Object?>{
+      'cfi': 'epubcfi(/6/2!/4/2,/1:0,/1:8)',
+      'href': 'OPS/chapter.xhtml',
+      'text': 'selected text',
+      'prefix': '',
+      'suffix': '',
+      'spineIndex': 0,
+    };
+    for (final replacement in <Map<String, Object?>>[
+      {'cfi': 'epubcfi(/6/2!/4/2:0)'},
+      {'cfi': 'invalid'},
+      {'text': ' '},
+      {'text': 'x' * 8193},
+      {'prefix': 'x' * 129},
+      {'suffix': 'x' * 129},
+      {'spineIndex': -1},
+      {'spineIndex': 0.5},
+      {'spineIndex': double.nan},
+      {'href': 'https://example.com/chapter.xhtml'},
+      {'href': '//example.com/chapter.xhtml'},
+      {'href': '/OPS/chapter.xhtml'},
+      {'href': 'OPS/../chapter.xhtml'},
+      {'href': 'OPS/%2e%2e/chapter.xhtml'},
+      {'href': 'OPS/%2fchapter.xhtml'},
+      {'href': 'OPS/%5cchapter.xhtml'},
+      {'href': 'OPS/%00chapter.xhtml'},
+      {'href': 'OPS/chapter.xhtml?remote=true'},
+      {'href': 'OPS/chapter.xhtml#note'},
+      {'href': 'OPS/%broken.xhtml'},
+    ]) {
+      expect(
+        () => normalizeEpubSelection({...valid, ...replacement}),
+        throwsFormatException,
+        reason: replacement.toString(),
+      );
+    }
+  });
+
+  test('highlight protocol accepts stable IDs and named colors only', () {
+    const cfi = 'epubcfi(/6/2!/4/2,/1:0,/1:8)';
+    expect(normalizeEpubHighlight(id: 'note-1', cfi: cfi), {
+      'id': 'note-1',
+      'cfi': cfi,
+      'color': 'yellow',
+    });
+    for (final color in ['green', 'blue', 'pink']) {
+      expect(
+        normalizeEpubHighlight(id: 'note-1', cfi: cfi, color: color)['color'],
+        color,
+      );
+    }
+    expect(() => normalizeEpubHighlight(id: '', cfi: cfi), throwsArgumentError);
+    expect(
+      () => normalizeEpubHighlight(id: 'x' * 129, cfi: cfi),
+      throwsArgumentError,
+    );
+    expect(
+      () => normalizeEpubHighlight(id: 'note\x00', cfi: cfi),
+      throwsArgumentError,
+    );
+    expect(
+      () => normalizeEpubHighlight(
+        id: 'note',
+        cfi: cfi,
+        color: 'url(https://example.com)',
+      ),
+      throwsArgumentError,
+    );
+    expect(
+      () => normalizeEpubHighlight(id: 'note', cfi: 'epubcfi(/6/2!/4/2:0)'),
+      throwsArgumentError,
+    );
+    expect(normalizeEpubSettings({'imageZoom': false})['imageZoom'], isFalse);
+    expect(normalizeEpubSettings({'imageZoom': 'false'})['imageZoom'], isTrue);
+  });
 }
 
 class _Assets extends CachingAssetBundle {

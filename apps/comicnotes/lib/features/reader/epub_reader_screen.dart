@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
@@ -8,8 +9,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'epub_reader_state.dart';
+import '../light_novel/light_novel_store.dart';
+import '../light_novel/light_novel_note_editor.dart';
+import '../light_novel/light_novel_notes_list.dart';
 
 part 'epub_reader_panels.dart';
+part 'epub_reader_notes.dart';
 
 /// A text reading route. The document lease belongs to this screen until the
 /// WebView is disposed and all resource reads have settled.
@@ -19,6 +24,10 @@ class EpubReaderScreen extends StatefulWidget {
     required this.document,
     required this.title,
     this.stateStore,
+    this.lightNovels,
+    this.seriesId,
+    this.publicationId,
+    this.initialTextAnchor,
     this.initialSpineIndex = 0,
     this.resumeSavedLocation = true,
     this.lookupOnly = false,
@@ -40,6 +49,10 @@ class EpubReaderScreen extends StatefulWidget {
   final ComicDocument document;
   final String title;
   final EpubReaderStateStore? stateStore;
+  final LightNovelStore? lightNovels;
+  final SeriesId? seriesId;
+  final PublicationId? publicationId;
+  final LightNovelTextAnchor? initialTextAnchor;
   final int initialSpineIndex;
   final bool resumeSavedLocation, lookupOnly;
   final ValueChanged<EpubReaderLocation>? onProgress;
@@ -56,7 +69,7 @@ class EpubReaderScreen extends StatefulWidget {
   State<EpubReaderScreen> createState() => _EpubReaderScreenState();
 }
 
-enum _EpubPanel { contents, bookmarks, settings }
+enum _EpubPanel { contents, bookmarks, notes, settings }
 
 class _EpubReaderScreenState extends State<EpubReaderScreen>
     with WidgetsBindingObserver {
@@ -77,6 +90,9 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   bool _warnedPersistence = false;
   int _surfaceVersion = 0;
   String? _error;
+  LightNovelTextAnchor? _selection;
+  final _highlightedNotes = <String, String>{};
+  bool _syncingHighlights = false, _highlightsDirty = false;
 
   void _refresh() => setState(() {});
 
@@ -101,17 +117,25 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   @override
   void initState() {
     super.initState();
-    final saved = widget.resumeSavedLocation
+    widget.lightNovels?.addListener(_novelNotesChanged);
+    final target = widget.initialTextAnchor;
+    final validTarget =
+        target != null && target.matches(widget.document.id, _fingerprint);
+    final saved = widget.resumeSavedLocation && target == null
         ? _store.locationFor(_documentId, _fingerprint)
         : null;
     _location = saved;
-    _initialLocation =
-        saved?.toJson() ??
-        {
-          'href': _href(_publication.spine[_spineIndex].path),
-          'spineIndex': _spineIndex,
-        };
+    _initialLocation = validTarget
+        ? {'href': target.href, if (target.cfi != null) 'cfi': target.cfi}
+        : saved?.toJson() ??
+              {
+                'href': _href(_publication.spine[_spineIndex].path),
+                'spineIndex': _spineIndex,
+              };
     WidgetsBinding.instance.addObserver(this);
+    if (target != null && !validTarget) {
+      _error = '文字笔记与当前文件版本不一致，未跳到其他版本。';
+    }
   }
 
   @override
@@ -158,6 +182,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     });
     widget.onReady?.call();
     widget.onPaused?.call(_panel != null);
+    unawaited(_syncNoteHighlights());
   }
 
   void _showError(String error) {
@@ -293,6 +318,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       _surfaceVersion++;
       _ready = false;
       _error = null;
+      _highlightedNotes.clear();
+      _selection = null;
     });
     widget.onPaused?.call(_panel != null);
   }
@@ -324,6 +351,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    widget.lightNovels?.removeListener(_novelNotesChanged);
     _positionTimer?.cancel();
     _settingsTimer?.cancel();
     // Persist the last event, but never look up a Scaffold ancestor while this
@@ -384,6 +412,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
         onPressed: _busy ? null : () => _togglePanel(_EpubPanel.settings),
         icon: const Icon(CupertinoIcons.textformat_size, size: 20),
       ),
+      if (_notesEnabled)
+        IconButton(
+          tooltip: '文字笔记',
+          style: style,
+          isSelected: _panel == _EpubPanel.notes,
+          onPressed: _busy ? null : () => _togglePanel(_EpubPanel.notes),
+          icon: const Icon(CupertinoIcons.pencil_ellipsis_rectangle, size: 19),
+        ),
       if (widget.onChooseVolume != null)
         IconButton(
           tooltip: '选择卷册',
@@ -423,6 +459,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       settings: _appliedSettings.toJson(),
       initialLocation: _initialLocation,
       onLocation: _receiveLocation,
+      onSelection: _receiveSelection,
       onError: _showError,
       onReady: _markReady,
     );
@@ -566,6 +603,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           appBar: _toolbar(),
           body: Column(
             children: [
+              if (_notesEnabled && _selection != null) _selectionActions(),
               if (_lookupOnly)
                 MaterialBanner(
                   content: const Text('正在查阅，未更新阅读进度'),

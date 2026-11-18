@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes/features/light_novel/light_novel_store.dart';
 import 'package:comicnotes/features/reader/epub_reader_screen.dart';
 import 'package:comicnotes/features/reader/epub_reader_state.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
@@ -35,6 +36,216 @@ const _second = EpubReaderLocation(
 );
 
 void main() {
+  testWidgets('text selection creates an anchored excerpt and editable note', (
+    tester,
+  ) async {
+    final document = _TextDocument();
+    final novels = LightNovelStore()..install();
+    addTearDown(novels.dispose);
+    late NativeEpubView surface;
+    await _mount(
+      tester,
+      document,
+      lightNovels: novels,
+      capture: (view) => surface = view,
+    );
+    surface.onReady!();
+    surface.onLocation!(_first.toJson());
+    surface.onSelection!({
+      'cfi': 'epubcfi(/6/2[first]!/4/2,/1:0,/1:8)',
+      'href': 'OPS/first.xhtml',
+      'spineIndex': 0,
+      'text': '合成文字的摘录。',
+      'prefix': '前文',
+      'suffix': '后文',
+    });
+    await tester.pump();
+    await tester.tap(find.text('保存摘录'));
+    await tester.pumpAndSettle();
+    final excerpt = novels.notes().single;
+    expect(excerpt.anchor.documentId, document.id);
+    expect(excerpt.anchor.fingerprint, document.fingerprint);
+    expect(excerpt.anchor.quote, '合成文字的摘录。');
+    expect(excerpt.anchor.prefix, '前文');
+    expect(excerpt.anchor.chapterTitle, '第一章');
+    expect(excerpt.kind, LightNovelNoteKind.excerpt);
+    expect(excerpt.anchor.cfi, 'epubcfi(/6/2[first]!/4/2,/1:0,/1:8)');
+    surface.onSelection!({
+      'cfi': 'epubcfi(/6/2[first]!/4/2,/1:10,/1:18)',
+      'href': 'OPS/first.xhtml',
+      'spineIndex': 0,
+      'text': '另一段用于记录想法的原文。',
+    });
+    await tester.pump();
+    await tester.tap(find.text('写笔记'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('novel-note-body')),
+      '这里埋下了伏笔',
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('novel-note-tags')),
+      '伏笔，人物',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(novels.notes(), hasLength(2));
+    expect(novels.notes().first.body, '这里埋下了伏笔');
+    expect(novels.notes().first.tags, ['伏笔', '人物']);
+    expect(novels.notes().first.kind, LightNovelNoteKind.note);
+    await tester.tap(find.byTooltip('文字笔记'));
+    await tester.pumpAndSettle();
+    expect(find.text('这里埋下了伏笔'), findsOneWidget);
+    expect(document.imageReads, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('disabled module does not offer note capture or erase excerpts', (
+    tester,
+  ) async {
+    final document = _TextDocument();
+    final novels = LightNovelStore();
+    addTearDown(novels.dispose);
+    late NativeEpubView surface;
+    await _mount(
+      tester,
+      document,
+      lightNovels: novels,
+      capture: (view) => surface = view,
+    );
+    surface.onReady!();
+    surface.onSelection!({
+      'cfi': 'epubcfi(/6/2!/4/2,/1:0,/1:4)',
+      'href': 'OPS/first.xhtml',
+      'text': '合成正文',
+    });
+    await tester.pump();
+    expect(find.byTooltip('文字笔记'), findsNothing);
+    expect(find.text('保存摘录'), findsNothing);
+    expect(novels.notes(), isEmpty);
+    novels.install();
+    await tester.pump();
+    expect(find.byTooltip('文字笔记'), findsOneWidget);
+    surface.onSelection!({
+      'cfi': 'epubcfi(/6/2!/4/2,/1:0,/1:4)',
+      'href': 'OPS/first.xhtml',
+      'text': '合成正文',
+    });
+    await tester.pump();
+    await tester.tap(find.text('保存摘录'));
+    await tester.pumpAndSettle();
+    novels.disable();
+    await tester.pump();
+    expect(find.byTooltip('文字笔记'), findsNothing);
+    expect(novels.notes(), hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets(
+    'a text note opens its CFI in lookup mode without overwriting resume',
+    (tester) async {
+      final document = _TextDocument();
+      final preferences = ReaderPreferencesStore()
+        ..epub.saveLocation(document.id.value, document.fingerprint, _second);
+      addTearDown(preferences.dispose);
+      final catalog = _catalog(document);
+      final anchor = LightNovelTextAnchor(
+        documentId: document.id,
+        fingerprint: document.fingerprint,
+        href: 'OPS/first.xhtml',
+        cfi: 'epubcfi(/6/2[first]!/4/2,/1:0,/1:8)',
+        quote: '原文',
+      );
+      final launcher = ReaderLauncher(
+        catalog: catalog,
+        annotationStore: MemoryAnnotationStore(),
+        openDocument: (_) async => document,
+        preferences: preferences,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => launcher.open(
+                  context,
+                  document.id,
+                  targetTextAnchor: anchor,
+                ),
+                child: const Text('定位笔记'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('定位笔记'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final surface = tester.widget<NativeEpubView>(
+        find.byType(NativeEpubView),
+      );
+      expect(surface.initialLocation?['cfi'], anchor.cfi);
+      expect(find.text('正在查阅，未更新阅读进度'), findsOneWidget);
+      surface.onReady!();
+      surface.onLocation!(_first.toJson());
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(
+        preferences.epub.locationFor(document.id.value, document.fingerprint),
+        _second,
+      );
+      expect(catalog.browseDocument(document.id)?.progress, isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(document.closes, 1);
+    },
+  );
+
+  testWidgets(
+    'a changed file revision rejects a note target and releases its lease',
+    (tester) async {
+      final document = _TextDocument();
+      final catalog = _catalog(document);
+      final anchor = LightNovelTextAnchor(
+        documentId: document.id,
+        fingerprint: 'epub-text-v1:old',
+        href: 'OPS/first.xhtml',
+        cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:8)',
+        quote: '旧版本',
+      );
+      final launcher = ReaderLauncher(
+        catalog: catalog,
+        annotationStore: MemoryAnnotationStore(),
+        openDocument: (_) async => document,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => launcher.open(
+                  context,
+                  document.id,
+                  targetTextAnchor: anchor,
+                ),
+                child: const Text('定位旧笔记'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('定位旧笔记'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EpubReaderScreen), findsNothing);
+      expect(find.textContaining('原文件版本已变化'), findsOneWidget);
+      expect(catalog.browseDocument(document.id)?.progress, isNull);
+      expect(document.closes, 1);
+      expect(document.imageReads, isEmpty);
+    },
+  );
+
   testWidgets(
     'resumes semantic position and saves only after a visible frame',
     (tester) async {
@@ -523,6 +734,7 @@ Future<void> _mount(
   _TextDocument document, {
   required ValueChanged<NativeEpubView> capture,
   EpubReaderStateStore? stateStore,
+  LightNovelStore? lightNovels,
   int initialSpineIndex = 0,
   bool resumeSavedLocation = true,
   bool lookupOnly = false,
@@ -536,6 +748,9 @@ Future<void> _mount(
         document: document,
         title: '测试小说',
         stateStore: stateStore,
+        lightNovels: lightNovels,
+        seriesId: const SeriesId('novel-series'),
+        publicationId: const PublicationId('novel-publication'),
         initialSpineIndex: initialSpineIndex,
         resumeSavedLocation: resumeSavedLocation,
         lookupOnly: lookupOnly,

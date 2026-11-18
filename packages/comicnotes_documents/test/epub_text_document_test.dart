@@ -7,6 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
+import 'package:xml/xml.dart';
 
 void main() {
   Future<ComicDocument> open(
@@ -383,6 +384,155 @@ void main() {
     expect(source.closeCount, 1);
   });
 
+  test(
+    'legacy font MIME aliases serve registered types without changing bytes',
+    () async {
+      const aliases = [
+        ('application/x-font-ttf', 'font/ttf'),
+        ('application/x-font-truetype', 'font/ttf'),
+        ('application/font-ttf', 'font/ttf'),
+        ('font/truetype', 'font/ttf'),
+        (' Application/X-Font-TTF; charset=binary ', 'font/ttf'),
+        ('application/x-font-otf', 'font/otf'),
+        ('application/x-font-opentype', 'font/otf'),
+        ('application/font-otf', 'font/otf'),
+        ('application/vnd.ms-opentype', 'font/otf'),
+        ('font/opentype', 'font/otf'),
+        ('application/font-woff', 'font/woff'),
+        ('application/x-font-woff', 'font/woff'),
+        ('application/font-woff2', 'font/woff2'),
+        ('application/x-font-woff2', 'font/woff2'),
+        ('application/font-sfnt', 'font/ttf'),
+        ('font/sfnt', 'font/ttf'),
+      ];
+      final files = textEpubFiles();
+      final extra = StringBuffer();
+      for (final (index, alias) in aliases.indexed) {
+        extra.write(
+          '<item id="font$index" href="font$index.bin" media-type="${alias.$1}"/>',
+        );
+        files['OPS/font$index.bin'] = syntheticTtfBytes();
+      }
+      extra.write(
+        '<item id="unknown" href="unknown.ttf" media-type="application/x-custom-font"/>',
+      );
+      files['OPS/unknown.ttf'] = syntheticTtfBytes();
+      files['OPS/book.opf'] = utf8.encode(
+        utf8
+            .decode(files['OPS/book.opf']!)
+            .replaceFirst('</manifest>', '$extra</manifest>'),
+      );
+      final document = await open(files);
+      for (final (index, alias) in aliases.indexed) {
+        final resource = await document.readEpubResource('OPS/font$index.bin');
+        expect(resource.mediaType, alias.$2, reason: alias.$1);
+        expect(resource.bytes, files['OPS/font$index.bin']);
+      }
+      await expectLater(
+        document.readEpubResource('OPS/unknown.ttf'),
+        throwsA(isA<ComicDocumentException>()),
+      );
+    },
+  );
+
+  test(
+    'EPUB 2 illustrated prose preserves Duokan notes, fonts and real WebP resources',
+    () async {
+      final files = legacyNovelFiles();
+      final document = await open(files);
+      final publication = document.epubPublication!;
+      expect(publication.spine.length, 3);
+      expect(publication.navigation.map((item) => item.spineIndex), [0, 1, 2]);
+      expect(publication.firstReadingPath, 'OEBPS/Text/cover.xhtml');
+      for (final path in files.keys.where(
+        (path) => path != 'mimetype' && path != 'META-INF/container.xml',
+      )) {
+        expect(
+          (await document.readEpubResource(path)).bytes,
+          isNotEmpty,
+          reason: path,
+        );
+      }
+      final font = await document.readEpubResource('OEBPS/Fonts/title.ttf');
+      expect(font.mediaType, 'font/ttf');
+      expect(font.bytes, syntheticTtfBytes());
+      final picture = await document.readEpubResource(
+        'OEBPS/Images/color.webp',
+      );
+      expect(picture.mediaType, 'image/webp');
+      expect(picture.bytes, syntheticWebpBytes());
+      expect(ascii.decode(picture.bytes.sublist(0, 4)), 'RIFF');
+      expect(ascii.decode(picture.bytes.sublist(8, 12)), 'WEBP');
+      expect(await document.coverBytes(), syntheticWebpBytes());
+      final illustration = XmlDocument.parse(
+        utf8.decode(
+          (await document.readEpubResource(
+            'OEBPS/Text/illustration.xhtml',
+          )).bytes,
+        ),
+      );
+      expect(
+        illustration.findAllElements('div').single.getAttribute('class'),
+        'illus duokan-image-single',
+      );
+      expect(
+        illustration.findAllElements('img').single.getAttribute('src'),
+        '../Images/color.webp',
+      );
+      final chapter = XmlDocument.parse(
+        utf8.decode(
+          (await document.readEpubResource('OEBPS/Text/chapter.xhtml')).bytes,
+        ),
+      );
+      final link = chapter.findAllElements('a').first;
+      expect(
+        link.getAttribute('type', namespace: 'http://www.idpf.org/2007/ops'),
+        'noteref',
+      );
+      expect(link.getAttribute('class'), 'duokan-footnote');
+      expect(link.getAttribute('href'), '#note1');
+      expect(link.getAttribute('id'), 'note_ref1');
+      expect(link.getAttribute('onclick'), isNull);
+      final note = chapter.findAllElements('aside').single;
+      expect(
+        note.getAttribute('type', namespace: 'http://www.idpf.org/2007/ops'),
+        'footnote',
+      );
+      expect(note.getAttribute('id'), 'note1');
+      expect(
+        note.findAllElements('a').single.getAttribute('href'),
+        '#note_ref1',
+      );
+      expect(note.findAllElements('li').single.getAttribute('id'), 'note1');
+      expect(note.innerText, contains('这是一条合成注释。'));
+      expect(chapter.findAllElements('script'), isEmpty);
+      expect(
+        (await document.readEpubResource('OEBPS/Styles/book.css')).mediaType,
+        'text/css',
+      );
+    },
+  );
+
+  test('legacy TTF media type also supports IDPF font obfuscation', () async {
+    final files = legacyNovelFiles();
+    final original = syntheticTtfBytes();
+    final key = sha1.convert(utf8.encode('urn:uuid:synthetic-font-book')).bytes;
+    final encrypted = [...original];
+    for (var index = 0; index < encrypted.length && index < 1040; index++) {
+      encrypted[index] ^= key[index % key.length];
+    }
+    files['OEBPS/Fonts/title.ttf'] = encrypted;
+    files['META-INF/encryption.xml'] = utf8.encode(
+      '''<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><EncryptedData>
+      <EncryptionMethod Algorithm="http://www.idpf.org/2008/embedding"/>
+      <CipherData><CipherReference URI="OEBPS/Fonts/title.ttf"/></CipherData></EncryptedData></encryption>''',
+    );
+    final document = await open(files);
+    final resource = await document.readEpubResource('OEBPS/Fonts/title.ttf');
+    expect(resource.mediaType, 'font/ttf');
+    expect(resource.bytes, original);
+  });
+
   test('oversized chapter is rejected before reading its body', () async {
     final files = textEpubFiles();
     files['OPS/text.xhtml'] = List.filled(8 * 1024 * 1024 + 1, 32);
@@ -520,6 +670,69 @@ Map<String, List<int>> imageEpubFiles() {
   );
   return files;
 }
+
+// Structural fixture only: all prose, font outlines and pixels are generated
+// for this test. It contains no chapter, illustration or font from a real book.
+Map<String, List<int>> legacyNovelFiles() {
+  final text = {
+    'mimetype': 'application/epub+zip',
+    'META-INF/container.xml':
+        '<container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>',
+    'OEBPS/content.opf':
+        '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0" unique-identifier="uid">
+      <metadata><dc:title>合成图文小说</dc:title><dc:identifier id="uid">urn:uuid:synthetic-font-book</dc:identifier>
+      <meta name="cover" content="cover-image"/></metadata><manifest>
+      <item id="cover" href="Text/cover.xhtml" media-type="application/xhtml+xml"/>
+      <item id="illustration" href="Text/illustration.xhtml" media-type="application/xhtml+xml"/>
+      <item id="chapter" href="Text/chapter.xhtml" media-type="application/xhtml+xml"/>
+      <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+      <item id="css" href="Styles/book.css" media-type="text/css"/>
+      <item id="title-font" href="Fonts/title.ttf" media-type="application/x-font-ttf"/>
+      <item id="illustration-font" href="Fonts/illustration.ttf" media-type="application/x-font-ttf"/>
+      <item id="cover-image" href="Images/cover.webp" media-type="image/webp"/>
+      <item id="color-image" href="Images/color.webp" media-type="image/webp"/>
+      <item id="note-image" href="Images/note.png" media-type="image/png"/>
+      </manifest><spine toc="ncx"><itemref idref="cover"/><itemref idref="illustration"/><itemref idref="chapter"/></spine></package>''',
+    'OEBPS/toc.ncx':
+        '''<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+      <navPoint id="a"><navLabel><text>封面</text></navLabel><content src="Text/cover.xhtml"/></navPoint>
+      <navPoint id="b"><navLabel><text>彩插</text></navLabel><content src="Text/illustration.xhtml"/></navPoint>
+      <navPoint id="c"><navLabel><text>正文</text></navLabel><content src="Text/chapter.xhtml"/></navPoint>
+      </navMap></ncx>''',
+    'OEBPS/Text/cover.xhtml':
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><img src="../Images/cover.webp"/></body></html>',
+    'OEBPS/Text/illustration.xhtml':
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><div class="illus duokan-image-single"><img src="../Images/color.webp"/></div></body></html>',
+    'OEBPS/Text/chapter.xhtml':
+        '''<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head>
+      <link rel="stylesheet" href="../Styles/book.css"/><script>forbidden()</script></head><body><p>这是一段合成正文。
+      <a class="duokan-footnote" epub:type="noteref" href="#note1" id="note_ref1" onclick="forbidden()"><sup><img alt="note" class="footnote" src="../Images/note.png"/></sup></a></p>
+      <aside epub:type="footnote" id="note1"><a href="#note_ref1"/><ol class="duokan-footnote-content" style="list-style:none">
+      <li class="duokan-footnote-item" id="note1" value="1">这是一条合成注释。</li></ol></aside></body></html>''',
+    'OEBPS/Styles/book.css':
+        "@font-face { font-family: Title; src: url('../Fonts/title.ttf'); } .illus { text-align: center; }",
+  };
+  return {
+    for (final entry in text.entries) entry.key: utf8.encode(entry.value),
+    'OEBPS/Fonts/title.ttf': syntheticTtfBytes(),
+    'OEBPS/Fonts/illustration.ttf': syntheticTtfBytes(),
+    'OEBPS/Images/cover.webp': syntheticWebpBytes(),
+    'OEBPS/Images/color.webp': syntheticWebpBytes(),
+    'OEBPS/Images/note.png': base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBWQAAAAASUVORK5CYII=',
+    ),
+  };
+}
+
+// A complete lossless 2 x 2 WebP, generated from red/green/blue/white pixels.
+Uint8List syntheticWebpBytes() => base64Decode(
+  'UklGRiwAAABXRUJQVlA4TB8AAAAvAUAAAB8gEEjeHzqN+RcQFPwf3fxHZA/gBgwR/Q8BAA==',
+);
+
+// A valid TrueType font generated for this test: one triangular "A" glyph.
+Uint8List syntheticTtfBytes() => base64Decode(
+  'AAEAAAAKAIAAAwAgT1MvMkUhRJkAAAEoAAAAYGNtYXAADACUAAABkAAAADRnbHlmGN8uDwAAAcwAAAAYaGVhZFobpJwAAACsAAAANmhoZWEFFgK+AAAA5AAAACRobXR4ArwAAAAAAYgAAAAGbG9jYQAMAAAAAAHEAAAABm1heHAABAAFAAABCAAAACBuYW1lGzW/5AAAAeQAAAGDcG9zdAAoAAAAAANoAAAAJgABAAAAAQAA7sjlnl8PPPUAAQPoAAAAAHwlsIAAAAAAfCWwgABkAAACWAK8AAAAAwACAAAAAAAAAAEAAAMg/zgAAAK8AAAAyAH0AAEAAAAAAAAAAAAAAAAAAAABAAEAAAACAAMAAQAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAwK8AZAABQAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAPz8/PwAAAEEAQQMg/zgAAAMgAMgAAAAAAAAAAAAAAAAAAAAgAAACvAAAAAAAAAAAAAIAAAADAAAAFAADAAEAAAAUAAQAIAAAAAQABAABAAAAQf//AAAAQf///8AAAQAAAAAAAAAAAAwAAAABAGQAAAJYArwAAgAAMxMTZPr6Arz9RAAAAAoAfgABAAAAAAABABYAAAABAAAAAAACAAcAFgABAAAAAAADABwAHQABAAAAAAAEAB4AOQABAAAAAAAGABwAHQADAAEECQABACwAVwADAAEECQACAA4AgwADAAEECQADADgAkQADAAEECQAEADwAyQADAAEECQAGADgAkU1hbmppYW4gU3ludGhldGljIFRlc3RSZWd1bGFyTWFuamlhblN5bnRoZXRpY1Rlc3QtUmVndWxhck1hbmppYW4gU3ludGhldGljIFRlc3QgUmVndWxhcgBNAGEAbgBqAGkAYQBuACAAUwB5AG4AdABoAGUAdABpAGMAIABUAGUAcwB0AFIAZQBnAHUAbABhAHIATQBhAG4AagBpAGEAbgBTAHkAbgB0AGgAZQB0AGkAYwBUAGUAcwB0AC0AUgBlAGcAdQBsAGEAcgBNAGEAbgBqAGkAYQBuACAAUwB5AG4AdABoAGUAdABpAGMAIABUAGUAcwB0ACAAUgBlAGcAdQBsAGEAcgAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAJAAA',
+);
 
 Uint8List zipEpub(Map<String, List<int>> files) {
   final archive = Archive();

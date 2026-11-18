@@ -268,7 +268,9 @@ final class EpubTextDocument extends ComicDocument
           : markup
           ? _encodeTextEpubXml(_parseTextEpubXml(decoded))
           : decoded,
-      mediaType: mediaType,
+      mediaType: mediaType == 'application/font-sfnt'
+          ? _sfntMediaType(decoded)
+          : mediaType,
     );
   }
 
@@ -289,11 +291,37 @@ const _epubFontTypes = {
   'font/woff',
   'font/woff2',
   'application/font-sfnt',
-  'application/font-woff',
-  'application/vnd.ms-opentype',
-  'application/x-font-truetype',
-  'application/x-font-opentype',
 };
+
+// EPUB 2 generators commonly predate the registered font/* media types.
+// Normalize only known aliases; an arbitrary manifest type remains blocked.
+String _epubMediaType(String value) {
+  final type = value.split(';').first.trim().toLowerCase();
+  return switch (type) {
+    'application/x-font-ttf' ||
+    'application/x-font-truetype' ||
+    'application/font-ttf' ||
+    'font/truetype' => 'font/ttf',
+    'application/x-font-otf' ||
+    'application/x-font-opentype' ||
+    'application/font-otf' ||
+    'application/vnd.ms-opentype' ||
+    'font/opentype' => 'font/otf',
+    'application/font-woff' || 'application/x-font-woff' => 'font/woff',
+    'application/font-woff2' || 'application/x-font-woff2' => 'font/woff2',
+    'font/sfnt' => 'application/font-sfnt',
+    _ => type,
+  };
+}
+
+String _sfntMediaType(Uint8List bytes) =>
+    bytes.length >= 4 &&
+        bytes[0] == 0x4f &&
+        bytes[1] == 0x54 &&
+        bytes[2] == 0x54 &&
+        bytes[3] == 0x4f
+    ? 'font/otf'
+    : 'font/ttf';
 const _epubAllowedMediaTypes = {
   ..._epubMarkupTypes,
   ..._epubFontTypes,
@@ -369,7 +397,7 @@ final class _TextEpubPackage {
       }
       manifest[id] = _Item(
         resource,
-        element.getAttribute('media-type') ?? '',
+        _epubMediaType(element.getAttribute('media-type') ?? ''),
         (element.getAttribute('properties') ?? '').split(RegExp(r'\s+')),
       );
     }

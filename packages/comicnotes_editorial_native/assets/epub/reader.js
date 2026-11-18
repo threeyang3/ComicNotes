@@ -17,6 +17,7 @@
   let packageUrl;
   let book;
   let rendition;
+  let interactions;
   let settings;
   let lastLocation = null;
   let suppressLocation = false;
@@ -42,7 +43,8 @@
       margin: boundedNumber(value.margin, 24, 8, 64),
       theme: Object.prototype.hasOwnProperty.call(palette, value.theme) ? value.theme : "paper",
       fontFamily: value.fontFamily === "publisher" || Object.prototype.hasOwnProperty.call(fontFamilies, value.fontFamily) ? value.fontFamily : "system",
-      flow: value.flow === "scrolled" ? "scrolled" : "paginated"
+      flow: value.flow === "scrolled" ? "scrolled" : "paginated",
+      imageZoom: typeof value.imageZoom === "boolean" ? value.imageZoom : true
     };
   }
 
@@ -186,15 +188,18 @@
     });
     rendition.themes.override("font-size", settings.fontSize + "px", true);
     rendition.themes.override("line-height", String(settings.lineHeight), true);
-    if (settings.fontFamily === "publisher") rendition.themes.removeOverride("font-family");
-    else rendition.themes.font(fontFamilies[settings.fontFamily]);
+    // Interactions owns only the body's inherited font and retains its original
+    // inline declaration, so choosing publisher restores it instead of deleting it.
+    if (interactions) interactions.refresh();
   }
 
   function contentReady(contents) {
+    if (closed || !interactions) return;
+    interactions.attach(contents);
     // Parent-owned DOM listeners work in the script-disabled book iframe.
     // These are controls only; selection and copy remain the native WebKit UI.
     contents.document.addEventListener("keydown", event => {
-      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+      if (closed || !interactions || interactions.isModalOpen() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
       if (!["ArrowLeft", "ArrowRight", "PageDown", "PageUp"].includes(event.key)) return;
       if (!contents.window.getSelection().isCollapsed) return;
@@ -235,12 +240,18 @@
       flow: settings.flow === "scrolled" ? "scrolled-doc" : "paginated",
       manager: "default", allowScriptedContent: false, allowPopups: false
     });
+    interactions = window.ManjianEpubInteractions.create({window, getBook: () => book,
+      getRendition: () => rendition, getSettings: () => settings,
+      getFontFamily: () => settings.fontFamily === "publisher" ? null : fontFamilies[settings.fontFamily],
+      getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit});
     applyTheme();
     rendition.hooks.content.register(contentReady);
     rendition.on("relocated", location => {
       try { remember(location); } catch (_) { emit("error"); }
     });
     rendition.on("displayError", () => emit("error"));
+    rendition.on("removed", () => { if (!closed && interactions) interactions.prune(); });
+    rendition.on("rendered", () => { if (!closed && interactions) interactions.refresh(); });
     const initial = config.initialLocation || {};
     suppressLocation = true;
     try {
@@ -259,6 +270,13 @@
   async function runCommand(name, values) {
     if (!rendition || closed) return null;
     if (name === "location") return await measureLocation();
+    if (["highlight", "removeHighlight", "clearHighlights", "clearSelection"].includes(name)) {
+      return interactions.command(name, values);
+    }
+    if (["next", "previous", "display"].includes(name)) {
+      interactions.closeOverlay();
+      interactions.command("clearSelection");
+    }
     if (name === "next") await rendition.next();
     else if (name === "previous") await rendition.prev();
     else if (name === "display") await rendition.display(target(values && values.target));
@@ -299,9 +317,10 @@
       item.reject(new Error("EPUB reader closed"));
     }
     pending.clear();
+    if (interactions) interactions.destroy();
     if (rendition) rendition.destroy();
     if (book) book.destroy();
-    rendition = book = null;
+    interactions = rendition = book = null;
   }
 
   window.ManjianEpub = { open, command, resourceResponse, destroy };

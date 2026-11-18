@@ -99,6 +99,8 @@ Future<void> showLocalImportDialog(
   List<String> files = const [],
   String? referenceLease,
   VoidCallback? onChanged,
+  ValueChanged<LocalComicImportResult>? onImported,
+  bool includeExisting = false,
   Future<void> Function(String)? onFolderSettings,
 }) => showDialog<void>(
   context: context,
@@ -109,6 +111,8 @@ Future<void> showLocalImportDialog(
     files: files,
     referenceLease: referenceLease,
     onChanged: onChanged,
+    onImported: onImported,
+    includeExisting: includeExisting,
     onFolderSettings: onFolderSettings,
   ),
 );
@@ -120,6 +124,8 @@ class _LocalImportDialog extends StatefulWidget {
     required this.files,
     this.referenceLease,
     this.onChanged,
+    this.onImported,
+    this.includeExisting = false,
     this.onFolderSettings,
   });
   final LocalComicImporter importer;
@@ -127,6 +133,8 @@ class _LocalImportDialog extends StatefulWidget {
   final List<String> files;
   final String? referenceLease;
   final VoidCallback? onChanged;
+  final ValueChanged<LocalComicImportResult>? onImported;
+  final bool includeExisting;
   final Future<void> Function(String)? onFolderSettings;
   @override
   State<_LocalImportDialog> createState() => _LocalImportDialogState();
@@ -274,7 +282,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       .where(
         (item) =>
             item.selected &&
-            item.existing == null &&
+            (item.existing == null || widget.includeExisting) &&
             !_completed.contains(item.path),
       )
       .toList();
@@ -303,6 +311,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           _imported++;
         }
         _results[item.path] = result.existing ? '已在书库中' : '已导入';
+        widget.onImported?.call(result);
         widget.onChanged?.call();
       } catch (error) {
         _failed++;
@@ -473,10 +482,14 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                     TextButton(
                       onPressed: () => setState(() {
                         final select = visible.any(
-                          (item) => !item.selected && item.existing == null,
+                          (item) =>
+                              !item.selected &&
+                              (item.existing == null || widget.includeExisting),
                         );
                         for (final item in visible) {
-                          if (item.existing == null) item.selected = select;
+                          if (item.existing == null || widget.includeExisting) {
+                            item.selected = select;
+                          }
                         }
                       }),
                       child: const Text('全选／取消'),
@@ -484,7 +497,11 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                 ],
               ),
               if (existing + _skipped > 0)
-                Text('${existing + _skipped} 本已在书库中，将自动跳过'),
+                Text(
+                  widget.includeExisting
+                      ? '$existing 本已在书库中，可复用现有文件'
+                      : '${existing + _skipped} 本已在书库中，将自动跳过',
+                ),
               if (_issues.isNotEmpty)
                 Text(
                   '${_issues.length} 个目录无法读取：${_issues.first}',
@@ -498,7 +515,8 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   itemBuilder: (context, index) {
                     final item = visible[index];
                     final done =
-                        _completed.contains(item.path) || item.existing != null;
+                        _completed.contains(item.path) ||
+                        (item.existing != null && !widget.includeExisting);
                     return ListTile(
                       dense: true,
                       leading: CupertinoCheckbox(
@@ -522,7 +540,9 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                       trailing: IconButton(
                         tooltip: '调整导入名称',
                         icon: const Icon(CupertinoIcons.pencil),
-                        onPressed: busy || done ? null : () => _edit(item),
+                        onPressed: busy || done || item.existing != null
+                            ? null
+                            : () => _edit(item),
                       ),
                     );
                   },

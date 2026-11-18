@@ -1,0 +1,509 @@
+/* Parent-owned interactions for script-disabled EPUB chapter iframes. */
+(function () {
+  "use strict";
+  const epubNamespace = "http://www.idpf.org/2007/ops";
+  const highlightColors = { yellow: "#f2c94c", green: "#75c98e", blue: "#75b8ec", pink: "#eb9fbd" };
+  const noteTags = new Set(["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s",
+    "sub", "sup", "ruby", "rt", "rp", "ol", "ul", "li", "blockquote", "code", "pre",
+    "table", "thead", "tbody", "tr", "td", "th", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "dl", "dt", "dd"]);
+  const blockedTags = new Set(["script", "style", "iframe", "object", "embed", "form", "input",
+    "button", "textarea", "select", "link", "meta", "base", "audio", "video", "svg", "math"]);
+
+  function tokens(value) { return String(value || "").toLowerCase().split(/\s+/); }
+  function semantic(node, names) {
+    if (!node || node.nodeType !== 1) return false;
+    return tokens(node.getAttribute("epub:type") || node.getAttributeNS(epubNamespace, "type"))
+      .concat(tokens(node.getAttribute("role"))).some(value => names.includes(value));
+  }
+  function isNoteLink(node) {
+    return node && node.localName === "a" && (semantic(node, ["noteref", "doc-noteref"]) ||
+      tokens(node.getAttribute("class")).some(value => ["duokan-footnote", "noteref", "footnote-ref", "footnote-reference"].includes(value)));
+  }
+  function isFootnote(node) {
+    return semantic(node, ["footnote", "endnote", "rearnote", "doc-footnote", "doc-endnote"]) ||
+      (node && node.nodeType === 1 && tokens(node.getAttribute("class"))
+        .some(value => ["duokan-footnote-content", "duokan-footnote-item", "footnote-body"].includes(value)));
+  }
+  function closest(node, predicate) {
+    for (let current = node && (node.nodeType === 1 ? node : node.parentElement); current; current = current.parentElement) {
+      if (predicate(current)) return current;
+    }
+    return null;
+  }
+
+  function create(options) {
+    const hostWindow = options.window;
+    const hostDocument = hostWindow.document;
+    const attached = new Map();
+    const highlights = new Map();
+    const paintedViews = new Map();
+    const imageControls = new WeakMap();
+    let overlay = null;
+    let revision = 0;
+    let disposed = false;
+    let selectionOwner = null;
+    let lastSelection = null;
+
+    function sectionFor(contents) {
+      const section = options.getBook().spine.get(contents.sectionIndex);
+      if (!section) throw new Error("Unknown EPUB section");
+      return section;
+    }
+    function samePath(first, second) {
+      return decodeURIComponent(first.pathname) === decodeURIComponent(second.pathname);
+    }
+    function mediaUrl(value, base) {
+      if (typeof value !== "string" || !value) throw new Error("Missing image");
+      if (/^data:image\/(png|jpeg|gif|webp|avif);base64,[a-z0-9+/=\s]+$/i.test(value) && value.length <= 8 * 1024 * 1024) return value;
+      return options.internalUrl(value, base).href;
+    }
+
+    function findNote(doc, id) {
+      // getElementById alone picks the wrong node in common Duokan books:
+      // the enclosing aside and its li can both be named "note1".
+      const candidates = Array.from(doc.querySelectorAll("[id]")).filter(node => node.getAttribute("id") === id);
+      const semanticContainer = candidates.find(node => semantic(node,
+        ["footnote", "endnote", "rearnote", "doc-footnote", "doc-endnote"]));
+      if (semanticContainer) return semanticContainer;
+      for (const candidate of candidates) {
+        let container = null;
+        for (let node = candidate; node && node !== doc.body; node = node.parentElement) {
+          if (isFootnote(node)) container = node;
+        }
+        if (container) return container;
+      }
+      return candidates.find(node => !isNoteLink(node) && node.textContent.trim()) || null;
+    }
+
+    function inertNote(source, base) {
+      const result = hostDocument.createDocumentFragment();
+      const budget = {nodes: 4000, text: 64000};
+      function copy(node, parent, depth) {
+        if (depth > 32 || budget.nodes-- <= 0 || budget.text <= 0) return;
+        if (node.nodeType === 3) {
+          const text = node.data.slice(0, budget.text);
+          budget.text -= text.length;
+          parent.appendChild(hostDocument.createTextNode(text));
+          return;
+        }
+        if (node.nodeType !== 1) return;
+        const tag = node.localName.toLowerCase();
+        if (blockedTags.has(tag)) return;
+        if (tag === "img") {
+          try {
+            const image = hostDocument.createElement("img");
+            image.src = mediaUrl(node.getAttribute("src"), base);
+            image.alt = (node.getAttribute("alt") || "").slice(0, 512);
+            image.className = "mj-note-image";
+            parent.appendChild(image);
+          } catch (_) { /* An external image never enters the trusted overlay. */ }
+          return;
+        }
+        if (tag === "a" && !node.textContent.trim() && !node.querySelector("img")) return;
+        // Never import publication HTML, IDs, styles, URLs or event attributes
+        // into the trusted host. Links become inert text, including backlinks.
+        const element = hostDocument.createElement(noteTags.has(tag) ? tag : "span");
+        if (["rtl", "ltr", "auto"].includes(node.getAttribute("dir"))) element.dir = node.getAttribute("dir");
+        if (["td", "th"].includes(tag)) {
+          for (const name of ["colspan", "rowspan"]) {
+            const value = Number(node.getAttribute(name));
+            if (Number.isInteger(value) && value > 0 && value <= 12) element.setAttribute(name, String(value));
+          }
+        }
+        for (const child of node.childNodes) copy(child, element, depth + 1);
+        parent.appendChild(element);
+      }
+      copy(source, result, 0);
+      return result;
+    }
+
+    function closeOverlay() {
+      revision++;
+      if (!overlay) return;
+      const previous = overlay.previous;
+      overlay.element.remove();
+      overlay = null;
+      if (previous && previous.isConnected && typeof previous.focus === "function") {
+        previous.focus({preventScroll: true});
+      }
+    }
+    function themeOverlay() {
+      if (!overlay) return;
+      const colors = options.getColors();
+      overlay.element.style.setProperty("--mj-background", colors.background);
+      overlay.element.style.setProperty("--mj-foreground", colors.foreground);
+      overlay.element.style.setProperty("--mj-link", colors.link);
+    }
+    function dialog(title, kind, previous) {
+      closeOverlay();
+      const element = hostDocument.createElement("div");
+      element.className = "mj-overlay";
+      const panel = hostDocument.createElement("section");
+      panel.className = "mj-dialog" + (kind === "image" ? " mj-dialog-image" : "");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-modal", "true");
+      panel.setAttribute("aria-label", title);
+      const toolbar = hostDocument.createElement("header");
+      toolbar.className = "mj-dialog-toolbar";
+      const heading = hostDocument.createElement("strong");
+      heading.textContent = title;
+      toolbar.appendChild(heading);
+      const close = hostDocument.createElement("button");
+      close.type = "button";
+      close.textContent = "关闭";
+      close.setAttribute("aria-label", "关闭" + title);
+      close.addEventListener("click", closeOverlay);
+      toolbar.appendChild(close);
+      const body = hostDocument.createElement("div");
+      body.className = "mj-dialog-body";
+      panel.append(toolbar, body);
+      element.appendChild(panel);
+      element.addEventListener("click", event => { if (event.target === element) closeOverlay(); });
+      hostDocument.body.appendChild(element);
+      overlay = {element, panel, toolbar, body, close, previous, revision};
+      themeOverlay();
+      close.focus({preventScroll: true});
+      return overlay;
+    }
+    function modalKey(event) {
+      if (!overlay) return false;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        closeOverlay();
+        return true;
+      }
+      if (event.key === "Tab") {
+        const controls = Array.from(overlay.panel.querySelectorAll("button, [tabindex='0']"));
+        const first = controls[0], last = controls[controls.length - 1];
+        const active = hostDocument.activeElement;
+        if (event.shiftKey && (active === first || !overlay.panel.contains(active))) {
+          event.preventDefault(); last.focus();
+        } else if (!event.shiftKey && (active === last || !overlay.panel.contains(active))) {
+          event.preventDefault(); first.focus();
+        }
+      }
+      return true;
+    }
+
+    async function openNote(link, contents) {
+      const current = dialog("注释", "note", link);
+      current.body.textContent = "正在加载注释…";
+      try {
+        const sectionUrl = options.internalUrl(sectionFor(contents).url);
+        const url = options.internalUrl(link.getAttribute("href"), sectionUrl.href);
+        if (!url.hash || url.hash.length > 2048) throw new Error("Missing note ID");
+        const id = decodeURIComponent(url.hash.slice(1));
+        const doc = samePath(url, sectionUrl) ? contents.document : await options.requestResource(url.href, "xhtml");
+        if (disposed || !overlay || overlay.revision !== current.revision) return;
+        const note = findNote(doc, id);
+        if (!note) throw new Error("Missing note");
+        const content = inertNote(note, url.href);
+        current.body.replaceChildren(content);
+        if (!current.body.textContent.trim() && !current.body.querySelector("img")) {
+          current.body.textContent = "这条注释没有可显示的内容。";
+        }
+      } catch (_) {
+        if (!disposed && overlay && overlay.revision === current.revision) {
+          current.body.textContent = "这条注释暂时无法读取。";
+        }
+      }
+    }
+    function openImage(image, contents) {
+      let source;
+      try { source = mediaUrl(image.currentSrc || image.getAttribute("src"), sectionFor(contents).url); }
+      catch (_) { return; }
+      const current = dialog("插图", "image", image);
+      const zoom = hostDocument.createElement("button");
+      zoom.type = "button";
+      zoom.textContent = "放大";
+      current.toolbar.insertBefore(zoom, current.close);
+      const viewport = hostDocument.createElement("div");
+      viewport.className = "mj-image-viewport";
+      const enlarged = hostDocument.createElement("img");
+      enlarged.className = "mj-zoom-image";
+      enlarged.alt = (image.getAttribute("alt") || "插图").slice(0, 512);
+      enlarged.src = source;
+      let expanded = false;
+      function toggle() {
+        expanded = !expanded;
+        viewport.classList.toggle("mj-image-expanded", expanded);
+        enlarged.style.width = expanded ? Math.max(enlarged.naturalWidth || image.naturalWidth || 0,
+          viewport.clientWidth * 2, 600) + "px" : "";
+        zoom.textContent = expanded ? "适应" : "放大";
+        zoom.setAttribute("aria-pressed", String(expanded));
+      }
+      enlarged.addEventListener("click", toggle);
+      zoom.addEventListener("click", toggle);
+      viewport.appendChild(enlarged);
+      current.body.appendChild(viewport);
+    }
+
+    function setSelection(value, owner) {
+      if (value === null && lastSelection === null) return;
+      if (value && lastSelection && value.cfi === lastSelection.cfi && value.text === lastSelection.text) return;
+      lastSelection = value;
+      selectionOwner = value ? owner : null;
+      options.emit("selection", value);
+    }
+    function textEdge(node, before) {
+      if (!node) return null;
+      if (node.nodeType === 3) return node;
+      if (node.nodeType === 1 && node.hasAttribute("data-manjian-popup-note")) return null;
+      const children = Array.from(node.childNodes);
+      if (before) children.reverse();
+      for (const child of children) { const found = textEdge(child, before); if (found) return found; }
+      return null;
+    }
+    function adjacentText(node, before, root) {
+      for (let current = node; current && current !== root; current = current.parentNode) {
+        let sibling = before ? current.previousSibling : current.nextSibling;
+        while (sibling) {
+          const found = textEdge(sibling, before);
+          if (found) return found;
+          sibling = before ? sibling.previousSibling : sibling.nextSibling;
+        }
+      }
+      return null;
+    }
+    function contextText(container, offset, before, root) {
+      let text = "", node = container;
+      if (container.nodeType === 3) text = before ? container.data.slice(0, offset).slice(-128) : container.data.slice(offset, offset + 128);
+      else {
+        const child = container.childNodes[before ? offset - 1 : offset];
+        if (child) {
+          node = textEdge(child, before) || child;
+          if (node.nodeType === 3) text = before ? node.data.slice(-128) : node.data.slice(0, 128);
+        }
+      }
+      while (text.length < 128 && (node = adjacentText(node, before, root))) {
+        text = before ? (node.data + text).slice(-128) : (text + node.data).slice(0, 128);
+      }
+      return text;
+    }
+    function selectionChanged(contents) {
+      if (disposed || overlay || !attached.has(contents)) return;
+      try {
+        const selected = contents.window.getSelection();
+        if (!selected || !selected.rangeCount || selected.isCollapsed) {
+          if (selectionOwner === contents) setSelection(null);
+          return;
+        }
+        const range = selected.getRangeAt(0);
+        const root = contents.content || contents.document.body;
+        const text = range.toString();
+        if (!root.contains(range.commonAncestorContainer) || !text.trim() || text.length > 8192) {
+          setSelection(null); return;
+        }
+        const cfi = contents.cfiFromRange(range);
+        if (cfi.length > 8192 || !new hostWindow.ePub.CFI(cfi).range) { setSelection(null); return; }
+        const section = sectionFor(contents);
+        setSelection({cfi, href: options.archiveHref(section.url), text,
+          prefix: contextText(range.startContainer, range.startOffset, true, root),
+          suffix: contextText(range.endContainer, range.endOffset, false, root),
+          spineIndex: section.index}, contents);
+      } catch (_) { setSelection(null); }
+    }
+    function clearSelection() {
+      for (const contents of attached.keys()) {
+        try { contents.window.getSelection().removeAllRanges(); } catch (_) { /* Removed iframe. */ }
+      }
+      setSelection(null);
+    }
+
+    function fitIllustrations(contents) {
+      const doc = contents.document;
+      const state = attached.get(contents);
+      const body = contents.content || doc.body;
+      if (state && body) {
+        const family = options.getFontFamily();
+        if (family) body.style.setProperty("font-family", family, "important");
+        else if (state.originalFont.value) body.style.setProperty("font-family", state.originalFont.value, state.originalFont.priority);
+        else body.style.removeProperty("font-family");
+      }
+      const host = hostDocument.getElementById("reader");
+      const height = Math.max(48, (host.clientHeight || hostWindow.innerHeight || 600) - 24);
+      doc.documentElement.style.setProperty("--mj-illustration-height", height + "px");
+      doc.documentElement.setAttribute("data-manjian-flow", options.getSettings().flow);
+      for (const image of doc.querySelectorAll("img, svg")) {
+        if (closest(image, isNoteLink) || closest(image, node => tokens(node.getAttribute("class")).includes("footnote"))) continue;
+        const container = closest(image.parentElement, node => tokens(node.getAttribute("class"))
+          .some(value => ["illus", "duokan-image-single", "cover"].includes(value)));
+        const large = container || image.localName === "svg" || Math.max(image.naturalWidth || 0, image.naturalHeight || 0) >= 240;
+        if (!large) continue;
+        image.setAttribute("data-manjian-illustration", "true");
+        if (container && !container.textContent.trim() && container.querySelectorAll("img, svg").length === 1) {
+          container.setAttribute("data-manjian-illustration-page", "true");
+        }
+        if (image.localName === "img") {
+          image.setAttribute("data-manjian-zoom", String(options.getSettings().imageZoom));
+          if (!imageControls.has(image)) imageControls.set(image,
+            {tabindex:image.getAttribute("tabindex"), role:image.getAttribute("role")});
+          if (options.getSettings().imageZoom) {
+            if (!image.hasAttribute("tabindex")) image.setAttribute("tabindex", "0");
+            if (!image.hasAttribute("role")) image.setAttribute("role", "button");
+          } else {
+            for (const [name, value] of Object.entries(imageControls.get(image))) {
+              if (value === null) image.removeAttribute(name); else image.setAttribute(name, value);
+            }
+          }
+        }
+      }
+    }
+    function attach(contents) {
+      if (disposed || attached.has(contents)) return;
+      const doc = contents.document;
+      const body = contents.content || doc.body;
+      const originalFont = {value:body.style.getPropertyValue("font-family"), priority:body.style.getPropertyPriority("font-family")};
+      let timer = null;
+      const style = doc.createElement("style");
+      style.textContent = `
+        [data-manjian-popup-note] { display:none !important; }
+        [data-manjian-illustration] { max-width:100% !important; max-height:var(--mj-illustration-height) !important;
+          width:auto !important; height:auto !important; object-fit:contain !important; break-inside:avoid !important; }
+        [data-manjian-zoom="true"] { cursor:zoom-in; }
+        [data-manjian-illustration-page] { margin:0 !important; padding:0 !important; text-indent:0 !important;
+          text-align:center !important; break-inside:avoid !important; }
+        [data-manjian-flow="paginated"] [data-manjian-illustration-page] { display:flex !important;
+          align-items:center; justify-content:center; height:var(--mj-illustration-height) !important;
+          break-before:column; break-after:column; }
+      `;
+      (doc.head || doc.documentElement).appendChild(style);
+      const base = sectionFor(contents).url;
+      for (const link of doc.querySelectorAll("a[href]")) {
+        if (!isNoteLink(link)) continue;
+        try {
+          const url = options.internalUrl(link.getAttribute("href"), base);
+          if (!url.hash || !samePath(url, options.internalUrl(base))) continue;
+          const note = findNote(doc, decodeURIComponent(url.hash.slice(1)));
+          if (note && isFootnote(note)) note.setAttribute("data-manjian-popup-note", "true");
+        } catch (_) { /* External note links are intercepted, never navigated. */ }
+      }
+      function click(event) {
+        const link = closest(event.target, node => node.localName === "a" && node.hasAttribute("href"));
+        if (isNoteLink(link)) {
+          event.preventDefault(); event.stopImmediatePropagation();
+          void openNote(link, contents); return;
+        }
+        const image = closest(event.target, node => node.localName === "img");
+        if (image && image.hasAttribute("data-manjian-illustration") && options.getSettings().imageZoom) {
+          event.preventDefault(); event.stopImmediatePropagation(); openImage(image, contents);
+        }
+      }
+      function key(event) {
+        if (modalKey(event)) return;
+        if (["Enter", " "].includes(event.key) && event.target.localName === "img" &&
+            event.target.hasAttribute("data-manjian-illustration") && options.getSettings().imageZoom) {
+          event.preventDefault(); event.stopImmediatePropagation(); openImage(event.target, contents);
+        }
+      }
+      function changed() {
+        if (timer !== null) hostWindow.clearTimeout(timer);
+        timer = hostWindow.setTimeout(() => { timer = null; selectionChanged(contents); }, 120);
+      }
+      function loaded(event) { if (["img", "svg"].includes(event.target.localName)) fitIllustrations(contents); }
+      doc.addEventListener("click", click, true);
+      doc.addEventListener("keydown", key, true);
+      doc.addEventListener("selectionchange", changed);
+      doc.addEventListener("load", loaded, true);
+      attached.set(contents, {frame: contents.window.frameElement, originalFont, cleanup() {
+        if (timer !== null) hostWindow.clearTimeout(timer);
+        doc.removeEventListener("click", click, true);
+        doc.removeEventListener("keydown", key, true);
+        doc.removeEventListener("selectionchange", changed);
+        doc.removeEventListener("load", loaded, true);
+        style.remove();
+        if (originalFont.value) body.style.setProperty("font-family", originalFont.value, originalFont.priority);
+        else body.style.removeProperty("font-family");
+      }});
+      fitIllustrations(contents);
+    }
+    function prune() {
+      for (const [contents, state] of attached) {
+        if (state.frame && !state.frame.isConnected) {
+          state.cleanup(); attached.delete(contents);
+          if (selectionOwner === contents) setSelection(null);
+        }
+      }
+    }
+    function refresh() {
+      prune(); themeOverlay();
+      for (const contents of attached.keys()) fitIllustrations(contents);
+      paintHighlights();
+    }
+
+    function paintHighlights() {
+      const rendition = options.getRendition();
+      const views = rendition && typeof rendition.views === "function" ? rendition.views() : [];
+      for (const view of paintedViews.keys()) {
+        if (!views.includes(view) || !view.contents) paintedViews.delete(view);
+      }
+      for (const view of views) {
+        if (!view.contents) continue;
+        const painted = paintedViews.get(view) || new Map();
+        paintedViews.set(view, painted);
+        const desired = new Map();
+        for (const item of highlights.values()) if (item.sectionIndex === view.index) desired.set(item.cfi, item);
+        for (const [cfi, previous] of painted) {
+          if (desired.get(cfi) !== previous) { view.unhighlight(cfi); painted.delete(cfi); }
+        }
+        for (const [cfi, item] of desired) {
+          if (painted.has(cfi)) continue;
+          try {
+            // Validate against the loaded chapter before drawing. A stale note
+            // from another edition must never abort chapter rendering.
+            const range = view.contents.range(cfi);
+            if (!range || range.collapsed || !range.toString()) continue;
+            view.highlight(cfi, {id:item.id}, null, "manjian-highlight", {
+              fill: highlightColors[item.color], "fill-opacity": "0.35", "mix-blend-mode": "normal"
+            });
+            painted.set(cfi, item);
+          } catch (_) { /* Leave an unresolved anchor undrawn; the text still loads. */ }
+        }
+        if (painted.size && view.pane) {
+          try { view.pane.render(); } catch (_) { /* A removed view needs no redraw. */ }
+        }
+      }
+    }
+    function highlight(value) {
+      if (!value || typeof value.id !== "string" || !value.id || value.id.length > 128 ||
+          /[\x00-\x1f]/.test(value.id) || typeof value.cfi !== "string" || value.cfi.length > 8192 ||
+          !Object.prototype.hasOwnProperty.call(highlightColors, value.color)) throw new Error("Invalid highlight");
+      const cfi = new hostWindow.ePub.CFI(value.cfi);
+      if (!cfi.range || !options.getBook().spine.get(cfi.spinePos)) throw new Error("Invalid highlight range");
+      if (!highlights.has(value.id) && highlights.size >= 2000) throw new Error("Too many highlights");
+      highlights.delete(value.id);
+      highlights.set(value.id, {id:value.id, cfi:value.cfi, color:value.color, sectionIndex:cfi.spinePos});
+      paintHighlights();
+    }
+    function command(name, value) {
+      if (disposed) return null;
+      if (name === "clearSelection") clearSelection();
+      else if (name === "highlight") highlight(value);
+      else if (name === "removeHighlight") {
+        const previous = highlights.get(value && value.id);
+        if (previous) { highlights.delete(previous.id); paintHighlights(); }
+      } else if (name === "clearHighlights") {
+        highlights.clear();
+        paintHighlights();
+      } else throw new Error("Unknown interaction command");
+      return null;
+    }
+    function destroy() {
+      if (disposed) return;
+      closeOverlay();
+      command("clearHighlights");
+      clearSelection();
+      disposed = true;
+      for (const state of attached.values()) state.cleanup();
+      attached.clear();
+      paintedViews.clear();
+      hostWindow.removeEventListener("keydown", modalKey, true);
+      hostWindow.removeEventListener("resize", refresh);
+    }
+    hostWindow.addEventListener("keydown", modalKey, true);
+    hostWindow.addEventListener("resize", refresh);
+    return {attach, prune, refresh, command, closeOverlay, destroy, isModalOpen: () => overlay !== null};
+  }
+  window.ManjianEpubInteractions = {create};
+})();

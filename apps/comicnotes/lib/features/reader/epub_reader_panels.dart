@@ -6,6 +6,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
     final title = switch (panel) {
       _EpubPanel.contents => '目录',
       _EpubPanel.bookmarks => '书签',
+      _EpubPanel.notes => '文字笔记',
       _EpubPanel.settings => '文字与排版',
     };
     return Material(
@@ -36,6 +37,7 @@ extension _EpubReaderPanels on _EpubReaderScreenState {
             child: switch (panel) {
               _EpubPanel.contents => _contents(),
               _EpubPanel.bookmarks => _bookmarks(),
+              _EpubPanel.notes => _textNotes(),
               _EpubPanel.settings => _appearance(),
             },
           ),

@@ -14,6 +14,7 @@
 | 了解漫笺的重点与已实现能力 | [功能地图](guide/features.md) |
 | 整理系列、卷册、版本与封面，调整阅读方式 | [书库与阅读](guide/library-and-reading.md) |
 | 阅读文字 EPUB，调整排版并保存文字书签 | [EPUB 文字阅读与重排](guide/epub-reading.md) |
+| 启用轻小说系列书架、区分译本、保存摘录与文字笔记 | [轻小说可选模块](guide/light-novel-module.md) |
 | 使用完整封面与横向卷册详情，按本地题材与年份浏览馆藏 | [媒体库与沉浸详情](guide/media-library-and-cinematic-detail.md) |
 | 按版别浏览聚合目录、管理卷册元数据和章节 | [聚合目录与卷册元数据](guide/metadata-and-chapters.md) |
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |

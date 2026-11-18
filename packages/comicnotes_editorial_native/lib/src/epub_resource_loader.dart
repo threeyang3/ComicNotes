@@ -26,6 +26,7 @@ class EpubResourceLoader {
   static const _assetsByPath = <String, String>{
     'index.html': 'text/html',
     'reader.js': 'text/javascript',
+    'reader_interactions.js': 'text/javascript',
     'epub-0.3.93.min.js': 'text/javascript',
   };
 

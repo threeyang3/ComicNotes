@@ -36,6 +36,9 @@ import '../../platform/ipad_original_files.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
 import 'epub_reader_screen.dart';
+import '../light_novel/light_novel_store.dart';
+import '../light_novel/light_novel_volumes.dart';
+import '../light_novel/light_novel_edition_editor.dart';
 import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
@@ -58,11 +61,13 @@ class ReaderLauncher {
     this.appPreferences,
     this.attachments,
     this.readingStatistics,
+    this.lightNovels,
   });
   final ReaderPreferencesStore? preferences;
   final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
   final ReadingStatisticsStore? readingStatistics;
+  final LightNovelStore? lightNovels;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -73,6 +78,30 @@ class ReaderLauncher {
     CancellationToken? cancellation,
   })?
   openMobiByPage;
+
+  bool _usesNovelEditions(LibraryEntry entry) =>
+      lightNovels?.enabled == true &&
+      entry.document.format == DocumentFormat.epub &&
+      (entry.document.isReflowableEpub ||
+          lightNovels!.isLightNovelSeries(entry.series.id));
+
+  String _volumeTitle(LibraryEntry entry) => _usesNovelEditions(entry)
+      ? '${readerVolumeTitle(entry, includeEdition: false)} · ${lightNovelEditionLabel(lightNovels!.editionFor(entry.document.id))}'
+      : readerVolumeTitle(entry);
+
+  LibraryEntry? _preferredVolume(
+    ReaderVolumeTarget target,
+    LibraryEntry current, {
+    DocumentId? remembered,
+  }) => _usesNovelEditions(current)
+      ? preferredLightNovelVolume(
+          lightNovels!,
+          target,
+          current,
+          remembered: remembered,
+        )
+      : target.preferred(current, remembered: remembered);
+
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -82,6 +111,7 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
@@ -192,11 +222,18 @@ class ReaderLauncher {
           publication = candidate.publication.id;
         } else {
           final selection = target == null
-              ? await showReaderVolumePicker(
-                  readerContext,
-                  volumes,
-                  current.entry,
-                )
+              ? await (_usesNovelEditions(current.entry)
+                    ? showLightNovelVolumePicker(
+                        readerContext,
+                        lightNovels!,
+                        volumes,
+                        current.entry,
+                      )
+                    : showReaderVolumePicker(
+                        readerContext,
+                        volumes,
+                        current.entry,
+                      ))
               : null;
           final selectedTarget = target ?? selection?.target;
           if (selectedTarget == null ||
@@ -209,7 +246,8 @@ class ReaderLauncher {
           if (candidate == null &&
               !(failed.contains(publication) &&
                   selectedTarget.candidates.length > 1)) {
-            candidate = selectedTarget.preferred(
+            candidate = _preferredVolume(
+              selectedTarget,
               current.entry,
               remembered: remembered[publication],
             );
@@ -219,6 +257,7 @@ class ReaderLauncher {
             readerContext,
             selectedTarget,
             pickerTitle,
+            current: current.entry,
           );
         }
         if (candidate == null ||
@@ -233,7 +272,7 @@ class ReaderLauncher {
         }
         if (latest.document.id == current.entry.document.id) return;
         final start = annotationTarget == null && latest.isRead
-            ? await _restartChoice(readerContext, readerVolumeTitle(latest))
+            ? await _restartChoice(readerContext, _volumeTitle(latest))
             : false;
         if (start == null ||
             !readerContext.mounted ||
@@ -253,7 +292,7 @@ class ReaderLauncher {
           if (!readerContext.mounted || !onReader(readerContext)) return;
         }
         final operation = pending = CancellationController();
-        final title = readerVolumeTitle(latest);
+        final title = _volumeTitle(latest);
         final viewport = MediaQuery.sizeOf(readerContext);
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
@@ -404,10 +443,11 @@ class ReaderLauncher {
         (entry) => _prepareVolume(
           entry,
           active: active,
-          recordProgress: !lookupOnly && !fromStart,
+          recordProgress: !lookupOnly && !fromStart && targetTextAnchor == null,
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
           targetPageIndex: targetPageIndex,
+          targetTextAnchor: targetTextAnchor,
           restart: fromStart,
           viewport: viewport,
           cancellation: openingCancellation?.token,
@@ -425,7 +465,11 @@ class ReaderLauncher {
           builder: (readerContext, refresh) {
             final current = volume!;
             final sequence = ReaderVolumeSequence(
-              _seriesEntries(current.entry.series.id),
+              _seriesEntries(current.entry.series.id).where(
+                (entry) =>
+                    !_usesNovelEditions(current.entry) ||
+                    entry.document.format == DocumentFormat.epub,
+              ),
               current.entry,
             );
             final previous = sequence.previous;
@@ -434,16 +478,17 @@ class ReaderLauncher {
                 sequence.volumes.length > 1 ||
                 sequence.volumes.single.candidates.length > 1;
             String label(ReaderVolumeTarget target) {
-              final candidate = target.preferred(
+              final candidate = _preferredVolume(
+                target,
                 current.entry,
                 remembered: remembered[target.publication.id],
               );
               if (candidate != null &&
                   !failed.contains(target.publication.id)) {
-                return readerVolumeTitle(candidate);
+                return _volumeTitle(candidate);
               }
               if (target.candidates.length == 1) {
-                return readerVolumeTitle(target.candidates.single);
+                return _volumeTitle(target.candidates.single);
               }
               return '${target.title} · 选择版本';
             }
@@ -710,6 +755,7 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
@@ -802,6 +848,12 @@ class ReaderLauncher {
         }
       }
       final publication = document.epubPublication;
+      if (targetTextAnchor != null &&
+          (targetTextAnchor.documentId != document.id ||
+              targetTextAnchor.fingerprint != document.fingerprint ||
+              publication == null)) {
+        throw const ReaderSourceUnavailable('这则文字笔记的原文件版本已变化。摘录仍保留，未跳到其他版本。');
+      }
       final firstChapter = publication == null
           ? 0
           : publication.spine.indexWhere((item) => item.linear);
@@ -928,7 +980,9 @@ class ReaderLauncher {
         documentReadyMilliseconds: documentReadyMilliseconds,
         readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
-        resumeTextPosition: !restart && targetIndex == null,
+        resumeTextPosition:
+            !restart && targetIndex == null && targetTextAnchor == null,
+        targetTextAnchor: targetTextAnchor,
       );
       document = null;
       return result;
@@ -1150,6 +1204,10 @@ class ReaderLauncher {
           document: opened,
           title: entry.publication.title,
           stateStore: preferences?.epub,
+          lightNovels: lightNovels,
+          seriesId: entry.series.id,
+          publicationId: entry.publication.id,
+          initialTextAnchor: volume.targetTextAnchor,
           initialSpineIndex: volume.page,
           resumeSavedLocation: volume.resumeTextPosition,
           lookupOnly: !volume.recordProgress,
@@ -1532,33 +1590,46 @@ class ReaderLauncher {
   Future<LibraryEntry?> _chooseVersion(
     BuildContext context,
     ReaderVolumeTarget target,
-    String title,
-  ) => showDialog<LibraryEntry>(
-    context: context,
-    builder: (context) => CNDialog(
-      title: Text(title),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in target.candidates)
-              ListTile(
-                onTap: () => Navigator.pop(context, entry),
-                title: Text(readerVolumeTitle(entry)),
-                subtitle: Text(readerVolumeDetails(entry)),
-              ),
-          ],
+    String title, {
+    required LibraryEntry current,
+  }) async {
+    if (_usesNovelEditions(current)) {
+      final selection = await showLightNovelVolumePicker(
+        context,
+        lightNovels!,
+        [target],
+        current,
+        title: title,
+      );
+      return selection?.entry;
+    }
+    return showDialog<LibraryEntry>(
+      context: context,
+      builder: (context) => CNDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final entry in target.candidates)
+                ListTile(
+                  onTap: () => Navigator.pop(context, entry),
+                  title: Text(readerVolumeTitle(entry)),
+                  subtitle: Text(readerVolumeDetails(entry)),
+                ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消换卷'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消换卷'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 
   Future<_SwitchDraft?> _draftChoice(
     BuildContext context, {
@@ -1722,6 +1793,7 @@ class _ReaderVolume {
     required this.readerReadyMilliseconds,
     required this.preview,
     required this.resumeTextPosition,
+    this.targetTextAnchor,
   }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
@@ -1736,6 +1808,7 @@ class _ReaderVolume {
   final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
   final bool resumeTextPosition;
+  final LightNovelTextAnchor? targetTextAnchor;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};

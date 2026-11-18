@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  },
+  "name": "comicnotes-epub-dom-tests",
+  "version": "1.0.0"
+}

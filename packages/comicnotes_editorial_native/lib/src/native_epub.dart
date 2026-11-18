@@ -12,9 +12,13 @@ export 'epub_resource_loader.dart' show NativeEpubResource;
 /// Commands target only the currently attached EPUB view. No browser, server,
 /// background worker or archive is opened when the controller is constructed.
 class NativeEpubController {
+  /// Bounds visual marks; applications may retain more notes in their store.
+  static const maximumHighlights = 2000;
+
   _NativeEpubViewState? _view;
   bool _disposed = false;
   Future<void>? _shutdownFuture;
+  Future<void> _highlightQueue = Future<void>.value();
 
   Future<void> next() async => _view?._command('next');
   Future<void> previous() async => _view?._command('previous');
@@ -22,6 +26,40 @@ class NativeEpubController {
       _view?._command('display', {'target': hrefOrCfi});
   Future<void> updateSettings(Map<String, Object?> settings) async =>
       _view?._command('settings', normalizeEpubSettings(settings));
+
+  /// Adds or replaces one highlight without changing the reading location.
+  /// Persist the selection's CFI with the book revision; reload saved highlights
+  /// after [NativeEpubView.onReady]. Commands are serialized for large note lists.
+  Future<void> highlight({
+    required String id,
+    required String cfi,
+    String color = 'yellow',
+  }) {
+    final value = normalizeEpubHighlight(id: id, cfi: cfi, color: color);
+    return _highlightCommand('highlight', value);
+  }
+
+  Future<void> removeHighlight(String id) {
+    if (id.isEmpty || id.length > 128 || id.contains(RegExp(r'[\x00-\x1f]'))) {
+      throw ArgumentError.value(id, 'id', 'Invalid EPUB highlight ID');
+    }
+    return _highlightCommand('removeHighlight', {'id': id});
+  }
+
+  Future<void> clearHighlights() => _highlightCommand('clearHighlights');
+  Future<void> clearSelection() async => _view?._command('clearSelection');
+
+  Future<void> _highlightCommand(
+    String name, [
+    Map<String, Object?>? arguments,
+  ]) {
+    final operation = _highlightQueue.then((_) async {
+      if (!_disposed) await _view?._command(name, arguments);
+    });
+    _highlightQueue = operation.catchError((Object _) {});
+    return operation;
+  }
+
   Future<Map<String, Object?>?> location() async {
     final value = await _view?._command('location');
     return value is Map ? Map<String, Object?>.from(value) : null;
@@ -46,6 +84,7 @@ class NativeEpubView extends StatefulWidget {
     this.settings = const {},
     this.initialLocation,
     this.onLocation,
+    this.onSelection,
     this.onError,
     this.onReady,
   });
@@ -63,6 +102,11 @@ class NativeEpubView extends StatefulWidget {
   /// Includes a semantic `cfi` and URI-encoded archive-root `href`. Use either
   /// with [NativeEpubController.display]; never decode the saved href.
   final ValueChanged<Map<String, Object?>>? onLocation;
+
+  /// A bounded selection: `cfi` range, encoded archive-root `href`, exact `text`,
+  /// `prefix`/`suffix` context and `spineIndex`. Null means the selection cleared.
+  /// Selection does not move the reader or disable native selection/copy.
+  final ValueChanged<Map<String, Object?>?>? onSelection;
   final ValueChanged<String>? onError;
   final VoidCallback? onReady;
 
@@ -187,6 +231,12 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         if (call.arguments case final Map value) {
           widget.onLocation?.call(Map<String, Object?>.from(value));
         }
+      case 'selection':
+        try {
+          widget.onSelection?.call(normalizeEpubSelection(call.arguments));
+        } on FormatException {
+          // Invalid or oversized events cannot become persisted text anchors.
+        }
       case 'ready':
         _ready = true;
         final pendingSettings = _pendingSettings;
@@ -303,5 +353,92 @@ Map<String, Object?> normalizeEpubSettings(Map<String, Object?> input) {
     }),
     'theme': choice('theme', 'paper', {'paper', 'light', 'dark'}),
     'flow': choice('flow', 'paginated', {'paginated', 'scrolled'}),
+    'imageZoom': input['imageZoom'] is bool ? input['imageZoom'] : true,
   };
 }
+
+/// Validates native selection events before the application stores an anchor.
+Map<String, Object?>? normalizeEpubSelection(Object? value) {
+  if (value == null) return null;
+  if (value is! Map) throw const FormatException('Invalid EPUB selection');
+  final cfi = value['cfi'];
+  final href = value['href'];
+  final text = value['text'];
+  final prefix = value['prefix'];
+  final suffix = value['suffix'];
+  final index = value['spineIndex'];
+  if (!_isEpubRangeCfi(cfi) ||
+      href is! String ||
+      href.isEmpty ||
+      href.length > 8192 ||
+      text is! String ||
+      text.trim().isEmpty ||
+      text.length > 8192 ||
+      prefix is! String ||
+      prefix.length > 128 ||
+      suffix is! String ||
+      suffix.length > 128 ||
+      index is! num ||
+      !index.isFinite ||
+      index != index.truncateToDouble() ||
+      index < 0 ||
+      index > 100000) {
+    throw const FormatException('Invalid EPUB selection');
+  }
+  final uri = Uri.tryParse(href);
+  final List<String> rawSegments;
+  try {
+    rawSegments = href.split('/').map(Uri.decodeComponent).toList();
+  } on ArgumentError {
+    throw const FormatException('Invalid EPUB selection href');
+  }
+  if (uri == null ||
+      uri.hasScheme ||
+      uri.hasAuthority ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      href.startsWith('/') ||
+      href.contains('\\') ||
+      rawSegments.any(
+        (part) =>
+            part.isEmpty ||
+            part == '.' ||
+            part == '..' ||
+            part.contains('/') ||
+            part.contains('\\') ||
+            part.contains(RegExp(r'[\x00-\x1f\x7f]')),
+      )) {
+    throw const FormatException('Invalid EPUB selection href');
+  }
+  return {
+    'cfi': cfi,
+    'href': href,
+    'text': text,
+    'prefix': prefix,
+    'suffix': suffix,
+    'spineIndex': index.toInt(),
+  };
+}
+
+Map<String, Object?> normalizeEpubHighlight({
+  required String id,
+  required String cfi,
+  String color = 'yellow',
+}) {
+  if (id.isEmpty ||
+      id.length > 128 ||
+      id.contains(RegExp(r'[\x00-\x1f]')) ||
+      !_isEpubRangeCfi(cfi) ||
+      !{'yellow', 'green', 'blue', 'pink'}.contains(color)) {
+    throw ArgumentError('Invalid EPUB highlight');
+  }
+  return {'id': id, 'cfi': cfi, 'color': color};
+}
+
+bool _isEpubRangeCfi(Object? value) =>
+    value is String &&
+    value.length <= 8192 &&
+    value.startsWith('epubcfi(') &&
+    value.endsWith(')') &&
+    value.contains(',') &&
+    !value.contains(RegExp(r'[\x00-\x1f\x7f]'));

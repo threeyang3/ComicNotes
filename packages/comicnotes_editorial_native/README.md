@@ -26,7 +26,7 @@
 `AppKitView`，iPadOS 使用 `UiKitView`。仅打开文字 EPUB 时创建非持久化
 `WKWebView`；关闭时卸载文档、解除消息处理器并丢弃迟到返回。不新增浏览器内核、
 字体或 JSZip。固定版本 EPUB.js 0.3.93 原始压缩脚本为 223,875 字节；阅读壳、
-脚本、许可证及依赖声明共 265,035 字节。这是新增静态资源量，不能直接等同于
+脚本、许可证及依赖声明共 293,146 字节。这是新增静态资源量，不能直接等同于
 App Store 安装包或最终签名应用的增量。
 
 调用方传入已解码的 OPF `packagePath` 和 `readResource(path)`。后者收到的是
@@ -36,19 +36,26 @@ App Store 安装包或最终签名应用的增量。
 恢复文字锚点；`page/pageCount` 仅代表当前排版下本章的页数。
 
 `NativeEpubController` 提供 `next`、`previous`、`display`、`updateSettings`、
-`location` 和 `dispose`。设置支持字号、行距、边距、系统/衬线/无衬线/出版者字体、
+`location`、`highlight`、`removeHighlight`、`clearHighlights`、`clearSelection`
+和 `dispose`。设置支持字号、行距、边距、系统/衬线/无衬线/出版者字体、
 浅色/纸色/深色和分页/滚动。排版更新按顺序执行并用 CFI 恢复位置；启动期间的设置
 会留到视图准备完成后应用。父阅读器退出时先查询 `location()`，再等待
 `dispose()` 完成后关闭文档租约。
 
-每个视图有独立随机会话主机，仅提供三个可信阅读器资产和当前书籍资源。Dart 最多
+每个视图有独立随机会话主机，仅提供四个可信阅读器资产和当前书籍资源。Dart 最多
 同时读取 4 个资源、等待 64 项，每项最多 32 MiB；关闭后不再启动排队读取，并等待
 已开始的读取退出。原生 scheme handler 不再回调 WebKit 已停止的请求。
 书籍 iframe 保留禁止脚本的 sandbox，文档层清理 XHTML/SVG，阅读壳有 CSP，
 WebKit 内容规则阻止外部图片、CSS、字体等网络请求。选择和复制使用原生 WebKit。
 渲染器按章节读取，不遍历全文生成 `locations`，不向 JavaScript 交付整个 ZIP。
 
-2026-11-18 在 Linux 完成本包全部 36 项 Dart 测试、包级静态分析、固定脚本
+`onSelection` 返回文字范围 CFI、章节路径、原文与前后文；应用层据此保存摘录、
+评论和标签。高亮使用稳定笔记 ID，同一 CFI 的多条笔记共用标记；每个控制器最多
+保留 2,000 个高亮 ID。语义脚注与 Duokan 弹注使用当前资源桥读取，在独立浮层中
+显示经过惰性重建的内容，不改变阅读位置。插图适应页面，并可点击放大；小注脚
+图标保持行内。字体设置只改变正文继承值，保留标题、插图和特殊字符的显式字体。
+
+2026-11-18 在 Linux 完成本包全部 39 项 Dart 测试、包级静态分析、固定脚本
 摘要/许可证资源/JavaScript 语法检查，以及使用真实 EPUB.js Book/Spine/XML
 解析器的无浏览器协议回归。后者覆盖首次 OPF 请求、仅有 href 时的初始定位、
 Unicode/转义路径、内部链接、设置时传递 CFI、外部/跨会话目标拒绝；排版使用
@@ -58,6 +65,12 @@ Unicode/转义路径、内部链接、设置时传递 CFI、外部/跨会话目�
 合并前应在 Mac/iPad 实际构建并检查章节/CSS/图片/字体加载、字号与窗口重排后的
 位置、仅有 href 时的首次打开、重新打开续读、选择复制、RTL、分屏、滚动、离线
 以及加载中关闭。
+本轮另有 9 组基于真实 DOM、Selection/Range 和 EPUB.js CFI 的交互检查，覆盖弹注、
+跨文档资源、重复 ID、迟到响应、插图交互、文字选区、重复高亮和字体恢复；包含对
+用户提供 EPUB 的可选注脚检查。jsdom 没有排版引擎，不替代图片解码、原生手势或
+WebKit 设备验收。应用模块与本轮验证记录见
+[`轻小说模块`](../../docs/guide/light-novel-module.md)及
+[`轻小说兼容验证`](../../docs/validation/light-novel-20261118.md)。
 资源来源、摘要、完整许可和可复跑命令见 [`assets/epub/README.md`](assets/epub/README.md)。
 
 OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一个系统实际支持的语言，

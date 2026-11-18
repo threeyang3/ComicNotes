@@ -186,7 +186,8 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
             result(nil)
         case "command":
             guard ready, let name = args["name"] as? String,
-                  ["next", "previous", "display", "settings", "location"].contains(name),
+                  ["next", "previous", "display", "settings", "location", "highlight",
+                   "removeHighlight", "clearHighlights", "clearSelection"].contains(name),
                   pendingCommands.count < 32 else { result(nil); return }
             let id = UUID()
             pendingCommands[id] = result
@@ -292,6 +293,17 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
             }
         case "location":
             if let value = body["value"] as? [String: Any] { channel.invokeMethod("location", arguments: value) }
+        case "selection":
+            if body["value"] is NSNull {
+                channel.invokeMethod("selection", arguments: nil)
+            } else if let value = body["value"] as? [String: Any],
+                      let text = value["text"] as? String, text.utf16.count <= 8192,
+                      let cfi = value["cfi"] as? String, cfi.utf16.count <= 8192,
+                      let href = value["href"] as? String, href.utf16.count <= 8192,
+                      let prefix = value["prefix"] as? String, prefix.utf16.count <= 128,
+                      let suffix = value["suffix"] as? String, suffix.utf16.count <= 128 {
+                channel.invokeMethod("selection", arguments: value)
+            }
         case "ready":
             ready = true
             channel.invokeMethod("ready", arguments: nil)
