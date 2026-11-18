@@ -38,7 +38,6 @@ void main() {
     await tester.pumpWidget(
       _host(
         child: SeriesWorkspaceShell(
-          title: '山海来信',
           pageBuilder: (context, page, select) {
             built.add(page);
             return _PageProbe(
@@ -70,9 +69,8 @@ void main() {
     tester,
   ) async {
     _viewport(tester, const Size(1100, 700));
-    Widget shell(String title) => _host(
+    Widget shell() => _host(
       child: SeriesWorkspaceShell(
-        title: title,
         pageBuilder: (context, page, select) => ListView.builder(
           key: const PageStorageKey('page-content'),
           primary: false,
@@ -82,18 +80,24 @@ void main() {
         ),
       ),
     );
-    await tester.pumpWidget(shell('原作品名'));
-    await tester.drag(find.byType(ListView), const Offset(0, -540));
+    await tester.pumpWidget(shell());
+    await tester.drag(
+      find.byKey(const PageStorageKey('page-content')),
+      const Offset(0, -540),
+    );
     await tester.pumpAndSettle();
     final readingOffset = _bodyScroll(tester).position.pixels;
     expect(readingOffset, greaterThan(400));
     await tester.tap(_page(SeriesWorkspacePage.resources));
     await tester.pumpAndSettle();
     expect(_bodyScroll(tester).position.pixels, 0);
-    await tester.drag(find.byType(ListView), const Offset(0, -240));
+    await tester.drag(
+      find.byKey(const PageStorageKey('page-content')),
+      const Offset(0, -240),
+    );
     await tester.pumpAndSettle();
     final resourcesOffset = _bodyScroll(tester).position.pixels;
-    await tester.pumpWidget(shell('更新后的作品名'));
+    await tester.pumpWidget(shell());
     await tester.pumpAndSettle();
     expect(find.textContaining('resources '), findsWidgets);
     expect(_bodyScroll(tester).position.pixels, resourcesOffset);
@@ -106,39 +110,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('sidebar collapses without losing navigation or actions', (
+  testWidgets('sidebar starts as icons and expands to page labels', (
     tester,
   ) async {
     _viewport(tester, const Size(1100, 700));
-    var backs = 0, backgrounds = 0;
     await tester.pumpWidget(
       _host(
         child: SeriesWorkspaceShell(
-          title: '山海来信',
-          subtitle: '我的馆藏 · 10 卷',
-          cover: const ColoredBox(color: Colors.teal),
-          onBack: () => backs++,
-          onManageBackground: () => backgrounds++,
           pageBuilder: (context, page, select) => Text('内容：${page.label}'),
         ),
       ),
     );
     final sidebar = find.byKey(const ValueKey('series-workspace-sidebar'));
-    expect(tester.getSize(sidebar).width, CNLayout.sidebarWidth);
-    await tester.tap(find.byTooltip('收起作品侧栏'));
-    await tester.pump();
     expect(tester.getSize(sidebar).width, 54);
+    expect(find.text('阅读首页'), findsNothing);
+    expect(find.byTooltip('阅读首页'), findsOneWidget);
     await tester.tap(_page(SeriesWorkspacePage.metadata));
     await tester.pump();
     expect(find.text('内容：作品资料'), findsOneWidget);
-    await tester.tap(find.byTooltip('返回书库'));
-    await tester.tap(find.byTooltip('作品背景'));
-    expect(backs, 1);
-    expect(backgrounds, 1);
     await tester.tap(find.byTooltip('展开作品侧栏'));
     await tester.pump();
-    expect(find.text('内容：作品资料'), findsOneWidget);
     expect(tester.getSize(sidebar).width, CNLayout.sidebarWidth);
+    expect(find.text('阅读首页'), findsOneWidget);
+    expect(find.text('内容：作品资料'), findsOneWidget);
+    await tester.tap(find.byTooltip('收起作品侧栏'));
+    await tester.pump();
+    expect(find.text('阅读首页'), findsNothing);
+    expect(find.text('内容：作品资料'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -158,10 +156,6 @@ void main() {
             scale: scale,
             platform: TargetPlatform.iOS,
             child: SeriesWorkspaceShell(
-              title: '一部名称比较长的漫画作品，窄窗口下仍能切换页面',
-              subtitle: '我的馆藏 · 卷号未知',
-              onBack: () {},
-              onManageBackground: () {},
               pageBuilder: (context, page, select) => Center(
                 child: Text('内容：${page.label}', textAlign: TextAlign.center),
               ),
@@ -184,7 +178,7 @@ void main() {
 ScrollableState _bodyScroll(WidgetTester tester) =>
     tester.state<ScrollableState>(
       find.descendant(
-        of: find.byType(ListView),
+        of: find.byKey(const PageStorageKey('page-content')),
         matching: find.byType(Scrollable),
       ),
     );

@@ -244,29 +244,16 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final inset = constraints.maxWidth < 520 ? 18.0 : 32.0;
-          final expanded =
-              _expanded ??
-              (constraints.maxWidth >= 720 &&
-                  MediaQuery.textScalerOf(context).scale(14) <= 18);
+          final expanded = _expanded ?? false;
           final grid = _grid(constraints.maxWidth, inset, context);
-          final title = Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '媒体库',
-                key: const ValueKey('media-library-title'),
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w700,
-                  color: palette.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '在自己的馆藏里，找下一部想读的作品',
-                style: TextStyle(color: palette.textSecondary, fontSize: 12),
-              ),
-            ],
+          final title = Text(
+            '媒体库',
+            key: const ValueKey('media-library-title'),
+            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+              fontSize: 28,
+              fontWeight: FontWeight.w700,
+              color: palette.textPrimary,
+            ),
           );
           final tools = <Widget>[
             if (widget.onCoverWidthChanged != null) _coverMenu(),
@@ -343,12 +330,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       )
                     else
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          inset,
-                          8,
-                          grid.trailing,
-                          32,
-                        ),
+                        padding: EdgeInsets.fromLTRB(inset, 8, inset, 32),
                         sliver: SliverGrid(
                           gridDelegate:
                               SliverGridDelegateWithFixedCrossAxisCount(
@@ -374,7 +356,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     );
   }
 
-  ({int columns, double gap, double trailing, double height}) _grid(
+  ({int columns, double gap, double height}) _grid(
     double viewport,
     double inset,
     BuildContext context,
@@ -384,29 +366,16 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       240.0,
     );
     final available = math.max(1.0, viewport - inset * 2);
-    final preferredGap = viewport < 520 ? 18.0 : 26.0;
+    final gap = viewport < 520 ? 14.0 : 20.0;
     final columns = math.max(
       1,
-      ((available + preferredGap) / (preferred + preferredGap) + .22).floor(),
+      ((available + gap) / (preferred + gap)).round(),
     );
-    final width = math.min(
-      preferred * 1.08,
-      (available - preferredGap * (columns - 1)) / columns,
-    );
-    final gap = columns == 1
-        ? preferredGap
-        : ((available - width * columns) / (columns - 1)).clamp(
-            preferredGap,
-            preferredGap + 12,
-          );
+    final width = (available - gap * (columns - 1)) / columns;
     final textScale = MediaQuery.textScalerOf(context);
     return (
       columns: columns,
       gap: gap,
-      trailing: math.max(
-        0,
-        viewport - inset - width * columns - gap * (columns - 1),
-      ),
       height:
           width / CNLayout.posterAspectRatio +
           9 +
@@ -505,7 +474,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                   ? null
                   : Tooltip(
                       message:
-                          '${item.usesPersonalRating(_preferPersonal) ? '我的评分' : '社区评分'} ${rating.toStringAsFixed(1)}',
+                          '${item.usesPersonalRating(_preferPersonal) ? '我的评分' : '评分'} ${rating.toStringAsFixed(1)}',
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
@@ -538,6 +507,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       applyFolderCover: summary.series.coverUri == null,
                       cache: widget.covers,
                       centerLandscapeInFrame: true,
+                      fit: BoxFit.cover,
                     ),
                     summary.series.publicationStatus,
                     showStatus:

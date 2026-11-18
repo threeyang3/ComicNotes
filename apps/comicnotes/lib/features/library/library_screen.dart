@@ -82,6 +82,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'media_library_filter.dart' show seriesPublicationDate;
 import 'media_library_screen.dart';
 import 'media_library_snapshot.dart';
 import 'media_library_view_state.dart';
@@ -5587,6 +5588,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     this.layout = SeriesVolumeLayout.adaptive,
     this.showGalleryTitle = false,
+    this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
@@ -5628,6 +5630,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
   final bool showGalleryTitle;
+  final bool highlightCover;
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
@@ -5906,7 +5909,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                   progress: currentPage == null
                       ? null
                       : currentPage / pageCount,
-                  actions: trailingActions,
+                  actions: showGalleryTitle ? null : trailingActions,
                   readTint: tileTint,
                   onTap: onTap,
                 ),
@@ -5917,7 +5920,9 @@ class _SeriesVolumeRow extends StatelessWidget {
                   title: title,
                   editions: editions,
                   status: unavailable ? '暂不可读' : readingStatus,
-                  storageAction: selected == null ? storageAction : null,
+                  storageAction: !showGalleryTitle && selected == null
+                      ? storageAction
+                      : null,
                 )
               else if (showGalleryTitle)
                 SizedBox(
@@ -6245,7 +6250,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required String title,
     required Widget cover,
     required double? progress,
-    required Widget actions,
+    required Widget? actions,
     required Color? readTint,
     required VoidCallback? onTap,
   }) {
@@ -6265,13 +6270,13 @@ class _SeriesVolumeRow extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               cover,
-              if (readTint != null || selected == true)
+              if (highlightCover || readTint != null || selected == true)
                 IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                        color: selected == true
+                        color: highlightCover || selected == true
                             ? palette.accent
                             : readTint!.withValues(alpha: .8),
                         width: 2,
@@ -6279,12 +6284,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              PositionedDirectional(
-                top: touch ? 0 : 5,
-                end: touch ? 0 : 5,
-                bottom: progress == null ? 5 : 9,
-                child: Align(alignment: Alignment.topCenter, child: actions),
-              ),
+              if (actions != null)
+                PositionedDirectional(
+                  top: touch ? 0 : 5,
+                  end: touch ? 0 : 5,
+                  bottom: progress == null ? 5 : 9,
+                  child: Align(alignment: Alignment.topCenter, child: actions),
+                ),
               if (progress != null)
                 Positioned(
                   left: 0,

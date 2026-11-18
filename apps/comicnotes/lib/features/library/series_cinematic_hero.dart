@@ -68,7 +68,7 @@ class SeriesCinematicHero extends StatelessWidget {
         final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
         final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
         final informationWidth = math.min(
-          720.0,
+          540.0,
           math.max(0.0, available - artworkWidth - gap),
         );
         // Keep the text on a calm surface while the unused right-hand area
@@ -267,7 +267,7 @@ class SeriesCinematicHero extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
+                        constraints: BoxConstraints(maxWidth: informationWidth),
                         child: information(),
                       ),
                     ),

@@ -25,6 +25,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart' show CNPosterCard;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
@@ -83,7 +84,18 @@ void main() {
           ),
           findsOneWidget,
         );
-        expect(find.textContaining('从北方的群山出发'), findsOneWidget);
+        final synopsis = find.textContaining('从北方的群山出发');
+        expect(synopsis, findsOneWidget);
+        expect(
+          tester.getBottomLeft(synopsis).dy,
+          lessThan(tester.getTopLeft(find.text('继续阅读')).dy),
+        );
+        expect(find.text('9.2'), findsOneWidget);
+        expect(find.text('社区评分'), findsNothing);
+        expect(find.text('2026 年'), findsOneWidget);
+        expect(find.textContaining('上次阅读'), findsOneWidget);
+        expect(find.byTooltip('复制链接'), findsNothing);
+        expect(find.byTooltip('更多操作'), findsOneWidget);
         expect(
           tester
               .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
@@ -154,10 +166,11 @@ void main() {
           await openSeries();
           await _tap(
             tester,
-            find.descendant(
-              of: find.byType(SeriesWorkspaceShell),
-              matching: find.text('作品背景'),
-            ),
+            find.byKey(const ValueKey('series-workspace-page-metadata')),
+          );
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('series-metadata-manage-background')),
           );
           expect(find.text('恢复自动'), findsOneWidget);
           await tester.tap(find.text('恢复自动'));
@@ -170,6 +183,10 @@ void main() {
             }
             fail('The background reset did not complete');
           });
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('series-workspace-page-reading')),
+          );
           await _settleCovers(tester);
           expect(
             tester
@@ -298,9 +315,34 @@ void main() {
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
       expect(find.text('12 部作品'), findsOneWidget);
 
+      final filters = find.byKey(const ValueKey('media-toggle-filters'));
+      expect(find.byKey(const ValueKey('media-tag-奇幻')), findsNothing);
+      final search = find.byKey(const ValueKey('media-search'));
+      final sort = find.byKey(const ValueKey('media-sort'));
+      expect(
+        tester.getCenter(search).dy,
+        closeTo(tester.getCenter(sort).dy, 1),
+      );
+      expect(
+        tester.getCenter(search).dy,
+        closeTo(tester.getCenter(filters).dy, 1),
+      );
+      final posters = find.byType(CNPosterCard);
+      expect(
+        tester.getTopLeft(posters.at(0)).dy,
+        tester.getTopLeft(posters.at(1)).dy,
+      );
+      expect(
+        tester.getSize(posters.at(0)).width,
+        tester.getSize(posters.at(1)).width,
+      );
+      await _settleCovers(tester);
+      await _capture(tester, fixture.boundary, 'media-library-light.png');
+      await _tap(tester, filters);
       await _tap(tester, find.byKey(const ValueKey('media-tag-奇幻')));
       expect(find.text('5 部作品'), findsOneWidget);
       await _tap(tester, find.byKey(const ValueKey('media-clear-filters')));
+      await _tap(tester, find.byKey(const ValueKey('media-sort')));
       await _tap(tester, find.byKey(const ValueKey('media-sort-rating')));
       // ensureVisible scrolls each tapped control into view; the capture should
       // show the complete search/category/filter header from its initial offset.
@@ -333,7 +375,11 @@ void main() {
       expect(fixture.openCount, 0);
       expect(fixture.metadata.calls, 0);
       expect(tester.takeException(), isNull);
-      await _capture(tester, fixture.boundary, 'media-library-light.png');
+      await _capture(
+        tester,
+        fixture.boundary,
+        'media-library-filters-light.png',
+      );
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

@@ -243,7 +243,10 @@ void main() {
       );
       expect(find.byTooltip('多选'), findsNothing);
       expect(find.byKey(const ValueKey('series-notes-search')), findsNothing);
-      await _style(tester, '画廊 · 小封面');
+      expect(find.byKey(const ValueKey('series-volume-tools')), findsNothing);
+      expect(find.text('全部卷册'), findsOneWidget);
+      await _tap(tester, find.byTooltip('更多操作'));
+      await _tap(tester, find.text('画廊 · 小封面'));
       expect(
         preferences.value.seriesCinematicVolumeLayout,
         SeriesVolumeLayout.gallerySmall,
@@ -256,7 +259,7 @@ void main() {
         104,
       );
 
-      await _workspacePage(tester, SeriesWorkspacePage.resources);
+      await _tap(tester, find.text('全部卷册'));
       expect(find.byType(SeriesCinematicHero), findsNothing);
       expect(find.byType(SeriesVolumeRail), findsNothing);
       expect(find.byType(SeriesWorkspaceNotes), findsNothing);
