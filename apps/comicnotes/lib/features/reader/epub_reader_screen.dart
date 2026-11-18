@@ -1,0 +1,632 @@
+import 'dart:async';
+
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'epub_reader_state.dart';
+
+part 'epub_reader_panels.dart';
+
+/// A text reading route. The document lease belongs to this screen until the
+/// WebView is disposed and all resource reads have settled.
+class EpubReaderScreen extends StatefulWidget {
+  const EpubReaderScreen({
+    super.key,
+    required this.document,
+    required this.title,
+    this.stateStore,
+    this.initialSpineIndex = 0,
+    this.resumeSavedLocation = true,
+    this.lookupOnly = false,
+    this.onProgress,
+    this.onReady,
+    this.onContinueReading,
+    this.onPaused,
+    this.onPreviousVolume,
+    this.onNextVolume,
+    this.onChooseVolume,
+    this.previousVolumeTitle,
+    this.nextVolumeTitle,
+    this.volumeLoadingLabel,
+    this.onCancelVolume,
+    this.onReturnHome,
+    this.surfaceBuilder,
+  });
+
+  final ComicDocument document;
+  final String title;
+  final EpubReaderStateStore? stateStore;
+  final int initialSpineIndex;
+  final bool resumeSavedLocation, lookupOnly;
+  final ValueChanged<EpubReaderLocation>? onProgress;
+  final VoidCallback? onReady, onContinueReading;
+  final ValueChanged<bool>? onPaused;
+  final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
+  final String? previousVolumeTitle, nextVolumeTitle, volumeLoadingLabel;
+  final VoidCallback? onCancelVolume, onReturnHome;
+
+  /// Allows host-independent widget tests; production always uses WebKit.
+  final Widget Function(NativeEpubView view)? surfaceBuilder;
+
+  @override
+  State<EpubReaderScreen> createState() => _EpubReaderScreenState();
+}
+
+enum _EpubPanel { contents, bookmarks, settings }
+
+class _EpubReaderScreenState extends State<EpubReaderScreen>
+    with WidgetsBindingObserver {
+  late final EpubPublication _publication = widget.document.epubPublication!;
+  late final EpubReaderStateStore _store =
+      widget.stateStore ?? EpubReaderStateStore();
+  late EpubReaderSettings _settings = _store.settings;
+  late EpubReaderSettings _appliedSettings = _settings;
+  late NativeEpubController _controller = NativeEpubController();
+  late Map<String, Object?> _initialLocation;
+  late bool _lookupOnly = widget.lookupOnly;
+  EpubReaderLocation? _location;
+  _EpubPanel? _panel;
+  Timer? _positionTimer, _settingsTimer;
+  final _reads = <Future<NativeEpubResource>>{};
+  bool _ready = false, _closing = false, _leaving = false, _allowPop = false;
+  bool _turning = false, _settingsDirty = false;
+  bool _warnedPersistence = false;
+  int _surfaceVersion = 0;
+  String? _error;
+
+  void _refresh() => setState(() {});
+
+  static String _href(String path) =>
+      path.split('/').map(Uri.encodeComponent).join('/');
+
+  String get _documentId => widget.document.id.value;
+  String get _fingerprint => widget.document.fingerprint;
+  bool get _busy => _closing || _leaving || widget.volumeLoadingLabel != null;
+  String get _bookTitle =>
+      widget.title.trim().isEmpty ? _publication.title : widget.title;
+  int get _spineIndex => (_location?.spineIndex ?? widget.initialSpineIndex)
+      .clamp(0, _publication.spine.length - 1);
+  String get _chapterTitle => _publication.spine[_spineIndex].title;
+
+  Color get _pageColor => switch (_settings.theme) {
+    'dark' => const Color(0xFF1D2025),
+    'light' => Colors.white,
+    _ => const Color(0xFFF8F3E8),
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    final saved = widget.resumeSavedLocation
+        ? _store.locationFor(_documentId, _fingerprint)
+        : null;
+    _location = saved;
+    _initialLocation =
+        saved?.toJson() ??
+        {
+          'href': _href(_publication.spine[_spineIndex].path),
+          'spineIndex': _spineIndex,
+        };
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && !_closing) {
+      _flushPosition();
+      unawaited(_capturePosition());
+    }
+  }
+
+  Future<NativeEpubResource> _readResource(String path) async {
+    if (_closing) throw StateError('EPUB reader is closed');
+    final operation = widget.document.readEpubResource(path).then((resource) {
+      if (_closing) throw StateError('EPUB reader is closed');
+      return NativeEpubResource(
+        bytes: resource.bytes,
+        mimeType: resource.mediaType,
+      );
+    });
+    _reads.add(operation);
+    try {
+      return await operation;
+    } finally {
+      _reads.remove(operation);
+    }
+  }
+
+  void _receiveLocation(Map<String, Object?> value) {
+    if (!mounted || _closing) return;
+    final location = EpubReaderLocation.tryFromJson(value);
+    if (location == null || location.spineIndex >= _publication.spine.length) {
+      return;
+    }
+    setState(() => _location = location);
+    _positionTimer?.cancel();
+    _positionTimer = Timer(const Duration(milliseconds: 350), _flushPosition);
+  }
+
+  void _markReady() {
+    if (!mounted || _closing || _ready) return;
+    setState(() {
+      _ready = true;
+      _error = null;
+    });
+    widget.onReady?.call();
+    widget.onPaused?.call(_panel != null);
+  }
+
+  void _showError(String error) {
+    if (!mounted || _closing) return;
+    setState(() => _error = error);
+    widget.onPaused?.call(true);
+  }
+
+  void _warnStorage() {
+    if (_warnedPersistence || !mounted || _closing) return;
+    _warnedPersistence = true;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('阅读位置或设置未能保存，请检查本机存储权限。')));
+  }
+
+  void _flushPosition() {
+    _positionTimer?.cancel();
+    final location = _location;
+    if (location == null || !_ready || _lookupOnly) return;
+    try {
+      _store.saveLocation(_documentId, _fingerprint, location);
+    } catch (_) {
+      _warnStorage();
+    }
+    // Catalog progress and reading activity have independent storage. A failed
+    // preferences write must not hide ongoing native WebKit interactions.
+    try {
+      widget.onProgress?.call(location);
+    } catch (_) {
+      _warnStorage();
+    }
+  }
+
+  Future<void> _capturePosition() async {
+    if (!_ready || _closing) return;
+    try {
+      final value = await _controller.location().timeout(
+        const Duration(seconds: 2),
+      );
+      if (value != null && mounted && !_closing) _receiveLocation(value);
+    } catch (_) {
+      // The latest delivered semantic position is still usable when WebKit is
+      // suspended or its process exited. Do not prevent closing the reader.
+    }
+    _flushPosition();
+  }
+
+  void _changeSettings(EpubReaderSettings value) {
+    setState(() {
+      _settings = value;
+      _settingsDirty = true;
+    });
+    _settingsTimer?.cancel();
+    _settingsTimer = Timer(const Duration(milliseconds: 160), () {
+      _persistSettings();
+      if (mounted && !_closing) {
+        setState(() => _appliedSettings = _settings);
+      }
+    });
+  }
+
+  void _persistSettings() {
+    if (!_settingsDirty) return;
+    try {
+      _store.saveSettings(_settings);
+      _settingsDirty = false;
+    } catch (_) {
+      _warnStorage();
+    }
+  }
+
+  Future<void> _run(Future<void> Function() action) async {
+    if (_busy) return;
+    try {
+      await action();
+    } catch (_) {
+      if (mounted && !_closing) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('阅读操作未完成，请重试。')));
+      }
+    }
+  }
+
+  Future<void> _turn(bool forward) async {
+    if (!_ready || _turning || _busy) return;
+    _turning = true;
+    try {
+      await _run(forward ? _controller.next : _controller.previous);
+    } finally {
+      _turning = false;
+    }
+  }
+
+  void _togglePanel(_EpubPanel panel) {
+    setState(() => _panel = _panel == panel ? null : panel);
+    widget.onPaused?.call(_panel != null || _error != null);
+  }
+
+  Future<void> _display(String target) async {
+    await _run(() => _controller.display(target));
+    if (!mounted || _closing) return;
+    setState(() => _panel = null);
+    widget.onPaused?.call(_error != null);
+  }
+
+  Future<void> _addBookmark() async {
+    await _capturePosition();
+    if (!mounted || _closing || _location == null) return;
+    try {
+      _store.addBookmark(
+        _documentId,
+        _fingerprint,
+        location: _location!,
+        title: _chapterTitle,
+      );
+      setState(() => _panel = _EpubPanel.bookmarks);
+      widget.onPaused?.call(true);
+    } catch (_) {
+      _warnStorage();
+    }
+  }
+
+  Future<void> _retry() async {
+    if (_busy) return;
+    await _controller.dispose();
+    if (!mounted || _closing) return;
+    setState(() {
+      _controller = NativeEpubController();
+      _appliedSettings = _settings;
+      _initialLocation = _location?.toJson() ?? _initialLocation;
+      _surfaceVersion++;
+      _ready = false;
+      _error = null;
+    });
+    widget.onPaused?.call(_panel != null);
+  }
+
+  Future<void> _leave() async {
+    if (_leaving || _closing) return;
+    _leaving = true;
+    await _capturePosition();
+    _persistSettings();
+    if (!mounted) return;
+    setState(() => _allowPop = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final onReturn = widget.onReturnHome;
+      if (onReturn != null) {
+        onReturn();
+      } else {
+        Navigator.of(context).pop();
+      }
+    });
+  }
+
+  Future<void> _switchVolume(VoidCallback? action) async {
+    if (action == null || _busy) return;
+    await _capturePosition();
+    if (mounted && !_busy) action();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _positionTimer?.cancel();
+    _settingsTimer?.cancel();
+    // Persist the last event, but never look up a Scaffold ancestor while this
+    // element is being detached if the write fails.
+    _closing = true;
+    _flushPosition();
+    _persistSettings();
+    unawaited(_releaseDocument());
+    super.dispose();
+  }
+
+  Future<void> _releaseDocument() async {
+    try {
+      await _controller.dispose();
+    } catch (_) {
+      // A terminated WebKit process must not hold the source lease forever.
+    }
+    await Future.wait([
+      for (final read in _reads.toList())
+        read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+    ]);
+    try {
+      await widget.document.close();
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'comicnotes_epub_reader',
+          context: ErrorDescription('while releasing an EPUB document'),
+        ),
+      );
+    }
+  }
+
+  PreferredSizeWidget _toolbar() {
+    final compact = CNCompactWindowToolbar.available;
+    final style = compact ? CNCompactWindowToolbar.buttonStyle(context) : null;
+    final actions = [
+      IconButton(
+        tooltip: '目录',
+        style: style,
+        isSelected: _panel == _EpubPanel.contents,
+        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.contents),
+        icon: const Icon(CupertinoIcons.list_bullet, size: 19),
+      ),
+      IconButton(
+        tooltip: '书签',
+        style: style,
+        isSelected: _panel == _EpubPanel.bookmarks,
+        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.bookmarks),
+        icon: const Icon(CupertinoIcons.bookmark, size: 19),
+      ),
+      IconButton(
+        tooltip: '文字与排版',
+        style: style,
+        isSelected: _panel == _EpubPanel.settings,
+        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.settings),
+        icon: const Icon(CupertinoIcons.textformat_size, size: 20),
+      ),
+      if (widget.onChooseVolume != null)
+        IconButton(
+          tooltip: '选择卷册',
+          style: style,
+          onPressed: _busy ? null : () => _switchVolume(widget.onChooseVolume),
+          icon: const Icon(CupertinoIcons.square_stack, size: 19),
+        ),
+    ];
+    final title = Text(
+      _bookTitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+    );
+    if (compact) {
+      return CNCompactWindowToolbar(
+        onBack: _leave,
+        title: title,
+        actions: actions,
+      );
+    }
+    return AppBar(
+      leading: BackButton(onPressed: _leave),
+      title: title,
+      centerTitle: true,
+      toolbarHeight: 52,
+      actions: [...actions, const SizedBox(width: 8)],
+    );
+  }
+
+  Widget _surface() {
+    final native = NativeEpubView(
+      key: ValueKey('epub-native-$_surfaceVersion'),
+      controller: _controller,
+      packagePath: _publication.packagePath,
+      readResource: _readResource,
+      settings: _appliedSettings.toJson(),
+      initialLocation: _initialLocation,
+      onLocation: _receiveLocation,
+      onError: _showError,
+      onReady: _markReady,
+    );
+    return ColoredBox(
+      color: _pageColor,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          widget.surfaceBuilder?.call(native) ?? native,
+          if (!_ready && _error == null)
+            ColoredBox(
+              color: _pageColor,
+              child: const Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator(strokeWidth: 2),
+                    SizedBox(height: 18),
+                    Text('正在排版…'),
+                  ],
+                ),
+              ),
+            ),
+          if (_error case final error?)
+            ColoredBox(
+              color: Theme.of(context).colorScheme.surface,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 380),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(CupertinoIcons.book, size: 36),
+                        const SizedBox(height: 16),
+                        const Text('本章暂时无法显示'),
+                        const SizedBox(height: 10),
+                        Text(error, textAlign: TextAlign.center),
+                        const SizedBox(height: 20),
+                        FilledButton.tonal(
+                          onPressed: _retry,
+                          child: const Text('重试'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _footer() {
+    final chapters = _publication.spine.where((item) => item.linear).toList();
+    final chapter = chapters.indexOf(_publication.spine[_spineIndex]);
+    final position = chapter < 0
+        ? '附属内容'
+        : '章节 ${chapter + 1} / ${chapters.length}';
+    final location = _location;
+    final page = location == null
+        ? ''
+        : ' · 本章 ${location.page} / ${location.pageCount}';
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: '上一页',
+              onPressed: !_ready || _busy || location?.atStart == true
+                  ? null
+                  : () => _turn(false),
+              icon: const Icon(CupertinoIcons.chevron_left, size: 18),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _chapterTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$position$page',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            if (location?.atEnd == true && widget.onNextVolume != null)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _switchVolume(widget.onNextVolume),
+                child: const Text('下一卷'),
+              )
+            else
+              IconButton(
+                tooltip: '下一页',
+                onPressed: !_ready || _busy || location?.atEnd == true
+                    ? null
+                    : () => _turn(true),
+                icon: const Icon(CupertinoIcons.chevron_right, size: 18),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: _allowPop,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) unawaited(_leave());
+    },
+    child: CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _turn(!_publication.rightToLeft),
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _turn(_publication.rightToLeft),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (_panel != null) {
+            _togglePanel(_panel!);
+          } else {
+            unawaited(_leave());
+          }
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          appBar: _toolbar(),
+          body: Column(
+            children: [
+              if (_lookupOnly)
+                MaterialBanner(
+                  content: const Text('正在查阅，未更新阅读进度'),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _lookupOnly = false);
+                        widget.onContinueReading?.call();
+                        _flushPosition();
+                      },
+                      child: const Text('继续阅读'),
+                    ),
+                  ],
+                ),
+              if (widget.volumeLoadingLabel case final label?)
+                ListTile(
+                  dense: true,
+                  leading: const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  title: Text(label),
+                  trailing: TextButton(
+                    onPressed: widget.onCancelVolume,
+                    child: const Text('取消'),
+                  ),
+                ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    final narrow = bounds.maxWidth < 740;
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          // Keep the native view alive while a narrow reader
+                          // shows a panel, avoiding a second chapter download.
+                          child: IndexedStack(
+                            index: narrow && _panel != null ? 1 : 0,
+                            sizing: StackFit.expand,
+                            children: [
+                              _surface(),
+                              if (narrow && _panel != null) _sidePanel(),
+                            ],
+                          ),
+                        ),
+                        if (!narrow && _panel != null) ...[
+                          const VerticalDivider(width: 1),
+                          SizedBox(width: 300, child: _sidePanel()),
+                        ],
+                      ],
+                    );
+                  },
+                ),
+              ),
+              const Divider(height: 1),
+              _footer(),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}

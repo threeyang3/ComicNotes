@@ -5,14 +5,20 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/foundation.dart';
 import '../folders/folder_settings.dart';
+import 'epub_reader_state.dart';
 
 /// Small local preference file, separate from library data and credentials.
 class ReaderPreferencesStore extends ChangeNotifier {
   ReaderPreferencesStore({this.file}) {
+    epub = EpubReaderStateStore(
+      onPersist: (snapshot) =>
+          _persist(_defaults, _series, epubSnapshot: snapshot),
+    );
     if (file?.existsSync() ?? false) {
       try {
         final json =
             jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
+        epub.restore(json['epub']);
         final lastRead = json['lastReadDocumentId'];
         if (lastRead is String && lastRead.isNotEmpty) {
           _lastReadDocumentId = lastRead;
@@ -111,6 +117,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
     }
   }
   final File? file;
+  late final EpubReaderStateStore epub;
   static const _stockDefaults = ReaderPreferences();
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
@@ -338,6 +345,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
     Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
     Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
     Map<String, FolderLocation>? documentFolders,
+    Map<String, Object?>? epubSnapshot,
   }) {
     if (file == null) return;
     file!.parent.createSync(recursive: true);
@@ -346,6 +354,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
       temporary.writeAsStringSync(
         jsonEncode({
           'version': 3,
+          'epub': epubSnapshot ?? epub.toJson(),
           'hasCustomDefaults': defaults != null,
           'defaults': {
             ...(defaults ?? _stockDefaults).toJson(),

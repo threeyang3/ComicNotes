@@ -59,7 +59,7 @@ final class DefaultDocumentFactory
           expectedFingerprint: expectedFingerprint,
         );
       case DocumentFormat.epub:
-        return EpubComicDocument.openSource(
+        return EpubDocument.openSource(
           source,
           id: id,
           pageMap: pageMap,

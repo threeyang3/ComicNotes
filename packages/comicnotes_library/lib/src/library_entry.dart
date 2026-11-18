@@ -40,7 +40,20 @@ class LibraryEntry {
 
   final BaiduUploadedReplica? baiduUpload;
 
-  double get progressFraction => progress?.fractionOf(document.pageCount) ?? 0;
+  double get progressFraction {
+    final position = progress;
+    if (position == null) return 0;
+    if (!document.isReflowableEpub) {
+      return position.fractionOf(document.pageCount);
+    }
+    // Coarse section progress is available to the library without laying out
+    // the whole book. Entering its last chapter must not imply completion.
+    if (position.completed) return 1;
+    return document.pageCount <= 0
+        ? 0
+        : (position.pageIndex / document.pageCount).clamp(0.0, 1.0);
+  }
+
   bool get isRead => readOverride ?? (progress?.completed == true);
   bool get isReading => readOverride == null && progress?.completed == false;
 
@@ -48,6 +61,7 @@ class LibraryEntry {
     final position = progress;
     if (position == null) return false;
     final pageCount = document.pageCount;
+    if (document.isReflowableEpub) return !position.completed;
     if (pageCount <= 0) return !position.completed;
     // The final two-page spread can store its first page as the cursor.
     return position.pageIndex < pageCount - (position.completed ? 2 : 1);

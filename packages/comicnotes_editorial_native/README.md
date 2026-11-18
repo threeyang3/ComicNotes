@@ -1,6 +1,6 @@
 # 漫笺原生整理支持
 
-本包提供按需调用的 Apple Vision OCR、Apple Translation、macOS CBZ／PDF／EPUB 新副本写入与 JSON 导出。
+本包提供按需调用的 Apple Vision OCR、Apple Translation、WebKit 文字 EPUB 阅读、macOS CBZ／PDF／EPUB 新副本写入与 JSON 导出。
 创建 Dart 对象和注册插件均不会载入图片、预热识别模型、启动子进程或扫描书库。
 不新增 Python、Qt、OCR 模型、PDFium 或其他运行时。Python 测试脚本仅是开发工具。
 
@@ -17,7 +17,48 @@
 | 库内编辑和章节导航 | 应用/数据库层实现 | 共用业务实现 |
 | CBZ ComicInfo/Bookmark 新副本 | 支持受限 ZIP32 | 当前不开放 |
 | EPUB 原生目录与配套侧车 | 支持受限 ZIP32 图片漫画 | 当前不开放 |
+| 文字 EPUB 重排阅读、选择与复制 | 系统 WebKit | 系统 WebKit |
 | JSON 另存/系统分享 | 支持 | 支持 |
+
+## 文字 EPUB 原生视图
+
+`NativeEpubView` 通过现有插件注册 `comicnotes/epub-view` 平台视图：macOS 使用
+`AppKitView`，iPadOS 使用 `UiKitView`。仅打开文字 EPUB 时创建非持久化
+`WKWebView`；关闭时卸载文档、解除消息处理器并丢弃迟到返回。不新增浏览器内核、
+字体或 JSZip。固定版本 EPUB.js 0.3.93 原始压缩脚本为 223,875 字节；阅读壳、
+脚本、许可证及依赖声明共 265,035 字节。这是新增静态资源量，不能直接等同于
+App Store 安装包或最终签名应用的增量。
+
+调用方传入已解码的 OPF `packagePath` 和 `readResource(path)`。后者收到的是
+**仅 URI 解码一次**的归档路径，由文档层核对 manifest 白名单并返回单个资源。
+目录跳转、初始定位以及位置回调里的 `href` 则是 URI 编码后的归档根相对链接，
+应原样保存和重新传入，避免文件名中的 `#`、`?`、`%` 混淆。优先使用 `cfi`
+恢复文字锚点；`page/pageCount` 仅代表当前排版下本章的页数。
+
+`NativeEpubController` 提供 `next`、`previous`、`display`、`updateSettings`、
+`location` 和 `dispose`。设置支持字号、行距、边距、系统/衬线/无衬线/出版者字体、
+浅色/纸色/深色和分页/滚动。排版更新按顺序执行并用 CFI 恢复位置；启动期间的设置
+会留到视图准备完成后应用。父阅读器退出时先查询 `location()`，再等待
+`dispose()` 完成后关闭文档租约。
+
+每个视图有独立随机会话主机，仅提供三个可信阅读器资产和当前书籍资源。Dart 最多
+同时读取 4 个资源、等待 64 项，每项最多 32 MiB；关闭后不再启动排队读取，并等待
+已开始的读取退出。原生 scheme handler 不再回调 WebKit 已停止的请求。
+书籍 iframe 保留禁止脚本的 sandbox，文档层清理 XHTML/SVG，阅读壳有 CSP，
+WebKit 内容规则阻止外部图片、CSS、字体等网络请求。选择和复制使用原生 WebKit。
+渲染器按章节读取，不遍历全文生成 `locations`，不向 JavaScript 交付整个 ZIP。
+
+2026-11-18 在 Linux 完成本包全部 36 项 Dart 测试、包级静态分析、固定脚本
+摘要/许可证资源/JavaScript 语法检查，以及使用真实 EPUB.js Book/Spine/XML
+解析器的无浏览器协议回归。后者覆盖首次 OPF 请求、仅有 href 时的初始定位、
+Unicode/转义路径、内部链接、设置时传递 CFI、外部/跨会话目标拒绝；排版使用
+测试替身，不验证分页。可选 Chromium 冒烟脚本因当前环境禁止其
+启动所需的 socket 而未能进入页面；没有将此项记录为通过。此环境也没有 Apple SDK
+或 Swift 编译器，尚未验证原生类型检查、链接、实际分页和 WebKit 交互。
+合并前应在 Mac/iPad 实际构建并检查章节/CSS/图片/字体加载、字号与窗口重排后的
+位置、仅有 href 时的首次打开、重新打开续读、选择复制、RTL、分屏、滚动、离线
+以及加载中关闭。
+资源来源、摘要、完整许可和可复跑命令见 [`assets/epub/README.md`](assets/epub/README.md)。
 
 OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一个系统实际支持的语言，
 不静默降级到英语或其他引擎。用户主动请求后才执行，编码图像最多 32 MiB，原始像素

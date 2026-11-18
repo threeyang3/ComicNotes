@@ -90,6 +90,13 @@ class Document {
   final int? expectedRemoteSize;
   final String? expectedRemoteRevision;
   final String? fingerprint;
+
+  /// Reflowable EPUBs persist OPF spine positions, not screen page numbers.
+  /// The fingerprint namespace also lets an offline library display the right
+  /// units without opening or downloading the publication again.
+  bool get isReflowableEpub =>
+      format == DocumentFormat.epub &&
+      (fingerprint?.startsWith('epub-text-v1:') ?? false);
   final DateTime createdAt;
   final DateTime updatedAt;
   final List<DocumentPage> pages;

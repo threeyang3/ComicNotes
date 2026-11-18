@@ -13,8 +13,8 @@ class DocumentCapabilities {
   String? unavailableReason(DocumentFormat format) =>
       supports(format) ? null : pdfUnavailable;
   String get sourceDescription => pdf
-      ? 'CBZ、图片 EPUB 和新入库的 PDF 可分段读取。MOBI 和旧版 PDF 可能需要整本缓存。均可下载离线副本。'
-      : 'CBZ、图片 EPUB 按需读取；MOBI 打开需完整校验。支持下载离线副本。$pdfUnavailable';
+      ? 'CBZ、EPUB 和新入库的 PDF 可分段读取；文字 EPUB 按章节加载。MOBI 和旧版 PDF 可能需要整本缓存。均可下载离线副本。'
+      : 'CBZ、EPUB 按需读取；MOBI 打开需完整校验。支持下载离线副本。$pdfUnavailable';
 
   void requireSupported(DocumentFormat format) {
     final reason = unavailableReason(format);

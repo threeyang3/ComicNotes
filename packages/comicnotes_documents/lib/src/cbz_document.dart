@@ -946,6 +946,10 @@ class ZipResourceArchive {
 
   bool contains(String path) => _entries.containsKey(path);
 
+  /// Central-directory identity only; this does not read or decompress members.
+  Iterable<SourcePageLocator> get resourceLocators =>
+      _entries.values.map((entry) => entry.locator);
+
   /// Warms the existing remote block cache with runs of adjacent markup.
   /// The reader still verifies and decodes each entry in reading order.
   Future<void> warmAdjacentResources(

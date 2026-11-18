@@ -1,0 +1,3 @@
+# Keep verbatim upstream license notices, including their original whitespace.
+EPUBJS-LICENSE.txt -whitespace
+THIRD-PARTY-NOTICES.txt -whitespace

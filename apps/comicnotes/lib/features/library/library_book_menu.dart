@@ -44,6 +44,9 @@ List<PopupMenuEntry<LibraryMenuCommand>> libraryBookMenuItems(
   Map<LibraryBookAction, String> labels = const {},
 }) {
   LibraryMenuCommand? command(LibraryBookAction action) {
+    if (action == LibraryBookAction.kindle && entry.document.isReflowableEpub) {
+      return null;
+    }
     final callback = actions[action];
     return callback == null
         ? null

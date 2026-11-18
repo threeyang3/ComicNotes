@@ -18,6 +18,12 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  assets:
+    - assets/epub/index.html
+    - assets/epub/reader.js
+    - assets/epub/epub-0.3.93.min.js
+    - assets/epub/EPUBJS-LICENSE.txt
+    - assets/epub/THIRD-PARTY-NOTICES.txt
   plugin:
     platforms:
       ios:

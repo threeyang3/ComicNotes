@@ -1,0 +1,329 @@
+part of 'epub_reader_screen.dart';
+
+extension _EpubReaderPanels on _EpubReaderScreenState {
+  Widget _sidePanel() {
+    final panel = _panel!;
+    final title = switch (panel) {
+      _EpubPanel.contents => '目录',
+      _EpubPanel.bookmarks => '书签',
+      _EpubPanel.settings => '文字与排版',
+    };
+    return Material(
+      color: Theme.of(context).colorScheme.surface,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '关闭$title',
+                  onPressed: () => _togglePanel(panel),
+                  icon: const Icon(CupertinoIcons.xmark, size: 17),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: switch (panel) {
+              _EpubPanel.contents => _contents(),
+              _EpubPanel.bookmarks => _bookmarks(),
+              _EpubPanel.settings => _appearance(),
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _contents() {
+    final items = [
+      if (_publication.navigation.isNotEmpty)
+        for (final item in _publication.navigation)
+          (
+            title: item.title,
+            href: item.href,
+            index: item.spineIndex,
+            depth: item.depth,
+          )
+      else
+        for (final item in _publication.spine)
+          if (item.linear)
+            (
+              title: item.title,
+              href: _EpubReaderScreenState._href(item.path),
+              index: item.index,
+              depth: 0,
+            ),
+    ];
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: items.length,
+      itemBuilder: (context, index) {
+        final item = items[index];
+        return ListTile(
+          contentPadding: EdgeInsets.only(
+            left: 18 + item.depth.clamp(0, 4) * 14.0,
+            right: 16,
+          ),
+          selected: _spineIndex == item.index,
+          title: Text(item.title, maxLines: 3, overflow: TextOverflow.ellipsis),
+          trailing: _spineIndex == item.index
+              ? const Icon(CupertinoIcons.book_fill, size: 14)
+              : null,
+          onTap: !_ready || _busy ? null : () => _display(item.href),
+        );
+      },
+    );
+  }
+
+  Widget _bookmarks() {
+    final bookmarks = _store.bookmarksFor(_documentId, _fingerprint);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: FilledButton.tonalIcon(
+            onPressed: !_ready || _busy || _location == null
+                ? null
+                : _addBookmark,
+            icon: const Icon(CupertinoIcons.bookmark, size: 17),
+            label: const Text('添加当前位置'),
+          ),
+        ),
+        if (bookmarks.isEmpty)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 24, 24, 0),
+            child: Text('还没有书签。书签会跟随文字位置，改变字号后仍可跳回。'),
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: bookmarks.length,
+              itemBuilder: (context, index) {
+                final bookmark = bookmarks[index];
+                final chapter = bookmark.location.spineIndex;
+                return ListTile(
+                  title: Text(
+                    bookmark.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(
+                    chapter >= 0 && chapter < _publication.spine.length
+                        ? _publication.spine[chapter].title
+                        : '已保存的位置',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onTap: !_ready || _busy
+                      ? null
+                      : () => _display(bookmark.location.displayTarget),
+                  trailing: PopupMenuButton<String>(
+                    tooltip: '书签操作',
+                    icon: const Icon(CupertinoIcons.ellipsis, size: 18),
+                    onSelected: (action) async {
+                      if (action == 'rename') {
+                        await _renameBookmark(bookmark);
+                      } else {
+                        try {
+                          _store.removeBookmark(
+                            _documentId,
+                            _fingerprint,
+                            bookmark.id,
+                          );
+                          if (mounted) _refresh();
+                        } catch (_) {
+                          _warnStorage();
+                        }
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'rename', child: Text('重命名')),
+                      PopupMenuItem(value: 'remove', child: Text('删除书签')),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _renameBookmark(EpubReaderBookmark bookmark) async {
+    var candidate = bookmark.title;
+    try {
+      final name = await showDialog<String>(
+        context: context,
+        builder: (context) => CNDialog(
+          title: const Text('重命名书签'),
+          content: SizedBox(
+            width: 320,
+            child: TextFormField(
+              initialValue: bookmark.title,
+              autofocus: true,
+              maxLength: 160,
+              onChanged: (value) => candidate = value,
+              onFieldSubmitted: (value) => Navigator.pop(context, value),
+              decoration: const InputDecoration(labelText: '书签名称'),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, candidate),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      );
+      if (name == null || !mounted) return;
+      _store.renameBookmark(_documentId, _fingerprint, bookmark.id, name);
+      _refresh();
+    } catch (_) {
+      _warnStorage();
+    }
+  }
+
+  Widget _appearance() => ListView(
+    padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+    children: [
+      _settingLabel('阅读方式'),
+      SegmentedButton<String>(
+        showSelectedIcon: false,
+        segments: const [
+          ButtonSegment(value: 'paginated', label: Text('分页')),
+          ButtonSegment(value: 'scrolled', label: Text('滚动')),
+        ],
+        selected: {_settings.flow},
+        onSelectionChanged: (value) =>
+            _changeSettings(_settings.copyWith(flow: value.single)),
+      ),
+      const SizedBox(height: 24),
+      _settingLabel('字体'),
+      DropdownButtonFormField<String>(
+        key: ValueKey(_settings.fontFamily),
+        initialValue: _settings.fontFamily,
+        isExpanded: true,
+        decoration: const InputDecoration(isDense: true),
+        items: const [
+          DropdownMenuItem(value: 'system', child: Text('系统默认')),
+          DropdownMenuItem(value: 'serif', child: Text('衬线字体')),
+          DropdownMenuItem(value: 'sans', child: Text('无衬线字体')),
+          DropdownMenuItem(value: 'publisher', child: Text('书籍原字体')),
+        ],
+        onChanged: (value) {
+          if (value != null) {
+            _changeSettings(_settings.copyWith(fontFamily: value));
+          }
+        },
+      ),
+      const SizedBox(height: 18),
+      _settingSlider(
+        label: '字号',
+        text: '${_settings.fontSize.round()}',
+        value: _settings.fontSize,
+        min: 12,
+        max: 40,
+        divisions: 28,
+        change: (value) => _changeSettings(_settings.copyWith(fontSize: value)),
+      ),
+      _settingSlider(
+        label: '行距',
+        text: _settings.lineHeight.toStringAsFixed(1),
+        value: _settings.lineHeight,
+        min: 1.2,
+        max: 2.4,
+        divisions: 12,
+        change: (value) =>
+            _changeSettings(_settings.copyWith(lineHeight: value)),
+      ),
+      _settingSlider(
+        label: '页边距',
+        text: '${_settings.margin.round()}',
+        value: _settings.margin,
+        min: 8,
+        max: 64,
+        divisions: 14,
+        change: (value) => _changeSettings(_settings.copyWith(margin: value)),
+      ),
+      const SizedBox(height: 12),
+      _settingLabel('背景'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final theme in const [
+            (value: 'light', title: '白色', color: Colors.white),
+            (value: 'paper', title: '纸色', color: Color(0xFFF8F3E8)),
+            (value: 'dark', title: '深色', color: Color(0xFF1D2025)),
+          ])
+            ChoiceChip(
+              label: Text(theme.title),
+              avatar: Container(
+                width: 15,
+                height: 15,
+                decoration: BoxDecoration(
+                  color: theme.color,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.grey.shade400, width: .5),
+                ),
+              ),
+              selected: _settings.theme == theme.value,
+              onSelected: (_) =>
+                  _changeSettings(_settings.copyWith(theme: theme.value)),
+            ),
+        ],
+      ),
+      const SizedBox(height: 24),
+      TextButton(
+        onPressed: () => _changeSettings(const EpubReaderSettings()),
+        child: const Text('恢复默认排版'),
+      ),
+    ],
+  );
+
+  Widget _settingLabel(String label) => Padding(
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Text(label, style: Theme.of(context).textTheme.labelLarge),
+  );
+
+  Widget _settingSlider({
+    required String label,
+    required String text,
+    required double value,
+    required double min,
+    required double max,
+    required int divisions,
+    required ValueChanged<double> change,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [Text(label), Text(text)],
+      ),
+      Slider(
+        value: value,
+        min: min,
+        max: max,
+        divisions: divisions,
+        label: '$label $text',
+        onChanged: change,
+      ),
+    ],
+  );
+}

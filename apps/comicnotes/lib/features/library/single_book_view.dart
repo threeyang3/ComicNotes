@@ -158,7 +158,7 @@ class SingleBookView extends StatelessWidget {
 
   String _progress(LibraryEntry entry) =>
       entry.progress != null && entry.document.pageCount > 0
-      ? '${(entry.progressFraction * 100).round()}%'
+      ? '${entry.document.isReflowableEpub && !entry.isRead ? '约 ' : ''}${(entry.progressFraction * 100).round()}%'
       : entry.isRead
       ? '已读完'
       : '未读';
@@ -181,6 +181,14 @@ class SingleBookView extends StatelessWidget {
           DocumentReplicaKind.local || DocumentReplicaKind.managedLocal => '本机',
           null => '—',
         };
+
+  (String, String) _contentCount(LibraryEntry entry) {
+    final text = entry.document.isReflowableEpub;
+    return (
+      text ? '内容节数' : '页数',
+      '${entry.document.pageCount} ${text ? '节' : '页'}',
+    );
+  }
 
   LibraryTablePreviewData _preview(BuildContext context, LibraryEntry entry) =>
       LibraryTablePreviewData(
@@ -212,8 +220,7 @@ class SingleBookView extends StatelessWidget {
             ('作者', author),
           if (editionLabelsForEntry(entry) case final tags when tags.isNotEmpty)
             ('版本', tags.join(' · ')),
-          if (entry.document.pageCount > 0)
-            ('页数', '${entry.document.pageCount} 页'),
+          if (entry.document.pageCount > 0) _contentCount(entry),
           ('进度', _progress(entry)),
           ('连载状态', entry.series.publicationStatus.label),
           if (_location(entry) case final location when location != '—')

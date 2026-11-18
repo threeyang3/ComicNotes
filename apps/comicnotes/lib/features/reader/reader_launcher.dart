@@ -35,6 +35,7 @@ import '../documents/quark_reader_preview.dart';
 import '../../platform/ipad_original_files.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
+import 'epub_reader_screen.dart';
 import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
@@ -800,12 +801,16 @@ class ReaderLauncher {
           throw const ReaderSourceUnavailable('目录中的页码已失效，请重新打开聚合目录。');
         }
       }
-      final page = preview != null || restart
+      final publication = document.epubPublication;
+      final firstChapter = publication == null
           ? 0
+          : publication.spine.indexWhere((item) => item.linear);
+      final page = preview != null || restart
+          ? firstChapter
           : (targetIndex ??
                     (stableIndex >= 0
                         ? stableIndex
-                        : entry.progress?.pageIndex ?? 0))
+                        : entry.progress?.pageIndex ?? firstChapter))
                 .clamp(0, document.pageCount - 1)
                 .toInt();
       final quarkClock = switch (document) {
@@ -831,7 +836,7 @@ class ReaderLauncher {
               for (final page in document.documentPages)
                 if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
             ]..sort());
-      if (cancellation != null && preflight) {
+      if (publication == null && cancellation != null && preflight) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
@@ -842,7 +847,8 @@ class ReaderLauncher {
         );
         ensureActive();
         document = PreparedVolumeDocument(document, bytes);
-      } else if (document is LeasedDocument &&
+      } else if (publication == null &&
+          document is LeasedDocument &&
           document.replicaKind == DocumentReplicaKind.remote) {
         document = PreparedVolumeDocument.warming(
           document,
@@ -855,7 +861,7 @@ class ReaderLauncher {
         catalog.saveDocumentPages(id, document.documentPages);
       }
       final opened = document;
-      final storedAnnotations = preview == null
+      final storedAnnotations = preview == null && publication == null
           ? annotationStore.forDocument(entry.document.id.value)
           : const <Annotation>[];
       final annotations = <Annotation>[];
@@ -922,6 +928,7 @@ class ReaderLauncher {
         documentReadyMilliseconds: documentReadyMilliseconds,
         readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
+        resumeTextPosition: !restart && targetIndex == null,
       );
       document = null;
       return result;
@@ -1136,319 +1143,359 @@ class ReaderLauncher {
     Widget buildScreen(
       ReadingActivityTracker? activity,
       int controlsAutoHideSeconds,
-    ) => NoteCapturePromptHost(
-      key: volume.capturePromptKey,
-      onInputFocusChanged: (focused) {
-        volume.namingInputFocused = focused;
-        activity?.setReaderPaused(volume.readerPaused || focused);
-      },
-      child: ComicReaderScreen(
-        key: ValueKey(entry.document.id),
-        document: opened,
-        onTranslate: catalog is SqliteLibraryCatalog
-            ? (request) async {
-                if (!isCurrentVolume() || !request.isCurrent()) return;
-                final settings = TranslationSettingsStore.forPreferencesFile(
-                  preferences?.file,
-                );
-                final session = ReaderTranslationSession(
-                  request: request,
-                  store: (catalog as SqliteLibraryCatalog).translations,
-                  vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
-                  settings: settings,
-                );
-                try {
-                  final region = await showReaderTranslationDialog(
-                    context,
-                    session,
-                  );
-                  if (region != null &&
-                      context.mounted &&
-                      isCurrentVolume() &&
-                      request.isCurrent()) {
-                    await request.revealRegion(region);
-                  }
-                } catch (_) {
-                  session.dispose();
-                  if (context.mounted && isCurrentVolume()) {
-                    _message(context, '无法打开翻译工具，请检查本机存储后重试。');
-                  }
-                }
-              }
-            : null,
-        showOpeningIndicator: showOpeningIndicator,
-        onCancelOpening: onCancelOpening,
-        chapterProvider:
-            catalog is SqliteLibraryCatalog &&
-                entry.document.format != DocumentFormat.remotePages
-            ? () => editorialReaderChapters(
-                catalog as SqliteLibraryCatalog,
-                opened,
-              )
-            : null,
-        onEditDocument:
-            preview == null &&
-                catalog is SqliteLibraryCatalog &&
-                entry.document.format != DocumentFormat.remotePages
-            ? (page, turns) async {
-                try {
-                  if (!isCurrentVolume()) return null;
-                  final localPath = await editorialLocalPath(entry);
-                  if (!context.mounted || !isCurrentVolume()) return null;
-                  final result = await showEditorialDialog(
-                    context,
-                    EditorialSession(
-                      catalog: catalog as SqliteLibraryCatalog,
-                      document: opened,
-                      native: NativeEditorial(),
-                      localPath: localPath,
-                    ),
-                    pageIndex: page,
-                    quarterTurns: turns,
-                    translationSettings:
-                        TranslationSettingsStore.forPreferencesFile(
-                          preferences?.file,
-                        ),
-                  );
-                  return result?.pageIndex;
-                } catch (error) {
-                  if (context.mounted) {
-                    _message(context, '无法打开整理工具：$error');
-                  }
-                  return null;
-                }
-              }
-            : null,
-        fullscreenSession: fullscreenSession,
-        preferences: volume.preferences,
-        controlsAutoHideSeconds: controlsAutoHideSeconds,
-        keyboardShortcuts: AppShortcut.readerBindings(
-          appPreferences?.value.shortcuts ?? const {},
-        ),
-        pageRotations:
-            preferences?.rotationsForDocument(entry.document.id.value) ??
-            const {},
-        gutterMarks:
-            preferences?.gutterMarksForDocument(entry.document.id.value) ??
-            const {},
-        onGutterMarkChanged: preferences == null
-            ? null
-            : (spread, bounds) => updatePreferences(
-                () => preferences!.saveGutterMark(
-                  entry.document.id.value,
-                  spread,
-                  bounds,
-                ),
-              ),
-        onPageRotationChanged: preferences == null
-            ? null
-            : (page, rotation) => updatePreferences(
-                () => preferences!.savePageRotation(
-                  entry.document.id.value,
-                  page,
-                  rotation,
-                ),
-              ),
-        onPreferencesChanged: preferences == null
-            ? null
-            : (value) =>
-                  updatePreferences(() => preferences!.save(seriesId, value)),
-        onAnnotationDisplayChanged: preferences == null
-            ? null
-            : (mode) => updatePreferences(
-                () => preferences!.setSeriesAnnotationDisplay(seriesId, mode),
-              ),
-        onSetDefaults: preferences == null
-            ? null
-            : (value) => updatePreferences(() {
-                preferences!.setDefaults(value);
-                if (context.mounted) {
-                  cnShowNotice(
-                    context,
-                    const CNNotice(
-                      title: '已设为全局默认',
-                      kind: CNNoticeKind.success,
-                    ),
-                  );
-                }
-              }),
-        onResetPreferences: preferences == null
-            ? null
-            : () {
-                updatePreferences(() => preferences!.reset(seriesId));
-                return _preferencesFor(
-                  entry,
-                  opened,
-                  MediaQuery.sizeOf(context),
-                );
-              },
-        onPreviousVolume: onPrevious,
-        previousVolumeTitle: previousTitle,
-        onNextVolume: onNext,
-        nextVolumeTitle: nextTitle,
-        nextVolumeWarning: nextWarning,
-        onChooseVolume: onChoose,
-        showVolumeEnd: true,
-        onReturnHome: onReturnHome,
-        onReadingPausedChanged: (paused) {
-          volume.readerPaused = paused;
-          activity?.setReaderPaused(paused || volume.namingInputFocused);
-        },
-        volumeLoadingLabel: loadingLabel,
-        onCancelVolume: onCancel,
-        title: preview != null && CNCompactWindowToolbar.available
-            ? '$previewLabel · ${entry.series.title}'
-            : entry.series.title,
-        subtitle: preview != null
-            ? previewLabel
-            : readerVolumeSuggestedNumber(entry) == null
-            ? entry.publication.title
-            : readerVolumeTitle(entry),
-        initialPage: volume.page,
-        openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
-        onPageFrameReady: (sample) {
-          activity?.markFrameReady();
-          unawaited(
-            _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
-          );
-          if (sample.fromPage == null &&
-              volume.remoteOpenClock != null &&
-              !volume.openTimingReported) {
-            volume.openTimingReported = true;
-            debugPrint(
-              'Reader open format=${entry.document.format.name} '
-              'document_ms=${volume.documentReadyMilliseconds} '
-              'reader_ms=${volume.readerReadyMilliseconds} '
-              'first_frame_ms=${sample.elapsed.inMilliseconds}',
-            );
-          }
-          if (!volume.rememberedAsLastRead &&
-              context.mounted &&
-              ModalRoute.of(context)?.isActive == true) {
+    ) {
+      if (opened.epubPublication != null) {
+        return EpubReaderScreen(
+          key: ObjectKey(opened),
+          document: opened,
+          title: entry.publication.title,
+          stateStore: preferences?.epub,
+          initialSpineIndex: volume.page,
+          resumeSavedLocation: volume.resumeTextPosition,
+          lookupOnly: !volume.recordProgress,
+          onProgress: (location) {
+            activity?.interaction();
+            if (location.spineIndex >= 0 &&
+                location.spineIndex < opened.pageCount) {
+              saveProgress(location.spineIndex, completed: location.atEnd);
+            }
+            onSourceLocationChanged?.call();
+          },
+          onContinueReading: () {
+            volume.recordProgress = true;
+            activity?.setReadingEnabled(true);
+          },
+          onReady: () {
+            activity?.markFrameReady();
             preferences?.rememberLastRead(entry.document.id.value);
-            volume.rememberedAsLastRead = true;
-          }
-          if (volume.quarkClock == null) return;
-          final from = sample.fromPage;
-          final event = from == null ? 'open' : 'navigate';
-          final position =
-              'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
-          final elapsed = sample.elapsed.inMilliseconds;
-          if (preview == null) {
-            final format = entry.document.format.name.toUpperCase();
-            debugPrint(
-              'Quark $format reader frame event=$event $position '
-              'count=${opened.pageCount} elapsed_ms=$elapsed',
-            );
-          } else {
-            final transfer = preview.transfer;
-            final format = preview.format.name.toUpperCase();
-            debugPrint(
-              'Quark $format reader frame event=$event $position '
-              'count=${opened.pageCount} size=${transfer.size} '
-              'bytes=${transfer.bytes} requests=${transfer.requests} '
-              'elapsed_ms=$elapsed',
-            );
-          }
+          },
+          onPaused: (paused) => activity?.setReaderPaused(paused),
+          onPreviousVolume: onPrevious,
+          onNextVolume: onNext,
+          onChooseVolume: onChoose,
+          previousVolumeTitle: previousTitle,
+          nextVolumeTitle: nextTitle,
+          volumeLoadingLabel: loadingLabel,
+          onCancelVolume: onCancel,
+          onReturnHome: onReturnHome,
+        );
+      }
+      return NoteCapturePromptHost(
+        key: volume.capturePromptKey,
+        onInputFocusChanged: (focused) {
+          volume.namingInputFocused = focused;
+          activity?.setReaderPaused(volume.readerPaused || focused);
         },
-        sourceAnnotation: volume.sourceAnnotation,
-        lookupOnly: preview == null && !volume.recordProgress,
-        onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
-        onContinueReading: preview == null
-            ? (page) {
-                onSourceLocationChanged?.call();
-                volume.recordProgress = true;
-                activity?.setReadingEnabled(true);
-                saveProgress(page);
-              }
-            : null,
-        annotations: volume.annotations,
-        navigatorAnnotations: preview == null ? navigatorAnnotations : null,
-        onRevealAnnotation: preview == null ? onRevealAnnotation : null,
-        createAnnotation: preview == null
-            ? (page, pageId, region, kind) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                region,
-                kind,
-                opened.fingerprint,
-              )
-            : null,
-        createPointAnnotation: preview == null
-            ? (page, pageId, point) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                null,
-                AnnotationKind.pageNote,
-                opened.fingerprint,
-                point: point,
-              )
-            : null,
-        createSpreadAnnotation: preview == null
-            ? (page, pageId, region, kind, spread) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                region,
-                kind,
-                opened.fingerprint,
-                spread: spread,
-              )
-            : null,
-        onSpreadImageCaptured: preview == null
-            ? (noteId, bytes) {
-                if (bytes == null) {
-                  volume.spreadImages.remove(noteId);
-                } else {
-                  volume.spreadImages[noteId] = bytes;
+        child: ComicReaderScreen(
+          key: ValueKey(entry.document.id),
+          document: opened,
+          onTranslate: catalog is SqliteLibraryCatalog
+              ? (request) async {
+                  if (!isCurrentVolume() || !request.isCurrent()) return;
+                  final settings = TranslationSettingsStore.forPreferencesFile(
+                    preferences?.file,
+                  );
+                  final session = ReaderTranslationSession(
+                    request: request,
+                    store: (catalog as SqliteLibraryCatalog).translations,
+                    vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
+                    settings: settings,
+                  );
+                  try {
+                    final region = await showReaderTranslationDialog(
+                      context,
+                      session,
+                    );
+                    if (region != null &&
+                        context.mounted &&
+                        isCurrentVolume() &&
+                        request.isCurrent()) {
+                      await request.revealRegion(region);
+                    }
+                  } catch (_) {
+                    session.dispose();
+                    if (context.mounted && isCurrentVolume()) {
+                      _message(context, '无法打开翻译工具，请检查本机存储后重试。');
+                    }
+                  }
                 }
-              }
-            : null,
-        onSaveAnnotation: preview == null ? saveAnnotation : null,
-        onQuickAnnotationSaved: preview == null
-            ? (note, onRenamed, returnFocus) =>
-                  volume.capturePromptKey.currentState?.show(
-                    note: note,
-                    rename: (title) =>
-                        NoteService(annotationStore).rename(note, title),
-                    onRenamed: onRenamed,
-                    returnFocus: returnFocus,
-                  )
-            : null,
-        confirmDiscardAnnotation: preview == null
-            ? () async =>
-                  await volume.editorKey.currentState?.confirmDiscard() ?? true
-            : null,
-        annotationEditorBuilder: preview == null
-            ? (context, note, onCancel, onSaved) => NoteComposer(
-                key: volume.editorKey,
-                note: note,
-                onSave: saveAnnotation,
-                onCancel: onCancel,
-                onSaved: onSaved,
-                recentTags: annotationStore.recentTags(),
-                source: [
-                  entry.series.title,
-                  entry.publication.title,
-                  ?notePageLabel(note),
-                ].join(' · '),
-                preview: note.kind == AnnotationKind.bookmark
-                    ? null
-                    : _AnnotationPreview(
-                        note: note,
+              : null,
+          showOpeningIndicator: showOpeningIndicator,
+          onCancelOpening: onCancelOpening,
+          chapterProvider:
+              catalog is SqliteLibraryCatalog &&
+                  entry.document.format != DocumentFormat.remotePages
+              ? () => editorialReaderChapters(
+                  catalog as SqliteLibraryCatalog,
+                  opened,
+                )
+              : null,
+          onEditDocument:
+              preview == null &&
+                  catalog is SqliteLibraryCatalog &&
+                  entry.document.format != DocumentFormat.remotePages
+              ? (page, turns) async {
+                  try {
+                    if (!isCurrentVolume()) return null;
+                    final localPath = await editorialLocalPath(entry);
+                    if (!context.mounted || !isCurrentVolume()) return null;
+                    final result = await showEditorialDialog(
+                      context,
+                      EditorialSession(
+                        catalog: catalog as SqliteLibraryCatalog,
                         document: opened,
-                        spreadImage: volume.spreadImages[note.id],
-                        attachments: attachments,
+                        native: NativeEditorial(),
+                        localPath: localPath,
                       ),
-              )
-            : null,
-        onProgressChanged: preview == null
-            ? (page, completed) => saveProgress(page, completed: completed)
-            : null,
-      ),
-    );
+                      pageIndex: page,
+                      quarterTurns: turns,
+                      translationSettings:
+                          TranslationSettingsStore.forPreferencesFile(
+                            preferences?.file,
+                          ),
+                    );
+                    return result?.pageIndex;
+                  } catch (error) {
+                    if (context.mounted) {
+                      _message(context, '无法打开整理工具：$error');
+                    }
+                    return null;
+                  }
+                }
+              : null,
+          fullscreenSession: fullscreenSession,
+          preferences: volume.preferences,
+          controlsAutoHideSeconds: controlsAutoHideSeconds,
+          keyboardShortcuts: AppShortcut.readerBindings(
+            appPreferences?.value.shortcuts ?? const {},
+          ),
+          pageRotations:
+              preferences?.rotationsForDocument(entry.document.id.value) ??
+              const {},
+          gutterMarks:
+              preferences?.gutterMarksForDocument(entry.document.id.value) ??
+              const {},
+          onGutterMarkChanged: preferences == null
+              ? null
+              : (spread, bounds) => updatePreferences(
+                  () => preferences!.saveGutterMark(
+                    entry.document.id.value,
+                    spread,
+                    bounds,
+                  ),
+                ),
+          onPageRotationChanged: preferences == null
+              ? null
+              : (page, rotation) => updatePreferences(
+                  () => preferences!.savePageRotation(
+                    entry.document.id.value,
+                    page,
+                    rotation,
+                  ),
+                ),
+          onPreferencesChanged: preferences == null
+              ? null
+              : (value) =>
+                    updatePreferences(() => preferences!.save(seriesId, value)),
+          onAnnotationDisplayChanged: preferences == null
+              ? null
+              : (mode) => updatePreferences(
+                  () => preferences!.setSeriesAnnotationDisplay(seriesId, mode),
+                ),
+          onSetDefaults: preferences == null
+              ? null
+              : (value) => updatePreferences(() {
+                  preferences!.setDefaults(value);
+                  if (context.mounted) {
+                    cnShowNotice(
+                      context,
+                      const CNNotice(
+                        title: '已设为全局默认',
+                        kind: CNNoticeKind.success,
+                      ),
+                    );
+                  }
+                }),
+          onResetPreferences: preferences == null
+              ? null
+              : () {
+                  updatePreferences(() => preferences!.reset(seriesId));
+                  return _preferencesFor(
+                    entry,
+                    opened,
+                    MediaQuery.sizeOf(context),
+                  );
+                },
+          onPreviousVolume: onPrevious,
+          previousVolumeTitle: previousTitle,
+          onNextVolume: onNext,
+          nextVolumeTitle: nextTitle,
+          nextVolumeWarning: nextWarning,
+          onChooseVolume: onChoose,
+          showVolumeEnd: true,
+          onReturnHome: onReturnHome,
+          onReadingPausedChanged: (paused) {
+            volume.readerPaused = paused;
+            activity?.setReaderPaused(paused || volume.namingInputFocused);
+          },
+          volumeLoadingLabel: loadingLabel,
+          onCancelVolume: onCancel,
+          title: preview != null && CNCompactWindowToolbar.available
+              ? '$previewLabel · ${entry.series.title}'
+              : entry.series.title,
+          subtitle: preview != null
+              ? previewLabel
+              : readerVolumeSuggestedNumber(entry) == null
+              ? entry.publication.title
+              : readerVolumeTitle(entry),
+          initialPage: volume.page,
+          openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
+          onPageFrameReady: (sample) {
+            activity?.markFrameReady();
+            unawaited(
+              _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
+            );
+            if (sample.fromPage == null &&
+                volume.remoteOpenClock != null &&
+                !volume.openTimingReported) {
+              volume.openTimingReported = true;
+              debugPrint(
+                'Reader open format=${entry.document.format.name} '
+                'document_ms=${volume.documentReadyMilliseconds} '
+                'reader_ms=${volume.readerReadyMilliseconds} '
+                'first_frame_ms=${sample.elapsed.inMilliseconds}',
+              );
+            }
+            if (!volume.rememberedAsLastRead &&
+                context.mounted &&
+                ModalRoute.of(context)?.isActive == true) {
+              preferences?.rememberLastRead(entry.document.id.value);
+              volume.rememberedAsLastRead = true;
+            }
+            if (volume.quarkClock == null) return;
+            final from = sample.fromPage;
+            final event = from == null ? 'open' : 'navigate';
+            final position =
+                'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+            final elapsed = sample.elapsed.inMilliseconds;
+            if (preview == null) {
+              final format = entry.document.format.name.toUpperCase();
+              debugPrint(
+                'Quark $format reader frame event=$event $position '
+                'count=${opened.pageCount} elapsed_ms=$elapsed',
+              );
+            } else {
+              final transfer = preview.transfer;
+              final format = preview.format.name.toUpperCase();
+              debugPrint(
+                'Quark $format reader frame event=$event $position '
+                'count=${opened.pageCount} size=${transfer.size} '
+                'bytes=${transfer.bytes} requests=${transfer.requests} '
+                'elapsed_ms=$elapsed',
+              );
+            }
+          },
+          sourceAnnotation: volume.sourceAnnotation,
+          lookupOnly: preview == null && !volume.recordProgress,
+          onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
+          onContinueReading: preview == null
+              ? (page) {
+                  onSourceLocationChanged?.call();
+                  volume.recordProgress = true;
+                  activity?.setReadingEnabled(true);
+                  saveProgress(page);
+                }
+              : null,
+          annotations: volume.annotations,
+          navigatorAnnotations: preview == null ? navigatorAnnotations : null,
+          onRevealAnnotation: preview == null ? onRevealAnnotation : null,
+          createAnnotation: preview == null
+              ? (page, pageId, region, kind) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  region,
+                  kind,
+                  opened.fingerprint,
+                )
+              : null,
+          createPointAnnotation: preview == null
+              ? (page, pageId, point) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  null,
+                  AnnotationKind.pageNote,
+                  opened.fingerprint,
+                  point: point,
+                )
+              : null,
+          createSpreadAnnotation: preview == null
+              ? (page, pageId, region, kind, spread) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  region,
+                  kind,
+                  opened.fingerprint,
+                  spread: spread,
+                )
+              : null,
+          onSpreadImageCaptured: preview == null
+              ? (noteId, bytes) {
+                  if (bytes == null) {
+                    volume.spreadImages.remove(noteId);
+                  } else {
+                    volume.spreadImages[noteId] = bytes;
+                  }
+                }
+              : null,
+          onSaveAnnotation: preview == null ? saveAnnotation : null,
+          onQuickAnnotationSaved: preview == null
+              ? (note, onRenamed, returnFocus) =>
+                    volume.capturePromptKey.currentState?.show(
+                      note: note,
+                      rename: (title) =>
+                          NoteService(annotationStore).rename(note, title),
+                      onRenamed: onRenamed,
+                      returnFocus: returnFocus,
+                    )
+              : null,
+          confirmDiscardAnnotation: preview == null
+              ? () async =>
+                    await volume.editorKey.currentState?.confirmDiscard() ??
+                    true
+              : null,
+          annotationEditorBuilder: preview == null
+              ? (context, note, onCancel, onSaved) => NoteComposer(
+                  key: volume.editorKey,
+                  note: note,
+                  onSave: saveAnnotation,
+                  onCancel: onCancel,
+                  onSaved: onSaved,
+                  recentTags: annotationStore.recentTags(),
+                  source: [
+                    entry.series.title,
+                    entry.publication.title,
+                    ?notePageLabel(note),
+                  ].join(' · '),
+                  preview: note.kind == AnnotationKind.bookmark
+                      ? null
+                      : _AnnotationPreview(
+                          note: note,
+                          document: opened,
+                          spreadImage: volume.spreadImages[note.id],
+                          attachments: attachments,
+                        ),
+                )
+              : null,
+          onProgressChanged: preview == null
+              ? (page, completed) => saveProgress(page, completed: completed)
+              : null,
+        ),
+      );
+    }
+
     Widget buildWithPreferences(ReadingActivityTracker? activity) {
       final store = appPreferences;
       if (store == null) {
@@ -1553,7 +1600,7 @@ class ReaderLauncher {
   static String _readerMessage(Object error) => switch (error) {
     ReaderSourceUnavailable() => error.message,
     ComicDocumentFingerprintMismatch() => sourceMessage(error),
-    ComicDocumentException() => '页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。',
+    ComicDocumentException() => error.message,
     _ => sourceMessage(error),
   };
 
@@ -1674,6 +1721,7 @@ class _ReaderVolume {
     required this.documentReadyMilliseconds,
     required this.readerReadyMilliseconds,
     required this.preview,
+    required this.resumeTextPosition,
   }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
@@ -1687,6 +1735,7 @@ class _ReaderVolume {
   final Stopwatch? remoteOpenClock;
   final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
+  final bool resumeTextPosition;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};

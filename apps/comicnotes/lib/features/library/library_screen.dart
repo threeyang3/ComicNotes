@@ -3772,7 +3772,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       message ??
           (result.existing
               ? '这本漫画已在书库中。'
-              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} 页'),
+              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} ${result.entry.document.isReflowableEpub ? '节' : '页'}'),
     );
     return result;
   }
@@ -5678,6 +5678,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
     final pageCount = entry.document.pageCount;
+    final pageUnit = entry.document.isReflowableEpub ? '节' : '页';
     final tinted = readingStyle == VolumeReadingStyle.tinted;
     final readingStatus = entry.isRead
         ? '已读'
@@ -5691,18 +5692,18 @@ class _SeriesVolumeRow extends StatelessWidget {
     late final cinematicPosition = unavailable
         ? '暂不可读'
         : entry.isRead
-        ? '已读${pageCount > 0 ? ' · $pageCount 页' : ''}'
+        ? '已读${pageCount > 0 ? ' · $pageCount $pageUnit' : ''}'
         : entry.hasResumePosition && savedPage != null
         ? pageCount > 0
-              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount 页'
-              : '第 ${savedPage + 1} 页 · 总页数未知'
+              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount $pageUnit'
+              : '第 ${savedPage + 1} $pageUnit · 总数未知'
         : pageCount > 0
-        ? '未读 · $pageCount 页'
+        ? '未读 · $pageCount $pageUnit'
         : '未读 · 页数未知';
     final details = [
       if (touch || tinted) readingStatus,
       if (touch && !unavailable && (imported || downloaded)) '离线可读',
-      if (currentPage == null && pageCount > 0) '$pageCount 页',
+      if (currentPage == null && pageCount > 0) '$pageCount $pageUnit',
     ].join(' · ');
     final readColor = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFF8AC7AC)
@@ -5903,9 +5904,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                   context,
                   title: title,
                   cover: cover,
-                  progress: currentPage == null
-                      ? null
-                      : currentPage / pageCount,
+                  progress: currentPage == null ? null : entry.progressFraction,
                   actions: trailingActions,
                   readTint: tileTint,
                   onTap: onTap,
@@ -6078,7 +6077,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                                             child: SizedBox(
                                               width: compact ? 34 : 62,
                                               child: LinearProgressIndicator(
-                                                value: currentPage / pageCount,
+                                                value: entry.progressFraction,
                                                 minHeight: 3,
                                                 borderRadius:
                                                     BorderRadius.circular(2),
@@ -6096,7 +6095,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                                             fit: BoxFit.scaleDown,
                                             alignment: Alignment.centerLeft,
                                             child: Text(
-                                              '第 $currentPage / $pageCount 页',
+                                              '第 $currentPage / $pageCount $pageUnit',
                                               maxLines: 1,
                                               style: detailStyle,
                                             ),

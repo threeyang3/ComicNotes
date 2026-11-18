@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'comic_document.dart';
+import 'epub_publication.dart';
 
 const mangaTagSidecarSuffix = '.mangatag.json';
 const mangaTagSidecarMaxBytes = 1024 * 1024;
@@ -154,10 +155,15 @@ List<ComicChapter> _chapters(Object? chapters, List<ComicPage> pages) {
 }
 
 class _MangaTagDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements ComicPresentation, ComicInfoDocument, EpubResourceDocument {
   _MangaTagDocument(this._inner, this.embeddedComicInfo);
 
   final ComicDocument _inner;
+  @override
+  EpubPublication? get epubPublication => _inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      _inner.readEpubResource(path);
   @override
   final ComicInfo embeddedComicInfo;
   @override

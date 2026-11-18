@@ -35,6 +35,7 @@ public final class ComicNotesEditorialPlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(instance, channel: channel)
         ComicNotesPDFService.register(with: messenger)
         ComicNotesTranslationService.register(with: registrar)
+        registrar.register(ComicNotesEpubViewFactory(messenger: messenger), withId: "comicnotes/epub-view")
     }
 
     public func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
