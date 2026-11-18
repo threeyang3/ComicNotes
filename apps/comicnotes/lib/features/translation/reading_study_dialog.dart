@@ -6,10 +6,8 @@ import 'package:flutter/material.dart';
 import '../../platform/keychain_credential_store.dart';
 import 'japanese_lookup_dialog.dart';
 import 'japanese_reading_service.dart';
-import 'translation_configuration.dart';
 import 'translation_settings.dart';
-import 'translation_settings_dialog.dart';
-import 'deepl_settings_dialog.dart';
+import 'translation_settings_actions.dart';
 
 /// Connects the same selection workflow to the reader and the editorial OCR
 /// tool. Page provenance is only written to the local vocabulary database.
@@ -47,35 +45,19 @@ Future<void> showReadingStudyDialog(
       isAiConfigured: () => settings.value.onlineConfigured,
       onConfigureAi:
           onConfigureAi ??
-          () => showOnlineTranslationSettingsDialog(
+          () => editAiTranslationSettings(
             context,
-            initialSettings: settings.value,
-            loadWarning: settings.loadWarning,
-            hasSavedKey: () =>
-                hasTranslationCredential(settings.value, credentials),
-            onSave: (edit) => configureTranslationService(
-              settings: settings,
-              credentials: credentials,
-              edit: edit,
-              isCurrent: isCurrent,
-            ),
+            settings,
+            credentials: credentials,
+            isCurrent: isCurrent,
           ),
       onConfigureDeepL:
           onConfigureDeepL ??
-          () => showDeepLSettingsDialog(
+          () => editDeepLTranslationSettings(
             context,
-            initialSettings: settings.value,
-            loadWarning: settings.loadWarning,
-            hasSavedKey: (endpoint) => hasDeepLCredential(
-              settings.value.copyWith(deeplEndpoint: endpoint),
-              credentials,
-            ),
-            onSave: (edit) => configureDeepLService(
-              settings: settings,
-              credentials: credentials,
-              edit: edit,
-              isCurrent: isCurrent,
-            ),
+            settings,
+            credentials: credentials,
+            isCurrent: isCurrent,
           ),
       onSave: (request, explanation) {
         if (!(isCurrent?.call() ?? true)) {

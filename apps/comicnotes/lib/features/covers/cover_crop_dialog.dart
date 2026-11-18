@@ -25,8 +25,27 @@ Future<Uri?> showCoverCropDialog(
     title: title,
     loadOriginal: loadOriginal,
     loadComicOriginal: loadComicOriginal,
-    applicationSupport: applicationSupport,
+    saveCrop: (image, crop) => saveCoverCrop(image, crop, applicationSupport),
     scopeNotice: scopeNotice,
+  ),
+);
+
+Future<Uri?> showCoverBackgroundCropDialog(
+  BuildContext context, {
+  required String title,
+  required Future<Uint8List> Function() loadOriginal,
+  required Future<Uri> Function(Uint8List) saveBackground,
+  required int maxEdge,
+}) => showDialog<Uri>(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => CoverCropDialog(
+    title: title,
+    loadOriginal: loadOriginal,
+    background: true,
+    saveCrop: (image, crop) async => saveBackground(
+      await encodeCoverCrop(image, crop, maxWidth: maxEdge, maxHeight: maxEdge),
+    ),
   ),
 );
 
@@ -35,7 +54,8 @@ class CoverCropDialog extends StatefulWidget {
     super.key,
     required this.title,
     required this.loadOriginal,
-    required this.applicationSupport,
+    required this.saveCrop,
+    this.background = false,
     this.loadComicOriginal,
     this.scopeNotice,
   });
@@ -43,7 +63,8 @@ class CoverCropDialog extends StatefulWidget {
   final String title;
   final Future<Uint8List> Function() loadOriginal;
   final Future<Uint8List> Function()? loadComicOriginal;
-  final Directory applicationSupport;
+  final Future<Uri> Function(ui.Image, Rect) saveCrop;
+  final bool background;
   final String? scopeNotice;
 
   @override
@@ -61,6 +82,17 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
   String? _loadError;
   String? _saveError;
   var _request = 0;
+
+  void _resetSelection(ui.Image image) {
+    _preset = widget.background
+        ? CoverCropPreset.landscape
+        : CoverCropPreset.free;
+    _crop = coverCropForPreset(
+      _preset,
+      Size(image.width.toDouble(), image.height.toDouble()),
+    );
+    _showOriginal = false;
+  }
 
   @override
   void initState() {
@@ -90,8 +122,7 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       final previous = _image;
       setState(() {
         _image = image;
-        _crop = const Rect.fromLTWH(0, 0, 1, 1);
-        _preset = CoverCropPreset.free;
+        _resetSelection(image);
         _loading = false;
       });
       // The old RawImage can still be attached until this frame is rebuilt.
@@ -115,14 +146,16 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       _saveError = null;
     });
     try {
-      final uri = await saveCoverCrop(image, _crop, widget.applicationSupport);
+      final uri = await widget.saveCrop(image, _crop);
       if (!mounted) return;
       Navigator.of(context).pop(uri);
     } catch (_) {
       if (!mounted) return;
       setState(() {
         _saving = false;
-        _saveError = '封面保存失败，请检查可用空间后重试。';
+        _saveError = widget.background
+            ? '背景保存失败，请检查可用空间后重试。'
+            : '封面保存失败，请检查可用空间后重试。';
       });
     }
   }
@@ -147,7 +180,10 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
       canPop: !_saving,
       child: CNDialog(
         maxWidth: 840,
-        title: Text('裁剪封面 · ${widget.title}', maxLines: 2),
+        title: Text(
+          '${widget.background ? '裁剪封面作为背景' : '裁剪封面'} · ${widget.title}',
+          maxLines: 2,
+        ),
         content: SizedBox(
           width: 740,
           child: Column(
@@ -217,7 +253,15 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                 enabled: ready,
                 initialValue: _preset,
                 itemBuilder: (_) => [
-                  for (final preset in CoverCropPreset.values)
+                  for (final preset
+                      in widget.background
+                          ? const [
+                              CoverCropPreset.landscape,
+                              CoverCropPreset.free,
+                            ]
+                          : CoverCropPreset.values.where(
+                              (preset) => preset != CoverCropPreset.landscape,
+                            ))
                     CheckedPopupMenuItem(
                       key: ValueKey('cover-crop-${preset.name}'),
                       value: preset,
@@ -264,18 +308,16 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                     key: const ValueKey('cover-crop-reset'),
                     onPressed: !ready
                         ? null
-                        : () => setState(() {
-                            _crop = const Rect.fromLTWH(0, 0, 1, 1);
-                            _preset = CoverCropPreset.free;
-                            _showOriginal = false;
-                          }),
+                        : () => setState(() => _resetSelection(image)),
                     icon: const Icon(Icons.restart_alt),
                     label: const Text('重置选区'),
                   ),
                 ],
               ),
               Text(
-                _preset == CoverCropPreset.standardCoverFrame
+                widget.background
+                    ? '拖动选区移动，拖动四角调整大小。保存后可在作品首页看到背景。'
+                    : _preset == CoverCropPreset.standardCoverFrame
                     ? '把 2:3 选框拖到正封上，再拖动四角缩放，让书脊和封皮边缘留在框外。'
                     : '拖动选区移动，拖动四角调整大小。仅保存封面副本，原漫画保持完整。',
               ),
@@ -296,7 +338,13 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.check),
-            label: Text(_saving ? '正在保存…' : '保存封面'),
+            label: Text(
+              _saving
+                  ? '正在保存…'
+                  : widget.background
+                  ? '保存背景'
+                  : '保存封面',
+            ),
           ),
         ],
       ),
@@ -310,6 +358,7 @@ String _presetLabel(CoverCropPreset preset) => switch (preset) {
   CoverCropPreset.portrait => '2:3',
   CoverCropPreset.book => '3:4',
   CoverCropPreset.square => '1:1',
+  CoverCropPreset.landscape => '16:9',
   CoverCropPreset.leftHalf => '左半页',
   CoverCropPreset.rightHalf => '右半页',
 };

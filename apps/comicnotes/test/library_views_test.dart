@@ -907,14 +907,34 @@ void main() {
         closeTo(controlsY, 1),
       );
     }
-    final heading = find.byKey(const ValueKey('library-heading'));
-    final toolbar = find.byKey(const ValueKey('library-browse-controls'));
-    expect(tester.getRect(toolbar).bottom, tester.getRect(heading).bottom);
-    expect(tester.getRect(toolbar).right, 800 - 24);
+    final title = find.byKey(const ValueKey('library-window-title'));
+    expect(tester.widget<Text>(title).data, '全部');
+    expect(tester.widget<Text>(title).style?.fontSize, 19);
+    final count = find.byKey(const ValueKey('library-window-count'));
+    expect(tester.widget<Text>(count).data, '0 个系列');
+    expect(
+      tester.getTopLeft(count).dx,
+      greaterThan(tester.getTopLeft(title).dx),
+    );
+    expect(find.text('0 个系列'), findsOneWidget);
+    expect(find.byKey(const ValueKey('library-heading')), findsNothing);
+    final search = find.byKey(const ValueKey('library-search-button'));
+    final actions = find.byKey(const ValueKey('library-window-actions'));
+    final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+    expect(tester.getSize(toolbar).height, 44);
+    expect(tester.getRect(toolbar).contains(tester.getCenter(actions)), isTrue);
+    expect(tester.getRect(toolbar).contains(tester.getCenter(title)), isTrue);
+    expect(tester.getRect(actions).right, closeTo(800 - 18 - 2, 1));
+    expect(
+      tester.getCenter(search).dx,
+      lessThan(tester.getCenter(unitToggle).dx),
+    );
+    expect(tester.getCenter(search).dy, closeTo(controlsY, 1));
 
     await tester.tap(unitToggle);
     await tester.pumpAndSettle();
     expect(find.byTooltip('切换到系列'), findsOneWidget);
+    expect(tester.widget<Text>(count).data, '0 本');
     expect(unitToggle.hitTestable(), findsOneWidget);
     await tester.tap(unitToggle);
     await tester.pumpAndSettle();
@@ -923,10 +943,11 @@ void main() {
     tester.view.physicalSize = const Size(480, 600);
     await tester.pumpAndSettle();
     expect(
-      tester.getRect(toolbar).top,
-      greaterThan(tester.getRect(heading).bottom),
+      tester.getCenter(search).dy,
+      closeTo(tester.getCenter(unitToggle).dy, 1),
     );
-    expect(tester.getRect(toolbar).right, 480 - 24);
+    expect(tester.getRect(actions).right, closeTo(480 - 18 - 2, 1));
+    expect(unitToggle.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

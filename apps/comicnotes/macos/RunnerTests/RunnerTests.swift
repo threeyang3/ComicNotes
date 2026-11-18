@@ -1,10 +1,78 @@
 import Cocoa
+import FlutterMacOS
 import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 @testable import comicnotes
 
 class RunnerTests: XCTestCase {
+  @MainActor
+  func testLibraryWindowInitiallyFillsTheVisibleScreenWithoutFullscreen() throws {
+    let window = try XCTUnwrap(NSApp.windows.compactMap { $0 as? MainFlutterWindow }.first)
+    let screen = try XCTUnwrap(window.screen)
+    let area = screen.visibleFrame
+    XCTAssertFalse(window.styleMask.contains(.fullScreen))
+    XCTAssertTrue(window.styleMask.contains(.resizable))
+    XCTAssertEqual(window.frame.minX, area.minX, accuracy: 1)
+    XCTAssertEqual(window.frame.minY, area.minY, accuracy: 1)
+    XCTAssertEqual(window.frame.maxX, area.maxX, accuracy: 1)
+    XCTAssertEqual(window.frame.maxY, area.maxY, accuracy: 1)
+  }
+
+  @MainActor
+  func testNativeServiceSearchReturnsToTheSameResultsAfterConfiguration() throws {
+    let messenger = SettingsTestMessenger()
+    let channel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: messenger)
+    var libraryPresentations = 0
+    let settings = ManjianSettingsWindow(channel: channel) { libraryPresentations += 1 }
+    defer { settings.close() }
+
+    let reading: [[String: Any]] = [
+      ["id": "deeplSettings", "title": "DeepL 翻译", "kind": "action",
+       "button": "配置 DeepL…", "opensLibraryDialog": true],
+      ["id": "aiTranslationSettings", "title": "AI 翻译与讲解", "detail": "DeepSeek",
+       "kind": "action", "button": "配置 AI 服务…", "opensLibraryDialog": true],
+    ]
+    let accounts: [[String: Any]] = [
+      ["id": "opdsConnections", "title": "OPDS 在线书库", "kind": "action",
+       "button": "管理连接…", "opensLibraryDialog": true],
+    ]
+    settings.show([
+      "initialCategory": "general",
+      "actions": ["deeplSettings": true, "aiTranslationSettings": true, "opdsConnections": true],
+      "sections": [
+        ["category": "reading", "title": "翻译与日文阅读辅助", "items": reading],
+        ["category": "accounts", "title": "连接服务", "items": accounts],
+      ],
+    ])
+
+    func descendants(_ view: NSView) -> [NSView] {
+      [view] + view.subviews.flatMap(descendants)
+    }
+    let window = try XCTUnwrap(settings.visibleWindow)
+    let content = try XCTUnwrap(window.contentView)
+    let search = try XCTUnwrap(descendants(content).compactMap { $0 as? NSSearchField }.first)
+
+    for (term, id) in [("deepl", "deeplSettings"), ("deepseek", "aiTranslationSettings"),
+                       ("opds", "opdsConnections")] {
+      search.stringValue = term
+      settings.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: search))
+      let action = try XCTUnwrap(descendants(content).compactMap { $0 as? NSButton }
+        .first { $0.identifier?.rawValue == id })
+      XCTAssertTrue(action.isEnabled)
+      action.performClick(nil)
+      XCTAssertNil(settings.visibleWindow)
+      XCTAssertEqual(messenger.lastAction, id)
+      let reply = try XCTUnwrap(messenger.reply)
+      messenger.reply = nil
+      reply(FlutterStandardMethodCodec.sharedInstance().encodeSuccessEnvelope(nil))
+      XCTAssertTrue(settings.visibleWindow === window)
+      XCTAssertEqual(search.stringValue, term)
+      XCTAssertTrue(action.window === window)
+    }
+    XCTAssertEqual(libraryPresentations, 3)
+  }
+
   func testReaderSwipeKeepsPhysicalDirectionAcrossScrollSettings() {
     for inverted in [true, false] {
       let sign: CGFloat = inverted ? 1 : -1
@@ -158,4 +226,32 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(CGImageDestinationFinalize(destination))
     return data as Data
   }
+}
+
+
+private final class SettingsTestMessenger: NSObject, FlutterBinaryMessenger {
+  var lastAction: String?
+  var reply: FlutterBinaryReply?
+
+  func send(onChannel channel: String, message: Data?) {
+    send(onChannel: channel, message: message, binaryReply: nil)
+  }
+
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    guard let message else { return }
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    let call = codec.decodeMethodCall(message)
+    if call.method == "action" {
+      lastAction = (call.arguments as? [String: String])?["id"]
+      reply = callback
+    } else {
+      callback?(codec.encodeSuccessEnvelope(nil))
+    }
+  }
+
+  func setMessageHandlerOnChannel(
+    _ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?
+  ) -> FlutterBinaryMessengerConnection { 0 }
+
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
 }

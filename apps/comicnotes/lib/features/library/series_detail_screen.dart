@@ -177,7 +177,7 @@ class _SeriesDetailScreen extends StatelessWidget {
           CupertinoIcons.arrow_counterclockwise,
           reset,
         ),
-      if (onManageSeriesBackground case final manage?)
+      if (onManageSeriesBackground case final manage? when !cinematic)
         LibraryMenuCommand('作品背景…', CupertinoIcons.photo_on_rectangle, manage),
     ];
     void showCoverActions() => showLibraryActionPanel(
@@ -275,8 +275,10 @@ class _SeriesDetailScreen extends StatelessWidget {
     Widget actionMenu(
       String label,
       IconData icon,
-      PopupMenuItemBuilder<LibraryMenuCommand> items,
-    ) {
+      PopupMenuItemBuilder<LibraryMenuCommand> items, {
+      bool iconOnly = false,
+    }) {
+      final labeled = showLabels && !iconOnly;
       final glyph = Icon(
         icon,
         size: iPad ? 18 : 16,
@@ -284,14 +286,14 @@ class _SeriesDetailScreen extends StatelessWidget {
       );
       return CNPopupMenuButton<LibraryMenuCommand>(
         tooltip: label,
-        icon: showLabels ? null : glyph,
+        icon: labeled ? null : glyph,
         style: buttonStyle,
         padding: EdgeInsets.zero,
         menuPadding: const EdgeInsets.symmetric(vertical: 4),
         position: PopupMenuPosition.under,
         itemBuilder: items,
         onSelected: (command) => command.run?.call(),
-        child: showLabels
+        child: labeled
             ? Container(
                 constraints: BoxConstraints(minHeight: iPad ? 44 : 30),
                 padding: EdgeInsets.symmetric(horizontal: iPad ? 10 : 8),
@@ -315,10 +317,57 @@ class _SeriesDetailScreen extends StatelessWidget {
       );
     }
 
-    final actions = [
-      actionMenu('作品资料', CupertinoIcons.info_circle, workMenuItems),
-      actionMenu('复制链接', CupertinoIcons.link, linkMenuItems),
-    ];
+    final actions = cinematic
+        ? [
+            actionMenu(
+              '更多操作',
+              CupertinoIcons.ellipsis,
+              (menuContext) => [
+                if (onManageSeriesBackground case final manage?)
+                  LibraryMenuCommand(
+                    '作品背景…',
+                    CupertinoIcons.photo_on_rectangle,
+                    manage,
+                  ).item(menuContext),
+                ...linkMenuItems(menuContext),
+                const PopupMenuDivider(),
+                for (final layout in SeriesVolumeLayout.values)
+                  if (layout.galleryCoverWidth != null)
+                    CNCheckedMenuItem(
+                      checked:
+                          appPreferences.value.seriesCinematicVolumeLayout ==
+                          layout,
+                      value: LibraryMenuCommand(
+                        layout.label,
+                        CupertinoIcons.square_grid_2x2,
+                        () => _saveDisplaySetting(
+                          context,
+                          () => appPreferences.setSeriesCinematicVolumeLayout(
+                            layout,
+                          ),
+                        ),
+                      ),
+                      child: Text(layout.label),
+                    ),
+                const PopupMenuDivider(),
+                LibraryMenuCommand(
+                  '经典详情',
+                  CupertinoIcons.sidebar_left,
+                  () => _saveDisplaySetting(
+                    context,
+                    () => appPreferences.setSeriesDetailStyle(
+                      SeriesDetailStyle.classic,
+                    ),
+                  ),
+                ).item(menuContext),
+              ],
+              iconOnly: true,
+            ),
+          ]
+        : [
+            actionMenu('作品资料', CupertinoIcons.info_circle, workMenuItems),
+            actionMenu('复制链接', CupertinoIcons.link, linkMenuItems),
+          ];
     Widget volumePage({
       required bool readingHome,
       required bool workspace,
@@ -350,39 +399,32 @@ class _SeriesDetailScreen extends StatelessWidget {
       };
       return LayoutBuilder(
         builder: (context, constraints) {
-          final width = constraints.maxWidth.clamp(
-            0.0,
-            workspace ? 1440.0 : 960.0,
-          );
+          final width = cinematic
+              ? constraints.maxWidth
+              : math.min(constraints.maxWidth, workspace ? 1440.0 : 960.0);
           final compact = width < 650;
           final railWidth = iPad
               ? (width * .21).clamp(124.0, 164.0)
               : (width * .25).clamp(152.0, 208.0);
           final railInset = iPad ? 12.0 : 16.0;
           final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
+          final description = summary.series.description?.trim() ?? '';
+          final showSynopsis =
+              description.isNotEmpty &&
+              preferences.seriesDescriptionPosition !=
+                  SeriesInfoPosition.hidden;
           final headerContent = SeriesDetailHeader(
             headlineSize: cinematic ? (compact ? 26 : 30) : null,
-            metadataSummary: cinematic
-                ? discovery != null
-                      ? SeriesMetadataPanel(
-                          model: discovery!,
-                          seriesId: summary.series.id.value,
-                          title: summary.series.title,
-                          author: summary.series.author,
-                          onBrowseAuthor: onBrowseAuthor,
-                          appPreferences: appPreferences,
-                          summaryOnly: true,
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SeriesCredits(
-                              author: summary.series.author,
-                              onBrowseAuthor: onBrowseAuthor,
-                            ),
-                          ],
-                        )
+            metadataSummary: cinematic ? _readingMetadata(context) : null,
+            iconOnlySecondaryActions: cinematic,
+            synopsis: cinematic && showSynopsis
+                ? SeriesSynopsis(
+                    description: description,
+                    previewLines: 4,
+                    showTitle: false,
+                  )
                 : null,
+            readingContext: cinematic ? _lastRead(context) : null,
             wantToRead: wantToRead,
             onToggleWantToRead: onToggleWantToRead,
             summary: summary,
@@ -403,7 +445,6 @@ class _SeriesDetailScreen extends StatelessWidget {
               overview: resourceOverview,
             ),
           );
-          final description = summary.series.description?.trim() ?? '';
           final synopsis = SliverToBoxAdapter(
             key: const ValueKey('series-description'),
             child: Padding(
@@ -502,9 +543,10 @@ class _SeriesDetailScreen extends StatelessWidget {
                         final target = _volumeLayout(
                           readingHome,
                         ).galleryCoverWidth!;
+                        final previewWidth = 104 + (target - 104) * .55;
                         final cardWidth = math.min(
                           constraints.crossAxisExtent,
-                          iPad ? target * .88 : target,
+                          iPad ? previewWidth * .9 : previewWidth,
                         );
                         return SliverToBoxAdapter(
                           child: SeriesVolumeRail(
@@ -674,83 +716,54 @@ class _SeriesDetailScreen extends StatelessWidget {
             );
           }
           if (cinematic) {
-            Widget cinematicHeader(Uri? backgroundUri) => SeriesCinematicHero(
-              summary: summary,
-              covers: covers,
-              coverRefresh: coverRefresh,
-              backgroundUri: backgroundUri,
-              header: headerContent,
-              synopsis:
-                  description.isNotEmpty &&
-                      preferences.seriesDescriptionPosition !=
-                          SeriesInfoPosition.hidden
-                  ? SeriesSynopsis(description: description)
-                  : null,
-              onManageCover: coverCommands.isEmpty ? null : showCoverActions,
-            );
             return _SeriesDetailScrollView(
-              builder: (scrollController) => Align(
-                alignment: Alignment.topCenter,
-                child: SizedBox(
-                  width: width,
-                  child: CustomScrollView(
-                    key: const PageStorageKey('series-reading-scroll'),
-                    controller: scrollController,
-                    slivers: [
-                      SliverPadding(
-                        padding: EdgeInsets.zero,
-                        sliver: SliverToBoxAdapter(
-                          child: background == null
-                              ? cinematicHeader(null)
-                              : ValueListenableBuilder<Uri?>(
-                                  valueListenable: background!,
-                                  builder: (_, uri, _) => cinematicHeader(uri),
-                                ),
-                        ),
+              builder: (scrollController) {
+                final scroll = CustomScrollView(
+                  key: const PageStorageKey('series-reading-scroll'),
+                  controller: scrollController,
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: SeriesCinematicHero(
+                        summary: summary,
+                        covers: covers,
+                        coverRefresh: coverRefresh,
+                        header: headerContent,
                       ),
-                      SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          contentInset,
-                          8,
-                          contentInset,
-                          32,
-                        ),
-                        sliver: SliverMainAxisGroup(
-                          slivers: [
-                            volumes,
-                            if (readingActivityBuilder != null)
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: const EdgeInsets.only(top: 20),
-                                  child: Builder(
-                                    builder: readingActivityBuilder!,
-                                  ),
-                                ),
-                              ),
-                            SliverToBoxAdapter(
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 24),
-                                child: SeriesWorkspaceNotes(
-                                  store: annotationStore,
-                                  documentIds: annotationDocumentIds,
-                                  changes: annotationChanges,
-                                  onOpen: onOpenAnnotation,
-                                  compact: true,
-                                  onShowAll: onSelected == null
-                                      ? null
-                                      : () => onSelected(
-                                          SeriesWorkspacePage.activity,
-                                        ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                    ),
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        contentInset,
+                        8,
+                        contentInset,
+                        32,
                       ),
-                    ],
-                  ),
-                ),
-              ),
+                      sliver: SliverMainAxisGroup(
+                        slivers: [
+                          volumes,
+                          SliverToBoxAdapter(
+                            child: _readingActivity(context, onSelected),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+                Widget readingPage(Uri? uri, Widget content) =>
+                    SeriesReadingBackdrop(
+                      summary: summary,
+                      covers: covers,
+                      coverRefresh: coverRefresh,
+                      backgroundUri: uri,
+                      child: content,
+                    );
+                return background == null
+                    ? readingPage(null, scroll)
+                    : ValueListenableBuilder<Uri?>(
+                        valueListenable: background!,
+                        child: scroll,
+                        builder: (_, uri, child) => readingPage(uri, child!),
+                      );
+              },
             );
           }
           return _SeriesDetailScrollView(
@@ -853,10 +866,11 @@ class _SeriesDetailScreen extends StatelessWidget {
       appBar: compactToolbar
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
-              glassActions: !mac,
-              actions: mac
+              glassActions: false,
+              actions: mac && !cinematic
                   ? [
                       CNMacControlGroup(
+                        liveGlass: false,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: actions,
@@ -884,21 +898,7 @@ class _SeriesDetailScreen extends StatelessWidget {
               bottom: false,
               child: SeriesWorkspaceShell(
                 key: ValueKey(summary.series.id),
-                title: summary.series.title,
-                subtitle:
-                    '${summary.publications.length} 卷 · ${summary.documents.length} 个资源',
                 initialPage: initialPage,
-                onManageBackground: onManageSeriesBackground,
-                cover: summary.publications.isEmpty
-                    ? null
-                    : ComicCover(
-                        document: seriesCoverEntry(summary).document,
-                        title: summary.series.title,
-                        seriesCover: seriesArtworkUri(summary),
-                        applyFolderCover: summary.series.coverUri == null,
-                        cache: covers,
-                        cachedOnly: true,
-                      ),
                 pageBuilder: (context, page, onSelected) => switch (page) {
                   SeriesWorkspacePage.reading => volumePage(
                     readingHome: true,
@@ -1000,6 +1000,176 @@ class _SeriesDetailScreen extends StatelessWidget {
     );
   }
 
+  Widget _readingActivity(
+    BuildContext context,
+    ValueChanged<SeriesWorkspacePage>? onSelected,
+  ) {
+    final notes = SeriesWorkspaceNotes(
+      store: annotationStore,
+      documentIds: annotationDocumentIds,
+      changes: annotationChanges,
+      onOpen: onOpenAnnotation,
+      compact: true,
+      onShowAll: onSelected == null
+          ? null
+          : () => onSelected(SeriesWorkspacePage.activity),
+    );
+    final activity = readingActivityBuilder;
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: CNPalette.of(context).separator),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.only(top: 18),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              if (activity == null) return notes;
+              final overview = Builder(builder: activity);
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              return constraints.maxWidth >= 740 * scale
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 32,
+                      children: [
+                        Expanded(child: overview),
+                        Expanded(child: notes),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: 24,
+                      children: [overview, notes],
+                    );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _readingMetadata(BuildContext context) {
+    final preferences = appPreferences.value;
+    final model = discovery;
+    final metadata = model?.store.metadata(summary.series.id.value);
+    final year = seriesPublicationDate(
+      metadata?['releaseDate'],
+      summary.publications,
+    )?.year;
+    final personal = switch (metadata?['id']) {
+      final int id => model?.bangumiAccount?.cachedCollection(id)?.tags,
+      _ => null,
+    };
+    final tags = <String>{
+      ...?personal,
+      if (preferences.communityTagVisibility.shows(
+        hasPersonalTags: personal?.isNotEmpty ?? false,
+      ))
+        if (metadata?['tags'] case final List values)
+          ...values.whereType<String>(),
+    };
+    final volumeCount = seriesVolumeCount(
+      summary,
+      preferences.seriesVolumeCountMode,
+    );
+    final facts = [
+      if (year != null) '$year 年',
+      if (volumeCount > 0) '馆藏 $volumeCount 卷',
+      if (resourceOverview.fileCount != volumeCount)
+        '${resourceOverview.fileCount} 个资源',
+      if (resourceOverview.localFileCount > 0)
+        '${resourceOverview.localFileCount} 个本机可读',
+    ];
+    final palette = CNPalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 8,
+      children: [
+        if (model != null)
+          SeriesMetadataPanel(
+            model: model,
+            seriesId: summary.series.id.value,
+            title: summary.series.title,
+            author: summary.series.author,
+            onBrowseAuthor: onBrowseAuthor,
+            appPreferences: appPreferences,
+            summaryOnly: true,
+          )
+        else if (summary.series.author?.trim().isNotEmpty == true)
+          SeriesCredits(
+            author: summary.series.author,
+            onBrowseAuthor: onBrowseAuthor,
+          ),
+        if (facts.isNotEmpty)
+          Wrap(
+            key: const ValueKey('series-reading-facts'),
+            spacing: 14,
+            runSpacing: 4,
+            children: [
+              for (final fact in facts)
+                Text(
+                  fact,
+                  style: CNTypography.bodySecondary.copyWith(
+                    color: palette.textSecondary,
+                  ),
+                ),
+            ],
+          ),
+        if (tags.isNotEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final tag
+                  in tags.where((value) => value.trim().isNotEmpty).take(5))
+                CNBadge(label: tag.trim()),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget? _lastRead(BuildContext context) {
+    final entry = summary.lastRead;
+    final date = entry?.progress?.updatedAt.toLocal();
+    if (entry == null || date == null) return null;
+    final time = MaterialLocalizations.of(context).formatTimeOfDay(
+      TimeOfDay.fromDateTime(date),
+      alwaysUse24HourFormat: true,
+    );
+    final edition = editionIdentityLabel(entry);
+    final label =
+        '上次阅读 ${date.month} 月 ${date.day} 日 $time'
+        '${edition == null ? '' : ' · $edition'}';
+    final color = CNPalette.of(context).textSecondary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        Icon(CupertinoIcons.clock, size: 13, color: color),
+        Flexible(
+          child: Text(
+            label,
+            style: CNTypography.caption.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _saveDisplaySetting(BuildContext context, VoidCallback save) {
+    try {
+      save();
+    } catch (_) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')));
+    }
+  }
+
   Widget _volumeTile(
     BuildContext context,
     LibraryEntry entry,
@@ -1022,6 +1192,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     final row = _SeriesVolumeRow(
       layout: layout,
       showGalleryTitle: readingHome,
+      highlightCover: readingHome && id == summary.lastRead?.document.id,
       readingStyle: appPreferences.value.volumeReadingStyle,
       hasHiddenPublicationVersions: hiddenVersionPublications.contains(
         entry.publication.id,
@@ -1123,7 +1294,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
     final preferences = appPreferences.value;
-    final currentLayout = _volumeLayout(readingHome);
+    final currentLayout = preferences.seriesVolumeLayout;
     final gallery = currentLayout.galleryCoverWidth != null;
     final editionOptions = seriesEditionOptions(
       summary.documents,
@@ -1132,7 +1303,7 @@ class _SeriesDetailScreen extends StatelessWidget {
     final heading = Semantics(
       header: true,
       child: Text(
-        '卷册列表',
+        readingHome ? '卷册' : '卷册列表',
         key: const ValueKey('series-volume-list-heading'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
@@ -1140,14 +1311,46 @@ class _SeriesDetailScreen extends StatelessWidget {
       ),
     );
 
-    void saveDisplaySetting(VoidCallback save) {
-      try {
-        save();
-      } catch (_) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')));
-      }
+    if (readingHome) {
+      final range = [
+        if (groups.length > 1) groups[activeGroup].label,
+        if (!editionFilter.isAll) editionFilter.label,
+      ];
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  heading,
+                  if (range.isNotEmpty)
+                    Text(
+                      range.join(' · '),
+                      key: const ValueKey('series-cinematic-page-range'),
+                      style: CNTypography.caption.copyWith(
+                        color: palette.textSecondary,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (onManageResources != null)
+              TextButton(
+                onPressed: onManageResources,
+                style: TextButton.styleFrom(
+                  foregroundColor: palette.accent,
+                  minimumSize: Size(0, touch ? 44 : 32),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text('全部卷册'),
+              ),
+          ],
+        ),
+      );
     }
 
     final editorial = EditorialAccessScope.maybeOf(context);
@@ -1207,49 +1410,34 @@ class _SeriesDetailScreen extends StatelessWidget {
     Widget controls({required bool compact, required bool includeBatch}) {
       final gap = compact ? 1.0 : 4.0;
       final displayControls = [
-        if (readingHome && onManageResources != null)
-          TextButton.icon(
-            onPressed: onManageResources,
-            icon: const Icon(CupertinoIcons.square_stack_3d_up, size: 16),
-            label: const Text('管理卷册'),
-            style: TextButton.styleFrom(
-              foregroundColor: palette.textSecondary,
-              minimumSize: Size(0, touch ? 44 : 32),
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              textStyle: const TextStyle(fontSize: 12),
-            ),
+        ?selection.toggleButton,
+        if (includeBatch && hasManagement) batchTool(),
+        IconButton(
+          key: const ValueKey('series-volume-view-toggle'),
+          tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
+          style: mac
+              ? macLibraryIconStyle(context, size: const Size.square(32))
+              : touch
+              ? seriesVolumeTouchStyle(context)
+              : CNCompactWindowToolbar.buttonStyle(context),
+          onPressed: () => _saveDisplaySetting(
+            context,
+            appPreferences.toggleSeriesVolumeView,
           ),
-        if (!readingHome) ?selection.toggleButton,
-        if (!readingHome && includeBatch && hasManagement) batchTool(),
-        if (!readingHome)
-          IconButton(
-            key: const ValueKey('series-volume-view-toggle'),
-            tooltip: gallery ? '切换到卷册列表' : '切换到卷册画廊',
-            style: mac
-                ? macLibraryIconStyle(context, size: const Size.square(32))
-                : touch
-                ? seriesVolumeTouchStyle(context)
-                : CNCompactWindowToolbar.buttonStyle(context),
-            onPressed: () =>
-                saveDisplaySetting(appPreferences.toggleSeriesVolumeView),
-            icon: Icon(
-              gallery
-                  ? CupertinoIcons.list_bullet
-                  : CupertinoIcons.square_grid_2x2,
-              size: 16,
-            ),
+          icon: Icon(
+            gallery
+                ? CupertinoIcons.list_bullet
+                : CupertinoIcons.square_grid_2x2,
+            size: 16,
           ),
+        ),
         SeriesVolumeMenuButton<Object>(
           key: const ValueKey('series-display-settings'),
           tooltip: '卷册显示设置',
           icon: CupertinoIcons.slider_horizontal_3,
-          onSelected: (value) => saveDisplaySetting(() {
+          onSelected: (value) => _saveDisplaySetting(context, () {
             if (value is SeriesVolumeLayout) {
-              if (readingHome) {
-                appPreferences.setSeriesCinematicVolumeLayout(value);
-              } else {
-                appPreferences.setSeriesVolumeLayout(value);
-              }
+              appPreferences.setSeriesVolumeLayout(value);
             } else if (value is SeriesDetailStyle) {
               appPreferences.setSeriesDetailStyle(value);
             } else if (value is int) {
@@ -1433,7 +1621,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                         ),
                       ],
                     );
-              if (readingHome || batchInToolbar || !hasManagement) {
+              if (batchInToolbar || !hasManagement) {
                 return toolbar;
               }
               return Column(
@@ -1474,16 +1662,7 @@ class _SeriesDetailScreen extends StatelessWidget {
                 ],
               ),
             ),
-          if (readingHome && groups.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                '${groups[activeGroup].label} · 第 ${activeGroup + 1} / ${groups.length} 组',
-                key: const ValueKey('series-cinematic-page-range'),
-                style: TextStyle(fontSize: 12, color: palette.textSecondary),
-              ),
-            ),
-          if (!readingHome) ?selection.actionBar,
+          ?selection.actionBar,
         ],
       ),
     );

@@ -126,6 +126,8 @@ void main() {
       await tester.enterText(_key('media-search'), 'A');
       await tester.pumpAndSettle();
       expect(find.text('1 部作品'), findsOneWidget);
+      await tester.tap(_key('media-sort'));
+      await tester.pumpAndSettle();
       await tester.tap(_key('media-sort-title'));
       await tester.pumpAndSettle();
       expect(metadataReads, 3);
@@ -186,6 +188,9 @@ void main() {
       }
 
       await mount(CommunityTagVisibility.automatic);
+      expect(_key('media-tag-自选'), findsNothing);
+      await tester.tap(_key('media-toggle-filters'));
+      await tester.pumpAndSettle();
       expect(_key('media-tag-自选'), findsOneWidget);
       expect(_key('media-tag-冒险'), findsNothing);
       expect(_key('media-tag-日常'), findsOneWidget);
@@ -268,6 +273,8 @@ void main() {
       expect(find.byType(ComicCover).evaluate().length, lessThan(35));
       expect(_key('media-poster-作品 599'), findsNothing);
       expect(_key('media-tag-题材 作品 599'), findsNothing);
+      await tester.tap(_key('media-toggle-filters'));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(_key('media-more-tags'));
       await tester.pumpAndSettle();
       await tester.tap(_key('media-more-tags'));

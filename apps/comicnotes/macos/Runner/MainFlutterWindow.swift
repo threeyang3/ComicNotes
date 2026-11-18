@@ -287,9 +287,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
     #endif
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
+    // Use the screen's work area for the cold-launch window. Subsequent
+    // resizes and reopens continue to use the live window's frame.
+    let windowFrame = (screen ?? NSScreen.main)?.visibleFrame ?? frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
@@ -360,7 +361,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       result(nil)
     }
     let settingsChannel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: flutterViewController.engine.binaryMessenger)
-    settingsWindow = ManjianSettingsWindow(channel: settingsChannel)
+    settingsWindow = ManjianSettingsWindow(channel: settingsChannel) { [weak self] in
+      self?.showLibrary()
+    }
     settingsChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: Any] ?? [:]
@@ -804,6 +807,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     toolbarStyle = .unified
     isMovableByWindowBackground = true
     backgroundColor = .windowBackgroundColor
+    setFrame(windowFrame, display: true)
   }
 
   func showLibrary() {

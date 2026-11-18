@@ -44,6 +44,20 @@ Future<void> _showStatisticsHelp(BuildContext context) => showDialog<void>(
   ),
 );
 
+class ReadingStatisticsHelpButton extends StatelessWidget {
+  const ReadingStatisticsHelpButton({super.key, this.style});
+
+  final ButtonStyle? style;
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: '统计说明',
+    style: style,
+    onPressed: () => _showStatisticsHelp(context),
+    icon: const Icon(Icons.info_outline, size: 18),
+  );
+}
+
 class ReadingStatisticsPage extends StatefulWidget {
   const ReadingStatisticsPage({
     super.key,
@@ -54,6 +68,7 @@ class ReadingStatisticsPage extends StatefulWidget {
     this.initialPeriod = ReadingStatisticsPeriod.week,
     this.initialAnchor,
     this.pageTools,
+    this.showHeading = true,
   });
 
   final ReadingStatisticsStore store;
@@ -61,6 +76,7 @@ class ReadingStatisticsPage extends StatefulWidget {
   final DateTime? now, initialAnchor;
   final ReadingStatisticsPeriod initialPeriod;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
 
   @override
   State<ReadingStatisticsPage> createState() => _ReadingStatisticsPageState();
@@ -86,7 +102,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: widget.pageTools != null
+    appBar: widget.pageTools != null || !widget.showHeading
         ? null
         : _statisticsAppBar(
             context,
@@ -294,8 +310,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
     ),
   );
 
-  Widget _helpAction(BuildContext context) => IconButton(
-    tooltip: '统计说明',
+  Widget _helpAction(BuildContext context) => ReadingStatisticsHelpButton(
     style: widget.pageTools != null
         ? LibraryPageTools.buttonStyle(context)
         : CNCompactWindowToolbar.available
@@ -303,8 +318,6 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
         : IconButton.styleFrom(
             foregroundColor: CNPalette.of(context).textSecondary,
           ),
-    onPressed: () => _showStatisticsHelp(context),
-    icon: const Icon(Icons.info_outline, size: 18),
   );
 
   Widget _withPageTools(BuildContext context, Widget content) {

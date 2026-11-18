@@ -22,9 +22,13 @@ import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
+import '../translation/translation_settings.dart';
+import '../translation/translation_settings_actions.dart';
+import '../translation/translation_settings_scope.dart';
 import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
 import '../catalogs/online_catalog_dialogs.dart';
+import '../catalogs/online_catalog_connections_dialog.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -82,6 +86,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'media_library_filter.dart' show seriesPublicationDate;
 import 'media_library_screen.dart';
 import 'media_library_snapshot.dart';
 import 'media_library_view_state.dart';
@@ -271,6 +276,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _standaloneTranslationSettings =
+      TranslationSettingsStore.forPreferencesFile(_readerPreferences.file);
+  TranslationSettingsStore get _translationSettings =>
+      TranslationSettingsScope.maybeOf(context) ??
+      _standaloneTranslationSettings;
+
+  Future<void> _openDeepLSettings() =>
+      editDeepLTranslationSettings(context, _translationSettings);
+
+  Future<void> _openAiTranslationSettings() =>
+      editAiTranslationSettings(context, _translationSettings);
+
+  Future<void> _manageOpdsConnections() async {
+    final service = OnlineCatalogService.maybeOf(_catalog);
+    if (service != null) await showOnlineCatalogConnections(context, service);
+  }
+
   late final _appPreferences =
       widget.appPreferences ??
       AppPreferencesStore(
@@ -454,6 +476,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _bangumi!,
                 parentSettings: true,
               ),
+        onDeepLSettings: _openDeepLSettings,
+        onAiTranslationSettings: _openAiTranslationSettings,
+        onOpdsConnections: OnlineCatalogService.maybeOf(_catalog) == null
+            ? null
+            : _manageOpdsConnections,
         onKindle: _kindleAvailable
             ? () => showKindleSettings(_kindleMail, parentSettings: true)
             : null,
@@ -1328,13 +1355,140 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : _receiveFromComputer,
             onAdd: _addPublication,
             onSources: openSources,
-            onSearch: _openSearch,
+            onSearch: _filter == '媒体库' ? null : _openSearch,
             search: search,
             actions: actions,
           )
         : null;
 
-    return CallbackShortcuts(
+    final pageTitle =
+        selectedShelf?.title ??
+        switch (_filter) {
+          '笔记' => '笔记工作区',
+          final tag when tag.startsWith('tag:') => tag.substring(4),
+          final filter => filter,
+        };
+    final browsePage =
+        !const {
+          '主页',
+          '媒体库',
+          '搜索',
+          '设置',
+          '阅读统计',
+          '笔记',
+          '题材标签',
+        }.contains(_filter) &&
+        (_filter != '网盘来源' || widget.sources == null);
+    late final browseCount = _singleBooks
+        ? entries.length
+        : visibleSeries.length;
+    final browseActions = browsePage
+        ? _LibraryBrowseActions(
+            pageTools: pageTools,
+            title: pageTitle,
+            count: browseCount,
+            onDownloadQueue: _filter == '已下载' && widget.downloadQueue != null
+                ? _openDownloadQueue
+                : null,
+            onBatch: batchSelection != null
+                ? _finishSelection
+                : entries.isEmpty || _opening
+                ? null
+                : () => setState(() => _batchSelection = {}),
+            selecting: batchSelection != null,
+            filterCount:
+                libraryQuickFilterCount(_quickFilters) + _tableFilters.length,
+            onFilter: _openLibraryFilters,
+            singleBooks: _singleBooks,
+            onToggleUnit: () {
+              setState(() {
+                _singleBooks = !_singleBooks;
+                _tableFilters = const [];
+              });
+              _noteLibraryAction('changeUnit');
+            },
+            listView: _listView,
+            sort: _sort,
+            coverWidth: _coverWidth,
+            onToggleView: () {
+              setState(() {
+                _listView = !_listView;
+                _tableFilters = const [];
+              });
+              _noteLibraryAction('changeView');
+            },
+            onChooseColumns: _chooseListColumns,
+            onSort: (value) => setState(() {
+              _sort = value;
+              _listSortRevision++;
+            }),
+            onCoverWidth: _setCoverWidth,
+            onAddToShelf: selectedShelf == null
+                ? null
+                : () => _openShelfAdd(selectedShelf),
+          )
+        : null;
+    final batchActions = batchSelection == null || !browsePage
+        ? null
+        : _batchActionBar(
+            batchSelection,
+            batchCandidates,
+            entries: selectedEntries,
+            onManage: () => _openBatchActions(selectedEntries, selectedShelf),
+          );
+    final hasTagBack = _filter.startsWith('tag:');
+    final browseHeader =
+        !browsePage || (!hasTagBack && !iPad && batchActions == null)
+        ? null
+        : Padding(
+            padding: _listView
+                ? const EdgeInsets.fromLTRB(24, 12, 24, 8)
+                : const EdgeInsets.fromLTRB(32, 12, 24, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                if (hasTagBack)
+                  TextButton.icon(
+                    onPressed: () => _selectSection('题材标签'),
+                    icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+                    label: const Text('全部题材标签'),
+                  ),
+                if (iPad) browseActions!,
+                ?batchActions,
+              ],
+            ),
+          );
+
+    MediaLibraryScreen buildMediaLibrary({
+      MediaLibraryLayoutBuilder? desktopLayout,
+    }) => MediaLibraryScreen(
+      key: ValueKey(_mediaViewState),
+      viewState: _mediaViewState,
+      pageTools: pageTools,
+      series: media.series,
+      wantToRead: media.wantToRead,
+      metadataFor: _mediaMetadataFor,
+      personalRatingFor: _mediaPersonalRatingFor,
+      personalTagsFor: _mediaPersonalTagsFor,
+      metadataRevision: media.metadataRevision,
+      personalRevision: _mediaPersonalRevision,
+      preferences: _appPreferences.value,
+      covers: _covers,
+      onShowSeries: _showSeries,
+      onRead: _openEntry,
+      onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
+      showHeading: iPad,
+      desktopLayout: desktopLayout,
+      onCoverWidthChanged: _setMediaCoverWidth,
+      opening: _opening,
+    );
+
+    Widget buildShell({
+      Widget? mediaContent,
+      Widget? mediaActions,
+      int? mediaCount,
+    }) => CallbackShortcuts(
       bindings: {
         for (final binding in AppShortcut.settings.bindings(
           _appPreferences.value.shortcuts,
@@ -1360,14 +1514,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
           appBar: iPad
               ? null
               : LibraryWindowToolbar(
+                  title: pageTitle,
+                  countLabel: mediaCount != null
+                      ? '$mediaCount 部作品'
+                      : browsePage
+                      ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
+                      : null,
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
                   onImport: _importCbz,
                   onImportFolder: _importFolder,
                   onAdd: _addPublication,
                   onSources: openSources,
-                  onSearch: _openSearch,
+                  onSearch: _filter == '媒体库' || search != null
+                      ? null
+                      : _openSearch,
                   search: search,
+                  actions:
+                      mediaActions ??
+                      (_filter == '阅读统计'
+                          ? ReadingStatisticsHelpButton(
+                              style: LibraryWindowToolbar.buttonStyle(context),
+                            )
+                          : browseActions),
                   trailing: _kindleJob == null
                       ? null
                       : ListenableBuilder(
@@ -1450,6 +1619,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         initialCategory: _initialSettingsCategory,
                         appPreferences: _appPreferences,
@@ -1458,6 +1628,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         statusChanges: _settingsStatusChanges,
                         onAccounts: widget.onAccounts,
                         onBangumi: _bangumi == null ? null : _openBangumi,
+                        onDeepLSettings: _openDeepLSettings,
+                        onAiTranslationSettings: _openAiTranslationSettings,
+                        onOpdsConnections:
+                            OnlineCatalogService.maybeOf(_catalog) == null
+                            ? null
+                            : _manageOpdsConnections,
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),
@@ -1482,32 +1658,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
+                        showHeading: iPad,
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
                     : _filter == '媒体库'
-                    ? MediaLibraryScreen(
-                        key: ValueKey(_mediaViewState),
-                        viewState: _mediaViewState,
-                        pageTools: pageTools,
-                        series: media.series,
-                        wantToRead: media.wantToRead,
-                        metadataFor: _mediaMetadataFor,
-                        personalRatingFor: _mediaPersonalRatingFor,
-                        personalTagsFor: _mediaPersonalTagsFor,
-                        metadataRevision: media.metadataRevision,
-                        personalRevision: _mediaPersonalRevision,
-                        preferences: _appPreferences.value,
-                        covers: _covers,
-                        onShowSeries: _showSeries,
-                        onRead: _openEntry,
-                        onToggleWantToRead: (summary) =>
-                            _toggleWantToRead(summary.series.id),
-                        onCoverWidthChanged: _setMediaCoverWidth,
-                        opening: _opening,
-                      )
+                    ? mediaContent ?? buildMediaLibrary()
                     : _filter == '主页'
                     ? LibraryHome(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         series: summarizeSeries(allEntries),
                         layout: _appPreferences.value.homeLayout,
@@ -1551,6 +1710,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        showHeading: iPad,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? () => showVocabularyDialog(
                                 context,
@@ -1578,6 +1738,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '题材标签'
                     ? GenreTagsPage(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         searchController: _genreSearch,
                         tagCounts: countTags(),
@@ -1585,6 +1746,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         controller: widget.sources!,
                         onOnlineCatalogs:
@@ -1619,71 +1781,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _LibraryHeader(
-                            pageTools: pageTools,
-                            onDownloadQueue:
-                                _filter == '已下载' && widget.downloadQueue != null
-                                ? _openDownloadQueue
-                                : null,
-                            onAllTags: _filter.startsWith('tag:')
-                                ? () => _selectSection('题材标签')
-                                : null,
-                            title:
-                                selectedShelf?.title ??
-                                (_filter.startsWith('tag:')
-                                    ? _filter.substring(4)
-                                    : _filter),
-                            onBatch: batchSelection != null
-                                ? _finishSelection
-                                : entries.isEmpty || _opening
-                                ? null
-                                : () => setState(() => _batchSelection = {}),
-                            batchActions: batchSelection == null
-                                ? null
-                                : _batchActionBar(
-                                    batchSelection,
-                                    batchCandidates,
-                                    entries: selectedEntries,
-                                    onManage: () => _openBatchActions(
-                                      selectedEntries,
-                                      selectedShelf,
-                                    ),
-                                  ),
-                            count: _singleBooks
-                                ? entries.length
-                                : visibleSeries.length,
-                            filterCount:
-                                libraryQuickFilterCount(_quickFilters) +
-                                _tableFilters.length,
-                            onFilter: _openLibraryFilters,
-                            singleBooks: _singleBooks,
-                            onToggleUnit: () {
-                              setState(() {
-                                _singleBooks = !_singleBooks;
-                                _tableFilters = const [];
-                              });
-                              _noteLibraryAction('changeUnit');
-                            },
-                            listView: _listView,
-                            sort: _sort,
-                            coverWidth: _coverWidth,
-                            onToggleView: () {
-                              setState(() {
-                                _listView = !_listView;
-                                _tableFilters = const [];
-                              });
-                              _noteLibraryAction('changeView');
-                            },
-                            onChooseColumns: _chooseListColumns,
-                            onSort: (value) => setState(() {
-                              _sort = value;
-                              _listSortRevision++;
-                            }),
-                            onCoverWidth: _setCoverWidth,
-                            onAddToShelf: selectedShelf == null
-                                ? null
-                                : () => _openShelfAdd(selectedShelf),
-                          ),
+                          ?browseHeader,
                           Expanded(
                             child: entries.isEmpty
                                 ? _EmptyLibrary(
@@ -1886,6 +1984,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
+    if (!iPad && _filter == '媒体库') {
+      return buildMediaLibrary(
+        desktopLayout: (content, actions, count) => buildShell(
+          mediaContent: content,
+          mediaActions: actions,
+          mediaCount: count,
+        ),
+      );
+    }
+    return buildShell();
   }
 
   void _finishSelection() => setState(() => _batchSelection = null);
@@ -2786,6 +2894,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<Uint8List> _readSeriesBackgroundCover(
+    SeriesSummary summary,
+    CoverCache covers,
+  ) async {
+    final document = seriesCoverEntry(summary).document;
+    final cover = seriesArtworkUri(summary);
+    if (cover?.scheme == 'file') {
+      try {
+        return await File.fromUri(cover!).readAsBytes();
+      } on FileSystemException {
+        // The cover may already be displaying the fallback thumbnail.
+      }
+    }
+    try {
+      return await readCoverCropSource(covers, document.id);
+    } catch (_) {
+      final cached = await covers.readCachedBytes(document);
+      if (cached == null) rethrow;
+      return cached;
+    }
+  }
+
   Future<void> _showSeries(
     SeriesSummary summary, {
     bool fullSeries = false,
@@ -3013,6 +3143,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           title: fullSummary.series.title,
                           store: backgrounds,
                           currentBackground: backgroundUri.value,
+                          loadCover: switch (_covers) {
+                            final covers?
+                                when fullSummary.publications.isNotEmpty =>
+                              () => _readSeriesBackgroundCover(
+                                fullSummary,
+                                covers,
+                              ),
+                            _ => null,
+                          },
+                          previewCover: fullSummary.publications.isEmpty
+                              ? null
+                              : ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 116,
+                                    maxHeight: 174,
+                                  ),
+                                  child: ComicCover(
+                                    document: seriesCoverEntry(
+                                      fullSummary,
+                                    ).document,
+                                    title: fullSummary.series.title,
+                                    seriesCover: seriesArtworkUri(fullSummary),
+                                    applyFolderCover:
+                                        fullSummary.series.coverUri == null,
+                                    cache: _covers,
+                                    cachedOnly: true,
+                                    showPlaceholder: false,
+                                  ),
+                                ),
                         );
                         if (!backgroundClosed && choice != null) {
                           backgroundUri.value = choice.uri;
@@ -4632,8 +4791,8 @@ String _sortLabel(_LibrarySort sort) => switch (sort) {
   _LibrarySort.title => '书名',
 };
 
-class _LibraryHeader extends StatelessWidget {
-  const _LibraryHeader({
+class _LibraryBrowseActions extends StatelessWidget {
+  const _LibraryBrowseActions({
     this.pageTools,
     required this.title,
     required this.count,
@@ -4647,22 +4806,21 @@ class _LibraryHeader extends StatelessWidget {
     required this.singleBooks,
     required this.onToggleUnit,
     required this.onBatch,
-    this.batchActions,
+    required this.selecting,
     required this.onSort,
     required this.onCoverWidth,
     this.onAddToShelf,
-    this.onAllTags,
     this.onDownloadQueue,
   });
   final LibraryPageToolsBuilder? pageTools;
   final String title;
-  final VoidCallback? onAllTags, onDownloadQueue;
+  final VoidCallback? onDownloadQueue;
   final int count;
   final bool listView;
   final bool singleBooks;
   final VoidCallback onToggleUnit;
   final VoidCallback? onBatch;
-  final Widget? batchActions;
+  final bool selecting;
   final _LibrarySort sort;
   final double coverWidth;
   final VoidCallback onToggleView;
@@ -4679,29 +4837,7 @@ class _LibraryHeader extends StatelessWidget {
     final mac = usesMacLibraryChrome(context);
     final button = pageTools != null
         ? LibraryPageTools.buttonStyle(context)
-        : mac
-        ? macLibraryIconStyle(context)
-        : CNCompactWindowToolbar.buttonStyle(context);
-    Widget group(List<Widget> children) {
-      final controls = Row(mainAxisSize: MainAxisSize.min, children: children);
-      if (mac) {
-        return CNMacControlGroup(liveGlass: false, child: controls);
-      }
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(
-            palette.textPrimary.withValues(alpha: palette.dark ? .05 : .035),
-            palette.canvas,
-          ),
-          borderRadius: CNRadius.control,
-          border: Border.all(color: palette.separator.withValues(alpha: .65)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-          child: controls,
-        ),
-      );
-    }
+        : LibraryWindowToolbar.buttonStyle(context);
 
     final heading = Row(
       key: const ValueKey('library-heading'),
@@ -4728,7 +4864,7 @@ class _LibraryHeader extends StatelessWidget {
       ],
     );
     final viewControls = [
-      if (batchActions == null) ...[
+      if (!selecting) ...[
         IconButton(
           key: const ValueKey('library-unit-toggle'),
           tooltip: singleBooks ? '切换到系列' : '切换到单本',
@@ -4765,7 +4901,10 @@ class _LibraryHeader extends StatelessWidget {
             key: const ValueKey('library-table-filters'),
             tooltip: filterCount == 0 ? '筛选' : '筛选（$filterCount）',
             style: mac
-                ? macLibraryIconStyle(context, active: filterCount > 0)
+                ? LibraryWindowToolbar.buttonStyle(
+                    context,
+                    active: filterCount > 0,
+                  )
                 : filterCount == 0
                 ? button
                 : button.copyWith(
@@ -4785,16 +4924,16 @@ class _LibraryHeader extends StatelessWidget {
     ];
     final libraryActions = [
       IconButton(
-        tooltip: batchActions == null ? '开启多选' : '退出多选',
+        tooltip: !selecting ? '开启多选' : '退出多选',
         style: mac
-            ? macLibraryIconStyle(context, active: batchActions != null)
+            ? LibraryWindowToolbar.buttonStyle(context, active: selecting)
             : button,
         onPressed: onBatch,
-        isSelected: batchActions != null,
+        isSelected: selecting,
         selectedIcon: const Icon(CupertinoIcons.xmark, size: 16),
         icon: const Icon(Icons.checklist_rounded, size: 18),
       ),
-      if (batchActions == null) ...[
+      if (!selecting) ...[
         if (onDownloadQueue != null)
           IconButton(
             tooltip: '下载队列',
@@ -4848,102 +4987,18 @@ class _LibraryHeader extends StatelessWidget {
         ),
       ],
     ];
-    final tagLink = onAllTags == null
-        ? null
-        : TextButton.icon(
-            onPressed: onAllTags,
-            icon: const Icon(CupertinoIcons.chevron_left, size: 13),
-            label: const Text('全部题材标签'),
-          );
-    final padding = listView
-        ? const EdgeInsets.fromLTRB(24, 16, 24, 8)
-        : const EdgeInsets.fromLTRB(32, 20, 24, 14);
+    final actions = [...viewControls, ...libraryActions];
     if (pageTools case final buildTools?) {
-      return Padding(
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 8,
-          children: [
-            ?tagLink,
-            LibraryPageHeading(
-              heading: heading,
-              buildTools: buildTools,
-              actions: [...viewControls, ...libraryActions],
-            ),
-            ?batchActions,
-          ],
-        ),
+      return LibraryPageHeading(
+        heading: heading,
+        buildTools: buildTools,
+        actions: actions,
       );
     }
-    final toolbar = Wrap(
-      alignment: WrapAlignment.end,
+    return Row(
       key: const ValueKey('library-browse-controls'),
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (mac) ...[
-          if (viewControls.isNotEmpty) group(viewControls),
-          group(libraryActions),
-        ] else
-          group([
-            ...viewControls,
-            if (viewControls.isNotEmpty)
-              SizedBox(
-                height: 16,
-                child: VerticalDivider(
-                  width: 7,
-                  thickness: 1,
-                  color: palette.separator,
-                ),
-              ),
-            ...libraryActions,
-          ]),
-      ],
-    );
-    return Padding(
-      padding: padding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ?tagLink,
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final extraButtons =
-                  (onAddToShelf == null ? 0 : 1) +
-                  (onDownloadQueue == null ? 0 : 1);
-              final minimumWidth = batchActions != null
-                  ? 210.0
-                  : (listView ? 334.0 : 299.0) + 30 * extraButtons;
-              if (constraints.maxWidth >= minimumWidth) {
-                return Row(
-                  spacing: 16,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(child: heading),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth - 124,
-                      ),
-                      child: toolbar,
-                    ),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 8,
-                children: [
-                  heading,
-                  Align(alignment: Alignment.centerRight, child: toolbar),
-                ],
-              );
-            },
-          ),
-          ?batchActions,
-        ],
-      ),
+      mainAxisSize: MainAxisSize.min,
+      children: actions,
     );
   }
 }
@@ -5587,6 +5642,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     this.layout = SeriesVolumeLayout.adaptive,
     this.showGalleryTitle = false,
+    this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
@@ -5628,6 +5684,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
   final bool showGalleryTitle;
+  final bool highlightCover;
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
@@ -5906,7 +5963,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                   progress: currentPage == null
                       ? null
                       : currentPage / pageCount,
-                  actions: trailingActions,
+                  actions: showGalleryTitle ? null : trailingActions,
                   readTint: tileTint,
                   onTap: onTap,
                 ),
@@ -5917,7 +5974,9 @@ class _SeriesVolumeRow extends StatelessWidget {
                   title: title,
                   editions: editions,
                   status: unavailable ? '暂不可读' : readingStatus,
-                  storageAction: selected == null ? storageAction : null,
+                  storageAction: !showGalleryTitle && selected == null
+                      ? storageAction
+                      : null,
                 )
               else if (showGalleryTitle)
                 SizedBox(
@@ -6245,7 +6304,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required String title,
     required Widget cover,
     required double? progress,
-    required Widget actions,
+    required Widget? actions,
     required Color? readTint,
     required VoidCallback? onTap,
   }) {
@@ -6265,13 +6324,13 @@ class _SeriesVolumeRow extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               cover,
-              if (readTint != null || selected == true)
+              if (highlightCover || readTint != null || selected == true)
                 IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                        color: selected == true
+                        color: highlightCover || selected == true
                             ? palette.accent
                             : readTint!.withValues(alpha: .8),
                         width: 2,
@@ -6279,12 +6338,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              PositionedDirectional(
-                top: touch ? 0 : 5,
-                end: touch ? 0 : 5,
-                bottom: progress == null ? 5 : 9,
-                child: Align(alignment: Alignment.topCenter, child: actions),
-              ),
+              if (actions != null)
+                PositionedDirectional(
+                  top: touch ? 0 : 5,
+                  end: touch ? 0 : 5,
+                  bottom: progress == null ? 5 : 9,
+                  child: Align(alignment: Alignment.topCenter, child: actions),
+                ),
               if (progress != null)
                 Positioned(
                   left: 0,
