@@ -19,11 +19,12 @@ class CatalogTestFixture {
   static Future<CatalogTestFixture> create() async {
     final fixture = CatalogTestFixture._();
     fixture.dir = await Directory.systemTemp.createTemp('opds-service-test-');
+    final root = await fixture.dir.resolveSymbolicLinks();
     fixture.db = sqlite3.openInMemory();
     fixture.catalog = SqliteLibraryCatalog(fixture.db);
     fixture.documents = SqliteDocumentStore(fixture.db);
     fixture.registry = SourceRegistry([const LocalStorageSource()]);
-    fixture.files = OfflineFiles('${fixture.dir.path}/offline');
+    fixture.files = OfflineFiles('$root/offline');
     fixture.offlineStore = SqliteOfflineStore(fixture.db);
     fixture.offline = OfflineCoordinator(
       store: fixture.offlineStore,
