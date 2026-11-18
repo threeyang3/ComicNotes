@@ -272,7 +272,7 @@ final settingsSections = <SettingsSection>[
         options: {
           for (final style in SeriesDetailStyle.values) style.name: style.label,
         },
-        detail: '经典详情保留资料栏；沉浸详情使用大图背景与横向卷册。',
+        detail: '经典详情保留资料栏；沉浸详情按阅读、资源、资料和笔记分为四页。',
       ),
       SettingsItem(
         'seriesVolumesPerPage',
@@ -294,6 +294,7 @@ final settingsSections = <SettingsSection>[
           'galleryMedium': '画廊 · 中封面',
           'galleryLarge': '画廊 · 大封面',
         },
+        detail: '用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。',
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -312,6 +313,7 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；阅读首页显示简短简介，也遵循「隐藏」设置。',
       ),
       SettingsItem(
         'seriesResourceOverviewPosition',
@@ -323,6 +325,7 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。',
       ),
     ],
     description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。',

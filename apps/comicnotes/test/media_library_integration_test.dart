@@ -6,7 +6,10 @@ import 'package:comicnotes/features/library/library_sidebar.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_volume_editions.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
+import 'package:comicnotes/features/library/series_workspace_notes.dart';
+import 'package:comicnotes/features/library/series_workspace_shell.dart';
 import 'package:comicnotes/features/library/shelf_grid.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -77,6 +80,15 @@ Future<void> _style(WidgetTester tester, String label) async {
   await _tap(tester, find.byKey(const ValueKey('series-display-settings')));
   await _tap(tester, find.text(label));
 }
+
+Future<void> _workspacePage(WidgetTester tester, SeriesWorkspacePage page) =>
+    _tap(tester, find.byKey(ValueKey('series-workspace-page-${page.name}')));
+
+Finder _volume(String id) => find.byKey(ValueKey(DocumentId(id)));
+
+SeriesEditionFilter _selectedEdition(WidgetTester tester) => tester
+    .widget<SeriesEditionFilterMenu>(find.byType(SeriesEditionFilterMenu))
+    .selected;
 
 void main() {
   testWidgets(
@@ -182,7 +194,7 @@ void main() {
   );
 
   testWidgets(
-    'cinematic detail preserves edition filtering, paging and classic layout',
+    'workspace separates reading and management while retaining volume state',
     (tester) async {
       _viewport(tester, const Size(1200, 1000));
       final original = [
@@ -192,7 +204,6 @@ void main() {
       final catalog = MemoryLibraryCatalog(original);
       final preferences = AppPreferencesStore()
         ..setStartupPage(AppStartupPage.library)
-        ..setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden)
         ..setSeriesDescriptionPosition(SeriesInfoPosition.hidden);
       addTearDown(preferences.dispose);
       var opens = 0;
@@ -211,22 +222,53 @@ void main() {
         tester,
         find.byWidgetPredicate((w) => w is CNPosterCard && w.title == _title),
       );
+      expect(preferences.value.seriesDetailStyle, SeriesDetailStyle.classic);
+      expect(find.byType(SeriesWorkspaceShell), findsNothing);
       expect(find.byType(SeriesCinematicHero), findsNothing);
       await _style(tester, '沉浸详情');
       expect(preferences.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
+      expect(find.byType(SeriesWorkspaceShell), findsOneWidget);
       expect(find.byType(SeriesCinematicHero), findsOneWidget);
       expect(find.byType(SeriesVolumeRail), findsOneWidget);
+      expect(find.byType(SeriesDetailCoverRail), findsNothing);
       expect(find.textContaining('穿过群岛'), findsNothing);
       expect(
         find.byKey(const ValueKey('series-resource-overview')),
         findsNothing,
+        reason: 'The default resource panel belongs on the resources page',
       );
+      expect(
+        find.byKey(const ValueKey('series-volume-batch-tools')),
+        findsNothing,
+      );
+      expect(find.byTooltip('多选'), findsNothing);
+      expect(find.byKey(const ValueKey('series-notes-search')), findsNothing);
       await _style(tester, '画廊 · 小封面');
       expect(
         preferences.value.seriesCinematicVolumeLayout,
         SeriesVolumeLayout.gallerySmall,
       );
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
+      expect(
+        tester
+            .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
+            .itemWidth,
+        104,
+      );
+
+      await _workspacePage(tester, SeriesWorkspacePage.resources);
+      expect(find.byType(SeriesCinematicHero), findsNothing);
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(find.byType(SeriesWorkspaceNotes), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-resource-overview')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('series-volume-batch-tools')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('多选'), findsOneWidget);
 
       await _tap(
         tester,
@@ -234,36 +276,74 @@ void main() {
       );
       await _tap(tester, find.byKey(const ValueKey('series-edition-tag-台版')));
       await _tap(tester, find.text('应用'));
-      final rail = tester.widget<SeriesVolumeRail>(
-        find.byType(SeriesVolumeRail),
-      );
-      expect(rail.itemCount, 10);
-      expect(rail.itemWidth, 104);
-      expect(
-        find.byKey(const ValueKey('series-cinematic-page-range')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(
-          const ValueKey(('series-volume-caption', DocumentId('台版-1'))),
-        ),
-        findsOneWidget,
-      );
+      expect(_selectedEdition(tester), SeriesEditionFilter.byTags(['台版']));
+      expect(_volume('台版-1'), findsOneWidget);
+      expect(_volume('日版-3'), findsNothing);
+      await _tap(tester, find.byTooltip('卷册排序'));
+      await _tap(tester, find.text('卷号降序'));
+      expect(_volume('台版-14'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
+      await _tap(tester, find.byTooltip('卷册排序'));
+      await _tap(tester, find.text('卷号升序'));
+      expect(_volume('台版-1'), findsOneWidget);
       await _tap(tester, find.byTooltip('多选'));
       await _tap(tester, find.text('全选筛选结果'));
       expect(find.text('已选 14 项'), findsOneWidget);
       await _tap(tester, find.byTooltip('退出多选'));
       await _tap(tester, find.byTooltip('下一组卷册'));
+      expect(_volume('台版-11'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
+
+      await _workspacePage(tester, SeriesWorkspacePage.metadata);
+      expect(find.byType(SeriesCinematicHero), findsNothing);
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(find.byType(SeriesWorkspaceNotes), findsNothing);
+      expect(find.text('编辑资料'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('series-resource-overview')),
+        findsNothing,
+      );
+      await _workspacePage(tester, SeriesWorkspacePage.activity);
+      expect(find.byType(SeriesCinematicHero), findsNothing);
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(
+        tester
+            .widget<SeriesWorkspaceNotes>(find.byType(SeriesWorkspaceNotes))
+            .compact,
+        isFalse,
+      );
+      expect(find.byKey(const ValueKey('series-notes-search')), findsOneWidget);
+
+      await _workspacePage(tester, SeriesWorkspacePage.reading);
+      expect(find.byType(SeriesCinematicHero), findsOneWidget);
       expect(
         tester
             .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
             .itemCount,
         4,
       );
-      expect(find.byKey(const ValueKey(DocumentId('台版-11'))), findsOneWidget);
+      expect(
+        tester
+            .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
+            .itemWidth,
+        104,
+      );
+      expect(
+        find.byKey(const ValueKey('series-cinematic-page-range')),
+        findsOneWidget,
+      );
+      expect(_volume('台版-11'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
+      expect(_volume('日版-3'), findsNothing);
+
+      await _workspacePage(tester, SeriesWorkspacePage.resources);
+      expect(_volume('台版-11'), findsOneWidget);
+      expect(_selectedEdition(tester), SeriesEditionFilter.byTags(['台版']));
       await _style(tester, '经典详情');
+      expect(find.byType(SeriesWorkspaceShell), findsNothing);
       expect(find.byType(SeriesCinematicHero), findsNothing);
       expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(find.byType(SeriesDetailCoverRail), findsOneWidget);
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
       expect(
         find.byKey(
@@ -271,14 +351,149 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.byKey(const ValueKey(DocumentId('台版-11'))), findsOneWidget);
-      expect(find.byKey(const ValueKey(DocumentId('日版-3'))), findsNothing);
+      expect(_volume('台版-11'), findsOneWidget);
+      expect(_volume('日版-3'), findsNothing);
       expect(catalog.entries, original);
       expect(opens, 0, reason: 'Changing styles or pages must not open comics');
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     },
   );
+
+  testWidgets(
+    'workspace metadata uses the existing series editor without opening a file',
+    (tester) async {
+      _viewport(tester, const Size(1200, 1000));
+      final original = [_entry(1), _entry(3, read: true)];
+      final catalog = MemoryLibraryCatalog(original);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      final opened = <DocumentId>[];
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: preferences,
+          openDocument: (id) async {
+            opened.add(id);
+            return _Pages(id);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is CNPosterCard && w.title == _title),
+      );
+      await _workspacePage(tester, SeriesWorkspacePage.metadata);
+      await _tap(tester, find.text('编辑资料'));
+      expect(find.text('编辑系列'), findsOneWidget);
+      expect(find.byType(Form), findsOneWidget);
+      const description = '把沿途的灯塔与相遇，写进新的作品简介。';
+      await tester.enterText(
+        find.widgetWithText(TextFormField, '简介（可选）'),
+        description,
+      );
+      await _tap(tester, find.widgetWithText(FilledButton, '保存'));
+      // The shared editor releases its controllers after the dialog animation.
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+
+      final edited = catalog.findSeries(_seriesId)!;
+      expect(edited.description, description);
+      expect(edited.title, _title);
+      expect(edited.author, original.first.series.author);
+      expect(
+        catalog.entries.map((entry) => entry.document.id),
+        original.map((entry) => entry.document.id),
+      );
+      expect(find.text('编辑资料'), findsOneWidget);
+      expect(find.textContaining(description), findsOneWidget);
+      expect(find.byType(SeriesCinematicHero), findsNothing);
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(opened, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('workspace notes open the original document and annotated page', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(1200, 1000));
+    final catalog = MemoryLibraryCatalog([
+      _entry(1, read: true),
+      _entry(3, read: true),
+      _entry(3, edition: '日版'),
+    ]);
+    final preferences = AppPreferencesStore()
+      ..setStartupPage(AppStartupPage.library)
+      ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+    addTearDown(preferences.dispose);
+    const documentId = DocumentId('台版-1');
+    const pageId = PageId('台版-1-12');
+    final note = Annotation(
+      id: 'workspace-original-page',
+      documentId: documentId,
+      pageId: pageId,
+      pageIndex: 12,
+      kind: AnnotationKind.pageNote,
+      body: '从作品记录回到当时作笔记的这一页。',
+      createdAt: DateTime.utc(2026, 11, 18),
+      updatedAt: DateTime.utc(2026, 11, 18),
+    );
+    final notes = MemoryAnnotationStore([note]);
+    final opened = <DocumentId>[];
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: catalog,
+        annotationStore: notes,
+        appPreferences: preferences,
+        openDocument: (id) async {
+          opened.add(id);
+          return _Pages(id);
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _tap(
+      tester,
+      find.byWidgetPredicate((w) => w is CNPosterCard && w.title == _title),
+    );
+    await _workspacePage(tester, SeriesWorkspacePage.activity);
+    expect(opened, isEmpty, reason: 'Listing notes must not open comic files');
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('series-note-workspace-original-page')),
+    );
+
+    expect(opened, [documentId]);
+    final reader = tester.widget<ComicReaderScreen>(
+      find.byType(ComicReaderScreen),
+    );
+    expect(reader.document.id, documentId);
+    expect(reader.initialPage, 12);
+    expect(reader.document.pageAt(reader.initialPage).id, pageId);
+    final retained = notes.forDocument(documentId).single;
+    expect(retained.id, note.id);
+    expect(retained.documentId, documentId);
+    expect(retained.pageId, pageId);
+    final progress = catalog.entries
+        .singleWhere((entry) => entry.document.id == documentId)
+        .progress!;
+    expect(progress.pageIndex, 7);
+    expect(
+      progress.pageId,
+      const PageId('台版-1-7'),
+      reason: 'Looking up a note must not replace the saved reading position',
+    );
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
 
   testWidgets(
     'media library enters the same series and resumes the same note source',

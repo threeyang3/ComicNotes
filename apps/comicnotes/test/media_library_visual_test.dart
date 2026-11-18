@@ -13,8 +13,15 @@ import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
+import 'package:comicnotes/features/library/series_workspace_metadata.dart';
+import 'package:comicnotes/features/library/series_workspace_notes.dart';
+import 'package:comicnotes/features/library/series_workspace_shell.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes/features/reviews/personal_review.dart';
+import 'package:comicnotes/features/reviews/personal_review_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -49,7 +56,7 @@ void main() {
     (ThemeMode.light, 'light'),
   ]) {
     testWidgets(
-      '$label cinematic detail renders the real series route',
+      '$label workspace renders four real pages without opening documents',
       (tester) async {
         final fixture = await _mount(tester, theme);
         await _tap(tester, find.text('媒体库'));
@@ -86,7 +93,7 @@ void main() {
         expect(fixture.openCount, 0);
         expect(fixture.metadata.calls, 0);
         expect(tester.takeException(), isNull);
-        await _capture(tester, fixture.boundary, 'series-cinematic-$label.png');
+        await _captureWorkspacePages(tester, fixture, '$label-wide');
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
@@ -145,14 +152,11 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(MediaLibraryScreen), findsOneWidget);
           await openSeries();
-          await _tap(tester, find.text('作品资料'));
           await _tap(
             tester,
-            find.ancestor(
-              of: find.text('作品背景…'),
-              matching: find.byWidgetPredicate(
-                (widget) => widget is PopupMenuItem<Object?>,
-              ),
+            find.descendant(
+              of: find.byType(SeriesWorkspaceShell),
+              matching: find.text('作品背景'),
             ),
           );
           expect(find.text('恢复自动'), findsOneWidget);
@@ -183,6 +187,22 @@ void main() {
           });
           expect(saved, isNull);
         }
+        if (theme == ThemeMode.light) {
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('series-workspace-page-metadata')),
+          );
+          await _settleCovers(tester, minimumCovers: 1);
+          expect(
+            find.byKey(const ValueKey('series-metadata-manage-background')),
+            findsOneWidget,
+          );
+          await _capture(
+            tester,
+            fixture.boundary,
+            'workspace-metadata-background-light.png',
+          );
+        }
         expect(
           fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,
           originalCover,
@@ -190,6 +210,53 @@ void main() {
         expect(fixture.openCount, 0);
         expect(fixture.metadata.calls, 0);
         expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  for (final (theme, size, scale, label) in [
+    (ThemeMode.light, const Size(520, 1000), 1.0, 'light-narrow'),
+    (ThemeMode.dark, const Size(520, 1000), 1.5, 'dark-narrow-large-text'),
+    (ThemeMode.light, const Size(1100, 1000), 2.0, 'light-wide-large-text'),
+  ]) {
+    testWidgets(
+      '$label workspace keeps all four pages reachable and within the window',
+      (tester) async {
+        final fixture = await _mount(tester, theme);
+        await _tap(tester, find.text('媒体库'));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('media-poster-preview-0')),
+        );
+        // Resize the actual open route so the sidebar-to-tabs transition and
+        // inherited platform text scaling are exercised together.
+        tester.view.physicalSize = size;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        expect(
+          MediaQuery.textScalerOf(
+            tester.element(find.byType(SeriesWorkspaceShell)),
+          ).scale(14),
+          closeTo(14 * scale, .01),
+        );
+        if (size.width < 800) {
+          expect(
+            find.byKey(const ValueKey('series-workspace-tabs')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('series-workspace-sidebar')),
+            findsNothing,
+          );
+        } else {
+          expect(
+            find.byKey(const ValueKey('series-workspace-sidebar')),
+            findsOneWidget,
+          );
+        }
+        await _captureWorkspacePages(tester, fixture, label);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
@@ -305,8 +372,11 @@ Future<_VisualFixture> _mount(
             ? '${directory.path}/documents'
             : null,
         catalog: fixture.catalog,
+        annotationStore: fixture.notes,
         sources: fixture.sources,
         appPreferences: fixture.preferences,
+        personalReviews: fixture.reviews,
+        readingStatistics: fixture.readingStatistics,
         openDocument: (id) async {
           fixture.openCount++;
           throw const ComicDocumentException(
@@ -327,7 +397,99 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
   await tester.pumpAndSettle();
 }
 
-Future<void> _settleCovers(WidgetTester tester) async {
+Future<void> _captureWorkspacePages(
+  WidgetTester tester,
+  _VisualFixture fixture,
+  String suffix,
+) async {
+  final originalDocuments = fixture.catalog.entries
+      .map((entry) => entry.document.id)
+      .toList();
+  for (final page in SeriesWorkspacePage.values) {
+    final navigation = find.byKey(
+      ValueKey('series-workspace-page-${page.name}'),
+    );
+    await _tap(tester, navigation);
+    await _settleCovers(
+      tester,
+      minimumCovers: page == SeriesWorkspacePage.activity ? 0 : 1,
+    );
+    expect(navigation.hitTestable(), findsOneWidget);
+    expect(find.byType(SeriesWorkspaceShell), findsOneWidget);
+    final bounds = tester.getRect(find.byType(SeriesWorkspaceShell));
+    final window = tester.view.physicalSize / tester.view.devicePixelRatio;
+    expect(bounds.left, greaterThanOrEqualTo(0));
+    expect(bounds.top, greaterThanOrEqualTo(0));
+    expect(bounds.right, lessThanOrEqualTo(window.width));
+    expect(bounds.bottom, lessThanOrEqualTo(window.height));
+    final resources = find.byKey(const ValueKey('series-resource-overview'));
+    final metadata = find.byKey(const ValueKey('series-metadata-local'));
+    final noteSearch = find.byKey(const ValueKey('series-notes-search'));
+    switch (page) {
+      case SeriesWorkspacePage.reading:
+        expect(find.byType(SeriesCinematicHero), findsOneWidget);
+        expect(find.byType(SeriesVolumeRail), findsOneWidget);
+        expect(find.textContaining('从北方的群山出发'), findsOneWidget);
+        expect(resources, findsNothing);
+        expect(metadata, findsNothing);
+        expect(noteSearch, findsNothing);
+        expect(
+          find.byKey(const ValueKey('series-volume-batch-tools')),
+          findsNothing,
+        );
+      case SeriesWorkspacePage.resources:
+        expect(find.byType(SeriesCinematicHero), findsNothing);
+        expect(find.byType(SeriesVolumeRail), findsNothing);
+        expect(resources, findsOneWidget);
+        expect(metadata, findsNothing);
+        expect(noteSearch, findsNothing);
+        expect(
+          find.byKey(const ValueKey('series-volume-batch-tools')),
+          findsOneWidget,
+        );
+      case SeriesWorkspacePage.metadata:
+        expect(find.byType(SeriesWorkspaceMetadata), findsOneWidget);
+        expect(metadata, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('series-metadata-references')),
+          findsOneWidget,
+        );
+        expect(find.text('编辑资料'), findsOneWidget);
+        expect(find.byType(SeriesCinematicHero), findsNothing);
+        expect(resources, findsNothing);
+        expect(noteSearch, findsNothing);
+      case SeriesWorkspacePage.activity:
+        expect(find.byType(SeriesWorkspaceNotes), findsOneWidget);
+        expect(noteSearch, findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('series-note-preview-note-lighthouse')),
+          findsOneWidget,
+        );
+        expect(find.text('3 小时 26 分钟'), findsOneWidget);
+        expect(find.byType(SeriesCinematicHero), findsNothing);
+        expect(resources, findsNothing);
+        expect(metadata, findsNothing);
+    }
+    expect(
+      fixture.openCount,
+      0,
+      reason: 'Switching to ${page.label} is read-only',
+    );
+    expect(fixture.metadata.calls, 0);
+    expect(tester.takeException(), isNull, reason: '$suffix / ${page.label}');
+    await _capture(
+      tester,
+      fixture.boundary,
+      'workspace-${page.name}-$suffix.png',
+    );
+  }
+  expect(
+    fixture.catalog.entries.map((entry) => entry.document.id),
+    originalDocuments,
+  );
+}
+
+Future<void> _settleCovers(WidgetTester tester, {int minimumCovers = 5}) async {
   // File reads and codec callbacks need real async time under widget tests.
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 120; attempt++) {
@@ -338,7 +500,7 @@ Future<void> _settleCovers(WidgetTester tester) async {
           .evaluate()
           .map((element) => element.renderObject);
       final covers = find.byType(ComicCover).evaluate().length;
-      if (covers >= 5 &&
+      if (covers >= minimumCovers &&
           images.length >= covers &&
           images.every(
             (image) => image is RenderImage && image.image != null,
@@ -484,6 +646,9 @@ class _VisualFixture {
   final GlobalKey boundary = GlobalKey();
   final AppPreferencesStore preferences = AppPreferencesStore();
   final _NoNetworkMetadata metadata = _NoNetworkMetadata();
+  final MemoryAnnotationStore notes = MemoryAnnotationStore();
+  final PersonalReviewStore reviews = PersonalReviewStore(null);
+  final ReadingStatisticsStore readingStatistics = ReadingStatisticsStore();
   late final SqliteLibraryCatalog catalog;
   late final DiscoveryStore store;
   late final SourcesController sources;
@@ -659,11 +824,79 @@ class _VisualFixture {
         catalog.setWantToRead(id, true);
       }
     }
+    const mainId = SeriesId('preview-0');
+    const mainDocument = DocumentId('preview-0-volume-3');
+    final savedAt = DateTime.utc(2026, 11, 18, 14);
+    for (final (id, page, title, body) in [
+      ('lighthouse', 83, '灯塔亮起的这一刻', '安静的留白让海风有了声音。想再看一遍这里的分镜。'),
+      ('letter', 46, '一封没有寄出的信', '回头看才发现，邮差一直替别人保存着自己的想念。'),
+    ]) {
+      notes.save(
+        Annotation(
+          id: 'preview-note-$id',
+          documentId: mainDocument,
+          pageId: '${mainDocument.value}-page-$page',
+          pageIndex: page,
+          publicationId: const PublicationId('preview-0-volume-3'),
+          source: const AnnotationSourceSnapshot(
+            seriesId: mainId,
+            seriesTitle: _mainTitle,
+            publicationTitle: '第 3 卷',
+            format: 'cbz',
+          ),
+          kind: AnnotationKind.pageNote,
+          title: title,
+          body: body,
+          createdAt: savedAt.subtract(Duration(minutes: 83 - page)),
+          updatedAt: savedAt.subtract(Duration(minutes: 83 - page)),
+        ),
+      );
+    }
+    notes.save(
+      Annotation(
+        id: 'preview-bookmark',
+        documentId: mainDocument,
+        pageId: '${mainDocument.value}-page-112',
+        pageIndex: 112,
+        kind: AnnotationKind.bookmark,
+        title: '下一次从这片海开始',
+        body: '',
+        createdAt: savedAt,
+        updatedAt: savedAt,
+      ),
+    );
+    reviews.save(
+      ReviewTarget.series(mainId),
+      rating: 9,
+      comment: '喜欢它缓慢而温柔的节奏。每一卷都像收到一封远方的来信。',
+      expectedRevision: 0,
+    );
+    readingStatistics.save(
+      ReadingTimeSession(
+        id: 'preview-reading-time',
+        localDay: '2026-11-18',
+        target: const ReadingActivityTarget(
+          documentId: 'preview-0-volume-3',
+          publicationId: 'preview-0-volume-3',
+          seriesId: 'preview-0',
+          documentTitle: '第 3 卷',
+          seriesTitle: _mainTitle,
+        ),
+        startedAt: savedAt.subtract(const Duration(hours: 3, minutes: 26)),
+        updatedAt: savedAt,
+        elapsedMilliseconds: const Duration(
+          hours: 3,
+          minutes: 26,
+        ).inMilliseconds,
+      ),
+    );
   }
 
   void dispose() {
     sources.dispose();
     preferences.dispose();
+    reviews.dispose();
+    readingStatistics.dispose();
     catalog.close();
   }
 }
