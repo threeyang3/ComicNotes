@@ -68,6 +68,8 @@ import 'series_volume_selection.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
 import 'series_cover_picker.dart';
+import 'series_background_picker.dart';
+import 'series_background_store.dart';
 import 'resizable_sidebar.dart';
 import 'library_sidebar.dart';
 import 'genre_tags_page.dart';
@@ -153,7 +155,8 @@ import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show ValueListenable, defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
 
 class LibraryScreen extends StatefulWidget {
@@ -2763,6 +2766,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     var fillingMangaTag = false;
     var fillingDirectoryEditions = false;
     var coverRefresh = 0;
+    final backgrounds = switch (widget.documentsDirectory) {
+      final directory? => SeriesBackgroundStore(
+        Directory(p.dirname(directory)),
+      ),
+      null => null,
+    };
+    final backgroundUri = ValueNotifier<Uri?>(null);
+    var backgroundClosed = false;
+    var choosingBackground = false;
+    if (backgrounds != null) {
+      unawaited(
+        backgrounds.load(summary.series.id).then((uri) {
+          if (!backgroundClosed) backgroundUri.value = uri;
+        }),
+      );
+    }
     _cancelReaderOpening();
     final route = PageRouteBuilder<({LibraryEntry entry, int? pageIndex})>(
       transitionDuration: Duration.zero,
@@ -2922,6 +2941,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       );
                       if (context.mounted && choice != null) {
                         _saveSeriesCover(fullSummary.series.id, choice.uri);
+                      }
+                    },
+              background: backgroundUri,
+              onManageSeriesBackground: backgrounds == null
+                  ? null
+                  : () async {
+                      if (choosingBackground) return;
+                      choosingBackground = true;
+                      try {
+                        final choice = await chooseSeriesBackground(
+                          context,
+                          seriesId: fullSummary.series.id,
+                          title: fullSummary.series.title,
+                          store: backgrounds,
+                          currentBackground: backgroundUri.value,
+                        );
+                        if (!backgroundClosed && choice != null) {
+                          backgroundUri.value = choice.uri;
+                        }
+                      } finally {
+                        choosingBackground = false;
                       }
                     },
               onCropSeriesCover:
@@ -3184,8 +3224,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     _seriesRoute = route;
-    final selected = await Navigator.of(context).push(route);
-    if (identical(_seriesRoute, route)) _seriesRoute = null;
+    ({LibraryEntry entry, int? pageIndex})? selected;
+    try {
+      selected = await Navigator.of(context).push(route);
+    } finally {
+      backgroundClosed = true;
+      backgroundUri.dispose();
+      await backgrounds?.dispose();
+      if (identical(_seriesRoute, route)) _seriesRoute = null;
+    }
     if (selected != null && mounted && navigation == _navigation) {
       await _openEntry(selected.entry, targetPageIndex: selected.pageIndex);
     }
@@ -5495,6 +5542,8 @@ class _SeriesDetailScreen extends StatelessWidget {
     this.onChooseSeriesCover,
     this.onCropSeriesCover,
     this.onResetSeriesCover,
+    this.background,
+    this.onManageSeriesBackground,
     this.onCropBookCover,
     this.onResetBookCover,
     required this.onMove,
@@ -5542,6 +5591,8 @@ class _SeriesDetailScreen extends StatelessWidget {
       onCropSeriesCover,
       onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
+  final ValueListenable<Uri?>? background;
+  final VoidCallback? onManageSeriesBackground;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
@@ -5623,9 +5674,14 @@ class _SeriesDetailScreen extends StatelessWidget {
           CupertinoIcons.arrow_counterclockwise,
           reset,
         ),
+      if (onManageSeriesBackground case final manage?)
+        LibraryMenuCommand('作品背景…', CupertinoIcons.photo_on_rectangle, manage),
     ];
-    void showCoverActions() =>
-        showLibraryActionPanel(context, title: '系列封面', commands: coverCommands);
+    void showCoverActions() => showLibraryActionPanel(
+      context,
+      title: onManageSeriesBackground == null ? '系列封面' : '封面与背景',
+      commands: coverCommands,
+    );
 
     List<PopupMenuEntry<LibraryMenuCommand>> workMenuItems(
       BuildContext menuContext,
@@ -5635,6 +5691,12 @@ class _SeriesDetailScreen extends StatelessWidget {
         CupertinoIcons.pencil,
         onEdit,
       ).item(menuContext),
+      if (onManageSeriesBackground case final manage?)
+        LibraryMenuCommand(
+          '作品背景…',
+          CupertinoIcons.photo_on_rectangle,
+          manage,
+        ).item(menuContext),
       if (summary.documents.isEmpty && coverCommands.isNotEmpty)
         LibraryMenuCommand(
           '系列封面…',
@@ -6093,6 +6155,23 @@ class _SeriesDetailScreen extends StatelessWidget {
                   ),
                 );
                 if (cinematic) {
+                  Widget cinematicHeader(Uri? backgroundUri) =>
+                      SeriesCinematicHero(
+                        summary: summary,
+                        covers: covers,
+                        coverRefresh: coverRefresh,
+                        backgroundUri: backgroundUri,
+                        header: headerContent,
+                        synopsis:
+                            description.isNotEmpty &&
+                                preferences.seriesDescriptionPosition ==
+                                    SeriesInfoPosition.aboveVolumes
+                            ? SeriesSynopsis(description: description)
+                            : null,
+                        onManageCover: coverCommands.isEmpty
+                            ? null
+                            : showCoverActions,
+                      );
                   return _SeriesDetailScrollView(
                     builder: (scrollController) => Align(
                       alignment: Alignment.topCenter,
@@ -6108,22 +6187,13 @@ class _SeriesDetailScreen extends StatelessWidget {
                                     : MediaQuery.paddingOf(context).top,
                               ),
                               sliver: SliverToBoxAdapter(
-                                child: SeriesCinematicHero(
-                                  summary: summary,
-                                  covers: covers,
-                                  coverRefresh: coverRefresh,
-                                  header: headerContent,
-                                  synopsis:
-                                      description.isNotEmpty &&
-                                          preferences
-                                                  .seriesDescriptionPosition ==
-                                              SeriesInfoPosition.aboveVolumes
-                                      ? SeriesSynopsis(description: description)
-                                      : null,
-                                  onManageCover: coverCommands.isEmpty
-                                      ? null
-                                      : showCoverActions,
-                                ),
+                                child: background == null
+                                    ? cinematicHeader(null)
+                                    : ValueListenableBuilder<Uri?>(
+                                        valueListenable: background!,
+                                        builder: (_, uri, _) =>
+                                            cinematicHeader(uri),
+                                      ),
                               ),
                             ),
                             SliverPadding(

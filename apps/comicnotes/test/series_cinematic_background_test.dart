@@ -148,6 +148,117 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a landscape background is independent of the complete cover', (
+    tester,
+  ) async {
+    _viewport(tester, 2);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-custom-background-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await dir.delete(recursive: true);
+    });
+    final files = (await tester.runAsync(() async {
+      final cover = await File(
+        '${dir.path}/cover.png',
+      ).writeAsBytes(_artworkBytes());
+      final landscape = img.fill(
+        img.Image(width: 1600, height: 900),
+        color: img.ColorRgb8(220, 150, 70),
+      );
+      final background = await File(
+        '${dir.path}/landscape.png',
+      ).writeAsBytes(img.encodePng(landscape));
+      return (cover, background);
+    }))!;
+    final summary = _summary(cover: files.$1.uri);
+    await tester.pumpWidget(_host(summary, backgroundUri: files.$2.uri));
+    await _waitForImages(tester);
+    final front = _image(tester, _foreground());
+    final back = _image(tester, _background());
+    expect(front.fit, BoxFit.contain);
+    expect(back.fit, BoxFit.cover);
+    expect(front.image!.width / front.image!.height, closeTo(2 / 3, .01));
+    expect(back.image!.width / back.image!.height, closeTo(16 / 9, .01));
+    expect(back.image!.width, lessThanOrEqualTo(1024));
+    expect(back.image!.height, lessThanOrEqualTo(768));
+    expect(back.image!.isCloneOf(front.image!), isFalse);
+    expect(summary.series.coverUri, files.$1.uri);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a missing custom background falls back to the selected cover', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-background-fallback-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await dir.delete(recursive: true);
+    });
+    final file = (await tester.runAsync(
+      () => File('${dir.path}/cover.png').writeAsBytes(_artworkBytes()),
+    ))!;
+    await tester.pumpWidget(
+      _host(
+        _summary(cover: file.uri),
+        backgroundUri: File('${dir.path}/missing.png').uri,
+      ),
+    );
+    await _waitForImages(tester);
+    expect(
+      _image(
+        tester,
+        _background(),
+      ).image!.isCloneOf(_image(tester, _foreground()).image!),
+      isTrue,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('custom artwork can render without a comic cover document', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-background-no-document-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await dir.delete(recursive: true);
+    });
+    final file = (await tester.runAsync(
+      () => File('${dir.path}/artwork.png').writeAsBytes(_artworkBytes()),
+    ))!;
+    await tester.pumpWidget(
+      _host(
+        SeriesSummary(
+          series: Series(id: const SeriesId('no-document'), title: '作品'),
+          publications: const [],
+          documents: const [],
+        ),
+        backgroundUri: file.uri,
+      ),
+    );
+    await tester.runAsync(() async {
+      for (var attempt = 0; attempt < 200; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await tester.pump();
+        if (find.byType(RawImage).evaluate().isNotEmpty &&
+            _image(tester, _background()).image != null) {
+          break;
+        }
+      }
+    });
+    expect(_foreground(), findsNothing);
+    expect(_image(tester, _background()).image, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final error in [null, '解析失败']) {
     testWidgets('decoration omits placeholder and preparation text ($error)', (
       tester,
@@ -183,25 +294,30 @@ void _viewport(WidgetTester tester, double ratio) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-Widget _host(SeriesSummary summary, {bool dark = false, CoverCache? covers}) =>
-    MaterialApp(
-      theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
-        platform: TargetPlatform.macOS,
-      ),
-      home: Scaffold(
-        body: SingleChildScrollView(
-          child: RepaintBoundary(
-            key: _boundaryKey,
-            child: SeriesCinematicHero(
-              summary: summary,
-              covers: covers,
-              header: const Text('作品名称与阅读操作'),
-              synopsis: const Text('完整漫画封面保留，背景只承担静态装饰。'),
-            ),
-          ),
+Widget _host(
+  SeriesSummary summary, {
+  bool dark = false,
+  CoverCache? covers,
+  Uri? backgroundUri,
+}) => MaterialApp(
+  theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+    platform: TargetPlatform.macOS,
+  ),
+  home: Scaffold(
+    body: SingleChildScrollView(
+      child: RepaintBoundary(
+        key: _boundaryKey,
+        child: SeriesCinematicHero(
+          summary: summary,
+          covers: covers,
+          backgroundUri: backgroundUri,
+          header: const Text('作品名称与阅读操作'),
+          synopsis: const Text('完整漫画封面保留，背景只承担静态装饰。'),
         ),
       ),
-    );
+    ),
+  ),
+);
 
 Finder _foreground() => find.byKey(const ValueKey('series-cinematic-artwork'));
 Finder _background() =>

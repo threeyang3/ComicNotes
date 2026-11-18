@@ -14,6 +14,8 @@
 | 在正在浏览的作品内切换 | 卷册工具栏的 **卷册显示设置 → 沉浸详情／经典详情** |
 | 调整沉浸详情的卷册封面尺寸 | 卷册工具栏的 **卷册显示设置**，选择画廊封面尺寸 |
 | 恢复原来的详情布局 | 同一入口选择 **经典详情** |
+| 设置独立作品背景 | 详情顶部 **作品资料 → 作品背景…**；也可从系列封面按钮打开 **封面与背景** 面板，再选 **作品背景…** |
+| 恢复自动作品背景 | 在 **作品背景…** 对话框中选择 **恢复自动** |
 | 打开媒体库 | 侧栏的 **媒体库** |
 | 调整媒体库海报大小 | 媒体库右上角的 **媒体库封面尺寸** |
 
@@ -25,7 +27,7 @@
 
 宽窗口将完整封面放在信息左侧，头部高度由封面与实际文字内容决定。封面保持原比例，横图可以自然缩短，极端长条图也限制在普通封面框的高度内。窄窗口或较大字号下，先呈现标题与阅读操作，再安排小封面和简介。
 
-头部同时将该作品的现有封面铺在内容后方，配合横向遮罩与底部渐隐形成背景效果。宽窗的信息区限制行宽，让右侧保留可见的作品图像；深浅主题分别使用对应背景色的遮罩。作为装饰的背景可以裁切放大，前景封面仍完整显示。缺图、准备中或失败时，装饰背景透明退场，状态提示只在原封面位置出现。
+头部默认将该作品的现有封面铺在内容后方，也可使用单独选取的作品背景，配合横向遮罩与底部渐隐形成背景效果。宽窗的信息区限制行宽，让右侧保留可见的作品图像；深浅主题分别使用对应背景色的遮罩。作为装饰的背景可以裁切放大，前景封面仍完整显示。自定义背景不可用时回退到当前系列封面；连封面也不可用时，装饰背景保持透明，状态提示只在原封面位置出现。
 
 作者、出版社、评分与资料链接集中在头部，沿用原来的作品资料面板，只呈现一份；下方保留阅读状态、标签及个人记录等内容。切换样式不建立另一套作品资料或加载流程。
 
@@ -36,6 +38,20 @@
 - **批量选择与卷册管理**沿用原入口及可用操作，包括已有的重命名、封面整理、下载和移除流程。
 - **简介与资源概览的位置**继续遵循设置，可置于卷册上方、下方或隐藏。
 - 深浅主题、文字大小和操作控件沿用应用设置与原有样式。
+
+## 设置自己的作品背景
+
+打开 **作品资料 → 作品背景…**，点击 **选取图片…**，选择不超过 40 MB 的 PNG、JPEG 或 WebP 图片。横图与竖图都可使用，导入保留原始比例，不强制裁成漫画封面比例；较大的图片会缩小到最长边不超过 **1600 像素**，保存为受管的静态图片。原文件保持不变，后续显示不再依赖原文件的位置。
+
+选取成功后立即保存并更新背景；取消文件选择或导入失败会保留原设置。对话框显示当前图片的完整比例；详情头部为铺满背景区域可以裁切显示，并继续使用遮罩保护文字。选择 **恢复自动** 后，重新使用当前系列封面作为背景。背景仅显示在 **沉浸详情**，经典详情的布局保持原样。
+
+这是按作品保存的**独立本机外观设置**，不会改动作品封面、卷册封面、作品元数据、阅读位置或个人记录。重新打开详情或应用后仍保留。自定义背景已纳入整库备份 v3 的导出与恢复；无效或缺失的背景记录会回退到自动封面，也不会阻断整库备份。**当前不随书库同步跨设备传送背景**，需要时可在另一设备单独设置。
+
+## 左侧栏与多页面布局提案
+
+本轮应用代码仍使用现有系列详情布局，没有加入系列内部的左侧栏或多页面切换。“阅读首页、卷册与资源、作品资料、笔记与记录”的分工通过[可交互网页提案](https://manjian-series-workspace-20261118.threeyang9.chatgpt.site/)另行审阅，待确认后再决定应用实现。网页提案中的页面重排与示例操作不代表当前安装版已经具备这些入口。
+
+自定义背景的实际 Flutter 截图、性能边界和回归验证见[本轮记录](../validation/custom-series-background-20261118.md)。
 
 ## 用媒体库找作品
 
@@ -60,13 +76,15 @@
 
 ## 性能与数据范围
 
-新增界面不启动额外的在线资料抓取、来源全库扫描或后台任务。详情只使用原系列封面，现有封面缺失时仍按原 `ComicCover` 流程取得封面；实际阅读、下载和手动匹配资料继续遵循各自原有流程。
+新增界面不启动额外的在线资料抓取、来源全库扫描或后台任务。自动背景使用原系列封面，现有封面缺失时仍按原 `ComicCover` 流程取得封面；自定义背景只读取用户已导入的受管图片。实际阅读、下载和手动匹配资料继续遵循各自原有流程。
 
 | 范围 | 当前实现 |
 | --- | --- |
 | 封面与海报 | 复用 `ComicCover` 和原封面缓存；图片按显示尺寸分桶解码，既有解码上限为 1024 × 1536 像素 |
-| 详情头部 | 完整前景封面与装饰背景共用封面来源任务和同尺寸分桶的解码缓存；背景用静态缩放和渐变绘制，头部仍按实际内容决定高度 |
-| 背景开销 | 不单独抓取背景图、不按整窗尺寸重新解码，没有新增毛玻璃模糊、动态取色或持续动画；缺图时不显示放大的占位文字 |
+| 自动作品背景 | 与完整前景封面共用封面来源任务和同尺寸分桶的解码缓存，继续复用已解码图像 |
+| 自定义作品背景 | 导入时最长边不超过 1600 像素；详情显示使用独立图片解码，宽高固定限制在 **1024 × 768 像素**内，不随窗口尺寸或 DPR 增大；这是额外的有界图片开销 |
+| 详情头部绘制 | 两种背景都使用静态缩放和渐变；头部仍按实际内容决定高度，不为背景增加固定大横幅 |
+| 背景加载与切换 | 不单独在线抓取背景图，没有新增毛玻璃模糊、动态取色或持续动画；进入详情只读取当前作品的小型外观记录，切换背景只更新头部，不重刷整库 |
 | 作品资料 | 复用原资料面板，头部和下方不会重复构建同一份资料区域 |
 | 媒体库网格 | 使用懒构建网格，按可见区域及附近缓存范围创建海报卡片 |
 | 横向卷册 | 只处理当前分页，使用懒构建横排，不一次构建全系列所有卷册 |
@@ -77,9 +95,11 @@
 
 这些是实现约束，不代表已经测得某台设备的耗时、帧率或总内存。首次显示封面、馆藏规模和原来源速度仍会影响实际体验。
 
-可核对的实现：[详情布局](../../apps/comicnotes/lib/features/library/series_cinematic_hero.dart)、[封面解码](../../apps/comicnotes/lib/features/covers/cover_image.dart)、[横向卷册](../../apps/comicnotes/lib/features/library/series_volume_rail.dart)、[媒体库](../../apps/comicnotes/lib/features/library/media_library_screen.dart)、[筛选索引](../../apps/comicnotes/lib/features/library/media_library_filter.dart)、[本地资料快照](../../apps/comicnotes/lib/features/library/media_library_snapshot.dart)、[数据变更观察](../../packages/comicnotes_database/lib/src/library_browse_observer.dart)、[元资料批量读取](../../apps/comicnotes/lib/features/discovery/discovery_store.dart)。
+可核对的实现：[详情布局](../../apps/comicnotes/lib/features/library/series_cinematic_hero.dart)、[背景选择](../../apps/comicnotes/lib/features/library/series_background_picker.dart)、[背景保存与有界导入](../../apps/comicnotes/lib/features/library/series_background_store.dart)、[整库备份](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[封面解码](../../apps/comicnotes/lib/features/covers/cover_image.dart)、[横向卷册](../../apps/comicnotes/lib/features/library/series_volume_rail.dart)、[媒体库](../../apps/comicnotes/lib/features/library/media_library_screen.dart)、[筛选索引](../../apps/comicnotes/lib/features/library/media_library_filter.dart)、[本地资料快照](../../apps/comicnotes/lib/features/library/media_library_snapshot.dart)、[数据变更观察](../../packages/comicnotes_database/lib/src/library_browse_observer.dart)、[元资料批量读取](../../apps/comicnotes/lib/features/discovery/discovery_store.dart)。
 
 ## 界面预览
+
+以下为使用自动封面背景的现有应用界面及独立主页、媒体库截图；左侧栏多页面提案另行展示。
 
 ![沉浸详情：作品图像背景、完整漫画封面、续读位置与卷册阅读状态](../validation/series-background-and-home-20261118/series-cinematic-dark.png)
 
@@ -87,4 +107,4 @@
 
 ![媒体库：本地分类筛选、完整海报与封面下方的阅读操作](../validation/media-library-review-20261118/media-library-light.png)
 
-截图来自隔离的演示书库，封面为原创几何图案，用于展示实际 Flutter 组件布局；不作为实机性能测量结果。背景与主页的核对见[本轮专项记录](../validation/series-background-and-home-20261118.md)，此前的性能与布局审查见[第二轮记录](../validation/media-library-review-20261118.md)。旧版式截图与当时的验证范围保留在[第一轮记录](../validation/media-library-styles-20261118.md)。
+截图来自隔离的演示书库，封面为原创几何图案，用于展示实际 Flutter 组件布局；不作为实机性能测量结果。自动背景与主页的核对见[专项记录](../validation/series-background-and-home-20261118.md)，此前的性能与布局审查见[第二轮记录](../validation/media-library-review-20261118.md)。旧版式截图与当时的验证范围保留在[第一轮记录](../validation/media-library-styles-20261118.md)。

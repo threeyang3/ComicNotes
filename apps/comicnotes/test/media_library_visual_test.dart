@@ -9,6 +9,7 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
+import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
@@ -86,6 +87,109 @@ void main() {
         expect(fixture.metadata.calls, 0);
         expect(tester.takeException(), isNull);
         await _capture(tester, fixture.boundary, 'series-cinematic-$label.png');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      '$label detail restores a separate landscape background without changing its cover',
+      (tester) async {
+        final fixture = await _mount(tester, theme, withCustomBackground: true);
+        final originalCover = fixture.catalog
+            .findSeries(const SeriesId('preview-0'))!
+            .coverUri;
+        await _tap(tester, find.text('媒体库'));
+        Future<void> openSeries() async {
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('media-poster-preview-0')),
+          );
+          await tester.runAsync(() async {
+            for (var attempt = 0; attempt < 100; attempt++) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+              await tester.pump();
+              if (tester
+                      .widget<SeriesCinematicHero>(
+                        find.byType(SeriesCinematicHero),
+                      )
+                      .backgroundUri !=
+                  null) {
+                return;
+              }
+            }
+          });
+          await _settleCovers(tester);
+          expect(
+            tester
+                .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+                .backgroundUri,
+            fixture.backgroundUri,
+          );
+        }
+
+        await openSeries();
+        expect(
+          fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,
+          originalCover,
+        );
+        await _capture(
+          tester,
+          fixture.boundary,
+          'series-custom-background-$label.png',
+        );
+
+        if (theme == ThemeMode.dark) {
+          // Close and reopen the real route: the preference must be restored
+          // from the series store rather than an in-memory route field.
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.byType(MediaLibraryScreen), findsOneWidget);
+          await openSeries();
+          await _tap(tester, find.text('作品资料'));
+          await _tap(
+            tester,
+            find.ancestor(
+              of: find.text('作品背景…'),
+              matching: find.byWidgetPredicate(
+                (widget) => widget is PopupMenuItem<Object?>,
+              ),
+            ),
+          );
+          expect(find.text('恢复自动'), findsOneWidget);
+          await tester.tap(find.text('恢复自动'));
+          await tester.runAsync(() async {
+            for (var attempt = 0; attempt < 200; attempt++) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+              // Advance the dialog's reverse transition as well as real I/O.
+              await tester.pump(const Duration(milliseconds: 16));
+              if (find.text('恢复自动').evaluate().isEmpty) return;
+            }
+            fail('The background reset did not complete');
+          });
+          await _settleCovers(tester);
+          expect(
+            tester
+                .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+                .backgroundUri,
+            isNull,
+          );
+          final saved = await tester.runAsync(() async {
+            final store = SeriesBackgroundStore(fixture.directory);
+            try {
+              return await store.load(const SeriesId('preview-0'));
+            } finally {
+              await store.dispose();
+            }
+          });
+          expect(saved, isNull);
+        }
+        expect(
+          fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,
+          originalCover,
+        );
+        expect(fixture.openCount, 0);
+        expect(fixture.metadata.calls, 0);
+        expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );
@@ -172,6 +276,7 @@ Future<_VisualFixture> _mount(
   WidgetTester tester,
   ThemeMode theme, {
   AppStartupPage startupPage = AppStartupPage.library,
+  bool withCustomBackground = false,
 }) async {
   tester.view.physicalSize = _captureSize;
   tester.view.devicePixelRatio = 1;
@@ -191,10 +296,14 @@ Future<_VisualFixture> _mount(
     PaintingBinding.instance.imageCache.clearLiveImages();
   });
   await tester.runAsync(fixture.seed);
+  if (withCustomBackground) await tester.runAsync(fixture.seedBackground);
   await tester.pumpWidget(
     RepaintBoundary(
       key: fixture.boundary,
       child: ComicNotesApp(
+        documentsDirectory: withCustomBackground
+            ? '${directory.path}/documents'
+            : null,
         catalog: fixture.catalog,
         sources: fixture.sources,
         appPreferences: fixture.preferences,
@@ -379,6 +488,64 @@ class _VisualFixture {
   late final DiscoveryStore store;
   late final SourcesController sources;
   int openCount = 0;
+  Uri? backgroundUri;
+
+  Future<void> seedBackground() async {
+    await Directory('${directory.path}/documents').create();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    const size = Size(1600, 900);
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = ui.Gradient.linear(Offset.zero, const Offset(0, 900), [
+          const Color(0xFF9DB9B2),
+          const Color(0xFF264F5B),
+        ]),
+    );
+    canvas.drawCircle(
+      const Offset(1260, 205),
+      84,
+      Paint()..color = const Color(0xFFF0D2A0),
+    );
+    for (var layer = 0; layer < 4; layer++) {
+      final base = 450.0 + layer * 115;
+      final mountain = Path()..moveTo(0, base);
+      for (var point = 0; point <= 8; point++) {
+        mountain.lineTo(
+          point * 240,
+          base - 130 + ((point + layer * 2) % 3) * 100,
+        );
+      }
+      mountain
+        ..lineTo(1600, 900)
+        ..lineTo(0, 900)
+        ..close();
+      canvas.drawPath(
+        mountain,
+        Paint()
+          ..color = Color.lerp(
+            const Color(0xFF80A6A3),
+            const Color(0xFF1D424D),
+            layer / 3,
+          )!,
+      );
+    }
+    final picture = recorder.endRecording();
+    final image = await picture.toImage(1600, 900);
+    final backgrounds = SeriesBackgroundStore(directory);
+    try {
+      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
+      backgroundUri = await backgrounds.importBytes(
+        const SeriesId('preview-0'),
+        bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
+      );
+    } finally {
+      await backgrounds.dispose();
+      image.dispose();
+      picture.dispose();
+    }
+  }
 
   Future<void> seed() async {
     const titles = [

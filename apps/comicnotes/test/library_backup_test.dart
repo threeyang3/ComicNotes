@@ -7,6 +7,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:crypto/crypto.dart';
 
@@ -285,6 +286,122 @@ void main() {
       isFalse,
     );
   });
+
+  test('custom series backgrounds survive backup and startup restore', () async {
+    const seriesId = SeriesId('wanted-series');
+    const assetName = '00000000-0000-4000-8000-000000000001.png';
+    final key = sha256.convert(utf8.encode(seriesId.value)).toString();
+    final relative = 'series_backgrounds/$key';
+    final directory = Directory('${data.path}/$relative')
+      ..createSync(recursive: true);
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=',
+    );
+    final asset = File('${directory.path}/$assetName')..writeAsBytesSync(bytes);
+    final manifest = File('${directory.path}/background.json')
+      ..writeAsStringSync(jsonEncode({'version': 1, 'asset': assetName}));
+    File('${asset.path}.pending').writeAsStringSync('partial image');
+    File(
+      '${manifest.path}.${assetName.substring(0, assetName.length - 4)}.pending',
+    ).writeAsStringSync('partial setting');
+    File(
+      '${directory.path}/00000000-0000-4000-8000-000000000002.png',
+    ).writeAsStringSync('unused previous image');
+
+    final backup = await service.create(destination.path);
+    final description = await service.inspect(backup);
+    final files = description['files'] as Map<String, String>;
+    expect(
+      files.keys,
+      containsAll(['$relative/background.json', '$relative/$assetName']),
+    );
+    expect(files.keys.where((name) => name.endsWith('.pending')), isEmpty);
+    await service.prepareRestore(backup);
+    directory.deleteSync(recursive: true);
+    database.dispose();
+    await service.applyPendingRestore();
+    database = sqlite3.open('${data.path}/comicnotes.sqlite');
+    final restored = SeriesBackgroundStore(data);
+    try {
+      expect(await restored.load(seriesId), asset.uri);
+      expect(await asset.readAsBytes(), bytes);
+    } finally {
+      await restored.dispose();
+    }
+    expect(
+      files.keys.where((name) => name.startsWith('series_backgrounds/')),
+      hasLength(2),
+    );
+  });
+
+  test('background assets cannot copy an external symbolic link', () async {
+    final key = sha256.convert(utf8.encode('wanted-series')).toString();
+    final directory = Directory('${data.path}/series_backgrounds/$key')
+      ..createSync(recursive: true);
+    final outside = File('${root.path}/outside.png')
+      ..writeAsStringSync('outside image');
+    Link(
+      '${directory.path}/00000000-0000-4000-8000-000000000001.png',
+    ).createSync(outside.path);
+    File('${directory.path}/background.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'asset': '00000000-0000-4000-8000-000000000001.png',
+      }),
+    );
+    await expectLater(service.create(destination.path), throwsStateError);
+    expect(destination.listSync(), isEmpty);
+    expect(outside.readAsStringSync(), 'outside image');
+    expectLiveLibraryUnchanged();
+  });
+
+  for (final broken in ['missing image', 'invalid settings']) {
+    test(
+      'optional background $broken does not prevent a library backup',
+      () async {
+        final key = sha256.convert(utf8.encode('wanted-series')).toString();
+        final directory = Directory('${data.path}/series_backgrounds/$key')
+          ..createSync(recursive: true);
+        File('${directory.path}/background.json').writeAsStringSync(
+          broken == 'missing image'
+              ? jsonEncode({
+                  'version': 1,
+                  'asset': '00000000-0000-4000-8000-000000000001.png',
+                })
+              : '{invalid',
+        );
+        final backup = await service.create(destination.path);
+        final manifest = await service.inspect(backup);
+        expect(
+          (manifest['files'] as Map<String, String>).keys.where(
+            (name) => name.startsWith('series_backgrounds/'),
+          ),
+          isEmpty,
+        );
+        expectLiveLibraryUnchanged();
+      },
+    );
+  }
+
+  for (final unsupported in ['background.json.pending', 'unmanaged.txt']) {
+    test('restore rejects uncommitted background path $unsupported', () async {
+      final backup = await service.create(destination.path);
+      final key = sha256.convert(utf8.encode('wanted-series')).toString();
+      final relative = 'series_backgrounds/$key/$unsupported';
+      final addition = File('$backup/$relative');
+      addition.parent.createSync(recursive: true);
+      addition.writeAsStringSync('unexpected file');
+      final manifestFile = File('$backup/backup.json');
+      final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+      (manifest['files'] as Map)[relative] = sha256
+          .convert(addition.readAsBytesSync())
+          .toString();
+      manifestFile.writeAsStringSync(jsonEncode(manifest));
+      await expectLater(service.prepareRestore(backup), throwsFormatException);
+      expect(service.hasPendingRestore, isFalse);
+      expectLiveLibraryUnchanged();
+    });
+  }
 
   test(
     'full backup restores sync identity and only the Agent enable flag',
