@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../companions/companion_dialog.dart';
 import '../folders/folder_settings_scope.dart';
 import '../translation/translation_settings.dart';
+import '../translation/translation_settings_scope.dart';
 import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_presentation.dart';
@@ -40,6 +41,7 @@ Future<EditorialResult?> showEditorialDialog(
     startInMetadata: startInMetadata,
     translationSettings:
         translationSettings ??
+        TranslationSettingsScope.maybeOf(context) ??
         TranslationSettingsStore.forPreferencesFile(
           FolderSettingsScope.maybeOf(context)?.store.file,
         ),

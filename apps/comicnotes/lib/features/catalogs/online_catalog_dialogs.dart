@@ -11,15 +11,86 @@ Future<CatalogConnection?> showCatalogConnectionDialog(
   BuildContext context,
   OnlineCatalogService service, {
   CatalogConnection? existing,
+  bool browseOnSave = true,
 }) => showDialog<CatalogConnection>(
   context: context,
-  builder: (_) => _ConnectionDialog(service: service, existing: existing),
+  builder: (_) => _ConnectionDialog(
+    service: service,
+    existing: existing,
+    browseOnSave: browseOnSave,
+  ),
 );
 
+Future<bool?> showRenameCatalogConnectionDialog(
+  BuildContext context,
+  OnlineCatalogService service,
+  CatalogConnection connection,
+) {
+  var name = connection.name;
+  String? error;
+  return showDialog<bool>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => CNDialog(
+        title: const Text('修改连接名称'),
+        content: TextFormField(
+          initialValue: connection.name,
+          autofocus: true,
+          maxLength: 120,
+          decoration: InputDecoration(labelText: '名称', errorText: error),
+          onChanged: (value) => name = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              try {
+                service.renameConnection(connection, name);
+                Navigator.pop(context, true);
+              } catch (problem) {
+                setState(() => error = sourceMessage(problem));
+              }
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<bool> confirmCatalogDisconnect(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (context) => CNDialog(
+        title: const Text('断开在线书库？'),
+        content: const Text('清除此连接的登录和在线会话。收藏、进度、笔记及已完成的离线文件会保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('断开连接'),
+          ),
+        ],
+      ),
+    ) ??
+    false;
+
 class _ConnectionDialog extends StatefulWidget {
-  const _ConnectionDialog({required this.service, this.existing});
+  const _ConnectionDialog({
+    required this.service,
+    required this.browseOnSave,
+    this.existing,
+  });
   final OnlineCatalogService service;
   final CatalogConnection? existing;
+  final bool browseOnSave;
   @override
   State<_ConnectionDialog> createState() => _ConnectionDialogState();
 }
@@ -84,7 +155,14 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: CNDialog(
-      title: Text(widget.existing == null ? '添加在线书库' : '重新连接原账号'),
+      title: Text(switch (widget.existing) {
+        null => '添加在线书库',
+        final existing
+            when !widget.browseOnSave &&
+                widget.service.store.isConnected(existing.id) =>
+          '更新登录凭据',
+        _ => '重新连接原账号',
+      }),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -168,7 +246,9 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
         ),
         FilledButton(
           onPressed: _saving ? null : _save,
-          child: Text(_saving ? '正在保存…' : '保存并浏览'),
+          child: Text(
+            _saving ? '正在保存…' : (widget.browseOnSave ? '保存并浏览' : '保存'),
+          ),
         ),
       ],
     ),

@@ -22,9 +22,13 @@ import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
+import '../translation/translation_settings.dart';
+import '../translation/translation_settings_actions.dart';
+import '../translation/translation_settings_scope.dart';
 import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
 import '../catalogs/online_catalog_dialogs.dart';
+import '../catalogs/online_catalog_connections_dialog.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -272,6 +276,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _standaloneTranslationSettings =
+      TranslationSettingsStore.forPreferencesFile(_readerPreferences.file);
+  TranslationSettingsStore get _translationSettings =>
+      TranslationSettingsScope.maybeOf(context) ??
+      _standaloneTranslationSettings;
+
+  Future<void> _openDeepLSettings() =>
+      editDeepLTranslationSettings(context, _translationSettings);
+
+  Future<void> _openAiTranslationSettings() =>
+      editAiTranslationSettings(context, _translationSettings);
+
+  Future<void> _manageOpdsConnections() async {
+    final service = OnlineCatalogService.maybeOf(_catalog);
+    if (service != null) await showOnlineCatalogConnections(context, service);
+  }
+
   late final _appPreferences =
       widget.appPreferences ??
       AppPreferencesStore(
@@ -455,6 +476,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _bangumi!,
                 parentSettings: true,
               ),
+        onDeepLSettings: _openDeepLSettings,
+        onAiTranslationSettings: _openAiTranslationSettings,
+        onOpdsConnections: OnlineCatalogService.maybeOf(_catalog) == null
+            ? null
+            : _manageOpdsConnections,
         onKindle: _kindleAvailable
             ? () => showKindleSettings(_kindleMail, parentSettings: true)
             : null,
@@ -1459,6 +1485,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         statusChanges: _settingsStatusChanges,
                         onAccounts: widget.onAccounts,
                         onBangumi: _bangumi == null ? null : _openBangumi,
+                        onDeepLSettings: _openDeepLSettings,
+                        onAiTranslationSettings: _openAiTranslationSettings,
+                        onOpdsConnections:
+                            OnlineCatalogService.maybeOf(_catalog) == null
+                            ? null
+                            : _manageOpdsConnections,
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),

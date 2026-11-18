@@ -92,58 +92,15 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       return;
     }
     if (action == 'rename') {
-      final name = TextEditingController(text: connection.name);
-      try {
-        final result = await showDialog<bool>(
-          context: context,
-          builder: (context) => CNDialog(
-            title: const Text('修改连接名称'),
-            content: TextField(
-              controller: name,
-              autofocus: true,
-              maxLength: 120,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context, false),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('保存'),
-              ),
-            ],
-          ),
-        );
-        if (result == true && mounted) {
-          widget.service.renameConnection(connection, name.text);
-          setState(() {});
-        }
-      } catch (problem) {
-        _notice(sourceMessage(problem));
-      } finally {
-        name.dispose();
-      }
+      final renamed = await showRenameCatalogConnectionDialog(
+        context,
+        widget.service,
+        connection,
+      );
+      if (renamed == true && mounted) setState(() {});
       return;
     }
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('断开在线书库？'),
-        content: const Text('清除此连接的登录和在线会话。收藏、进度、笔记及已完成的离线文件会保留。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('断开连接'),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true || !mounted) return;
+    if (!await confirmCatalogDisconnect(context) || !mounted) return;
     try {
       await widget.service.disconnect(connection);
     } catch (problem) {

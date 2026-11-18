@@ -3,6 +3,7 @@ import '../notes/note_attachments.dart';
 import '../translation/translation_dialog.dart';
 import '../translation/translation_session.dart';
 import '../translation/translation_settings.dart';
+import '../translation/translation_settings_scope.dart';
 import '../editorial/editorial_dialog.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_session.dart';
@@ -1148,9 +1149,11 @@ class ReaderLauncher {
         onTranslate: catalog is SqliteLibraryCatalog
             ? (request) async {
                 if (!isCurrentVolume() || !request.isCurrent()) return;
-                final settings = TranslationSettingsStore.forPreferencesFile(
-                  preferences?.file,
-                );
+                final settings =
+                    TranslationSettingsScope.maybeOf(context) ??
+                    TranslationSettingsStore.forPreferencesFile(
+                      preferences?.file,
+                    );
                 final session = ReaderTranslationSession(
                   request: request,
                   store: (catalog as SqliteLibraryCatalog).translations,
@@ -1206,6 +1209,7 @@ class ReaderLauncher {
                     pageIndex: page,
                     quarterTurns: turns,
                     translationSettings:
+                        TranslationSettingsScope.maybeOf(context) ??
                         TranslationSettingsStore.forPreferencesFile(
                           preferences?.file,
                         ),

@@ -361,7 +361,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       result(nil)
     }
     let settingsChannel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: flutterViewController.engine.binaryMessenger)
-    settingsWindow = ManjianSettingsWindow(channel: settingsChannel)
+    settingsWindow = ManjianSettingsWindow(channel: settingsChannel) { [weak self] in
+      self?.showLibrary()
+    }
     settingsChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: Any] ?? [:]
