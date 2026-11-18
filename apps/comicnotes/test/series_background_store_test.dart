@@ -86,7 +86,7 @@ void main() {
     );
     final legacy = await store.loadSelection(first);
     expect(legacy.mode, SeriesBackgroundMode.image);
-    expect(legacy.settings, const SeriesBackgroundSettings());
+    expect(legacy.settings, SeriesBackgroundSettings.legacy);
     expect(legacy.source, isNull);
 
     const settings = SeriesBackgroundSettings(focalX: -1, focalY: 1);

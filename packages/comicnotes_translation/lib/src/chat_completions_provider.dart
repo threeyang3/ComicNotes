@@ -136,7 +136,9 @@ final class ChatCompletionsTranslationProvider
   static const explanationPromptVersion = 'ja-reading-explanation-v1';
   static const maximumPageItems = 256;
   static const maximumPageCharacters = 64000;
-  static const maximumItemCharacters = 8000;
+  static const maximumItemCharacters =
+      JapaneseLookupRequest.maximumTranslationCharacters;
+  static const maximumTranslatedItemCharacters = 16000;
   static const maximumBatchItems = 24;
   static const maximumBatchCharacters = 12000;
   static const maximumRequestBytes = 256 * 1024;
@@ -433,7 +435,7 @@ final class ChatCompletionsTranslationProvider
         if (!expected.contains(id) ||
             result.containsKey(id) ||
             text.isEmpty ||
-            text.length > maximumItemCharacters * 2) {
+            text.length > maximumTranslatedItemCharacters) {
           throw const FormatException();
         }
         result[id] = text;

@@ -9,6 +9,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
+import '../light_novel/light_novel_store.dart';
 import '../automation/agent_credential_store.dart';
 import '../library/series_background_selection.dart';
 
@@ -32,6 +33,10 @@ class LibraryBackup {
     _databaseFile,
     'reader-preferences.json',
     'app-preferences.json',
+    // Comic and EPUB readers share these provider/model/prompt preferences.
+    // API credentials stay in Keychain and are never part of this file.
+    'translation-settings.json',
+    LightNovelStore.fileName,
     SavedNoteViews.fileName,
     NotePublicationStore.fileName,
     'sidebar-width.txt',

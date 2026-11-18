@@ -460,6 +460,8 @@ class _BookDetails {
     final progress = entry.progress;
     final page = progress == null ? null : progress.pageIndex + 1;
     final pageCount = document.pageCount;
+    final reflowable = document.isReflowableEpub;
+    final unit = reflowable ? '节' : '页';
     final source = switch (entry.replica?.kind) {
       DocumentReplicaKind.remote => '网盘副本',
       DocumentReplicaKind.local
@@ -493,7 +495,10 @@ class _BookDetails {
         fields: [
           ('位置', source),
           ('格式', document.format.name.toUpperCase()),
-          ('页数', pageCount > 0 ? '$pageCount 页' : null),
+          (
+            reflowable ? '内容节数' : '页数',
+            pageCount > 0 ? '$pageCount $unit' : null,
+          ),
           ('文件大小', _fileSize(document.expectedRemoteSize)),
           (
             '目录',
@@ -536,8 +541,8 @@ class _BookDetails {
               page == null
                   ? null
                   : pageCount > 0
-                  ? '第 ${math.min(page, pageCount)} / $pageCount 页'
-                  : '第 $page 页',
+                  ? '第 ${math.min(page, pageCount)} / $pageCount $unit'
+                  : '第 $page $unit',
             ),
             ('最近阅读', _date(progress?.updatedAt.toLocal())),
             ('入库日期', _date(document.createdAt.toLocal())),

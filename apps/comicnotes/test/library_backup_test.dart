@@ -7,6 +7,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/light_novel/light_novel_store.dart';
 import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
@@ -274,6 +275,70 @@ void main() {
       expect(await service.applyPendingRestore(), isNull);
     },
   );
+  test(
+    'full backup restores optional novel editions, notes and disabled state',
+    () async {
+      final file = File('${data.path}/${LightNovelStore.fileName}');
+      final novels = LightNovelStore(file: file)..install();
+      const seriesId = SeriesId('wanted-series');
+      const publicationId = PublicationId('publication');
+      const documentId = DocumentId('doc');
+      novels.classifySeries(seriesId);
+      novels.saveEdition(
+        const LightNovelEdition(
+          seriesId: seriesId,
+          publicationId: publicationId,
+          documentId: documentId,
+          language: 'zh-Hans',
+          kind: LightNovelEditionKind.fanTranslation,
+          translator: '测试译组',
+          extras: '电子特典',
+        ),
+      );
+      final note = novels.addNote(
+        seriesId: seriesId,
+        publicationId: publicationId,
+        anchor: const LightNovelTextAnchor(
+          documentId: documentId,
+          fingerprint: 'epub-text-v1:backup',
+          href: 'OPS/chapter.xhtml',
+          cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:8)',
+          quote: '备份中的合成原文',
+        ),
+        kind: LightNovelNoteKind.note,
+        body: '恢复后应保留的文字笔记',
+        tags: const ['伏笔'],
+      );
+      novels.disable();
+      final saved = novels.toJson();
+      novels.dispose();
+      final backup = await service.create(destination.path);
+      final manifest =
+          jsonDecode(File('$backup/backup.json').readAsStringSync()) as Map;
+      expect(
+        (manifest['files'] as Map).containsKey(LightNovelStore.fileName),
+        isTrue,
+      );
+      file.writeAsStringSync('{}');
+      await service.prepareRestore(backup);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = LightNovelStore(file: file);
+      try {
+        expect(restored.toJson(), saved);
+        expect(restored.enabled, isFalse);
+        expect(restored.installed, isTrue);
+        restored.enable();
+        expect(restored.editionFor(documentId)?.translator, '测试译组');
+        expect(restored.noteFor(note.id)?.anchor.quote, '备份中的合成原文');
+        expect(restored.noteFor(note.id)?.body, '恢复后应保留的文字笔记');
+      } finally {
+        restored.dispose();
+      }
+    },
+  );
+
   test('tampered backup is rejected before live data is touched', () async {
     final backup = await service.create(destination.path);
     File('$backup/documents/book.cbz').writeAsStringSync('tampered');

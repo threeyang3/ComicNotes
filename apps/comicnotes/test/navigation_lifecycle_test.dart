@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -190,7 +191,13 @@ void main() {
         await tester.tap(find.text('全部').first);
         await tester.pumpAndSettle();
         Future<void> clickVolume(String name) async {
-          await tester.tap(find.text('Series $name'));
+          // The opening indicator can overlap the caption in a compact grid.
+          await tester.tap(
+            find.byWidgetPredicate(
+              (widget) =>
+                  widget is ComicCover && widget.title == 'Series $name',
+            ),
+          );
           await tester.pumpAndSettle();
           await tester.tap(find.widgetWithText(ListTile, name));
           await tester.pumpAndSettle();

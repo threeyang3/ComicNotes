@@ -8,9 +8,10 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/series_web_link.dart';
+import '../covers/cover_crop_dialog.dart';
 import 'series_artwork_catalog.dart';
 import 'series_artwork_search.dart';
-import 'series_background_artwork.dart';
+import 'series_backdrop.dart';
 import 'series_background_selection.dart';
 import 'series_background_store.dart';
 
@@ -21,8 +22,8 @@ class SeriesBackgroundChoice {
   Uri? get uri => selection.uri;
 }
 
-/// Builds the reading overview at its real content width and natural height.
-/// The dialog scales that complete overview down, preserving its crop and mask.
+/// Builds the reading preview at the viewport's actual dimensions.
+/// The dialog scales it down while preserving the artwork's framing.
 typedef SeriesBackgroundPreviewBuilder =
     Widget Function(
       BuildContext context,
@@ -38,6 +39,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   required Uri? currentBackground,
   SeriesBackgroundSelection? currentSelection,
   SeriesBackgroundPreviewBuilder? previewBuilder,
+  Future<Uint8List> Function()? loadCover,
   Future<XFile?> Function()? pickImage,
   SeriesArtworkCatalog Function()? catalogFactory,
 }) => showDialog<SeriesBackgroundChoice>(
@@ -54,7 +56,11 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
               ? SeriesBackgroundMode.automatic
               : SeriesBackgroundMode.image,
           uri: currentBackground,
+          settings: currentBackground == null
+              ? const SeriesBackgroundSettings()
+              : SeriesBackgroundSettings.legacy,
         ),
+    loadCover: loadCover,
     pickImage: pickImage ?? _pickImage,
     previewBuilder: previewBuilder,
     catalogFactory: catalogFactory,
@@ -84,6 +90,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
     required this.current,
     required this.pickImage,
     this.previewBuilder,
+    this.loadCover,
     this.catalogFactory,
   });
   final SeriesId seriesId;
@@ -91,6 +98,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
   final SeriesBackgroundStore store;
   final SeriesBackgroundSelection current;
   final Future<XFile?> Function() pickImage;
+  final Future<Uint8List> Function()? loadCover;
   final SeriesBackgroundPreviewBuilder? previewBuilder;
   final SeriesArtworkCatalog Function()? catalogFactory;
 
@@ -130,6 +138,42 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       await _preview(await file.readAsBytes());
     } catch (error) {
       _showError(error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cropCover() async {
+    final loadCover = widget.loadCover;
+    if (_busy || loadCover == null) return;
+    setState(() {
+      _busy = true;
+      _selectionRevision++;
+      _error = null;
+    });
+    const settings = SeriesBackgroundSettings.legacy;
+    try {
+      final uri = await showCoverBackgroundCropDialog(
+        context,
+        title: widget.title,
+        loadOriginal: loadCover,
+        maxEdge: SeriesBackgroundStore.maxImageEdge,
+        saveBackground: (bytes) => widget.store.importBytes(
+          widget.seriesId,
+          bytes,
+          settings: settings,
+        ),
+      );
+      if (!mounted || uri == null) return;
+      Navigator.of(context).pop(
+        SeriesBackgroundChoice(
+          SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.image,
+            settings: settings,
+            uri: uri,
+          ),
+        ),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -370,6 +414,12 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                     icon: const Icon(Icons.photo_library_outlined, size: 17),
                     label: const Text('选取图片…'),
                   ),
+                  if (widget.loadCover != null)
+                    TextButton.icon(
+                      onPressed: _busy ? null : _cropCover,
+                      icon: const Icon(Icons.crop, size: 17),
+                      label: const Text('裁剪封面…'),
+                    ),
                   TextButton.icon(
                     onPressed: _busy
                         ? null
@@ -529,15 +579,11 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              SeriesBackgroundSurface(
+              SeriesBackdrop(
                 key: const ValueKey('series-background-preview'),
-                artwork: image && _hasImage
-                    ? SeriesBackgroundArtwork(
-                        uri: _bytes == null ? _draft.uri : null,
-                        bytes: _bytes,
-                        settings: _draft.settings,
-                      )
-                    : null,
+                textEdge: .65,
+                selection: _draft,
+                bytes: image ? _bytes : null,
               ),
               Padding(
                 padding: const EdgeInsets.all(20),

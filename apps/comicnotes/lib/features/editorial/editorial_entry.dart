@@ -116,7 +116,7 @@ Future<EditorialResult?> openLibraryEditorial(
         0,
         opened.pageCount - 1,
       ),
-      startInMetadata: startInMetadata,
+      startInMetadata: startInMetadata || current.document.isReflowableEpub,
     );
   } catch (error) {
     if (context.mounted) {

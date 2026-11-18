@@ -6,12 +6,12 @@ abstract final class TranslationPrompts {
   static const maximumCharacters = 8000;
 
   static const defaultTranslation =
-      '请把日语漫画文字忠实、自然地译为简体中文。保留人物口吻、敬语层次、'
-      '人名和有意义的拟声词，不补写画面中未提供的信息。遇到 OCR 错字或残句，'
+      '请把日语漫画或轻小说文字忠实、自然地译为简体中文。保留人物口吻、敬语层次、'
+      '人名和有意义的拟声词，不补写原文中未提供的信息。遇到 OCR 错字或残句，'
       '只在有充分依据时还原；不能确定时保留疑义，不编造剧情。';
 
   static const defaultExplanation =
-      '你是帮助中文读者阅读日语漫画的学习助手。请结合所提供的上下文，'
+      '你是帮助中文读者阅读日语漫画和轻小说的学习助手。请结合所提供的上下文，'
       '用简体中文解释选中的日语词语或句子。给出自然译文、适用的假名读音、'
       '辞书形和词性，简明讲解活用、助词、语气、省略与语境中的含义。'
       '适合时给出一个短日语例句及中文译文；例句应明确是学习示例。'
@@ -39,6 +39,7 @@ final class JapaneseLookupRequest {
 
   static const maximumTextCharacters = 1000;
   static const maximumContextCharacters = 8000;
+  static const maximumTranslationCharacters = 8192;
 
   final String text;
   final String context;
@@ -50,6 +51,20 @@ final class JapaneseLookupRequest {
       throw const TranslationFailure(
         'input',
         '请选择不超过 1000 字的词句，相关上下文不能超过 8000 字。',
+      );
+    }
+  }
+
+  /// A selected paragraph may be translated without requesting a word-by-word
+  /// explanation. The original selection is rejected when oversized, never
+  /// silently truncated or divided into independently billed requests.
+  void validateTranslation() {
+    if (text.trim().isEmpty ||
+        text.length > maximumTranslationCharacters ||
+        context.length > maximumContextCharacters) {
+      throw const TranslationFailure(
+        'input',
+        '请选择不超过 8192 字的正文，上下文最多 8000 字。原文不会被自动截断。',
       );
     }
   }

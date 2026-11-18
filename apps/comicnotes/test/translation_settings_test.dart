@@ -817,6 +817,151 @@ void main() {
       expect(reopened.value.engine.cacheKey, raw.engine.cacheKey);
     }
   });
+  test(
+    'reload preserves in-memory previews and refreshes an existing file-backed store',
+    () {
+      final memory = TranslationSettingsStore()..save(_configured);
+      memory.reload();
+      expect(memory.value.toJson(), _configured.toJson());
+
+      final file = _temporarySettings();
+      final first = TranslationSettingsStore(file: file)..save(_configured);
+      final second = TranslationSettingsStore(file: file);
+      final latest = _configured.copyWith(
+        provider: ReadingTranslationProvider.deepl,
+        endpoint: 'https://new.example/v1/chat/completions',
+        model: 'new-model',
+        translationPrompt: '新窗口的翻译提示词。',
+      );
+      second.save(latest);
+      expect(first.value.endpoint, _configured.endpoint);
+      first.reload();
+      expect(first.value.toJson(), latest.toJson());
+      expect(first.loadWarning, isNull);
+      file.deleteSync();
+      first.reload();
+      expect(first.value.toJson(), const TranslationSettings().toJson());
+      expect(first.loadWarning, isNull);
+    },
+  );
+
+  test(
+    'corrupt reload retains the last valid snapshot and reports repair warning',
+    () {
+      final file = _temporarySettings();
+      final settings = TranslationSettingsStore(file: file)..save(_configured);
+      file.writeAsStringSync('{broken');
+      settings.reload();
+      expect(settings.loadWarning, isNotNull);
+      expect(settings.value.toJson(), _configured.toJson());
+      expect(file.readAsStringSync(), '{broken');
+      settings.save(settings.value);
+      settings.reload();
+      expect(settings.loadWarning, isNull);
+      expect(settings.value.toJson(), _configured.toJson());
+    },
+  );
+
+  test(
+    'stale file-backed DeepL configuration starts from latest AI settings',
+    () async {
+      final file = _temporarySettings();
+      final first = TranslationSettingsStore(file: file)..save(_configured);
+      final second = TranslationSettingsStore(file: file);
+      final latest = _configured.copyWith(
+        endpoint: 'https://new.example/v1/chat/completions',
+        model: 'new-model',
+        translationPrompt: '新窗口的翻译提示词。',
+        explanationPrompt: '新窗口的讲解提示词。',
+      );
+      first.save(latest);
+      await configureDeepLService(
+        settings: second,
+        credentials: _Credentials(),
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+          apiKey: 'free-test-key:fx',
+        ),
+      );
+      final persisted = TranslationSettingsStore(file: file).value;
+      expect(
+        persisted.toJson(),
+        latest
+            .copyWith(deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint)
+            .toJson(),
+      );
+    },
+  );
+
+  test(
+    'AI save reloads other-window DeepL and provider changes after waiting for Keychain',
+    () async {
+      final file = _temporarySettings();
+      final first = TranslationSettingsStore(file: file)..save(_configured);
+      final second = TranslationSettingsStore(file: file);
+      final credentials = _Credentials()..pendingRead = Completer<String?>();
+      final pending = configureTranslationService(
+        settings: first,
+        credentials: credentials,
+        edit: _edit(_configured.copyWith(translationPrompt: '此窗口的显式修改。')),
+      );
+      await configureDeepLService(
+        settings: second,
+        credentials: _Credentials(),
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+          apiKey: 'free-test-key:fx',
+        ),
+      );
+      second.save(
+        second.value.copyWith(provider: ReadingTranslationProvider.deepl),
+      );
+      credentials.pendingRead!.complete('ai-test-key');
+      await pending;
+      final persisted = TranslationSettingsStore(file: file).value;
+      expect(persisted.provider, ReadingTranslationProvider.deepl);
+      expect(persisted.deeplEndpoint, DeepLTranslationProvider.freeApiEndpoint);
+      expect(persisted.translationPrompt, '此窗口的显式修改。');
+      expect(persisted.explanationPrompt, _configured.explanationPrompt);
+    },
+  );
+
+  test(
+    'DeepL save reloads another window AI configuration after waiting for Keychain',
+    () async {
+      final file = _temporarySettings();
+      final first = TranslationSettingsStore(file: file)..save(_configured);
+      final second = TranslationSettingsStore(file: file);
+      final credentials = _Credentials()..pendingRead = Completer<String?>();
+      final pending = configureDeepLService(
+        settings: first,
+        credentials: credentials,
+        edit: const DeepLTranslationConfiguration(
+          endpoint: DeepLTranslationProvider.freeApiEndpoint,
+        ),
+      );
+      final latest = _configured.copyWith(
+        endpoint: 'https://new.example/v1/chat/completions',
+        model: 'new-model',
+        translationPrompt: '新窗口的翻译提示词。',
+        explanationPrompt: '新窗口的讲解提示词。',
+      );
+      await configureTranslationService(
+        settings: second,
+        credentials: _Credentials(),
+        edit: _edit(latest, apiKey: 'new-ai-key'),
+      );
+      credentials.pendingRead!.complete('free-test-key:fx');
+      await pending;
+      final persisted = TranslationSettingsStore(file: file).value;
+      expect(
+        persisted.toJson(),
+        latest
+            .copyWith(deeplEndpoint: DeepLTranslationProvider.freeApiEndpoint)
+            .toJson(),
+      );
+    },
+  );
 }
 
 File _temporarySettings() {

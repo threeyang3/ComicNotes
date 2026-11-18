@@ -57,7 +57,7 @@ String sourceMessage(Object error) {
       'preparationChanged' => '当前阅读副本已改变，请重新打开；原资料保留。',
       'ambiguous' => '资料库中有多个匹配，需人工处理，未修改资料。',
       'seriesMissing' => '所选系列已不存在，请重新选择。',
-      'unsupported' => '请选择 CBZ、图片 EPUB、MOBI 或 PDF。',
+      'unsupported' => '请选择 CBZ、EPUB、MOBI 或 PDF。',
       _ => '添加未完成，请检查输入后重试。',
     };
   }

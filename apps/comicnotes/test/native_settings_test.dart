@@ -114,6 +114,39 @@ void main() {
     },
   );
 
+  test('native snapshot and action dispatch expose service settings', () async {
+    final opened = <String>[];
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+      onDeepLSettings: () => opened.add('deeplSettings'),
+      onAiTranslationSettings: () => opened.add('aiTranslationSettings'),
+      onOpdsConnections: () => opened.add('opdsConnections'),
+    );
+    expect(await controller!.show(), isTrue);
+    final snapshot = calls.single.arguments as Map;
+    final sections = (snapshot['sections'] as List).cast<Map>();
+    for (final (id, category, search) in [
+      ('deeplSettings', 'reading', 'DeepL'),
+      ('aiTranslationSettings', 'reading', 'DeepSeek'),
+      ('opdsConnections', 'accounts', 'OPDS'),
+    ]) {
+      expect(snapshot['actions'], containsPair(id, true));
+      final items = sections
+          .where((section) => section['category'] == category)
+          .expand((section) => (section['items'] as List).cast<Map>());
+      final item = items.singleWhere((item) => item['id'] == id);
+      expect(item['opensLibraryDialog'], isTrue);
+      expect('${item['title']} ${item['detail']}', contains(search));
+      await native('action', {'id': id});
+    }
+    expect(opened, [
+      'deeplSettings',
+      'aiTranslationSettings',
+      'opdsConnections',
+    ]);
+  });
+
   test('native presentation and reopen use current saved snapshots', () async {
     controller = NativeSettingsController(
       appPreferences: app,

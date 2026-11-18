@@ -71,7 +71,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   } on ComicDocumentFingerprintMismatch {
     rethrow;
   } catch (_) {
-    throw const ComicDocumentException('无法读取目标页面。');
+    throw const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。');
   }
   cancellation.throwIfCancelled();
   final provider = readerImageProvider(data, width: decodeWidth);
@@ -84,7 +84,9 @@ Future<MapEntry<int, Uint8List>> _preparePage(
     },
     onError: (_, _) {
       if (!decoded.isCompleted) {
-        decoded.completeError(const ComicDocumentException('无法显示目标页面。'));
+        decoded.completeError(
+          const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。'),
+        );
       }
     },
   );

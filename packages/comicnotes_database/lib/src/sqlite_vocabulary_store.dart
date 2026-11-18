@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'vocabulary_text_source.dart';
 
 /// A saved word or phrase and the passage in which the reader encountered it.
 /// AI explanations are editable text; source metadata is kept locally only.
@@ -27,6 +28,7 @@ final class VocabularyEntry {
     this.pageId,
     this.pageIndex,
     this.region,
+    this.textSource,
   });
 
   final String id;
@@ -43,6 +45,7 @@ final class VocabularyEntry {
   final String? pageId;
   final int? pageIndex;
   final NormalizedRect? region;
+  final VocabularyTextSource? textSource;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -72,6 +75,7 @@ final class VocabularyEntry {
     pageId: pageId,
     pageIndex: pageIndex,
     region: region,
+    textSource: textSource,
     createdAt: createdAt,
     updatedAt: updatedAt,
   );
@@ -104,6 +108,7 @@ final class SqliteVocabularyStore {
     String context = '',
     String? documentId,
     String? pageId,
+    VocabularyTextSource? textSource,
   }) {
     final normalizedTerm = term.trim();
     final normalizedContext = context.trim();
@@ -111,9 +116,18 @@ final class SqliteVocabularyStore {
         normalizedContext.length > maximumContextLength) {
       throw ArgumentError('Vocabulary search exceeds its limits');
     }
+    _validateTextSource(textSource, documentId: documentId, pageId: pageId);
     final rows = database.select(
       'SELECT * FROM reading_vocabulary WHERE lookup_key=?',
-      [_identityKey(normalizedTerm, normalizedContext, documentId, pageId)],
+      [
+        _identityKey(
+          normalizedTerm,
+          normalizedContext,
+          documentId,
+          pageId,
+          textSource,
+        ),
+      ],
     );
     return rows.isEmpty ? null : _read(rows.single);
   }
@@ -155,6 +169,7 @@ final class SqliteVocabularyStore {
     String? pageId,
     int? pageIndex,
     NormalizedRect? region,
+    VocabularyTextSource? textSource,
   }) {
     final now = DateTime.now().toUtc();
     final entry = VocabularyEntry(
@@ -172,6 +187,7 @@ final class SqliteVocabularyStore {
       pageId: pageId,
       pageIndex: pageIndex,
       region: region,
+      textSource: textSource,
       createdAt: now,
       updatedAt: now,
     );
@@ -181,8 +197,8 @@ final class SqliteVocabularyStore {
       '''INSERT INTO reading_vocabulary
       (id,lookup_key,term,context,translation,reading,dictionary_form,
        part_of_speech,explanation,example,notes,document_id,page_id,page_index,
-       region_json,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+       region_json,text_source_json,created_at,updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       ON CONFLICT(lookup_key) DO NOTHING''',
       [
         entry.id,
@@ -201,14 +217,25 @@ final class SqliteVocabularyStore {
 
   /// Explicit editing is the only operation that replaces saved study text.
   VocabularyEntry update(VocabularyEntry entry) {
-    final normalized = entry.copyWith(
-      term: entry.term.trim(),
-      context: entry.context.trim(),
-    );
-    _validate(normalized);
-    if (get(entry.id) == null) {
+    final existing = get(entry.id);
+    if (existing == null) {
       throw StateError('Vocabulary entry no longer exists');
     }
+    // Source positions and creation times are immutable even if a caller builds
+    // an entry manually instead of using copyWith. Editing a word cannot move
+    // its return target to a different book or revision.
+    final normalized = existing.copyWith(
+      term: entry.term.trim(),
+      context: entry.context.trim(),
+      translation: entry.translation,
+      reading: entry.reading,
+      dictionaryForm: entry.dictionaryForm,
+      partOfSpeech: entry.partOfSpeech,
+      explanation: entry.explanation,
+      example: entry.example,
+      notes: entry.notes,
+    );
+    _validate(normalized);
     final key = _lookupKey(normalized);
     final duplicate = database.select(
       'SELECT id FROM reading_vocabulary WHERE lookup_key=? AND id<>?',
@@ -221,7 +248,7 @@ final class SqliteVocabularyStore {
       '''UPDATE reading_vocabulary SET
       lookup_key=?,term=?,context=?,translation=?,reading=?,dictionary_form=?,
       part_of_speech=?,explanation=?,example=?,notes=?,document_id=?,page_id=?,
-      page_index=?,region_json=?,updated_at=? WHERE id=?''',
+      page_index=?,region_json=?,text_source_json=?,updated_at=? WHERE id=?''',
       [
         key,
         ..._fields(normalized),
@@ -250,18 +277,46 @@ final class SqliteVocabularyStore {
     entry.pageId,
     entry.pageIndex,
     entry.region == null ? null : jsonEncode(entry.region!.toJson()),
+    entry.textSource == null ? null : jsonEncode(entry.textSource!.toJson()),
   ];
 
-  static String _lookupKey(VocabularyEntry entry) =>
-      _identityKey(entry.term, entry.context, entry.documentId, entry.pageId);
+  static String _lookupKey(VocabularyEntry entry) => _identityKey(
+    entry.term,
+    entry.context,
+    entry.documentId,
+    entry.pageId,
+    entry.textSource,
+  );
 
   static String _identityKey(
     String term,
     String context,
     String? documentId,
     String? pageId,
+    VocabularyTextSource? textSource,
   ) => sha256
-      .convert(utf8.encode(jsonEncode([term, context, documentId, pageId])))
+      .convert(
+        utf8.encode(
+          jsonEncode(
+            textSource == null
+                // Preserve every pre-EPUB comic lookup key byte-for-byte.
+                ? [term, context, documentId, pageId]
+                : [
+                    'epub-v1',
+                    term,
+                    documentId,
+                    textSource.fingerprint,
+                    textSource.href,
+                    textSource.cfi,
+                    if (textSource.cfi == null) ...[
+                      textSource.quote,
+                      textSource.prefix,
+                      textSource.suffix,
+                    ],
+                  ],
+          ),
+        ),
+      )
       .toString();
 
   static void _validate(VocabularyEntry entry) {
@@ -281,6 +336,58 @@ final class SqliteVocabularyStore {
         (entry.pageId?.length ?? 0) > 1024 ||
         (entry.pageIndex != null && entry.pageIndex! < 0)) {
       throw ArgumentError('Vocabulary entry is empty or exceeds its limits');
+    }
+    _validateTextSource(
+      entry.textSource,
+      documentId: entry.documentId,
+      pageId: entry.pageId,
+      pageIndex: entry.pageIndex,
+      region: entry.region,
+    );
+  }
+
+  static void _validateTextSource(
+    VocabularyTextSource? source, {
+    required String? documentId,
+    String? pageId,
+    int? pageIndex,
+    NormalizedRect? region,
+  }) {
+    if (source == null) return;
+    source.validate();
+    if (documentId == null ||
+        documentId.trim().isEmpty ||
+        documentId.length > 256 ||
+        RegExp(r'[\x00-\x1f\x7f]').hasMatch(documentId) ||
+        pageId != null ||
+        pageIndex != null ||
+        region != null) {
+      throw ArgumentError('An EPUB source requires only a valid document ID');
+    }
+  }
+
+  static VocabularyTextSource? _readTextSource(Row row) {
+    final raw = row['text_source_json'];
+    if (raw == null) return null;
+    if (raw is! String || raw.length > 196608) return null;
+    try {
+      final source = VocabularyTextSource.fromJson(jsonDecode(raw));
+      // Imported rows must satisfy the same source boundary as newly added
+      // entries. Mixed image/EPUB metadata does not describe a reliable target.
+      if (row['region_json'] != null) return null;
+      _validateTextSource(
+        source,
+        documentId: row['document_id'] as String?,
+        pageId: row['page_id'] as String?,
+        pageIndex: row['page_index'] as int?,
+      );
+      return source;
+    } on FormatException {
+      // Personal vocabulary stays readable if an imported source is damaged.
+      // A missing anchor disables return-to-source instead of guessing a book.
+      return null;
+    } on ArgumentError {
+      return null;
     }
   }
 
@@ -305,6 +412,7 @@ final class SqliteVocabularyStore {
               jsonDecode(row['region_json'] as String) as Map,
             ),
           ),
+    textSource: _readTextSource(row),
     createdAt: DateTime.parse(row['created_at'] as String),
     updatedAt: DateTime.parse(row['updated_at'] as String),
   );

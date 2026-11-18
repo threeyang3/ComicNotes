@@ -5,6 +5,81 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets(
+    'EPUB vocabulary keeps the original quote and returns its saved anchor',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final store = SqliteVocabularyStore(database);
+      const source = VocabularyTextSource(
+        fingerprint: 'epub-text-v1:original',
+        href: 'OPS/chapter.xhtml',
+        cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:8)',
+        quote: '彼女は気が利く人だ。',
+        chapterTitle: '第一章',
+        bookTitle: '合成轻小说 第一卷',
+      );
+      final saved = store.add(
+        term: '気が利く',
+        documentId: 'epub',
+        textSource: source,
+        translation: '细心',
+      );
+      VocabularyEntry? opened;
+      await _open(tester, store, onOpenSource: (entry) async => opened = entry);
+      expect(find.text('EPUB · 合成轻小说 第一卷 · 第一章'), findsOneWidget);
+      await tester.tap(find.text('気が利く'));
+      await tester.pumpAndSettle();
+      expect(find.text(source.quote), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('vocabulary-term')),
+        '気が利く（表达）',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('vocabulary-notes')),
+        '我的语境解释',
+      );
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('vocabulary-source-${saved.id}')));
+      await tester.pumpAndSettle();
+      expect(find.byType(VocabularyDialog), findsNothing);
+      expect(opened!.term, '気が利く（表达）');
+      expect(opened!.notes, '我的语境解释');
+      expect(opened!.textSource!.toJson(), source.toJson());
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('EPUB source controls fit a narrow vocabulary list', (
+    tester,
+  ) async {
+    final database = sqlite3.openInMemory();
+    addTearDown(database.dispose);
+    final store = SqliteVocabularyStore(database);
+    store.add(
+      term: '気が利く',
+      documentId: 'epub',
+      textSource: const VocabularyTextSource(
+        fingerprint: 'epub-text-v1:original',
+        href: 'OPS/chapter.xhtml',
+        quote: '気が利く',
+        bookTitle: '用于窄屏测试的合成轻小说标题',
+        chapterTitle: '第一章',
+      ),
+    );
+    await _open(tester, store, onOpenSource: (_) async {});
+    tester.view.physicalSize = const Size(360, 800);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('回到 EPUB 原文'), findsOneWidget);
+    expect(find.byTooltip('复制词句'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('searches, edits and explicitly deletes a saved phrase', (
     tester,
   ) async {
@@ -91,7 +166,11 @@ void main() {
   });
 }
 
-Future<void> _open(WidgetTester tester, SqliteVocabularyStore store) async {
+Future<void> _open(
+  WidgetTester tester,
+  SqliteVocabularyStore store, {
+  Future<void> Function(VocabularyEntry)? onOpenSource,
+}) async {
   tester.view.physicalSize = const Size(1100, 1100);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -101,7 +180,11 @@ Future<void> _open(WidgetTester tester, SqliteVocabularyStore store) async {
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () => showVocabularyDialog(context, store: store),
+            onPressed: () => showVocabularyDialog(
+              context,
+              store: store,
+              onOpenSource: onOpenSource,
+            ),
             child: const Text('open'),
           ),
         ),

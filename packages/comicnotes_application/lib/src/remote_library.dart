@@ -288,12 +288,19 @@ class AddRemotePublication {
       late RemoteImport data;
       DocumentChapterCacheEntry? chapterCache;
       Uint8List? preparedCover;
-      late Uint8List first;
+      Uint8List? first;
       try {
         check();
-        first = await document.readPage(0);
-        check();
-        await validateFirstPage(first);
+        final publication = document.epubPublication;
+        if (publication == null) {
+          first = await document.readPage(0);
+          check();
+          await validateFirstPage(first);
+        } else {
+          // Text chapters are XHTML, not image bytes. Validate the first
+          // reading resource through the same bounded manifest-only API.
+          await document.readEpubResource(publication.firstReadingPath);
+        }
         check();
         if (onCoverPrepared != null) {
           try {
@@ -553,7 +560,7 @@ class AddRemotePublication {
 /// Transfers the validated first page once, without retaining another page
 /// cache. SessionDocument wraps this so even the seed cannot bypass sign-out.
 final class _PreparedRemoteDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements ComicPresentation, ComicInfoDocument, EpubResourceDocument {
   _PreparedRemoteDocument(this.inner, this._firstPage);
 
   final ComicDocument inner;
@@ -576,6 +583,13 @@ final class _PreparedRemoteDocument extends ComicDocument
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
+  @override
+  EpubPublication? get epubPublication => inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) {
+    _checkOpen();
+    return inner.readEpubResource(path);
+  }
 
   void _checkOpen() {
     if (_closing != null) throw StateError('Document is closed');

@@ -7,8 +7,11 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 import 'cbz_document.dart';
 import 'comic_document.dart';
+import 'epub_publication.dart';
 
 part 'epub_navigation.dart';
+part 'epub_text_document.dart';
+part 'epub_resource_policy.dart';
 
 /// Image-only EPUB pages in package spine order. Text/composite layouts are
 /// rejected rather than silently dropping content or relocating annotations.
@@ -51,6 +54,21 @@ class EpubComicDocument extends ComicDocument
     String? expectedFingerprint,
   }) async {
     final archive = await ZipResourceArchive.open(source);
+    return _openArchive(
+      archive,
+      id: id,
+      pageMap: pageMap,
+      expectedFingerprint: expectedFingerprint,
+    );
+  }
+
+  static Future<EpubComicDocument> _openArchive(
+    ZipResourceArchive archive, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+    List<_EpubSpinePage>? classifiedPages,
+  }) async {
     try {
       Future<XmlDocument> xml(String path) => _epubXml(archive, path);
       final container = await xml('META-INF/container.xml');
@@ -105,19 +123,26 @@ class EpubComicDocument extends ComicDocument
           throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源。');
         spineItems.add(item);
       }
-      await archive.warmAdjacentResources(
-        spineItems
-            .where((item) => _pageMarkupTypes.contains(item.type))
-            .map((item) => item.path),
-        maxEntryBytes: _epubXmlLimit,
-      );
-      final imageResources = {
-        for (final item in manifest.values)
-          if (_imageTypes.contains(item.type)) item.path,
-      };
-      final pageSources = <_EpubSpinePage>[];
-      await for (final (item, markup) in _readSpineItems(archive, spineItems)) {
-        pageSources.addAll(_spinePages(archive, item, markup, imageResources));
+      final pageSources = classifiedPages ?? <_EpubSpinePage>[];
+      if (classifiedPages == null) {
+        await archive.warmAdjacentResources(
+          spineItems
+              .where((item) => _pageMarkupTypes.contains(item.type))
+              .map((item) => item.path),
+          maxEntryBytes: _epubXmlLimit,
+        );
+        final imageResources = {
+          for (final item in manifest.values)
+            if (_imageTypes.contains(item.type)) item.path,
+        };
+        await for (final (item, markup) in _readSpineItems(
+          archive,
+          spineItems,
+        )) {
+          pageSources.addAll(
+            _spinePages(archive, item, markup, imageResources),
+          );
+        }
       }
       if (pageSources.isEmpty) {
         throw const ComicDocumentException('EPUB 没有可阅读的漫画页。');

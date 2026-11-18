@@ -22,9 +22,14 @@ import 'publication_names.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
+import '../translation/translation_settings.dart';
+import '../translation/translation_settings_actions.dart';
+import '../translation/translation_settings_scope.dart';
+import '../translation/vocabulary_source.dart';
 import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
 import '../catalogs/online_catalog_dialogs.dart';
+import '../catalogs/online_catalog_connections_dialog.dart';
 import '../covers/cover_crop.dart';
 import '../covers/cover_crop_dialog.dart';
 import '../covers/batch_cover_crop_dialog.dart';
@@ -83,6 +88,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'media_library_filter.dart' show seriesPublicationDate;
 import 'media_library_screen.dart';
 import 'media_library_snapshot.dart';
 import 'media_library_view_state.dart';
@@ -139,6 +145,9 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import '../light_novel/light_novel_store.dart';
+import '../light_novel/light_novel_library_page.dart';
+import '../light_novel/light_novel_module_panel.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart'
     show ReaderOpeningIndicator;
 import '../reading_stats/reading_statistics_store.dart';
@@ -192,6 +201,7 @@ class LibraryScreen extends StatefulWidget {
     this.onReconnectSource,
     this.appPreferences,
     this.readerPreferences,
+    this.lightNovelStore,
     this.readingStatistics,
     this.personalReviews,
     this.readingProgressSync,
@@ -210,6 +220,7 @@ class LibraryScreen extends StatefulWidget {
   final Future<void> Function(SourceId)? onReconnectSource;
   final AppPreferencesStore? appPreferences;
   final ReaderPreferencesStore? readerPreferences;
+  final LightNovelStore? lightNovelStore;
   final ReadingStatisticsStore? readingStatistics;
   final PersonalReviewStore? personalReviews;
   final ReadingProgressSyncController? readingProgressSync;
@@ -272,6 +283,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _standaloneTranslationSettings =
+      TranslationSettingsStore.forPreferencesFile(_readerPreferences.file);
+  TranslationSettingsStore get _translationSettings =>
+      TranslationSettingsScope.maybeOf(context) ??
+      _standaloneTranslationSettings;
+
+  Future<void> _openDeepLSettings() =>
+      editDeepLTranslationSettings(context, _translationSettings);
+
+  Future<void> _openAiTranslationSettings() =>
+      editAiTranslationSettings(context, _translationSettings);
+
+  Future<void> _manageOpdsConnections() async {
+    final service = OnlineCatalogService.maybeOf(_catalog);
+    if (service != null) await showOnlineCatalogConnections(context, service);
+  }
+
   late final _appPreferences =
       widget.appPreferences ??
       AppPreferencesStore(
@@ -284,10 +312,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _lightNovels =
+      widget.lightNovelStore ??
+      LightNovelStore(
+        file: widget.documentsDirectory == null
+            ? null
+            : File(
+                p.join(
+                  p.dirname(widget.documentsDirectory!),
+                  LightNovelStore.fileName,
+                ),
+              ),
+      );
   final _globalSearch = GlobalSearchController();
   final _genreSearch = TextEditingController();
   BangumiAccount? get _bangumi => widget.sources?.discovery?.bangumiAccount;
   late final _settingsStatusChanges = Listenable.merge([
+    _lightNovels,
     widget.sources,
     _bangumi,
     widget.nutstoreSync,
@@ -455,6 +496,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 _bangumi!,
                 parentSettings: true,
               ),
+        onDeepLSettings: _openDeepLSettings,
+        onAiTranslationSettings: _openAiTranslationSettings,
+        onOpdsConnections: OnlineCatalogService.maybeOf(_catalog) == null
+            ? null
+            : _manageOpdsConnections,
         onKindle: _kindleAvailable
             ? () => showKindleSettings(_kindleMail, parentSettings: true)
             : null,
@@ -465,6 +511,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onAgentSettings: _openAgentSettings(parentSettings: true),
         onLocalStorage: _openLocalStorage(parentSettings: true),
         onLibraryFolders: _openLibraryFolders(parentSettings: true),
+        onLightNovelModule: () => showLightNovelModulePanel(
+          context,
+          _lightNovels,
+          parentSettings: true,
+        ),
         onFileAssociations: _useNativeSettings
             ? () => showFileAssociations(context, parentSettings: true)
             : null,
@@ -660,6 +711,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   @override
   void initState() {
     super.initState();
+    _lightNovels.addListener(_refreshLightNovels);
     _appPreferences.addListener(_refreshDisplayPreferences);
     _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
@@ -872,6 +924,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _openingRequest?.cancel();
     _appPreferences.removeListener(_refreshDisplayPreferences);
     _appPreferences.removeListener(_publishMenuShortcuts);
+    _lightNovels.removeListener(_refreshLightNovels);
+    if (widget.lightNovelStore == null) _lightNovels.dispose();
     _sourceLinks.dispose();
     _localFiles.dispose();
     unawaited(_agentLinks?.cancel());
@@ -1188,6 +1242,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _openVocabulary() async {
+    final catalog = _catalog;
+    if (catalog is! SqliteLibraryCatalog) return;
+    await showVocabularyDialog(
+      context,
+      store: catalog.vocabulary,
+      onOpenSource: (vocabulary) async {
+        if (!mounted) return;
+        try {
+          final target = resolveVocabularyTextSource(_catalog, vocabulary);
+          await _openEntry(
+            target.entry,
+            targetTextAnchor: target.anchor,
+            lookupOnly: true,
+          );
+        } on VocabularySourceUnavailable catch (error) {
+          if (mounted) _showMessage(error.message);
+        }
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // Each destination derives only the catalog data it displays in this build.
@@ -1329,13 +1405,141 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : _receiveFromComputer,
             onAdd: _addPublication,
             onSources: openSources,
-            onSearch: _openSearch,
+            onSearch: _filter == '媒体库' ? null : _openSearch,
             search: search,
             actions: actions,
           )
         : null;
 
-    return CallbackShortcuts(
+    final pageTitle =
+        selectedShelf?.title ??
+        switch (_filter) {
+          '笔记' => '笔记工作区',
+          final tag when tag.startsWith('tag:') => tag.substring(4),
+          final filter => filter,
+        };
+    final browsePage =
+        !const {
+          '主页',
+          '媒体库',
+          '搜索',
+          '设置',
+          '阅读统计',
+          '笔记',
+          '题材标签',
+        }.contains(_filter) &&
+        (_filter != '网盘来源' || widget.sources == null);
+    late final browseCount = _singleBooks
+        ? entries.length
+        : visibleSeries.length;
+    final browseActions = browsePage
+        ? _LibraryBrowseActions(
+            pageTools: pageTools,
+            title: pageTitle,
+            count: browseCount,
+            onDownloadQueue: _filter == '已下载' && widget.downloadQueue != null
+                ? _openDownloadQueue
+                : null,
+            onBatch: batchSelection != null
+                ? _finishSelection
+                : entries.isEmpty || _opening
+                ? null
+                : () => setState(() => _batchSelection = {}),
+            selecting: batchSelection != null,
+            filterCount:
+                libraryQuickFilterCount(_quickFilters) + _tableFilters.length,
+            onFilter: _openLibraryFilters,
+            singleBooks: _singleBooks,
+            onToggleUnit: () {
+              setState(() {
+                _singleBooks = !_singleBooks;
+                _tableFilters = const [];
+              });
+              _noteLibraryAction('changeUnit');
+            },
+            listView: _listView,
+            sort: _sort,
+            coverWidth: _coverWidth,
+            onToggleView: () {
+              setState(() {
+                _listView = !_listView;
+                _tableFilters = const [];
+              });
+              _noteLibraryAction('changeView');
+            },
+            onChooseColumns: _chooseListColumns,
+            onSort: (value) => setState(() {
+              _sort = value;
+              _listSortRevision++;
+            }),
+            onCoverWidth: _setCoverWidth,
+            onAddToShelf: selectedShelf == null
+                ? null
+                : () => _openShelfAdd(selectedShelf),
+          )
+        : null;
+    final batchActions = batchSelection == null || !browsePage
+        ? null
+        : _batchActionBar(
+            batchSelection,
+            batchCandidates,
+            entries: selectedEntries,
+            onManage: () => _openBatchActions(selectedEntries, selectedShelf),
+          );
+    final hasTagBack = _filter.startsWith('tag:');
+    final browseHeader =
+        !browsePage || (!hasTagBack && !iPad && batchActions == null)
+        ? null
+        : Padding(
+            padding: _listView
+                ? const EdgeInsets.fromLTRB(24, 12, 24, 8)
+                : const EdgeInsets.fromLTRB(32, 12, 24, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                if (hasTagBack)
+                  TextButton.icon(
+                    onPressed: () => _selectSection('题材标签'),
+                    icon: const Icon(CupertinoIcons.chevron_left, size: 13),
+                    label: const Text('全部题材标签'),
+                  ),
+                if (iPad) browseActions!,
+                ?batchActions,
+              ],
+            ),
+          );
+
+    MediaLibraryScreen buildMediaLibrary({
+      MediaLibraryLayoutBuilder? desktopLayout,
+    }) => MediaLibraryScreen(
+      key: ValueKey(_mediaViewState),
+      viewState: _mediaViewState,
+      pageTools: pageTools,
+      series: media.series,
+      wantToRead: media.wantToRead,
+      metadataFor: _mediaMetadataFor,
+      personalRatingFor: _mediaPersonalRatingFor,
+      personalTagsFor: _mediaPersonalTagsFor,
+      metadataRevision: media.metadataRevision,
+      personalRevision: _mediaPersonalRevision,
+      preferences: _appPreferences.value,
+      covers: _covers,
+      onShowSeries: _showSeries,
+      onRead: _openEntry,
+      onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
+      showHeading: iPad,
+      desktopLayout: desktopLayout,
+      onCoverWidthChanged: _setMediaCoverWidth,
+      onToggleCardField: _toggleMediaCardField,
+      opening: _opening,
+    );
+
+    Widget buildShell({
+      Widget? mediaContent,
+      Widget? mediaActions,
+      int? mediaCount,
+    }) => CallbackShortcuts(
       bindings: {
         for (final binding in AppShortcut.settings.bindings(
           _appPreferences.value.shortcuts,
@@ -1361,14 +1565,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
           appBar: iPad
               ? null
               : LibraryWindowToolbar(
+                  title: pageTitle,
+                  countLabel: mediaCount != null
+                      ? '$mediaCount 部作品'
+                      : browsePage
+                      ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
+                      : null,
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
                   onImport: _importCbz,
                   onImportFolder: _importFolder,
                   onAdd: _addPublication,
                   onSources: openSources,
-                  onSearch: _openSearch,
+                  onSearch: _filter == '媒体库' || search != null
+                      ? null
+                      : _openSearch,
                   search: search,
+                  actions:
+                      mediaActions ??
+                      (_filter == '阅读统计'
+                          ? ReadingStatisticsHelpButton(
+                              style: LibraryWindowToolbar.buttonStyle(context),
+                            )
+                          : browseActions),
                   trailing: _kindleJob == null
                       ? null
                       : ListenableBuilder(
@@ -1421,6 +1640,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   width: width,
                   iconsOnly: iconsOnly,
                   selected: _filter,
+                  showLightNovels: _lightNovels.enabled,
                   onSelected: _selectSection,
                   onSources: widget.sources == null
                       ? null
@@ -1451,6 +1671,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         initialCategory: _initialSettingsCategory,
                         appPreferences: _appPreferences,
@@ -1459,6 +1680,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         statusChanges: _settingsStatusChanges,
                         onAccounts: widget.onAccounts,
                         onBangumi: _bangumi == null ? null : _openBangumi,
+                        onDeepLSettings: _openDeepLSettings,
+                        onAiTranslationSettings: _openAiTranslationSettings,
+                        onOpdsConnections:
+                            OnlineCatalogService.maybeOf(_catalog) == null
+                            ? null
+                            : _manageOpdsConnections,
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),
@@ -1466,6 +1693,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onAgentSettings: _openAgentSettings(),
                         onLocalStorage: _openLocalStorage(),
                         onLibraryFolders: _openLibraryFolders(),
+                        onLightNovelModule: () =>
+                            showLightNovelModulePanel(context, _lightNovels),
                         onFileAssociations:
                             defaultTargetPlatform == TargetPlatform.iOS
                             ? () => showFileAssociations(context)
@@ -1481,34 +1710,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                         onNotes: () => _selectSection('笔记'),
                       )
+                    : _filter == '轻小说' && _lightNovels.enabled
+                    ? LightNovelLibraryPage(
+                        catalog: _catalog,
+                        store: _lightNovels,
+                        covers: _covers,
+                        pageTools: pageTools,
+                        onRead: _openEntry,
+                        onReadNote: (entry, note) => _openEntry(
+                          entry,
+                          targetTextAnchor: note.anchor,
+                          lookupOnly: true,
+                        ),
+                        onImport: _importLightNovels,
+                        onManageModule: () =>
+                            showLightNovelModulePanel(context, _lightNovels),
+                        onOpenVocabulary: _catalog is SqliteLibraryCatalog
+                            ? _openVocabulary
+                            : null,
+                        onShowBookDetails: _showSeries,
+                      )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
+                        showHeading: iPad,
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
                     : _filter == '媒体库'
-                    ? MediaLibraryScreen(
-                        key: ValueKey(_mediaViewState),
-                        viewState: _mediaViewState,
-                        pageTools: pageTools,
-                        series: media.series,
-                        wantToRead: media.wantToRead,
-                        metadataFor: _mediaMetadataFor,
-                        personalRatingFor: _mediaPersonalRatingFor,
-                        personalTagsFor: _mediaPersonalTagsFor,
-                        metadataRevision: media.metadataRevision,
-                        personalRevision: _mediaPersonalRevision,
-                        preferences: _appPreferences.value,
-                        covers: _covers,
-                        onShowSeries: _showSeries,
-                        onRead: _openEntry,
-                        onToggleWantToRead: (summary) =>
-                            _toggleWantToRead(summary.series.id),
-                        onCoverWidthChanged: _setMediaCoverWidth,
-                        opening: _opening,
-                      )
+                    ? mediaContent ?? buildMediaLibrary()
                     : _filter == '主页'
                     ? LibraryHome(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         series: summarizeSeries(allEntries),
                         layout: _appPreferences.value.homeLayout,
@@ -1552,11 +1784,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        showHeading: iPad,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
-                            ? () => showVocabularyDialog(
-                                context,
-                                store: _catalog.vocabulary,
-                              )
+                            ? _openVocabulary
                             : null,
                         pageTools: pageTools,
                         key: _notesKey,
@@ -1579,6 +1809,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '题材标签'
                     ? GenreTagsPage(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         searchController: _genreSearch,
                         tagCounts: countTags(),
@@ -1586,6 +1817,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
+                        showHeading: iPad,
                         pageTools: pageTools,
                         controller: widget.sources!,
                         onOnlineCatalogs:
@@ -1620,71 +1852,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _LibraryHeader(
-                            pageTools: pageTools,
-                            onDownloadQueue:
-                                _filter == '已下载' && widget.downloadQueue != null
-                                ? _openDownloadQueue
-                                : null,
-                            onAllTags: _filter.startsWith('tag:')
-                                ? () => _selectSection('题材标签')
-                                : null,
-                            title:
-                                selectedShelf?.title ??
-                                (_filter.startsWith('tag:')
-                                    ? _filter.substring(4)
-                                    : _filter),
-                            onBatch: batchSelection != null
-                                ? _finishSelection
-                                : entries.isEmpty || _opening
-                                ? null
-                                : () => setState(() => _batchSelection = {}),
-                            batchActions: batchSelection == null
-                                ? null
-                                : _batchActionBar(
-                                    batchSelection,
-                                    batchCandidates,
-                                    entries: selectedEntries,
-                                    onManage: () => _openBatchActions(
-                                      selectedEntries,
-                                      selectedShelf,
-                                    ),
-                                  ),
-                            count: _singleBooks
-                                ? entries.length
-                                : visibleSeries.length,
-                            filterCount:
-                                libraryQuickFilterCount(_quickFilters) +
-                                _tableFilters.length,
-                            onFilter: _openLibraryFilters,
-                            singleBooks: _singleBooks,
-                            onToggleUnit: () {
-                              setState(() {
-                                _singleBooks = !_singleBooks;
-                                _tableFilters = const [];
-                              });
-                              _noteLibraryAction('changeUnit');
-                            },
-                            listView: _listView,
-                            sort: _sort,
-                            coverWidth: _coverWidth,
-                            onToggleView: () {
-                              setState(() {
-                                _listView = !_listView;
-                                _tableFilters = const [];
-                              });
-                              _noteLibraryAction('changeView');
-                            },
-                            onChooseColumns: _chooseListColumns,
-                            onSort: (value) => setState(() {
-                              _sort = value;
-                              _listSortRevision++;
-                            }),
-                            onCoverWidth: _setCoverWidth,
-                            onAddToShelf: selectedShelf == null
-                                ? null
-                                : () => _openShelfAdd(selectedShelf),
-                          ),
+                          ?browseHeader,
                           Expanded(
                             child: entries.isEmpty
                                 ? _EmptyLibrary(
@@ -1887,6 +2055,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
+    if (!iPad && _filter == '媒体库') {
+      return buildMediaLibrary(
+        desktopLayout: (content, actions, count) => buildShell(
+          mediaContent: content,
+          mediaActions: actions,
+          mediaCount: count,
+        ),
+      );
+    }
+    return buildShell();
   }
 
   void _finishSelection() => setState(() => _batchSelection = null);
@@ -2085,6 +2263,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  void _refreshLightNovels() {
+    if (!mounted) return;
+    setState(() {
+      if (!_lightNovels.enabled && _filter == '轻小说') _filter = '全部';
+    });
+  }
+
+  Future<void> _importLightNovels() async {
+    final imported = <LibraryEntry>[];
+    await _importCbz(onlyEpub: true, onImported: imported.add);
+    if (!mounted || !_lightNovels.enabled) return;
+    final added = imported.where((entry) => entry.document.isReflowableEpub);
+    try {
+      _lightNovels.setSeriesIds({
+        ..._lightNovels.seriesIds,
+        for (final entry in added) entry.series.id,
+      });
+    } catch (_) {
+      _showMessage('EPUB 已导入，轻小说分类未能保存。可从“管理轻小说系列”重新添加。');
+    }
+    await _selectSection('轻小说');
+  }
+
   void _setCoverWidth(double value) {
     try {
       _appPreferences.setLibraryCoverWidth(value);
@@ -2098,6 +2299,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _appPreferences.setMediaLibraryCoverWidth(value);
     } catch (_) {
       _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+    }
+  }
+
+  void _toggleMediaCardField(MediaLibraryCardField field) {
+    try {
+      _appPreferences.toggleMediaLibraryCardField(field);
+    } catch (_) {
+      _showMessage('卡片显示设置未能保存，请检查本机存储权限后重试。');
     }
   }
 
@@ -2787,6 +2996,28 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<Uint8List> _readSeriesBackgroundCover(
+    SeriesSummary summary,
+    CoverCache covers,
+  ) async {
+    final document = seriesCoverEntry(summary).document;
+    final cover = seriesArtworkUri(summary);
+    if (cover?.scheme == 'file') {
+      try {
+        return await File.fromUri(cover!).readAsBytes();
+      } on FileSystemException {
+        // The cover may already be displaying the fallback thumbnail.
+      }
+    }
+    try {
+      return await readCoverCropSource(covers, document.id);
+    } catch (_) {
+      final cached = await covers.readCachedBytes(document);
+      if (cached == null) rethrow;
+      return cached;
+    }
+  }
+
   Future<void> _showSeries(
     SeriesSummary summary, {
     bool fullSeries = false,
@@ -3021,6 +3252,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           currentBackground: backgroundSelection.value.uri,
                           currentSelection: backgroundSelection.value,
                           previewBuilder: previewBuilder,
+                          loadCover: switch (_covers) {
+                            final covers?
+                                when fullSummary.publications.isNotEmpty =>
+                              () => _readSeriesBackgroundCover(
+                                fullSummary,
+                                covers,
+                              ),
+                            _ => null,
+                          },
                         );
                         if (!backgroundClosed && choice != null) {
                           backgroundSelection.value = choice.selection;
@@ -3543,6 +3783,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     List<String> files = const [],
     String? referenceLease,
     bool temporarySources = false,
+    ValueChanged<LibraryEntry>? onImported,
   }) async {
     if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
@@ -3555,6 +3796,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       folder: folder,
       files: files,
       referenceLease: referenceLease,
+      onImported: onImported == null
+          ? null
+          : (result) => onImported(result.entry),
+      includeExisting: onImported != null,
       onChanged: () {
         if (mounted) _refreshStorage();
       },
@@ -3645,7 +3890,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  Future<void> _importCbz({DocumentId? reattachTo}) async {
+  Future<void> _importCbz({
+    DocumentId? reattachTo,
+    bool onlyEpub = false,
+    ValueChanged<LibraryEntry>? onImported,
+  }) async {
     if (_importingLocal) return;
     _cancelStartupRestore();
     _importingLocal = true;
@@ -3660,9 +3909,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
       if (selection == null || !mounted) return;
       final referenceLease = _referenceLease(selection);
-      final files = selection.paths.where(isLocalComicPath).toList();
+      final files = selection.paths
+          .where(
+            (path) =>
+                isLocalComicPath(path) &&
+                (!onlyEpub || p.extension(path).toLowerCase() == '.epub'),
+          )
+          .toList();
       if (files.isEmpty) {
-        _showMessage('请选择 CBZ、PDF、图片 EPUB 或 MOBI 漫画文件。');
+        _showMessage(
+          onlyEpub ? '请选择 EPUB 小说文件。' : '请选择 CBZ、PDF、EPUB 或 MOBI 文件。',
+        );
         return;
       }
       if (reattachTo != null && files.length != 1) {
@@ -3670,7 +3927,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         return;
       }
       if (files.length > 1) {
-        await _importBatch(files: files, referenceLease: referenceLease);
+        await _importBatch(
+          files: files,
+          referenceLease: referenceLease,
+          onImported: onImported,
+        );
         return;
       }
       final path = files.single;
@@ -3700,13 +3961,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         );
         if (!copy || !mounted) return;
       }
-      await _importSingle(
+      final result = await _importSingle(
         path,
         reattachTo: reattachTo,
         offerUpload: true,
         mode: mode,
         selectionLease: referenceLease,
       );
+      if (result != null) onImported?.call(result.entry);
     } catch (error) {
       if (mounted) {
         _showMessage(
@@ -3780,7 +4042,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       message ??
           (result.existing
               ? '这本漫画已在书库中。'
-              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} 页'),
+              : '已导入 ${volumeDisplayName(result.entry, includeSeries: true)} · ${result.entry.document.pageCount} ${result.entry.document.isReflowableEpub ? '节' : '页'}'),
     );
     return result;
   }
@@ -4083,6 +4345,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
     bool lookupOnly = false,
     bool fromStart = false,
     bool restoreAtStartup = false,
@@ -4108,6 +4371,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     var readerShown = false;
     final preparations = widget.preparations;
     await ReaderLauncher(
+      lightNovels: _lightNovels,
       preferences: _readerPreferences,
       appPreferences: _appPreferences,
       readingStatistics: _readingStatistics,
@@ -4135,6 +4399,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetAnnotation: targetAnnotation,
       targetPageId: targetPageId,
       targetPageIndex: targetPageIndex,
+      targetTextAnchor: targetTextAnchor,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onReturnHome: () {
@@ -4640,8 +4905,8 @@ String _sortLabel(_LibrarySort sort) => switch (sort) {
   _LibrarySort.title => '书名',
 };
 
-class _LibraryHeader extends StatelessWidget {
-  const _LibraryHeader({
+class _LibraryBrowseActions extends StatelessWidget {
+  const _LibraryBrowseActions({
     this.pageTools,
     required this.title,
     required this.count,
@@ -4655,22 +4920,21 @@ class _LibraryHeader extends StatelessWidget {
     required this.singleBooks,
     required this.onToggleUnit,
     required this.onBatch,
-    this.batchActions,
+    required this.selecting,
     required this.onSort,
     required this.onCoverWidth,
     this.onAddToShelf,
-    this.onAllTags,
     this.onDownloadQueue,
   });
   final LibraryPageToolsBuilder? pageTools;
   final String title;
-  final VoidCallback? onAllTags, onDownloadQueue;
+  final VoidCallback? onDownloadQueue;
   final int count;
   final bool listView;
   final bool singleBooks;
   final VoidCallback onToggleUnit;
   final VoidCallback? onBatch;
-  final Widget? batchActions;
+  final bool selecting;
   final _LibrarySort sort;
   final double coverWidth;
   final VoidCallback onToggleView;
@@ -4687,29 +4951,7 @@ class _LibraryHeader extends StatelessWidget {
     final mac = usesMacLibraryChrome(context);
     final button = pageTools != null
         ? LibraryPageTools.buttonStyle(context)
-        : mac
-        ? macLibraryIconStyle(context)
-        : CNCompactWindowToolbar.buttonStyle(context);
-    Widget group(List<Widget> children) {
-      final controls = Row(mainAxisSize: MainAxisSize.min, children: children);
-      if (mac) {
-        return CNMacControlGroup(liveGlass: false, child: controls);
-      }
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: Color.alphaBlend(
-            palette.textPrimary.withValues(alpha: palette.dark ? .05 : .035),
-            palette.canvas,
-          ),
-          borderRadius: CNRadius.control,
-          border: Border.all(color: palette.separator.withValues(alpha: .65)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-          child: controls,
-        ),
-      );
-    }
+        : LibraryWindowToolbar.buttonStyle(context);
 
     final heading = Row(
       key: const ValueKey('library-heading'),
@@ -4736,7 +4978,7 @@ class _LibraryHeader extends StatelessWidget {
       ],
     );
     final viewControls = [
-      if (batchActions == null) ...[
+      if (!selecting) ...[
         IconButton(
           key: const ValueKey('library-unit-toggle'),
           tooltip: singleBooks ? '切换到系列' : '切换到单本',
@@ -4773,7 +5015,10 @@ class _LibraryHeader extends StatelessWidget {
             key: const ValueKey('library-table-filters'),
             tooltip: filterCount == 0 ? '筛选' : '筛选（$filterCount）',
             style: mac
-                ? macLibraryIconStyle(context, active: filterCount > 0)
+                ? LibraryWindowToolbar.buttonStyle(
+                    context,
+                    active: filterCount > 0,
+                  )
                 : filterCount == 0
                 ? button
                 : button.copyWith(
@@ -4793,16 +5038,16 @@ class _LibraryHeader extends StatelessWidget {
     ];
     final libraryActions = [
       IconButton(
-        tooltip: batchActions == null ? '开启多选' : '退出多选',
+        tooltip: !selecting ? '开启多选' : '退出多选',
         style: mac
-            ? macLibraryIconStyle(context, active: batchActions != null)
+            ? LibraryWindowToolbar.buttonStyle(context, active: selecting)
             : button,
         onPressed: onBatch,
-        isSelected: batchActions != null,
+        isSelected: selecting,
         selectedIcon: const Icon(CupertinoIcons.xmark, size: 16),
         icon: const Icon(Icons.checklist_rounded, size: 18),
       ),
-      if (batchActions == null) ...[
+      if (!selecting) ...[
         if (onDownloadQueue != null)
           IconButton(
             tooltip: '下载队列',
@@ -4856,102 +5101,18 @@ class _LibraryHeader extends StatelessWidget {
         ),
       ],
     ];
-    final tagLink = onAllTags == null
-        ? null
-        : TextButton.icon(
-            onPressed: onAllTags,
-            icon: const Icon(CupertinoIcons.chevron_left, size: 13),
-            label: const Text('全部题材标签'),
-          );
-    final padding = listView
-        ? const EdgeInsets.fromLTRB(24, 16, 24, 8)
-        : const EdgeInsets.fromLTRB(32, 20, 24, 14);
+    final actions = [...viewControls, ...libraryActions];
     if (pageTools case final buildTools?) {
-      return Padding(
-        padding: padding,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: 8,
-          children: [
-            ?tagLink,
-            LibraryPageHeading(
-              heading: heading,
-              buildTools: buildTools,
-              actions: [...viewControls, ...libraryActions],
-            ),
-            ?batchActions,
-          ],
-        ),
+      return LibraryPageHeading(
+        heading: heading,
+        buildTools: buildTools,
+        actions: actions,
       );
     }
-    final toolbar = Wrap(
-      alignment: WrapAlignment.end,
+    return Row(
       key: const ValueKey('library-browse-controls'),
-      spacing: 8,
-      runSpacing: 6,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (mac) ...[
-          if (viewControls.isNotEmpty) group(viewControls),
-          group(libraryActions),
-        ] else
-          group([
-            ...viewControls,
-            if (viewControls.isNotEmpty)
-              SizedBox(
-                height: 16,
-                child: VerticalDivider(
-                  width: 7,
-                  thickness: 1,
-                  color: palette.separator,
-                ),
-              ),
-            ...libraryActions,
-          ]),
-      ],
-    );
-    return Padding(
-      padding: padding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ?tagLink,
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final extraButtons =
-                  (onAddToShelf == null ? 0 : 1) +
-                  (onDownloadQueue == null ? 0 : 1);
-              final minimumWidth = batchActions != null
-                  ? 210.0
-                  : (listView ? 334.0 : 299.0) + 30 * extraButtons;
-              if (constraints.maxWidth >= minimumWidth) {
-                return Row(
-                  spacing: 16,
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(child: heading),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: constraints.maxWidth - 124,
-                      ),
-                      child: toolbar,
-                    ),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 8,
-                children: [
-                  heading,
-                  Align(alignment: Alignment.centerRight, child: toolbar),
-                ],
-              );
-            },
-          ),
-          ?batchActions,
-        ],
-      ),
+      mainAxisSize: MainAxisSize.min,
+      children: actions,
     );
   }
 }
@@ -5595,6 +5756,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   const _SeriesVolumeRow({
     this.layout = SeriesVolumeLayout.adaptive,
     this.showGalleryTitle = false,
+    this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
@@ -5636,6 +5798,7 @@ class _SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
   final bool showGalleryTitle;
+  final bool highlightCover;
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
@@ -5686,6 +5849,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     final unavailable = availability != LibraryFileAvailability.readable;
     final preparing = entry.document.needsPreparation && !unavailable;
     final pageCount = entry.document.pageCount;
+    final pageUnit = entry.document.isReflowableEpub ? '节' : '页';
     final tinted = readingStyle == VolumeReadingStyle.tinted;
     final readingStatus = entry.isRead
         ? '已读'
@@ -5699,18 +5863,18 @@ class _SeriesVolumeRow extends StatelessWidget {
     late final cinematicPosition = unavailable
         ? '暂不可读'
         : entry.isRead
-        ? '已读${pageCount > 0 ? ' · $pageCount 页' : ''}'
+        ? '已读${pageCount > 0 ? ' · $pageCount $pageUnit' : ''}'
         : entry.hasResumePosition && savedPage != null
         ? pageCount > 0
-              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount 页'
-              : '第 ${savedPage + 1} 页 · 总页数未知'
+              ? '第 ${(savedPage + 1).clamp(1, pageCount)} / $pageCount $pageUnit'
+              : '第 ${savedPage + 1} $pageUnit · 总数未知'
         : pageCount > 0
-        ? '未读 · $pageCount 页'
+        ? '未读 · $pageCount $pageUnit'
         : '未读 · 页数未知';
     final details = [
       if (touch || tinted) readingStatus,
       if (touch && !unavailable && (imported || downloaded)) '离线可读',
-      if (currentPage == null && pageCount > 0) '$pageCount 页',
+      if (currentPage == null && pageCount > 0) '$pageCount $pageUnit',
     ].join(' · ');
     final readColor = Theme.of(context).brightness == Brightness.dark
         ? const Color(0xFF8AC7AC)
@@ -5911,10 +6075,8 @@ class _SeriesVolumeRow extends StatelessWidget {
                   context,
                   title: title,
                   cover: cover,
-                  progress: currentPage == null
-                      ? null
-                      : currentPage / pageCount,
-                  actions: trailingActions,
+                  progress: currentPage == null ? null : entry.progressFraction,
+                  actions: showGalleryTitle ? null : trailingActions,
                   readTint: tileTint,
                   onTap: onTap,
                 ),
@@ -5925,7 +6087,9 @@ class _SeriesVolumeRow extends StatelessWidget {
                   title: title,
                   editions: editions,
                   status: unavailable ? '暂不可读' : readingStatus,
-                  storageAction: selected == null ? storageAction : null,
+                  storageAction: !showGalleryTitle && selected == null
+                      ? storageAction
+                      : null,
                 )
               else if (showGalleryTitle)
                 SizedBox(
@@ -6086,7 +6250,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                                             child: SizedBox(
                                               width: compact ? 34 : 62,
                                               child: LinearProgressIndicator(
-                                                value: currentPage / pageCount,
+                                                value: entry.progressFraction,
                                                 minHeight: 3,
                                                 borderRadius:
                                                     BorderRadius.circular(2),
@@ -6104,7 +6268,7 @@ class _SeriesVolumeRow extends StatelessWidget {
                                             fit: BoxFit.scaleDown,
                                             alignment: Alignment.centerLeft,
                                             child: Text(
-                                              '第 $currentPage / $pageCount 页',
+                                              '第 $currentPage / $pageCount $pageUnit',
                                               maxLines: 1,
                                               style: detailStyle,
                                             ),
@@ -6253,7 +6417,7 @@ class _SeriesVolumeRow extends StatelessWidget {
     required String title,
     required Widget cover,
     required double? progress,
-    required Widget actions,
+    required Widget? actions,
     required Color? readTint,
     required VoidCallback? onTap,
   }) {
@@ -6273,13 +6437,13 @@ class _SeriesVolumeRow extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               cover,
-              if (readTint != null || selected == true)
+              if (highlightCover || readTint != null || selected == true)
                 IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(
-                        color: selected == true
+                        color: highlightCover || selected == true
                             ? palette.accent
                             : readTint!.withValues(alpha: .8),
                         width: 2,
@@ -6287,12 +6451,13 @@ class _SeriesVolumeRow extends StatelessWidget {
                     ),
                   ),
                 ),
-              PositionedDirectional(
-                top: touch ? 0 : 5,
-                end: touch ? 0 : 5,
-                bottom: progress == null ? 5 : 9,
-                child: Align(alignment: Alignment.topCenter, child: actions),
-              ),
+              if (actions != null)
+                PositionedDirectional(
+                  top: touch ? 0 : 5,
+                  end: touch ? 0 : 5,
+                  bottom: progress == null ? 5 : 9,
+                  child: Align(alignment: Alignment.topCenter, child: actions),
+                ),
               if (progress != null)
                 Positioned(
                   left: 0,

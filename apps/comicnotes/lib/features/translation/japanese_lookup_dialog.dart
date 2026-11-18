@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'translation_settings.dart';
 
 typedef JapanesePhraseTranslate =
     Future<String> Function(String text, TranslationCancellation cancellation);
@@ -16,6 +19,11 @@ typedef SaveJapaneseVocabulary =
       JapaneseLookupRequest request,
       JapanesePhraseExplanation explanation,
     );
+typedef JapanesePhraseSaveNote =
+    FutureOr<bool> Function(
+      JapaneseLookupRequest request,
+      JapanesePhraseExplanation explanation,
+    );
 
 Future<void> showJapaneseLookupDialog(
   BuildContext context, {
@@ -23,13 +31,18 @@ Future<void> showJapaneseLookupDialog(
   String contextText = '',
   JapanesePhraseTranslate? translate,
   JapanesePhraseTranslate? translateDeepL,
+  JapanesePhraseTranslate? translateAi,
   JapanesePhraseExplain? explain,
   required SaveJapaneseVocabulary onSave,
+  JapanesePhraseSaveNote? onSaveNote,
+  ReadingTranslationProvider Function()? preferredProvider,
+  String? Function()? settingsWarning,
   Future<void> Function()? onConfigureAi,
   Future<void> Function()? onConfigureDeepL,
   bool Function()? isAiConfigured,
   Future<void> Function(TranslationCancellation)? prepareTranslation,
   bool addOnly = false,
+  bool allowParagraph = false,
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final route = DialogRoute<void>(
@@ -41,13 +54,18 @@ Future<void> showJapaneseLookupDialog(
       contextText: contextText,
       translate: translate,
       translateDeepL: translateDeepL,
+      translateAi: translateAi,
       explain: explain,
       onSave: onSave,
+      onSaveNote: onSaveNote,
+      preferredProvider: preferredProvider,
+      settingsWarning: settingsWarning,
       onConfigureAi: onConfigureAi,
       onConfigureDeepL: onConfigureDeepL,
       isAiConfigured: isAiConfigured,
       prepareTranslation: prepareTranslation,
       addOnly: addOnly,
+      allowParagraph: allowParagraph,
     ),
   );
   await navigator.push(route);
@@ -63,26 +81,36 @@ class JapaneseLookupDialog extends StatefulWidget {
     this.contextText = '',
     this.translate,
     this.translateDeepL,
+    this.translateAi,
     this.explain,
     required this.onSave,
+    this.onSaveNote,
+    this.preferredProvider,
+    this.settingsWarning,
     this.onConfigureAi,
     this.onConfigureDeepL,
     this.isAiConfigured,
     this.prepareTranslation,
     this.addOnly = false,
+    this.allowParagraph = false,
   });
 
   final String text;
   final String contextText;
   final JapanesePhraseTranslate? translate;
   final JapanesePhraseTranslate? translateDeepL;
+  final JapanesePhraseTranslate? translateAi;
   final JapanesePhraseExplain? explain;
   final SaveJapaneseVocabulary onSave;
+  final JapanesePhraseSaveNote? onSaveNote;
+  final ReadingTranslationProvider Function()? preferredProvider;
+  final String? Function()? settingsWarning;
   final Future<void> Function()? onConfigureAi;
   final Future<void> Function()? onConfigureDeepL;
   final bool Function()? isAiConfigured;
   final Future<void> Function(TranslationCancellation)? prepareTranslation;
   final bool addOnly;
+  final bool allowParagraph;
 
   @override
   State<JapaneseLookupDialog> createState() => _JapaneseLookupDialogState();
@@ -147,7 +175,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       _error = null;
       if (_resultControllers.any((controller) => controller.text.isNotEmpty)) {
         for (final controller in _resultControllers) {
-          // OCR corrections invalidate generated study results. A reader's
+          // Source corrections invalidate generated study results. A reader's
           // personal notes remain their work and must not disappear with them.
           if (controller == _notes && _notesEdited) continue;
           controller.clear();
@@ -159,11 +187,21 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     });
   }
 
-  JapaneseLookupRequest? _request() {
+  int get _selectionLimit => widget.allowParagraph
+      ? JapaneseLookupRequest.maximumTranslationCharacters
+      : JapaneseLookupRequest.maximumTextCharacters;
+
+  JapaneseLookupRequest? _request({int? maximumCharacters}) {
     final text = _term.text.trim();
     final contextText = _context.text.trim();
-    if (text.isEmpty || text.length > 1000 || contextText.length > 8000) {
-      setState(() => _error = '词句请输入 1–1000 个字符，上下文最多 8000 个字符。');
+    final limit = maximumCharacters ?? _selectionLimit;
+    if (text.isEmpty || text.length > limit || contextText.length > 8000) {
+      setState(() {
+        _status = null;
+        _error =
+            '原文请输入 1–$limit 个字符，上下文最多 8000 个字符。'
+            '已保留完整原文，请缩小选区或手动修改。';
+      });
       return null;
     }
     return JapaneseLookupRequest(text: text, context: contextText);
@@ -178,9 +216,10 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     required String progress,
     required String completed,
     bool translationOnly = false,
+    int? maximumCharacters,
   }) async {
     if (_busy || _saving) return;
-    final request = _request();
+    final request = _request(maximumCharacters: maximumCharacters);
     if (request == null) return;
     final generation = ++_generation;
     final token = TranslationCancellation();
@@ -261,25 +300,16 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
 
   Future<void> _save() async {
     if (_busy || _saving) return;
-    final request = _request();
+    final request = _request(
+      maximumCharacters: widget.allowParagraph ? 2000 : _selectionLimit,
+    );
     if (request == null) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      final message = await widget.onSave(
-        request,
-        JapanesePhraseExplanation(
-          translation: _translation.text.trim(),
-          reading: _reading.text.trim(),
-          dictionaryForm: _dictionaryForm.text.trim(),
-          partOfSpeech: _partOfSpeech.text.trim(),
-          explanation: _explanation.text.trim(),
-          example: _example.text.trim(),
-          notes: _notes.text.trim(),
-        ),
-      );
+      final message = await widget.onSave(request, _editedResult);
       if (mounted) setState(() => _status = message);
     } on TranslationFailure catch (error) {
       if (mounted) setState(() => _error = error.message);
@@ -288,6 +318,71 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  JapanesePhraseExplanation get _editedResult => JapanesePhraseExplanation(
+    translation: _translation.text.trim(),
+    reading: _reading.text.trim(),
+    dictionaryForm: _dictionaryForm.text.trim(),
+    partOfSpeech: _partOfSpeech.text.trim(),
+    explanation: _explanation.text.trim(),
+    example: _example.text.trim(),
+    notes: _notes.text.trim(),
+  );
+
+  Future<void> _saveNote() async {
+    if (_busy || _saving || widget.onSaveNote == null) return;
+    final request = _request();
+    if (request == null) return;
+    setState(() {
+      _saving = true;
+      _status = null;
+      _error = null;
+    });
+    try {
+      final saved = await widget.onSaveNote!(request, _editedResult);
+      if (mounted) {
+        setState(() => _status = saved ? '已保存到文字笔记。' : '已取消保存，查询结果仍保留。');
+      }
+    } on TranslationFailure catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '文字笔记未能保存，查询结果仍保留，请重试。');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _translationButton({
+    required ReadingTranslationProvider provider,
+    required String key,
+    required String label,
+    required JapanesePhraseTranslate? translate,
+  }) {
+    final VoidCallback? onPressed = _busy || _saving || translate == null
+        ? null
+        : () => unawaited(
+            _run(
+              (request, token) async => JapanesePhraseExplanation(
+                translation: await translate(request.text, token),
+              ),
+              progress: '正在使用$label…',
+              completed: '$label已完成，可修改后保存。',
+              translationOnly: true,
+            ),
+          );
+    if (widget.preferredProvider?.call() == provider) {
+      return FilledButton(
+        key: ValueKey(key),
+        onPressed: onPressed,
+        child: Text(label),
+      );
+    }
+    return OutlinedButton(
+      key: ValueKey(key),
+      onPressed: onPressed,
+      child: Text(label),
+    );
   }
 
   Widget _field(
@@ -309,6 +404,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
       minLines: 1,
       maxLines: maxLines,
       maxLength: maxLength,
+      // The input may arrive from a native EPUB selection. Preserve it even
+      // when oversized, and explain the limit before sending or saving it.
+      maxLengthEnforcement: allowDuringQuery ? MaxLengthEnforcement.none : null,
       decoration: InputDecoration(
         labelText: label,
         border: const OutlineInputBorder(),
@@ -323,38 +421,107 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     final aiConfigured =
         widget.isAiConfigured?.call() ?? widget.explain != null;
     final palette = CNPalette.of(context);
+    final preferred = widget.preferredProvider?.call();
+    final translations = [
+      (
+        provider: ReadingTranslationProvider.apple,
+        key: 'japanese-ordinary-translate',
+        label: '普通翻译',
+        callback: widget.translate,
+      ),
+      if (widget.translateDeepL != null)
+        (
+          provider: ReadingTranslationProvider.deepl,
+          key: 'japanese-deepl-translate',
+          label: 'DeepL 翻译',
+          callback: widget.translateDeepL,
+        ),
+      if (widget.translateAi != null)
+        (
+          provider: ReadingTranslationProvider.online,
+          key: 'japanese-ai-translate',
+          label: 'AI 翻译',
+          callback: widget.translateAi,
+        ),
+    ];
+    if (preferred != null) {
+      translations.sort((a, b) {
+        if (a.provider == b.provider) return 0;
+        if (a.provider == preferred) return -1;
+        if (b.provider == preferred) return 1;
+        return a.provider.index.compareTo(b.provider.index);
+      });
+    }
     return PopScope(
       canPop: !_saving,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _cancel();
       },
       child: CNDialog(
-        title: Text(widget.addOnly ? '收藏日语词句' : '日语词句查询'),
+        title: Text(
+          widget.addOnly
+              ? '收藏日语词句'
+              : widget.allowParagraph
+              ? '日语阅读辅助'
+              : '日语词句查询',
+        ),
         maxWidth: 700,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.settingsWarning?.call() case final warning?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Text(
+                  warning,
+                  key: const ValueKey('japanese-settings-warning'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
             Text(
-              widget.translateDeepL == null
-                  ? '先核对识别文字。普通翻译使用系统服务；AI 讲解仅在点击后发送这里的词句和上下文。'
-                  : '普通翻译使用系统服务；DeepL 仅发送这里的词句；AI 讲解会发送词句和上下文。均由你点击后执行。',
+              '普通翻译使用系统服务；DeepL 和 AI 翻译仅发送这里的原文；'
+              'AI 讲解会发送原文和上下文。均由你点击后执行。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
+            if (preferred != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  '沿用默认翻译：${switch (preferred) {
+                    ReadingTranslationProvider.apple => '系统普通翻译',
+                    ReadingTranslationProvider.deepl => 'DeepL',
+                    ReadingTranslationProvider.online => 'AI 服务',
+                  }}。也可单次选用其他服务。',
+                  key: const ValueKey('japanese-preferred-provider'),
+                  style: TextStyle(fontSize: 12, color: palette.textSecondary),
+                ),
+              ),
             const SizedBox(height: 12),
             _field(
               'japanese-query-term',
-              '日语词句',
+              widget.allowParagraph ? '日语原文（词句或段落）' : '日语词句',
               _term,
-              maxLength: 1000,
+              maxLines: widget.allowParagraph ? 6 : 3,
+              maxLength: _selectionLimit,
               onChanged: _inputChanged,
               allowDuringQuery: true,
             ),
+            if (widget.allowParagraph)
+              Text(
+                '段落翻译最多 8192 字；AI 词句讲解最多 1000 字；生词本最多 2000 字。'
+                '${widget.onSaveNote == null ? '' : '较长段落可存为文字笔记。'}',
+                key: const ValueKey('japanese-selection-limits'),
+                style: TextStyle(fontSize: 12, color: palette.textSecondary),
+              ),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: const Text('上下文（可编辑或清空）'),
               subtitle: Text(
-                _context.text.isEmpty ? '未附带上下文' : '包含当前识别段落',
+                _context.text.isEmpty ? '未附带上下文' : '包含所选文字附近的上下文',
                 style: const TextStyle(fontSize: 12),
               ),
               children: [
@@ -373,45 +540,12 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
               spacing: 8,
               runSpacing: 6,
               children: [
-                OutlinedButton(
-                  key: const ValueKey('japanese-ordinary-translate'),
-                  onPressed: _busy || _saving || widget.translate == null
-                      ? null
-                      : () => unawaited(
-                          _run(
-                            (request, token) async => JapanesePhraseExplanation(
-                              translation: await widget.translate!(
-                                request.text,
-                                token,
-                              ),
-                            ),
-                            progress: '正在翻译词句…',
-                            completed: '普通翻译已完成，可修改后收藏。',
-                            translationOnly: true,
-                          ),
-                        ),
-                  child: const Text('普通翻译'),
-                ),
-                if (widget.translateDeepL != null)
-                  OutlinedButton(
-                    key: const ValueKey('japanese-deepl-translate'),
-                    onPressed: _busy || _saving
-                        ? null
-                        : () => unawaited(
-                            _run(
-                              (request, token) async =>
-                                  JapanesePhraseExplanation(
-                                    translation: await widget.translateDeepL!(
-                                      request.text,
-                                      token,
-                                    ),
-                                  ),
-                              progress: '正在使用 DeepL 翻译词句…',
-                              completed: 'DeepL 翻译已完成，可修改后收藏。',
-                              translationOnly: true,
-                            ),
-                          ),
-                    child: const Text('DeepL 翻译'),
+                for (final action in translations)
+                  _translationButton(
+                    provider: action.provider,
+                    key: action.key,
+                    label: action.label,
+                    translate: action.callback,
                   ),
                 OutlinedButton(
                   key: const ValueKey('japanese-ai-explain'),
@@ -421,7 +555,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                           _run(
                             widget.explain!,
                             progress: '正在生成 AI 讲解…',
-                            completed: 'AI 讲解供学习参考；请结合漫画语境核对读音和含义。',
+                            completed: 'AI 讲解供学习参考；请结合原文语境核对读音和含义。',
+                            maximumCharacters:
+                                JapaneseLookupRequest.maximumTextCharacters,
                           ),
                         ),
                   child: const Text('AI 讲解'),
@@ -549,6 +685,12 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                   },
             child: const Text('关闭'),
           ),
+          if (widget.onSaveNote != null)
+            OutlinedButton(
+              key: const ValueKey('japanese-query-save-note'),
+              onPressed: _busy || _saving ? null : _saveNote,
+              child: const Text('存为文字笔记'),
+            ),
           FilledButton(
             key: const ValueKey('japanese-query-save'),
             onPressed: _busy || _saving ? null : _save,

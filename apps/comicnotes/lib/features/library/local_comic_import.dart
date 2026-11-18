@@ -17,6 +17,7 @@ import '../editorial/editorial_session.dart'
     show fillComicSourceMetadata, sourceVolumeTitle;
 import 'edition_tags.dart'
     show editionDirectoriesForFilePath, editionWithDirectoryHints;
+import 'epub_import_title.dart';
 import 'import_title.dart';
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 
@@ -198,6 +199,20 @@ class LocalComicImporter {
       ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
       : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
 
+  Publication? _existingTextPublication(SeriesId seriesId, int number) {
+    final candidates = <PublicationId, Publication>{};
+    for (final entry in catalog.browseEntries) {
+      if (entry.series.id == seriesId &&
+          entry.publication.type == PublicationType.volume &&
+          entry.publication.number == number &&
+          entry.document.isReflowableEpub) {
+        candidates[entry.publication.id] = entry.publication;
+      }
+    }
+    // An already ambiguous catalog needs the user's organization decision.
+    return candidates.length == 1 ? candidates.values.single : null;
+  }
+
   void _indexContent(Document document) {
     final fingerprint = document.fingerprint;
     if (fingerprint == null) return;
@@ -355,6 +370,7 @@ class LocalComicImporter {
       late int pageCount;
       late String fingerprint;
       late List<DocumentPage> pages;
+      late bool reflowableEpub;
       Uint8List? cover;
       final coverGeneration = covers?.generation;
       try {
@@ -366,6 +382,8 @@ class LocalComicImporter {
         pageCount = document.pageCount;
         pages = document.documentPages;
         fingerprint = document.fingerprint;
+        reflowableEpub =
+            format == DocumentFormat.epub && document.epubPublication != null;
         if (covers != null) {
           try {
             cover = await document.coverBytes();
@@ -390,7 +408,16 @@ class LocalComicImporter {
           return LocalComicImportResult(existing, existing: true);
         }
       }
-      final guessed = hint ?? titleForPath(origin);
+      final filenameGuess = hint ?? titleForPath(origin);
+      final manualTitles = overrideTitles && hint != null;
+      final guessed = reflowableEpub && !manualTitles
+          ? epubMetadataImportTitle(
+                  info,
+                  fallback: filenameGuess,
+                  isKnownSeries: isKnownSeries,
+                ) ??
+                filenameGuess
+          : filenameGuess;
       final seriesTitle = overrideTitles && hint != null
           ? hint.series
           : info?.series?.trim().isNotEmpty == true
@@ -448,17 +475,23 @@ class LocalComicImporter {
         publisher: info?.publisher,
         translator: info?.translator,
       );
+      final existingPublication =
+          reflowableEpub && !manualTitles && number != null
+          ? _existingTextPublication(series.id, number)
+          : null;
       final entry = LibraryEntry(
         series: series,
-        publication: Publication(
-          id: PublicationId(generateUuidV4()),
-          seriesId: series.id,
-          title: title,
-          number: number,
-          sortOrder: number ?? 0,
-          hasDisplayTitle: overrideTitles,
-          releaseDate: info?.releaseDate,
-        ),
+        publication:
+            existingPublication ??
+            Publication(
+              id: PublicationId(generateUuidV4()),
+              seriesId: series.id,
+              title: title,
+              number: number,
+              sortOrder: number ?? 0,
+              hasDisplayTitle: overrideTitles,
+              releaseDate: info?.releaseDate,
+            ),
         originLocations: temporarySources ? const [] : [origin],
         edition:
             edition ??
@@ -503,7 +536,9 @@ class LocalComicImporter {
               attached ?? id,
               fingerprint,
               info,
-              keepTitle: overrideTitles,
+              keepTitle:
+                  overrideTitles ||
+                  existingPublication?.hasDisplayTitle == true,
               keepNumber: overrideTitles,
             );
           }

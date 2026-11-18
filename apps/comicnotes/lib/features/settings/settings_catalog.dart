@@ -31,9 +31,11 @@ class SettingsItem {
     this.options = const {},
     this.detail = '',
     this.button = '管理…',
+    this.opensLibraryDialog = false,
   });
   final String id, title, symbol, detail, button;
   final SettingsControl control;
+  final bool opensLibraryDialog;
   final Map<String, String> options;
   bool get available => id != 'liquidGlass' || CNNativeGlass.available;
 
@@ -44,6 +46,7 @@ class SettingsItem {
     'kind': control.name,
     'detail': detail,
     'button': button,
+    if (opensLibraryDialog) 'opensLibraryDialog': true,
     if (libraryVisualSettings.contains(id)) 'preview': true,
     if (control == SettingsControl.choice)
       'options': [
@@ -98,6 +101,22 @@ class SettingsSection {
 }
 
 final settingsSections = <SettingsSection>[
+  SettingsSection(
+    'optionalModules',
+    SettingsCategory.general,
+    '可选模块',
+    [
+      SettingsItem(
+        'lightNovelModule',
+        '轻小说模块',
+        'text.book.closed',
+        SettingsControl.action,
+        detail: '启用系列与卷册书架、译本信息、文字摘录和段落笔记。',
+        button: '管理模块…',
+      ),
+    ],
+    description: '按需要启用内置模块，停用后保留阅读资料。',
+  ),
   SettingsSection(
     'appearance',
     SettingsCategory.general,
@@ -435,6 +454,26 @@ final settingsSections = <SettingsSection>[
     ],
     description: '画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。',
   ),
+  SettingsSection('translation', SettingsCategory.reading, '翻译与日文阅读辅助', [
+    SettingsItem(
+      'deeplSettings',
+      'DeepL 翻译',
+      'character.bubble',
+      SettingsControl.action,
+      detail: '选择 DeepL API Free 或 Pro，管理 API 密钥。',
+      button: '配置 DeepL…',
+      opensLibraryDialog: true,
+    ),
+    SettingsItem(
+      'aiTranslationSettings',
+      'AI 翻译与讲解',
+      'sparkles',
+      SettingsControl.action,
+      detail: '配置 DeepSeek 或兼容服务的 API 地址、模型、密钥和提示词。',
+      button: '配置 AI 服务…',
+      opensLibraryDialog: true,
+    ),
+  ]),
   SettingsSection('accounts', SettingsCategory.accounts, '连接服务', [
     SettingsItem(
       'accounts',
@@ -443,6 +482,15 @@ final settingsSections = <SettingsSection>[
       SettingsControl.action,
       detail: '连接网盘，在「网盘来源」浏览漫画。',
       button: '管理网盘账号',
+    ),
+    SettingsItem(
+      'opdsConnections',
+      'OPDS 在线书库',
+      'globe',
+      SettingsControl.action,
+      detail: '添加连接、修改名称、更新登录凭据或断开连接。',
+      button: '管理连接…',
+      opensLibraryDialog: true,
     ),
     SettingsItem(
       'bangumi',

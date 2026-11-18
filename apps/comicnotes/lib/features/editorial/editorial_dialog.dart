@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../companions/companion_dialog.dart';
 import '../folders/folder_settings_scope.dart';
 import '../translation/translation_settings.dart';
+import '../translation/translation_settings_scope.dart';
 import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_presentation.dart';
@@ -40,6 +41,7 @@ Future<EditorialResult?> showEditorialDialog(
     startInMetadata: startInMetadata,
     translationSettings:
         translationSettings ??
+        TranslationSettingsScope.maybeOf(context) ??
         TranslationSettingsStore.forPreferencesFile(
           FolderSettingsScope.maybeOf(context)?.store.file,
         ),
@@ -460,7 +462,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
   }
 
   Future<void> _useFileChapters() async {
-    if (_chapterLocked || !session.readable) return;
+    if (_chapterLocked || !session.canReadImages) return;
     if (await _confirm('恢复文件目录？', '库内的章节修改将被替换为文件目录，保存前可以撤销。') &&
         mounted &&
         !_chapterLocked) {
@@ -535,7 +537,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                   const PopupMenuItem(value: 'ocr', child: Text('从页面识别目录…')),
                   PopupMenuItem(
                     value: 'file',
-                    enabled: session.readable,
+                    enabled: session.canReadImages,
                     child: const Text('使用文件目录'),
                   ),
                 ],
@@ -599,14 +601,17 @@ class _EditorialDialogState extends State<EditorialDialog> {
               SliverToBoxAdapter(
                 child: EditorialGuide(
                   key: const ValueKey('editorial-chapter-guide'),
-                  title: '设置章节起点，保存后用于阅读跳转',
-                  message:
-                      '点击标题或铅笔修改；书本按钮跳转。新增默认从第 ${widget.pageIndex + 1} 页开始，'
-                      '可以改成实际起始页。这里使用文件页序，不是印刷页码。',
+                  title: session.isReflowableEpub
+                      ? '文字 EPUB 使用书内目录'
+                      : '设置章节起点，保存后用于阅读跳转',
+                  message: session.isReflowableEpub
+                      ? '请在阅读器中打开目录并跳转到正文位置。这里可以继续编辑书目资料。'
+                      : '点击标题或铅笔修改；书本按钮跳转。新增默认从第 ${widget.pageIndex + 1} 页开始，'
+                            '可以改成实际起始页。这里使用文件页序，不是印刷页码。',
                   icon: CupertinoIcons.book,
                 ),
               ),
-              if (!session.canAnchorPages)
+              if (!session.canAnchorPages && !session.isReflowableEpub)
                 const SliverToBoxAdapter(
                   child: EditorialGuide(
                     title: '暂时不能修改页面位置',
@@ -1647,7 +1652,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                   0 => _chapterTab(),
                   1 => _metadataTab(),
                   _ =>
-                    session.readable
+                    session.canReadImages
                         ? EditorialOcrPanel(
                             session: session,
                             pageIndex: widget.pageIndex,
@@ -1657,11 +1662,13 @@ class _EditorialDialogState extends State<EditorialDialog> {
                             onUseText: (text, page) =>
                                 _editChapter(title: text, page: page),
                           )
-                        : const Center(
+                        : Center(
                             child: Padding(
-                              padding: EdgeInsets.all(16),
+                              padding: const EdgeInsets.all(16),
                               child: Text(
-                                '请先连接来源并打开原文件，再识别页面文字。\n目前仍可在“章节”和“资料”中手动整理。',
+                                session.isReflowableEpub
+                                    ? '文字 EPUB 可以在阅读器中直接选中并复制正文，无需识别页面图片。'
+                                    : '请先连接来源并打开原文件，再识别页面文字。\n目前仍可在“章节”和“资料”中手动整理。',
                                 textAlign: TextAlign.center,
                               ),
                             ),

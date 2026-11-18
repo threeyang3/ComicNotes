@@ -6,7 +6,6 @@ import 'package:crypto/crypto.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'document_factory.dart';
 import 'source_registry.dart';
 import 'remote_library.dart';
@@ -395,9 +394,14 @@ class OfflineCoordinator {
         }
         for (var i = 0; i < checked.pageCount; i++) {
           check();
-          final bytes = await checked.readPage(i);
-          check();
-          if (i == 0) await validateImage(bytes);
+          final publication = checked.epubPublication;
+          if (publication == null) {
+            final bytes = await checked.readPage(i);
+            check();
+            if (i == 0) await validateImage(bytes);
+          } else {
+            await checked.readEpubResource(publication.spine[i].path);
+          }
           await Future<void>.delayed(Duration.zero);
           check();
         }

@@ -191,7 +191,7 @@ class MediaLibraryIndex {
       final item = MediaLibraryItem._(
         summary,
         Set.unmodifiable(tags),
-        _publicationDate(metadata?['releaseDate'], summary.publications),
+        seriesPublicationDate(metadata?['releaseDate'], summary.publications),
         _rating(metadata?['score']),
         _rating(subjectId is int ? personalRatingFor?.call(subjectId) : null),
         [
@@ -300,7 +300,10 @@ final _numericPublicationDate = RegExp(
   r'^(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?:$|\s|[（(])',
 );
 
-DateTime? _publicationDate(Object? raw, Iterable<LibraryEntry> publications) {
+DateTime? seriesPublicationDate(
+  Object? raw,
+  Iterable<LibraryEntry> publications,
+) {
   if (raw is String) {
     final text = raw.trim();
     final match =

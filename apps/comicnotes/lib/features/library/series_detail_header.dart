@@ -33,6 +33,9 @@ class SeriesDetailHeader extends StatelessWidget {
     this.buildShelfMenu,
     this.headlineSize,
     this.metadataSummary,
+    this.iconOnlySecondaryActions = false,
+    this.synopsis,
+    this.readingContext,
   });
 
   static double actionHeight(BuildContext context) =>
@@ -53,6 +56,8 @@ class SeriesDetailHeader extends StatelessWidget {
   final Widget? Function(bool compact)? buildShelfMenu;
   final double? headlineSize;
   final Widget? metadataSummary;
+  final bool iconOnlySecondaryActions;
+  final Widget? synopsis, readingContext;
 
   Widget _wantToReadAction(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
@@ -140,15 +145,16 @@ class SeriesDetailHeader extends StatelessWidget {
         current != null &&
         fileAvailability(current) != LibraryFileAvailability.readable;
     final pageCount = current?.document.pageCount ?? 0;
+    final pageUnit = current?.document.isReflowableEpub == true ? '节' : '页';
     final pageIndex = current?.progress?.pageIndex;
     final volume = current == null ? null : volumeDisplayName(current);
     final position = [
       if (pageIndex != null) ...[
         if (volume != null && volume != series.title) volume,
-        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} 页',
+        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} $pageUnit',
       ] else ...[
         '未读',
-        if (pageCount > 0) '$pageCount 页',
+        if (pageCount > 0) '$pageCount $pageUnit',
       ],
     ].join(' · ');
     return LayoutBuilder(
@@ -169,8 +175,11 @@ class SeriesDetailHeader extends StatelessWidget {
               );
         final secondaryActions = [
           if (onToggleWantToRead != null)
-            _wantToReadAction(context, compact: compactActions),
-          ?buildShelfMenu?.call(compactActions),
+            _wantToReadAction(
+              context,
+              compact: compactActions || iconOnlySecondaryActions,
+            ),
+          ?buildShelfMenu?.call(compactActions || iconOnlySecondaryActions),
         ];
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -220,7 +229,7 @@ class SeriesDetailHeader extends StatelessWidget {
                 ],
               ),
             ),
-            if (discovery case final model?)
+            if (discovery case final model? when !iconOnlySecondaryActions)
               SeriesPublicationStatus(
                 model: model,
                 seriesId: summary.series.id.value,
@@ -233,7 +242,11 @@ class SeriesDetailHeader extends StatelessWidget {
             SizedBox(height: touch ? 8 : 10),
             if (metadataSummary case final metadata?) ...[
               metadata,
-              const SizedBox(height: 8),
+              const SizedBox(height: 10),
+            ],
+            if (synopsis case final description?) ...[
+              description,
+              const SizedBox(height: 14),
             ],
             if (compactActions && constraints.maxWidth >= 260)
               Row(
@@ -250,6 +263,10 @@ class SeriesDetailHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [?readingAction, ...secondaryActions],
               ),
+            if (readingContext case final details?) ...[
+              const SizedBox(height: 10),
+              details,
+            ],
           ],
         );
       },
@@ -568,16 +585,22 @@ class _LocalReadingStatus extends StatelessWidget {
 }
 
 class SeriesSynopsis extends StatefulWidget {
-  const SeriesSynopsis({super.key, required this.description});
+  const SeriesSynopsis({
+    super.key,
+    required this.description,
+    this.previewLines = 3,
+    this.showTitle = true,
+  });
 
   final String description;
+  final int previewLines;
+  final bool showTitle;
 
   @override
   State<SeriesSynopsis> createState() => _SeriesSynopsisState();
 }
 
 class _SeriesSynopsisState extends State<SeriesSynopsis> {
-  static const _previewLines = 3;
   bool _expanded = false;
 
   @override
@@ -597,50 +620,66 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
           locale: Localizations.maybeLocaleOf(context),
-          maxLines: _previewLines,
+          maxLines: widget.previewLines,
         )..layout(maxWidth: constraints.maxWidth);
         final canExpand = painter.didExceedMaxLines;
         painter.dispose();
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Text(
-                    '作品简介',
-                    style: CNTypography.label.copyWith(
-                      color: palette.textPrimary,
+            if (widget.showTitle) ...[
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Flexible(
+                    child: Text(
+                      '作品简介',
+                      style: CNTypography.label.copyWith(
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
-                ),
-                if (canExpand)
-                  IconButton(
-                    tooltip: _expanded ? '收起简介' : '展开简介',
-                    onPressed: () => setState(() => _expanded = !_expanded),
-                    color: palette.textSecondary,
-                    constraints: const BoxConstraints(
-                      minWidth: 32,
-                      minHeight: 32,
+                  if (canExpand)
+                    IconButton(
+                      tooltip: _expanded ? '收起简介' : '展开简介',
+                      onPressed: () => setState(() => _expanded = !_expanded),
+                      color: palette.textSecondary,
+                      constraints: const BoxConstraints(
+                        minWidth: 32,
+                        minHeight: 32,
+                      ),
+                      padding: const EdgeInsets.all(6),
+                      icon: Icon(
+                        _expanded ? Icons.expand_less : Icons.expand_more,
+                        size: 17,
+                      ),
                     ),
-                    padding: const EdgeInsets.all(6),
-                    icon: Icon(
-                      _expanded ? Icons.expand_less : Icons.expand_more,
-                      size: 17,
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 2),
+                ],
+              ),
+              const SizedBox(height: 2),
+            ],
             SelectionArea(
               child: Text(
                 widget.description,
-                maxLines: _expanded ? null : _previewLines,
+                maxLines: _expanded ? null : widget.previewLines,
                 overflow: _expanded ? null : TextOverflow.ellipsis,
                 style: style,
               ),
             ),
+            if (!widget.showTitle && canExpand)
+              TextButton(
+                onPressed: () => setState(() => _expanded = !_expanded),
+                style: TextButton.styleFrom(
+                  minimumSize: Size(
+                    0,
+                    Theme.of(context).platform == TargetPlatform.iOS ? 44 : 28,
+                  ),
+                  padding: EdgeInsets.zero,
+                  textStyle: CNTypography.caption,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: Text(_expanded ? '收起简介' : '展开简介'),
+              ),
           ],
         );
       },

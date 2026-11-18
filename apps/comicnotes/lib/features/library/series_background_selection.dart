@@ -12,6 +12,9 @@ class SeriesBackgroundSettings {
   }) : _focalX = focalX,
        _focalY = focalY;
 
+  // Keep the framing of backgrounds saved before layout settings existed.
+  static const legacy = SeriesBackgroundSettings(focalX: -.10, focalY: -.16);
+
   final SeriesBackgroundFit fit;
   final double _focalX;
   final double _focalY;
@@ -240,7 +243,7 @@ class SeriesBackgroundManifest {
       mode: SeriesBackgroundMode.image,
       asset: name,
       settings: version == 1
-          ? const SeriesBackgroundSettings()
+          ? SeriesBackgroundSettings.legacy
           : SeriesBackgroundSettings.fromJson(value['settings']),
       source: version == 1
           ? null

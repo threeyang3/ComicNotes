@@ -296,16 +296,26 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     }
   }
 
-  static DocumentFormat formatForPath(String path) =>
-      switch (p.extension(path).toLowerCase()) {
-        '.cbz' => DocumentFormat.cbz,
-        '.pdf' => DocumentFormat.pdf,
-        '.epub' => DocumentFormat.epub,
-        '.mobi' => DocumentFormat.mobi,
-        _ => throw const ComicDocumentException(
-          '目前可导入 CBZ、PDF、图片漫画 EPUB 和 MOBI 6 文件。',
-        ),
-      };
+  static DocumentFormat formatForPath(String path) => switch (p
+      .extension(path)
+      .toLowerCase()) {
+    '.cbz' => DocumentFormat.cbz,
+    '.pdf' => DocumentFormat.pdf,
+    '.epub' => DocumentFormat.epub,
+    '.mobi' => DocumentFormat.mobi,
+    _ => throw const ComicDocumentException('目前可导入 CBZ、PDF、EPUB 和 MOBI 6 文件。'),
+  };
+
+  static Future<void> _validateFirstContent(ComicDocument document) async {
+    final publication = document.epubPublication;
+    if (publication == null) {
+      await document.readPage(0);
+    } else {
+      await document.readEpubResource(
+        publication.spine.firstWhere((item) => item.linear).path,
+      );
+    }
+  }
 
   /// Validate an authorized original without creating an archive or sidecar.
   static Future<ImportedComicDocument> inspectOriginal({
@@ -320,7 +330,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       opened = await LocalDocumentFactory(
         capabilities: capabilities,
       ).inspect(id: id, format: format, source: source);
-      await opened.readPage(0);
+      await _validateFirstContent(opened);
       opened = await attachLocalMangaTagSidecar(
         opened,
         source.identifier,
@@ -366,8 +376,9 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         format: format,
         source: source,
       );
-      // Validate the first rendered page before adding anything to the catalog.
-      await document.readPage(0).catchError((Object error) async {
+      // Text publications validate their first chapter, never decode XHTML as
+      // an image or extract every chapter before adding the book to the library.
+      await _validateFirstContent(document).catchError((Object error) async {
         await document.close();
         throw error;
       });

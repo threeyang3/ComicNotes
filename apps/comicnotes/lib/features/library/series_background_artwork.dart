@@ -3,7 +3,6 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import '../covers/cover_image.dart';
@@ -148,81 +147,5 @@ Future<ui.Image> _decodePreview(Uint8List bytes) async {
     codec?.dispose();
     descriptor?.dispose();
     buffer.dispose();
-  }
-}
-
-/// Static theme-derived fallback and legibility layers, shared with the editor.
-/// No backdrop filter, color extraction or animation runs when a series opens.
-class SeriesBackgroundSurface extends StatelessWidget {
-  const SeriesBackgroundSurface({
-    super.key,
-    this.artwork,
-    this.protectedEnd = .65,
-  });
-
-  final Widget? artwork;
-  final double protectedEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final end = protectedEnd.isFinite ? protectedEnd.clamp(.45, .9) : .65;
-    final accent = Theme.of(context).colorScheme.primary;
-    return ClipRect(
-      child: IgnorePointer(
-        child: ExcludeSemantics(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              DecoratedBox(
-                key: const ValueKey('series-background-gradient'),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topRight,
-                    end: Alignment.bottomLeft,
-                    colors: [
-                      Color.alphaBlend(
-                        accent.withValues(alpha: dark ? .24 : .14),
-                        palette.canvas,
-                      ),
-                      palette.canvas,
-                    ],
-                  ),
-                ),
-              ),
-              ?artwork,
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      palette.canvas.withValues(alpha: dark ? .97 : .98),
-                      palette.canvas.withValues(alpha: dark ? .90 : .94),
-                      palette.canvas.withValues(alpha: dark ? .35 : .45),
-                      palette.canvas.withValues(alpha: dark ? .12 : .22),
-                    ],
-                    stops: [0, end, end + (1 - end) * .5, 1],
-                  ),
-                ),
-              ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      palette.canvas.withValues(alpha: 0),
-                      palette.canvas.withValues(alpha: .08),
-                      palette.canvas,
-                    ],
-                    stops: const [0, .6, 1],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

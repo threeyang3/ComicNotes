@@ -1,0 +1,363 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:comicnotes/features/reader/epub_reader_state.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  const first = EpubReaderLocation(
+    cfi: 'epubcfi(/6/2[chapter-one]!/4/2/1:24)',
+    href: 'OPS/Text/第一章.xhtml',
+    spineIndex: 0,
+    page: 3,
+    pageCount: 18,
+  );
+  const second = EpubReaderLocation(
+    cfi: 'epubcfi(/6/4[chapter-two]!/4/2/1:35)',
+    href: 'OPS/Text/chapter-two.xhtml',
+    spineIndex: 1,
+    page: 8,
+    pageCount: 11,
+  );
+
+  test('EPUB and comic preferences share one atomic backed-up file', () {
+    final directory = Directory.systemTemp.createTempSync('epub-preferences-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/reader-preferences.json');
+    final preferences = ReaderPreferencesStore(file: file);
+    addTearDown(preferences.dispose);
+    preferences.save('comic-series', const ReaderPreferences(brightness: .6));
+    preferences.epub.saveLocation('novel', 'revision', first);
+    preferences.epub.saveSettings(
+      preferences.epub.settings.copyWith(fontSize: 26, flow: 'scrolled'),
+    );
+    final mark = preferences.epub.addBookmark(
+      'novel',
+      'revision',
+      location: first,
+      title: '第一章',
+    );
+    preferences.rememberLastRead('novel');
+    preferences.setDefaults(const ReaderPreferences(doublePage: true));
+    preferences.epub.saveLocation('novel', 'revision', second);
+    preferences.reset('unrelated');
+
+    final restored = ReaderPreferencesStore(file: file);
+    addTearDown(restored.dispose);
+    expect(restored.forSeries('comic-series').brightness, .6);
+    expect(restored.defaults.doublePage, isTrue);
+    expect(restored.lastReadDocumentId, 'novel');
+    expect(restored.epub.settings.fontSize, 26);
+    expect(restored.epub.settings.flow, 'scrolled');
+    expect(restored.epub.locationFor('novel', 'revision'), second);
+    expect(restored.epub.bookmarksFor('novel', 'revision').single.id, mark.id);
+    expect(File('${file.path}.tmp').existsSync(), isFalse);
+    expect(directory.listSync().length, 1);
+  });
+
+  test('legacy preferences load EPUB defaults without rewriting the file', () {
+    final directory = Directory.systemTemp.createTempSync('epub-legacy-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final original = jsonEncode({
+      'version': 3,
+      'defaults': const ReaderPreferences(brightness: .7).toJson(),
+      'series': <String, Object?>{},
+    });
+    final file = File('${directory.path}/reader-preferences.json')
+      ..writeAsStringSync(original);
+    final preferences = ReaderPreferencesStore(file: file);
+    addTearDown(preferences.dispose);
+    expect(preferences.defaults.brightness, .7);
+    expect(preferences.epub.settings, const EpubReaderSettings());
+    expect(preferences.epub.locationFor('novel', 'revision'), isNull);
+    expect(file.readAsStringSync(), original);
+  });
+
+  test('clamps restored settings and rejects nonfinite or unknown values', () {
+    final settings = EpubReaderSettings.fromJson({
+      'fontSize': 120,
+      'fontFamily': 'https://remote.invalid/font.woff',
+      'lineHeight': double.nan,
+      'margin': -4,
+      'theme': 'invalid',
+      'flow': 'scrolled',
+    });
+    expect(settings.fontSize, 40);
+    expect(settings.fontFamily, 'system');
+    expect(settings.lineHeight, 1.6);
+    expect(settings.margin, 8);
+    expect(settings.theme, 'paper');
+    expect(settings.flow, 'scrolled');
+    expect(
+      settings.copyWith(fontSize: 1, lineHeight: 9, margin: double.infinity),
+      const EpubReaderSettings(
+        fontSize: 12,
+        lineHeight: 2.4,
+        margin: 24,
+        flow: 'scrolled',
+      ),
+    );
+    expect(
+      EpubReaderSettings.fromJson(jsonDecode(jsonEncode(settings.toJson()))),
+      settings,
+    );
+  });
+
+  test('semantic anchor survives page count and typography changes', () {
+    final saved = <String>[];
+    final store = EpubReaderStateStore(
+      onPersist: (snapshot) => saved.add(jsonEncode(snapshot)),
+    );
+    store.saveLocation('doc', 'revision-a', first);
+    store.saveSettings(store.settings.copyWith(fontSize: 30, margin: 64));
+    final restored = EpubReaderStateStore(json: jsonDecode(saved.last));
+    expect(restored.settings.fontSize, 30);
+    expect(restored.locationFor('doc', 'revision-a'), first);
+    expect(restored.locationFor('doc', 'revision-a')?.displayTarget, first.cfi);
+
+    final relocated = EpubReaderLocation.tryFromJson({
+      ...first.toJson(),
+      'page': 7,
+      'pageCount': 40,
+    })!;
+    restored.saveLocation('doc', 'revision-a', relocated);
+    expect(restored.locationFor('doc', 'revision-a')?.displayTarget, first.cfi);
+    expect(restored.locationFor('doc', 'revision-a')?.page, 7);
+  });
+
+  test('exact file revision and document identity isolate all positions', () {
+    final store = EpubReaderStateStore();
+    store.saveLocation('doc', 'revision-a', first);
+    final mark = store.addBookmark('doc', 'revision-a', location: first);
+    expect(store.locationFor('doc', 'revision-b'), isNull);
+    expect(store.bookmarksFor('doc', 'revision-b'), isEmpty);
+    expect(store.locationFor('other', 'revision-a'), isNull);
+
+    store.saveLocation('doc', 'revision-b', second);
+    // A late event from a closed old revision cannot overwrite the new one.
+    store.saveLocation('doc', 'revision-a', first);
+    final restored = EpubReaderStateStore(
+      json: jsonDecode(jsonEncode(store.toJson())),
+    );
+    expect(restored.locationFor('doc', 'revision-a'), first);
+    expect(restored.locationFor('doc', 'revision-b'), second);
+    expect(restored.bookmarksFor('doc', 'revision-a').single.id, mark.id);
+    expect(restored.bookmarksFor('doc', 'revision-b'), isEmpty);
+  });
+
+  test(
+    'bookmarks deduplicate semantic locations, rename and remain immutable',
+    () {
+      final store = EpubReaderStateStore();
+      final mark = store.addBookmark(
+        'doc',
+        'revision',
+        location: first,
+        title: '第一章',
+      );
+      final same = store.addBookmark(
+        'doc',
+        'revision',
+        location: EpubReaderLocation.tryFromJson({
+          ...first.toJson(),
+          'page': 6,
+        })!,
+      );
+      expect(same.id, mark.id);
+      store.addBookmark('doc', 'revision', location: second);
+      store.renameBookmark('doc', 'revision', mark.id, '  引子\n与回忆  ');
+      expect(store.bookmarksFor('doc', 'revision').first.title, '引子 与回忆');
+      expect(
+        store.bookmarksFor('doc', 'revision').first.createdAt,
+        mark.createdAt,
+      );
+      expect(
+        () => store.bookmarksFor('doc', 'revision').clear(),
+        throwsUnsupportedError,
+      );
+      store.removeBookmark('doc', 'other-revision', mark.id);
+      expect(store.bookmarksFor('doc', 'revision').length, 2);
+      store.removeBookmark('doc', 'revision', mark.id);
+      expect(store.bookmarksFor('doc', 'revision').single.location, second);
+    },
+  );
+
+  test('corrupt snapshots and individual records do not block valid books', () {
+    final store = EpubReaderStateStore();
+    store.saveLocation('valid', 'revision', first);
+    final mark = store.addBookmark('valid', 'revision', location: first);
+    final snapshot = store.toJson();
+    final valid = (snapshot['documents'] as List).single as Map;
+    final damaged = {
+      ...snapshot,
+      'documents': [
+        null,
+        {'documentId': 3, 'fingerprint': []},
+        {
+          ...valid,
+          'bookmarks': [
+            null,
+            {'id': 4, 'location': []},
+            mark.toJson(),
+            mark.toJson(),
+          ],
+        },
+        // A duplicate corrupt record must not clobber its valid predecessor.
+        {'documentId': 'valid', 'fingerprint': 'revision', 'location': false},
+      ],
+    };
+    final restored = EpubReaderStateStore(json: damaged);
+    expect(restored.locationFor('valid', 'revision'), first);
+    expect(restored.bookmarksFor('valid', 'revision').length, 1);
+    restored.restore({
+      'version': 99,
+      'settings': {'fontSize': 40},
+    });
+    expect(restored.settings, const EpubReaderSettings());
+    expect(restored.locationFor('valid', 'revision'), isNull);
+    for (final value in [null, false, [], 'invalid']) {
+      expect(() => restored.restore(value), returnsNormally);
+    }
+  });
+
+  test('paths cannot escape the publication; damaged CFI uses safe href', () {
+    for (final href in [
+      '../outside.xhtml',
+      'OPS/../../outside.xhtml',
+      'https://example.com/book',
+      '//example.com/book',
+      '/etc/passwd',
+      'file:///etc/passwd',
+      'OPS\\chapter.xhtml',
+      'chapter.xhtml?remote=true',
+      'chapter\u0000.xhtml',
+    ]) {
+      expect(
+        EpubReaderLocation.tryFromJson({...first.toJson(), 'href': href}),
+        isNull,
+        reason: href,
+      );
+    }
+    final fallback = EpubReaderLocation.tryFromJson({
+      ...first.toJson(),
+      'cfi': 'javascript:alert(1)',
+      'href': 'OPS/100%真实.xhtml#heading',
+      'page': 100,
+      'pageCount': 2,
+    })!;
+    expect(fallback.cfi, isNull);
+    expect(fallback.displayTarget, 'OPS/100%真实.xhtml#heading');
+    expect(fallback.page, 2);
+    expect(
+      EpubReaderLocation.tryFromJson({...first.toJson(), 'spineIndex': -1}),
+      isNull,
+    );
+  });
+
+  test(
+    'failed atomic persistence keeps previous settings, progress and marks',
+    () {
+      var fail = false;
+      final store = EpubReaderStateStore(
+        onPersist: (_) {
+          if (fail) throw const FileSystemException('simulated disk failure');
+        },
+      );
+      store.saveLocation('doc', 'revision', first);
+      final mark = store.addBookmark('doc', 'revision', location: first);
+      final before = jsonEncode(store.toJson());
+      fail = true;
+      for (final operation in <void Function()>[
+        () => store.saveSettings(store.settings.copyWith(fontSize: 28)),
+        () => store.saveLocation('doc', 'revision', second),
+        () => store.removeBookmark('doc', 'revision', mark.id),
+        () => store.renameBookmark('doc', 'revision', mark.id, '改名'),
+        () => store.addBookmark('doc', 'revision', location: second),
+      ]) {
+        expect(operation, throwsA(isA<FileSystemException>()));
+        expect(jsonEncode(store.toJson()), before);
+      }
+    },
+  );
+
+  test('synchronous snapshots cannot overtake newer progress or settings', () {
+    final snapshots = <Map<String, Object?>>[];
+    final store = EpubReaderStateStore(onPersist: snapshots.add);
+    store.saveLocation('doc', 'revision', first);
+    store.saveSettings(store.settings.copyWith(theme: 'dark'));
+    store.saveLocation('doc', 'revision', second);
+    final bookmark = store.addBookmark('doc', 'revision', location: second);
+    final restored = EpubReaderStateStore(json: snapshots.last);
+    expect(restored.settings.theme, 'dark');
+    expect(restored.locationFor('doc', 'revision'), second);
+    expect(restored.bookmarksFor('doc', 'revision').single.id, bookmark.id);
+    // Snapshots received by a persistence owner do not refer to mutable state.
+    expect(EpubReaderStateStore(json: snapshots.first).settings.theme, 'paper');
+    expect(
+      EpubReaderStateStore(
+        json: snapshots.first,
+      ).locationFor('doc', 'revision'),
+      first,
+    );
+    final count = snapshots.length;
+    store.saveLocation('doc', 'revision', second);
+    store.saveSettings(store.settings);
+    expect(snapshots.length, count);
+  });
+
+  test(
+    'bounded history evicts old positions while retaining user bookmarks',
+    () {
+      final store = EpubReaderStateStore();
+      final mark = store.addBookmark('bookmarked', 'revision', location: first);
+      for (
+        var index = 0;
+        index < EpubReaderStateStore.maximumDocuments;
+        index++
+      ) {
+        store.saveLocation('doc-$index', 'revision', first);
+      }
+      expect(store.bookmarksFor('bookmarked', 'revision').single.id, mark.id);
+      expect(store.locationFor('doc-0', 'revision'), isNull);
+      expect(store.locationFor('doc-1', 'revision'), first);
+      expect(
+        (store.toJson()['documents'] as List).length,
+        EpubReaderStateStore.maximumDocuments,
+      );
+    },
+  );
+
+  test(
+    'bookmark bounds reject additional writes instead of dropping old marks',
+    () {
+      final store = EpubReaderStateStore();
+      for (
+        var index = 0;
+        index < EpubReaderStateStore.maximumBookmarksPerDocument;
+        index++
+      ) {
+        store.addBookmark(
+          'doc',
+          'revision',
+          location: EpubReaderLocation(
+            cfi: 'epubcfi(/6/2!/4/2/1:$index)',
+            href: 'OPS/chapter.xhtml',
+            spineIndex: 0,
+          ),
+        );
+      }
+      final firstId = store.bookmarksFor('doc', 'revision').first.id;
+      expect(
+        () => store.addBookmark('doc', 'revision', location: second),
+        throwsStateError,
+      );
+      expect(store.bookmarksFor('doc', 'revision').first.id, firstId);
+      expect(
+        store.bookmarksFor('doc', 'revision').length,
+        EpubReaderStateStore.maximumBookmarksPerDocument,
+      );
+    },
+  );
+}

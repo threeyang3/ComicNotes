@@ -318,12 +318,42 @@ void main() {
     addTearDown(engine.close);
     await expectLater(
       engine.translate([
-        TranslationText('a', 'x' * 8001),
+        TranslationText('a', 'x' * 8193),
       ], cancellation: TranslationCancellation()),
       throwsA(isA<TranslationFailure>()),
     );
     expect(transport.calls, 0);
   });
+
+  test(
+    'translates an intact 8192 UTF-16 EPUB selection in one request',
+    () async {
+      final text = '${'日' * 8190}😀';
+      final transport = FakeTransport((body, _) async {
+        final messages = body['messages'] as List;
+        final input =
+            jsonDecode((messages.last as Map)['content'] as String) as Map;
+        expect(input['items'], [
+          {'id': 'selection', 'text': text},
+        ]);
+        return TranslationHttpResponse(
+          200,
+          response([
+            {'id': 'selection', 'text': '完整段落译文'},
+          ]),
+        );
+      });
+      final engine = provider(transport);
+      addTearDown(engine.close);
+      expect(
+        await engine.translate([
+          TranslationText('selection', text),
+        ], cancellation: TranslationCancellation()),
+        {'selection': '完整段落译文'},
+      );
+      expect(transport.calls, 1);
+    },
+  );
 
   test('IO transport does not follow a redirect with the key', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

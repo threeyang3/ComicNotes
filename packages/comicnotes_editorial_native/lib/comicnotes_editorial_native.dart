@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 
 export 'src/native_translation.dart';
+export 'src/native_epub.dart';
 
 /// No platform initialization, image decode or worker is performed on creation.
 /// Every operation is explicitly requested by the reader/editor.

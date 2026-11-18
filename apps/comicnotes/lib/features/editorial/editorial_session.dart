@@ -102,8 +102,12 @@ class EditorialSession {
   DocumentId get id => document.id;
   LibraryEntry get entry =>
       catalog.browseDocument(id) ?? (throw StateError('书库记录已移除。'));
+  bool get isReflowableEpub =>
+      initialEntry.document.isReflowableEpub ||
+      document.epubPublication != null;
+  bool get canReadImages => readable && !isReflowableEpub;
   bool get canAnchorPages =>
-      document.documentPages.length == document.pageCount;
+      !isReflowableEpub && document.documentPages.length == document.pageCount;
   bool get documentIsCurrent {
     final current = catalog.summaryForDocument(id)?.document;
     return current?.fingerprint == document.fingerprint &&
@@ -118,6 +122,9 @@ class EditorialSession {
 
   Future<List<ComicChapter>> readEmbeddedEpubChapters() async {
     if (entry.document.format != DocumentFormat.epub) return const [];
+    if (isReflowableEpub) {
+      return document.embeddedComicInfo?.chapters ?? const [];
+    }
     if (document case final EpubComicDocument epub) return epub.nativeChapters;
     // OpenDocumentUseCase may wrap the document with an external sidecar.
     final path = localPath;
@@ -152,9 +159,13 @@ class EditorialSession {
         ),
   ];
 
-  void replaceChapters(Iterable<EditorialChapter> chapters) => history.push(
-    history.current.copyWith(overridesChapters: true, chapters: chapters),
-  );
+  void replaceChapters(Iterable<EditorialChapter> chapters) {
+    _requirePageChapters();
+    history.push(
+      history.current.copyWith(overridesChapters: true, chapters: chapters),
+    );
+  }
+
   void setField(EditorialField field, String? value) => history.push(
     history.current.copyWith(
       metadata: {
@@ -164,12 +175,22 @@ class EditorialSession {
       provenance: {...history.current.provenance, field: '用户手动编辑'},
     ),
   );
-  void useFileChapters() => history.push(
-    history.current.copyWith(
-      overridesChapters: false,
-      chapters: nativeChapters(document),
-    ),
-  );
+  void useFileChapters() {
+    _requirePageChapters();
+    history.push(
+      history.current.copyWith(
+        overridesChapters: false,
+        chapters: nativeChapters(document),
+      ),
+    );
+  }
+
+  void _requirePageChapters() {
+    if (isReflowableEpub) {
+      throw StateError('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码修改章节。');
+    }
+  }
+
   void saveDraft() => catalog.saveEditorialDraft(
     id,
     history.current,
@@ -188,6 +209,10 @@ class EditorialSession {
   }
 
   Future<void> save({bool resolveConflicts = false}) async {
+    if (history.current.overridesChapters ||
+        history.current.chapters.isNotEmpty) {
+      _requirePageChapters();
+    }
     // Obtaining a device actor may await a platform call: recheck the document
     // and optimistic revision inside the transaction after that await.
     final actor = await native.installationId(namespace: actorNamespace);
@@ -259,6 +284,10 @@ class EditorialSession {
       throw const FormatException('提案不属于当前文档与内容版本，未按标题自动关联。');
     }
     final content = EditorialContent.fromJson(raw['content']);
+    if (isReflowableEpub &&
+        (content.overridesChapters || content.chapters.isNotEmpty)) {
+      throw const FormatException('文字 EPUB 不接受按漫画页码定位的章节提案。');
+    }
     for (final chapter in content.chapters) {
       if (resolveEditorialPage(chapter, document.documentPages) == null) {
         throw const FormatException('提案有不能核实的页面锚点。请先修正，不会自动跳转到其他页。');
@@ -472,6 +501,9 @@ class EditorialSession {
   Future<({StagedComicCopy copy, List<EpubChapterAnchor> anchors})>
   _stageEpubCopy(EditorialContent content, {bool Function()? isCurrent}) async {
     _ensureExportActive(isCurrent);
+    if (isReflowableEpub) {
+      throw StateError('文字 EPUB 的目录按正文位置定位，暂不支持按漫画页码重写目录。');
+    }
     final path = localPath;
     if (!readable || path == null || !content.overridesChapters) {
       throw StateError('导出带原生目录的 EPUB 需要本机文件和已经核对的目录。');

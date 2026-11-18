@@ -154,6 +154,27 @@ void main() {
           throwsStateError,
         );
       }
+      await expectLater(
+        probe.inspect(
+          registry: f.env.registry,
+          target: f.remoteTarget,
+          document: Document(
+            id: editorialBook,
+            format: DocumentFormat.epub,
+            pageCount: 2,
+            fingerprint: 'epub-text-v1:novel',
+          ),
+          pages: f.session.document.documentPages,
+          cancellation: token(),
+        ),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            contains('文字 EPUB'),
+          ),
+        ),
+      );
       expect(f.remote.requestCount, 0);
     },
   );

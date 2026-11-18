@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes/features/library/series_backdrop.dart';
 import 'package:comicnotes/features/library/series_background_artwork.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -204,8 +205,13 @@ Widget _host(
     body: SizedBox(
       width: 600,
       height: 300,
-      child: SeriesBackgroundSurface(
-        artwork: SeriesBackgroundArtwork(bytes: bytes, settings: settings),
+      child: SeriesBackdrop(
+        textEdge: .65,
+        selection: SeriesBackgroundSelection(
+          mode: SeriesBackgroundMode.image,
+          settings: settings,
+        ),
+        bytes: bytes,
       ),
     ),
   ),

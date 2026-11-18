@@ -8,15 +8,119 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import 'library_macos_chrome.dart';
-import 'series_background_artwork.dart';
+import 'series_backdrop.dart';
 import 'series_background_selection.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
 
-/// A complete book cover and compact information over a static artwork backdrop.
-/// Automatic decoration shares the foreground cover's source and decode size;
-/// a separate user background has its own fixed, bounded decode dimensions.
-/// reading and metadata actions remain owned by the caller through slots.
+double _cinematicInset(double width) => width < 650 ? CNSpace.md : CNSpace.xl;
+
+double _cinematicArtworkWidth(double width) {
+  final available = math.max(0.0, width - _cinematicInset(width) * 2);
+  final preferred = width >= 720
+      ? (available * .18).clamp(160.0, 208.0)
+      : (available * .26).clamp(80.0, 112.0);
+  return math.min(available, preferred);
+}
+
+/// The artwork stays behind the reading viewport while its sections scroll.
+class SeriesReadingBackdrop extends StatelessWidget {
+  const SeriesReadingBackdrop({
+    super.key,
+    required this.summary,
+    required this.child,
+    this.covers,
+    this.coverRefresh = 0,
+    this.backgroundUri,
+    this.backgroundSelection,
+    this.backgroundBytes,
+    this.cachedOnly = false,
+  });
+
+  final SeriesSummary summary;
+  final Widget child;
+  final CoverCache? covers;
+  final int coverRefresh;
+  final Uri? backgroundUri;
+  final SeriesBackgroundSelection? backgroundSelection;
+  final Uint8List? backgroundBytes;
+  final bool cachedOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    final selection =
+        backgroundSelection ??
+        SeriesBackgroundSelection(
+          mode: backgroundUri == null
+              ? SeriesBackgroundMode.automatic
+              : SeriesBackgroundMode.image,
+          uri: backgroundUri,
+          settings: SeriesBackgroundSettings.legacy,
+        );
+    final entry =
+        summary.publications.isEmpty ||
+            (backgroundSelection != null &&
+                selection.mode != SeriesBackgroundMode.automatic)
+        ? null
+        : seriesCoverEntry(summary);
+    if (entry == null && selection.mode == SeriesBackgroundMode.automatic) {
+      return child;
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        if (width <= 0) return child;
+        final artworkWidth = _cinematicArtworkWidth(width);
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final textEdge =
+            ((artworkWidth +
+                        _cinematicInset(width) * 2 +
+                        540 * math.max(1.0, scale)) /
+                    width)
+                .clamp(.45, .88);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            RepaintBoundary(
+              child: SeriesBackdrop(
+                key: const ValueKey('series-cinematic-background'),
+                textEdge: textEdge,
+                selection: selection,
+                bytes: backgroundBytes,
+                cover: entry == null
+                    ? null
+                    : ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: artworkWidth,
+                          maxHeight: artworkWidth / CNLayout.posterAspectRatio,
+                        ),
+                        child: ComicCover(
+                          key: ValueKey((
+                            summary.series.id,
+                            coverRefresh,
+                            'backdrop',
+                          )),
+                          document: entry.document,
+                          title: summary.series.title,
+                          seriesCover: seriesArtworkUri(summary),
+                          applyFolderCover: summary.series.coverUri == null,
+                          cache: covers,
+                          priority: CoverPriority.foreground,
+                          cachedOnly: cachedOnly,
+                          showPlaceholder: false,
+                        ),
+                      ),
+              ),
+            ),
+            child,
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// The reading overview's foreground cover, actions, and work information.
 class SeriesCinematicHero extends StatelessWidget {
   const SeriesCinematicHero({
     super.key,
@@ -27,9 +131,6 @@ class SeriesCinematicHero extends StatelessWidget {
     this.coverRefresh = 0,
     this.onManageCover,
     this.cachedOnly = false,
-    this.backgroundUri,
-    this.backgroundSelection,
-    this.backgroundBytes,
   });
 
   final SeriesSummary summary;
@@ -38,15 +139,6 @@ class SeriesCinematicHero extends StatelessWidget {
   final Widget? synopsis;
   final int coverRefresh;
   final VoidCallback? onManageCover;
-  final Uri? backgroundUri;
-
-  /// Explicit settings keep an intentionally quiet background independent of
-  /// the cover. Legacy callers using only [backgroundUri] retain their fallback.
-  final SeriesBackgroundSelection? backgroundSelection;
-
-  /// An unsaved candidate for the editor; normal overview rendering uses the
-  /// managed file. Both paths share exactly the same layout and painting.
-  final Uint8List? backgroundBytes;
 
   /// By default this replaces the existing detail cover's foreground request.
   /// A caller that already owns a cover loader may opt into cache-only display.
@@ -61,105 +153,24 @@ class SeriesCinematicHero extends StatelessWidget {
         final width = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final inset = width < 650 ? CNSpace.md : CNSpace.xl;
+        final inset = _cinematicInset(width);
         final available = math.max(0.0, width - inset * 2);
-        final coverWidth = width >= 720
-            ? (available * .18).clamp(160.0, 208.0)
-            : (available * .26).clamp(80.0, 112.0);
-        final artworkWidth = math.min(coverWidth, available);
+        final artworkWidth = _cinematicArtworkWidth(width);
         final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;
         final minimumControlHeight = onManageCover == null
             ? 0.0
             : (touch ? 44.0 : 32.0) + CNSpace.xxs * 2;
-        final gap = width < 650 ? CNSpace.md : CNSpace.xl;
+        final gap = inset;
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final sideBySide =
-            available - coverWidth - gap >= 280 * math.max(1.0, scale);
+            available - artworkWidth - gap >= 280 * math.max(1.0, scale);
         final hasArtwork = summary.publications.isNotEmpty;
         final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
         final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
         final informationWidth = math.min(
-          720.0,
+          540.0,
           math.max(0.0, available - artworkWidth - gap),
         );
-        // Keep the text on a calm surface while the unused right-hand area
-        // shows the artwork. This is a pair of ordinary gradient paints, not
-        // an image filter or a separate asset-generation pipeline.
-        final protectedEnd = sideBySide
-            ? ((inset + artworkWidth + gap + informationWidth) / width).clamp(
-                .45,
-                .90,
-              )
-            : .90;
-
-        Widget automaticBackground() => hasArtwork
-            ? FittedBox(
-                fit: BoxFit.cover,
-                alignment: const Alignment(0, -.5),
-                child: SizedBox(
-                  width: artworkWidth,
-                  height: maximumArtworkHeight,
-                  child: ComicCover(
-                    key: ValueKey((
-                      summary.series.id,
-                      coverRefresh,
-                      'backdrop',
-                    )),
-                    document: selectedEntry!.document,
-                    title: summary.series.title,
-                    seriesCover: selectedArtwork,
-                    applyFolderCover: summary.series.coverUri == null,
-                    cache: covers,
-                    // Both layers join the same first-load source request.
-                    cachedOnly: cachedOnly,
-                    priority: CoverPriority.foreground,
-                    showPlaceholder: false,
-                    fit: BoxFit.cover,
-                    alignment: Alignment.topCenter,
-                  ),
-                ),
-              )
-            : const SizedBox.expand();
-
-        final selection = backgroundSelection;
-        final useAutomatic =
-            selection == null ||
-            selection.mode == SeriesBackgroundMode.automatic;
-        final customBackground = selection == null
-            ? backgroundUri
-            : selection.mode == SeriesBackgroundMode.image
-            ? selection.uri
-            : null;
-        final settings =
-            selection?.settings ?? const SeriesBackgroundSettings();
-        final customBytes =
-            selection == null || selection.mode == SeriesBackgroundMode.image
-            ? backgroundBytes
-            : null;
-        final hasBackground =
-            hasArtwork ||
-            customBackground != null ||
-            customBytes != null ||
-            (selection != null &&
-                selection.mode != SeriesBackgroundMode.automatic);
-
-        Widget backdrop() => Positioned.fill(
-          child: SeriesBackgroundSurface(
-            key: const ValueKey('series-cinematic-background'),
-            protectedEnd: protectedEnd,
-            artwork: customBackground != null || customBytes != null
-                ? SeriesBackgroundArtwork(
-                    uri: customBytes == null ? customBackground : null,
-                    bytes: customBytes,
-                    settings: settings,
-                    fallback: selection == null ? automaticBackground() : null,
-                  )
-                : useAutomatic
-                ? automaticBackground()
-                : null,
-          ),
-        );
-
         final artwork = hasArtwork
             ? SizedBox(
                 key: const ValueKey('series-cinematic-artwork'),
@@ -247,7 +258,7 @@ class SeriesCinematicHero extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.topLeft,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 720),
+                        constraints: BoxConstraints(maxWidth: informationWidth),
                         child: information(),
                       ),
                     ),
@@ -275,22 +286,9 @@ class SeriesCinematicHero extends StatelessWidget {
                   ),
                 ],
               );
-        return ColoredBox(
-          color: palette.canvas,
-          child: Stack(
-            children: [
-              if (hasBackground && artworkWidth > 0) backdrop(),
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  CNSpace.lg,
-                  inset,
-                  CNSpace.lg,
-                ),
-                child: content,
-              ),
-            ],
-          ),
+        return Padding(
+          padding: EdgeInsets.fromLTRB(inset, CNSpace.lg, inset, CNSpace.lg),
+          child: content,
         );
       },
     );

@@ -62,7 +62,7 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/sqlite3_flutter_libs/darwin"
 
 SPEC CHECKSUMS:
-  comicnotes_editorial_native: b6eb80e1bcea983a2f2b32f303527fc72b84c49c
+  comicnotes_editorial_native: fd588a1a11283d7b6e21bb3838647cd75299ba38
   comicnotes_ipad: e2ea4cabd45df116082e08a40fa9bd61af84bdca
   file_selector_ios: ec57ec07954363dd730b642e765e58f199bb621a
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467

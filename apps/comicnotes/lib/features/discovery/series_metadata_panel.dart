@@ -342,8 +342,9 @@ class SeriesMetadataPanel extends StatelessWidget {
                 const SizedBox(width: 4),
                 Text(
                   ratingValue,
-                  semanticsLabel:
-                      '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
+                  semanticsLabel: summaryOnly
+                      ? '评分 $ratingValue'
+                      : '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
                   style: TextStyle(fontWeight: FontWeight.w600, color: gold),
                 ),
                 if (canChoose)
@@ -355,20 +356,29 @@ class SeriesMetadataPanel extends StatelessWidget {
               ],
             );
       final publisher = data == null ? null : SeriesMetadata(data).publisher;
+      final credits = SeriesCredits(
+        author: author,
+        publisher: publisher,
+        onBrowseAuthor: onBrowseAuthor,
+      );
+      if (summaryOnly) {
+        return Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [credits, ?rating],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SeriesCredits(
-            author: author,
-            publisher: publisher,
-            onBrowseAuthor: onBrowseAuthor,
-          ),
+          credits,
           Wrap(
             spacing: 6,
             runSpacing: 2,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (data == null && !summaryOnly)
+              if (data == null)
                 TextButton.icon(
                   onPressed: model.busy
                       ? null
@@ -385,7 +395,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                   icon: const Icon(Icons.auto_awesome_outlined, size: 16),
                   label: Text(SeriesMetadataAction.match.label),
                 )
-              else if (data != null) ...[
+              else ...[
                 if (canChoose)
                   CNPopupMenuButton<SeriesRatingSource>(
                     tooltip: '选择评分来源',
@@ -406,14 +416,13 @@ class SeriesMetadataPanel extends StatelessWidget {
                   )
                 else
                   ?rating,
-                if (!summaryOnly)
-                  if (data['id'] case final int id when id > 0)
-                    BangumiSubjectLink(id: id),
+                if (data['id'] case final int id when id > 0)
+                  BangumiSubjectLink(id: id),
               ],
-              if (!summaryOnly) ?relatedLinks,
+              ?relatedLinks,
             ],
           ),
-          if (!summaryOnly && model.busy)
+          if (model.busy)
             const Padding(
               padding: EdgeInsets.only(top: 10),
               child: SizedBox(
@@ -421,7 +430,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                 child: LinearProgressIndicator(minHeight: 2),
               ),
             ),
-          if (!summaryOnly && model.error != null)
+          if (model.error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
