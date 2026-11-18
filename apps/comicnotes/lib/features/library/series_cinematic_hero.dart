@@ -1,5 +1,5 @@
-import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -7,8 +7,9 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
-import '../covers/cover_image.dart';
 import 'library_macos_chrome.dart';
+import 'series_background_artwork.dart';
+import 'series_background_selection.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
 
@@ -27,6 +28,8 @@ class SeriesCinematicHero extends StatelessWidget {
     this.onManageCover,
     this.cachedOnly = false,
     this.backgroundUri,
+    this.backgroundSelection,
+    this.backgroundBytes,
   });
 
   final SeriesSummary summary;
@@ -36,6 +39,14 @@ class SeriesCinematicHero extends StatelessWidget {
   final int coverRefresh;
   final VoidCallback? onManageCover;
   final Uri? backgroundUri;
+
+  /// Explicit settings keep an intentionally quiet background independent of
+  /// the cover. Legacy callers using only [backgroundUri] retain their fallback.
+  final SeriesBackgroundSelection? backgroundSelection;
+
+  /// An unsaved candidate for the editor; normal overview rendering uses the
+  /// managed file. Both paths share exactly the same layout and painting.
+  final Uint8List? backgroundBytes;
 
   /// By default this replaces the existing detail cover's foreground request.
   /// A caller that already owns a cover loader may opt into cache-only display.
@@ -80,7 +91,6 @@ class SeriesCinematicHero extends StatelessWidget {
                 .90,
               )
             : .90;
-        final dark = Theme.of(context).brightness == Brightness.dark;
 
         Widget automaticBackground() => hasArtwork
             ? FittedBox(
@@ -111,72 +121,42 @@ class SeriesCinematicHero extends StatelessWidget {
               )
             : const SizedBox.expand();
 
-        final customBackground = backgroundUri?.scheme == 'file'
+        final selection = backgroundSelection;
+        final useAutomatic =
+            selection == null ||
+            selection.mode == SeriesBackgroundMode.automatic;
+        final customBackground = selection == null
             ? backgroundUri
+            : selection.mode == SeriesBackgroundMode.image
+            ? selection.uri
             : null;
+        final settings =
+            selection?.settings ?? const SeriesBackgroundSettings();
+        final customBytes =
+            selection == null || selection.mode == SeriesBackgroundMode.image
+            ? backgroundBytes
+            : null;
+        final hasBackground =
+            hasArtwork ||
+            customBackground != null ||
+            customBytes != null ||
+            (selection != null &&
+                selection.mode != SeriesBackgroundMode.automatic);
 
         Widget backdrop() => Positioned.fill(
-          child: ClipRect(
+          child: SeriesBackgroundSurface(
             key: const ValueKey('series-cinematic-background'),
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (customBackground != null)
-                      Image(
-                        key: ValueKey((
-                          'series-custom-background',
-                          customBackground,
-                        )),
-                        image: coverImageProvider(
-                          File.fromUri(customBackground),
-                          width: 1024,
-                          height: 768,
-                        ),
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(0, -.5),
-                        excludeFromSemantics: true,
-                        errorBuilder: (_, _, _) => automaticBackground(),
-                      )
-                    else
-                      automaticBackground(),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            palette.canvas.withValues(alpha: dark ? .97 : .98),
-                            palette.canvas.withValues(alpha: dark ? .90 : .94),
-                            palette.canvas.withValues(alpha: dark ? .35 : .45),
-                            palette.canvas.withValues(alpha: dark ? .12 : .22),
-                          ],
-                          stops: [
-                            0,
-                            protectedEnd,
-                            protectedEnd + (1 - protectedEnd) * .5,
-                            1,
-                          ],
-                        ),
-                      ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            palette.canvas.withValues(alpha: 0),
-                            palette.canvas.withValues(alpha: .08),
-                            palette.canvas,
-                          ],
-                          stops: const [0, .6, 1],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            protectedEnd: protectedEnd,
+            artwork: customBackground != null || customBytes != null
+                ? SeriesBackgroundArtwork(
+                    uri: customBytes == null ? customBackground : null,
+                    bytes: customBytes,
+                    settings: settings,
+                    fallback: selection == null ? automaticBackground() : null,
+                  )
+                : useAutomatic
+                ? automaticBackground()
+                : null,
           ),
         );
 
@@ -299,8 +279,7 @@ class SeriesCinematicHero extends StatelessWidget {
           color: palette.canvas,
           child: Stack(
             children: [
-              if ((hasArtwork || customBackground != null) && artworkWidth > 0)
-                backdrop(),
+              if (hasBackground && artworkWidth > 0) backdrop(),
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   inset,

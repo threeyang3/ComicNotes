@@ -8,6 +8,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
 import 'package:comicnotes/features/library/series_background_store.dart';
+import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:crypto/crypto.dart';
 
@@ -334,6 +335,145 @@ void main() {
     );
   });
 
+  test(
+    'background framing, source and image-free gradient survive restore',
+    () async {
+      const imageId = SeriesId('wanted-series');
+      const gradientId = SeriesId('gradient-series');
+      const assetName = '00000000-0000-4000-8000-000000000003.png';
+      final key = sha256.convert(utf8.encode(imageId.value)).toString();
+      final relative = 'series_backgrounds/$key';
+      final directory = Directory('${data.path}/$relative')
+        ..createSync(recursive: true);
+      final asset = File('${directory.path}/$assetName')
+        ..writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=',
+          ),
+        );
+      const settings = SeriesBackgroundSettings(
+        fit: SeriesBackgroundFit.contain,
+        focalX: .4,
+        focalY: -1,
+      );
+      final source = SeriesBackgroundSource(
+        provider: 'Kitsu',
+        title: 'Example manga',
+        itemId: '38',
+        pageUri: Uri.parse('https://kitsu.app/manga/38'),
+        imageUri: Uri.parse(
+          'https://media.kitsu.app/manga/38/cover_image/small.png',
+        ),
+      );
+      File('${directory.path}/background.json').writeAsStringSync(
+        jsonEncode({
+          'version': 2,
+          'mode': 'image',
+          'asset': assetName,
+          'settings': settings.toJson(),
+          'source': source.toJson(),
+        }),
+      );
+      final store = SeriesBackgroundStore(data);
+      try {
+        await store.useGradient(gradientId);
+      } finally {
+        await store.dispose();
+      }
+      final gradientKey = sha256
+          .convert(utf8.encode(gradientId.value))
+          .toString();
+      // Neither stale artwork nor a pending selection belongs in the snapshot.
+      File(
+        '${data.path}/series_backgrounds/$gradientKey/$assetName',
+      ).writeAsStringSync('unused image');
+      File(
+        '${directory.path}/background.json.pending',
+      ).writeAsStringSync('pending');
+
+      final backup = await service.create(destination.path);
+      final description = await service.inspect(backup);
+      final files = description['files'] as Map<String, String>;
+      expect(
+        files.keys.where((name) => name.startsWith('series_backgrounds/')),
+        unorderedEquals([
+          '$relative/background.json',
+          '$relative/$assetName',
+          'series_backgrounds/$gradientKey/background.json',
+        ]),
+      );
+      await service.prepareRestore(backup);
+      Directory('${data.path}/series_backgrounds').deleteSync(recursive: true);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = SeriesBackgroundStore(data);
+      try {
+        expect(
+          await restored.loadSelection(imageId),
+          SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.image,
+            uri: asset.uri,
+            settings: settings,
+            source: source,
+          ),
+        );
+        expect(
+          await restored.loadSelection(gradientId),
+          const SeriesBackgroundSelection(mode: SeriesBackgroundMode.gradient),
+        );
+        expect(await restored.load(gradientId), isNull);
+      } finally {
+        await restored.dispose();
+      }
+    },
+  );
+
+  test(
+    'backup exports only validated background attribution and settings',
+    () async {
+      const assetName = '00000000-0000-4000-8000-000000000004.png';
+      final key = sha256.convert(utf8.encode('wanted-series')).toString();
+      final relative = 'series_backgrounds/$key';
+      final directory = Directory('${data.path}/$relative')
+        ..createSync(recursive: true);
+      File('${directory.path}/$assetName').writeAsStringSync('managed image');
+      File('${directory.path}/background.json').writeAsStringSync(
+        jsonEncode({
+          'version': 2,
+          'mode': 'image',
+          'asset': assetName,
+          'settings': {'fit': 'cover', 'focalX': 999, 'focalY': -999},
+          'source': {
+            'provider': 'Example',
+            'title': 'Image',
+            'imageUri': 'https://example.org/image.png?token=private',
+          },
+          'debugToken': 'private',
+        }),
+      );
+      final backup = await service.create(destination.path);
+      final exported = await File(
+        '$backup/$relative/background.json',
+      ).readAsString();
+      expect(exported, isNot(contains('private')));
+      final parsed = jsonDecode(exported) as Map<String, dynamic>;
+      expect(parsed.containsKey('source'), isFalse);
+      expect(parsed.containsKey('debugToken'), isFalse);
+      expect(parsed['settings'], {
+        'fit': 'cover',
+        'focalX': 1.0,
+        'focalY': -1.0,
+      });
+      final description = await service.inspect(backup);
+      expect(
+        (description['files'] as Map<String, String>).keys,
+        contains('$relative/$assetName'),
+      );
+      expectLiveLibraryUnchanged();
+    },
+  );
+
   test('background assets cannot copy an external symbolic link', () async {
     final key = sha256.convert(utf8.encode('wanted-series')).toString();
     final directory = Directory('${data.path}/series_backgrounds/$key')
@@ -355,21 +495,30 @@ void main() {
     expectLiveLibraryUnchanged();
   });
 
-  for (final broken in ['missing image', 'invalid settings']) {
+  for (final broken in [
+    'missing image',
+    'invalid settings',
+    'invalid UTF-8 settings',
+  ]) {
     test(
       'optional background $broken does not prevent a library backup',
       () async {
         final key = sha256.convert(utf8.encode('wanted-series')).toString();
         final directory = Directory('${data.path}/series_backgrounds/$key')
           ..createSync(recursive: true);
-        File('${directory.path}/background.json').writeAsStringSync(
-          broken == 'missing image'
-              ? jsonEncode({
-                  'version': 1,
-                  'asset': '00000000-0000-4000-8000-000000000001.png',
-                })
-              : '{invalid',
-        );
+        final selection = File('${directory.path}/background.json');
+        if (broken == 'invalid UTF-8 settings') {
+          selection.writeAsBytesSync([0xff, 0xfe, 0x7b]);
+        } else {
+          selection.writeAsStringSync(
+            broken == 'missing image'
+                ? jsonEncode({
+                    'version': 1,
+                    'asset': '00000000-0000-4000-8000-000000000001.png',
+                  })
+                : '{invalid',
+          );
+        }
         final backup = await service.create(destination.path);
         final manifest = await service.inspect(backup);
         expect(

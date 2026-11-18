@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/library/series_background_store.dart';
+import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,10 +28,191 @@ void main() {
 
   test('unused series read without creating an appearance directory', () async {
     expect(await store.load(first), isNull);
+    expect(await store.loadSelection(first), const SeriesBackgroundSelection());
     expect(
       await Directory(p.join(directory.path, 'series_backgrounds')).exists(),
       isFalse,
     );
+  });
+
+  test('framing and public attribution survive reopening the store', () async {
+    const settings = SeriesBackgroundSettings(
+      fit: SeriesBackgroundFit.contain,
+      focalX: .7,
+      focalY: -1,
+    );
+    final source = SeriesBackgroundSource(
+      provider: 'Kitsu',
+      title: 'Example manga',
+      itemId: '38',
+      pageUri: Uri.parse('https://kitsu.app/manga/38'),
+      imageUri: Uri.parse(
+        'https://media.kitsu.app/manga/38/cover_image/small.png',
+      ),
+    );
+    final uri = await store.importBytes(
+      first,
+      _artwork(420, 100),
+      settings: settings,
+      source: source,
+    );
+    await store.dispose();
+    final reopened = SeriesBackgroundStore(directory);
+    addTearDown(reopened.dispose);
+    expect(
+      await reopened.loadSelection(first),
+      SeriesBackgroundSelection(
+        mode: SeriesBackgroundMode.image,
+        uri: uri,
+        settings: settings,
+        source: source,
+      ),
+    );
+    expect(await reopened.load(first), uri);
+    expect(
+      await reopened.loadSelection(second),
+      const SeriesBackgroundSelection(),
+    );
+  });
+
+  test('legacy artwork gains framing without rewriting its image', () async {
+    final uri = await store.importBytes(first, _artwork(160, 90));
+    final image = File.fromUri(uri);
+    final bytes = await image.readAsBytes();
+    final modified = await image.lastModified();
+    final manifest = File(p.join(image.parent.path, 'background.json'));
+    await manifest.writeAsString(
+      jsonEncode({'version': 1, 'asset': p.basename(image.path)}),
+    );
+    final legacy = await store.loadSelection(first);
+    expect(legacy.mode, SeriesBackgroundMode.image);
+    expect(legacy.settings, const SeriesBackgroundSettings());
+    expect(legacy.source, isNull);
+
+    const settings = SeriesBackgroundSettings(focalX: -1, focalY: 1);
+    final changed = await store.updateSettings(first, settings);
+    expect(changed.uri, uri);
+    expect(changed.settings, settings);
+    expect(await image.readAsBytes(), bytes);
+    expect(await image.lastModified(), modified);
+    expect(await store.loadSelection(first), changed);
+    expect(jsonDecode(await manifest.readAsString())['version'], 2);
+  });
+
+  test(
+    'gradient choice persists without artwork and reset restores automatic',
+    () async {
+      final old = await store.importBytes(first, _artwork(160, 90));
+      final other = await store.importBytes(second, _artwork(160, 90));
+      const gradient = SeriesBackgroundSelection(
+        mode: SeriesBackgroundMode.gradient,
+      );
+      expect(await store.useGradient(first), gradient);
+      expect(await File.fromUri(old).exists(), isFalse);
+      expect(await store.load(first), isNull);
+      expect(await store.loadSelection(first), gradient);
+      expect(await store.load(second), other);
+      expect(
+        _seriesDirectory(
+          directory,
+          first,
+        ).listSync().map((file) => p.basename(file.path)),
+        ['background.json'],
+      );
+      await expectLater(
+        store.updateSettings(first, const SeriesBackgroundSettings()),
+        throwsStateError,
+      );
+      expect(await store.loadSelection(first), gradient);
+      await store.dispose();
+      final reopened = SeriesBackgroundStore(directory);
+      addTearDown(reopened.dispose);
+      expect(await reopened.loadSelection(first), gradient);
+      await reopened.reset(first);
+      expect(
+        await reopened.loadSelection(first),
+        const SeriesBackgroundSelection(),
+      );
+      expect(await reopened.load(second), other);
+    },
+  );
+
+  test('invalid attribution cannot replace a committed selection', () async {
+    final old = await store.importBytes(first, _artwork(160, 90));
+    for (final uri in [
+      'file:///private/image.png',
+      'http://example.org/image.png',
+      'https://user:secret@example.org/image.png',
+      'https://example.org/image.png?token=secret',
+      'https://localhost/image.png',
+      'https://127.0.0.1/image.png',
+    ]) {
+      await expectLater(
+        store.importBytes(
+          first,
+          _artwork(160, 90),
+          source: SeriesBackgroundSource(
+            provider: 'Example',
+            title: 'Image',
+            imageUri: Uri.parse(uri),
+          ),
+        ),
+        throwsFormatException,
+      );
+      expect(await store.load(first), old);
+    }
+    expect(_seriesDirectory(directory, first).listSync(), hasLength(2));
+  });
+
+  test(
+    'malformed framing is bounded and unsafe source data is discarded',
+    () async {
+      final uri = await store.importBytes(first, _artwork(160, 90));
+      final manifest = File(
+        p.join(File.fromUri(uri).parent.path, 'background.json'),
+      );
+      await manifest.writeAsString(
+        jsonEncode({
+          'version': 2,
+          'mode': 'image',
+          'asset': p.basename(File.fromUri(uri).path),
+          'settings': {'fit': 'unknown', 'focalX': 400, 'focalY': -400},
+          'source': {
+            'provider': 'Example',
+            'title': 'Image',
+            'pageUri': 'https://example.org/art?password=secret',
+          },
+        }),
+      );
+      final loaded = await store.loadSelection(first);
+      expect(loaded.uri, uri);
+      expect(loaded.settings.fit, SeriesBackgroundFit.cover);
+      expect(loaded.settings.focalX, 1);
+      expect(loaded.settings.focalY, -1);
+      expect(loaded.source, isNull);
+      final changed = await store.updateSettings(
+        first,
+        SeriesBackgroundSettings(focalX: double.nan, focalY: double.infinity),
+      );
+      expect(changed.settings, const SeriesBackgroundSettings());
+      expect(await manifest.readAsString(), isNot(contains('secret')));
+    },
+  );
+
+  test('a malformed gradient cannot reference or delete an image', () async {
+    final uri = await store.importBytes(first, _artwork(160, 90));
+    final file = File.fromUri(uri);
+    final manifest = File(p.join(file.parent.path, 'background.json'));
+    await manifest.writeAsString(
+      jsonEncode({
+        'version': 2,
+        'mode': 'gradient',
+        'asset': p.basename(file.path),
+      }),
+    );
+    expect(await store.loadSelection(first), const SeriesBackgroundSelection());
+    await store.reset(first);
+    expect(await file.exists(), isTrue);
   });
 
   for (final (label, width, height, outputWidth, outputHeight) in [
@@ -213,6 +395,14 @@ void main() {
           store.reset(first),
           throwsA(isA<FileSystemException>()),
         );
+        await expectLater(
+          store.updateSettings(first, const SeriesBackgroundSettings()),
+          throwsA(isA<FileSystemException>()),
+        );
+        await expectLater(
+          store.useGradient(first),
+          throwsA(isA<FileSystemException>()),
+        );
         expect(await outsideAsset.readAsBytes(), originalBytes);
         expect(
           (await outside.list(recursive: true).toList())
@@ -268,6 +458,12 @@ void main() {
         throwsStateError,
       );
       await expectLater(store.reset(first), throwsStateError);
+      await expectLater(store.loadSelection(first), throwsStateError);
+      await expectLater(
+        store.updateSettings(first, const SeriesBackgroundSettings()),
+        throwsStateError,
+      );
+      await expectLater(store.useGradient(first), throwsStateError);
       final reopened = SeriesBackgroundStore(directory);
       addTearDown(reopened.dispose);
       expect(await reopened.load(first), isNull);

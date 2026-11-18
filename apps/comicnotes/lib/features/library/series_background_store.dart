@@ -8,6 +8,8 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'series_background_selection.dart';
+
 /// Local appearance only: a series background never changes its cover or its
 /// shared metadata. Only the requested series' small manifest is read, and no
 /// in-memory catalogue or decoded-image cache is maintained by this store.
@@ -26,32 +28,82 @@ class SeriesBackgroundStore {
   Future<void> _pending = Future<void>.value();
   bool _disposed = false;
 
-  /// Missing or invalid local artwork falls back to the normal series cover.
-  Future<Uri?> load(SeriesId id) => _serialize(() async {
-    final directory = _seriesDirectory(id);
-    if (!await _managedDirectoriesAreValid(directory)) return null;
-    final asset = await _selectedAsset(directory);
-    return asset?.uri;
-  });
+  /// Legacy image-only accessor retained for existing callers.
+  Future<Uri?> load(SeriesId id) async => (await loadSelection(id)).uri;
+
+  /// Missing or invalid local artwork retains the existing automatic fallback.
+  Future<SeriesBackgroundSelection> loadSelection(SeriesId id) =>
+      _serialize(() async {
+        final directory = _seriesDirectory(id);
+        if (!await _managedDirectoriesAreValid(directory)) {
+          return const SeriesBackgroundSelection();
+        }
+        return (await _readBackground(directory))?.selection ??
+            const SeriesBackgroundSelection();
+      });
 
   /// Copy an external selection into managed storage before remembering it;
   /// the original file and its sandbox permission are never needed afterwards.
-  Future<Uri> importFile(SeriesId id, File file) => _serialize(() async {
+  Future<Uri> importFile(
+    SeriesId id,
+    File file, {
+    SeriesBackgroundSettings settings = const SeriesBackgroundSettings(),
+    SeriesBackgroundSource? source,
+  }) => _serialize(() async {
     if (await file.length() > maxInputBytes) {
       throw const FormatException('请选取不超过 40 MB 的背景图片');
     }
-    return _import(id, await file.readAsBytes());
+    return _import(id, await file.readAsBytes(), settings, source);
   });
 
-  Future<Uri> importBytes(SeriesId id, Uint8List bytes) =>
-      _serialize(() => _import(id, bytes));
+  Future<Uri> importBytes(
+    SeriesId id,
+    Uint8List bytes, {
+    SeriesBackgroundSettings settings = const SeriesBackgroundSettings(),
+    SeriesBackgroundSource? source,
+  }) => _serialize(() => _import(id, bytes, settings, source));
+
+  /// Change framing without decoding or rewriting the selected image.
+  Future<SeriesBackgroundSelection> updateSettings(
+    SeriesId id,
+    SeriesBackgroundSettings settings,
+  ) => _serialize(() async {
+    final directory = _seriesDirectory(id);
+    await _requireManagedDirectories(directory);
+    final old = await _readBackground(directory);
+    if (old?.asset == null) throw StateError('请先选取一张背景图片');
+    final manifest = SeriesBackgroundManifest(
+      mode: SeriesBackgroundMode.image,
+      asset: old!.manifest.asset,
+      settings: settings,
+      source: old.manifest.source,
+    );
+    await _writeManifest(directory, manifest);
+    return _StoredBackground(manifest, old.asset).selection;
+  });
+
+  /// An explicit lightweight fallback, with no background image to load.
+  Future<SeriesBackgroundSelection> useGradient(SeriesId id) =>
+      _serialize(() async {
+        final directory = _seriesDirectory(id);
+        await _requireManagedDirectories(directory);
+        final old = await _readBackground(directory);
+        const manifest = SeriesBackgroundManifest(
+          mode: SeriesBackgroundMode.gradient,
+        );
+        await _writeManifest(directory, manifest);
+        if (old?.asset case final asset?) await _deleteQuietly(asset);
+        return const SeriesBackgroundSelection(
+          mode: SeriesBackgroundMode.gradient,
+        );
+      });
 
   /// Remove the selection first. Only that series' previously selected managed
   /// file is then eligible for deletion; no library-wide cleanup is performed.
   Future<void> reset(SeriesId id) => _serialize(() async {
     final directory = _seriesDirectory(id);
     await _requireManagedDirectories(directory);
-    final old = await _selectedAsset(directory);
+    final old = (await _readBackground(directory))?.asset;
     final manifest = File(p.join(directory.path, 'background.json'));
     if (await manifest.exists()) await manifest.delete();
     if (old != null) await _deleteQuietly(old);
@@ -105,11 +157,29 @@ class SeriesBackgroundStore {
     }
   }
 
-  Future<Uri> _import(SeriesId id, Uint8List bytes) async {
+  Future<Uri> _import(
+    SeriesId id,
+    Uint8List bytes,
+    SeriesBackgroundSettings settings,
+    SeriesBackgroundSource? source,
+  ) async {
     if (bytes.isEmpty) throw const FormatException('背景图片为空');
     if (bytes.length > maxInputBytes) {
       throw const FormatException('请选取不超过 40 MB 的背景图片');
     }
+    if (source != null && !source.isValid) {
+      throw const FormatException('图片来源信息无效，请使用公开且不含凭据的 HTTPS 地址');
+    }
+    final token = generateUuidV4();
+    final assetName = '$token.png';
+    final setting = SeriesBackgroundManifest(
+      mode: SeriesBackgroundMode.image,
+      asset: assetName,
+      settings: settings,
+      source: source,
+    );
+    // Reject oversized attribution before spending work on native decoding.
+    final manifestBytes = _encodeManifest(setting);
     final directory = _seriesDirectory(id);
     await _requireManagedDirectories(directory);
     // A bounded native decode retains the complete landscape/portrait image.
@@ -118,9 +188,7 @@ class SeriesBackgroundStore {
     await _requireManagedDirectories(directory);
     await directory.create(recursive: true);
     await _requireManagedDirectories(directory);
-    final old = await _selectedAsset(directory);
-    final token = generateUuidV4();
-    final assetName = '$token.png';
+    final old = (await _readBackground(directory))?.asset;
     final asset = File(p.join(directory.path, assetName));
     final pendingAsset = File('${asset.path}.pending');
     final manifest = File(p.join(directory.path, 'background.json'));
@@ -129,10 +197,7 @@ class SeriesBackgroundStore {
     try {
       await pendingAsset.writeAsBytes(encoded, flush: true);
       await pendingAsset.rename(asset.path);
-      await pendingManifest.writeAsString(
-        jsonEncode({'version': 1, 'asset': assetName}),
-        flush: true,
-      );
+      await pendingManifest.writeAsBytes(manifestBytes, flush: true);
       // Both files live beside their temporary files, so this is an atomic
       // replacement on the app's supported local filesystems.
       await pendingManifest.rename(manifest.path);
@@ -146,24 +211,52 @@ class SeriesBackgroundStore {
     }
   }
 
-  Future<File?> _selectedAsset(Directory directory) async {
+  Future<void> _writeManifest(
+    Directory directory,
+    SeriesBackgroundManifest value,
+  ) async {
+    final bytes = _encodeManifest(value);
+    await _requireManagedDirectories(directory);
+    await directory.create(recursive: true);
+    await _requireManagedDirectories(directory);
+    final manifest = File(p.join(directory.path, 'background.json'));
+    final pending = File('${manifest.path}.${generateUuidV4()}.pending');
+    try {
+      await pending.writeAsBytes(bytes, flush: true);
+      await pending.rename(manifest.path);
+    } finally {
+      await _deleteQuietly(pending);
+    }
+  }
+
+  List<int> _encodeManifest(SeriesBackgroundManifest value) {
+    final bytes = utf8.encode(jsonEncode(value.toJson()));
+    if (bytes.length > SeriesBackgroundManifest.maxBytes) {
+      throw const FormatException('图片来源信息过长，请缩短后重试');
+    }
+    return bytes;
+  }
+
+  Future<_StoredBackground?> _readBackground(Directory directory) async {
     final manifest = File(p.join(directory.path, 'background.json'));
     try {
       if (await FileSystemEntity.type(manifest.path, followLinks: false) !=
               FileSystemEntityType.file ||
-          await manifest.length() > 4096) {
+          await manifest.length() > SeriesBackgroundManifest.maxBytes) {
         return null;
       }
-      final value = jsonDecode(await manifest.readAsString());
-      if (value is! Map<String, dynamic> || value['version'] != 1) return null;
-      final name = value['asset'];
-      if (name is! String || !_assetName.hasMatch(name)) return null;
+      final value = SeriesBackgroundManifest.fromJson(
+        jsonDecode(await manifest.readAsString()),
+      );
+      if (value == null) return null;
+      final name = value.asset;
+      if (name == null) return _StoredBackground(value, null);
       final asset = File(p.join(directory.path, name));
       if (await FileSystemEntity.type(asset.path, followLinks: false) !=
           FileSystemEntityType.file) {
         return null;
       }
-      return asset;
+      return _StoredBackground(value, asset);
     } on FileSystemException {
       return null;
     } on FormatException {
@@ -172,9 +265,19 @@ class SeriesBackgroundStore {
   }
 }
 
-final _assetName = RegExp(
-  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$',
-);
+class _StoredBackground {
+  const _StoredBackground(this.manifest, this.asset);
+
+  final SeriesBackgroundManifest manifest;
+  final File? asset;
+
+  SeriesBackgroundSelection get selection => SeriesBackgroundSelection(
+    mode: manifest.mode,
+    uri: asset?.uri,
+    settings: manifest.settings,
+    source: manifest.source,
+  );
+}
 
 Future<void> _deleteQuietly(File file) async {
   try {

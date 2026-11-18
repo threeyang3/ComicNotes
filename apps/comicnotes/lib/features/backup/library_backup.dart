@@ -10,6 +10,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
 import '../automation/agent_credential_store.dart';
+import '../library/series_background_selection.dart';
 
 /// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
 class LibraryBackup {
@@ -26,9 +27,7 @@ class LibraryBackup {
   static const _backgrounds = 'series_backgrounds';
   static const _settings = [_syncSettings, _agentFlag];
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
-  static final _backgroundAsset = RegExp(
-    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$',
-  );
+  static final _backgroundAsset = SeriesBackgroundManifest.assetName;
   static const _files = [
     _databaseFile,
     'reader-preferences.json',
@@ -141,41 +140,54 @@ class LibraryBackup {
       if (manifestType != FileSystemEntityType.file) {
         throw StateError('作品背景设置不能包含链接');
       }
-      if (await manifest.length() > 4096) continue;
-      final selection = await manifest.readAsString();
+      if (await manifest.length() > SeriesBackgroundManifest.maxBytes) continue;
+      late final List<int> selectionBytes;
       Object? value;
       try {
-        value = jsonDecode(selection);
+        selectionBytes = await manifest.readAsBytes();
+        if (selectionBytes.length > SeriesBackgroundManifest.maxBytes) continue;
+        value = jsonDecode(utf8.decode(selectionBytes));
       } on FormatException {
+        // A corrupt optional manifest includes invalid UTF-8, not just invalid
+        // JSON. Match the reader's automatic fallback without losing the rest
+        // of an otherwise healthy library snapshot.
         continue;
       }
       // Invalid optional artwork uses the normal cover in the app. Do not
       // let a missing background stop an otherwise complete library backup.
-      if (value is! Map<String, dynamic> ||
-          value['version'] != 1 ||
-          value['asset'] is! String ||
-          !_backgroundAsset.hasMatch(value['asset'] as String)) {
-        continue;
-      }
-      final name = value['asset'] as String;
-      final asset = File(p.join(series.path, name));
-      final assetType = await FileSystemEntity.type(
-        asset.path,
-        followLinks: false,
-      );
-      if (assetType == FileSystemEntityType.notFound) continue;
-      if (assetType != FileSystemEntityType.file) {
-        throw StateError('作品背景图片不能包含链接');
-      }
+      final background = SeriesBackgroundManifest.fromJson(value);
+      if (background == null) continue;
+      final name = background.asset;
       // Copy only the committed selection. Pending writes and unused previous
       // images are excluded, without recursively scanning each series folder.
       final target = p.join(stage, _backgrounds, key);
-      await _copy(asset.path, p.join(target, name));
+      if (name != null) {
+        final asset = File(p.join(series.path, name));
+        final assetType = await FileSystemEntity.type(
+          asset.path,
+          followLinks: false,
+        );
+        if (assetType == FileSystemEntityType.notFound) continue;
+        if (assetType != FileSystemEntityType.file) {
+          throw StateError('作品背景图片不能包含链接');
+        }
+        await _copy(asset.path, p.join(target, name));
+      }
       final copiedManifest = File(p.join(target, 'background.json'));
-      await _copy(manifest.path, copiedManifest.path);
-      if (await copiedManifest.readAsString() != selection) {
+      final currentBytes = await manifest.readAsBytes();
+      if (currentBytes.length != selectionBytes.length ||
+          currentBytes.indexed.any(
+            (entry) => entry.$2 != selectionBytes[entry.$1],
+          )) {
         throw StateError('作品背景在备份时变化，请稍后重试');
       }
+      // Persist only validated appearance and public attribution. Unknown
+      // fields and malformed source URLs must not enter a portable snapshot.
+      await copiedManifest.parent.create(recursive: true);
+      await copiedManifest.writeAsString(
+        jsonEncode(background.toJson()),
+        flush: true,
+      );
     }
   }
 

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes/features/library/series_background_picker.dart';
+import 'package:comicnotes/features/library/series_background_selection.dart';
+import 'package:comicnotes/features/library/series_background_artwork.dart';
 import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -34,7 +36,7 @@ void main() {
           result = value;
         },
       );
-      await tester.tap(find.text('选取图片…'));
+      await _tap(tester, '选取图片…');
       await _wait(tester, () => _button(tester, '选取图片…').onPressed != null);
       expect(completed, isFalse);
       expect(await tester.runAsync(() => data.store.load(_series)), old);
@@ -67,6 +69,9 @@ void main() {
         },
       );
       await tester.tap(find.text('恢复自动'));
+      await tester.pumpAndSettle();
+      expect(await tester.runAsync(() => data.store.load(_series)), old);
+      await tester.tap(find.text('应用背景'));
       await _wait(tester, () => completed);
       expect(result, isNotNull);
       expect(result!.uri, isNull);
@@ -97,7 +102,11 @@ void main() {
         },
       );
       expect(find.text('恢复自动'), findsNothing);
-      await tester.tap(find.text('选取图片…'));
+      await _tap(tester, '选取图片…');
+      await _wait(tester, () => _button(tester, '应用背景').onPressed != null);
+      expect(completed, isFalse);
+      expect(await tester.runAsync(() => data.store.load(_series)), isNull);
+      await tester.tap(find.text('应用背景'));
       await _wait(tester, () => completed);
       final uri = result!.uri!;
       expect(await tester.runAsync(() => data.store.load(_series)), uri);
@@ -145,7 +154,7 @@ void main() {
           result = value;
         },
       );
-      await tester.tap(find.text('选取图片…'));
+      await _tap(tester, '选取图片…');
       await _wait(
         tester,
         () => find.text('请选取不超过 40 MB 的背景图片').evaluate().isNotEmpty,
@@ -156,7 +165,10 @@ void main() {
         find.byKey(const ValueKey('series-background-preview')),
         findsOneWidget,
       );
-      await tester.tap(find.text('选取图片…'));
+      await _tap(tester, '选取图片…');
+      await _wait(tester, () => _button(tester, '应用背景').onPressed != null);
+      expect(await tester.runAsync(() => data.store.load(_series)), old);
+      await tester.tap(find.text('应用背景'));
       await _wait(tester, () => completed);
       expect(result!.uri, isNot(old));
       expect(
@@ -166,6 +178,181 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('closing a decoded draft preserves the previous saved image', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final old = (await tester.runAsync(
+      () => data.store.importBytes(_series, _landscape()),
+    ))!;
+    final replacement = (await tester.runAsync(
+      () => File(
+        p.join(data.directory.path, 'draft.png'),
+      ).writeAsBytes(_landscape(width: 480, height: 120)),
+    ))!;
+    SeriesBackgroundChoice? result;
+    await _open(
+      tester,
+      data.store,
+      current: old,
+      pick: () async => XFile(replacement.path),
+      onResult: (value) => result = value,
+    );
+    await _tap(tester, '选取图片…');
+    await _wait(tester, () => _button(tester, '应用背景').onPressed != null);
+    final draft = tester.widget<SeriesBackgroundArtwork>(
+      find.byType(SeriesBackgroundArtwork),
+    );
+    expect(draft.bytes, isNotNull);
+    expect(draft.settings.fit, SeriesBackgroundFit.contain);
+    expect(await tester.runAsync(() => data.store.load(_series)), old);
+    await _tap(tester, '关闭');
+    expect(result, isNull);
+    expect(await tester.runAsync(() => data.store.load(_series)), old);
+    expect(await tester.runAsync(() => File.fromUri(old).exists()), isTrue);
+    expect(await tester.runAsync(replacement.exists), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('gradient is saved only on apply and reloads without an image', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final old = (await tester.runAsync(
+      () => data.store.importBytes(_series, _landscape()),
+    ))!;
+    var completed = false;
+    SeriesBackgroundChoice? result;
+    await _open(
+      tester,
+      data.store,
+      current: old,
+      pick: () async => null,
+      onResult: (value) {
+        completed = true;
+        result = value;
+      },
+    );
+    await _tap(tester, '柔和渐变');
+    expect(await tester.runAsync(() => data.store.load(_series)), old);
+    expect(find.byType(SeriesBackgroundArtwork), findsNothing);
+    await _tap(tester, '应用背景');
+    await _wait(tester, () => completed);
+    expect(result!.selection.mode, SeriesBackgroundMode.gradient);
+    expect(result!.uri, isNull);
+    final reloaded = await tester.runAsync(
+      () => data.store.loadSelection(_series),
+    );
+    expect(reloaded, result!.selection);
+    expect(await tester.runAsync(() => File.fromUri(old).exists()), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('framing changes keep image bytes and source attribution', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final source = SeriesBackgroundSource(
+      provider: 'Kitsu',
+      title: '山海来信',
+      itemId: '123',
+      pageUri: Uri.parse('https://kitsu.app/manga/123'),
+    );
+    final old = (await tester.runAsync(
+      () => data.store.importBytes(_series, _landscape(), source: source),
+    ))!;
+    final initial = (await tester.runAsync(
+      () => data.store.loadSelection(_series),
+    ))!;
+    final originalBytes = await tester.runAsync(File.fromUri(old).readAsBytes);
+    var completed = false;
+    SeriesBackgroundChoice? result;
+    await _open(
+      tester,
+      data.store,
+      selection: initial,
+      pick: () async => null,
+      onResult: (value) {
+        completed = true;
+        result = value;
+      },
+    );
+    await _tap(tester, '完整横幅');
+    await _tap(tester, '调整画面位置');
+    await tester.ensureVisible(find.byKey(const ValueKey('水平位置')));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byKey(const ValueKey('水平位置')), const Offset(80, 0));
+    await tester.pumpAndSettle();
+    final focalX = tester
+        .widget<Slider>(find.byKey(const ValueKey('水平位置')))
+        .value;
+    expect(focalX, greaterThan(0));
+    expect(
+      await tester.runAsync(() => data.store.loadSelection(_series)),
+      initial,
+    );
+    await _tap(tester, '应用背景');
+    await _wait(tester, () => completed);
+    expect(result!.uri, old);
+    expect(result!.selection.source, source);
+    expect(result!.selection.settings.fit, SeriesBackgroundFit.contain);
+    expect(result!.selection.settings.focalX, focalX);
+    expect(result!.selection.settings.focalY, -1);
+    expect(await tester.runAsync(File.fromUri(old).readAsBytes), originalBytes);
+    expect(
+      await tester.runAsync(() => data.store.loadSelection(_series)),
+      result!.selection,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('overview preview receives unsaved bytes and mode changes', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final image = (await tester.runAsync(
+      () => File(
+        p.join(data.directory.path, 'preview.png'),
+      ).writeAsBytes(_landscape()),
+    ))!;
+    SeriesBackgroundSelection? preview;
+    Uint8List? bytes;
+    await _open(
+      tester,
+      data.store,
+      pick: () async => XFile(image.path),
+      previewBuilder: (_, selection, imageBytes) {
+        preview = selection;
+        bytes = imageBytes;
+        return const SizedBox(
+          width: 1200,
+          height: 450,
+          child: ColoredBox(color: Colors.blue),
+        );
+      },
+      onResult: (_) {},
+    );
+    expect(preview!.mode, SeriesBackgroundMode.automatic);
+    expect(bytes, isNull);
+    expect(find.text('阅读首页效果预览 · 按比例缩小'), findsOneWidget);
+    final bounds = tester.getSize(
+      find.byKey(const ValueKey('series-background-preview')),
+    );
+    expect(bounds.height, lessThanOrEqualTo(320));
+    expect(bounds.width / bounds.height, closeTo(1200 / 450, .001));
+    await _tap(tester, '选取图片…');
+    await _wait(tester, () => _button(tester, '应用背景').onPressed != null);
+    expect(preview!.mode, SeriesBackgroundMode.image);
+    expect(preview!.uri, isNull);
+    expect(bytes, isNotNull);
+    await _tap(tester, '柔和渐变');
+    expect(preview!.mode, SeriesBackgroundMode.gradient);
+    expect(bytes, isNull);
+    await _tap(tester, '关闭');
+    expect(await tester.runAsync(() => data.store.load(_series)), isNull);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('busy selection prevents dismissal and duplicate operations', (
     tester,
@@ -188,7 +375,7 @@ void main() {
         completed = true;
       },
     );
-    await tester.tap(find.text('选取图片…'));
+    await _tap(tester, '选取图片…');
     await tester.pump();
     expect(find.text('正在处理背景…'), findsOneWidget);
     expect(_button(tester, '选取图片…').onPressed, isNull);
@@ -234,7 +421,7 @@ void main() {
         onResult: (_) {},
       );
       await tester.ensureVisible(find.text('选取图片…'));
-      await tester.tap(find.text('选取图片…'));
+      await _tap(tester, '选取图片…');
       await _wait(tester, () => _button(tester, '关闭').onPressed != null);
       expect(picks, 1);
       await tester.ensureVisible(find.text('关闭'));
@@ -243,6 +430,13 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+}
+
+Future<void> _tap(WidgetTester tester, String label) async {
+  await tester.ensureVisible(find.text(label));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label));
+  await tester.pump();
 }
 
 typedef _Workspace = ({Directory directory, SeriesBackgroundStore store});
@@ -271,6 +465,8 @@ Future<void> _open(
   WidgetTester tester,
   SeriesBackgroundStore store, {
   Uri? current,
+  SeriesBackgroundSelection? selection,
+  SeriesBackgroundPreviewBuilder? previewBuilder,
   double scale = 1,
   required Future<XFile?> Function() pick,
   required void Function(SeriesBackgroundChoice?) onResult,
@@ -294,6 +490,8 @@ Future<void> _open(
                 title: '山海来信',
                 store: store,
                 currentBackground: current,
+                currentSelection: selection,
+                previewBuilder: previewBuilder,
                 pickImage: pick,
               ),
             ),
