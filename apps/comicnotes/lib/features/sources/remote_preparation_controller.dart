@@ -51,6 +51,12 @@ class RemotePreparationController extends ChangeNotifier {
   final CoverCache? covers;
   final DocumentCapabilities capabilities;
   final ReplicaUsage? usage;
+
+  /// Optional catalog resources use the same foreground lease, but never enter
+  /// the cloud-file background inspection or metadata scraping queue.
+  bool Function(DocumentId)? isCatalogDocument;
+  Future<ComicDocument> Function(DocumentId, CancellationToken?)?
+  openCatalogDocument;
   late final StreamSubscription<void> _subscription;
   final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
   _inFlight = {};
@@ -75,6 +81,11 @@ class RemotePreparationController extends ChangeNotifier {
   }
 
   LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
+  // Online documents are allocated with this prefix. It also protects a
+  // promoted, unprepared entry during asynchronous startup before its optional
+  // service callbacks are attached, without a DB lookup for every old book.
+  bool _isCatalogDocument(DocumentId id) =>
+      id.value.startsWith('opds-') || isCatalogDocument?.call(id) == true;
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -105,6 +116,8 @@ class RemotePreparationController extends ChangeNotifier {
       !_disposed && !_windowHidden && _foreground == 0;
 
   bool _needsBackgroundPreparation(LibraryEntry entry) =>
+      !_isCatalogDocument(entry.document.id) &&
+      entry.document.format != DocumentFormat.remotePages &&
       capabilities.supports(entry.document.format) &&
       entry.document.needsPreparation &&
       entry.document.preparationError == null &&
@@ -280,6 +293,7 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentReplica replica,
     CancellationToken cancellation,
   ) async {
+    if (_isCatalogDocument(id)) return;
     await _prepare(id, cancellation: cancellation, sourceReplica: replica);
   }
 
@@ -291,6 +305,7 @@ class RemotePreparationController extends ChangeNotifier {
     bool retryFailed = false,
   }) async {
     if (_disposed) return null;
+    if (_isCatalogDocument(id)) return null;
     final entry = _entry(id);
     if (entry == null || !entry.document.needsPreparation) {
       return entry?.document;
@@ -319,6 +334,12 @@ class RemotePreparationController extends ChangeNotifier {
     var failed = 0;
     for (final id in documents.toSet()) {
       if (_disposed) break;
+      if (_isCatalogDocument(id)) {
+        // Online covers are declared by the catalog. Do not open comic bodies
+        // through the old archive thumbnail lane, even after promotion.
+        failed++;
+        continue;
+      }
       try {
         final entry = _entry(id);
         final explicitRetry = entry?.document.preparationError != null;
@@ -354,6 +375,11 @@ class RemotePreparationController extends ChangeNotifier {
     var updated = 0, unchanged = 0, missing = 0, failed = 0;
     for (final id in documents.toSet()) {
       if (_disposed || cancellation?.isCancelled == true) break;
+      if (_isCatalogDocument(id)) {
+        missing++;
+        onProgress?.call(updated + unchanged + missing + failed);
+        continue;
+      }
       final operation = CancellationController();
       final stop = _lifetime.token.onCancel(operation.cancel);
       final stopExternal = cancellation?.onCancel(operation.cancel);
@@ -430,11 +456,36 @@ class RemotePreparationController extends ChangeNotifier {
 
     ComicDocument? document;
     try {
-      document = await openPreview?.call(
-        id,
-        cancellation: cancellation,
-        readMobiByPage: readMobiByPage,
-      );
+      if (_isCatalogDocument(id)) {
+        final openCatalog = openCatalogDocument;
+        if (openCatalog == null) {
+          throw const SourceException(
+            kind: SourceErrorKind.unavailable,
+            message: '在线书库尚未就绪，请稍后重新打开。',
+            retryable: true,
+          );
+        }
+        final operation = CancellationController();
+        final stopLifetime = _lifetime.token.onCancel(operation.cancel);
+        final stopCaller = cancellation?.onCancel(operation.cancel);
+        try {
+          document = await openCatalog(id, operation.token);
+          document = LeasedDocument(document, () {
+            stopCaller?.call();
+            stopLifetime();
+          });
+        } catch (_) {
+          stopCaller?.call();
+          stopLifetime();
+          rethrow;
+        }
+      } else {
+        document = await openPreview?.call(
+          id,
+          cancellation: cancellation,
+          readMobiByPage: readMobiByPage,
+        );
+      }
       check();
       if (document == null) {
         document = await _prepare(

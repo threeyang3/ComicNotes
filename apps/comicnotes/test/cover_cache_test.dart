@@ -98,6 +98,95 @@ void main() {
     },
   );
 
+  test('catalog cover misses never prepare or open the comic body', () async {
+    var preparations = 0;
+    final covers = CoverCache(
+      directory: '${root.path}/covers',
+      openDocument: open,
+      prepareDocument: (id) async {
+        preparations++;
+        return record;
+      },
+    );
+    addTearDown(covers.dispose);
+    for (final document in [
+      Document(
+        id: const DocumentId('opds-promoted-file'),
+        format: DocumentFormat.cbz,
+        pageCount: 2,
+        fingerprint: 'file-observation-1',
+      ),
+      Document(
+        id: const DocumentId('opds-unprepared-file'),
+        format: DocumentFormat.cbz,
+        pageCount: 0,
+      ),
+      Document(
+        id: const DocumentId('typed-remote-pages'),
+        format: DocumentFormat.remotePages,
+        pageCount: 2,
+        fingerprint: 'page-observation-1',
+      ),
+    ]) {
+      final request = covers.request(
+        document,
+        priority: CoverPriority.foreground,
+      );
+      try {
+        expect(
+          await Future.wait([
+            covers.load(document, priority: CoverPriority.foreground),
+            request.future,
+          ]),
+          [null, null],
+        );
+      } finally {
+        request.dispose();
+      }
+    }
+    expect(preparations, 0);
+    expect(opens, 0);
+  });
+
+  test(
+    'catalog covers keep their existing local thumbnails readable',
+    () async {
+      final document = Document(
+        id: const DocumentId('opds-cached-file'),
+        format: DocumentFormat.cbz,
+        pageCount: 2,
+        fingerprint: 'file-observation-1',
+      );
+      final first = cache();
+      final thumbnail = await first.storePrepared(
+        document,
+        img.encodePng(img.Image(width: 30, height: 40)),
+        expectedGeneration: first.generation,
+      );
+      expect(thumbnail, isNotNull);
+      await first.dispose();
+      final restarted = cache();
+      addTearDown(restarted.dispose);
+      restarted.setSourceWorkPaused(true);
+      final request = restarted.request(document);
+      try {
+        final files = await Future.wait([
+          restarted.load(document, priority: CoverPriority.foreground),
+          restarted.load(document, cachedOnly: true),
+          request.future,
+        ]);
+        expect(files.map((file) => file?.path), [
+          thumbnail!.path,
+          thumbnail.path,
+          thumbnail.path,
+        ]);
+        expect(opens, 0);
+      } finally {
+        request.dispose();
+      }
+    },
+  );
+
   test('oversized cached covers are bounded locally while offline', () async {
     final first = cache();
     final file = (await first.load(record))!;

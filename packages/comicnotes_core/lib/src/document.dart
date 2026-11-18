@@ -95,39 +95,132 @@ class Document {
   final List<DocumentPage> pages;
 }
 
+enum SourcePageLocatorKind { archive, remoteImage }
+
 class SourcePageLocator {
   const SourcePageLocator({
-    required this.entryName,
-    required this.entryOccurrence,
-    required this.archiveOrder,
-    required this.uncompressedSize,
-    required this.crc32,
-  });
+    required String entryName,
+    required int entryOccurrence,
+    required int archiveOrder,
+    required int uncompressedSize,
+    required int crc32,
+  }) : kind = SourcePageLocatorKind.archive,
+       _entryName = entryName,
+       _entryOccurrence = entryOccurrence,
+       _archiveOrder = archiveOrder,
+       _uncompressedSize = uncompressedSize,
+       _crc32 = crc32,
+       remoteResourceId = null,
+       remoteContentVersion = null,
+       remotePageIndex = null,
+       renditionMaxWidth = null;
 
-  final String entryName;
-  final int entryOccurrence;
-  final int archiveOrder;
-  final int uncompressedSize;
-  final int crc32;
+  /// An image page in a locally established observation of an online resource.
+  ///
+  /// The version is an identity boundary, not proof of a whole-file hash.
+  /// Access URLs are not stored; a rendition width is separate from identity.
+  const SourcePageLocator.remote({
+    required String resourceId,
+    required String contentVersion,
+    required int pageIndex,
+    this.renditionMaxWidth,
+  }) : assert(resourceId != ''),
+       assert(contentVersion != ''),
+       assert(pageIndex >= 0),
+       assert(renditionMaxWidth == null || renditionMaxWidth > 0),
+       kind = SourcePageLocatorKind.remoteImage,
+       remoteResourceId = resourceId,
+       remoteContentVersion = contentVersion,
+       remotePageIndex = pageIndex,
+       _entryName = null,
+       _entryOccurrence = null,
+       _archiveOrder = null,
+       _uncompressedSize = null,
+       _crc32 = null;
 
-  Map<String, Object> toJson() => {
-    'entryName': entryName,
-    'entryOccurrence': entryOccurrence,
-    'archiveOrder': archiveOrder,
-    'uncompressedSize': uncompressedSize,
-    'crc32': crc32,
-  };
+  final SourcePageLocatorKind kind;
+  bool get isArchive => kind == SourcePageLocatorKind.archive;
+  final String? remoteResourceId;
+  final String? remoteContentVersion;
+  final int? remotePageIndex;
 
-  factory SourcePageLocator.fromJson(Map<String, Object?> json) =>
-      SourcePageLocator(
+  /// Width requested from a PSE rendition template, when present. This does
+  /// not enter page identity and does not claim that the delivered image is
+  /// the original source resolution.
+  final int? renditionMaxWidth;
+  final String? _entryName;
+  final int? _entryOccurrence, _archiveOrder, _uncompressedSize, _crc32;
+
+  // Remote images have no ZIP entry, byte offset or CRC. Failing explicitly
+  // prevents archive-specific code from treating invented zeroes as evidence.
+  String get entryName => _entryName ?? _notArchive();
+  int get entryOccurrence => _entryOccurrence ?? _notArchive();
+  int get archiveOrder => _archiveOrder ?? _notArchive();
+  int get uncompressedSize => _uncompressedSize ?? _notArchive();
+  int get crc32 => _crc32 ?? _notArchive();
+  Never _notArchive() =>
+      throw StateError('Remote image pages have no archive locator');
+
+  Map<String, Object> toJson() => isArchive
+      ? {
+          // Keep historical JSON byte-for-byte compatible with old archives.
+          'entryName': entryName,
+          'entryOccurrence': entryOccurrence,
+          'archiveOrder': archiveOrder,
+          'uncompressedSize': uncompressedSize,
+          'crc32': crc32,
+        }
+      : {
+          'type': 'remote-image',
+          'version': 1,
+          'resourceId': remoteResourceId!,
+          'contentVersion': remoteContentVersion!,
+          'pageIndex': remotePageIndex!,
+          if (renditionMaxWidth != null)
+            'renditionMaxWidth': renditionMaxWidth!,
+        };
+
+  factory SourcePageLocator.fromJson(Map<String, Object?> json) {
+    final type = json['type'];
+    if (type == null) {
+      return SourcePageLocator(
         entryName: json['entryName'] as String,
         entryOccurrence: (json['entryOccurrence'] as num).toInt(),
         archiveOrder: (json['archiveOrder'] as num).toInt(),
         uncompressedSize: (json['uncompressedSize'] as num).toInt(),
         crc32: (json['crc32'] as num).toInt(),
       );
+    }
+    if (type != 'remote-image' || json['version'] != 1) {
+      throw const FormatException('Unsupported page locator type or version');
+    }
+    final resource = json['resourceId'];
+    final version = json['contentVersion'];
+    final index = json['pageIndex'];
+    final width = json['renditionMaxWidth'];
+    if (resource is! String ||
+        resource.isEmpty ||
+        version is! String ||
+        version.isEmpty ||
+        index is! int ||
+        index < 0 ||
+        (width != null && (width is! int || width <= 0)) ||
+        json.containsKey('crc32') ||
+        json.containsKey('entryName')) {
+      throw const FormatException('Invalid remote page locator');
+    }
+    return SourcePageLocator.remote(
+      resourceId: resource,
+      contentVersion: version,
+      pageIndex: index,
+      renditionMaxWidth: width as int?,
+    );
+  }
 
-  String get matchBaseKey => '$entryName\u0000$uncompressedSize\u0000$crc32';
+  String get matchBaseKey => isArchive
+      ? '$entryName\u0000$uncompressedSize\u0000$crc32'
+      : 'remote-image-v1\u0000$remoteResourceId\u0000'
+            '$remoteContentVersion\u0000$remotePageIndex';
 }
 
 class PageMatchSignature {

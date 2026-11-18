@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 
 import '../features/backup/library_backup.dart';
 import '../features/companions/companion_service.dart';
+import '../features/catalogs/online_catalog_service.dart';
+import '../platform/keychain_credential_store.dart';
 import 'app_dependencies_base.dart' as base;
 export 'app_dependencies_base.dart' hide openAppDependencies;
 
@@ -30,6 +32,20 @@ Future<base.AppDependencies> openAppDependencies({
   );
   final catalog = dependencies.catalog;
   if (catalog is SqliteLibraryCatalog) {
+    const credentials = KeychainCredentialStore();
+    final online = OnlineCatalogService(
+      catalog: catalog,
+      documents: SqliteDocumentStore(dependencies.database),
+      registry: dependencies.sources.registry,
+      opener: dependencies.openDocument,
+      downloadQueue: dependencies.downloadQueue,
+      readSecret: credentials.readSecret,
+      writeSecret: credentials.writeSecret,
+      deleteSecret: credentials.delete,
+    )..attach();
+    dependencies.preparations
+      ..isCatalogDocument = online.ownsDocument
+      ..openCatalogDocument = online.open;
     CompanionEnvironment.attach(
       CompanionEnvironment(
         database: dependencies.database,

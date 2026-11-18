@@ -48,7 +48,7 @@ void main() {
     migrateComicNotesDatabase(db);
     migrateComicNotesDatabase(db);
 
-    expect(db.userVersion, 37);
+    expect(db.userVersion, comicNotesSchemaVersion);
     final retained = translations.entries(key, engine: engine).single;
     expect(retained.block.text, '帰れ');
     expect(retained.effectiveSource, '帰ろう');

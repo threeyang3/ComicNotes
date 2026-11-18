@@ -1,10 +1,17 @@
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import '../../platform/ipad_original_files.dart';
 import '../documents/document_capabilities.dart';
 
+bool isCatalogContentChanged(Object error) =>
+    error is CatalogContentChangedException ||
+    error is ComicDocumentFingerprintMismatch;
+
 String sourceMessage(Object error) {
+  if (error is CatalogException) return error.message;
+  if (error is CatalogContentChangedException) return error.message;
   if (error is DocumentCapabilityException) return error.message;
   if (error is AccountException) {
     return switch (error.problem) {

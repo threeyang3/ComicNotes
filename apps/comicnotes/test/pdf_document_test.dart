@@ -4,8 +4,10 @@ import 'dart:io';
 
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/platform/ipad_original_files.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -150,6 +152,155 @@ void main() {
       await offline.close();
     },
   );
+
+  for (final catalogDocument in [true, false]) {
+    test(
+      'a lost full-hash PDF copy ${catalogDocument ? 'requires explicit OPDS download' : 'retains the legacy remote fallback'}',
+      () async {
+        final id = DocumentId(
+          catalogDocument ? 'opds-downloaded-pdf' : 'existing-remote-pdf',
+        );
+        final remoteFile = await input.copy('${directory.path}/remote.pdf');
+        final cacheDirectory = Directory('${directory.path}/pdf-cache');
+        final factory = LocalDocumentFactory(
+          pdfCacheDirectory: cacheDirectory.path,
+          temporaryDirectory: directory,
+        );
+        // Explicit offline validation uses the local whole-file fingerprint,
+        // even if the remote reader has never opened this document before.
+        final local = await factory.inspect(
+          id: id,
+          format: DocumentFormat.pdf,
+          source: await LocalFileDataSource.open(input.path),
+        );
+        final fingerprint = local.fingerprint;
+        final pages = local.documentPages;
+        await local.close();
+        expect(fingerprint, startsWith('pdf-sha256:'));
+        final document = Document(
+          id: id,
+          format: DocumentFormat.pdf,
+          pageCount: pages.length,
+          fingerprint: fingerprint,
+          pages: pages,
+        );
+        final remote = _PdfRemoteStorage(remoteFile);
+        final replicas = MemoryDocumentStore(
+          documents: [document],
+          replicas: [
+            DocumentReplica(
+              id: const DocumentReplicaId('offline-copy'),
+              documentId: id,
+              sourceId: const SourceId('local'),
+              locator: SourceLocator(input.path),
+              kind: DocumentReplicaKind.managedLocal,
+            ),
+            DocumentReplica(
+              id: const DocumentReplicaId('remote-original'),
+              documentId: id,
+              sourceId: remote.id,
+              locator: SourceLocator('opaque-pdf'),
+              kind: DocumentReplicaKind.remote,
+            ),
+          ],
+        );
+        final pageMaps = MemoryLibraryCatalog()..saveDocumentPages(id, pages);
+        final opener = OpenDocumentUseCase(
+          documents: replicas,
+          replicas: replicas,
+          pageMaps: pageMaps,
+          sources: SourceRegistry([const LocalStorageSource(), remote]),
+          factory: factory,
+        );
+        final available = await opener.execute(id, includeSidecar: false);
+        expect(available.pages.map((page) => page.id), pages.map((p) => p.id));
+        await available.close();
+        expect(remote.opens, 0);
+
+        // Keep the old "available" replica to exercise opener's actual
+        // missing-local-to-remote fallback, not a direct factory-only call.
+        await input.delete();
+        calls.clear();
+        final opening = opener.execute(id, includeSidecar: false);
+        if (catalogDocument) {
+          await expectLater(
+            opening,
+            throwsA(
+              isA<SourceException>().having(
+                (error) => error.kind,
+                'kind',
+                SourceErrorKind.rangeUnsupported,
+              ),
+            ),
+          );
+          expect(remote.opened.transferred, 0);
+          expect(calls, isEmpty);
+          expect(await cacheDirectory.exists(), isFalse);
+          expect((await directory.list().toList()).map((entry) => entry.path), [
+            remoteFile.path,
+          ]);
+        } else {
+          final reopened = await opening;
+          try {
+            expect(reopened.fingerprint, fingerprint);
+            expect(reopened.pages.map((p) => p.id), pages.map((p) => p.id));
+            expect(remote.opened.transferred, await remoteFile.length());
+            expect(calls.where((call) => call.method == 'open'), isNotEmpty);
+            expect(await cacheDirectory.exists(), isTrue);
+          } finally {
+            await reopened.close();
+          }
+        }
+        expect(remote.opens, 1);
+        expect(remote.opened.closed, isTrue);
+        expect(replicas.documentById(id)!.fingerprint, fingerprint);
+        expect(
+          pageMaps.pagesForDocument(id).map((p) => p.id),
+          pages.map((p) => p.id),
+        );
+      },
+    );
+  }
+
+  test('OPDS sampled PDFs retain bounded remote opens and page IDs', () async {
+    await input.writeAsBytes(Uint8List(2 * 1024 * 1024));
+    const factory = LocalDocumentFactory();
+    const id = DocumentId('opds-sampled-pdf');
+    final source = _VersionedFile(
+      await LocalFileDataSource.open(input.path),
+      'v1',
+    );
+    final opened = await factory.inspect(
+      id: id,
+      format: DocumentFormat.pdf,
+      source: source,
+    );
+    final fingerprint = opened.fingerprint;
+    final pages = opened.documentPages;
+    await opened.close();
+    expect(fingerprint, startsWith('pdf-range-v1:'));
+    expect(source.transferred, 128 * 1024);
+    final again = _VersionedFile(
+      await LocalFileDataSource.open(input.path),
+      'v1',
+    );
+    final reopened = await factory.inspect(
+      id: id,
+      format: DocumentFormat.pdf,
+      source: again,
+      expectedFingerprint: fingerprint,
+      pageMap: pages,
+    );
+    try {
+      expect(reopened.fingerprint, fingerprint);
+      expect(reopened.pages.map((p) => p.id), pages.map((p) => p.id));
+      expect(again.transferred, 128 * 1024);
+    } finally {
+      await reopened.close();
+    }
+    expect(source.closed, isTrue);
+    expect(again.closed, isTrue);
+  });
 
   test('remote PDF starts its tail range before the head completes', () async {
     const revision = 'remote-v1';
@@ -365,4 +516,43 @@ class _VersionedFile implements VersionedRandomAccessDataSource {
     closed = true;
     await inner.close();
   }
+}
+
+class _PdfRemoteStorage implements StorageSource {
+  _PdfRemoteStorage(this.file);
+  final File file;
+  var opens = 0;
+  late _VersionedFile opened;
+
+  @override
+  SourceId get id => const SourceId('remote-pdf-fixture');
+  @override
+  String get displayName => 'Remote PDF fixture';
+  @override
+  SourceCapabilities get capabilities =>
+      const SourceCapabilities(randomAccess: true);
+  @override
+  Future<RandomAccessDataSource> openRandomAccess(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    opens++;
+    return opened = _VersionedFile(
+      await LocalFileDataSource.open(file.path),
+      'remote-v1',
+    );
+  }
+
+  @override
+  Future<List<SourceEntry>> list(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => throw UnsupportedError('No catalog traversal in PDF test');
+
+  @override
+  Future<SourceStat> stat(
+    SourceLocator locator, {
+    CancellationToken? cancellation,
+  }) => throw UnsupportedError('No metadata refresh in PDF test');
 }

@@ -68,7 +68,9 @@ class _CatalogEditorialDocument implements ComicDocument, ComicInfoDocument {
       index: page.pageIndex,
       locator: page.locator,
       sourceName: page.sourceName,
-      size: page.locator.uncompressedSize,
+      // An online page has no ZIP metadata. This read-only snapshot can still
+      // represent its stable identity without inventing an archive byte size.
+      size: page.locator.isArchive ? page.locator.uncompressedSize : 0,
     );
   }
 

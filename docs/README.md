@@ -17,6 +17,7 @@
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
 | 在 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
 | 连接网盘、整册下载、使用 iCloud Drive 或坚果云同步与备份 | [数据与同步](guide/data-and-sync.md) |
+| 浏览 OPDS 目录、保留外部收藏、按需阅读或明确加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
 | 查格式、升级、来源失联和平台限制 | [常见问题](guide/faq.md) |
 
 ## 进一步了解
@@ -35,6 +36,7 @@
 ## 开发与维护
 
 - [开发说明](development.md)：源码运行、目录分工与必要验证。
+- [OPDS 外部书库决策](adr/0010-opds-external-catalogs.md)：目录、外部记录与馆藏边界，访问预算、schema 38、同步和回退限制。
 - [原生整理验证记录](validation/native-editorial-20261111.md)：本轮章节、资料、OCR 与 CBZ 副本的测试证据和平台限制。
 - [历史开发记录](development-status.md)：保留各阶段提交、测试和未完成事项；“当前／未推送”只对应记录当时。
 - [内部测试技术参考](manjian-internal-test.md)：原有详细手册与维护者操作，不是普通测试用户的安装入口。

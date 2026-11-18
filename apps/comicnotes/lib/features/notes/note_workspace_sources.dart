@@ -18,6 +18,17 @@ final class NoteWorkspaceSources {
       (id, entry) => MapEntry(id, entry.publication.id),
     );
     for (final note in store.sourceRepresentatives(kinds: kinds)) {
+      // A retained online document can be readable without belonging to the
+      // formal collection. Resolve only documents actually referenced by notes.
+      if (note.documentId.value.startsWith('opds-') &&
+          !_registered.containsKey(note.documentId)) {
+        final retained = catalog.browseDocument(note.documentId);
+        if (retained != null) {
+          _registered[note.documentId] = retained;
+          _series[note.documentId] = retained.series.id;
+          _publications[note.documentId] = retained.publication.id;
+        }
+      }
       final alias = _verifiedAlias(note, catalog);
       final id = note.documentId;
       if (!_registered.containsKey(id)) {

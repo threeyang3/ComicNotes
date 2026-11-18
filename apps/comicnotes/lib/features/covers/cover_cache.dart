@@ -294,6 +294,15 @@ class CoverCache {
         _complete(task, _current(task) ? cached : null);
         return;
       }
+      // Catalog artwork is fetched through its own bounded thumbnail path.
+      // A library cover miss must never open or prepare the comic body. Keep
+      // this guard here so load/request also stay safe before startup hooks
+      // attach, while an existing local thumbnail remains usable above.
+      if (task.document.id.value.startsWith('opds-') ||
+          task.document.format == DocumentFormat.remotePages) {
+        _complete(task, null);
+        return;
+      }
       task.waiting = TimelineTask()..start('Cover source queue');
       _queue.add(task);
       unawaited(_track(_drain()));

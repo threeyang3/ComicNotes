@@ -43,6 +43,12 @@ class EditorialSession {
     this.suggestions = const [],
   }) {
     final entry = catalog.browseDocument(document.id);
+    if (entry?.document.format == DocumentFormat.remotePages ||
+        document.documentPages.any((page) => !page.locator.isArchive)) {
+      // Archive chapter/sidecar exporters require physical entry metadata.
+      // Reject at the common session boundary, including batch and Agent paths.
+      throw StateError('在线按页漫画暂不支持原文件整理和外挂资料。请在在线书库修改本机备注资料。');
+    }
     if (entry == null ||
         entry.document.fingerprint != document.fingerprint ||
         entry.document.pageCount != document.pageCount) {

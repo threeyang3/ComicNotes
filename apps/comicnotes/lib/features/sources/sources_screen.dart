@@ -25,6 +25,7 @@ class SourcesScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.onSettings,
+    this.onOnlineCatalogs,
     required this.onShow,
     this.onOpenSeries,
     this.pageTools,
@@ -32,6 +33,7 @@ class SourcesScreen extends StatefulWidget {
   });
   final SourcesController controller;
   final VoidCallback? onSettings;
+  final VoidCallback? onOnlineCatalogs;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
   final LibraryPageToolsBuilder? pageTools;
@@ -346,6 +348,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
           ? null
           : LibraryPageTools.buttonStyle(context);
       final actions = [
+        if (widget.onOnlineCatalogs != null)
+          IconButton(
+            tooltip: '在线书库（OPDS）',
+            style: touchStyle,
+            onPressed: widget.onOnlineCatalogs,
+            icon: const Icon(CupertinoIcons.globe, size: 20),
+          ),
         if (model.discovery != null)
           CNPopupMenuButton<String>(
             tooltip: '漫画目录',
