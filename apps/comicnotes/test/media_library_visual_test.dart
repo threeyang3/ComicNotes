@@ -26,7 +26,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNCompactWindowToolbar, CNPosterCard;
+    show CNCheckedMenuItem, CNCompactWindowToolbar, CNPosterCard, CNProgressBar;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
@@ -346,6 +346,83 @@ void main() {
       expect(find.byType(MediaLibraryScreen), findsNothing);
       expect(fixture.openCount, 0);
       expect(fixture.metadata.calls, 0);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'media library card fields toggle independently from the toolbar',
+    (tester) async {
+      await _mount(tester, ThemeMode.light);
+      await _tap(tester, find.text('媒体库'));
+      final display = find.byTooltip('卡片显示');
+      final sizes = find.byTooltip('媒体库封面尺寸');
+      final actions = find.byKey(const ValueKey('library-window-actions'));
+      expect(find.descendant(of: actions, matching: display), findsOneWidget);
+      expect(
+        tester.getCenter(display).dx,
+        greaterThan(tester.getCenter(sizes).dx),
+      );
+
+      final tile = find.byKey(const ValueKey('media-poster-preview-0'));
+      Finder within(Finder matching) =>
+          find.descendant(of: tile, matching: matching);
+      final details = within(find.text('馆藏 10 卷 · 2026'));
+      final title = within(find.text(_mainTitle));
+      final progress = within(find.byType(CNProgressBar));
+      final progressText = within(find.textContaining('阅读中 ·'));
+      final rating = within(find.text('9.2'));
+      final originalHeight = tester.getSize(tile).height;
+      for (final field in [title, details, rating, progress, progressText]) {
+        expect(field, findsOneWidget);
+      }
+
+      final menu = find.byWidgetPredicate(
+        (widget) => widget is PopupMenuButton<MediaLibraryCardField>,
+      );
+      Iterable<CNCheckedMenuItem<MediaLibraryCardField>> items() => tester
+          .widget<PopupMenuButton<MediaLibraryCardField>>(menu)
+          .itemBuilder(tester.element(menu))
+          .cast<CNCheckedMenuItem<MediaLibraryCardField>>();
+      expect(items().map((item) => item.checked), everyElement(isTrue));
+
+      Future<void> toggle(MediaLibraryCardField field) async {
+        await _tap(tester, display);
+        await _tap(tester, find.text(field.label).hitTestable().last);
+      }
+
+      await toggle(MediaLibraryCardField.title);
+      expect(title, findsNothing);
+      expect(details, findsOneWidget);
+      await toggle(MediaLibraryCardField.year);
+      expect(within(find.text('馆藏 10 卷')), findsOneWidget);
+      await toggle(MediaLibraryCardField.volumeCount);
+      expect(within(find.text('馆藏 10 卷')), findsNothing);
+      expect(rating, findsOneWidget);
+      await toggle(MediaLibraryCardField.year);
+      expect(within(find.text('2026')), findsOneWidget);
+      await toggle(MediaLibraryCardField.year);
+      await toggle(MediaLibraryCardField.rating);
+      expect(rating, findsNothing);
+      expect(progress, findsOneWidget);
+      await toggle(MediaLibraryCardField.readingProgress);
+      expect(progress, findsNothing);
+      expect(progressText, findsNothing);
+      expect(items().map((item) => item.checked), everyElement(isFalse));
+      expect(tester.getSize(tile).height, lessThan(originalHeight));
+      expect(
+        tester
+            .widget<IconButton>(
+              within(find.byKey(const ValueKey('media-read-preview-0'))),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      final card = within(find.byType(CNPosterCard));
+      expect(tester.widget<CNPosterCard>(card).semanticLabel, _mainTitle);
+      await _tap(tester, card);
+      expect(find.byType(SeriesCinematicHero), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
