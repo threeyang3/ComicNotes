@@ -9,6 +9,12 @@ import 'package:flutter/services.dart';
 
 import 'chapter_candidates.dart';
 import 'editorial_session.dart';
+import '../translation/japanese_text_selection.dart';
+import '../translation/reading_study_dialog.dart';
+import '../translation/translation_settings.dart';
+import '../translation/translation_geometry.dart';
+import '../translation/vocabulary_dialog.dart';
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 
 class EditorialOcrPanel extends StatefulWidget {
   const EditorialOcrPanel({
@@ -18,11 +24,13 @@ class EditorialOcrPanel extends StatefulWidget {
     required this.quarterTurns,
     required this.onCandidates,
     required this.onUseText,
+    this.translationSettings,
   });
   final EditorialSession session;
   final int pageIndex, quarterTurns;
   final ValueChanged<List<ChapterCandidate>> onCandidates;
   final void Function(String text, int pageIndex) onUseText;
+  final TranslationSettingsStore? translationSettings;
 
   @override
   State<EditorialOcrPanel> createState() => _EditorialOcrPanelState();
@@ -41,6 +49,32 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
   Rect _region = const Rect.fromLTWH(0, 0, 1, 1);
   Offset? _selectionStart;
   String? _ownedRequest;
+  late final _translationSettings =
+      widget.translationSettings ?? TranslationSettingsStore();
+
+  Future<void> _study(String text, {bool addOnly = false}) async {
+    final result = _result;
+    if (result == null || _recognizing || _loading) return;
+    final page = _page;
+    final region = rotateTranslationRegion(
+      NormalizedRect(_region.left, _region.top, _region.right, _region.bottom),
+      (4 - _turns % 4) % 4,
+    );
+    await showReadingStudyDialog(
+      context,
+      text: text,
+      contextText: result.text,
+      settings: _translationSettings,
+      vocabulary: widget.session.catalog.vocabulary,
+      documentId: widget.session.document.id.value,
+      pageId: widget.session.document.pageAt(page).id.value,
+      pageIndex: page,
+      region: region,
+      addOnly: addOnly,
+      isCurrent: () =>
+          mounted && page == _page && widget.session.documentIsCurrent,
+    );
+  }
 
   Future<void> _cancelOwned() async {
     final request = _ownedRequest;
@@ -376,9 +410,21 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                   : ListView(
                       padding: const EdgeInsets.all(12),
                       children: [
-                        SelectableText(
-                          result.text.isEmpty ? '没有识别到文字。' : result.text,
-                        ),
+                        if (result.text.isEmpty)
+                          const Text('没有识别到文字。')
+                        else if (result.languages.any(
+                          (language) => language.startsWith('ja'),
+                        ))
+                          JapaneseSelectableText(
+                            key: ValueKey('editorial-ocr-text-$_page'),
+                            text: result.text,
+                            enabled: !_recognizing && !_loading,
+                            onLookup: _study,
+                            onAddVocabulary: (text) =>
+                                _study(text, addOnly: true),
+                          )
+                        else
+                          SelectableText(result.text),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
@@ -412,13 +458,27 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                               ),
                               child: const Text('审核章节候选'),
                             ),
+                            if (result.languages.any(
+                              (language) => language.startsWith('ja'),
+                            ))
+                              TextButton.icon(
+                                onPressed: () => showVocabularyDialog(
+                                  context,
+                                  store: widget.session.catalog.vocabulary,
+                                ),
+                                icon: const Icon(
+                                  Icons.bookmarks_outlined,
+                                  size: 18,
+                                ),
+                                label: const Text('生词本'),
+                              ),
                           ],
                         ),
                         const Divider(),
                         for (final line in result.lines)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: Text(
+                            child: SelectableText(
                               '${line.text}  · ${(line.confidence * 100).round()}%',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),

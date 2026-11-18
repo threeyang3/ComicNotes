@@ -1,0 +1,406 @@
+import 'dart:async';
+
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+Future<void> showVocabularyDialog(
+  BuildContext context, {
+  required SqliteVocabularyStore store,
+}) => showDialog<void>(
+  context: context,
+  builder: (_) => VocabularyDialog(store: store),
+);
+
+class VocabularyDialog extends StatefulWidget {
+  const VocabularyDialog({super.key, required this.store});
+  final SqliteVocabularyStore store;
+
+  @override
+  State<VocabularyDialog> createState() => _VocabularyDialogState();
+}
+
+class _VocabularyDialogState extends State<VocabularyDialog> {
+  static const _pageSize = 50;
+  final _search = TextEditingController();
+  List<VocabularyEntry> _entries = [];
+  bool _hasMore = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _load({bool more = false}) {
+    try {
+      final page = widget.store.list(
+        query: _search.text,
+        limit: _pageSize + 1,
+        offset: more ? _entries.length : 0,
+      );
+      setState(() {
+        _entries = [if (more) ..._entries, ...page.take(_pageSize)];
+        _hasMore = page.length > _pageSize;
+        _error = null;
+      });
+    } catch (_) {
+      setState(() => _error = '生词本未能读取，请重试。');
+    }
+  }
+
+  Future<void> _edit(VocabularyEntry entry) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _VocabularyEditor(store: widget.store, entry: entry),
+    );
+    if (mounted) _load();
+  }
+
+  Future<void> _copy(VocabularyEntry entry) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: entry.term));
+      if (mounted) {
+        cnShowNotice(
+          context,
+          const CNNotice(title: '已复制词句', kind: CNNoticeKind.success),
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = '未能复制，请重试。');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return CNDialog(
+      title: const Text('日语生词本'),
+      maxWidth: 740,
+      scrollable: false,
+      content: SizedBox(
+        width: 680,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('vocabulary-search'),
+              controller: _search,
+              maxLength: 2000,
+              decoration: const InputDecoration(
+                labelText: '搜索词句、读音、释义或笔记',
+                prefixIcon: Icon(Icons.search),
+                border: OutlineInputBorder(),
+                counterText: '',
+              ),
+              onChanged: (_) => _load(),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '词句和笔记保存在本机；清理翻译缓存不会删除收藏。点开词条可修改释义和笔记。',
+              style: TextStyle(fontSize: 12, color: palette.textSecondary),
+            ),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: SizedBox(
+                height: MediaQuery.sizeOf(context).height * .45,
+                child: _entries.isEmpty
+                    ? Center(
+                        child: Text(
+                          _search.text.trim().isEmpty
+                              ? '还没有收藏词句。在 OCR 文字或原译对照中选中日语，点击「加入生词本」。'
+                              : '没有匹配的词句。',
+                          textAlign: TextAlign.center,
+                        ),
+                      )
+                    : ListView.separated(
+                        key: const ValueKey('vocabulary-list'),
+                        itemCount: _entries.length + (_hasMore ? 1 : 0),
+                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        itemBuilder: (_, index) {
+                          if (index == _entries.length) {
+                            return TextButton(
+                              onPressed: () => _load(more: true),
+                              child: const Text('加载更多'),
+                            );
+                          }
+                          final entry = _entries[index];
+                          return ListTile(
+                            key: ValueKey('vocabulary-${entry.id}'),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 3,
+                            ),
+                            title: Text(
+                              entry.term,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (entry.reading.isNotEmpty)
+                                  Text(
+                                    entry.reading,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                Text(
+                                  entry.translation.isEmpty
+                                      ? '尚未填写释义'
+                                      : entry.translation,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (entry.pageIndex case final page?)
+                                  Text(
+                                    '来源第 ${page + 1} 页',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                              ],
+                            ),
+                            onTap: () => unawaited(_edit(entry)),
+                            trailing: IconButton(
+                              tooltip: '复制词句',
+                              onPressed: () => unawaited(_copy(entry)),
+                              icon: const Icon(Icons.copy_outlined, size: 18),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
+}
+
+class _VocabularyEditor extends StatefulWidget {
+  const _VocabularyEditor({required this.store, required this.entry});
+  final SqliteVocabularyStore store;
+  final VocabularyEntry entry;
+
+  @override
+  State<_VocabularyEditor> createState() => _VocabularyEditorState();
+}
+
+class _VocabularyEditorState extends State<_VocabularyEditor> {
+  late final _term = TextEditingController(text: widget.entry.term);
+  late final _context = TextEditingController(text: widget.entry.context);
+  late final _translation = TextEditingController(
+    text: widget.entry.translation,
+  );
+  late final _reading = TextEditingController(text: widget.entry.reading);
+  late final _dictionaryForm = TextEditingController(
+    text: widget.entry.dictionaryForm,
+  );
+  late final _partOfSpeech = TextEditingController(
+    text: widget.entry.partOfSpeech,
+  );
+  late final _explanation = TextEditingController(
+    text: widget.entry.explanation,
+  );
+  late final _example = TextEditingController(text: widget.entry.example);
+  late final _notes = TextEditingController(text: widget.entry.notes);
+  String? _error;
+
+  @override
+  void dispose() {
+    for (final controller in [
+      _term,
+      _context,
+      _translation,
+      _reading,
+      _dictionaryForm,
+      _partOfSpeech,
+      _explanation,
+      _example,
+      _notes,
+    ]) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _save() {
+    if (_term.text.trim().isEmpty) {
+      setState(() => _error = '词句不能为空。');
+      return;
+    }
+    try {
+      widget.store.update(
+        widget.entry.copyWith(
+          term: _term.text,
+          context: _context.text,
+          translation: _translation.text,
+          reading: _reading.text,
+          dictionaryForm: _dictionaryForm.text,
+          partOfSpeech: _partOfSpeech.text,
+          explanation: _explanation.text,
+          example: _example.text,
+          notes: _notes.text,
+        ),
+      );
+      Navigator.of(context).pop();
+    } on StateError {
+      setState(() => _error = '未能保存：相同来源的词句可能已经存在，请核对词句和上下文。');
+    } catch (_) {
+      setState(() => _error = '生词修改未能保存，请重试。');
+    }
+  }
+
+  Future<void> _delete() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => CNDialog(
+        title: const Text('删除这个词条？'),
+        content: const Text('此词条的释义与个人笔记也会一并删除。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('删除词条'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      widget.store.delete(widget.entry.id);
+      Navigator.of(context).pop();
+    } catch (_) {
+      setState(() => _error = '词条未能删除，请重试。');
+    }
+  }
+
+  Widget _field(
+    String key,
+    String label,
+    TextEditingController controller, {
+    int maxLines = 3,
+    int maxLength = 16000,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      key: ValueKey(key),
+      controller: controller,
+      minLines: 1,
+      maxLines: maxLines,
+      maxLength: maxLength,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        alignLabelWithHint: true,
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text('编辑生词'),
+    maxWidth: 700,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.entry.pageIndex case final page?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text('收藏自第 ${page + 1} 页'),
+          ),
+        _field(
+          'vocabulary-term',
+          '日语词句',
+          _term,
+          maxLength: SqliteVocabularyStore.maximumTermLength,
+        ),
+        _field('vocabulary-translation', '释义 / 译文', _translation),
+        _field('vocabulary-reading', '读音（假名）', _reading, maxLength: 4000),
+        _field('vocabulary-notes', '补充说明 / 我的笔记', _notes, maxLines: 6),
+        ExpansionTile(
+          title: const Text('上下文与完整讲解'),
+          tilePadding: EdgeInsets.zero,
+          children: [
+            _field(
+              'vocabulary-context',
+              '漫画中的上下文',
+              _context,
+              maxLines: 6,
+              maxLength: SqliteVocabularyStore.maximumContextLength,
+            ),
+            _field(
+              'vocabulary-dictionary-form',
+              '辞书形 / 原形',
+              _dictionaryForm,
+              maxLength: 4000,
+            ),
+            _field(
+              'vocabulary-part-of-speech',
+              '词性 / 表达类型',
+              _partOfSpeech,
+              maxLength: 1000,
+            ),
+            _field(
+              'vocabulary-explanation',
+              '用法与语法讲解',
+              _explanation,
+              maxLines: 8,
+            ),
+            _field(
+              'vocabulary-example',
+              '例句',
+              _example,
+              maxLines: 6,
+              maxLength: 8000,
+            ),
+          ],
+        ),
+        if (_error != null)
+          Text(
+            _error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => unawaited(_delete()),
+        child: const Text('删除'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('取消'),
+      ),
+      FilledButton(onPressed: _save, child: const Text('保存修改')),
+    ],
+  );
+}

@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../companions/companion_dialog.dart';
+import '../folders/folder_settings_scope.dart';
+import '../translation/translation_settings.dart';
 import 'chapter_candidates.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_presentation.dart';
@@ -27,6 +29,7 @@ Future<EditorialResult?> showEditorialDialog(
   int pageIndex = 0,
   int quarterTurns = 0,
   bool startInMetadata = false,
+  TranslationSettingsStore? translationSettings,
 }) => showDialog<EditorialResult>(
   context: context,
   barrierDismissible: false,
@@ -35,6 +38,11 @@ Future<EditorialResult?> showEditorialDialog(
     pageIndex: pageIndex,
     quarterTurns: quarterTurns,
     startInMetadata: startInMetadata,
+    translationSettings:
+        translationSettings ??
+        TranslationSettingsStore.forPreferencesFile(
+          FolderSettingsScope.maybeOf(context)?.store.file,
+        ),
   ),
 );
 
@@ -45,10 +53,12 @@ class EditorialDialog extends StatefulWidget {
     this.pageIndex = 0,
     this.quarterTurns = 0,
     this.startInMetadata = false,
+    this.translationSettings,
   });
   final EditorialSession session;
   final int pageIndex, quarterTurns;
   final bool startInMetadata;
+  final TranslationSettingsStore? translationSettings;
   @override
   State<EditorialDialog> createState() => _EditorialDialogState();
 }
@@ -1642,6 +1652,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
                             session: session,
                             pageIndex: widget.pageIndex,
                             quarterTurns: widget.quarterTurns,
+                            translationSettings: widget.translationSettings,
                             onCandidates: _receiveCandidates,
                             onUseText: (text, page) =>
                                 _editChapter(title: text, page: page),

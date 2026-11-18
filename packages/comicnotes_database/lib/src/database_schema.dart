@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 35;
+const comicNotesSchemaVersion = 37;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -92,6 +92,72 @@ void migrateComicNotesDatabase(Database database) {
           AND location_id NOT GLOB '*[^0-9a-f-]*'
         ))''',
       );
+    });
+    version = 35;
+  }
+  if (version == 35) {
+    _migrate(database, 36, () {
+      // Reading translations are device-local. These tables deliberately do not
+      // participate in annotation sync or remote document sidecars.
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_ocr_cache (
+        cache_key TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        blocks_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_regions (
+        scope_key TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        block_json TEXT NOT NULL,
+        source_correction TEXT,
+        source_revision INTEGER NOT NULL DEFAULT 0 CHECK(source_revision >= 0),
+        translation_correction TEXT,
+        correction_source_digest TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(scope_key,block_id)
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_machine_cache (
+        cache_key TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        source_digest TEXT NOT NULL,
+        translated_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS translation_machine_lookup
+        ON translation_machine_cache(scope_key,block_id,engine_key,updated_at)''',
+      );
+    });
+    version = 36;
+  }
+  if (version == 36) {
+    _migrate(database, 37, () {
+      // A saved word is personal study data, not a disposable translation
+      // cache. Source IDs deliberately have no cascading foreign keys: removing
+      // the comic must not remove the reader's vocabulary or notes.
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_vocabulary (
+        id TEXT PRIMARY KEY,
+        lookup_key TEXT NOT NULL UNIQUE,
+        term TEXT NOT NULL CHECK(length(trim(term)) > 0),
+        context TEXT NOT NULL,
+        translation TEXT NOT NULL,
+        reading TEXT NOT NULL,
+        dictionary_form TEXT NOT NULL,
+        part_of_speech TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        example TEXT NOT NULL,
+        notes TEXT NOT NULL,
+        document_id TEXT,
+        page_id TEXT,
+        page_index INTEGER CHECK(page_index IS NULL OR page_index >= 0),
+        region_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE INDEX IF NOT EXISTS reading_vocabulary_recent
+        ON reading_vocabulary(updated_at DESC,id)''');
     });
   }
 }

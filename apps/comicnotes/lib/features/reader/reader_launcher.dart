@@ -1,15 +1,25 @@
 import '../notes/note_attachments.dart';
+
+import '../translation/translation_dialog.dart';
+import '../translation/translation_session.dart';
+import '../translation/translation_settings.dart';
 import '../editorial/editorial_dialog.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_session.dart';
+
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
 import '../notes/note_sources.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
+
 import 'package:comicnotes_application/comicnotes_application.dart';
+
 import '../notes/note_editor.dart';
+
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -19,6 +29,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+
 import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
 import '../documents/quark_reader_preview.dart';
 import '../../platform/ipad_original_files.dart';
@@ -1134,6 +1145,37 @@ class ReaderLauncher {
       child: ComicReaderScreen(
         key: ValueKey(entry.document.id),
         document: opened,
+        onTranslate: catalog is SqliteLibraryCatalog
+            ? (request) async {
+                if (!isCurrentVolume() || !request.isCurrent()) return;
+                final settings = TranslationSettingsStore.forPreferencesFile(
+                  preferences?.file,
+                );
+                final session = ReaderTranslationSession(
+                  request: request,
+                  store: (catalog as SqliteLibraryCatalog).translations,
+                  vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
+                  settings: settings,
+                );
+                try {
+                  final region = await showReaderTranslationDialog(
+                    context,
+                    session,
+                  );
+                  if (region != null &&
+                      context.mounted &&
+                      isCurrentVolume() &&
+                      request.isCurrent()) {
+                    await request.revealRegion(region);
+                  }
+                } catch (_) {
+                  session.dispose();
+                  if (context.mounted && isCurrentVolume()) {
+                    _message(context, '无法打开翻译工具，请检查本机存储后重试。');
+                  }
+                }
+              }
+            : null,
         showOpeningIndicator: showOpeningIndicator,
         onCancelOpening: onCancelOpening,
         chapterProvider: catalog is SqliteLibraryCatalog
@@ -1158,6 +1200,10 @@ class ReaderLauncher {
                     ),
                     pageIndex: page,
                     quarterTurns: turns,
+                    translationSettings:
+                        TranslationSettingsStore.forPreferencesFile(
+                          preferences?.file,
+                        ),
                   );
                   return result?.pageIndex;
                 } catch (error) {

@@ -1,7 +1,7 @@
 Pod::Spec.new do |s|
   s.name             = 'comicnotes_editorial_native'
   s.version          = '0.1.0'
-  s.summary          = 'On-demand Apple Vision and copy-only comic metadata editing.'
+  s.summary          = 'On-demand Apple Vision, system translation and copy-only comic metadata editing.'
   s.description      = 'Uses Apple frameworks and system zlib. No OCR model or third-party runtime is bundled.'
   s.homepage         = 'https://github.com/threeyang3/ComicNotes'
   s.license          = { :type => 'Proprietary', :text => 'Private project component; no separate license granted.' }
