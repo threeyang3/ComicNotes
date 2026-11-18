@@ -17,6 +17,10 @@ void main() {
     preferences.setShowPublicationStatusOnCovers(false);
     preferences.setLibraryCoverWidth(240);
     preferences.setMediaLibraryCoverWidth(128);
+    expect(preferences.value.hiddenMediaLibraryCardFields, isEmpty);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.rating);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
     preferences.setHomeLayout(HomeLayout.readingFocus);
     preferences.setSeriesDetailStyle(SeriesDetailStyle.cinematic);
     preferences.setSeriesVolumesPerPage(50);
@@ -69,6 +73,9 @@ void main() {
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(reopened.value.libraryCoverWidth, 240);
     expect(reopened.value.mediaLibraryCoverWidth, 128);
+    expect(reopened.value.hiddenMediaLibraryCardFields, {
+      MediaLibraryCardField.rating,
+    });
     expect(reopened.value.homeLayout, HomeLayout.readingFocus);
     expect(reopened.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reopened.value.seriesVolumesPerPage, 50);
@@ -253,6 +260,12 @@ void main() {
     'media cover width migrates once and remains independent of the original library',
     () {
       expect(const AppPreferences().mediaLibraryCoverWidth, 160);
+      expect(
+        AppPreferences.fromJson({
+          'libraryCoverWidth': 200,
+        }).hiddenMediaLibraryCardFields,
+        isEmpty,
+      );
       for (final width in AppPreferences.libraryCoverWidths) {
         final migrated = AppPreferences.fromJson({'libraryCoverWidth': width});
         expect(migrated.mediaLibraryCoverWidth, width);

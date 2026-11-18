@@ -1481,6 +1481,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       showHeading: iPad,
       desktopLayout: desktopLayout,
       onCoverWidthChanged: _setMediaCoverWidth,
+      onToggleCardField: _toggleMediaCardField,
       opening: _opening,
     );
 
@@ -2205,6 +2206,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _appPreferences.setMediaLibraryCoverWidth(value);
     } catch (_) {
       _showMessage('封面尺寸未能保存，请检查本机存储权限后重试。');
+    }
+  }
+
+  void _toggleMediaCardField(MediaLibraryCardField field) {
+    try {
+      _appPreferences.toggleMediaLibraryCardField(field);
+    } catch (_) {
+      _showMessage('卡片显示设置未能保存，请检查本机存储权限后重试。');
     }
   }
 

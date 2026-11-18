@@ -44,6 +44,7 @@ class MediaLibraryScreen extends StatefulWidget {
     this.showHeading = true,
     this.opening = false,
     this.onCoverWidthChanged,
+    this.onToggleCardField,
     this.viewState,
   });
 
@@ -64,6 +65,7 @@ class MediaLibraryScreen extends StatefulWidget {
   final bool showHeading;
   final bool opening;
   final ValueChanged<double>? onCoverWidthChanged;
+  final ValueChanged<MediaLibraryCardField>? onToggleCardField;
   final MediaLibraryViewState? viewState;
 
   @override
@@ -104,6 +106,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   bool get _preferPersonal =>
       widget.preferences.seriesRatingSource == SeriesRatingSource.personal;
+
+  bool _shows(MediaLibraryCardField field) =>
+      !widget.preferences.hiddenMediaLibraryCardFields.contains(field);
 
   @override
   void initState() {
@@ -265,16 +270,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             ),
           );
           final buildTools = widget.pageTools;
-          final tools = <Widget>[
-            if (showHeading && widget.onCoverWidthChanged != null)
-              MediaLibraryCoverMenu(
-                width: widget.preferences.mediaLibraryCoverWidth,
-                onChanged: widget.onCoverWidthChanged!,
-                style: buildTools != null
-                    ? LibraryPageTools.buttonStyle(context)
-                    : null,
-              ),
-          ];
+          final tools = showHeading
+              ? _displayMenus(
+                  buildTools != null
+                      ? LibraryPageTools.buttonStyle(context)
+                      : null,
+                )
+              : const <Widget>[];
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -399,17 +401,36 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             onChanged: _change,
             onClear: _clear,
           ),
-          if (widget.onCoverWidthChanged case final onChanged?)
-            MediaLibraryCoverMenu(
-              width: widget.preferences.mediaLibraryCoverWidth,
-              onChanged: onChanged,
-              style: style,
-            ),
+          ..._displayMenus(style),
         ],
       ),
       _visible.length,
     );
   }
+
+  List<Widget> _displayMenus(ButtonStyle? style) => [
+    if (widget.onCoverWidthChanged case final onChanged?)
+      MediaLibraryCoverMenu(
+        width: widget.preferences.mediaLibraryCoverWidth,
+        onChanged: onChanged,
+        style: style,
+      ),
+    if (widget.onToggleCardField case final onToggle?)
+      CNPopupMenuButton<MediaLibraryCardField>(
+        tooltip: '卡片显示',
+        icon: const Icon(CupertinoIcons.eye, size: 19),
+        style: style,
+        onSelected: onToggle,
+        itemBuilder: (_) => [
+          for (final field in MediaLibraryCardField.values)
+            CNCheckedMenuItem(
+              value: field,
+              checked: _shows(field),
+              child: Text(field.label),
+            ),
+        ],
+      ),
+  ];
 
   ({int columns, double gap, double height}) _grid(
     double viewport,
@@ -428,19 +449,26 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     );
     final width = (available - gap * (columns - 1)) / columns;
     final textScale = MediaQuery.textScalerOf(context);
+    final showDetails =
+        _shows(MediaLibraryCardField.year) ||
+        _shows(MediaLibraryCardField.volumeCount) ||
+        _shows(MediaLibraryCardField.rating);
+    final showProgress = _shows(MediaLibraryCardField.readingProgress);
     return (
       columns: columns,
       gap: gap,
       height:
           width / CNLayout.posterAspectRatio +
-          9 +
-          textScale.scale(12) * 1.35 * 2 +
-          4 +
-          math.max(22.0, textScale.scale(12) * 1.5) +
-          8 +
-          3 +
-          4 +
-          _readingFooterHeight(context) +
+          (_shows(MediaLibraryCardField.title)
+              ? 9 + textScale.scale(12) * 1.35 * 2
+              : 0) +
+          (showDetails
+              ? CNSpace.xxs + math.max(22.0, textScale.scale(12) * 1.5)
+              : 0) +
+          (showProgress ? CNSpace.xs + 3 : 0) +
+          (showProgress || widget.onRead != null
+              ? CNSpace.xxs + _readingFooterHeight(context)
+              : 0) +
           6,
     );
   }
@@ -453,12 +481,19 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   Widget _poster(MediaLibraryItem item) {
     final summary = item.summary;
     final wanted = widget.wantToRead.contains(summary.series.id);
-    final rating = item.rating(preferPersonal: _preferPersonal);
+    final rating = _shows(MediaLibraryCardField.rating)
+        ? item.rating(preferPersonal: _preferPersonal)
+        : null;
+    final showProgress = _shows(MediaLibraryCardField.readingProgress);
     final count = _volumeCounts.putIfAbsent(
       summary.series.id,
       () =>
           seriesVolumeCount(summary, widget.preferences.seriesVolumeCountMode),
     );
+    final details = [
+      if (_shows(MediaLibraryCardField.volumeCount)) '馆藏 $count 卷',
+      if (_shows(MediaLibraryCardField.year)) '${item.year ?? '年份未标注'}',
+    ];
     final canRead = !widget.opening && widget.onRead != null;
     final resume = item.readingEntry.hasResumePosition;
     final progress = item.progress;
@@ -510,7 +545,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             child: CNPosterCard(
               title: summary.series.title,
               alignMetadata: true,
-              subtitle: '馆藏 $count 卷 · ${item.year ?? '年份未标注'}',
+              showTitle: _shows(MediaLibraryCardField.title),
+              subtitle: details.isEmpty ? null : details.join(' · '),
               trailing: rating == null
                   ? null
                   : Tooltip(
@@ -578,56 +614,63 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     ),
                 ],
               ),
-              progress: progress,
+              progress: showProgress ? progress : null,
               progressSemanticLabel: '系列阅读进度',
-              semanticLabel:
-                  '${summary.series.title}，馆藏 $count 卷，$progressLabel',
+              semanticLabel: [
+                summary.series.title,
+                ...details,
+                if (showProgress) progressLabel,
+              ].join('，'),
               onTap: () => widget.onShowSeries(summary),
             ),
           ),
-          const SizedBox(height: 4),
-          SizedBox(
-            height: _readingFooterHeight(context),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Tooltip(
-                    message: progressLabel,
-                    child: Text(
-                      progressLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall,
+          if (showProgress || widget.onRead != null) ...[
+            const SizedBox(height: CNSpace.xxs),
+            SizedBox(
+              height: _readingFooterHeight(context),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (showProgress)
+                    Expanded(
+                      child: Tooltip(
+                        message: progressLabel,
+                        child: Text(
+                          progressLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall,
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                if (widget.onRead != null)
-                  IconButton(
-                    key: ValueKey('media-read-${summary.series.id.value}'),
-                    tooltip: resume ? '继续阅读' : '打开阅读',
-                    onPressed: canRead ? read : null,
-                    style: usesMacLibraryChrome(context)
-                        ? macLibraryIconStyle(
-                            context,
-                            size: const Size.square(32),
-                          )
-                        : IconButton.styleFrom(
-                            minimumSize: Size.square(
-                              Theme.of(context).platform == TargetPlatform.iOS
-                                  ? 44
-                                  : 32,
-                            ),
-                            padding: EdgeInsets.zero,
-                            foregroundColor: CNPalette.of(
+                  if (widget.onRead != null)
+                    IconButton(
+                      key: ValueKey('media-read-${summary.series.id.value}'),
+                      tooltip: resume ? '继续阅读' : '打开阅读',
+                      onPressed: canRead ? read : null,
+                      style: usesMacLibraryChrome(context)
+                          ? macLibraryIconStyle(
                               context,
-                            ).textSecondary,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                    icon: const Icon(CupertinoIcons.book, size: 17),
-                  ),
-              ],
+                              size: const Size.square(32),
+                            )
+                          : IconButton.styleFrom(
+                              minimumSize: Size.square(
+                                Theme.of(context).platform == TargetPlatform.iOS
+                                    ? 44
+                                    : 32,
+                              ),
+                              padding: EdgeInsets.zero,
+                              foregroundColor: CNPalette.of(
+                                context,
+                              ).textSecondary,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                      icon: const Icon(CupertinoIcons.book, size: 17),
+                    ),
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
