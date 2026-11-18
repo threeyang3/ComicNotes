@@ -5,6 +5,19 @@ import XCTest
 @testable import comicnotes
 
 class RunnerTests: XCTestCase {
+  @MainActor
+  func testLibraryWindowInitiallyFillsTheVisibleScreenWithoutFullscreen() throws {
+    let window = try XCTUnwrap(NSApp.windows.compactMap { $0 as? MainFlutterWindow }.first)
+    let screen = try XCTUnwrap(window.screen)
+    let area = screen.visibleFrame
+    XCTAssertFalse(window.styleMask.contains(.fullScreen))
+    XCTAssertTrue(window.styleMask.contains(.resizable))
+    XCTAssertEqual(window.frame.minX, area.minX, accuracy: 1)
+    XCTAssertEqual(window.frame.minY, area.minY, accuracy: 1)
+    XCTAssertEqual(window.frame.maxX, area.maxX, accuracy: 1)
+    XCTAssertEqual(window.frame.maxY, area.maxY, accuracy: 1)
+  }
+
   func testReaderSwipeKeepsPhysicalDirectionAcrossScrollSettings() {
     for inverted in [true, false] {
       let sign: CGFloat = inverted ? 1 : -1

@@ -3014,6 +3014,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           title: fullSummary.series.title,
                           store: backgrounds,
                           currentBackground: backgroundUri.value,
+                          previewCover: fullSummary.publications.isEmpty
+                              ? null
+                              : SizedBox(
+                                  width: 116,
+                                  height: 174,
+                                  child: ComicCover(
+                                    document: seriesCoverEntry(
+                                      fullSummary,
+                                    ).document,
+                                    title: fullSummary.series.title,
+                                    seriesCover: seriesArtworkUri(fullSummary),
+                                    applyFolderCover:
+                                        fullSummary.series.coverUri == null,
+                                    cache: _covers,
+                                    cachedOnly: true,
+                                    showPlaceholder: false,
+                                  ),
+                                ),
                         );
                         if (!backgroundClosed && choice != null) {
                           backgroundUri.value = choice.uri;

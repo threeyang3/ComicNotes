@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -7,15 +6,15 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
-import '../covers/cover_image.dart';
 import 'library_macos_chrome.dart';
+import 'series_backdrop.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
 
 /// A complete book cover and compact information over a static artwork backdrop.
 /// Automatic decoration shares the foreground cover's source and decode size;
 /// a separate user background has its own fixed, bounded decode dimensions.
-/// reading and metadata actions remain owned by the caller through slots.
+/// Reading and metadata actions remain owned by the caller through slots.
 class SeriesCinematicHero extends StatelessWidget {
   const SeriesCinematicHero({
     super.key,
@@ -71,114 +70,32 @@ class SeriesCinematicHero extends StatelessWidget {
           540.0,
           math.max(0.0, available - artworkWidth - gap),
         );
-        // Keep the text on a calm surface while the unused right-hand area
-        // shows the artwork. This is a pair of ordinary gradient paints, not
-        // an image filter or a separate asset-generation pipeline.
-        final protectedEnd = sideBySide
+        final textEdge = sideBySide
             ? ((inset + artworkWidth + gap + informationWidth) / width).clamp(
                 .45,
                 .90,
               )
             : .90;
-        final dark = Theme.of(context).brightness == Brightness.dark;
-
-        Widget automaticBackground() => hasArtwork
-            ? FittedBox(
-                fit: BoxFit.cover,
-                alignment: const Alignment(0, -.5),
-                child: SizedBox(
-                  width: artworkWidth,
-                  height: maximumArtworkHeight,
-                  child: ComicCover(
-                    key: ValueKey((
-                      summary.series.id,
-                      coverRefresh,
-                      'backdrop',
-                    )),
-                    document: selectedEntry!.document,
-                    title: summary.series.title,
-                    seriesCover: selectedArtwork,
-                    applyFolderCover: summary.series.coverUri == null,
-                    cache: covers,
-                    // Both layers join the same first-load source request.
-                    cachedOnly: cachedOnly,
-                    priority: CoverPriority.foreground,
-                    showPlaceholder: false,
-                    fit: BoxFit.cover,
-                    alignment: Alignment.topCenter,
-                  ),
+        final automaticBackground = selectedEntry == null
+            ? null
+            : SizedBox(
+                width: artworkWidth,
+                height: maximumArtworkHeight,
+                child: ComicCover(
+                  key: ValueKey((summary.series.id, coverRefresh, 'backdrop')),
+                  document: selectedEntry.document,
+                  title: summary.series.title,
+                  seriesCover: selectedArtwork,
+                  applyFolderCover: summary.series.coverUri == null,
+                  cache: covers,
+                  // Match the foreground bounds so the image decode is reused.
+                  cachedOnly: cachedOnly,
+                  priority: CoverPriority.foreground,
+                  showPlaceholder: false,
+                  fit: BoxFit.contain,
+                  alignment: Alignment.topCenter,
                 ),
-              )
-            : const SizedBox.expand();
-
-        final customBackground = backgroundUri?.scheme == 'file'
-            ? backgroundUri
-            : null;
-
-        Widget backdrop() => Positioned.fill(
-          child: ClipRect(
-            key: const ValueKey('series-cinematic-background'),
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (customBackground != null)
-                      Image(
-                        key: ValueKey((
-                          'series-custom-background',
-                          customBackground,
-                        )),
-                        image: coverImageProvider(
-                          File.fromUri(customBackground),
-                          width: 1024,
-                          height: 768,
-                        ),
-                        fit: BoxFit.cover,
-                        alignment: const Alignment(0, -.5),
-                        excludeFromSemantics: true,
-                        errorBuilder: (_, _, _) => automaticBackground(),
-                      )
-                    else
-                      automaticBackground(),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            palette.canvas.withValues(alpha: dark ? .97 : .98),
-                            palette.canvas.withValues(alpha: dark ? .90 : .94),
-                            palette.canvas.withValues(alpha: dark ? .35 : .45),
-                            palette.canvas.withValues(alpha: dark ? .12 : .22),
-                          ],
-                          stops: [
-                            0,
-                            protectedEnd,
-                            protectedEnd + (1 - protectedEnd) * .5,
-                            1,
-                          ],
-                        ),
-                      ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            palette.canvas.withValues(alpha: 0),
-                            palette.canvas.withValues(alpha: .08),
-                            palette.canvas,
-                          ],
-                          stops: const [0, .6, 1],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        );
+              );
 
         final artwork = hasArtwork
             ? SizedBox(
@@ -299,8 +216,15 @@ class SeriesCinematicHero extends StatelessWidget {
           color: palette.canvas,
           child: Stack(
             children: [
-              if ((hasArtwork || customBackground != null) && artworkWidth > 0)
-                backdrop(),
+              if ((hasArtwork || backgroundUri != null) && artworkWidth > 0)
+                Positioned.fill(
+                  child: SeriesBackdrop(
+                    key: const ValueKey('series-cinematic-background'),
+                    textEdge: textEdge,
+                    backgroundUri: backgroundUri,
+                    cover: automaticBackground,
+                  ),
+                ),
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   inset,

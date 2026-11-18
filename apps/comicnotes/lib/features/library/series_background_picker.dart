@@ -1,11 +1,11 @@
-import 'dart:io';
+import 'dart:io' show FileSystemException;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
-import '../covers/cover_image.dart';
+import 'series_backdrop.dart';
 import 'series_background_store.dart';
 
 typedef SeriesBackgroundChoice = ({Uri? uri});
@@ -18,6 +18,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   required String title,
   required SeriesBackgroundStore store,
   required Uri? currentBackground,
+  Widget? previewCover,
   Future<XFile?> Function()? pickImage,
 }) => showDialog<SeriesBackgroundChoice>(
   context: context,
@@ -27,6 +28,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
     title: title,
     store: store,
     currentBackground: currentBackground,
+    previewCover: previewCover,
     pickImage: pickImage ?? _pickImage,
   ),
 );
@@ -52,6 +54,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
     required this.title,
     required this.store,
     required this.currentBackground,
+    required this.previewCover,
     required this.pickImage,
   });
 
@@ -59,6 +62,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
   final String title;
   final SeriesBackgroundStore store;
   final Uri? currentBackground;
+  final Widget? previewCover;
   final Future<XFile?> Function() pickImage;
 
   @override
@@ -131,38 +135,45 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                 borderRadius: BorderRadius.circular(10),
                 child: ColoredBox(
                   color: palette.canvas,
-                  child: AspectRatio(
-                    aspectRatio: 16 / 9,
-                    child: current == null
-                        ? const _BackgroundPlaceholder(label: '自动使用作品封面作为背景')
-                        : LayoutBuilder(
-                            builder: (context, constraints) {
-                              final ratio = MediaQuery.devicePixelRatioOf(
-                                context,
-                              );
-                              return Image(
+                  child: current == null && widget.previewCover == null
+                      ? const _BackgroundPlaceholder(label: '自动使用作品封面作为背景')
+                      : AspectRatio(
+                          aspectRatio: 2.6,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              SeriesBackdrop(
                                 key: const ValueKey(
                                   'series-background-preview',
                                 ),
-                                image: coverImageProvider(
-                                  File.fromUri(current),
-                                  width: (constraints.maxWidth * ratio).ceil(),
-                                  height: (constraints.maxHeight * ratio)
-                                      .ceil(),
-                                ),
-                                fit: BoxFit.contain,
-                                errorBuilder: (_, _, _) =>
-                                    const _BackgroundPlaceholder(
-                                      label: '当前背景图片暂不可用',
+                                textEdge: .56,
+                                backgroundUri: current,
+                                cover: widget.previewCover,
+                              ),
+                              Align(
+                                alignment: AlignmentDirectional.centerStart,
+                                child: FractionallySizedBox(
+                                  widthFactor: .56,
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(16),
+                                    child: ExcludeSemantics(
+                                      child: Text(
+                                        widget.title,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: CNTypography.headline,
+                                      ),
                                     ),
-                              );
-                            },
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                  ),
+                        ),
                 ),
               ),
               const SizedBox(height: 12),
-              const Text('可选横图，保留原始比例。仅用于沉浸详情，不改变作品封面。'),
+              const Text('预览使用沉浸详情的渐隐效果。横图适合展示更宽的画面。'),
               const SizedBox(height: 4),
               Text(
                 '本机外观设置 · PNG、JPEG、WebP · 不超过 40 MB',

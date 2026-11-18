@@ -40,6 +40,7 @@ void main() {
           final back = _image(tester, _background());
           expect(back.image!.isCloneOf(front.image!), isTrue);
           expect(front.fit, BoxFit.contain);
+          expect(back.fit, BoxFit.contain);
           expect(front.image!.width, lessThanOrEqualTo(ratio == 1 ? 256 : 448));
           expect(
             front.image!.height,
@@ -53,6 +54,13 @@ void main() {
           final boundary = tester.renderObject<RenderRepaintBoundary>(
             find.byKey(_boundaryKey),
           );
+          final artwork = MatrixUtils.transformRect(
+            back.getTransformTo(boundary),
+            Offset.zero & back.size,
+          );
+          expect(artwork.width, lessThanOrEqualTo(front.size.width + .01));
+          expect(artwork.height, lessThanOrEqualTo(front.size.height + .01));
+          expect(artwork.left, greaterThan(boundary.size.width / 2));
           await tester.runAsync(() async {
             final picture = await boundary.toImage(pixelRatio: 1);
             try {
@@ -62,11 +70,11 @@ void main() {
               final canvas = CNPalette.of(
                 tester.element(find.byType(SeriesCinematicHero)),
               ).canvas;
-              final upperRight = _pixelDistance(
+              final artworkCenter = _pixelDistance(
                 bytes,
                 picture.width,
-                (picture.width * .97).floor(),
-                (picture.height * .2).floor(),
+                artwork.center.dx.floor(),
+                artwork.center.dy.floor(),
                 canvas,
               );
               final textArea = _pixelDistance(
@@ -79,11 +87,11 @@ void main() {
               final bottom = _pixelDistance(
                 bytes,
                 picture.width,
-                (picture.width * .97).floor(),
+                artwork.center.dx.floor(),
                 picture.height - 2,
                 canvas,
               );
-              expect(upperRight, greaterThan(75));
+              expect(artworkCenter, greaterThan(40));
               expect(textArea, lessThan(55));
               expect(bottom, lessThan(12));
             } finally {
@@ -178,7 +186,7 @@ void main() {
     final front = _image(tester, _foreground());
     final back = _image(tester, _background());
     expect(front.fit, BoxFit.contain);
-    expect(back.fit, BoxFit.cover);
+    expect(back.fit, BoxFit.contain);
     expect(front.image!.width / front.image!.height, closeTo(2 / 3, .01));
     expect(back.image!.width / back.image!.height, closeTo(16 / 9, .01));
     expect(back.image!.width, lessThanOrEqualTo(1024));

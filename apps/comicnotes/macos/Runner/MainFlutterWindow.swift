@@ -287,9 +287,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
     #endif
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
+    // Use the screen's work area for the cold-launch window. Subsequent
+    // resizes and reopens continue to use the live window's frame.
+    let windowFrame = (screen ?? NSScreen.main)?.visibleFrame ?? frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
@@ -804,6 +805,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     toolbarStyle = .unified
     isMovableByWindowBackground = true
     backgroundColor = .windowBackgroundColor
+    setFrame(windowFrame, display: true)
   }
 
   func showLibrary() {
