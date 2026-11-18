@@ -1,6 +1,8 @@
 import 'package:crypto/crypto.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -185,6 +187,139 @@ void main() {
   }
 
   test(
+    'remote text EPUB stays lazy online and reopens its downloaded resources offline',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'text-epub-offline-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final catalog = SqliteLibraryCatalog(db);
+      final remote = RemoteFixture(_textEpubRemoteFixture());
+      final registry = SourceRegistry([remote, const LocalStorageSource()]);
+      final binding = SourceBinding(registry, remote);
+      final usage = ReplicaUsage();
+      var firstImageValidations = 0, offlineImageValidations = 0;
+      final importer = AddRemotePublication(
+        catalog: catalog,
+        inspector: const LocalDocumentFactory(),
+        validateFirstPage: (_) async {
+          firstImageValidations++;
+          fail('A text EPUB must not send XHTML to the first-image validator');
+        },
+      );
+      final entry = SourceEntry(
+        locator: SourceLocator('text-book'),
+        name: '文字与插图.epub',
+        kind: SourceEntryKind.file,
+        size: remote.bytes.length,
+        revision: remote.revision,
+      );
+      final registered = await importer.register(
+        binding: binding,
+        entry: entry,
+        title: '文字与插图',
+        newSeriesTitle: 'Books',
+        cancellation: CancellationController().token,
+      );
+      expect(remote.reads, 0);
+      final prepared = await importer.prepareForReading(
+        binding: binding,
+        entry: entry,
+        title: '文字与插图',
+        seriesId: registered.entry.series.id,
+        usage: usage,
+        cancellation: CancellationController().token,
+      );
+      addTearDown(prepared.document.close);
+      final documentId = registered.entry.document.id;
+      final publication = prepared.document.epubPublication!;
+      expect(prepared.result.entry.document.id, documentId);
+      expect(prepared.document.fingerprint, startsWith('epub-text-v1:'));
+      expect(publication.title, '文字与插图');
+      expect(publication.spine.length, 2);
+      expect(publication.navigation.map((item) => item.spineIndex), [0, 1]);
+      final first = await prepared.document.readEpubResource(
+        publication.firstReadingPath,
+      );
+      final second = await prepared.document.readEpubResource(
+        publication.spine[1].path,
+      );
+      final illustration = await prepared.document.readEpubResource(
+        'OPS/images/pixel.png',
+      );
+      expect(first.mediaType, 'application/xhtml+xml');
+      expect(utf8.decode(first.bytes), contains('在线第一章'));
+      expect(utf8.decode(second.bytes), contains('离线第二章'));
+      expect(illustration.mediaType, 'image/png');
+      expect(firstImageValidations, 0);
+      expect(remote.transferred, lessThan(remote.bytes.length ~/ 2));
+      final stablePages = prepared.document.documentPages
+          .map((page) => page.id)
+          .toList();
+      final fingerprint = prepared.document.fingerprint;
+      await prepared.document.close();
+      expect(remote.opens, remote.closes);
+
+      final store = SqliteDocumentStore(db);
+      final offline = OfflineCoordinator(
+        store: SqliteOfflineStore(db),
+        documents: store,
+        replicas: store,
+        registry: registry,
+        files: OfflineFiles(await directory.resolveSymbolicLinks()),
+        usage: usage,
+        inspector: const LocalDocumentFactory(),
+        validateImage: (_) async {
+          offlineImageValidations++;
+          fail('Offline text validation must not decode XHTML as an image');
+        },
+      );
+      final downloaded = await offline.download(documentId);
+      expect(
+        downloaded.phase,
+        OfflinePhase.completed,
+        reason: downloaded.error,
+      );
+      expect(firstImageValidations, 0);
+      expect(offlineImageValidations, 0);
+      expect(remote.opens, remote.closes);
+      final reads = remote.reads, opens = remote.opens, stats = remote.stats;
+      remote.readError = StateError('network disabled');
+      remote.beforeOpen = () async => throw StateError('network disabled');
+      remote.beforeStat = () async => throw StateError('network disabled');
+
+      final local = await OpenDocumentUseCase(
+        documents: store,
+        replicas: store,
+        pageMaps: catalog,
+        sources: registry,
+        factory: const LocalDocumentFactory(),
+      ).execute(documentId);
+      addTearDown(local.close);
+      expect(local.epubPublication?.title, publication.title);
+      expect(local.fingerprint, fingerprint);
+      expect(local.documentPages.map((page) => page.id), stablePages);
+      expect(
+        (await local.readEpubResource(publication.spine[1].path)).bytes,
+        second.bytes,
+      );
+      expect(
+        (await local.readEpubResource('OPS/images/pixel.png')).bytes,
+        illustration.bytes,
+      );
+      final css = await local.readEpubResource('OPS/styles/book.css');
+      expect(css.mediaType, 'text/css');
+      expect(utf8.decode(css.bytes), contains('line-height: 1.6'));
+      expect(remote.reads, reads);
+      expect(remote.opens, opens);
+      expect(remote.stats, stats);
+      await local.close();
+    },
+  );
+
+  test(
     'remote PDF caches atomically, reopens without body transfer and removes failed staging',
     () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -285,4 +420,51 @@ void main() {
       await book.close();
     },
   );
+}
+
+Uint8List _textEpubRemoteFixture() {
+  final text = {
+    'mimetype': 'application/epub+zip',
+    'META-INF/container.xml':
+        '<container><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>',
+    'OPS/book.opf':
+        '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="3.0">
+      <metadata><dc:title>文字与插图</dc:title><dc:language>zh-CN</dc:language></metadata>
+      <manifest>
+      <item id="first" href="text/first.xhtml" media-type="application/xhtml+xml"/>
+      <item id="second" href="text/second.xhtml" media-type="application/xhtml+xml"/>
+      <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+      <item id="style" href="styles/book.css" media-type="text/css"/>
+      <item id="image" href="images/pixel.png" media-type="image/png"/>
+      </manifest><spine><itemref idref="first"/><itemref idref="second"/></spine></package>''',
+    'OPS/nav.xhtml':
+        '''<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+      <nav epub:type="toc"><ol><li><a href="text/first.xhtml">第一章</a></li>
+      <li><a href="text/second.xhtml#part-two">第二章</a></li></ol></nav></body></html>''',
+    'OPS/text/first.xhtml':
+        '''<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="../styles/book.css"/></head>
+      <body><p>在线第一章</p><img src="../images/pixel.png"/></body></html>''',
+    'OPS/text/second.xhtml':
+        '<html xmlns="http://www.w3.org/1999/xhtml"><body><p id="part-two">离线第二章</p></body></html>',
+    'OPS/styles/book.css': 'body { line-height: 1.6; }',
+  };
+  final archive = Archive();
+  for (final entry in text.entries) {
+    archive.addFile(ArchiveFile.bytes(entry.key, utf8.encode(entry.value)));
+  }
+  archive.addFile(
+    ArchiveFile.bytes(
+      'OPS/images/pixel.png',
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aBWQAAAAASUVORK5CYII=',
+      ),
+    ),
+  );
+  // A stored member stays large despite its repeated bytes. Opening and reading
+  // the online book must not transfer this unreferenced body.
+  archive.addFile(
+    ArchiveFile.bytes('OPS/unused.bin', Uint8List(4 * 1024 * 1024))
+      ..compression = CompressionType.none,
+  );
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }

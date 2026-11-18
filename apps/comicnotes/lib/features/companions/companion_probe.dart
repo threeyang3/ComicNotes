@@ -25,6 +25,9 @@ final class CompanionFileProbe {
     required CancellationToken cancellation,
     void Function(String)? onProgress,
   }) async {
+    if (document.isReflowableEpub) {
+      throw StateError('文字 EPUB 使用文字位置；外挂资料的前两页核验暂仅支持图片漫画。');
+    }
     if (!const {
       DocumentFormat.cbz,
       DocumentFormat.epub,

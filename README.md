@@ -109,10 +109,14 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 | --- | --- |
 | CBZ | ZIP 容器中的漫画图片 |
 | PDF | 原生页面渲染；不处理 DRM |
-| EPUB | 以位图图片为主的漫画；不提供文字书重排或任意 CSS 排版 |
+| EPUB | 图片漫画，以及可重排的 EPUB 2／3 文字书；新增文字阅读能力见[使用范围](docs/guide/epub-reading.md) |
 | MOBI | 未加密的经典 MOBI 6 图片漫画；不支持 KF8-only／AZW3、HUFF/CDIC 与 DRM |
 
 Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0。较旧系统和 Intel 兼容性以随包说明为准。iPad 私有测试包面向 iPadOS 15 及以上的 arm64 iPad，需要签名后安装。iPad 与 Mac 共用书库、阅读和笔记工作区，iPad 支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI。主分支已可从「文件」直接读取原位置的漫画。[iPad 安装与平台差异](docs/guide/getting-started.md#ipados-私有测试)
+
+文字 EPUB 是新增源码能力，需使用包含此变更的 Mac／iPad 构建。字体、行距、页边距、分页／滚动、主题、目录和文字书签可在独立阅读界面调整。精确文字位置与书签目前保存在本机；原生编译、实机体验与安装包增量见[验收状态](docs/validation/epub-reflow-20261118.md)。
+
+轻小说模块提供系列书架、卷册译本与文字笔记。日文 EPUB 可在「文字与排版」中按需开启阅读辅助，直接选字翻译、查询词句、加入生词本并返回原文；它复用漫画的翻译服务、提示词、密钥与词句资料。[轻小说模块](docs/guide/light-novel-module.md) · [日语阅读辅助](docs/guide/japanese-translation.md#epub-轻小说日语阅读辅助)
 
 ## 数据、同步与更新
 
@@ -128,6 +132,8 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 | --- | --- |
 | Mac 与 iPad 安装、首次使用、覆盖更新 | [开始使用](docs/guide/getting-started.md) |
 | 书库整理、阅读模式、批量操作 | [书库与阅读](docs/guide/library-and-reading.md) |
+| EPUB 字体重排、目录、文字位置与书签 | [EPUB 文字阅读](docs/guide/epub-reading.md) |
+| 漫画与轻小说的日语翻译、词句学习及生词本 | [日语阅读辅助](docs/guide/japanese-translation.md) |
 | 可选的完整封面详情、横向卷册与馆藏筛选 | [媒体库与沉浸详情](docs/guide/media-library-and-cinematic-detail.md) |
 | 日文框选／整页识别、原译对照与人工修订 | [日文漫画对照阅读（第一期）](docs/guide/japanese-translation.md) |
 | 聚合目录、章节编辑与卷册元数据 | [聚合目录与卷册元数据](docs/guide/metadata-and-chapters.md) |

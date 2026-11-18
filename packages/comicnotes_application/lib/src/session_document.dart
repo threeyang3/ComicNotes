@@ -4,10 +4,19 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 
 /// Guard outside CBZ and its block cache: even cache hits cannot bypass revoke.
 class SessionDocument
-    implements ComicDocument, ComicPresentation, ComicInfoDocument {
+    implements
+        ComicDocument,
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument {
   SessionDocument(this.inner, this.session);
   final ComicDocument inner;
   final SourceSession session;
+  @override
+  EpubPublication? get epubPublication => inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      session.protect(() => inner.readEpubResource(path));
   @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override

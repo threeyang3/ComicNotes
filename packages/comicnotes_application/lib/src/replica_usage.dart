@@ -31,7 +31,11 @@ class ReplicaUsage {
 }
 
 class LeasedDocument
-    implements ComicDocument, ComicPresentation, ComicInfoDocument {
+    implements
+        ComicDocument,
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument {
   LeasedDocument(
     this.inner,
     this.release, {
@@ -49,6 +53,11 @@ class LeasedDocument
   final DocumentReplicaKind? replicaKind;
   final SourceLocator? replicaLocator;
   Future<void>? _closing;
+  @override
+  EpubPublication? get epubPublication => inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      inner.readEpubResource(path);
   @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override

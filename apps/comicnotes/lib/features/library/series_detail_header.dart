@@ -145,15 +145,16 @@ class SeriesDetailHeader extends StatelessWidget {
         current != null &&
         fileAvailability(current) != LibraryFileAvailability.readable;
     final pageCount = current?.document.pageCount ?? 0;
+    final pageUnit = current?.document.isReflowableEpub == true ? '节' : '页';
     final pageIndex = current?.progress?.pageIndex;
     final volume = current == null ? null : volumeDisplayName(current);
     final position = [
       if (pageIndex != null) ...[
         if (volume != null && volume != series.title) volume,
-        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} 页',
+        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} $pageUnit',
       ] else ...[
         '未读',
-        if (pageCount > 0) '$pageCount 页',
+        if (pageCount > 0) '$pageCount $pageUnit',
       ],
     ].join(' · ');
     return LayoutBuilder(

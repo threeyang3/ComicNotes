@@ -4,7 +4,7 @@
 
 漫笺按系列管理和阅读自己的漫画。作品详情连接卷册、文件版本、聚合目录与元数据；阅读器和笔记使用同一组页面标识，便于跨卷查阅或导出后回到原页。也可通过本机 MCP 从 Codex 查询和整理资料库。
 
-本页介绍 2026-11-16 主分支的功能。macOS 和 iPadOS 均有私有测试包，具体安装、授权与平台范围见[开始使用](getting-started.md)。
+本页介绍源码中的功能；文字 EPUB 为本次新增能力，需使用包含该变更的构建。macOS 和 iPadOS 均有私有测试包，具体安装、授权与平台范围见[开始使用](getting-started.md)，新增文字阅读的验收状态见[对应记录](../validation/epub-reflow-20261118.md)。
 
 ![主页的继续阅读、欲读清单和最近加入](../media/library-overview-real.webp)
 
@@ -60,6 +60,10 @@
 远程首次打开仍受文件结构、服务支持与网络影响。页面缓存与整册离线下载是两回事：准备断网阅读时，需要确认该卷的完整本机副本已经下载完成。
 
 → [阅读方式、预览与换卷的具体设置](library-and-reading.md#让阅读方式适合这部漫画)
+
+文字 EPUB 会进入独立的文字阅读器，可调整字体字号、行距、页边距、主题和分页／滚动方式。目录与书签按正文位置跳转，重排后恢复相应文字位置；书库按「节」显示粗略进度。精确文字位置与书签本阶段保存在本机。[文字 EPUB 的能力与边界](epub-reading.md)
+
+轻小说可选模块在同一书库上提供「系列 → 卷册 → 文件」书架、译本信息和文字笔记。日文正文可按需开启阅读辅助，直接选字翻译、查询读音与语法、加入共用生词本；服务设置、提示词及密钥沿用漫画模块。词条保留原书版本和 CFI，可在查阅模式中回到原文；启用轻小说模块后还可将译文与讲解编辑为文字笔记。基础翻译和生词本不依赖模块开启，本轮不含整章或整书自动翻译。[轻小说模块](light-novel-module.md) · [日语阅读辅助](japanese-translation.md#epub-轻小说日语阅读辅助)
 
 ## 3. 喜欢的画面，可以成为有出处的笔记
 
@@ -118,7 +122,7 @@ iCloud Drive 和坚果云都支持同步书库、进度、笔记及截图，同�
 | 内容 | 当前支持 | 主要边界 |
 | --- | --- | --- |
 | CBZ | ZIP 内的漫画图片 | 不等同于 CBR／RAR 支持 |
-| EPUB | 以位图图片为主的漫画 | 不提供文字书重排、任意 CSS 复合排版或 DRM 支持 |
+| EPUB | 图片漫画；可重排 EPUB 2／3 文字书 | 文字重排为新增源码能力；不支持固定文字版式、DRM 或脚本；[详细边界](epub-reading.md) |
 | MOBI | 未加密的经典 MOBI 6 图片漫画；双格式文件中的经典部分 | 不支持 KF8-only／AZW3、HUFF/CDIC、DRM 或文字书重排 |
 | PDF | Mac 和 iPad 原生页面渲染 | 需要密码的文件须先解锁，文件结构会影响远程读取 |
 
@@ -135,6 +139,7 @@ iCloud Drive 和坚果云都支持同步书库、进度、笔记及截图，同�
 | 资源概览与日版参考 | 已实现；卷序不明确时不猜缺口，出版参考单独核对 | [资源概览](../../apps/comicnotes/lib/features/library/series_resource_overview.dart)、[出版参考](../../apps/comicnotes/lib/features/discovery/wikipedia_publication_panel.dart) |
 | 聚合目录与元数据 | 聚合目录支持 CBZ 和 EPUB；资料按系列、卷册、文件保存 | [聚合目录](../../apps/comicnotes/lib/features/library/series_chapter_panel.dart)、[卷册资料](metadata-and-chapters.md) |
 | 布局与缩略图预览 | 已实现；冷页面仍需要读取和解码 | [阅读偏好](../../packages/comicnotes_reader/lib/src/reader_preferences.dart)、[预览缓存](../../packages/comicnotes_reader/lib/src/reader_preview_cache.dart) |
+| EPUB 文字重排 | 新增实现；文字位置与书签本机保存，原生设备验收待完成 | [文字阅读指南](epub-reading.md)、[验证记录](../validation/epub-reflow-20261118.md) |
 | 笔记、回源和导出 | 已实现；对外导出由用户主动发起 | [使用与实现依据](notes-and-export.md) |
 | 阅读统计与个人评价 | 已实现；有效前台时间为估计，外部评价需确认采纳 | [计时逻辑](../../apps/comicnotes/lib/features/reading_stats/reading_activity_scope.dart)、[评价范围](../reading-stats-and-personal-reviews.md) |
 | 来源与同步 | 支持 iCloud Drive 和坚果云；按服务、设备与构建确认验收范围 | [iCloud Drive 同步](../../apps/comicnotes/lib/features/sync/icloud_drive_sync.dart)、[同步数据格式](../sync-format.md) |

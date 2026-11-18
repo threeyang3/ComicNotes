@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'chat_completions_provider.dart';
+import 'japanese_lookup.dart';
 import 'models.dart';
 import 'translation_provider.dart';
 
@@ -30,7 +31,9 @@ final class DeepLTranslationProvider implements TranslationProvider {
   static const protocolVersion = 'deepl-ja-zh-hans-v1';
   static const maximumPageItems = 256;
   static const maximumPageCharacters = 64000;
-  static const maximumItemCharacters = 8000;
+  static const maximumItemCharacters =
+      JapaneseLookupRequest.maximumTranslationCharacters;
+  static const maximumTranslatedItemCharacters = 16000;
   static const maximumBatchItems = 24;
   static const maximumBatchCharacters = 12000;
   static const maximumRequestBytes = 128 * 1024;
@@ -229,7 +232,7 @@ final class DeepLTranslationProvider implements TranslationProvider {
           throw const FormatException();
         }
         final text = (value['text'] as String).trim();
-        if (text.isEmpty || text.length > maximumItemCharacters * 2) {
+        if (text.isEmpty || text.length > maximumTranslatedItemCharacters) {
           throw const FormatException();
         }
         result[items[index].id] = text;

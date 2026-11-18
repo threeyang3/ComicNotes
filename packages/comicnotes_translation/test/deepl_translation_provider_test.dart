@@ -228,7 +228,7 @@ void main() {
       [const TranslationText('a', '  ')],
       [const TranslationText('invalid id', '日本語')],
       [const TranslationText('a', '一'), const TranslationText('a', '二')],
-      [TranslationText('a', '字' * 8001)],
+      [TranslationText('a', '字' * 8193)],
       List.generate(257, (index) => TranslationText('id$index', '一')),
       List.generate(9, (index) => TranslationText('id$index', '字' * 8000)),
       [
@@ -249,6 +249,26 @@ void main() {
     );
     expect(transport.requests, isEmpty);
   });
+
+  test(
+    'translates an intact 8192 UTF-16 EPUB selection in one request',
+    () async {
+      final text = '${'日' * 8190}😀';
+      final transport = _Transport((body, _) async {
+        expect(body['text'], [text]);
+        return TranslationHttpResponse(200, _reply(['完整段落译文']));
+      });
+      final provider = _provider(transport);
+      addTearDown(provider.close);
+      expect(
+        await provider.translate([
+          TranslationText('selection', text),
+        ], cancellation: TranslationCancellation()),
+        {'selection': '完整段落译文'},
+      );
+      expect(transport.requests, hasLength(1));
+    },
+  );
 
   test(
     'splits sequential batches and bounds encoded Unicode request bytes',

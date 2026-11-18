@@ -41,6 +41,7 @@ class SettingsPage extends StatefulWidget {
     this.onAgentSettings,
     this.onLocalStorage,
     this.onLibraryFolders,
+    this.onLightNovelModule,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
@@ -62,6 +63,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
       onOpdsConnections;
+  final VoidCallback? onLightNovelModule;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -95,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage>
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
     'libraryFolders': widget.onLibraryFolders,
+    'lightNovelModule': widget.onLightNovelModule,
     'fileAssociations': widget.onFileAssociations,
     'backup': widget.onBackup,
     'notes': widget.onNotes,
