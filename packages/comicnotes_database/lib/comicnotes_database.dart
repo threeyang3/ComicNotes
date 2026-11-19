@@ -1,6 +1,7 @@
 library;
 
 export 'src/database_schema.dart';
+export 'src/personal_data_store.dart';
 export 'src/editorial_model.dart';
 export 'src/library_chapter_directory.dart' show LibraryChapterDirectory;
 export 'src/library_browse_observer.dart';

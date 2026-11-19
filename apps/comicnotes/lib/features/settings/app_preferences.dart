@@ -146,6 +146,7 @@ class AppPreferences {
     this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
     this.seriesDetailStyle = SeriesDetailStyle.classic,
+    this.seriesReadingEditions = const {},
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     SeriesVolumeLayout seriesCinematicVolumeLayout =
@@ -203,6 +204,7 @@ class AppPreferences {
   final HomeProgressStyle homeProgressStyle;
   final SeriesVolumeCountMode seriesVolumeCountMode;
   final SeriesDetailStyle seriesDetailStyle;
+  final Map<String, String> seriesReadingEditions;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout seriesCinematicVolumeLayout;
@@ -248,6 +250,7 @@ class AppPreferences {
     HomeProgressStyle? homeProgressStyle,
     SeriesVolumeCountMode? seriesVolumeCountMode,
     SeriesDetailStyle? seriesDetailStyle,
+    Map<String, String>? seriesReadingEditions,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? seriesCinematicVolumeLayout,
@@ -292,6 +295,7 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
+    seriesReadingEditions: seriesReadingEditions ?? this.seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesCinematicVolumeLayout:
@@ -352,6 +356,7 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle,
+    seriesReadingEditions: seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesCinematicVolumeLayout: seriesCinematicVolumeLayout,
@@ -386,6 +391,9 @@ class AppPreferences {
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
+    seriesReadingEditions: _readSeriesReadingEditions(
+      json['seriesReadingEditions'],
+    ),
     shortcuts: AppShortcut.fromJson(json['shortcuts']),
     theme:
         ThemeMode.values
@@ -633,6 +641,36 @@ class AppPreferences {
         SeriesVolumeLayout.galleryLarge;
   }
 
+  static bool _validReadingEditionKey(Object? value) {
+    if (value is! String || value.length > 4096) return false;
+    try {
+      final labels = jsonDecode(value);
+      return labels is List &&
+          labels.length <= 32 &&
+          labels.every(
+            (label) =>
+                label is String &&
+                label.trim().isNotEmpty &&
+                label.length <= 512 &&
+                !RegExp(r'[\x00-\x1f\x7f]').hasMatch(label),
+          ) &&
+          jsonEncode(labels) == value;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static Map<String, String> _readSeriesReadingEditions(Object? value) =>
+      Map.unmodifiable({
+        if (value is Map)
+          for (final entry in value.entries)
+            if (entry.key is String &&
+                (entry.key as String).isNotEmpty &&
+                (entry.key as String).length <= 256 &&
+                _validReadingEditionKey(entry.value))
+              entry.key as String: entry.value as String,
+      });
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     if (shortcuts.isNotEmpty)
@@ -664,6 +702,8 @@ class AppPreferences {
     'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumeCountMode': seriesVolumeCountMode.name,
     'seriesDetailStyle': seriesDetailStyle.name,
+    if (seriesReadingEditions.isNotEmpty)
+      'seriesReadingEditions': seriesReadingEditions,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesCinematicVolumeLayout': seriesCinematicVolumeLayout.name,
@@ -785,6 +825,19 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesDetailStyle(SeriesDetailStyle value) =>
       _save(_value.copyWith(seriesDetailStyle: value));
+
+  void setSeriesReadingEdition(String seriesId, String? editionKey) {
+    if (seriesId.isEmpty ||
+        seriesId.length > 256 ||
+        (editionKey != null &&
+            !AppPreferences._validReadingEditionKey(editionKey))) {
+      throw ArgumentError('Invalid reading edition preference');
+    }
+    final next = {..._value.seriesReadingEditions}..remove(seriesId);
+    if (editionKey != null) next[seriesId] = editionKey;
+    _save(_value.copyWith(seriesReadingEditions: Map.unmodifiable(next)));
+  }
+
   void setSeriesCinematicVolumeLayout(SeriesVolumeLayout value) =>
       _save(_value.copyWith(seriesCinematicVolumeLayout: value));
   void setSeriesVolumesPerPage(int value) => _save(
@@ -904,6 +957,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesDetailStyle == _value.seriesDetailStyle &&
+        mapEquals(next.seriesReadingEditions, _value.seriesReadingEditions) &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesCinematicVolumeLayout ==
             _value.seriesCinematicVolumeLayout &&

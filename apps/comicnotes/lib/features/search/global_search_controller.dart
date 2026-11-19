@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-enum GlobalSearchScope { all, library, notes }
+enum GlobalSearchScope { all, library, notes, content }
 
 /// Owned by the shell so leaving search does not erase its query or position.
 class GlobalSearchController extends ChangeNotifier {
@@ -11,7 +11,7 @@ class GlobalSearchController extends ChangeNotifier {
   final field = TextEditingController();
   final focusNode = FocusNode(debugLabel: 'global-search');
   GlobalSearchScope _scope = GlobalSearchScope.all;
-  int _bookPage = 0, _notePage = 0;
+  int _bookPage = 0, _notePage = 0, _contentPage = 0;
   String _lastText = '';
   double scrollOffset = 0;
 
@@ -19,11 +19,12 @@ class GlobalSearchController extends ChangeNotifier {
   GlobalSearchScope get scope => _scope;
   int get bookPage => _bookPage;
   int get notePage => _notePage;
+  int get contentPage => _contentPage;
 
   void _queryChanged() {
     if (_lastText == field.text) return;
     _lastText = field.text;
-    _bookPage = _notePage = 0;
+    _bookPage = _notePage = _contentPage = 0;
     scrollOffset = 0;
     notifyListeners();
   }
@@ -44,6 +45,12 @@ class GlobalSearchController extends ChangeNotifier {
   void setNotePage(int page) {
     if (page < 0 || page == _notePage) return;
     _notePage = page;
+    notifyListeners();
+  }
+
+  void setContentPage(int page) {
+    if (page < 0 || page == _contentPage) return;
+    _contentPage = page;
     notifyListeners();
   }
 

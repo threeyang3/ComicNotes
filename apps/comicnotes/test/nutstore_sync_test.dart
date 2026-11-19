@@ -17,6 +17,10 @@ import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/settings/sync_settings_status.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes/features/sync/nutstore_sync.dart';
+import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
+import 'package:comicnotes/features/reviews/personal_review.dart';
+import 'package:comicnotes/features/reviews/personal_review_store.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
 import 'package:comicnotes/features/sync/reading_progress_sync.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -87,6 +91,181 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  for (final incremental in [false, true]) {
+    test(
+      'personal sidecar exchanges, deduplicates and preserves conflicts (incremental=$incremental)',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('personal-sidecar-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        final owners =
+            <
+              String,
+              ({
+                SqlitePersonalDataStore journal,
+                PersonalReviewStore reviews,
+                ReadingStatisticsStore statistics,
+              })
+            >{};
+        void attach(
+          String name,
+          Database db,
+          NutstoreSyncController controller,
+        ) {
+          final journal = SqlitePersonalDataStore(db);
+          final reviews = PersonalReviewStore(db, personalData: journal);
+          final statistics = ReadingStatisticsStore(db, journal);
+          SqliteVocabularyStore(db, personalData: journal);
+          SqliteTranslationStore(db, personalData: journal);
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          owners[name] = (
+            journal: journal,
+            reviews: reviews,
+            statistics: statistics,
+          );
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            reviews.dispose();
+            statistics.dispose();
+            await journal.dispose();
+          });
+        }
+
+        final a = _device(
+          temp,
+          dav.endpoint,
+          'personal-a',
+          onOpened: (db, controller) => attach('a', db, controller),
+        );
+        final b = _device(
+          temp,
+          dav.endpoint,
+          'personal-b',
+          onOpened: (db, controller) => attach('b', db, controller),
+        );
+        final legacy = _device(temp, dav.endpoint, 'old-personal-reader');
+        for (final controller in [a, b, legacy]) {
+          controller.setPollingPaused(true);
+        }
+        final reviewTarget = ReviewTarget.series(_series);
+        void save(String owner, String comment) {
+          final store = owners[owner]!.reviews;
+          store.save(
+            reviewTarget,
+            rating: 8,
+            comment: comment,
+            expectedRevision: store.get(reviewTarget)?.revision ?? 0,
+          );
+        }
+
+        save('a', '最初短评');
+        final started = DateTime.utc(2026, 11, 19);
+        owners['a']!.statistics.save(
+          ReadingTimeSession(
+            id: 'reading-session',
+            localDay: '2026-11-19',
+            target: const ReadingActivityTarget(
+              documentId: 'volume-1',
+              publicationId: 'publication-1',
+              seriesId: 'series-1',
+              documentTitle: '第一卷',
+              seriesTitle: '测试系列',
+            ),
+            startedAt: started,
+            updatedAt: started.add(const Duration(minutes: 1)),
+            elapsedMilliseconds: 60000,
+          ),
+        );
+        await a.chooseFolder(
+          const SourceId('personal-a'),
+          _target,
+          incremental: incremental,
+        );
+        await b.chooseFolder(
+          const SourceId('personal-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(a.message, isNull);
+        expect(b.message, isNull);
+        expect(owners['b']!.reviews.get(reviewTarget)!.comment, '最初短评');
+        expect(owners['b']!.statistics.summary().total, 60000);
+        await b.syncNow();
+        expect(owners['b']!.statistics.summary().total, 60000);
+        await legacy.chooseFolder(
+          const SourceId('old-personal-reader'),
+          _target,
+          incremental: incremental,
+        );
+        expect(legacy.message, isNull);
+        final source =
+            a.registry.require(const SourceId('personal-a'))
+                as WebDavStorageSource;
+        final storage = source.syncStorage(_target, incremental: incremental);
+        final names = await storage.listSyncManifests();
+        expect(names.personalData, hasLength(2));
+        final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+        final oldBytes = (await storage.readPersonalDataManifest(ownName))!;
+        final legacyManifest =
+            jsonDecode(
+                  utf8.decode(
+                    (await storage.readManifest(
+                      'manjian-progress-${a.target!.deviceId}.json',
+                    ))!,
+                  ),
+                )
+                as Map;
+        expect(legacyManifest.keys, isNot(contains('personalData')));
+        expect(utf8.decode(oldBytes), isNot(contains('credentialRef')));
+        // Offline edits must remain separate until an explicit choice.
+        save('a', '设备甲的修改');
+        save('b', '设备乙的修改');
+        await a.syncNow();
+        await b.syncNow();
+        await a.syncNow();
+        expect(a.personalData!.conflicts, hasLength(1));
+        final candidates = a.personalData!.conflicts.single;
+        expect(candidates.map((row) => row.value!['comment']).toSet(), {
+          '设备甲的修改',
+          '设备乙的修改',
+        });
+        final selected = candidates.firstWhere(
+          (row) => row.value!['comment'] == '设备乙的修改',
+        );
+        a.personalData!.resolve(
+          selected,
+          expectedToken: owners['a']!.journal.token(selected.kind, selected.id),
+        );
+        await a.syncNow();
+        await b.syncNow();
+        expect(b.personalData!.conflicts, isEmpty);
+        expect(owners['b']!.reviews.get(reviewTarget)!.comment, '设备乙的修改');
+        owners['b']!.reviews.clear(
+          reviewTarget,
+          expectedRevision: owners['b']!.reviews.get(reviewTarget)!.revision,
+        );
+        await b.syncNow();
+        await a.syncNow();
+        await storage.writePersonalDataManifest(
+          'manjian-personal-data-00000000-0000-4000-8000-000000000123.json',
+          oldBytes,
+        );
+        await a.syncNow();
+        expect(owners['a']!.reviews.get(reviewTarget)!.deleted, isTrue);
+        expect(owners['a']!.statistics.summary().total, 60000);
+        // Unreadable own files are never replaced by a partial local snapshot.
+        final directory = incremental ? _incrementalDirectory : _directory;
+        final damaged =
+            '{"format":"manjian-personal-data","version":99,"records":[]}';
+        dav.files['$directory$ownName'] = utf8.encode(damaged);
+        await a.syncNow();
+        expect(a.message, contains('个人评价'));
+        expect(utf8.decode(dav.files['$directory$ownName']!), damaged);
+        expect(owners['a']!.reviews.get(reviewTarget)!.deleted, isTrue);
+      },
+    );
+  }
+
   for (final incremental in [false, true]) {
     test(
       'EPUB reading sidecar integrates without changing legacy envelopes (incremental=$incremental)',
@@ -3340,6 +3519,7 @@ NutstoreSyncController _device(
   bool inMemory = false,
   bool reopen = false,
   void Function()? onAccountsMerged,
+  void Function(Database database, NutstoreSyncController controller)? onOpened,
 }) {
   final path = '${temp.path}/$name';
   if (!reopen) Directory(path).createSync();
@@ -3393,6 +3573,7 @@ NutstoreSyncController _device(
       catalog.close();
     }
   });
+  onOpened?.call(database, controller);
   return controller;
 }
 

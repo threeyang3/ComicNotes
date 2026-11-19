@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'notes_sync_data.dart';
+import 'personal_data_sync_data.dart';
 import 'epub_study_sync_data.dart';
 import 'nutstore_sync.dart';
 import 'portable_library_archive.dart';
@@ -85,6 +86,10 @@ class ICloudDriveSyncController extends ChangeNotifier {
   EpubStudySyncData? get readingData => _engine.readingData;
   void attachReadingData(EpubStudySyncData? data) =>
       _engine.attachReadingData(data);
+
+  PersonalDataSyncData? get personalData => _engine.personalData;
+  void attachPersonalData(PersonalDataSyncData? data) =>
+      _engine.attachPersonalData(data);
 
   Future<void> restore() async {
     if (blockedByNutstore || !await _engine.settings.exists() || _disposed) {

@@ -95,6 +95,7 @@ import '../sync/nutstore_sync_panel.dart';
 import '../upload/baidu_import_upload.dart';
 import '../upload/baidu_import_upload_panel.dart';
 import '../search/global_search_page.dart';
+import '../search/content_search_store.dart';
 import '../notes/note_attachments.dart';
 import '../sources/remote_preparation_controller.dart';
 import '../sources/source_errors.dart';
@@ -180,6 +181,7 @@ class LibraryScreen extends StatefulWidget {
     this.lightNovelStore,
     this.readingStatistics,
     this.personalReviews,
+    this.contentSearch,
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
@@ -199,6 +201,7 @@ class LibraryScreen extends StatefulWidget {
   final LightNovelStore? lightNovelStore;
   final ReadingStatisticsStore? readingStatistics;
   final PersonalReviewStore? personalReviews;
+  final ContentSearchStore? contentSearch;
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
@@ -1781,6 +1784,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         tagsBySeries: tagsBySeries,
                         onOpenBook: _openEntry,
                         onOpenNote: _openSearchNote,
+                        contentSearch: widget.contentSearch,
+                        onOpenContent: _openSearchContent,
                         embedded: true,
                       )
                     : _filter == '笔记'
@@ -3110,13 +3115,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
             String? sharedScopeNotice(
               Iterable<LibraryEntry> entries,
               String field,
-            ) =>
-                entries.any(
-                  (entry) =>
-                      hiddenVersionPublications.contains(entry.publication.id),
-                )
-                ? '同一卷册的其他版本也会使用此$field。'
-                : null;
+            ) {
+              final editedDocuments = entries
+                  .map((entry) => entry.document.id)
+                  .toSet();
+              final publications = entries
+                  .map((entry) => entry.publication.id)
+                  .toSet();
+              return fullSummary.documents.any(
+                    (entry) =>
+                        publications.contains(entry.publication.id) &&
+                        !editedDocuments.contains(entry.document.id),
+                  )
+                  ? '同一卷册的其他版本也会使用此$field。'
+                  : null;
+            }
+
             final groupKey = (
               summary.series.id,
               _volumeSort,
@@ -3144,13 +3158,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ));
             }
 
-            Future<void> openChapters(LibraryEntry? entry) async {
+            Future<void> openChapters(
+              LibraryEntry? entry, {
+              SeriesSummary? readingScope,
+            }) async {
               final preparations = widget.preparations;
               final cancellable = preparations?.openRawCancellable;
               final selected = await showSeriesChapters(
                 context,
-                summary: currentSummary,
-                initialEditionScope: volumeSummary,
+                summary: readingScope ?? currentSummary,
+                initialEditionScope: readingScope ?? volumeSummary,
                 initialVolume: entry,
                 loader: SeriesChapterLoader(
                   catalog: catalog,
@@ -3294,6 +3311,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   volumeSummary.documents.any(supportsSeriesChapters)
                   ? openChapters
                   : null,
+              onShowReadingChapters: (entry, scope) =>
+                  openChapters(entry, readingScope: scope),
               wantToRead: _catalog.wantToReadSeriesIds.contains(
                 summary.series.id,
               ),
@@ -4342,12 +4361,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _openSearchContent(ContentSearchHit hit) async {
+    final entry = _catalog.browseDocument(DocumentId(hit.documentId));
+    if (entry == null || entry.document.fingerprint != hit.fingerprint) {
+      try {
+        widget.contentSearch?.forget(hit.id);
+      } catch (_) {
+        // A disposable index failure cannot authorize another file version.
+      }
+      _showMessage('这条正文结果的原文件已变化或不在书库，请重新收录后再搜索。');
+      return;
+    }
+    await _openEntry(entry, targetContent: hit, lookupOnly: true);
+  }
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
     LightNovelTextAnchor? targetTextAnchor,
+    ContentSearchHit? targetContent,
     bool lookupOnly = false,
     bool fromStart = false,
     bool restoreAtStartup = false,
@@ -4377,6 +4411,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       preferences: _readerPreferences,
       appPreferences: _appPreferences,
       readingStatistics: _readingStatistics,
+      contentSearch: widget.contentSearch,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
       attachments: _noteAttachments,
@@ -4402,6 +4437,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       targetPageId: targetPageId,
       targetPageIndex: targetPageIndex,
       targetTextAnchor: targetTextAnchor,
+      targetContent: targetContent,
       lookupOnly: lookupOnly,
       fromStart: fromStart,
       onReturnHome: () {

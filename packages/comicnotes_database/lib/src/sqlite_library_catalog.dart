@@ -14,6 +14,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'personal_data_store.dart';
 import 'editorial_model.dart';
 import 'library_chapter_directory.dart';
 import 'library_remote_reference.dart';
@@ -43,12 +44,17 @@ class SqliteLibraryCatalog
         LibraryDocumentAliases,
         DocumentChapterCacheStore,
         LibraryRemarksStore {
-  SqliteLibraryCatalog(Database database) : _database = database {
+  SqliteLibraryCatalog(
+    Database database, {
+    SqlitePersonalDataStore? personalData,
+  }) : _database = database,
+       _personalData = personalData {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
   }
 
   final Database _database;
+  final SqlitePersonalDataStore? _personalData;
 
   /// Subscribe only while a collection view needs a reusable browse snapshot.
   LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
@@ -59,8 +65,14 @@ class SqliteLibraryCatalog
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
 
   /// Created only when the reader explicitly opens its translation panel.
-  late final translations = SqliteTranslationStore(_database);
-  late final vocabulary = SqliteVocabularyStore(_database);
+  late final translations = SqliteTranslationStore(
+    _database,
+    personalData: _personalData,
+  );
+  late final vocabulary = SqliteVocabularyStore(
+    _database,
+    personalData: _personalData,
+  );
   late final onlineCatalogs = SqliteCatalogStore(
     _database,
     onLibraryChanged: organizationDidChange,

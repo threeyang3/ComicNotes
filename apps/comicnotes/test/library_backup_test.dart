@@ -330,6 +330,66 @@ void main() {
     },
   );
   test(
+    'personal restore rotates only staged writer and omits disposable text index',
+    () async {
+      void register(SqlitePersonalDataStore journal) => journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+      final journal = SqlitePersonalDataStore(database);
+      register(journal);
+      journal.write('vocabulary', 'saved-word', {'text': '备份时的人工稿'});
+      final oldWriter = journal.writerId;
+      File(
+        '${data.path}/content-search.sqlite',
+      ).writeAsStringSync('disposable index');
+      File(
+        '${data.path}/content-search.sqlite-wal',
+      ).writeAsStringSync('disposable wal');
+      final backup = await service.create(destination.path);
+      expect(File('$backup/content-search.sqlite').existsSync(), isFalse);
+      expect(File('$backup/content-search.sqlite-wal').existsSync(), isFalse);
+      final originalBytes = File('$backup/comicnotes.sqlite').readAsBytesSync();
+      for (var i = 0; i < 8; i++) {
+        journal.write('vocabulary', 'saved-word', {'text': '已发布稿 $i'});
+      }
+      final published = journal.allVersions();
+      await service.prepareRestore(backup);
+      expect(
+        File('$backup/comicnotes.sqlite').readAsBytesSync(),
+        originalBytes,
+      );
+      expect(journal.writerId, oldWriter);
+      expect(
+        journal.selected('vocabulary', 'saved-word')!.value!['text'],
+        '已发布稿 7',
+      );
+      await journal.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = SqlitePersonalDataStore(database);
+      try {
+        register(restored);
+        expect(restored.writerId, isNot(oldWriter));
+        restored.write('vocabulary', 'saved-word', {'text': '恢复后人工稿'});
+        restored.merge(published);
+        expect(
+          restored.conflicts().single.map((row) => row.value!['text']).toSet(),
+          {'已发布稿 7', '恢复后人工稿'},
+        );
+        expect(
+          File('${data.path}/content-search.sqlite').existsSync(),
+          isFalse,
+        );
+      } finally {
+        await restored.dispose();
+      }
+    },
+  );
+
+  test(
     'restoring an older snapshot rotates reading writers without modifying source backup',
     () async {
       final prefsFile = File('${data.path}/reader-preferences.json');

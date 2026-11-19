@@ -1,0 +1,779 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:crypto/crypto.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import 'database_schema.dart';
+import 'catalog_sync_scope.dart';
+
+const personalDataKinds = {
+  'personal-review',
+  'reading-time',
+  'vocabulary',
+  'translation-correction',
+};
+
+/// A valid local journal has reached its configured storage budget. Corrupt
+/// rows and malformed imported values remain ordinary format errors.
+final class PersonalDataCapacityException extends FormatException {
+  const PersonalDataCapacityException() : super('个人资料同步记录超过上限，未覆盖已有内容。');
+}
+
+bool _scopeExcludes(
+  CatalogLocalScope scope,
+  String kind,
+  String id,
+  Map<String, Object?>? value,
+) {
+  if (kind == 'personal-review') {
+    final target = _scopeIdentity(id);
+    if (target is List && target.length == 2) {
+      if (target[0] == 'series' && scope.series.contains(target[1]))
+        return true;
+      if (target[0] == 'publication' && scope.publications.contains(target[1]))
+        return true;
+    }
+  }
+  if (kind == 'translation-correction') {
+    final target = _scopeIdentity(id);
+    if (target is List &&
+        target.isNotEmpty &&
+        scope.documents.contains(target[0]))
+      return true;
+  }
+  return value != null &&
+      (scope.documents.contains(value['documentId']) ||
+          scope.publications.contains(value['publicationId']) ||
+          scope.series.contains(value['seriesId']));
+}
+
+Object? _scopeIdentity(String id) {
+  try {
+    return jsonDecode(id);
+  } on FormatException {
+    return null;
+  }
+}
+
+final class PersonalDataConflictException implements Exception {
+  const PersonalDataConflictException([
+    this.message = '资料已在别处修改，请核对保留的版本后再保存。',
+  ]);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+/// One immutable personal edit. The domain validates its whitelisted payload;
+/// this layer preserves causal evidence without transmitting device secrets.
+final class PersonalDataVersion {
+  PersonalDataVersion({
+    required this.kind,
+    required this.id,
+    required Map<String, int> clock,
+    required DateTime updatedAt,
+    required Map<String, Object?>? value,
+  }) : clock = Map.unmodifiable(clock),
+       updatedAt = updatedAt.toUtc(),
+       value = value == null
+           ? null
+           : _freeze(value, 0) as Map<String, Object?> {
+    _validateIdentity(kind, id);
+    _validateClock(this.clock);
+    if (utf8.encode(personalDataCanonical(toJson())).length > maximumBytes) {
+      throw const FormatException('个人资料单条记录超过上限。');
+    }
+  }
+
+  static const maximumBytes = 512 * 1024;
+  final String kind, id;
+  final Map<String, int> clock;
+  final DateTime updatedAt;
+  final Map<String, Object?>? value;
+  bool get deleted => value == null;
+  String get identityKey => jsonEncode([kind, id]);
+  late final String contentKey = personalDataCanonical(value);
+  late final String revisionKey = personalDataCanonical(clock);
+  late final String key = sha256
+      .convert(utf8.encode(personalDataCanonical(toJson())))
+      .toString();
+
+  Map<String, Object?> toJson() => {
+    'kind': kind,
+    'id': id,
+    'clock': {
+      for (final actor in clock.keys.toList()..sort()) actor: clock[actor],
+    },
+    'updatedAt': updatedAt.toIso8601String(),
+    'value': value,
+  };
+
+  factory PersonalDataVersion.fromJson(Object? raw) {
+    if (raw is! Map ||
+        raw.length != 5 ||
+        !raw.containsKey('value') ||
+        raw['kind'] is! String ||
+        raw['id'] is! String ||
+        raw['clock'] is! Map ||
+        raw['value'] != null && raw['value'] is! Map<String, Object?>) {
+      throw const FormatException('Invalid personal data record');
+    }
+    final clock = <String, int>{};
+    for (final entry in (raw['clock'] as Map).entries) {
+      if (entry.key is! String || entry.value is! int) {
+        throw const FormatException('Invalid personal data clock');
+      }
+      clock[entry.key as String] = entry.value as int;
+    }
+    return PersonalDataVersion(
+      kind: raw['kind'] as String,
+      id: raw['id'] as String,
+      clock: clock,
+      updatedAt: _timestamp(raw['updatedAt']),
+      value: raw['value'] as Map<String, Object?>?,
+    );
+  }
+}
+
+final class PersonalDataChange {
+  PersonalDataChange(Iterable<String> kinds, {required this.local})
+    : kinds = Set.unmodifiable(kinds);
+  final Set<String> kinds;
+  final bool local;
+}
+
+typedef PersonalDataValidator =
+    void Function(String id, Map<String, Object?>? value);
+typedef PersonalDataProjector =
+    void Function(String id, List<PersonalDataVersion> versions);
+
+/// SQLite journal for explicitly authored data. Local edits, tombstones and
+/// imported projections commit together. Callers must use [transaction] as
+/// their outer transaction so notifications cannot precede an external commit.
+final class SqlitePersonalDataStore {
+  SqlitePersonalDataStore(
+    this.database, {
+    DateTime Function()? now,
+    this.maximumStoredBytes = maximumBytes,
+    this.maximumStoredVersions = maximumRecords,
+  }) : _now = now ?? DateTime.now {
+    if (maximumStoredBytes < 1 ||
+        maximumStoredBytes > maximumBytes ||
+        maximumStoredVersions < 1 ||
+        maximumStoredVersions > maximumRecords) {
+      throw ArgumentError('Invalid personal data storage budget');
+    }
+    migrateComicNotesDatabase(database);
+    database.execute(
+      'INSERT OR IGNORE INTO personal_data_state(singleton,writer_id) VALUES(1,?)',
+      [generateUuidV4()],
+    );
+    writerId; // Validate restored local metadata before accepting edits.
+    _capacityUnavailable = capacityPaused;
+  }
+
+  static const maximumRecords = 50000;
+  static const maximumVersionsPerRecord = 16;
+  static const maximumBytes = 32 * 1024 * 1024;
+  final Database database;
+  final int maximumStoredBytes, maximumStoredVersions;
+  final DateTime Function() _now;
+  final _bindings = <String, _KindBinding>{};
+  final _changes = StreamController<PersonalDataChange>.broadcast();
+  Stream<PersonalDataChange> get changes => _changes.stream;
+  final _pendingKinds = <String>{};
+  bool _pendingLocal = false, _disposed = false, _projecting = false;
+  bool _capacityUnavailable = false;
+  int _depth = 0, _savepoint = 0, _revision = 0;
+  CatalogLocalScope? _transactionScope;
+  int get revision => _revision;
+
+  /// An existing journal cannot resume publishing after untracked local edits.
+  /// Only a deliberate reconciliation may clear this durable pause marker.
+  bool get capacityPaused {
+    _checkOpen();
+    final rows = database.select('SELECT reason FROM personal_data_pause');
+    if (rows.isEmpty) return false;
+    if (rows.length != 1 || rows.single['reason'] != 'capacity') {
+      throw const FormatException('Invalid personal data pause metadata');
+    }
+    return true;
+  }
+
+  void verifyCapacity() {
+    _checkOpen();
+    _checkBudget();
+  }
+
+  /// Startup calls this only after all four domain backfills rolled back.
+  /// Even a first migration must remain paused: a local-only physical deletion
+  /// cannot be reconstructed by a later scan, and a peer may retain that ID.
+  void pauseAfterCapacityFailure() {
+    _checkOpen();
+    if (_depth != 0) {
+      throw StateError('Cannot pause an active personal transaction');
+    }
+    transaction(() {
+      database.execute(
+        "INSERT OR REPLACE INTO personal_data_pause(singleton,reason) VALUES(1,'capacity')",
+      );
+    });
+    _capacityUnavailable = true;
+    _bindings.clear();
+  }
+
+  String get writerId {
+    final rows = database.select(
+      'SELECT writer_id FROM personal_data_state WHERE singleton=1',
+    );
+    if (rows.length != 1 ||
+        !_device.hasMatch(rows.single['writer_id'] as String)) {
+      throw const FormatException('Invalid personal data writer');
+    }
+    return rows.single['writer_id'] as String;
+  }
+
+  void registerKind(
+    String kind, {
+    required PersonalDataValidator validate,
+    required PersonalDataProjector project,
+    bool Function(List<PersonalDataVersion>)? isConflict,
+    void Function(String id)? prepareMerge,
+  }) {
+    _requireAvailable();
+    if (!personalDataKinds.contains(kind)) throw ArgumentError.value(kind);
+    _bindings[kind] = _KindBinding(validate, project, isConflict, prepareMerge);
+  }
+
+  T transaction<T>(T Function() action) {
+    _checkOpen();
+    final outer = _depth == 0;
+    if (outer) _transactionScope = CatalogLocalScope(database);
+    final kindsBefore = {..._pendingKinds};
+    final localBefore = _pendingLocal;
+    final savepoint = 'personal_data_${++_savepoint}';
+    database.execute('SAVEPOINT $savepoint');
+    _depth++;
+    late T result;
+    try {
+      result = action();
+      if (outer && _pendingKinds.isNotEmpty) _checkBudget();
+      database.execute('RELEASE SAVEPOINT $savepoint');
+    } catch (_) {
+      database.execute('ROLLBACK TO SAVEPOINT $savepoint');
+      database.execute('RELEASE SAVEPOINT $savepoint');
+      _pendingKinds
+        ..clear()
+        ..addAll(kindsBefore);
+      _pendingLocal = localBefore;
+      rethrow;
+    } finally {
+      _depth--;
+      if (outer) _transactionScope = null;
+    }
+    if (outer && _pendingKinds.isNotEmpty) {
+      final event = PersonalDataChange(_pendingKinds, local: _pendingLocal);
+      _pendingKinds.clear();
+      _pendingLocal = false;
+      _revision++;
+      _changes.add(event);
+    }
+    return result;
+  }
+
+  List<PersonalDataVersion> versions(String kind, String id) {
+    _validateIdentity(kind, id);
+    return [
+      for (final row in database.select(
+        'SELECT * FROM personal_data_versions WHERE kind=? AND record_id=? '
+        'ORDER BY version_key',
+        [kind, id],
+      ))
+        _read(row),
+    ];
+  }
+
+  List<PersonalDataVersion> allVersions({String? kind}) {
+    _checkOpen();
+    if (kind != null && !personalDataKinds.contains(kind)) {
+      throw ArgumentError.value(kind);
+    }
+    return [
+      for (final row in database.select(
+        'SELECT * FROM personal_data_versions '
+        '${kind == null ? '' : 'WHERE kind=? '}'
+        'ORDER BY kind,record_id,version_key',
+        [if (kind != null) kind],
+      ))
+        _read(row),
+    ];
+  }
+
+  PersonalDataVersion? selected(String kind, String id) {
+    final rows = versions(kind, id);
+    return rows.isEmpty ? null : selectPersonalDataVersion(rows);
+  }
+
+  /// OPDS/catalog items remain local, including their later deletion markers.
+  /// Re-check live scope so catalog records registered after an edit are safe.
+  List<PersonalDataVersion> exportVersions() {
+    final scope = CatalogLocalScope(database);
+    final local = {
+      for (final row in database.select(
+        'SELECT kind,record_id FROM personal_data_local_only',
+      ))
+        jsonEncode([row['kind'], row['record_id']]),
+    };
+    final rows = allVersions();
+    for (final row in rows) {
+      if (_scopeExcludes(scope, row.kind, row.id, row.value)) {
+        local.add(row.identityKey);
+      }
+    }
+    return rows.where((row) => !local.contains(row.identityKey)).toList();
+  }
+
+  /// Pure preflight for one remote file, before it joins the incoming snapshot.
+  void validateVersions(Iterable<PersonalDataVersion> rows) {
+    for (final row in rows) {
+      _binding(row.kind).validate(row.id, row.value);
+    }
+  }
+
+  String token(String kind, String id) =>
+      versions(kind, id).map((row) => row.key).join(',');
+
+  bool needsBootstrap(String kind) {
+    _checkOpen();
+    if (!personalDataKinds.contains(kind)) throw ArgumentError.value(kind);
+    return database.select(
+      'SELECT kind FROM personal_data_bootstrap WHERE kind=?',
+      [kind],
+    ).isEmpty;
+  }
+
+  /// Invoke in the same outer [transaction] as the complete legacy backfill.
+  void markBootstrapped(String kind) {
+    _checkOpen();
+    if (!personalDataKinds.contains(kind)) throw ArgumentError.value(kind);
+    database.execute(
+      'INSERT OR IGNORE INTO personal_data_bootstrap(kind) VALUES(?)',
+      [kind],
+    );
+  }
+
+  List<List<PersonalDataVersion>> conflicts({String? kind}) {
+    final grouped = <String, List<PersonalDataVersion>>{};
+    for (final row in allVersions(kind: kind)) {
+      grouped.putIfAbsent(row.identityKey, () => []).add(row);
+    }
+    return [
+      for (final rows in grouped.values)
+        if (_isConflict(rows)) List.unmodifiable(rows),
+    ];
+  }
+
+  PersonalDataVersion write(
+    String kind,
+    String id,
+    Map<String, Object?>? value, {
+    String? expectedToken,
+    DateTime? updatedAt,
+  }) => transaction(() {
+    if (_projecting)
+      throw StateError('Imported projections cannot write edits');
+    final binding = _binding(kind);
+    _validateIdentity(kind, id);
+    binding.validate(id, value);
+    final previous = versions(kind, id);
+    if (expectedToken != null && _token(previous) != expectedToken ||
+        _isConflict(previous)) {
+      throw const PersonalDataConflictException();
+    }
+    if (previous.isNotEmpty &&
+        previous.every(
+          (row) => row.contentKey == personalDataCanonical(value),
+        )) {
+      return selectPersonalDataVersion(previous);
+    }
+    final row = _edit(kind, id, previous, value, updatedAt ?? _now());
+    _replace(kind, id, [row], local: true);
+    return row;
+  });
+
+  /// Existing user data gets deterministic ancestry once. Reading it on a
+  /// second device never fabricates a new edit or discards an existing tombstone.
+  PersonalDataVersion bootstrap(
+    String kind,
+    String id,
+    Map<String, Object?>? value,
+  ) => transaction(() {
+    if (_projecting) throw StateError('Cannot bootstrap a projection');
+    _binding(kind).validate(id, value);
+    final existing = versions(kind, id);
+    if (existing.isNotEmpty) return selectPersonalDataVersion(existing);
+    final actor = sha256
+        .convert(utf8.encode(personalDataCanonical([kind, id, value])))
+        .toString();
+    final row = PersonalDataVersion(
+      kind: kind,
+      id: id,
+      clock: {'legacy-$actor': 1},
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
+      value: value,
+    );
+    _replace(kind, id, [row], local: true);
+    return row;
+  });
+
+  /// Each remote record and its materialized view use the same SQLite commit.
+  /// Unknown kinds, invalid values, overflow and projection failures roll back.
+  bool merge(Iterable<PersonalDataVersion> incoming) => transaction(() {
+    _requireAvailable();
+    final grouped = <String, List<PersonalDataVersion>>{};
+    var incomingCount = 0;
+    var incomingBytes = 0;
+    for (final row in incoming) {
+      if (++incomingCount > maximumRecords ||
+          (incomingBytes += utf8.encode(jsonEncode(row.toJson())).length) >
+              maximumBytes) {
+        throw const FormatException('个人资料同步记录超过上限。');
+      }
+      _binding(row.kind).validate(row.id, row.value);
+      grouped.putIfAbsent(row.identityKey, () => []).add(row);
+    }
+    var changed = false;
+    for (final incomingRows in grouped.values) {
+      final first = incomingRows.first;
+      var old = versions(first.kind, first.id);
+      if (_isLocalOnly(first.kind, first.id, [...old, ...incomingRows]))
+        continue;
+      _binding(first.kind).prepareMerge?.call(first.id);
+      old = versions(first.kind, first.id);
+      final merged = reducePersonalDataVersions([...old, ...incomingRows]);
+      if (_token(old) == _token(merged)) continue;
+      _replace(first.kind, first.id, merged, local: false);
+      _project(first.kind, first.id, merged);
+      changed = true;
+    }
+    return changed;
+  });
+
+  PersonalDataVersion resolve(
+    String kind,
+    String id,
+    String selectedKey, {
+    required String expectedToken,
+  }) => transaction(() {
+    final rows = versions(kind, id);
+    final choice = rows.where((row) => row.key == selectedKey).firstOrNull;
+    if (rows.length < 2 || choice == null || _token(rows) != expectedToken) {
+      throw const PersonalDataConflictException('保留的版本已更新，请重新打开核对。');
+    }
+    _binding(kind).validate(id, choice.value);
+    final result = _edit(kind, id, rows, choice.value, _now());
+    _replace(kind, id, [result], local: true);
+    _project(kind, id, [result]);
+    return result;
+  });
+
+  /// Called only on the verified, isolated restore copy, never a source backup.
+  static void rotateWriterForRestore(Database database) {
+    final exists = database.select(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='personal_data_state'",
+    );
+    if (exists.isEmpty) return;
+    for (final row in database.select('SELECT * FROM personal_data_versions')) {
+      _read(row);
+    }
+    database.execute(
+      'UPDATE personal_data_state SET writer_id=? WHERE singleton=1',
+      [generateUuidV4()],
+    );
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await _changes.close();
+  }
+
+  _KindBinding _binding(String kind) {
+    _requireAvailable();
+    return _bindings[kind] ??
+        (throw StateError('Personal data owner is not attached: $kind'));
+  }
+
+  bool _isConflict(List<PersonalDataVersion> rows) {
+    if (rows.length < 2) return false;
+    return _bindings[rows.first.kind]?.isConflict?.call(rows) ??
+        rows.map((row) => row.contentKey).toSet().length > 1;
+  }
+
+  void _project(String kind, String id, List<PersonalDataVersion> rows) {
+    final wasProjecting = _projecting;
+    _projecting = true;
+    try {
+      _binding(kind).project(id, List.unmodifiable(rows));
+    } finally {
+      _projecting = wasProjecting;
+    }
+  }
+
+  PersonalDataVersion _edit(
+    String kind,
+    String id,
+    List<PersonalDataVersion> previous,
+    Map<String, Object?>? value,
+    DateTime time,
+  ) {
+    final clock = <String, int>{};
+    var timestamp = time.toUtc();
+    for (final row in previous) {
+      for (final entry in row.clock.entries) {
+        if (entry.value > (clock[entry.key] ?? 0))
+          clock[entry.key] = entry.value;
+      }
+      if (!timestamp.isAfter(row.updatedAt)) {
+        timestamp = row.updatedAt.add(const Duration(microseconds: 1));
+      }
+    }
+    final writer = writerId;
+    clock[writer] = (clock[writer] ?? 0) + 1;
+    return PersonalDataVersion(
+      kind: kind,
+      id: id,
+      clock: clock,
+      updatedAt: timestamp,
+      value: value,
+    );
+  }
+
+  void _replace(
+    String kind,
+    String id,
+    List<PersonalDataVersion> rows, {
+    required bool local,
+  }) {
+    if (rows.length > maximumVersionsPerRecord) {
+      throw const FormatException('个人资料冲突版本过多，请先核对已有版本。');
+    }
+    if (_isLocalOnly(kind, id, [...versions(kind, id), ...rows])) {
+      database.execute(
+        'INSERT OR IGNORE INTO personal_data_local_only(kind,record_id) VALUES(?,?)',
+        [kind, id],
+      );
+    }
+    database.execute(
+      'DELETE FROM personal_data_versions WHERE kind=? AND record_id=?',
+      [kind, id],
+    );
+    for (final row in rows) {
+      database.execute(
+        'INSERT INTO personal_data_versions '
+        '(kind,record_id,version_key,clock_json,updated_at,value_json,byte_count) '
+        'VALUES(?,?,?,?,?,?,?)',
+        [
+          kind,
+          id,
+          row.key,
+          jsonEncode(row.clock),
+          row.updatedAt.toIso8601String(),
+          row.value == null ? null : jsonEncode(row.value),
+          utf8.encode(jsonEncode(row.toJson())).length,
+        ],
+      );
+    }
+    _pendingKinds.add(kind);
+    _pendingLocal |= local;
+  }
+
+  bool _isLocalOnly(
+    String kind,
+    String id,
+    Iterable<PersonalDataVersion> rows,
+  ) {
+    if (database.select(
+      'SELECT 1 FROM personal_data_local_only WHERE kind=? AND record_id=?',
+      [kind, id],
+    ).isNotEmpty)
+      return true;
+    final scope = _transactionScope ?? CatalogLocalScope(database);
+    return rows.any((row) => _scopeExcludes(scope, kind, id, row.value));
+  }
+
+  void _checkBudget() {
+    final size = database
+        .select(
+          'SELECT COUNT(*) AS records,COALESCE(SUM(byte_count),0) AS bytes FROM personal_data_versions',
+        )
+        .single;
+    if ((size['records'] as int) > maximumStoredVersions ||
+        (size['bytes'] as int) > maximumStoredBytes) {
+      throw const PersonalDataCapacityException();
+    }
+  }
+
+  void _checkOpen() {
+    if (_disposed) throw StateError('Personal data store is closed');
+  }
+
+  void _requireAvailable() {
+    _checkOpen();
+    if (_capacityUnavailable) throw StateError('个人资料同步已暂停，本机修改尚未核对。');
+  }
+
+  static PersonalDataVersion _read(Row row) {
+    final result = PersonalDataVersion.fromJson({
+      'kind': row['kind'],
+      'id': row['record_id'],
+      'clock': jsonDecode(row['clock_json'] as String),
+      'updatedAt': row['updated_at'],
+      'value': row['value_json'] == null
+          ? null
+          : jsonDecode(row['value_json'] as String),
+    });
+    if (result.key != row['version_key'])
+      throw const FormatException('Corrupt personal data revision');
+    return result;
+  }
+}
+
+final class _KindBinding {
+  const _KindBinding(
+    this.validate,
+    this.project,
+    this.isConflict,
+    this.prepareMerge,
+  );
+  final PersonalDataValidator validate;
+  final PersonalDataProjector project;
+  final bool Function(List<PersonalDataVersion>)? isConflict;
+  final void Function(String id)? prepareMerge;
+}
+
+/// Keeps independent clocks even for identical values. Joining them without an
+/// actual edit would wrongly dominate a third branch and make merge order matter.
+List<PersonalDataVersion> reducePersonalDataVersions(
+  Iterable<PersonalDataVersion> values,
+) {
+  final unique = <String, PersonalDataVersion>{};
+  final revisions = <String, String>{};
+  String? identity;
+  for (final row in values) {
+    identity ??= row.identityKey;
+    if (identity != row.identityKey)
+      throw const FormatException('Mixed personal data identities');
+    final previous = revisions[row.revisionKey];
+    if (previous != null && previous != row.key)
+      throw const FormatException('Conflicting personal data clock');
+    revisions[row.revisionKey] = row.key;
+    unique[row.key] = row;
+  }
+  final rows = unique.values.toList();
+  final result = [
+    for (final row in rows)
+      if (!rows.any(
+        (other) => other.key != row.key && _dominates(other.clock, row.clock),
+      ))
+        row,
+  ]..sort((a, b) => a.key.compareTo(b.key));
+  if (result.length > SqlitePersonalDataStore.maximumVersionsPerRecord) {
+    throw const FormatException('个人资料冲突版本过多，请先核对已有版本。');
+  }
+  return result;
+}
+
+PersonalDataVersion selectPersonalDataVersion(
+  Iterable<PersonalDataVersion> values,
+) =>
+    (values.toList()..sort((a, b) {
+          if (a.deleted != b.deleted) return a.deleted ? -1 : 1;
+          final time = b.updatedAt.compareTo(a.updatedAt);
+          return time == 0 ? a.key.compareTo(b.key) : time;
+        }))
+        .first;
+
+String _token(Iterable<PersonalDataVersion> rows) =>
+    (rows.map((row) => row.key).toList()..sort()).join(',');
+
+bool _dominates(Map<String, int> a, Map<String, int> b) =>
+    b.entries.every((entry) => (a[entry.key] ?? 0) >= entry.value) &&
+    a.entries.any((entry) => entry.value > (b[entry.key] ?? 0));
+
+void _validateIdentity(String kind, String id) {
+  if (!personalDataKinds.contains(kind) ||
+      id.isEmpty ||
+      id.length > 4096 ||
+      RegExp(r'[\x00-\x1f\x7f]').hasMatch(id)) {
+    throw const FormatException('Invalid personal data identity');
+  }
+}
+
+void _validateClock(Map<String, int> clock) {
+  if (clock.isEmpty ||
+      clock.length > 64 ||
+      clock.entries.any(
+        (entry) =>
+            !_actor.hasMatch(entry.key) ||
+            entry.value <= 0 ||
+            entry.value >= 9007199254740991,
+      )) {
+    throw const FormatException('Invalid personal data clock');
+  }
+}
+
+DateTime _timestamp(Object? value) {
+  final parsed = value is String && value.length <= 32
+      ? DateTime.tryParse(value)
+      : null;
+  if (parsed == null || !parsed.isUtc || parsed.toIso8601String() != value) {
+    throw const FormatException('Invalid personal data timestamp');
+  }
+  return parsed;
+}
+
+String personalDataCanonical(Object? value) {
+  Object? ordered(Object? item) {
+    if (item is Map) {
+      final keys = item.keys.cast<String>().toList()..sort();
+      return {for (final key in keys) key: ordered(item[key])};
+    }
+    if (item is List) return item.map(ordered).toList();
+    return item;
+  }
+
+  return jsonEncode(ordered(value));
+}
+
+Object? _freeze(Object? value, int depth) {
+  if (depth > 12)
+    throw const FormatException('Personal data is too deeply nested');
+  if (value is Map) {
+    if (value.keys.any((key) => key is! String))
+      throw const FormatException('Invalid personal data object');
+    return Map<String, Object?>.unmodifiable({
+      for (final entry in value.entries)
+        entry.key as String: _freeze(entry.value, depth + 1),
+    });
+  }
+  if (value is List)
+    return List<Object?>.unmodifiable(
+      value.map((item) => _freeze(item, depth + 1)),
+    );
+  if (value == null ||
+      value is String ||
+      value is bool ||
+      value is num && value.isFinite)
+    return value;
+  throw const FormatException('Invalid personal data value');
+}
+
+final _device = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+);
+final _actor = RegExp(
+  r'^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|legacy-[0-9a-f]{64})$',
+);

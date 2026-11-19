@@ -163,8 +163,22 @@ final class EpubStudySyncData extends ChangeNotifier {
     return epubChanged || notesChanged;
   }
 
-  void resolve(ReadingDataVersion choice) {
+  void resolve(ReadingDataVersion choice, {Set<String>? expectedKeys}) {
     _requireReadable();
+    if (expectedKeys != null) {
+      final versions = choice.identity.kind == 'text-note'
+          ? lightNovels.syncVersions
+          : epub.syncVersions;
+      final current = versions
+          .where((row) => row.identity.key == choice.identity.key)
+          .map((row) => row.key)
+          .toSet();
+      // Both this check and the owning store's atomic write are synchronous.
+      // An unchanged chosen key alone cannot acknowledge an unseen third edit.
+      if (!setEquals(current, expectedKeys)) {
+        throw StateError('候选已在别处更新，请重新打开并核对全部版本。');
+      }
+    }
     if (choice.identity.kind == 'text-note') {
       lightNovels.resolveSyncConflict(choice.identity.key, choice.key);
     } else {

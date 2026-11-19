@@ -495,7 +495,7 @@ void main() {
       ))!;
       deps.preparations.setWindowHidden(true);
       deps.nutstoreSync.setPollingPaused(true);
-      addTearDown(() {
+      addTearDown(() async {
         deps.sources.dispose();
         deps.downloadQueue.dispose();
         deps.preparations.dispose();
@@ -508,6 +508,8 @@ void main() {
         deps.personalReviews.dispose();
         deps.appPreferences.dispose();
         deps.readerPreferences.dispose();
+        deps.contentSearch?.dispose();
+        await deps.personalData?.store.dispose();
         deps.database.dispose();
       });
       addTearDown(() async {

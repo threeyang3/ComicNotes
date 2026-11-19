@@ -96,4 +96,91 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final bookmark in [false, true]) {
+    testWidgets(
+      'a third ${bookmark ? 'bookmark' : 'note'} candidate invalidates an open choice',
+      (tester) async {
+        final first = device(), second = device(), third = device();
+        final fingerprint = 'epub-text-v1:${'a' * 64}';
+        final String id;
+        if (bookmark) {
+          id = first.epub
+              .addBookmark(
+                'document',
+                fingerprint,
+                location: const EpubReaderLocation(
+                  cfi: 'epubcfi(/6/2!/4/2:4)',
+                  href: 'first.xhtml',
+                  spineIndex: 0,
+                ),
+                title: '最初的书签',
+              )
+              .id;
+        } else {
+          first.lightNovels.install();
+          id = first.lightNovels
+              .addNote(
+                seriesId: const SeriesId('series'),
+                publicationId: const PublicationId('publication'),
+                anchor: LightNovelTextAnchor(
+                  documentId: const DocumentId('document'),
+                  fingerprint: fingerprint,
+                  cfi: 'epubcfi(/6/2!/4/2:4)',
+                  href: 'first.xhtml',
+                  quote: '共同原文',
+                  chapterTitle: '第一章',
+                ),
+                kind: LightNovelNoteKind.note,
+                body: '最初的笔记',
+              )
+              .id;
+        }
+        final ancestor = EpubStudySyncData.decode(first.encode());
+        second.merge(ancestor);
+        third.merge(ancestor);
+        void edit(EpubStudySyncData peer, String text) {
+          if (bookmark) {
+            peer.epub.renameBookmark('document', fingerprint, id, text);
+          } else {
+            peer.lightNovels.install();
+            peer.lightNovels.updateNote(id, body: text);
+          }
+        }
+
+        edit(first, '设备甲的完整内容');
+        edit(second, '设备乙的完整内容');
+        first.merge(EpubStudySyncData.decode(second.encode()));
+        final opened = first.conflicts.single;
+        final selected = opened.first;
+        await show(tester, first);
+        edit(third, '对话框打开后才收到的第三个候选');
+        first.merge(EpubStudySyncData.decode(third.encode()));
+        expect(first.conflicts.single, hasLength(3));
+        expect(
+          first.conflicts.single.any((row) => row.key == selected.key),
+          isTrue,
+        );
+        final beforeChoice = first.encode();
+        final choice = find.byKey(ValueKey('reading-conflict-${selected.key}'));
+        await tester.ensureVisible(choice);
+        await tester.pumpAndSettle();
+        await tester.tap(choice);
+        await tester.pumpAndSettle();
+        expect(find.text('未保存选择'), findsOneWidget);
+        expect(find.textContaining('候选已在别处更新'), findsOneWidget);
+        expect(first.encode(), beforeChoice);
+        expect(first.conflicts.single, hasLength(3));
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('检查冲突'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('保留这个版本').first);
+        await tester.pumpAndSettle();
+        expect(first.conflicts, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 }

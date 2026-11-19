@@ -75,6 +75,38 @@ void main() {
           throwsArgumentError,
         );
 
+        const personalData =
+            'manjian-personal-data-10000000-0101-4040-8080-111111111111.json';
+        await publisher.writePersonalDataManifest(personalData, firstVersion);
+        expect((await receiver.listSyncManifests()).personalData, [
+          personalData,
+        ]);
+        expect(
+          await receiver.readPersonalDataManifest(personalData),
+          firstVersion,
+        );
+        await publisher.writePersonalDataManifest(
+          personalData,
+          secondVersion,
+          replaceExisting: true,
+        );
+        expect(
+          await receiver.readPersonalDataManifest(personalData),
+          secondVersion,
+        );
+        expect(() => receiver.readManifest(personalData), throwsArgumentError);
+        expect(
+          () => receiver.readPersonalDataManifest(readingData),
+          throwsArgumentError,
+        );
+        expect(
+          () => receiver.writePersonalDataManifest(
+            '../$personalData',
+            firstVersion,
+          ),
+          throwsArgumentError,
+        );
+
         final screenshot = Uint8List.fromList([1, 2, 3, 4, 5]);
         final digest = sha256.convert(screenshot).toString();
         await receiver.writeImage(digest, screenshot);

@@ -6,6 +6,143 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   testWidgets(
+    'editing long imported explanations and examples preserves all saved text',
+    (tester) async {
+      final database = sqlite3.openInMemory();
+      addTearDown(database.dispose);
+      final store = SqliteVocabularyStore(database);
+      final saved = store.add(
+        term: '長い講解',
+        explanation: '説' * 17000,
+        example: '例' * 9000,
+      );
+      await _open(tester, store);
+      await tester.tap(find.byKey(ValueKey('vocabulary-${saved.id}')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('上下文与完整讲解'));
+      await tester.pumpAndSettle();
+      final explanation = find.byKey(const ValueKey('vocabulary-explanation'));
+      final example = find.byKey(const ValueKey('vocabulary-example'));
+      await tester.ensureVisible(explanation);
+      await tester.enterText(explanation, '${saved.explanation}補');
+      expect(
+        tester.widget<TextField>(explanation).controller!.text.length,
+        17001,
+      );
+      await tester.ensureVisible(example);
+      await tester.enterText(example, '${saved.example}追');
+      expect(tester.widget<TextField>(example).controller!.text.length, 9001);
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      final edited = store.get(saved.id)!;
+      expect(edited.explanation.length, 17001);
+      expect(edited.explanation.endsWith('補'), isTrue);
+      expect(edited.example.length, 9001);
+      expect(edited.example.endsWith('追'), isTrue);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'remote updates refresh list while stale save and delete retain the draft',
+    (tester) async {
+      final database = sqlite3.openInMemory(),
+          otherDatabase = sqlite3.openInMemory();
+      final data = SqlitePersonalDataStore(database),
+          otherData = SqlitePersonalDataStore(otherDatabase);
+      addTearDown(() async {
+        await data.dispose();
+        await otherData.dispose();
+        database.dispose();
+        otherDatabase.dispose();
+      });
+      final store = SqliteVocabularyStore(database, personalData: data);
+      final other = SqliteVocabularyStore(
+        otherDatabase,
+        personalData: otherData,
+      );
+      final saved = store.add(term: '気が利く', notes: '原笔记');
+      otherData.merge(data.allVersions());
+      await _open(tester, store);
+      other.add(term: '新しい收藏');
+      data.merge(otherData.allVersions());
+      await tester.pumpAndSettle();
+      expect(find.text('新しい收藏'), findsOneWidget);
+      await tester.tap(find.byKey(ValueKey('vocabulary-${saved.id}')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('vocabulary-notes')),
+        '仍在编辑的草稿',
+      );
+      other.update(other.get(saved.id)!.copyWith(notes: '远端已保存的新笔记'));
+      data.merge(otherData.allVersions());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存修改'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('当前草稿仍保留'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('vocabulary-notes')))
+            .controller!
+            .text,
+        '仍在编辑的草稿',
+      );
+      expect(store.get(saved.id)?.notes, '远端已保存的新笔记');
+      await tester.tap(find.text('删除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('删除词条'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('当前草稿仍保留'), findsOneWidget);
+      expect(store.get(saved.id)?.notes, '远端已保存的新笔记');
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'independent duplicate passages and concurrent edits are identified',
+    (tester) async {
+      final database = sqlite3.openInMemory(),
+          otherDatabase = sqlite3.openInMemory();
+      final data = SqlitePersonalDataStore(database),
+          otherData = SqlitePersonalDataStore(otherDatabase);
+      addTearDown(() async {
+        await data.dispose();
+        await otherData.dispose();
+        database.dispose();
+        otherDatabase.dispose();
+      });
+      final store = SqliteVocabularyStore(database, personalData: data);
+      final other = SqliteVocabularyStore(
+        otherDatabase,
+        personalData: otherData,
+      );
+      final saved = store.add(term: '帰る', context: '同一个来源', notes: '甲');
+      other.add(term: '帰る', context: '同一个来源', notes: '乙');
+      data.merge(otherData.allVersions());
+      otherData.merge(data.allVersions());
+      store.update(store.get(saved.id)!.copyWith(notes: '甲的新笔记'));
+      other.update(other.get(saved.id)!.copyWith(notes: '乙的新笔记'));
+      data.merge(otherData.allVersions());
+      await _open(tester, store);
+      expect(find.text('同一来源另有 1 条独立收藏，已分别保留。'), findsNWidgets(2));
+      expect(find.text('有并发修改，请在同步设置核对版本。'), findsOneWidget);
+      expect(store.list(), hasLength(2));
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'EPUB vocabulary keeps the original quote and returns its saved anchor',
     (tester) async {
       final database = sqlite3.openInMemory();

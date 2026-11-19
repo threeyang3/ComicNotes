@@ -1,5 +1,8 @@
 import 'package:comicnotes_database/comicnotes_database.dart'
-    show comicNotesSchemaVersion, migrateComicNotesDatabase;
+    show
+        comicNotesSchemaVersion,
+        migrateComicNotesDatabase,
+        SqlitePersonalDataStore;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -392,6 +395,19 @@ class LibraryBackup {
       // Rotate only the restored writer incarnation, retaining every observed
       // clock and content. The original backup and current library stay intact.
       final stagedFiles = {...files};
+      final stagedDatabase = File(p.join(stage.path, 'comicnotes.sqlite'));
+      final db = sqlite3.open(stagedDatabase.path);
+      try {
+        if (db.select('PRAGMA journal_mode=DELETE').single.values.single !=
+            'delete') {
+          throw StateError('恢复快照无法独立保存');
+        }
+        SqlitePersonalDataStore.rotateWriterForRestore(db);
+      } finally {
+        db.dispose();
+      }
+      stagedFiles['comicnotes.sqlite'] =
+          (await sha256.bind(stagedDatabase.openRead()).first).toString();
       for (final name in [
         'reader-preferences.json',
         LightNovelStore.fileName,

@@ -124,6 +124,10 @@ void main() {
           deps.sources.registry.unregister(source.id);
         }
         fixture.closeClients();
+        deps.readingStatistics.dispose();
+        deps.personalReviews.dispose();
+        deps.contentSearch?.dispose();
+        await deps.personalData?.store.dispose();
         deps.database.dispose();
       }
 

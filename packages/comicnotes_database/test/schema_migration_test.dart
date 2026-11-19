@@ -9,6 +9,50 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v40 retains personal rows and introduces an empty causal journal', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final words = SqliteVocabularyStore(db);
+    final old = words.add(
+      term: '帰ろう',
+      context: '帰ろう。',
+      documentId: 'comic',
+      pageId: 'page',
+      pageIndex: 0,
+      notes: '用户手写',
+      translation: '回去吧',
+    );
+    for (final name in [
+      'personal_data_state',
+      'personal_data_bootstrap',
+      'personal_data_versions',
+      'personal_data_local_only',
+      'personal_data_pause',
+    ]) {
+      db.execute('DROP TABLE $name');
+    }
+    db.execute('ALTER TABLE reading_vocabulary DROP COLUMN page_digest');
+    db.userVersion = 39;
+    final before = Map<String, Object?>.from(
+      db.select('SELECT * FROM reading_vocabulary').single,
+    );
+    migrateComicNotesDatabase(db);
+    migrateComicNotesDatabase(db);
+    final after = db.select('SELECT * FROM reading_vocabulary').single;
+    expect({for (final key in before.keys) key: after[key]}, before);
+    expect(after['page_digest'], isNull);
+    expect(words.get(old.id)!.notes, '用户手写');
+    expect(db.select('SELECT * FROM personal_data_versions'), isEmpty);
+    expect(db.select('SELECT * FROM personal_data_state'), isEmpty);
+    expect(db.userVersion, 40);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+    expect(
+      () =>
+          db.execute('UPDATE reading_vocabulary SET page_digest=?', ['x' * 64]),
+      throwsA(isA<SqliteException>()),
+    );
+  });
+
   test('v35 retains default paths for downloads created before v35', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

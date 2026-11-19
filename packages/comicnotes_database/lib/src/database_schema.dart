@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 39;
+const comicNotesSchemaVersion = 40;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -236,6 +236,49 @@ void migrateComicNotesDatabase(Database database) {
           .any((column) => column['name'] == 'text_source_json')) {
         database.execute(
           'ALTER TABLE reading_vocabulary ADD COLUMN text_source_json TEXT',
+        );
+      }
+    });
+    version = 39;
+  }
+  if (version == 39) {
+    _migrate(database, 40, () {
+      // Personal edits and their causal history share the same transaction as
+      // their visible records. Machine translation caches never enter it.
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        writer_id TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_bootstrap (
+        kind TEXT PRIMARY KEY
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_local_only (
+        kind TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        PRIMARY KEY(kind,record_id)
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_pause (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        reason TEXT NOT NULL CHECK(reason='capacity')
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_versions (
+        kind TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        version_key TEXT NOT NULL,
+        clock_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        value_json TEXT,
+        byte_count INTEGER NOT NULL CHECK(byte_count>=0),
+        PRIMARY KEY(kind,record_id,version_key)
+      )''');
+      if (!database
+          .select('PRAGMA table_info(reading_vocabulary)')
+          .any((column) => column['name'] == 'page_digest')) {
+        database.execute(
+          '''ALTER TABLE reading_vocabulary ADD COLUMN page_digest TEXT
+          CHECK(page_digest IS NULL OR (
+            length(page_digest)=64 AND page_digest NOT GLOB '*[^0-9a-f]*'
+          ))''',
         );
       }
     });

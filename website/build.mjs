@@ -15,6 +15,7 @@ const pages = [
   { slug: 'epub-reading', title: '文字 EPUB 阅读', summary: '重排、字体、精确位置、文字书签、脚注与插图。' },
   { slug: 'light-novel-module', title: '轻小说模块', summary: '可选工作区、译本、原文摘录与文字笔记。' },
   { slug: 'japanese-translation', title: '日语阅读辅助', summary: '按需翻译、查词、正文出处与本机生词本。' },
+  { slug: 'content-search', title: '正文搜索', summary: '主动开启后收录已加载 EPUB 章节与识别原文，核对本机覆盖范围和原文件版本。' },
   { slug: 'online-catalogs', title: '在线书库', summary: 'OPDS 浏览、外部收藏、按需阅读与明确加入馆藏。' },
   { slug: 'notes-and-export', title: '笔记与导出', summary: '画面摘录、点批注、整页笔记、笔记布局、连续回顾、Markdown、Obsidian、Eagle 和回源。' },
   { slug: 'data-and-sync', title: '数据与同步', summary: '网盘账号、离线下载、iCloud Drive 与坚果云同步、资料文件夹、完整备份及笔记恢复。' },

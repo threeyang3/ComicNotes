@@ -52,6 +52,8 @@ import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
 import '../settings/app_preferences.dart';
 import '../settings/app_shortcuts.dart';
+import '../search/content_search_store.dart';
+import '../search/content_search_target.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -65,12 +67,14 @@ class ReaderLauncher {
     this.attachments,
     this.readingStatistics,
     this.lightNovels,
+    this.contentSearch,
   });
   final ReaderPreferencesStore? preferences;
   final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
   final ReadingStatisticsStore? readingStatistics;
   final LightNovelStore? lightNovels;
+  final ContentSearchStore? contentSearch;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -135,6 +139,7 @@ class ReaderLauncher {
     PageId? targetPageId,
     int? targetPageIndex,
     LightNovelTextAnchor? targetTextAnchor,
+    ContentSearchHit? targetContent,
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
@@ -145,6 +150,21 @@ class ReaderLauncher {
     VoidCallback? onSourceLocationChanged,
     VoidCallback? onReturnHome,
   }) async {
+    if (targetContent != null) {
+      if (targetAnnotation != null ||
+          targetPageId != null ||
+          targetPageIndex != null ||
+          targetTextAnchor != null ||
+          fromStart) {
+        throw ArgumentError('Content lookup must keep one original target');
+      }
+      lookupOnly = true;
+      if (targetContent.kind == ContentSearchKind.ocr) {
+        targetPageId = PageId(targetContent.pageId!);
+      } else {
+        targetPageIndex = targetContent.pageIndex;
+      }
+    }
     assert(!fromStart || (targetAnnotation == null && targetPageId == null));
     assert(
       targetPageIndex == null ||
@@ -203,6 +223,7 @@ class ReaderLauncher {
       try {
         return await prepare(entry);
       } catch (error) {
+        if (error is ContentSearchTargetUnavailable) rethrow;
         final latest = _entry(entry.document.id);
         if (latest == null ||
             onOpenFailure == null ||
@@ -474,6 +495,7 @@ class ReaderLauncher {
           targetPageId: targetPageId,
           targetPageIndex: targetPageIndex,
           targetTextAnchor: targetTextAnchor,
+          targetContent: targetContent,
           restart: fromStart,
           viewport: viewport,
           cancellation: openingCancellation?.token,
@@ -782,6 +804,7 @@ class ReaderLauncher {
     PageId? targetPageId,
     int? targetPageIndex,
     LightNovelTextAnchor? targetTextAnchor,
+    ContentSearchHit? targetContent,
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
@@ -836,6 +859,23 @@ class ReaderLauncher {
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
+      }
+      Uint8List? verifiedContentPage;
+      if (targetContent != null) {
+        try {
+          verifiedContentPage = await verifyContentSearchTarget(
+            document,
+            targetContent,
+            checkActive: ensureActive,
+          );
+        } on ContentSearchTargetUnavailable {
+          try {
+            contentSearch?.forget(targetContent.id);
+          } catch (_) {
+            // A cache write failure cannot make a stale target safe to open.
+          }
+          rethrow;
+        }
       }
       final preview = _quarkReaderPreview(document);
       if (preview != null &&
@@ -914,6 +954,11 @@ class ReaderLauncher {
               for (final page in document.documentPages)
                 if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
             ]..sort());
+      if (verifiedContentPage != null) {
+        document = PreparedVolumeDocument(document, {
+          page: verifiedContentPage,
+        });
+      }
       if (publication == null && cancellation != null && preflight) {
         final bytes = await prepareVolumeFirstScreen(
           document,
@@ -1009,6 +1054,7 @@ class ReaderLauncher {
         resumeTextPosition:
             !restart && targetIndex == null && targetTextAnchor == null,
         targetTextAnchor: targetTextAnchor,
+        targetContent: targetContent,
       );
       document = null;
       return result;
@@ -1234,6 +1280,8 @@ class ReaderLauncher {
           document: opened,
           title: entry.publication.title,
           stateStore: preferences?.epub,
+          contentSearch: contentSearch,
+          initialContentTarget: volume.targetContent,
           lightNovels: lightNovels,
           translationSettings: catalog is SqliteLibraryCatalog
               ? volume.translationSettings ??= readTranslationSettings()
@@ -1311,6 +1359,18 @@ class ReaderLauncher {
                     store: (catalog as SqliteLibraryCatalog).translations,
                     vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
                     settings: readTranslationSettings(),
+                    onRecognized: (key, blocks) {
+                      if (!isCurrentVolume() || !request.isCurrent()) return;
+                      contentSearch?.captureOcr(
+                        documentId: opened.id.value,
+                        fingerprint: opened.fingerprint,
+                        pageId: key.pageId.value,
+                        pageIndex: request.pageIndex,
+                        pageDigest: key.pageDigest,
+                        selection: key.region,
+                        blocks: blocks,
+                      );
+                    },
                   );
                   try {
                     final region = await showReaderTranslationDialog(
@@ -1844,6 +1904,7 @@ class _ReaderVolume {
     required this.preview,
     required this.resumeTextPosition,
     this.targetTextAnchor,
+    this.targetContent,
   }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
@@ -1859,6 +1920,7 @@ class _ReaderVolume {
   final QuarkReaderPreviewDocument? preview;
   final bool resumeTextPosition;
   final LightNovelTextAnchor? targetTextAnchor;
+  final ContentSearchHit? targetContent;
   TranslationSettingsStore? translationSettings;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();

@@ -123,7 +123,7 @@ Future<_Fixture> _mount(
   ))!;
   deps.preparations.setWindowHidden(true);
   deps.nutstoreSync.setPollingPaused(true);
-  addTearDown(() {
+  addTearDown(() async {
     deps.sources.dispose();
     deps.downloadQueue.dispose();
     deps.preparations.dispose();
@@ -134,6 +134,8 @@ Future<_Fixture> _mount(
     deps.agentSettings.dispose();
     deps.readingStatistics.dispose();
     deps.personalReviews.dispose();
+    deps.contentSearch?.dispose();
+    await deps.personalData?.store.dispose();
     deps.database.dispose();
   });
   final entries = (await tester.runAsync(() async {

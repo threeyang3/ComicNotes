@@ -15,6 +15,7 @@ Widget buildComicNotesWorkspace(
   readerPreferences: dependencies.readerPreferences,
   readingStatistics: dependencies.readingStatistics,
   personalReviews: dependencies.personalReviews,
+  contentSearch: dependencies.contentSearch,
   accounts: dependencies.accounts,
   cloudAccounts: dependencies.accounts.cloud,
   readingProgressSync: dependencies.readingProgressSync,

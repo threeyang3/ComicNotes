@@ -13,6 +13,9 @@ Future<void> showReadingDataConflicts(
 }) async {
   while (context.mounted && data.conflicts.isNotEmpty) {
     final versions = data.conflicts.first;
+    final expectedKeys = Set<String>.unmodifiable(
+      versions.map((row) => row.key),
+    );
     final kind = versions.first.identity.kind == 'text-note'
         ? '文字笔记'
         : 'EPUB 书签';
@@ -68,6 +71,9 @@ Future<void> showReadingDataConflicts(
                         const SizedBox(height: 8),
                         SelectableText(_details(versions[index])),
                         TextButton(
+                          key: ValueKey(
+                            'reading-conflict-${versions[index].key}',
+                          ),
                           onPressed: () =>
                               Navigator.pop(dialogContext, versions[index]),
                           child: Text(
@@ -101,7 +107,7 @@ Future<void> showReadingDataConflicts(
       return;
     }
     try {
-      data.resolve(selected);
+      data.resolve(selected, expectedKeys: expectedKeys);
     } catch (error) {
       if (!context.mounted) return;
       await cnAlert<void>(

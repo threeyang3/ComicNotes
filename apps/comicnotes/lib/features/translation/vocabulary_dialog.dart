@@ -41,15 +41,20 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   List<VocabularyEntry> _entries = [];
   bool _hasMore = false;
   String? _error;
+  StreamSubscription<PersonalDataChange>? _changes;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _changes = widget.store.personalData?.changes.listen((change) {
+      if (mounted && change.kinds.contains('vocabulary')) _load();
+    });
   }
 
   @override
   void dispose() {
+    unawaited(_changes?.cancel());
     _search.dispose();
     super.dispose();
   }
@@ -136,7 +141,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
             ),
             const SizedBox(height: 10),
             Text(
-              '词句和笔记保存在本机；清理翻译缓存不会删除收藏。点开词条可修改释义和笔记。',
+              '清理翻译缓存不会删除收藏。点开词条可修改释义和笔记；开启个人资料同步后也会同步收藏。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
             if (_error != null)
@@ -172,6 +177,8 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                             );
                           }
                           final entry = _entries[index];
+                          final duplicates =
+                              widget.store.samePassageCount(entry) - 1;
                           return ListTile(
                             key: ValueKey('vocabulary-${entry.id}'),
                             contentPadding: const EdgeInsets.symmetric(
@@ -210,6 +217,16 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(fontSize: 11),
+                                  ),
+                                if (duplicates > 0)
+                                  Text(
+                                    '同一来源另有 $duplicates 条独立收藏，已分别保留。',
+                                    style: const TextStyle(fontSize: 11),
+                                  ),
+                                if (widget.store.hasSyncConflict(entry.id))
+                                  const Text(
+                                    '有并发修改，请在同步设置核对版本。',
+                                    style: TextStyle(fontSize: 11),
                                   ),
                               ],
                             ),
@@ -331,6 +348,8 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
         ),
       );
       Navigator.of(context).pop();
+    } on PersonalDataConflictException catch (error) {
+      setState(() => _error = '${error.message} 当前草稿仍保留，可先复制后核对。');
     } on StateError {
       setState(() => _error = '未能保存：相同来源的词句可能已经存在，请核对词句和上下文。');
     } catch (_) {
@@ -358,8 +377,13 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
     );
     if (!mounted || confirmed != true) return;
     try {
-      widget.store.delete(widget.entry.id);
+      widget.store.delete(
+        widget.entry.id,
+        expectedToken: widget.entry.syncToken,
+      );
       Navigator.of(context).pop();
+    } on PersonalDataConflictException catch (error) {
+      setState(() => _error = '${error.message} 当前草稿仍保留。');
     } catch (_) {
       setState(() => _error = '词条未能删除，请重试。');
     }
@@ -450,13 +474,14 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
               '用法与语法讲解',
               _explanation,
               maxLines: 8,
+              maxLength: 32000,
             ),
             _field(
               'vocabulary-example',
               '例句',
               _example,
               maxLines: 6,
-              maxLength: 8000,
+              maxLength: 16000,
             ),
           ],
         ),

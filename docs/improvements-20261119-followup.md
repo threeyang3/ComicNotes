@@ -2,6 +2,8 @@
 
 [当前开发状态](project-status.md) · [首轮改进记录](improvements-20261119.md) · [Draft PR #97](https://github.com/threeyang3/ComicNotes/pull/97)
 
+后续的个人评价／阅读时间、生词／人工翻译纠正同步及正文索引见[第三轮改进](improvements-20261119-personal-data.md)。本文测试数字与“不属于本轮”的说明保留接续开发阶段的原范围。
+
 本轮接续 `51afc4803809c161e18693b9cae2535fd89f58b1`，继续使用 `codex/comprehensive-improvements-20261119` 和同一个 Draft PR。已核对主分支仍为 `9449c51e169bc576d0dec42c7c046da6149edf5c`。范围是现有代码与开发检查；实机验收、原生构建、安装包发行和新平台工程按用户要求暂缓。
 
 ## 阅读与封面

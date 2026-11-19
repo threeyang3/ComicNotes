@@ -6,10 +6,14 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'personal_data_store.dart';
 import 'vocabulary_text_source.dart';
 
+part 'vocabulary_sync.dart';
+
 /// A saved word or phrase and the passage in which the reader encountered it.
-/// AI explanations are editable text; source metadata is kept locally only.
+/// AI explanations become saved study text only through an explicit collection.
+/// Source metadata is excluded from translation requests.
 final class VocabularyEntry {
   const VocabularyEntry({
     required this.id,
@@ -28,7 +32,9 @@ final class VocabularyEntry {
     this.pageId,
     this.pageIndex,
     this.region,
+    this.pageDigest,
     this.textSource,
+    this.syncToken,
   });
 
   final String id;
@@ -45,7 +51,14 @@ final class VocabularyEntry {
   final String? pageId;
   final int? pageIndex;
   final NormalizedRect? region;
+
+  /// Exact bytes of an already-read comic page, when available. Older entries
+  /// retain their original IDs without inventing a content proof.
+  final String? pageDigest;
   final VocabularyTextSource? textSource;
+
+  /// Snapshot of the causal heads, used to protect an open editor's draft.
+  final String? syncToken;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -75,21 +88,25 @@ final class VocabularyEntry {
     pageId: pageId,
     pageIndex: pageIndex,
     region: region,
+    pageDigest: pageDigest,
     textSource: textSource,
+    syncToken: syncToken,
     createdAt: createdAt,
     updatedAt: updatedAt,
   );
 }
 
-/// Device-local vocabulary, kept apart from evictable OCR/translation caches.
-/// The caller owns the SQLite connection. No sync payload or network work is
-/// added by this store; the existing whole-database backup includes these rows.
+/// Saved vocabulary stays separate from evictable OCR/translation caches.
+/// Optional personal-data tracking uses the same SQLite transaction as edits;
+/// this store never opens a network connection. The caller owns the database.
 final class SqliteVocabularyStore {
-  SqliteVocabularyStore(this.database) {
+  SqliteVocabularyStore(this.database, {this.personalData}) {
     migrateComicNotesDatabase(database);
+    _attachSync();
   }
 
   final Database database;
+  final SqlitePersonalDataStore? personalData;
   static const maximumTermLength = 2000;
   static const maximumContextLength = 16000;
 
@@ -108,6 +125,8 @@ final class SqliteVocabularyStore {
     String context = '',
     String? documentId,
     String? pageId,
+    String? pageDigest,
+    NormalizedRect? region,
     VocabularyTextSource? textSource,
   }) {
     final normalizedTerm = term.trim();
@@ -117,17 +136,19 @@ final class SqliteVocabularyStore {
       throw ArgumentError('Vocabulary search exceeds its limits');
     }
     _validateTextSource(textSource, documentId: documentId, pageId: pageId);
+    final key = _identityKey(
+      normalizedTerm,
+      normalizedContext,
+      documentId,
+      pageId,
+      textSource,
+      pageDigest,
+      region,
+    );
     final rows = database.select(
-      'SELECT * FROM reading_vocabulary WHERE lookup_key=?',
-      [
-        _identityKey(
-          normalizedTerm,
-          normalizedContext,
-          documentId,
-          pageId,
-          textSource,
-        ),
-      ],
+      'SELECT * FROM reading_vocabulary WHERE ${_VocabularyPersistence._matchingKeys} '
+      'ORDER BY id LIMIT 1',
+      _VocabularyPersistence._matchingValues(key),
     );
     return rows.isEmpty ? null : _read(rows.single);
   }
@@ -169,6 +190,7 @@ final class SqliteVocabularyStore {
     String? pageId,
     int? pageIndex,
     NormalizedRect? region,
+    String? pageDigest,
     VocabularyTextSource? textSource,
   }) {
     final now = DateTime.now().toUtc();
@@ -187,38 +209,38 @@ final class SqliteVocabularyStore {
       pageId: pageId,
       pageIndex: pageIndex,
       region: region,
+      pageDigest: pageDigest,
       textSource: textSource,
       createdAt: now,
       updatedAt: now,
     );
     _validate(entry);
     final key = _lookupKey(entry);
-    database.execute(
-      '''INSERT INTO reading_vocabulary
-      (id,lookup_key,term,context,translation,reading,dictionary_form,
-       part_of_speech,explanation,example,notes,document_id,page_id,page_index,
-       region_json,text_source_json,created_at,updated_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-      ON CONFLICT(lookup_key) DO NOTHING''',
-      [
+    return _transaction(() {
+      final duplicate = database.select(
+        'SELECT * FROM reading_vocabulary WHERE ${_VocabularyPersistence._matchingKeys} '
+        'ORDER BY id LIMIT 1',
+        _VocabularyPersistence._matchingValues(key),
+      );
+      if (duplicate.isNotEmpty) return _read(duplicate.single);
+      _insertEntry(entry, key);
+      personalData?.write(
+        _vocabularyKind,
         entry.id,
-        key,
-        ..._fields(entry),
-        now.toIso8601String(),
-        now.toIso8601String(),
-      ],
-    );
-    return _read(
-      database.select('SELECT * FROM reading_vocabulary WHERE lookup_key=?', [
-        key,
-      ]).single,
-    );
+        _vocabularyValue(entry),
+        updatedAt: now,
+      );
+      return get(entry.id)!;
+    });
   }
 
   /// Explicit editing is the only operation that replaces saved study text.
   VocabularyEntry update(VocabularyEntry entry) {
     final existing = get(entry.id);
     if (existing == null) {
+      if (personalData != null) {
+        throw const PersonalDataConflictException('词条已在别处删除，请先核对同步版本；当前草稿仍保留。');
+      }
       throw StateError('Vocabulary entry no longer exists');
     }
     // Source positions and creation times are immutable even if a caller builds
@@ -236,32 +258,62 @@ final class SqliteVocabularyStore {
       notes: entry.notes,
     );
     _validate(normalized);
-    final key = _lookupKey(normalized);
+    final key = _lookupKey(normalized), previousKey = _lookupKey(existing);
     final duplicate = database.select(
-      'SELECT id FROM reading_vocabulary WHERE lookup_key=? AND id<>?',
-      [key, entry.id],
+      'SELECT id FROM reading_vocabulary WHERE (${_VocabularyPersistence._matchingKeys}) AND id<>?',
+      [..._VocabularyPersistence._matchingValues(key), entry.id],
     );
-    if (duplicate.isNotEmpty) {
+    if (key != previousKey && duplicate.isNotEmpty) {
       throw StateError('The same phrase and passage are already saved');
     }
-    database.execute(
-      '''UPDATE reading_vocabulary SET
-      lookup_key=?,term=?,context=?,translation=?,reading=?,dictionary_form=?,
-      part_of_speech=?,explanation=?,example=?,notes=?,document_id=?,page_id=?,
-      page_index=?,region_json=?,text_source_json=?,updated_at=? WHERE id=?''',
-      [
-        key,
-        ..._fields(normalized),
-        DateTime.now().toUtc().toIso8601String(),
+    return _transaction(() {
+      final now = DateTime.now().toUtc();
+      if (personalData != null && entry.syncToken == null) {
+        throw const PersonalDataConflictException('词条已更新，请重新打开后保存；当前草稿仍保留。');
+      }
+      final storedKey = key == previousKey
+          ? database.select(
+                  'SELECT lookup_key FROM reading_vocabulary WHERE id=?',
+                  [entry.id],
+                ).single['lookup_key']
+                as String
+          : key;
+      database.execute(
+        '''UPDATE reading_vocabulary SET
+        lookup_key=?,term=?,context=?,translation=?,reading=?,dictionary_form=?,
+        part_of_speech=?,explanation=?,example=?,notes=?,document_id=?,page_id=?,
+        page_index=?,region_json=?,text_source_json=?,page_digest=?,updated_at=? WHERE id=?''',
+        [storedKey, ..._fields(normalized), now.toIso8601String(), entry.id],
+      );
+      final result = get(entry.id)!;
+      personalData?.write(
+        _vocabularyKind,
         entry.id,
-      ],
-    );
-    return get(entry.id)!;
+        _vocabularyValue(result),
+        expectedToken: entry.syncToken,
+        updatedAt: now,
+      );
+      return get(entry.id)!;
+    });
   }
 
-  void delete(String id) {
+  void delete(String id, {String? expectedToken}) => _transaction(() {
+    final data = personalData;
+    if (data != null &&
+        (expectedToken != null &&
+                data.token(_vocabularyKind, id) != expectedToken ||
+            hasSyncConflict(id))) {
+      throw const PersonalDataConflictException();
+    }
+    if (get(id) == null) return;
+    personalData?.write(
+      _vocabularyKind,
+      id,
+      null,
+      expectedToken: expectedToken,
+    );
     database.execute('DELETE FROM reading_vocabulary WHERE id=?', [id]);
-  }
+  });
 
   static List<Object?> _fields(VocabularyEntry entry) => [
     entry.term,
@@ -278,6 +330,7 @@ final class SqliteVocabularyStore {
     entry.pageIndex,
     entry.region == null ? null : jsonEncode(entry.region!.toJson()),
     entry.textSource == null ? null : jsonEncode(entry.textSource!.toJson()),
+    entry.pageDigest,
   ];
 
   static String _lookupKey(VocabularyEntry entry) => _identityKey(
@@ -286,6 +339,8 @@ final class SqliteVocabularyStore {
     entry.documentId,
     entry.pageId,
     entry.textSource,
+    entry.pageDigest,
+    entry.region,
   );
 
   static String _identityKey(
@@ -294,13 +349,26 @@ final class SqliteVocabularyStore {
     String? documentId,
     String? pageId,
     VocabularyTextSource? textSource,
+    String? pageDigest,
+    NormalizedRect? region,
   ) => sha256
       .convert(
         utf8.encode(
           jsonEncode(
             textSource == null
-                // Preserve every pre-EPUB comic lookup key byte-for-byte.
-                ? [term, context, documentId, pageId]
+                // Old entries have no proof of page bytes and keep their
+                // original key. New proven entries include the exact box.
+                ? pageDigest == null
+                      ? [term, context, documentId, pageId]
+                      : [
+                          'comic-v2',
+                          term,
+                          context,
+                          documentId,
+                          pageId,
+                          pageDigest,
+                          region?.toJson(),
+                        ]
                 : [
                     'epub-v1',
                     term,
@@ -334,7 +402,12 @@ final class SqliteVocabularyStore {
         entry.notes.length > 16000 ||
         (entry.documentId?.length ?? 0) > 256 ||
         (entry.pageId?.length ?? 0) > 1024 ||
-        (entry.pageIndex != null && entry.pageIndex! < 0)) {
+        (entry.pageIndex != null && entry.pageIndex! < 0) ||
+        (entry.pageDigest != null &&
+            (!RegExp(r'^[a-f0-9]{64}$').hasMatch(entry.pageDigest!) ||
+                entry.documentId == null ||
+                entry.pageId == null ||
+                entry.textSource != null))) {
       throw ArgumentError('Vocabulary entry is empty or exceeds its limits');
     }
     _validateTextSource(
@@ -391,7 +464,7 @@ final class SqliteVocabularyStore {
     }
   }
 
-  static VocabularyEntry _read(Row row) => VocabularyEntry(
+  VocabularyEntry _read(Row row) => VocabularyEntry(
     id: row['id'] as String,
     term: row['term'] as String,
     context: row['context'] as String,
@@ -413,6 +486,8 @@ final class SqliteVocabularyStore {
             ),
           ),
     textSource: _readTextSource(row),
+    pageDigest: row['page_digest'] as String?,
+    syncToken: personalData?.token(_vocabularyKind, row['id'] as String),
     createdAt: DateTime.parse(row['created_at'] as String),
     updatedAt: DateTime.parse(row['updated_at'] as String),
   );

@@ -50,6 +50,9 @@ final class WebDavSyncStorage {
   static final _readingDataManifestName = RegExp(
     r'^manjian-reading-data-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _personalDataManifestName = RegExp(
+    r'^manjian-personal-data-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   final WebDavStorageSource _source;
@@ -127,6 +130,7 @@ final class WebDavSyncStorage {
       List<String> quarkAccounts,
       List<String> pan115,
       List<String> readingData,
+      List<String> personalData,
     })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
@@ -158,6 +162,7 @@ final class WebDavSyncStorage {
       quarkAccounts: names.where(_quarkAccountManifestName.hasMatch).toList(),
       pan115: names.where(_pan115ManifestName.hasMatch).toList(),
       readingData: names.where(_readingDataManifestName.hasMatch).toList(),
+      personalData: names.where(_personalDataManifestName.hasMatch).toList(),
     );
   }
 
@@ -184,6 +189,26 @@ final class WebDavSyncStorage {
   }) => _readManifest(
     _checkManifest(name, _readingDataManifestName),
     cancellation,
+  );
+
+  Future<Uint8List?> readPersonalDataManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _readManifest(
+    _checkManifest(name, _personalDataManifestName),
+    cancellation,
+  );
+
+  Future<void> writePersonalDataManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifest(
+    _checkManifest(name, _personalDataManifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
   );
 
   Future<void> writeReadingDataManifest(

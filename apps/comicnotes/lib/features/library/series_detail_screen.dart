@@ -19,9 +19,9 @@ import 'series_chapter_panel.dart';
 import 'series_resource_overview.dart';
 import 'series_resource_overview_panel.dart';
 import 'series_volume_actions.dart';
-import 'series_volume_count.dart';
 import 'series_volume_groups.dart';
 import 'series_volume_editions.dart';
+import 'series_reading_editions.dart';
 import 'series_volume_selection.dart';
 import 'series_cover.dart';
 import 'series_background_picker.dart';
@@ -78,6 +78,7 @@ class SeriesDetailScreen extends StatelessWidget {
     this.onEditEditorial,
     this.onCropVolumes,
     this.onShowChapters,
+    this.onShowReadingChapters,
     this.wantToRead = false,
     this.onToggleWantToRead,
     this.discovery,
@@ -185,6 +186,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<LibraryEntry> onToggleRead;
   final ValueChanged<LibraryEntry> onOpen;
   final ValueChanged<LibraryEntry?>? onShowChapters;
+  final void Function(LibraryEntry?, SeriesSummary)? onShowReadingChapters;
   final VoidCallback? onContinue;
   final List<Shelf> shelves;
   final List<ShelfId> seriesShelves;
@@ -217,6 +219,32 @@ class SeriesDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cinematic = _cinematic;
+    final readingEditions = seriesReadingEditions(summary.documents);
+    final preferredReadingEdition =
+        appPreferences.value.seriesReadingEditions[summary.series.id.value];
+    final readingEdition = selectSeriesReadingEdition(
+      readingEditions,
+      preferredKey: preferredReadingEdition,
+    );
+    final readingSummary =
+        readingEdition?.summary ??
+        SeriesSummary(
+          series: summary.series,
+          publications: const [],
+          documents: const [],
+        );
+    final readingDocuments = readingSummary.documents
+        .map((entry) => entry.document.id)
+        .toSet();
+    final readingPublications = readingSummary.documents
+        .map((entry) => entry.publication.id)
+        .toSet();
+    final readingHiddenPublications = {
+      for (final entry in summary.documents)
+        if (!readingDocuments.contains(entry.document.id) &&
+            readingPublications.contains(entry.publication.id))
+          entry.publication.id,
+    };
     Size? workspaceViewport;
     late SeriesBackgroundPreviewBuilder buildBackgroundPreview;
     final manageBackground = onManageSeriesBackground == null
@@ -378,6 +406,7 @@ class SeriesDetailScreen extends StatelessWidget {
       required bool cinematic,
       required bool compact,
     }) {
+      final headerSummary = cinematic ? readingSummary : summary;
       final description = summary.series.description?.trim() ?? '';
       final showSynopsis =
           description.isNotEmpty &&
@@ -385,7 +414,9 @@ class SeriesDetailScreen extends StatelessWidget {
               SeriesInfoPosition.hidden;
       return SeriesDetailHeader(
         headlineSize: cinematic ? (compact ? 26 : 30) : null,
-        metadataSummary: cinematic ? _readingMetadata(context) : null,
+        metadataSummary: cinematic
+            ? _readingMetadata(context, readingSummary)
+            : null,
         iconOnlySecondaryActions: cinematic,
         synopsis: cinematic && showSynopsis
             ? SeriesSynopsis(
@@ -394,14 +425,20 @@ class SeriesDetailScreen extends StatelessWidget {
                 showTitle: false,
               )
             : null,
-        readingContext: cinematic ? _lastRead(context) : null,
+        readingContext: cinematic
+            ? _lastRead(context, readingSummary, edition: readingEdition)
+            : null,
         wantToRead: wantToRead,
         onToggleWantToRead: onToggleWantToRead,
-        summary: summary,
-        onContinue: onContinue,
-        onStart: summary.publications.isEmpty
+        summary: headerSummary,
+        onContinue: cinematic
+            ? readingSummary.lastRead == null
+                  ? null
+                  : () => onOpen(readingSummary.lastRead!)
+            : onContinue,
+        onStart: headerSummary.publications.isEmpty
             ? null
-            : () => onOpen(firstSeriesEntry(summary)),
+            : () => onOpen(firstSeriesEntry(headerSummary)),
         fileAvailability: fileAvailability,
         discovery: discovery,
         onContextMenu: showContextMenu,
@@ -411,7 +448,7 @@ class SeriesDetailScreen extends StatelessWidget {
 
     Widget readingHero(Widget header, {bool cachedOnly = false}) =>
         SeriesCinematicHero(
-          summary: summary,
+          summary: readingSummary,
           covers: covers,
           coverRefresh: coverRefresh,
           header: header,
@@ -424,7 +461,7 @@ class SeriesDetailScreen extends StatelessWidget {
       Uint8List? bytes,
       bool cachedOnly = false,
     }) => SeriesReadingBackdrop(
-      summary: summary,
+      summary: readingSummary,
       covers: covers,
       coverRefresh: coverRefresh,
       backgroundSelection: selection,
@@ -514,8 +551,10 @@ class SeriesDetailScreen extends StatelessWidget {
       required bool workspace,
       ValueChanged<SeriesWorkspacePage>? onSelected,
     }) {
-      final documents = [...filteredDocuments]
-        ..sort((a, b) => compareSeriesVolumes(sort, a, b));
+      final documents = [
+        ...readingHome ? readingSummary.documents : filteredDocuments,
+      ]..sort((a, b) => compareSeriesVolumes(sort, a, b));
+      final scopeKey = readingHome ? readingEdition?.key : editionFilter;
       final preferences = appPreferences.value;
       final cinematic = readingHome;
       final groups = groupSeriesVolumes(
@@ -606,7 +645,7 @@ class SeriesDetailScreen extends StatelessWidget {
                   ),
           );
           final volumes = SeriesVolumeSelection(
-            key: ValueKey((summary.series.id, editionFilter)),
+            key: ValueKey((summary.series.id, scopeKey)),
             documents: documents,
             selectAllLabel: editionFilter.isAll ? '全选' : '全选筛选结果',
             onRename: onRenameVolumes,
@@ -624,6 +663,9 @@ class SeriesDetailScreen extends StatelessWidget {
                     activeGroup,
                     selection,
                     readingHome: readingHome,
+                    readingEditions: readingEditions,
+                    readingEdition: readingEdition,
+                    preferredReadingEdition: preferredReadingEdition,
                     onManageResources: onSelected == null
                         ? null
                         : () => onSelected(SeriesWorkspacePage.resources),
@@ -637,13 +679,13 @@ class SeriesDetailScreen extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            summary.documents.isEmpty
+                            readingHome || summary.documents.isEmpty
                                 ? '这部作品暂无登记文件。'
                                 : editionFilter.tags.length > 1
                                 ? '没有同时符合所选标签的卷册。'
                                 : '「${editionFilter.label}」中暂无文件。',
                           ),
-                          if (!editionFilter.isAll)
+                          if (!readingHome && !editionFilter.isAll)
                             TextButton(
                               onPressed: () => onEditionFilterChanged(
                                 const SeriesEditionFilter.all(),
@@ -670,7 +712,7 @@ class SeriesDetailScreen extends StatelessWidget {
                           child: SeriesVolumeRail(
                             key: ValueKey((
                               summary.series.id,
-                              editionFilter,
+                              scopeKey,
                               visibleDocuments.first.document.id,
                             )),
                             itemCount: visibleDocuments.length,
@@ -685,6 +727,11 @@ class SeriesDetailScreen extends StatelessWidget {
                               visibleDocuments[index],
                               selection,
                               readingHome: readingHome,
+                              readingSummary: readingSummary,
+                              hasHiddenReadingVersions:
+                                  readingHiddenPublications.contains(
+                                    visibleDocuments[index].publication.id,
+                                  ),
                             ),
                           ),
                         );
@@ -1160,7 +1207,7 @@ class SeriesDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget _readingMetadata(BuildContext context) {
+  Widget _readingMetadata(BuildContext context, SeriesSummary readingSummary) {
     final preferences = appPreferences.value;
     final model = discovery;
     final metadata = model?.store.metadata(summary.series.id.value);
@@ -1180,17 +1227,16 @@ class SeriesDetailScreen extends StatelessWidget {
         if (metadata?['tags'] case final List values)
           ...values.whereType<String>(),
     };
-    final volumeCount = seriesVolumeCount(
-      summary,
-      preferences.seriesVolumeCountMode,
-    );
+    final volumeCount = readingSummary.publicationCount;
+    final fileCount = readingSummary.documents.length;
+    final localFileCount = readingSummary.documents
+        .where((entry) => storage.availableLocal.contains(entry.document.id))
+        .length;
     final facts = [
       if (year != null) '$year 年',
       if (volumeCount > 0) '馆藏 $volumeCount 卷',
-      if (resourceOverview.fileCount != volumeCount)
-        '${resourceOverview.fileCount} 个资源',
-      if (resourceOverview.localFileCount > 0)
-        '${resourceOverview.localFileCount} 个本机可读',
+      if (fileCount != volumeCount) '$fileCount 个资源',
+      if (localFileCount > 0) '$localFileCount 个本机可读',
     ];
     final palette = CNPalette.of(context);
     return Column(
@@ -1241,18 +1287,22 @@ class SeriesDetailScreen extends StatelessWidget {
     );
   }
 
-  Widget? _lastRead(BuildContext context) {
-    final entry = summary.lastRead;
+  Widget? _lastRead(
+    BuildContext context,
+    SeriesSummary readingSummary, {
+    SeriesReadingEdition? edition,
+  }) {
+    final entry = readingSummary.lastRead;
     final date = entry?.progress?.updatedAt.toLocal();
     if (entry == null || date == null) return null;
     final time = MaterialLocalizations.of(context).formatTimeOfDay(
       TimeOfDay.fromDateTime(date),
       alwaysUse24HourFormat: true,
     );
-    final edition = editionIdentityLabel(entry);
+    final editionLabel = edition?.isUnlabelled == false ? edition?.label : null;
     final label =
         '上次阅读 ${date.month} 月 ${date.day} 日 $time'
-        '${edition == null ? '' : ' · $edition'}';
+        '${editionLabel == null ? '' : ' · $editionLabel'}';
     final color = CNPalette.of(context).textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1284,6 +1334,8 @@ class SeriesDetailScreen extends StatelessWidget {
     LibraryEntry entry,
     SeriesVolumeSelectionControls selection, {
     required bool readingHome,
+    SeriesSummary? readingSummary,
+    bool hasHiddenReadingVersions = false,
   }) {
     final layout = _volumeLayout(readingHome);
     final id = entry.document.id;
@@ -1301,11 +1353,12 @@ class SeriesDetailScreen extends StatelessWidget {
     final row = SeriesVolumeRow(
       layout: layout,
       showGalleryTitle: readingHome,
-      highlightCover: readingHome && id == summary.lastRead?.document.id,
+      highlightCover:
+          readingHome && id == readingSummary?.lastRead?.document.id,
       readingStyle: appPreferences.value.volumeReadingStyle,
-      hasHiddenPublicationVersions: hiddenVersionPublications.contains(
-        entry.publication.id,
-      ),
+      hasHiddenPublicationVersions:
+          hasHiddenReadingVersions ||
+          hiddenVersionPublications.contains(entry.publication.id),
       onFolderSettings: onFolderSettingsVolume == null
           ? null
           : () => onFolderSettingsVolume!(entry),
@@ -1339,7 +1392,13 @@ class SeriesDetailScreen extends StatelessWidget {
       onOpen: () => onOpen(entry),
       selected: fileSelection.selected,
       onToggleSelection: fileSelection.onToggle,
-      onShowChapters: onShowChapters == null || !supportsSeriesChapters(entry)
+      onShowChapters: !supportsSeriesChapters(entry)
+          ? null
+          : readingHome
+          ? onShowReadingChapters == null || readingSummary == null
+                ? null
+                : () => onShowReadingChapters!(entry, readingSummary)
+          : onShowChapters == null
           ? null
           : () => onShowChapters!(entry),
       onBookShelves: () => onBookShelves(entry),
@@ -1394,6 +1453,9 @@ class SeriesDetailScreen extends StatelessWidget {
     int activeGroup,
     SeriesVolumeSelectionControls selection, {
     required bool readingHome,
+    List<SeriesReadingEdition> readingEditions = const [],
+    SeriesReadingEdition? readingEdition,
+    String? preferredReadingEdition,
     VoidCallback? onManageResources,
   }) {
     final palette = CNPalette.of(context);
@@ -1421,41 +1483,68 @@ class SeriesDetailScreen extends StatelessWidget {
     );
 
     if (readingHome) {
-      final range = [
-        if (groups.length > 1) groups[activeGroup].label,
-        if (!editionFilter.isAll) editionFilter.label,
-      ];
+      final range = [if (groups.length > 1) groups[activeGroup].label];
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Expanded(
-              child: Wrap(
+            Row(
+              children: [
+                heading,
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SeriesReadingEditionMenu(
+                      editions: readingEditions,
+                      selected: readingEdition,
+                      preferredKey: preferredReadingEdition,
+                      onChanged: (key) => _saveDisplaySetting(
+                        context,
+                        () => appPreferences.setSeriesReadingEdition(
+                          summary.series.id.value,
+                          key,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (onManageResources != null)
+                  TextButton(
+                    onPressed: onManageResources,
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.accent,
+                      minimumSize: Size(0, touch ? 44 : 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    child: const Text('全部卷册'),
+                  ),
+              ],
+            ),
+            if (range.isNotEmpty)
+              Wrap(
                 spacing: 10,
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  heading,
-                  if (range.isNotEmpty)
-                    Text(
-                      range.join(' · '),
-                      key: const ValueKey('series-cinematic-page-range'),
-                      style: CNTypography.caption.copyWith(
-                        color: palette.textSecondary,
-                      ),
+                  Text(
+                    range.join(' · '),
+                    key: const ValueKey('series-cinematic-page-range'),
+                    style: CNTypography.caption.copyWith(
+                      color: palette.textSecondary,
                     ),
+                  ),
                 ],
               ),
-            ),
-            if (onManageResources != null)
-              TextButton(
-                onPressed: onManageResources,
-                style: TextButton.styleFrom(
-                  foregroundColor: palette.accent,
-                  minimumSize: Size(0, touch ? 44 : 32),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+            if (preferredReadingEdition != null &&
+                readingEdition?.key != preferredReadingEdition)
+              Text(
+                '原选版本当前不可用，暂显示${readingEdition?.label ?? '可用版本'}。',
+                key: const ValueKey('series-reading-edition-fallback'),
+                style: CNTypography.caption.copyWith(
+                  color: palette.textSecondary,
                 ),
-                child: const Text('全部卷册'),
               ),
           ],
         ),
