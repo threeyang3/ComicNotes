@@ -986,6 +986,141 @@ void main() {
   );
 
   test(
+    'browse and companion callers share pagination without caching absence',
+    () async {
+      final fixture = _Fixture();
+      addTearDown(fixture.close);
+      final started = Completer<void>();
+      final release = Completer<void>();
+      fixture.sortReply = () {
+        final page = fixture.requests.last.uri.queryParameters['_page'];
+        final payload = {
+          'code': 0,
+          'data': {
+            'list': page == '1'
+                ? [_directory('other-folder', '其他文件夹')]
+                : [fixture.row],
+          },
+          'metadata': {'_total': 2},
+        };
+        if (page != '1') return _json(payload);
+        if (!started.isCompleted) started.complete();
+        return _heldJson(payload, release.future);
+      };
+      final companion = fixture.source.siblingWithSuffix(
+        QuarkLocator.file(_fid),
+        '.mangatag.json',
+      );
+      await started.future;
+      final cancellation = CancellationController();
+      final rejected = expectLater(
+        fixture.source.list(
+          QuarkLocator.root,
+          cancellation: cancellation.token,
+        ),
+        _sourceFailure(SourceErrorKind.cancelled),
+      );
+      final browsing = fixture.source.list(QuarkLocator.root);
+      await Future<void>.delayed(Duration.zero);
+      final firstPageRequests = fixture.requests
+          .where((request) => request.uri.path.endsWith('/file/sort'))
+          .toList();
+      cancellation.cancel();
+      await rejected;
+      final survivors = firstPageRequests
+          .where((request) => !request.cancellation.isCancelled)
+          .length;
+      release.complete();
+      expect(await browsing, hasLength(2));
+      expect(await companion, isNull);
+      expect(firstPageRequests, hasLength(1));
+      expect(survivors, 1);
+      expect(
+        fixture.requests
+            .where((request) => request.uri.path.endsWith('/file/sort'))
+            .map((request) => request.uri.queryParameters['_page']),
+        ['1', '2'],
+      );
+
+      fixture
+        ..sortReply = null
+        ..pages = [
+          [
+            fixture.row,
+            {
+              ...fixture.row,
+              'fid': 'new-sidecar',
+              'file_name': '${fixture.row['file_name']}.mangatag.json',
+            },
+          ],
+        ];
+      expect(
+        await fixture.source.siblingWithSuffix(
+          QuarkLocator.file(_fid),
+          '.mangatag.json',
+        ),
+        QuarkLocator.file('new-sidecar'),
+        reason: 'Unchanged comic metadata does not prove companion absence',
+      );
+      expect(
+        fixture.requests.where(
+          (request) => request.uri.path.endsWith('/file/sort'),
+        ),
+        hasLength(3),
+      );
+    },
+  );
+
+  test('last directory waiter cancels IO and retry starts fresh', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    addTearDown(() {
+      if (!release.isCompleted) release.complete();
+    });
+    fixture.sortReply = () {
+      if (!started.isCompleted) started.complete();
+      return _heldJson({
+        'code': 0,
+        'data': {'list': []},
+        'metadata': {'_total': 0},
+      }, release.future);
+    };
+    final cancellation = CancellationController();
+    final rejected = expectLater(
+      fixture.source.list(QuarkLocator.root, cancellation: cancellation.token),
+      _sourceFailure(SourceErrorKind.cancelled),
+    );
+    await started.future;
+    final request = fixture.requests.single;
+    cancellation.cancel();
+    await rejected;
+    expect(request.cancellation.isCancelled, isTrue);
+    fixture.sortReply = null;
+    expect(await fixture.source.list(QuarkLocator.root), hasLength(1));
+    expect(fixture.requests, hasLength(2));
+    release.complete();
+  });
+
+  test('failed shared directory scan is not retained', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.close);
+    fixture.sortReply = () => _json({}, statusCode: 503);
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        expectLater(
+          fixture.source.list(QuarkLocator.root),
+          _sourceFailure(SourceErrorKind.unavailable),
+        ),
+    ]);
+    expect(fixture.requests, hasLength(1));
+    fixture.sortReply = null;
+    expect(await fixture.source.list(QuarkLocator.root), hasLength(1));
+    expect(fixture.requests, hasLength(2));
+  });
+
+  test(
     'last metadata waiter cancels IO and a later caller starts fresh',
     () async {
       final fixture = _Fixture();

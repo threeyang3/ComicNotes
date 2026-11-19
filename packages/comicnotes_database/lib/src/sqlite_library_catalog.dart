@@ -14,6 +14,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'personal_data_store.dart';
 import 'editorial_model.dart';
 import 'library_chapter_directory.dart';
 import 'library_remote_reference.dart';
@@ -43,12 +44,17 @@ class SqliteLibraryCatalog
         LibraryDocumentAliases,
         DocumentChapterCacheStore,
         LibraryRemarksStore {
-  SqliteLibraryCatalog(Database database) : _database = database {
+  SqliteLibraryCatalog(
+    Database database, {
+    SqlitePersonalDataStore? personalData,
+  }) : _database = database,
+       _personalData = personalData {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
   }
 
   final Database _database;
+  final SqlitePersonalDataStore? _personalData;
 
   /// Subscribe only while a collection view needs a reusable browse snapshot.
   LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
@@ -59,8 +65,14 @@ class SqliteLibraryCatalog
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
 
   /// Created only when the reader explicitly opens its translation panel.
-  late final translations = SqliteTranslationStore(_database);
-  late final vocabulary = SqliteVocabularyStore(_database);
+  late final translations = SqliteTranslationStore(
+    _database,
+    personalData: _personalData,
+  );
+  late final vocabulary = SqliteVocabularyStore(
+    _database,
+    personalData: _personalData,
+  );
   late final onlineCatalogs = SqliteCatalogStore(
     _database,
     onLibraryChanged: organizationDidChange,
@@ -193,6 +205,31 @@ class SqliteLibraryCatalog
     ))
       row['peer_document_id'] as String: row['document_id'] as String,
   };
+
+  /// Resolves only a previously verified alias for semantic EPUB reading data.
+  /// The caller retains its original sync identity; this proof is for local
+  /// presentation and edits, never for matching by title or fingerprint alone.
+  DocumentId? lookupReadingDataAlias(
+    DocumentId peerDocument,
+    String fingerprint,
+  ) {
+    if (!_readingDataFingerprint.hasMatch(fingerprint)) return null;
+    final match = _database
+        .select(
+          '''SELECT d.id FROM library_synced_aliases a
+      JOIN documents d ON d.id=a.document_id
+      WHERE a.peer_document_id=? AND d.format='epub' AND d.fingerprint=?
+        AND NOT EXISTS (SELECT 1 FROM documents WHERE id=a.peer_document_id)
+        AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources
+          WHERE document_id IN (a.peer_document_id,d.id))''',
+          [peerDocument.value, fingerprint],
+        )
+        .firstOrNull;
+    return match == null ? null : DocumentId(match['id'] as String);
+  }
+
+  static final _readingDataFingerprint = RegExp(r'^epub-text-v1:[a-f0-9]{64}$');
 
   @override
   DocumentId? lookupDocumentAlias(DocumentId peerDocument) {

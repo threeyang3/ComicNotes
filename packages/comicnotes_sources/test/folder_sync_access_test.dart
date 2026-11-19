@@ -10,87 +10,138 @@ import 'package:test/test.dart';
 
 void main() {
   for (final incremental in [false, true]) {
-    test(
-      'exchanges file-backed snapshots (incremental=$incremental)',
-      () async {
-        final folder = await Directory.systemTemp.createTemp(
-          'manjian-sync-folder.',
+    test('exchanges file-backed snapshots (incremental=$incremental)', () async {
+      final folder = await Directory.systemTemp.createTemp(
+        'manjian-sync-folder.',
+      );
+      addTearDown(() => folder.delete(recursive: true));
+      await HttpOverrides.runZoned(() async {
+        final first = _source(folder, 'first');
+        final second = _source(folder, 'second');
+        addTearDown(first.dispose);
+        addTearDown(second.dispose);
+        final publisher = first.syncStorage(
+          WebDavStorageSource.root,
+          incremental: incremental,
         );
-        addTearDown(() => folder.delete(recursive: true));
-        await HttpOverrides.runZoned(
-          () async {
-            final first = _source(folder, 'first');
-            final second = _source(folder, 'second');
-            addTearDown(first.dispose);
-            addTearDown(second.dispose);
-            final publisher = first.syncStorage(
-              WebDavStorageSource.root,
-              incremental: incremental,
-            );
-            final receiver = second.syncStorage(
-              WebDavStorageSource.root,
-              incremental: incremental,
-            );
-            await publisher.ensureDirectories();
-            await receiver.ensureDirectories();
-
-            const manifest =
-                'manjian-progress-10000000-0101-4040-8080-111111111111.json';
-            expect(await receiver.readManifest(manifest), isNull);
-            final firstVersion = Uint8List.fromList(
-              utf8.encode('{"note":"first"}'),
-            );
-            final secondVersion = Uint8List.fromList(
-              utf8.encode('{"note":"second"}'),
-            );
-            await publisher.writeManifest(manifest, firstVersion);
-            expect(await receiver.listManifests(), [manifest]);
-            expect(await receiver.readManifest(manifest), firstVersion);
-            await publisher.writeManifest(
-              manifest,
-              secondVersion,
-              replaceExisting: true,
-            );
-            expect(await receiver.readManifest(manifest), secondVersion);
-
-            final screenshot = Uint8List.fromList([1, 2, 3, 4, 5]);
-            final digest = sha256.convert(screenshot).toString();
-            await receiver.writeImage(digest, screenshot);
-            expect(await publisher.readImage(digest), screenshot);
-            final directory = p.join(
-              folder.path,
-              incremental
-                  ? WebDavSyncStorage.incrementalDirectoryName
-                  : WebDavSyncStorage.compatibleDirectoryName,
-            );
-            final asset = File(p.join(directory, 'images', '$digest.png'));
-            expect(await asset.readAsBytes(), screenshot);
-            await asset.writeAsBytes([9]);
-            await expectLater(
-              publisher.readImage(digest),
-              throwsA(
-                isA<SourceException>().having(
-                  (error) => error.kind,
-                  'kind',
-                  SourceErrorKind.integrity,
-                ),
-              ),
-            );
-            expect(
-              await Directory(directory)
-                  .list(recursive: true)
-                  .where(
-                    (entity) =>
-                        p.basename(entity.path).startsWith('manjian-pending-'),
-                  )
-                  .isEmpty,
-              isTrue,
-            );
-          },
-          createHttpClient: (_) => fail('Folder sync created an HTTP client.'),
+        final receiver = second.syncStorage(
+          WebDavStorageSource.root,
+          incremental: incremental,
         );
-      },
-    );
+        await publisher.ensureDirectories();
+        await receiver.ensureDirectories();
+
+        const manifest =
+            'manjian-progress-10000000-0101-4040-8080-111111111111.json';
+        expect(await receiver.readManifest(manifest), isNull);
+        final firstVersion = Uint8List.fromList(
+          utf8.encode('{"note":"first"}'),
+        );
+        final secondVersion = Uint8List.fromList(
+          utf8.encode('{"note":"second"}'),
+        );
+        await publisher.writeManifest(manifest, firstVersion);
+        expect(await receiver.listManifests(), [manifest]);
+        expect(await receiver.readManifest(manifest), firstVersion);
+        await publisher.writeManifest(
+          manifest,
+          secondVersion,
+          replaceExisting: true,
+        );
+        expect(await receiver.readManifest(manifest), secondVersion);
+
+        const readingData =
+            'manjian-reading-data-10000000-0101-4040-8080-111111111111.json';
+        await publisher.writeReadingDataManifest(readingData, firstVersion);
+        final listed = await receiver.listSyncManifests();
+        expect(listed.library, [manifest]);
+        expect(listed.readingData, [readingData]);
+        expect(
+          await receiver.readReadingDataManifest(readingData),
+          firstVersion,
+        );
+        await publisher.writeReadingDataManifest(
+          readingData,
+          secondVersion,
+          replaceExisting: true,
+        );
+        expect(
+          await receiver.readReadingDataManifest(readingData),
+          secondVersion,
+        );
+        expect(() => receiver.readManifest(readingData), throwsArgumentError);
+        expect(
+          () => receiver.readReadingDataManifest(manifest),
+          throwsArgumentError,
+        );
+
+        const personalData =
+            'manjian-personal-data-10000000-0101-4040-8080-111111111111.json';
+        await publisher.writePersonalDataManifest(personalData, firstVersion);
+        expect((await receiver.listSyncManifests()).personalData, [
+          personalData,
+        ]);
+        expect(
+          await receiver.readPersonalDataManifest(personalData),
+          firstVersion,
+        );
+        await publisher.writePersonalDataManifest(
+          personalData,
+          secondVersion,
+          replaceExisting: true,
+        );
+        expect(
+          await receiver.readPersonalDataManifest(personalData),
+          secondVersion,
+        );
+        expect(() => receiver.readManifest(personalData), throwsArgumentError);
+        expect(
+          () => receiver.readPersonalDataManifest(readingData),
+          throwsArgumentError,
+        );
+        expect(
+          () => receiver.writePersonalDataManifest(
+            '../$personalData',
+            firstVersion,
+          ),
+          throwsArgumentError,
+        );
+
+        final screenshot = Uint8List.fromList([1, 2, 3, 4, 5]);
+        final digest = sha256.convert(screenshot).toString();
+        await receiver.writeImage(digest, screenshot);
+        expect(await publisher.readImage(digest), screenshot);
+        final directory = p.join(
+          folder.path,
+          incremental
+              ? WebDavSyncStorage.incrementalDirectoryName
+              : WebDavSyncStorage.compatibleDirectoryName,
+        );
+        final asset = File(p.join(directory, 'images', '$digest.png'));
+        expect(await asset.readAsBytes(), screenshot);
+        await asset.writeAsBytes([9]);
+        await expectLater(
+          publisher.readImage(digest),
+          throwsA(
+            isA<SourceException>().having(
+              (error) => error.kind,
+              'kind',
+              SourceErrorKind.integrity,
+            ),
+          ),
+        );
+        expect(
+          await Directory(directory)
+              .list(recursive: true)
+              .where(
+                (entity) =>
+                    p.basename(entity.path).startsWith('manjian-pending-'),
+              )
+              .isEmpty,
+          isTrue,
+        );
+      }, createHttpClient: (_) => fail('Folder sync created an HTTP client.'));
+    });
   }
 
   test('keeps access failures distinct from a missing manifest', () async {

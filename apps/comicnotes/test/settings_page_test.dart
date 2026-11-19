@@ -14,6 +14,8 @@ import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes/features/sync/icloud_drive_sync.dart';
+import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
+import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -713,6 +715,10 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
 
 class _ICloudPanelModel extends ChangeNotifier
     implements ICloudDriveSyncController {
+  @override
+  EpubStudySyncData? get readingData => null;
+  @override
+  PersonalDataSyncData? get personalData => null;
   @override
   int get libraryRevision => 0;
   @override

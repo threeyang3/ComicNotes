@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/directory_access.dart';
 import 'note_controls.dart';
 import 'note_editor.dart';
 import 'note_export_service.dart';
@@ -22,66 +22,72 @@ Future<NotePublicationResult?> showNotePublication(
   required Map<String, String> sourceTitles,
   String? linkedPath,
 }) async {
-  // Selecting the parent grants access to the note, its sibling temporary
-  // file, and relative image directory in the macOS sandbox for this run.
-  final directory = await getDirectoryPath(
+  // Keep the selected parent's grant through preview and publication, including
+  // sibling temporary files and relative images in an iPad File Provider.
+  final access = await DirectoryAccess.pick(
     initialDirectory: linkedPath == null ? null : p.dirname(linkedPath),
     confirmButtonText: '授权此文件夹',
   );
-  if (directory == null || !context.mounted) return null;
+  if (access == null) return null;
+  try {
+    if (!context.mounted) return null;
+    final directory = access.path;
 
-  final files = await Directory(directory)
-      .list(followLinks: false)
-      .where(
-        (entry) =>
-            entry is File && p.extension(entry.path).toLowerCase() == '.md',
-      )
-      .map((entry) => entry.path)
-      .toList();
-  files.sort(
-    (a, b) =>
-        p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase()),
-  );
-  if (!context.mounted) return null;
-  final choice = await _chooseNote(
-    context,
-    title: scopeTitle,
-    linkedPath: linkedPath,
-    files: files,
-    exportScope: exportScope,
-  );
-  if (choice == null || !context.mounted) return null;
-  final create = choice.isEmpty;
-  final String path;
-  if (create) {
-    final name = await _newFilename(context, scopeTitle);
-    if (name == null || !context.mounted) return null;
-    path = p.join(directory, name);
-  } else {
-    path = choice;
+    final files = await Directory(directory)
+        .list(followLinks: false)
+        .where(
+          (entry) =>
+              entry is File && p.extension(entry.path).toLowerCase() == '.md',
+        )
+        .map((entry) => entry.path)
+        .toList();
+    files.sort(
+      (a, b) =>
+          p.basename(a).toLowerCase().compareTo(p.basename(b).toLowerCase()),
+    );
+    if (!context.mounted) return null;
+    final choice = await _chooseNote(
+      context,
+      title: scopeTitle,
+      linkedPath: linkedPath,
+      files: files,
+      exportScope: exportScope,
+    );
+    if (choice == null || !context.mounted) return null;
+    final create = choice.isEmpty;
+    final String path;
+    if (create) {
+      final name = await _newFilename(context, scopeTitle);
+      if (name == null || !context.mounted) return null;
+      path = p.join(directory, name);
+    } else {
+      path = choice;
+    }
+
+    Future<NotePublicationPreview> reload(List<Annotation> notes) =>
+        service.preview(
+          scopeKey: scopeKey,
+          path: path,
+          directory: directory,
+          create: create,
+          annotations: notes,
+          sourceTitles: sourceTitles,
+        );
+
+    final preview = await reload(annotations);
+    if (!context.mounted) return null;
+    return await showDialog<NotePublicationResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PublicationPreviewSheet(
+        service: service,
+        preview: preview,
+        reload: reload,
+      ),
+    );
+  } finally {
+    await access.close();
   }
-
-  Future<NotePublicationPreview> reload(List<Annotation> notes) =>
-      service.preview(
-        scopeKey: scopeKey,
-        path: path,
-        directory: directory,
-        create: create,
-        annotations: notes,
-        sourceTitles: sourceTitles,
-      );
-
-  final preview = await reload(annotations);
-  if (!context.mounted) return null;
-  return showDialog<NotePublicationResult>(
-    context: context,
-    barrierDismissible: false,
-    builder: (_) => _PublicationPreviewSheet(
-      service: service,
-      preview: preview,
-      reload: reload,
-    ),
-  );
 }
 
 Future<String?> _chooseNote(

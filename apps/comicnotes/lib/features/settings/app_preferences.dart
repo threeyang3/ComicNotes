@@ -136,6 +136,7 @@ class AppPreferences {
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
+    this.libraryListView = false,
     this.libraryCoverWidth = 160,
     this.mediaLibraryCoverWidth = 160,
     this.hiddenMediaLibraryCardFields = const {},
@@ -145,6 +146,7 @@ class AppPreferences {
     this.homeProgressStyle = HomeProgressStyle.bar,
     this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
     this.seriesDetailStyle = SeriesDetailStyle.classic,
+    this.seriesReadingEditions = const {},
     this.seriesVolumesPerPage = 10,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     SeriesVolumeLayout seriesCinematicVolumeLayout =
@@ -186,6 +188,7 @@ class AppPreferences {
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
   final bool showPublicationStatusOnCovers;
+  final bool libraryListView;
   static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
   static const seriesPageSizes = [10, 20, 50, 100];
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
@@ -201,6 +204,7 @@ class AppPreferences {
   final HomeProgressStyle homeProgressStyle;
   final SeriesVolumeCountMode seriesVolumeCountMode;
   final SeriesDetailStyle seriesDetailStyle;
+  final Map<String, String> seriesReadingEditions;
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout seriesCinematicVolumeLayout;
@@ -236,6 +240,7 @@ class AppPreferences {
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
+    bool? libraryListView,
     double? libraryCoverWidth,
     double? mediaLibraryCoverWidth,
     Set<MediaLibraryCardField>? hiddenMediaLibraryCardFields,
@@ -245,6 +250,7 @@ class AppPreferences {
     HomeProgressStyle? homeProgressStyle,
     SeriesVolumeCountMode? seriesVolumeCountMode,
     SeriesDetailStyle? seriesDetailStyle,
+    Map<String, String>? seriesReadingEditions,
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? seriesCinematicVolumeLayout,
@@ -277,6 +283,7 @@ class AppPreferences {
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
+    libraryListView: libraryListView ?? this.libraryListView,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
     mediaLibraryCoverWidth:
         mediaLibraryCoverWidth ?? this.mediaLibraryCoverWidth,
@@ -288,6 +295,7 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle ?? this.homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
+    seriesReadingEditions: seriesReadingEditions ?? this.seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesCinematicVolumeLayout:
@@ -338,6 +346,7 @@ class AppPreferences {
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
+    libraryListView: libraryListView,
     libraryCoverWidth: libraryCoverWidth,
     mediaLibraryCoverWidth: mediaLibraryCoverWidth,
     hiddenMediaLibraryCardFields: hiddenMediaLibraryCardFields,
@@ -347,6 +356,7 @@ class AppPreferences {
     homeProgressStyle: homeProgressStyle,
     seriesVolumeCountMode: seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle,
+    seriesReadingEditions: seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesCinematicVolumeLayout: seriesCinematicVolumeLayout,
@@ -381,6 +391,9 @@ class AppPreferences {
   );
 
   factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
+    seriesReadingEditions: _readSeriesReadingEditions(
+      json['seriesReadingEditions'],
+    ),
     shortcuts: AppShortcut.fromJson(json['shortcuts']),
     theme:
         ThemeMode.values
@@ -422,6 +435,7 @@ class AppPreferences {
         : SeriesReadingStatusSource.local,
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
+    libraryListView: json['libraryListView'] == true,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
     mediaLibraryCoverWidth: _readCoverWidth(
       json.containsKey('mediaLibraryCoverWidth')
@@ -627,6 +641,36 @@ class AppPreferences {
         SeriesVolumeLayout.galleryLarge;
   }
 
+  static bool _validReadingEditionKey(Object? value) {
+    if (value is! String || value.length > 4096) return false;
+    try {
+      final labels = jsonDecode(value);
+      return labels is List &&
+          labels.length <= 32 &&
+          labels.every(
+            (label) =>
+                label is String &&
+                label.trim().isNotEmpty &&
+                label.length <= 512 &&
+                !RegExp(r'[\x00-\x1f\x7f]').hasMatch(label),
+          ) &&
+          jsonEncode(labels) == value;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static Map<String, String> _readSeriesReadingEditions(Object? value) =>
+      Map.unmodifiable({
+        if (value is Map)
+          for (final entry in value.entries)
+            if (entry.key is String &&
+                (entry.key as String).isNotEmpty &&
+                (entry.key as String).length <= 256 &&
+                _validReadingEditionKey(entry.value))
+              entry.key as String: entry.value as String,
+      });
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     if (shortcuts.isNotEmpty)
@@ -644,6 +688,7 @@ class AppPreferences {
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
+    'libraryListView': libraryListView,
     'libraryCoverWidth': libraryCoverWidth,
     'mediaLibraryCoverWidth': mediaLibraryCoverWidth,
     if (hiddenMediaLibraryCardFields.isNotEmpty)
@@ -657,6 +702,8 @@ class AppPreferences {
     'homeProgressStyle': homeProgressStyle.name,
     'seriesVolumeCountMode': seriesVolumeCountMode.name,
     'seriesDetailStyle': seriesDetailStyle.name,
+    if (seriesReadingEditions.isNotEmpty)
+      'seriesReadingEditions': seriesReadingEditions,
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesCinematicVolumeLayout': seriesCinematicVolumeLayout.name,
@@ -747,6 +794,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setLibraryListView(bool value) =>
+      _save(_value.copyWith(libraryListView: value));
   void setHomeLayout(HomeLayout value) =>
       _save(_value.copyWith(homeLayout: value));
   void setShowHomeComicTitles(bool value) =>
@@ -776,6 +825,19 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesVolumeCountMode: value));
   void setSeriesDetailStyle(SeriesDetailStyle value) =>
       _save(_value.copyWith(seriesDetailStyle: value));
+
+  void setSeriesReadingEdition(String seriesId, String? editionKey) {
+    if (seriesId.isEmpty ||
+        seriesId.length > 256 ||
+        (editionKey != null &&
+            !AppPreferences._validReadingEditionKey(editionKey))) {
+      throw ArgumentError('Invalid reading edition preference');
+    }
+    final next = {..._value.seriesReadingEditions}..remove(seriesId);
+    if (editionKey != null) next[seriesId] = editionKey;
+    _save(_value.copyWith(seriesReadingEditions: Map.unmodifiable(next)));
+  }
+
   void setSeriesCinematicVolumeLayout(SeriesVolumeLayout value) =>
       _save(_value.copyWith(seriesCinematicVolumeLayout: value));
   void setSeriesVolumesPerPage(int value) => _save(
@@ -881,6 +943,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
+        next.libraryListView == _value.libraryListView &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
         next.mediaLibraryCoverWidth == _value.mediaLibraryCoverWidth &&
         setEquals(
@@ -894,6 +957,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
         next.seriesDetailStyle == _value.seriesDetailStyle &&
+        mapEquals(next.seriesReadingEditions, _value.seriesReadingEditions) &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesCinematicVolumeLayout ==
             _value.seriesCinematicVolumeLayout &&

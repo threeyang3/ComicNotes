@@ -45,6 +45,7 @@ class SettingsPage extends StatefulWidget {
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
+    this.onThirdPartyLicenses,
     this.readStatuses,
     this.statusChanges,
     this.initialCategory = SettingsCategory.general,
@@ -64,6 +65,7 @@ class SettingsPage extends StatefulWidget {
       onAiTranslationSettings,
       onOpdsConnections;
   final VoidCallback? onLightNovelModule;
+  final VoidCallback? onThirdPartyLicenses;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -101,6 +103,7 @@ class _SettingsPageState extends State<SettingsPage>
     'fileAssociations': widget.onFileAssociations,
     'backup': widget.onBackup,
     'notes': widget.onNotes,
+    'thirdPartyLicenses': widget.onThirdPartyLicenses,
   };
 
   @override

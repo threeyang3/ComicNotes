@@ -10,8 +10,8 @@ import 'translation_settings.dart';
 import 'translation_settings_actions.dart';
 
 /// Shared selection workflow for EPUB, the image reader and editorial OCR.
-/// Page/EPUB provenance is written only to the local vocabulary database; it
-/// is never included in a translation or explanation request.
+/// Page/EPUB provenance accompanies an explicitly saved vocabulary entry. It is
+/// never included in a translation or explanation request.
 Future<void> showReadingStudyDialog(
   BuildContext context, {
   required String text,
@@ -22,6 +22,7 @@ Future<void> showReadingStudyDialog(
   String? pageId,
   int? pageIndex,
   NormalizedRect? region,
+  String? pageDigest,
   VocabularyTextSource? textSource,
   bool addOnly = false,
   bool allowParagraph = false,
@@ -98,6 +99,8 @@ Future<void> showReadingStudyDialog(
           context: request.context,
           documentId: documentId,
           pageId: pageId,
+          pageDigest: pageDigest,
+          region: region,
           textSource: textSource,
         );
         vocabulary.add(
@@ -114,6 +117,7 @@ Future<void> showReadingStudyDialog(
           pageId: pageId,
           pageIndex: pageIndex,
           region: region,
+          pageDigest: pageDigest,
           textSource: textSource,
         );
         return existing == null

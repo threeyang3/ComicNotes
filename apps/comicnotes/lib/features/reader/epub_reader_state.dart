@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 
+import '../sync/reading_data_versions.dart';
+
 /// System-font preferences passed directly to the on-demand EPUB renderer.
 class EpubReaderSettings {
   const EpubReaderSettings({
@@ -197,7 +199,9 @@ class EpubReaderStateStore {
   EpubReaderStateStore({
     Object? json,
     void Function(Map<String, Object?> snapshot)? onPersist,
-  }) : _onPersist = onPersist {
+    DateTime Function()? clock,
+  }) : _onPersist = onPersist,
+       _clock = clock ?? DateTime.now {
     restore(json);
   }
 
@@ -206,6 +210,23 @@ class EpubReaderStateStore {
   static const maximumBookmarks = 2048;
 
   final void Function(Map<String, Object?> snapshot)? _onPersist;
+  final DateTime Function() _clock;
+  final _listeners = <void Function()>{};
+  ReadingDataVersions _sync = ReadingDataVersions.bootstrap(const []);
+  String? _syncError;
+  Object? _unreadSync;
+
+  /// A presentation bridge supplied by the owning catalog. It may return a
+  /// different ID only for an existing verified alias with the same fingerprint.
+  /// Stored/synced identities remain untouched.
+  String Function(String documentId, String fingerprint)? resolveLocalDocument;
+
+  String? get syncError => _syncError;
+  Object get syncVersionToken => _sync;
+  Iterable<ReadingDataVersion> get syncVersions => _sync.versions;
+  List<List<ReadingDataVersion>> get syncConflicts => _sync.conflicts;
+  void addListener(void Function() listener) => _listeners.add(listener);
+  void removeListener(void Function() listener) => _listeners.remove(listener);
   EpubReaderSettings _settings = const EpubReaderSettings();
   LinkedHashMap<String, _EpubDocumentState> _documents = LinkedHashMap();
 
@@ -216,6 +237,9 @@ class EpubReaderStateStore {
   void restore(Object? value) {
     _settings = const EpubReaderSettings();
     _documents = LinkedHashMap();
+    _sync = ReadingDataVersions.bootstrap(const []);
+    _syncError = null;
+    _unreadSync = null;
     if (value is! Map || value['version'] != 1) return;
     _settings = EpubReaderSettings.fromJson(value['settings']);
     final rows = value['documents'];
@@ -250,15 +274,83 @@ class EpubReaderStateStore {
         bookmarks: bookmarks,
       );
     }
+    _sync = ReadingDataVersions.bootstrap(_syncValues(_documents));
+    if (value['readingSync'] case final Object raw) {
+      try {
+        final restored = ReadingDataVersions.fromLocalJson(
+          raw,
+          _syncValues(_documents),
+        );
+        for (final row in restored.versions) {
+          validateSyncVersion(row);
+        }
+        _sync = restored;
+      } on FormatException {
+        _syncError = 'EPUB 同步修订无法读取，已保留原资料，请先恢复有效备份。';
+        _unreadSync = raw;
+      }
+    }
   }
 
   EpubReaderLocation? locationFor(String documentId, String fingerprint) =>
-      _documents[_key(documentId, fingerprint)]?.location;
+      _readingRecord(documentId, fingerprint)?.location;
 
   List<EpubReaderBookmark> bookmarksFor(
     String documentId,
     String fingerprint,
-  ) => _documents[_key(documentId, fingerprint)]?.bookmarks ?? const [];
+  ) => List.unmodifiable([
+    for (final row in _readingDocuments(documentId, fingerprint))
+      ...row.bookmarks,
+  ]);
+
+  Iterable<_EpubDocumentState> _readingDocuments(
+    String id,
+    String fingerprint,
+  ) sync* {
+    for (final row in _documents.values) {
+      if (row.fingerprint == fingerprint &&
+          (row.documentId == id ||
+              resolveLocalDocument?.call(row.documentId, fingerprint) == id)) {
+        yield row;
+      }
+    }
+  }
+
+  _EpubDocumentState? _readingRecord(String id, String fingerprint) {
+    final matches = _readingDocuments(
+      id,
+      fingerprint,
+    ).where((row) => row.location != null).toList();
+    matches.sort((a, b) {
+      DateTime time(_EpubDocumentState row) =>
+          _sync
+              .selectedFor(
+                ReadingDataIdentity(
+                  'epub-location',
+                  row.documentId,
+                  row.fingerprint,
+                  'location',
+                ).key,
+              )
+              ?.updatedAt ??
+          DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      final comparison = time(b).compareTo(time(a));
+      return comparison == 0
+          ? a.documentId.compareTo(b.documentId)
+          : comparison;
+    });
+    return matches.firstOrNull;
+  }
+
+  _EpubDocumentState? _bookmarkRecord(
+    String id,
+    String fingerprint,
+    String bookmarkId,
+  ) => _readingDocuments(id, fingerprint)
+      .where(
+        (row) => row.bookmarks.any((bookmark) => bookmark.id == bookmarkId),
+      )
+      .firstOrNull;
 
   void saveSettings(EpubReaderSettings value) {
     final sanitized = EpubReaderSettings.fromJson(value.toJson());
@@ -272,7 +364,9 @@ class EpubReaderStateStore {
     EpubReaderLocation location,
   ) {
     final safe = _requireLocation(location);
-    final current = _record(documentId, fingerprint);
+    final current =
+        _readingRecord(documentId, fingerprint) ??
+        _record(documentId, fingerprint);
     if (current.location == safe) return;
     _saveRecord(current.copyWith(location: safe));
   }
@@ -286,7 +380,7 @@ class EpubReaderStateStore {
     final safe = _requireLocation(location);
     final current = _record(documentId, fingerprint);
     // Repeated taps at one semantic location do not create duplicate bookmarks.
-    for (final bookmark in current.bookmarks) {
+    for (final bookmark in bookmarksFor(documentId, fingerprint)) {
       if (bookmark.location.displayTarget == safe.displayTarget) {
         return bookmark;
       }
@@ -303,7 +397,7 @@ class EpubReaderStateStore {
       id: generateUuidV4(),
       title: _bookmarkTitle(title, safe),
       location: safe,
-      createdAt: DateTime.now().toUtc(),
+      createdAt: _clock().toUtc(),
     );
     _saveRecord(current.copyWith(bookmarks: [...current.bookmarks, bookmark]));
     return bookmark;
@@ -314,7 +408,7 @@ class EpubReaderStateStore {
     String fingerprint,
     String bookmarkId,
   ) {
-    final current = _documents[_key(documentId, fingerprint)];
+    final current = _bookmarkRecord(documentId, fingerprint, bookmarkId);
     if (current == null) return;
     final next = current.bookmarks.where((b) => b.id != bookmarkId).toList();
     if (next.length == current.bookmarks.length) return;
@@ -327,7 +421,7 @@ class EpubReaderStateStore {
     String bookmarkId,
     String title,
   ) {
-    final current = _documents[_key(documentId, fingerprint)];
+    final current = _bookmarkRecord(documentId, fingerprint, bookmarkId);
     if (current == null) return;
     var changed = false;
     final bookmarks = current.bookmarks.map((bookmark) {
@@ -346,7 +440,141 @@ class EpubReaderStateStore {
     if (changed) _saveRecord(current.copyWith(bookmarks: bookmarks));
   }
 
-  Map<String, Object?> toJson() => _snapshot(_settings, _documents);
+  Map<String, Object?> toJson() => _snapshot(_settings, _documents, _sync);
+
+  static void validateSyncVersion(ReadingDataVersion row) {
+    final kind = row.identity.kind;
+    if (kind != 'epub-location' && kind != 'epub-bookmark') {
+      throw const FormatException('Unexpected EPUB sync data');
+    }
+    if (row.deleted) return;
+    if (kind == 'epub-location') {
+      final location = EpubReaderLocation.tryFromJson(row.value);
+      if (location == null ||
+          readingDataCanonical(location.toJson()) != row.contentKey) {
+        throw const FormatException('Invalid EPUB sync location');
+      }
+    } else {
+      final bookmark = EpubReaderBookmark.tryFromJson(row.value);
+      if (bookmark == null ||
+          bookmark.id != row.identity.id ||
+          readingDataCanonical(bookmark.toJson()) != row.contentKey) {
+        throw const FormatException('Invalid EPUB sync bookmark');
+      }
+    }
+  }
+
+  bool mergeSyncVersions(Iterable<ReadingDataVersion> incoming) =>
+      prepareSyncVersions(incoming)();
+
+  bool Function() prepareSyncVersions(Iterable<ReadingDataVersion> incoming) {
+    final rows = incoming.toList();
+    for (final row in rows) {
+      validateSyncVersion(row);
+    }
+    return _prepareSync(
+      _sync.capture(_syncValues(_documents), _clock()).merge(rows),
+    );
+  }
+
+  void resolveSyncConflict(String identityKey, String selectedKey) =>
+      _applySync(_sync.resolve(identityKey, selectedKey, _clock()));
+
+  bool _applySync(ReadingDataVersions merged) => _prepareSync(merged)();
+
+  bool Function() _prepareSync(ReadingDataVersions merged) {
+    if (_syncError != null) throw StateError(_syncError!);
+    final previous = _sync;
+    if (jsonEncode(merged.toJson()) == jsonEncode(previous.toJson())) {
+      return () => false;
+    }
+    final documents = <String, _EpubDocumentState>{};
+    final locations = <ReadingDataVersion>[];
+    var totalBookmarks = 0;
+    for (final row in merged.selected) {
+      if (row.deleted) continue;
+      if (row.identity.kind == 'epub-location') {
+        locations.add(row);
+        continue;
+      }
+      final identity = row.identity;
+      final key = _key(identity.documentId, identity.fingerprint);
+      final current =
+          documents[key] ??
+          _EpubDocumentState(
+            documentId: identity.documentId,
+            fingerprint: identity.fingerprint,
+          );
+      final mark = EpubReaderBookmark.tryFromJson(row.value)!;
+      if (++totalBookmarks > maximumBookmarks ||
+          current.bookmarks.length >= maximumBookmarksPerDocument) {
+        throw const FormatException('同步书签超过本机上限，未删除已有书签。');
+      }
+      documents[key] = current.copyWith(
+        bookmarks: [...current.bookmarks, mark],
+      );
+    }
+    if (documents.length > maximumDocuments) {
+      throw const FormatException('同步书签文档超过本机上限，未删除已有书签。');
+    }
+    locations.sort((a, b) {
+      final time = b.updatedAt.compareTo(a.updatedAt);
+      return time == 0 ? a.identity.key.compareTo(b.identity.key) : time;
+    });
+    final retained = <String>{};
+    for (final row in locations) {
+      final identity = row.identity;
+      final key = _key(identity.documentId, identity.fingerprint);
+      if (!documents.containsKey(key) && documents.length >= maximumDocuments) {
+        continue;
+      }
+      final current =
+          documents[key] ??
+          _EpubDocumentState(
+            documentId: identity.documentId,
+            fingerprint: identity.fingerprint,
+          );
+      documents[key] = current.copyWith(
+        location: EpubReaderLocation.tryFromJson(row.value),
+      );
+      retained.add(identity.key);
+    }
+    merged = merged.retainLocations(retained);
+    return () {
+      if (!identical(_sync, previous)) throw StateError('EPUB 阅读资料已更新，请重试同步。');
+      _commit(_settings, LinkedHashMap.of(documents), sync: merged);
+      return true;
+    };
+  }
+
+  static Iterable<ReadingDataValue> _syncValues(
+    Map<String, _EpubDocumentState> documents,
+  ) sync* {
+    for (final row in documents.values) {
+      if (row.location case final location?) {
+        yield (
+          identity: ReadingDataIdentity(
+            'epub-location',
+            row.documentId,
+            row.fingerprint,
+            'location',
+          ),
+          value: location.toJson(),
+        );
+      }
+      for (final bookmark in row.bookmarks) {
+        yield (
+          identity: ReadingDataIdentity(
+            'epub-bookmark',
+            row.documentId,
+            row.fingerprint,
+            bookmark.id,
+          ),
+          value: bookmark.toJson(),
+        );
+      }
+    }
+  }
 
   _EpubDocumentState _record(String id, String fingerprint) {
     if (!_validIdentifier(id) || !_validIdentifier(fingerprint)) {
@@ -377,20 +605,29 @@ class EpubReaderStateStore {
 
   void _commit(
     EpubReaderSettings settings,
-    LinkedHashMap<String, _EpubDocumentState> documents,
-  ) {
-    _onPersist?.call(_snapshot(settings, documents));
+    LinkedHashMap<String, _EpubDocumentState> documents, {
+    ReadingDataVersions? sync,
+  }) {
+    if (_syncError != null) throw StateError(_syncError!);
+    final versions = sync ?? _sync.capture(_syncValues(documents), _clock());
+    _onPersist?.call(_snapshot(settings, documents, versions));
     _settings = settings;
     _documents = documents;
+    _sync = versions;
+    for (final listener in _listeners.toList()) {
+      listener();
+    }
   }
 
-  static Map<String, Object?> _snapshot(
+  Map<String, Object?> _snapshot(
     EpubReaderSettings settings,
     Map<String, _EpubDocumentState> documents,
+    ReadingDataVersions sync,
   ) => {
     'version': 1,
     'settings': settings.toJson(),
     'documents': [for (final row in documents.values) row.toJson()],
+    'readingSync': _unreadSync ?? sync.toLocalJson(_syncValues(documents)),
   };
 
   static String _key(String id, String fingerprint) =>

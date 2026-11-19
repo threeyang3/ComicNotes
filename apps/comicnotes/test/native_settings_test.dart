@@ -122,6 +122,7 @@ void main() {
       onDeepLSettings: () => opened.add('deeplSettings'),
       onAiTranslationSettings: () => opened.add('aiTranslationSettings'),
       onOpdsConnections: () => opened.add('opdsConnections'),
+      onThirdPartyLicenses: () => opened.add('thirdPartyLicenses'),
     );
     expect(await controller!.show(), isTrue);
     final snapshot = calls.single.arguments as Map;
@@ -130,6 +131,7 @@ void main() {
       ('deeplSettings', 'reading', 'DeepL'),
       ('aiTranslationSettings', 'reading', 'DeepSeek'),
       ('opdsConnections', 'accounts', 'OPDS'),
+      ('thirdPartyLicenses', 'general', '第三方许可'),
     ]) {
       expect(snapshot['actions'], containsPair(id, true));
       final items = sections
@@ -144,6 +146,7 @@ void main() {
       'deeplSettings',
       'aiTranslationSettings',
       'opdsConnections',
+      'thirdPartyLicenses',
     ]);
   });
 

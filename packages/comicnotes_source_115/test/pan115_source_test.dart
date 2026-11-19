@@ -270,6 +270,82 @@ void main() {
   );
 
   test(
+    'browse and companion callers share active parent pagination only',
+    () async {
+      final fixture = _Fixture()..paged = true;
+      addTearDown(fixture.session.revoke);
+      final gate = fixture.directoryGate = Completer<void>();
+      final directory = Pan115Locator.directory('18');
+      final companion = fixture.source.siblingWithSuffix(
+        _file,
+        '.mangatag.json',
+      );
+      await fixture.directoryStarted.future;
+      final cancellation = CancellationController();
+      final rejected = expectLater(
+        fixture.source.list(directory, cancellation: cancellation.token),
+        _fails(SourceErrorKind.cancelled),
+      );
+      final browsing = fixture.source.list(directory);
+      await Future<void>.delayed(Duration.zero);
+      final firstPageRequests = fixture.requests
+          .where((request) => request.uri.path == '/open/ufile/files')
+          .toList();
+      cancellation.cancel();
+      await rejected;
+      final survivingRequests = firstPageRequests
+          .where((request) => !request.aborted)
+          .length;
+      gate.complete();
+      expect((await browsing).map((item) => item.name), [_name, _name]);
+      expect(await companion, isNull);
+      expect(firstPageRequests, hasLength(1));
+      expect(survivingRequests, 1);
+      expect(
+        fixture.requests
+            .where((request) => request.uri.path == '/open/ufile/files')
+            .map((request) => request.uri.queryParameters['offset']),
+        ['0', '1'],
+        reason: 'Three callers consume one complete two-page scan',
+      );
+      fixture.fileName = '更新后的文件.cbz';
+      final fresh = await fixture.source.list(directory);
+      expect(fresh.map((item) => item.name), everyElement(fixture.fileName));
+      expect(
+        fixture.requests.where(
+          (request) => request.uri.path == '/open/ufile/files',
+        ),
+        hasLength(4),
+        reason: 'A later companion/version check must read the parent again',
+      );
+    },
+  );
+
+  test('last directory waiter cancels IO and a retry starts fresh', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.session.revoke);
+    final gate = fixture.directoryGate = Completer<void>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    final directory = Pan115Locator.directory('18');
+    final cancellation = CancellationController();
+    final rejected = expectLater(
+      fixture.source.list(directory, cancellation: cancellation.token),
+      _fails(SourceErrorKind.cancelled),
+    );
+    await fixture.directoryStarted.future;
+    final request = fixture.requests.single;
+    cancellation.cancel();
+    await rejected;
+    expect(request.aborted, isTrue);
+    fixture.directoryGate = null;
+    expect(await fixture.source.list(directory), isEmpty);
+    expect(fixture.requests, hasLength(2));
+    gate.complete();
+  });
+
+  test(
     'parallel open and companion lookup share only in-flight metadata',
     () async {
       final fixture = _Fixture();
@@ -852,6 +928,7 @@ final class _Fixture {
   final refreshStarted = Completer<void>();
   final twoExpiredReads = Completer<void>();
   final metadataStarted = Completer<void>();
+  final directoryStarted = Completer<void>();
   final linkStarted = Completer<void>();
   late final Pan115Api api;
   late final Pan115StorageSource source;
@@ -885,6 +962,7 @@ final class _Fixture {
   void Function()? beforeSecondPage;
   Completer<void>? refreshGate;
   Completer<void>? metadataGate;
+  Completer<void>? directoryGate;
   Completer<void>? linkGate;
 
   String get fileId => Pan115Locator.fileId(_file)!;
@@ -912,6 +990,8 @@ final class _Fixture {
                   },
             );
           case '/open/ufile/files':
+            if (!directoryStarted.isCompleted) directoryStarted.complete();
+            await directoryGate?.future;
             final directory = uri.queryParameters['cid'];
             if ((directory, rootPage) case ('0', final page?)) {
               return _Response.json(page);

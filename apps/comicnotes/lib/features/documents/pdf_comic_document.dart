@@ -33,6 +33,7 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   final Map<int, Future<Uint8List>> _pending = {};
   int _cachedBytes = 0;
   bool _closed = false;
+  Future<void>? _closing;
 
   static final Map<String, RandomAccessDataSource> _remoteSources = {};
   static int _nextSource = 0;
@@ -294,8 +295,12 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    // Every owner awaits the same drain, native release and source close.
+    // Returning early to a second caller can release its usage/cache lease
+    // while the first caller still has a render using the native handle.
     _closed = true;
     _cache.clear();
     _cachedBytes = 0;

@@ -51,6 +51,7 @@ class DownloadQueue extends ChangeNotifier {
   final bool Function(SourceId)? sourceNeedsReauthorization;
   late final StreamSubscription<void> _sourceChanges, _offlineChanges;
   final _items = <DocumentId, DownloadQueueItem>{};
+  final _removing = <DocumentId>{};
   _DownloadAttempt? _attempt;
   bool _running = false, _scheduled = false, _draining = false;
   bool _disposed = false;
@@ -76,6 +77,7 @@ class DownloadQueue extends ChangeNotifier {
       _items.values.toList()..sort((a, b) => a.position.compareTo(b.position));
 
   DownloadQueueItem? itemFor(DocumentId id) => _items[id];
+  bool isRemoving(DocumentId id) => _removing.contains(id);
   DownloadQueueItem? get active {
     final item = _items[_attempt?.id];
     return item?.state == DownloadQueueState.active ? item : null;
@@ -273,6 +275,7 @@ class DownloadQueue extends ChangeNotifier {
   }
 
   void move(DocumentId id, int offset) {
+    if (_removing.contains(id)) return;
     if (offset != -1 && offset != 1) return;
     final waiting = items
         .where((item) => item.state == DownloadQueueState.waiting)
@@ -297,11 +300,30 @@ class DownloadQueue extends ChangeNotifier {
     ]);
   }
 
-  void remove(DocumentId id) {
+  Future<void> remove(DocumentId id) async {
+    if (_disposed) return;
     final item = _items[id];
-    if (item == null || !item.canRemove) return;
-    _persist([], remove: [id]);
-    _schedule();
+    if (item == null || !item.canRemove || !_removing.add(id)) return;
+    notifyListeners();
+    try {
+      final operation = offline.store.latest(id);
+      if (operation?.ownsStage == true && !operation!.ownsFinal) {
+        await offline.discardPartial(id);
+      }
+      _persist([], remove: [id]);
+    } catch (error) {
+      _persist([
+        item.change(
+          DownloadQueueState.needsAttention,
+          reason: _errorCode(error),
+          operationId: item.operationId,
+        ),
+      ]);
+    } finally {
+      _removing.remove(id);
+      if (!_disposed) notifyListeners();
+      _schedule();
+    }
   }
 
   void cancelCurrent() {
@@ -320,10 +342,15 @@ class DownloadQueue extends ChangeNotifier {
         operationId: item.operationId,
       ),
     ]);
-    attempt.cancel();
+    try {
+      attempt.cancel();
+    } catch (_) {
+      _storageFailed();
+    }
   }
 
   void retry(DocumentId id, {DocumentReplicaId? sourceReplica}) {
+    if (_removing.contains(id)) return;
     final item = _items[id];
     if (item == null || !item.canRetry) return;
     final status = offline.status(id);
@@ -361,6 +388,54 @@ class DownloadQueue extends ChangeNotifier {
     _schedule();
   }
 
+  /// Display estimate using only queue/account state. Transfer progress also
+  /// rebuilds hidden panels, so this must not load document page indexes or scan
+  /// replicas. The explicit retry validates current files and sources again.
+  int get recoverableCount => _items.values.where(_canRetryNetwork).length;
+
+  bool _canRetryNetwork(DownloadQueueItem item) =>
+      !_disposed &&
+      !_removing.contains(item.documentId) &&
+      accountsRestoring?.call() != true &&
+      item.state == DownloadQueueState.needsAttention &&
+      const {
+        'timeout',
+        'offline',
+        'sourceRevoked',
+        'sourceUnavailable',
+        'unauthorized',
+        'authRequired',
+      }.contains(item.reason) &&
+      item.sourceReplicaId != null &&
+      item.sourceId != null &&
+      offline.registry.contains(item.sourceId!) &&
+      sourceNeedsReauthorization?.call(item.sourceId!) != true;
+
+  DocumentReplica? _recoverableSource(DownloadQueueItem item) {
+    if (!_canRetryNetwork(item) ||
+        offline.documents.documentById(item.documentId) == null ||
+        _hasLocal(item.documentId) ||
+        _protectedArtifact(offline.status(item.documentId)) != null) {
+      return null;
+    }
+    final source = _candidate(item.documentId, item.sourceReplicaId);
+    return source?.sourceId == item.sourceId ? source : null;
+  }
+
+  /// Explicitly requeues recoverable network failures in one durable write.
+  /// The caller decides whether to start a stopped queue. Eligibility is checked
+  /// again here because an account may have disconnected since the UI built.
+  int retryRecoverable() {
+    final changed = <DownloadQueueItem>[
+      for (final item in items)
+        if (_recoverableSource(item) case final source?)
+          item.change(DownloadQueueState.waiting, source: source),
+    ];
+    if (changed.isEmpty || !_persist(changed)) return 0;
+    _schedule();
+    return changed.length;
+  }
+
   void clearFinished() => _persist(
     [],
     remove: [
@@ -382,7 +457,11 @@ class DownloadQueue extends ChangeNotifier {
         attempt.binding.check();
       } catch (_) {
         attempt.sourceRevoked = true;
-        attempt.cancel();
+        try {
+          attempt.cancel();
+        } catch (_) {
+          _storageFailed();
+        }
       }
     }
     _activityChanged();
@@ -397,7 +476,8 @@ class DownloadQueue extends ChangeNotifier {
         item.operationId == null) {
       try {
         final status = offline.status(attempt.id);
-        if (status != null && status.id != attempt.previousOperationId) {
+        if (status != null &&
+            (status.id != attempt.previousOperationId || !status.terminal)) {
           _persist([
             item.change(
               DownloadQueueState.active,
@@ -448,6 +528,7 @@ class DownloadQueue extends ChangeNotifier {
     };
     for (final item in items) {
       if (!_running || isReading()) return null;
+      if (_removing.contains(item.documentId)) continue;
       if (item.state != DownloadQueueState.waiting) continue;
       final id = item.documentId;
       if (offline.documents.documentById(id) == null) {
@@ -518,7 +599,8 @@ class DownloadQueue extends ChangeNotifier {
       id,
       binding,
       offline.status(id)?.id,
-      () => offline.cancel(id),
+      ({bool retainCheckpoint = false}) =>
+          offline.cancel(id, retainCheckpoint: retainCheckpoint),
     );
     if (!_persist([item.change(DownloadQueueState.active)])) {
       _attempt = null;
@@ -528,7 +610,11 @@ class DownloadQueue extends ChangeNotifier {
     final unregister = provider is SessionBoundSource
         ? (provider as SessionBoundSource).session.cancellation.onCancel(() {
             attempt.sourceRevoked = true;
-            attempt.cancel();
+            try {
+              attempt.cancel();
+            } catch (_) {
+              _storageFailed();
+            }
           })
         : null;
     try {
@@ -620,7 +706,13 @@ class DownloadQueue extends ChangeNotifier {
     accountActivity?.removeListener(_activityChanged);
     unawaited(_sourceChanges.cancel());
     unawaited(_offlineChanges.cancel());
-    _attempt?.cancel();
+    try {
+      _attempt?.cancel(retainCheckpoint: true);
+    } catch (_) {
+      // The coordinator still cancels in finally and reconciles its owned
+      // artifacts. There is no live panel after disposal to report this error.
+      _problem = 'queueStorage';
+    }
     super.dispose();
   }
 }
@@ -636,12 +728,12 @@ class _DownloadAttempt {
   final DocumentId id;
   final SourceBinding binding;
   final String? previousOperationId;
-  final VoidCallback cancelDownload;
+  final void Function({bool retainCheckpoint}) cancelDownload;
   final cancellation = CancellationController();
   bool transferring = false, cancelledByUser = false, sourceRevoked = false;
 
-  void cancel() {
+  void cancel({bool retainCheckpoint = false}) {
     cancellation.cancel();
-    if (transferring) cancelDownload();
+    if (transferring) cancelDownload(retainCheckpoint: retainCheckpoint);
   }
 }

@@ -9,6 +9,7 @@ import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:crypto/crypto.dart';
 
 import 'epub_reader_state.dart';
 import '../light_novel/light_novel_store.dart';
@@ -16,6 +17,8 @@ import '../light_novel/light_novel_note_editor.dart';
 import '../light_novel/light_novel_notes_list.dart';
 import '../translation/reading_study_dialog.dart';
 import '../translation/translation_settings.dart';
+import '../search/content_search_store.dart';
+import '../search/content_search_target.dart';
 
 part 'epub_reader_panels.dart';
 part 'epub_reader_notes.dart';
@@ -29,6 +32,8 @@ class EpubReaderScreen extends StatefulWidget {
     required this.document,
     required this.title,
     this.stateStore,
+    this.contentSearch,
+    this.initialContentTarget,
     this.lightNovels,
     this.translationSettings,
     this.vocabulary,
@@ -58,6 +63,8 @@ class EpubReaderScreen extends StatefulWidget {
   final ComicDocument document;
   final String title;
   final EpubReaderStateStore? stateStore;
+  final ContentSearchStore? contentSearch;
+  final ContentSearchHit? initialContentTarget;
   final LightNovelStore? lightNovels;
   final TranslationSettingsStore? translationSettings;
   final SqliteVocabularyStore? vocabulary;
@@ -169,6 +176,41 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     if (_closing) throw StateError('EPUB reader is closed');
     final operation = widget.document.readEpubResource(path).then((resource) {
       if (_closing) throw StateError('EPUB reader is closed');
+      final target = widget.initialContentTarget;
+      if (target != null &&
+          target.unitKey == path &&
+          (target.documentId != _documentId ||
+              target.fingerprint != _fingerprint ||
+              sha256.convert(resource.bytes).toString() !=
+                  target.contentDigest)) {
+        try {
+          widget.contentSearch?.forget(target.id);
+        } catch (_) {}
+        throw const ContentSearchTargetUnavailable();
+      }
+      final index = widget.contentSearch;
+      if (index?.enabled == true) {
+        final item = _publication.spine
+            .where((item) => item.path == path)
+            .firstOrNull;
+        if (item != null) {
+          try {
+            unawaited(
+              index!.captureEpub(
+                documentId: _documentId,
+                fingerprint: _fingerprint,
+                spineIndex: item.index,
+                href: item.path,
+                title: item.title,
+                bytes: resource.bytes,
+              ),
+            );
+          } catch (_) {
+            // Search is a disposable observation of this already-read chapter.
+            // Its storage must never prevent the native reader receiving bytes.
+          }
+        }
+      }
       return NativeEpubResource(
         bytes: resource.bytes,
         mimeType: resource.mediaType,

@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -8,14 +10,138 @@ import 'personal_review.dart';
 /// Local opinions and explicit source observations live in different records.
 /// The application owns the database and runs its normal schema migration.
 class PersonalReviewStore extends ChangeNotifier {
-  PersonalReviewStore(this.database, {DateTime Function()? now})
-    : _now = now ?? DateTime.now;
+  PersonalReviewStore(
+    this.database, {
+    DateTime Function()? now,
+    this.personalData,
+  }) : _now = now ?? DateTime.now {
+    _registerPersonalData();
+  }
 
   final Database? database;
+  final SqlitePersonalDataStore? personalData;
   final DateTime Function() _now;
   final _reviews = <ReviewTarget, PersonalReview>{};
   final _links = <ReviewTarget, List<ReviewSourceIdentity>>{};
   final _sources = <ReviewSourceIdentity, ReviewSourceSnapshot>{};
+  StreamSubscription<PersonalDataChange>? _personalDataChanges;
+  bool _disposed = false, _notificationPending = false;
+  static const syncKind = 'personal-review';
+
+  void _registerPersonalData() {
+    final data = personalData;
+    if (data == null) return;
+    if (database == null || !identical(database, data.database)) {
+      throw ArgumentError('Personal review sync requires the same database');
+    }
+    data.registerKind(
+      syncKind,
+      validate: _validateSyncValue,
+      project: _projectSyncValue,
+      isConflict: _reviewConflict,
+    );
+    if (data.needsBootstrap(syncKind)) {
+      data.transaction(() {
+        for (final row in database!.select(
+          'SELECT data FROM personal_reviews',
+        )) {
+          final review = _review(row['data'] as String);
+          data.bootstrap(syncKind, _syncId(review.target), _syncValue(review));
+        }
+        data.markBootstrapped(syncKind);
+      });
+    }
+    _personalDataChanges = data.changes.listen((change) {
+      if (!_disposed && change.kinds.contains(syncKind)) _notifyReview();
+    });
+  }
+
+  /// Concurrent opinions remain visible until one exact set of candidates is
+  /// explicitly resolved. Account links and observed platform values stay local.
+  PersonalReviewConflict? conflictFor(ReviewTarget target) {
+    final data = personalData;
+    if (data == null) return null;
+    final id = _syncId(target);
+    final versions = data.versions(syncKind, id);
+    if (!_reviewConflict(versions)) return null;
+    return PersonalReviewConflict(
+      token: data.token(syncKind, id),
+      candidates: [
+        for (final version in versions)
+          PersonalReviewConflictCandidate(
+            key: version.key,
+            rating: (version.value?['rating'] as num?)?.toDouble(),
+            comment: version.value?['comment'] as String? ?? '',
+            deleted: version.deleted,
+            updatedAt: version.value == null
+                ? version.updatedAt
+                : _syncTime(version.value!['updatedAt']),
+          ),
+      ],
+    );
+  }
+
+  void resolveConflict(
+    ReviewTarget target,
+    String selectedKey, {
+    required String expectedToken,
+  }) {
+    final data = personalData;
+    final id = _syncId(target);
+    if (data == null || data.token(syncKind, id) != expectedToken) {
+      throw const ReviewConflictException('评价冲突已更新，请重新核对后再选择。');
+    }
+    data.resolve(syncKind, id, selectedKey, expectedToken: expectedToken);
+  }
+
+  void _projectSyncValue(String id, List<PersonalDataVersion> versions) {
+    if (versions.isEmpty) return;
+    final target = _syncTarget(id);
+    final previous = get(target);
+    // Preserve the current opinion while concurrent candidates await review.
+    // A new editor revision is still essential: an already open draft must not
+    // silently acknowledge a candidate that arrived after it was opened.
+    final selected = previous == null
+        ? personalData!.selected(syncKind, id)!
+        : versions.firstWhere(
+            (version) =>
+                version.contentKey ==
+                personalDataCanonical(_syncValue(previous)),
+            orElse: () => personalData!.selected(syncKind, id)!,
+          );
+    final value = selected.value;
+    final unchanged = previous != null && _sameReviewContent(previous, value);
+    final next = PersonalReview(
+      target: target,
+      revision: (previous?.revision ?? 0) + 1,
+      rating: (value?['rating'] as num?)?.toDouble(),
+      comment: value?['comment'] as String? ?? '',
+      createdAt: value == null
+          ? previous?.createdAt ?? selected.updatedAt
+          : _syncTime(value['createdAt']),
+      updatedAt: value == null
+          ? selected.updatedAt
+          : _syncTime(value['updatedAt']),
+      deletedAt: value == null ? selected.updatedAt : null,
+      adoptedFrom: unchanged ? previous.adoptedFrom : null,
+    );
+    database!.execute(
+      '''INSERT INTO personal_reviews
+      (target_type,target_id,revision,data,updated_at,deleted_at)
+      VALUES (?,?,?,?,?,?)
+      ON CONFLICT(target_type,target_id) DO UPDATE SET
+        revision=excluded.revision,data=excluded.data,
+        updated_at=excluded.updated_at,deleted_at=excluded.deleted_at''',
+      [
+        target.kind.name,
+        target.id,
+        next.revision,
+        jsonEncode(next.toJson()),
+        next.updatedAt.toUtc().toIso8601String(),
+        next.deletedAt?.toUtc().toIso8601String(),
+      ],
+    );
+  }
 
   PersonalReview? get(ReviewTarget target) {
     final db = database;
@@ -62,6 +188,9 @@ class PersonalReviewStore extends ChangeNotifier {
     if ((previous?.revision ?? 0) != expectedRevision) {
       throw const ReviewConflictException('评价已在别处修改，请重新打开后再保存。');
     }
+    if (conflictFor(target) != null) {
+      throw const ReviewConflictException('评价存在同步冲突，请先核对保留的候选。');
+    }
     final now = _now().toUtc();
     final next = PersonalReview(
       target: target,
@@ -77,42 +206,71 @@ class PersonalReviewStore extends ChangeNotifier {
     if (db == null) {
       _reviews[target] = next;
     } else {
-      final data = jsonEncode(next.toJson());
-      if (previous == null) {
-        db.execute(
-          'INSERT OR IGNORE INTO personal_reviews '
-          '(target_type,target_id,revision,data,updated_at,deleted_at) '
-          'VALUES (?,?,?,?,?,?)',
-          [
-            target.kind.name,
-            target.id,
-            next.revision,
-            data,
-            now.toIso8601String(),
-            next.deletedAt?.toIso8601String(),
-          ],
-        );
-      } else {
-        db.execute(
-          'UPDATE personal_reviews SET revision=?,data=?,updated_at=?,deleted_at=? '
-          'WHERE target_type=? AND target_id=? AND revision=?',
-          [
-            next.revision,
-            data,
-            now.toIso8601String(),
-            next.deletedAt?.toIso8601String(),
-            target.kind.name,
-            target.id,
-            expectedRevision,
-          ],
+      void persist() {
+        final data = jsonEncode(next.toJson());
+        if (previous == null) {
+          db.execute(
+            'INSERT OR IGNORE INTO personal_reviews '
+            '(target_type,target_id,revision,data,updated_at,deleted_at) '
+            'VALUES (?,?,?,?,?,?)',
+            [
+              target.kind.name,
+              target.id,
+              next.revision,
+              data,
+              now.toIso8601String(),
+              next.deletedAt?.toIso8601String(),
+            ],
+          );
+        } else {
+          db.execute(
+            'UPDATE personal_reviews SET revision=?,data=?,updated_at=?,deleted_at=? '
+            'WHERE target_type=? AND target_id=? AND revision=?',
+            [
+              next.revision,
+              data,
+              now.toIso8601String(),
+              next.deletedAt?.toIso8601String(),
+              target.kind.name,
+              target.id,
+              expectedRevision,
+            ],
+          );
+        }
+        if (db.updatedRows != 1) {
+          throw const ReviewConflictException('评价已在别处修改，请重新打开后再保存。');
+        }
+        personalData?.write(
+          syncKind,
+          _syncId(target),
+          _syncValue(next),
+          updatedAt: now,
         );
       }
-      if (db.updatedRows != 1) {
-        throw const ReviewConflictException('评价已在别处修改，请重新打开后再保存。');
+
+      if (personalData case final sync?) {
+        sync.transaction(persist);
+      } else {
+        persist();
       }
     }
-    notifyListeners();
+    _notifyReview();
     return next;
+  }
+
+  void _notifyReview() {
+    if (personalData == null) {
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    // Several projections can commit together. Also cover an explicit local
+    // save whose content is unchanged and therefore creates no journal event.
+    if (_disposed || _notificationPending) return;
+    _notificationPending = true;
+    scheduleMicrotask(() {
+      _notificationPending = false;
+      if (!_disposed) notifyListeners();
+    });
   }
 
   List<ReviewSourceIdentity> linkedSources(ReviewTarget target) {
@@ -347,7 +505,113 @@ class PersonalReviewStore extends ChangeNotifier {
       },
     };
   }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(_personalDataChanges?.cancel());
+    super.dispose();
+  }
 }
+
+final class PersonalReviewConflict {
+  PersonalReviewConflict({
+    required this.token,
+    required Iterable<PersonalReviewConflictCandidate> candidates,
+  }) : candidates = List.unmodifiable(candidates);
+  final String token;
+  final List<PersonalReviewConflictCandidate> candidates;
+}
+
+final class PersonalReviewConflictCandidate {
+  const PersonalReviewConflictCandidate({
+    required this.key,
+    required this.rating,
+    required this.comment,
+    required this.deleted,
+    required this.updatedAt,
+  });
+  final String key, comment;
+  final double? rating;
+  final bool deleted;
+  final DateTime updatedAt;
+}
+
+String _syncId(ReviewTarget target) =>
+    jsonEncode([target.kind.name, target.id]);
+
+ReviewTarget _syncTarget(String id) {
+  final value = jsonDecode(id);
+  if (value is! List ||
+      value.length != 2 ||
+      value.any((item) => item is! String) ||
+      jsonEncode(value) != id) {
+    throw const FormatException('Invalid review sync identity');
+  }
+  return ReviewTarget.fromJson({'type': value[0], 'id': value[1]});
+}
+
+Map<String, Object?>? _syncValue(PersonalReview review) => review.deleted
+    ? null
+    : {
+        'rating': review.rating,
+        'comment': review.comment,
+        'createdAt': review.createdAt.toUtc().toIso8601String(),
+        'updatedAt': review.updatedAt.toUtc().toIso8601String(),
+      };
+
+DateTime _syncTime(Object? value) {
+  if (value is! String) throw const FormatException('Invalid review sync time');
+  final time = DateTime.tryParse(value);
+  if (time == null || !time.isUtc || time.toUtc().toIso8601String() != value) {
+    throw const FormatException('Invalid review sync time');
+  }
+  return time;
+}
+
+void _validateSyncValue(String id, Map<String, Object?>? value) {
+  _syncTarget(id);
+  if (value == null) return;
+  if (value.length != 4 ||
+      !value.keys.toSet().containsAll({
+        'rating',
+        'comment',
+        'createdAt',
+        'updatedAt',
+      }) ||
+      (value['rating'] != null && value['rating'] is! num) ||
+      value['comment'] is! String) {
+    throw const FormatException('Invalid personal review sync value');
+  }
+  validatePersonalRating((value['rating'] as num?)?.toDouble());
+  validatePersonalComment(value['comment'] as String);
+  _syncTime(value['createdAt']);
+  _syncTime(value['updatedAt']);
+}
+
+bool _sameReviewContent(PersonalReview review, Map<String, Object?>? value) =>
+    review.deleted
+    ? value == null
+    : value != null &&
+          review.rating == (value['rating'] as num?)?.toDouble() &&
+          review.comment == value['comment'];
+
+bool _reviewConflict(List<PersonalDataVersion> versions) =>
+    versions
+        .map((version) {
+          final value = version.value;
+          return personalDataCanonical(
+            value == null
+                ? null
+                : {
+                    'rating': (value['rating'] as num?)?.toDouble(),
+                    'comment': value['comment'],
+                  },
+          );
+        })
+        .toSet()
+        .length >
+    1;
 
 List<String> _identityValues(ReviewSourceIdentity source) => [
   source.provider.name,

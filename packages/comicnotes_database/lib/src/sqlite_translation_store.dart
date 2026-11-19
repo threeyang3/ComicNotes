@@ -4,6 +4,9 @@ import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'personal_data_store.dart';
+
+part 'translation_correction_sync.dart';
 
 /// Local reading aid storage. No schema or payload is added to the existing
 /// annotation sync/export protocols. The caller owns the SQLite connection.
@@ -12,18 +15,23 @@ final class SqliteTranslationStore {
     this.database, {
     this.maximumOcrCacheEntries = 128,
     this.maximumTranslationCacheEntries = 4000,
+    this.personalData,
   }) {
     if (maximumOcrCacheEntries < 1 || maximumTranslationCacheEntries < 1) {
       throw ArgumentError('Translation cache limits must be positive');
     }
     migrateComicNotesDatabase(database);
+    _attachCorrectionSync();
   }
 
   final Database database;
+  final SqlitePersonalDataStore? personalData;
+  (int, int, int)? _untrackedCorrections;
   final int maximumOcrCacheEntries;
   final int maximumTranslationCacheEntries;
 
   List<TranslationBlock>? readOcr(TranslationOcrKey key) {
+    _bootstrapCorrections(key);
     final rows = database.select(
       'SELECT blocks_json FROM translation_ocr_cache WHERE cache_key=?',
       [key.cacheKey],
@@ -44,6 +52,7 @@ final class SqliteTranslationStore {
         blocks.fold<int>(0, (sum, block) => sum + block.text.length) > 64000) {
       throw ArgumentError('OCR blocks are too large or contain duplicate IDs');
     }
+    _bootstrapCorrections(key);
     _transaction(() {
       final now = _now();
       database.execute(
@@ -122,15 +131,18 @@ final class SqliteTranslationStore {
   List<TranslationEntry> savedCorrections(
     TranslationOcrKey key, {
     required TranslationEngine engine,
-  }) => [
-    for (final row in _editedRegions(key))
-      _entry(
-        key,
-        _decodeBlock(row['block_json'] as String),
-        engine,
-        retained: true,
-      ),
-  ];
+  }) {
+    _bootstrapCorrections(key);
+    return [
+      for (final row in _editedRegions(key))
+        _entry(
+          key,
+          _decodeBlock(row['block_json'] as String),
+          engine,
+          retained: true,
+        ),
+    ];
+  }
 
   /// Read-only display fallback when the current device cannot recognize
   /// Japanese. Select one latest applicable OCR job from the same page content,
@@ -141,6 +153,7 @@ final class SqliteTranslationStore {
     TranslationOcrKey key, {
     required TranslationEngine engine,
   }) {
+    _bootstrapCorrections(key);
     var blocks = const <TranslationBlock>[];
     final jobs = database.select(
       '''SELECT blocks_json FROM translation_ocr_cache
@@ -213,22 +226,39 @@ final class SqliteTranslationStore {
     );
   }
 
-  void editSource(TranslationOcrKey key, String blockId, String? text) {
+  void editSource(
+    TranslationOcrKey key,
+    String blockId,
+    String? text, {
+    String? expectedToken,
+  }) {
     if (text != null && (text.trim().isEmpty || text.length > 8000)) {
       throw ArgumentError('Corrected source must contain 1–8000 characters');
     }
     _requireBlock(key, blockId);
-    database.execute(
-      '''UPDATE translation_regions SET
-      source_correction=?,source_revision=source_revision+1,updated_at=?
-      WHERE scope_key=? AND block_id=?''',
-      [text, _now(), key.scopeKey, blockId],
-    );
+    _correctionTransaction(() {
+      if (expectedToken != null &&
+          correctionToken(key, blockId) != expectedToken) {
+        throw const PersonalDataConflictException();
+      }
+      database.execute(
+        '''UPDATE translation_regions SET
+        source_correction=?,source_revision=source_revision+1,updated_at=?
+        WHERE scope_key=? AND block_id=?''',
+        [text, _now(), key.scopeKey, blockId],
+      );
+      _recordCorrection(key, blockId);
+    });
   }
 
   /// Null explicitly removes the manual override; new machine translations
   /// otherwise remain separate and can never overwrite this column.
-  void editTranslation(TranslationOcrKey key, String blockId, String? text) {
+  void editTranslation(
+    TranslationOcrKey key,
+    String blockId,
+    String? text, {
+    String? expectedToken,
+  }) {
     if (text != null && (text.trim().isEmpty || text.length > 16000)) {
       throw ArgumentError(
         'Corrected translation must contain 1–16000 characters',
@@ -237,18 +267,25 @@ final class SqliteTranslationStore {
     final block = _requireBlock(key, blockId);
     final row = _region(key, blockId)!;
     final source = row['source_correction'] as String? ?? block.text;
-    database.execute(
-      '''UPDATE translation_regions SET
-      translation_correction=?,correction_source_digest=?,updated_at=?
-      WHERE scope_key=? AND block_id=?''',
-      [
-        text,
-        text == null ? null : translationDigest(source),
-        _now(),
-        key.scopeKey,
-        blockId,
-      ],
-    );
+    _correctionTransaction(() {
+      if (expectedToken != null &&
+          correctionToken(key, blockId) != expectedToken) {
+        throw const PersonalDataConflictException();
+      }
+      database.execute(
+        '''UPDATE translation_regions SET
+        translation_correction=?,correction_source_digest=?,updated_at=?
+        WHERE scope_key=? AND block_id=?''',
+        [
+          text,
+          text == null ? null : translationDigest(source),
+          _now(),
+          key.scopeKey,
+          blockId,
+        ],
+      );
+      _recordCorrection(key, blockId);
+    });
   }
 
   /// The revision is an opaque snapshot token, including effective source and
@@ -286,6 +323,7 @@ final class SqliteTranslationStore {
       throw ArgumentError('Machine translation batch is empty or too large');
     }
     final accepted = <String>{};
+    _bootstrapCorrections(key);
     _transaction(() {
       final blocks = {
         for (final block in readOcr(key) ?? const <TranslationBlock>[])

@@ -16,6 +16,74 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  for (final failure in ['storage', 'stale']) {
+    testWidgets(
+      '$failure correction save keeps the editor and its complete draft',
+      (tester) async {
+        final session = _DialogSession();
+        await _open(tester, session);
+        await tester.tap(find.text('修订').first);
+        await tester.pumpAndSettle();
+        final input = find.byKey(
+          const ValueKey('translation-correction-input'),
+        );
+        await tester.enterText(input, '保存失败时仍然保留的完整草稿');
+        if (failure == 'storage') {
+          session.correctionSaveError = StateError('disk unavailable');
+        } else {
+          session.correctionRevision++;
+          session.notifyListeners();
+          await tester.pump();
+        }
+        await tester.tap(find.text('保存修订'));
+        await tester.pumpAndSettle();
+        expect(input, findsOneWidget);
+        expect(
+          tester.widget<TextField>(input).controller!.text,
+          '保存失败时仍然保留的完整草稿',
+        );
+        expect(session.sourceEdits, isEmpty);
+        if (failure == 'storage') {
+          session.correctionSaveError = null;
+          await tester.tap(find.text('保存修订'));
+          await tester.pumpAndSettle();
+          expect(input, findsNothing);
+          expect(session.sourceEdits, [('block-a', '保存失败时仍然保留的完整草稿')]);
+        } else {
+          expect(find.textContaining('当前草稿仍保留'), findsOneWidget);
+          await tester.tap(find.text('取消'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('stale reset keeps manual text and the editor open', (
+    tester,
+  ) async {
+    final session = _DialogSession();
+    await _open(tester, session);
+    await tester.tap(find.text('修订').last);
+    await tester.pumpAndSettle();
+    session.correctionRevision++;
+    await tester.tap(find.text('恢复机器译文'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('translation-correction-input')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('当前草稿仍保留'), findsOneWidget);
+    expect(session.entries.single.translationCorrection, '人工译文');
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'DeepL is selected and configured independently before translating',
     (tester) async {
@@ -533,6 +601,32 @@ class _DialogSession extends ChangeNotifier
   final credentials = const KeychainCredentialStore();
   final translations = <(String?, bool)>[];
   final sourceEdits = <(String, String?)>[];
+  int correctionRevision = 0;
+  Object? correctionSaveError;
+  @override
+  String? get pageDigest => null;
+  @override
+  String? correctionToken(String blockId) => '$correctionRevision';
+  @override
+  bool correctionHasConflict(String blockId) => false;
+  @override
+  void editCorrection(
+    String blockId,
+    String? text, {
+    required bool source,
+    String? expectedToken,
+  }) {
+    if (correctionSaveError case final error?) throw error;
+    if (expectedToken != correctionToken(blockId)) {
+      throw const PersonalDataConflictException();
+    }
+    if (source) {
+      editSource(blockId, text);
+    } else {
+      editTranslation(blockId, text);
+    }
+  }
+
   @override
   final settings = TranslationSettingsStore();
   @override

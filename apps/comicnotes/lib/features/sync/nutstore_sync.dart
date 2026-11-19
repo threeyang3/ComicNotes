@@ -10,9 +10,12 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import 'library_sync_codec.dart';
+import 'epub_study_sync_data.dart';
 import 'notes_sync_data.dart';
+import 'personal_data_sync_data.dart';
 import 'organization_cover_assets.dart';
 import 'quark_source_sync_configs.dart';
+import 'reading_data_versions.dart';
 import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
 
@@ -148,6 +151,40 @@ class NutstoreSyncController extends ChangeNotifier {
       _configuring = false;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  EpubStudySyncData? _readingData;
+  EpubStudySyncData? get readingData => _readingData;
+
+  void attachReadingData(EpubStudySyncData? data) {
+    if (_disposed || identical(data, _readingData)) return;
+    _readingData?.removeListener(_readingDataChanged);
+    _readingData = data;
+    data?.addListener(_readingDataChanged);
+    if (data != null) schedule();
+  }
+
+  void _readingDataChanged() {
+    if (_disposed) return;
+    notifyListeners();
+    schedule();
+  }
+
+  PersonalDataSyncData? _personalData;
+  StreamSubscription<PersonalDataChange>? _personalDataChanges;
+  PersonalDataSyncData? get personalData => _personalData;
+
+  void attachPersonalData(PersonalDataSyncData? data) {
+    if (_disposed || identical(data, _personalData)) return;
+    unawaited(_personalDataChanges?.cancel());
+    _personalData = data;
+    _personalDataChanges = data?.changes.listen((change) {
+      if (_disposed || !identical(data, _personalData)) return;
+      notifyListeners();
+      // Imported projections refresh UI without creating an upload loop.
+      if (change.local) schedule();
+    });
+    if (data != null) schedule();
   }
 
   int reconcileRemoteReferences() {
@@ -1041,7 +1078,49 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。';
       message = message == null ? warning : '$message\n$warning';
     }
+    var readingDataComplete = false;
+    try {
+      readingDataComplete = await _exchangeReadingData(
+        store,
+        names.readingData,
+        'manjian-reading-data-$device.json',
+        token,
+        publish: publish,
+      );
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
+      token.throwIfCancelled();
+    }
+    if (!readingDataComplete) {
+      const warning = '部分 EPUB 阅读位置、书签或文字笔记未能同步，已保留原资料。可稍后重试。';
+      message = message == null ? warning : '$message\n$warning';
+    } else if (_readingData?.conflicts.isNotEmpty == true) {
+      const warning = '检测到 EPUB 书签或文字笔记冲突，可在同步设置中检查保留的版本。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+    var personalDataComplete = false;
+    try {
+      personalDataComplete = await _exchangePersonalData(
+        store,
+        names.personalData,
+        'manjian-personal-data-$device.json',
+        token,
+        publish: publish,
+      );
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
+      token.throwIfCancelled();
+    }
+    if (!personalDataComplete) {
+      const warning = '部分个人评价、阅读时长、生词或人工翻译纠正未能同步，已保留原资料。可稍后重试。';
+      message = message == null ? warning : '$message\n$warning';
+    } else if (_personalData?.conflicts.isNotEmpty == true) {
+      const warning = '检测到个人资料编辑冲突，可在同步设置的「检查个人资料冲突」中核对保留的版本。';
+      message = message == null ? warning : '$message\n$warning';
+    }
     return allRemoteAssetsAvailable &&
+        personalDataComplete &&
+        readingDataComplete &&
         pan115SyncComplete &&
         quarkSyncComplete &&
         accountSyncComplete &&
@@ -1049,6 +1128,91 @@ class NutstoreSyncController extends ChangeNotifier {
         relocationSyncComplete &&
         chapterSyncComplete &&
         remarkSyncComplete;
+  }
+
+  Future<bool> _exchangeReadingData(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token, {
+    required bool publish,
+  }) async {
+    final data = _readingData;
+    if (data == null) return true;
+    if (names.isEmpty && !data.hasRecords) return true;
+    var incoming = ReadingDataVersions.bootstrap(const []);
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readReadingDataManifest,
+      decode: EpubStudySyncData.decode,
+      collect: (_, rows) {
+        // Each device publishes a complete snapshot. Fold it into bounded,
+        // immutable state immediately, so repeated mirrored manifests cannot
+        // accumulate unbounded duplicate payloads before local preflight.
+        incoming = incoming.merge(rows);
+        return true;
+      },
+    );
+    token.throwIfCancelled();
+    // The UI owner may have changed while a slow provider downloaded files.
+    if (!identical(data, _readingData)) return false;
+    if (data.merge(incoming.versions)) notesRevision++;
+    if (!publish) return !incomplete;
+    if (canPublish && (data.hasRecords || ownText != null)) {
+      final text = data.encode();
+      if (text != ownText) {
+        await store.writeReadingDataManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    return !incomplete;
+  }
+
+  Future<bool> _exchangePersonalData(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token, {
+    required bool publish,
+  }) async {
+    final data = _personalData;
+    if (data == null) return true;
+    if (!data.available) return false;
+    if (names.isEmpty && !data.hasRecords) return true;
+    var incoming = PersonalDataSnapshot.empty();
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readPersonalDataManifest,
+      decode: data.decode,
+      collect: (_, rows) {
+        incoming = incoming.merge(rows);
+        return true;
+      },
+    );
+    token.throwIfCancelled();
+    if (!identical(data, _personalData)) return false;
+    if (data.merge(incoming.versions)) notesRevision++;
+    if (!publish) return !incomplete;
+    if (canPublish && (data.hasRecords || ownText != null)) {
+      final text = data.encode();
+      if (text != ownText) {
+        await store.writePersonalDataManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    return !incomplete;
   }
 
   Future<bool> _exchangeRemarks(
@@ -1418,6 +1582,9 @@ class NutstoreSyncController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _syncStorage = null;
+    _readingData?.removeListener(_readingDataChanged);
+    unawaited(_personalDataChanges?.cancel());
+    _readingData = null;
     _operation?.cancel();
     _outbound?.cancel();
     _poll?.cancel();

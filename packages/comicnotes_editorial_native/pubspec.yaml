@@ -25,6 +25,8 @@ flutter:
     - assets/epub/epub-0.3.93.min.js
     - assets/epub/EPUBJS-LICENSE.txt
     - assets/epub/THIRD-PARTY-NOTICES.txt
+    - darwin/Resources/MangaTag-LICENSE.txt
+    - darwin/Resources/MangaTag-NOTICE.txt
   plugin:
     platforms:
       ios:

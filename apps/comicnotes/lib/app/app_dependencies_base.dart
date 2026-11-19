@@ -13,6 +13,8 @@ import '../features/sources/remote_preparation_controller.dart';
 import '../features/accounts/cloud_accounts.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/notes_sync_data.dart';
+import '../features/sync/personal_data_sync_data.dart';
+import '../features/search/content_search_store.dart';
 import '../features/sync/icloud_drive_sync.dart';
 import '../features/sync/portable_library_archive.dart';
 import '../features/sync/nutstore_sync.dart';
@@ -45,6 +47,7 @@ import 'dart:async';
 import 'account_controller.dart';
 import 'ipad_managed_imports.dart';
 import 'library_startup.dart';
+import 'personal_data_stores.dart';
 import '../platform/personal_baidu_configuration.dart';
 import '../platform/ipad_original_files.dart';
 import '../platform/keychain_credential_store.dart';
@@ -79,6 +82,8 @@ class AppDependencies {
     this.icloudDriveSync,
     this.libraryFolders,
     this.portableArchive,
+    this.personalData,
+    this.contentSearch,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
     required this.agent,
@@ -107,6 +112,8 @@ class AppDependencies {
   final ICloudDriveSyncController? icloudDriveSync;
   final LibraryFolderLocations? libraryFolders;
   final PortableLibraryArchive? portableArchive;
+  final PersonalDataSyncData? personalData;
+  final ContentSearchStore? contentSearch;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
   final AgentLibraryService agent;
@@ -183,9 +190,20 @@ Future<AppDependencies> openAppDependencies({
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   unawaited(cacheBudget.trim());
-  final catalog = SqliteLibraryCatalog(database);
-  final readingStatistics = ReadingStatisticsStore(database);
-  final personalReviews = PersonalReviewStore(database);
+  final personalStores = PersonalDataStores.open(database);
+  final catalog = personalStores.catalog;
+  final readingStatistics = personalStores.readingStatistics;
+  final personalReviews = personalStores.personalReviews;
+  final personalData = personalStores.syncData;
+  ContentSearchStore? contentSearch;
+  try {
+    contentSearch = ContentSearchStore.open(
+      p.join(directory.path, 'content-search.sqlite'),
+    );
+  } catch (error) {
+    // A disposable index must never prevent opening the user's library.
+    debugPrint('Content search index unavailable: $error');
+  }
   final annotationStore = SqliteAnnotationStore(database);
   final documents = SqliteDocumentStore(database);
   final documentsDirectory = p.join(directory.path, 'documents');
@@ -300,6 +318,9 @@ Future<AppDependencies> openAppDependencies({
     portableArchive?.scheduleLocal();
   }
 
+  nutstoreSync.attachPersonalData(personalData);
+  icloudDriveSync?.attachPersonalData(personalData);
+
   if (icloudDriveSync != null || portableArchive != null) {
     annotationStore.onChanged = scheduleSync;
   }
@@ -362,6 +383,7 @@ Future<AppDependencies> openAppDependencies({
       resolveLocation: libraryFolders?.resolveDownload,
     ),
     activeLocationId: () => libraryFolders?.activeDownloadId,
+    accounts: accounts.accounts.records,
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,
@@ -614,6 +636,8 @@ Future<AppDependencies> openAppDependencies({
     icloudDriveSync: icloudDriveSync,
     libraryFolders: libraryFolders,
     portableArchive: portableArchive,
+    personalData: personalData,
+    contentSearch: contentSearch,
     seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
       Directory(cachePath(StorageCacheKind.linkIcons)),

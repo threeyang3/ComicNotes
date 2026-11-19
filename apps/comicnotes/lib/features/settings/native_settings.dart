@@ -36,6 +36,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
+    this.onThirdPartyLicenses,
     this.readStatuses,
     this.statusChanges,
     MethodChannel channel = const MethodChannel('comicnotes/settings'),
@@ -66,6 +67,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       onAiTranslationSettings,
       onOpdsConnections;
   final NativeSettingsAction? onLightNovelModule;
+  final NativeSettingsAction? onThirdPartyLicenses;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   late final _settings = SettingsMutations(appPreferences, readerPreferences);
@@ -85,6 +87,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,
+    'thirdPartyLicenses': onThirdPartyLicenses,
     'icloudDriveSync': onICloudDriveSync,
     'baiduUpload': onBaiduUpload,
     'nutstoreSync': onNutstoreSync,

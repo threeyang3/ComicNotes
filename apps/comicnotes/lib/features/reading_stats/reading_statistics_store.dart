@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -129,25 +131,143 @@ String formatReadingTime(int milliseconds) {
 /// Local personal history, independent of the library's file lifetime. The
 /// database migration creates its table; previews can use the in-memory form.
 class ReadingStatisticsStore extends ChangeNotifier {
-  ReadingStatisticsStore([this.database]);
+  ReadingStatisticsStore([this.database, this.personalData]) {
+    _registerPersonalData();
+  }
   final Database? database;
+  final SqlitePersonalDataStore? personalData;
   final _memory = <(String, String), ReadingTimeSession>{};
+  StreamSubscription<PersonalDataChange>? _personalDataChanges;
   bool _notificationPending = false, _disposed = false;
+  static const syncKind = 'reading-time';
+
+  void _registerPersonalData() {
+    final data = personalData;
+    if (data == null) return;
+    if (database == null || !identical(database, data.database)) {
+      throw ArgumentError('Reading time sync requires the same database');
+    }
+    data.registerKind(
+      syncKind,
+      validate: _validateTimeSyncValue,
+      project: _projectSyncValue,
+      isConflict: (_) => false,
+    );
+    if (data.needsBootstrap(syncKind)) {
+      data.transaction(() {
+        for (final row in database!.select(
+          'SELECT * FROM reading_time_sessions',
+        )) {
+          final session = _readSession(row);
+          if (session.elapsedMilliseconds > 0) {
+            data.bootstrap(
+              syncKind,
+              _timeSyncId(session),
+              _timeSyncValue(session),
+            );
+          }
+        }
+        data.markBootstrapped(syncKind);
+      });
+    }
+    _personalDataChanges = data.changes.listen((change) {
+      if (!_disposed && change.kinds.contains(syncKind)) _notify();
+    });
+  }
+
+  ReadingTimeSession? _session(String id, String localDay) {
+    final db = database;
+    if (db == null) return _memory[(id, localDay)];
+    final rows = db.select(
+      'SELECT * FROM reading_time_sessions WHERE session_id=? AND local_day=?',
+      [id, localDay],
+    );
+    return rows.isEmpty ? null : _readSession(rows.single);
+  }
+
+  void _projectSyncValue(String id, List<PersonalDataVersion> versions) {
+    if (versions.isEmpty) return;
+    final sessions = [
+      for (final version in versions) _timeFromSync(id, version.value),
+    ];
+    final reference = sessions.first;
+    if (sessions.any((session) => !_sameSessionAnchor(reference, session))) {
+      throw const FormatException('Reading session identities disagree');
+    }
+    sessions.sort((a, b) {
+      final duration = b.elapsedMilliseconds.compareTo(a.elapsedMilliseconds);
+      if (duration != 0) return duration;
+      final time = b.updatedAt.compareTo(a.updatedAt);
+      return time != 0
+          ? time
+          : personalDataCanonical(
+              _timeSyncValue(a),
+            ).compareTo(personalDataCanonical(_timeSyncValue(b)));
+    });
+    final selected = sessions.first;
+    final previous = _session(selected.id, selected.localDay);
+    if (previous != null && !_sameSessionAnchor(previous, selected)) {
+      throw const FormatException('Reading session source cannot change');
+    }
+    if (previous != null &&
+        selected.elapsedMilliseconds < previous.elapsedMilliseconds) {
+      throw const FormatException('Reading session duration cannot decrease');
+    }
+    // Each row is cumulative. A repeated device snapshot can only advance a
+    // session's checkpoint; it must never add that checkpoint to the old total.
+    _persistSession(selected);
+  }
 
   void save(ReadingTimeSession session) {
     if (session.elapsedMilliseconds <= 0) return;
+    final previous = _session(session.id, session.localDay);
+    if (previous != null && !_sameSessionAnchor(previous, session)) {
+      throw const FormatException('Reading session source cannot change');
+    }
+    if (previous != null &&
+        previous.elapsedMilliseconds >= session.elapsedMilliseconds) {
+      return;
+    }
     final db = database;
     if (db == null) {
       final key = (session.id, session.localDay);
-      final previous = _memory[key];
-      if (previous != null &&
-          previous.elapsedMilliseconds >= session.elapsedMilliseconds) {
-        return;
-      }
-      _memory[key] = session;
+      _memory[key] = previous == null
+          ? session
+          : ReadingTimeSession(
+              id: session.id,
+              localDay: session.localDay,
+              target: previous.target,
+              startedAt: previous.startedAt,
+              updatedAt: session.updatedAt,
+              elapsedMilliseconds: session.elapsedMilliseconds,
+            );
     } else {
-      db.execute(
-        '''
+      void persist() {
+        _persistSession(session);
+        if (personalData case final data?) {
+          final saved = _session(session.id, session.localDay)!;
+          data.write(
+            syncKind,
+            _timeSyncId(saved),
+            _timeSyncValue(saved),
+            updatedAt: saved.updatedAt,
+          );
+        }
+      }
+
+      if (personalData case final data?) {
+        data.transaction(persist);
+      } else {
+        persist();
+      }
+    }
+    if (personalData == null) _notify();
+  }
+
+  void _persistSession(ReadingTimeSession session) {
+    final db = database!;
+    db.execute(
+      '''
         INSERT INTO reading_time_sessions (
           session_id, local_day, document_id, publication_id, series_id,
           document_title, series_title, started_at, updated_at,
@@ -158,20 +278,22 @@ class ReadingStatisticsStore extends ChangeNotifier {
           updated_at=excluded.updated_at
         WHERE excluded.elapsed_milliseconds > reading_time_sessions.elapsed_milliseconds
       ''',
-        [
-          session.id,
-          session.localDay,
-          session.target.documentId,
-          session.target.publicationId,
-          session.target.seriesId,
-          session.target.documentTitle,
-          session.target.seriesTitle,
-          session.startedAt.toUtc().toIso8601String(),
-          session.updatedAt.toUtc().toIso8601String(),
-          session.elapsedMilliseconds,
-        ],
-      );
-    }
+      [
+        session.id,
+        session.localDay,
+        session.target.documentId,
+        session.target.publicationId,
+        session.target.seriesId,
+        session.target.documentTitle,
+        session.target.seriesTitle,
+        session.startedAt.toUtc().toIso8601String(),
+        session.updatedAt.toUtc().toIso8601String(),
+        session.elapsedMilliseconds,
+      ],
+    );
+  }
+
+  void _notify() {
     // Pausing a reader can occur while an inherited route is rebuilding.
     // Notify statistics views after that synchronous build has finished.
     if (_notificationPending || _disposed) return;
@@ -487,6 +609,134 @@ class ReadingStatisticsStore extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    unawaited(_personalDataChanges?.cancel());
     super.dispose();
   }
+}
+
+ReadingTimeSession _readSession(Row row) => ReadingTimeSession(
+  id: row['session_id'] as String,
+  localDay: row['local_day'] as String,
+  target: ReadingActivityTarget(
+    documentId: row['document_id'] as String,
+    publicationId: row['publication_id'] as String,
+    seriesId: row['series_id'] as String,
+    documentTitle: row['document_title'] as String,
+    seriesTitle: row['series_title'] as String,
+  ),
+  startedAt: DateTime.parse(row['started_at'] as String).toUtc(),
+  updatedAt: DateTime.parse(row['updated_at'] as String).toUtc(),
+  elapsedMilliseconds: row['elapsed_milliseconds'] as int,
+);
+
+String _timeSyncId(ReadingTimeSession session) =>
+    jsonEncode([session.id, session.localDay]);
+
+Map<String, Object?> _timeSyncValue(ReadingTimeSession session) => {
+  'documentId': session.target.documentId,
+  'publicationId': session.target.publicationId,
+  'seriesId': session.target.seriesId,
+  'documentTitle': session.target.documentTitle,
+  'seriesTitle': session.target.seriesTitle,
+  'startedAt': session.startedAt.toUtc().toIso8601String(),
+  'updatedAt': session.updatedAt.toUtc().toIso8601String(),
+  'elapsedMilliseconds': session.elapsedMilliseconds,
+};
+
+bool _sameSessionAnchor(ReadingTimeSession a, ReadingTimeSession b) =>
+    a.id == b.id &&
+    a.localDay == b.localDay &&
+    a.target.documentId == b.target.documentId &&
+    a.target.publicationId == b.target.publicationId &&
+    a.target.seriesId == b.target.seriesId &&
+    a.startedAt.toUtc() == b.startedAt.toUtc();
+
+void _validateTimeSyncValue(String id, Map<String, Object?>? value) {
+  _timeFromSync(id, value);
+}
+
+ReadingTimeSession _timeFromSync(String id, Map<String, Object?>? value) {
+  final identity = jsonDecode(id);
+  if (identity is! List ||
+      identity.length != 2 ||
+      identity.any((item) => item is! String) ||
+      jsonEncode(identity) != id) {
+    throw const FormatException('Invalid reading time identity');
+  }
+  final sessionId = identity[0] as String;
+  final day = identity[1] as String;
+  _timeIdentifier(sessionId);
+  final dayTime = DateTime.tryParse('${day}T00:00:00.000Z');
+  if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day) ||
+      dayTime == null ||
+      readingLocalDay(dayTime) != day) {
+    throw const FormatException('Invalid reading time local day');
+  }
+  const fields = {
+    'documentId',
+    'publicationId',
+    'seriesId',
+    'documentTitle',
+    'seriesTitle',
+    'startedAt',
+    'updatedAt',
+    'elapsedMilliseconds',
+  };
+  if (value == null ||
+      value.length != fields.length ||
+      !value.keys.toSet().containsAll(fields)) {
+    throw const FormatException('Invalid reading time content');
+  }
+  for (final name in ['documentId', 'publicationId', 'seriesId']) {
+    _timeIdentifier(value[name]);
+  }
+  for (final name in ['documentTitle', 'seriesTitle']) {
+    final title = value[name];
+    if (title is! String || title.length > 10000 || title.contains('\u0000')) {
+      throw const FormatException('Invalid reading time title');
+    }
+  }
+  final elapsed = value['elapsedMilliseconds'];
+  // Two calendar days allows daylight-saving and clock corrections while
+  // bounding incoming arithmetic. The local day is retained, never rebucketed
+  // to the receiving device's timezone.
+  if (elapsed is! int ||
+      elapsed <= 0 ||
+      elapsed > const Duration(days: 2).inMilliseconds) {
+    throw const FormatException('Invalid reading time duration');
+  }
+  return ReadingTimeSession(
+    id: sessionId,
+    localDay: day,
+    target: ReadingActivityTarget(
+      documentId: value['documentId'] as String,
+      publicationId: value['publicationId'] as String,
+      seriesId: value['seriesId'] as String,
+      documentTitle: value['documentTitle'] as String,
+      seriesTitle: value['seriesTitle'] as String,
+    ),
+    startedAt: _timeDate(value['startedAt']),
+    updatedAt: _timeDate(value['updatedAt']),
+    elapsedMilliseconds: elapsed,
+  );
+}
+
+void _timeIdentifier(Object? value) {
+  if (value is! String ||
+      value.trim().isEmpty ||
+      value.length > 512 ||
+      RegExp(r'[\x00-\x1f\x7f]').hasMatch(value)) {
+    throw const FormatException('Invalid reading time source');
+  }
+}
+
+DateTime _timeDate(Object? value) {
+  if (value is! String) {
+    throw const FormatException('Invalid reading time date');
+  }
+  final date = DateTime.tryParse(value);
+  if (date == null || !date.isUtc || date.toUtc().toIso8601String() != value) {
+    throw const FormatException('Invalid reading time date');
+  }
+  return date;
 }

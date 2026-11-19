@@ -1,0 +1,297 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+import 'library_macos_chrome.dart';
+import 'library_window_toolbar.dart';
+import 'shelf_filter.dart';
+import 'publication_status.dart';
+
+enum LibrarySort { recentRead, recentAdded, title }
+
+String _sortLabel(LibrarySort sort) => switch (sort) {
+  LibrarySort.recentRead => '最近阅读',
+  LibrarySort.recentAdded => '最近添加',
+  LibrarySort.title => '书名',
+};
+
+class LibraryBrowseActions extends StatelessWidget {
+  const LibraryBrowseActions({
+    super.key,
+    this.pageTools,
+    required this.title,
+    required this.count,
+    required this.listView,
+    required this.sort,
+    required this.coverWidth,
+    required this.onToggleView,
+    required this.onChooseColumns,
+    required this.filterCount,
+    required this.onFilter,
+    required this.singleBooks,
+    required this.onToggleUnit,
+    required this.onBatch,
+    required this.selecting,
+    required this.onSort,
+    required this.onCoverWidth,
+    this.onAddToShelf,
+    this.onDownloadQueue,
+  });
+  final LibraryPageToolsBuilder? pageTools;
+  final String title;
+  final VoidCallback? onDownloadQueue;
+  final int count;
+  final bool listView;
+  final bool singleBooks;
+  final VoidCallback onToggleUnit;
+  final VoidCallback? onBatch;
+  final bool selecting;
+  final LibrarySort sort;
+  final double coverWidth;
+  final VoidCallback onToggleView;
+  final VoidCallback? onAddToShelf;
+  final VoidCallback onChooseColumns;
+  final int filterCount;
+  final VoidCallback onFilter;
+  final ValueChanged<LibrarySort> onSort;
+  final ValueChanged<double> onCoverWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final mac = usesMacLibraryChrome(context);
+    final button = pageTools != null
+        ? LibraryPageTools.buttonStyle(context)
+        : LibraryWindowToolbar.buttonStyle(context);
+
+    final heading = Row(
+      key: const ValueKey('library-heading'),
+      spacing: mac ? 8 : 10,
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Flexible(
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.displaySmall!.copyWith(
+              fontSize: mac ? 26 : 28,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Text(
+          singleBooks ? '$count 本' : '$count 个系列',
+          style: TextStyle(fontSize: 12, color: palette.textSecondary),
+        ),
+      ],
+    );
+    final viewControls = [
+      if (!selecting) ...[
+        IconButton(
+          key: const ValueKey('library-unit-toggle'),
+          tooltip: singleBooks ? '切换到系列' : '切换到单本',
+          style: button,
+          onPressed: onToggleUnit,
+          icon: Icon(
+            singleBooks ? CupertinoIcons.square_stack : CupertinoIcons.book,
+            size: 16,
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('library-view-toggle'),
+          tooltip: listView ? '切换到画廊视图' : '切换到列表视图',
+          style: button,
+          onPressed: onToggleView,
+          icon: Icon(
+            listView
+                ? CupertinoIcons.square_grid_2x2
+                : CupertinoIcons.list_bullet,
+            size: 16,
+          ),
+        ),
+        if (listView)
+          IconButton(
+            key: const ValueKey('library-table-columns'),
+            tooltip: '栏目',
+            style: button,
+            onPressed: onChooseColumns,
+            icon: const Icon(CupertinoIcons.rectangle_split_3x1, size: 16),
+          ),
+        Semantics(
+          value: filterCount > 0 ? '$filterCount 个筛选条件' : null,
+          child: IconButton(
+            key: const ValueKey('library-table-filters'),
+            tooltip: filterCount == 0 ? '筛选' : '筛选（$filterCount）',
+            style: mac
+                ? LibraryWindowToolbar.buttonStyle(
+                    context,
+                    active: filterCount > 0,
+                  )
+                : filterCount == 0
+                ? button
+                : button.copyWith(
+                    backgroundColor: WidgetStatePropertyAll(palette.selected),
+                    foregroundColor: WidgetStatePropertyAll(palette.accent),
+                  ),
+            onPressed: onFilter,
+            icon: Icon(
+              filterCount == 0
+                  ? CupertinoIcons.line_horizontal_3_decrease_circle
+                  : CupertinoIcons.line_horizontal_3_decrease_circle_fill,
+              size: 17,
+            ),
+          ),
+        ),
+      ],
+    ];
+    final libraryActions = [
+      IconButton(
+        tooltip: !selecting ? '开启多选' : '退出多选',
+        style: mac
+            ? LibraryWindowToolbar.buttonStyle(context, active: selecting)
+            : button,
+        onPressed: onBatch,
+        isSelected: selecting,
+        selectedIcon: const Icon(CupertinoIcons.xmark, size: 16),
+        icon: const Icon(Icons.checklist_rounded, size: 18),
+      ),
+      if (!selecting) ...[
+        if (onDownloadQueue != null)
+          IconButton(
+            tooltip: '下载队列',
+            style: button,
+            onPressed: onDownloadQueue,
+            icon: const Icon(CupertinoIcons.tray_full, size: 16),
+          ),
+        if (onAddToShelf != null)
+          IconButton(
+            key: const ValueKey('shelf-add-button'),
+            tooltip: '添加作品到此书架',
+            style: button,
+            onPressed: onAddToShelf,
+            icon: const Icon(CupertinoIcons.bookmark_fill, size: 16),
+          ),
+        CNPopupMenuButton<String>(
+          tooltip: '书库选项',
+          position: mac ? PopupMenuPosition.under : null,
+          style: button,
+          icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
+          onSelected: (value) {
+            if (value.startsWith('sort:')) {
+              onSort(LibrarySort.values.byName(value.substring(5)));
+            }
+            if (value.startsWith('size:')) {
+              onCoverWidth(double.parse(value.substring(5)));
+            }
+          },
+          itemBuilder: (_) => [
+            for (final value in LibrarySort.values)
+              CNCheckedMenuItem(
+                value: 'sort:${value.name}',
+                checked: value == sort,
+                child: Text(_sortLabel(value)),
+              ),
+            if (!listView) ...[
+              const PopupMenuDivider(height: 8),
+              for (final size in <double, String>{
+                128: '小',
+                160: '中',
+                200: '大',
+                240: '特大',
+              }.entries)
+                CNCheckedMenuItem(
+                  value: 'size:${size.key}',
+                  checked: coverWidth == size.key,
+                  child: Text('封面尺寸：${size.value}'),
+                ),
+            ],
+          ],
+        ),
+      ],
+    ];
+    final actions = [...viewControls, ...libraryActions];
+    if (pageTools case final buildTools?) {
+      return LibraryPageHeading(
+        heading: heading,
+        buildTools: buildTools,
+        actions: actions,
+      );
+    }
+    return Row(
+      key: const ValueKey('library-browse-controls'),
+      mainAxisSize: MainAxisSize.min,
+      children: actions,
+    );
+  }
+}
+
+class LibraryEmptyState extends StatelessWidget {
+  const LibraryEmptyState({
+    super.key,
+    this.filtered = false,
+    this.wantToRead = false,
+    this.readingFilter = LibraryReadingFilter.all,
+    this.publicationFilter = LibraryPublicationFilter.all,
+    this.authorFiltered = false,
+    this.storageScope,
+    this.onAll,
+    this.onAddToShelf,
+  });
+
+  final bool filtered, wantToRead, authorFiltered;
+  final LibraryReadingFilter readingFilter;
+  final LibraryPublicationFilter publicationFilter;
+  final String? storageScope;
+  final VoidCallback? onAll;
+  final VoidCallback? onAddToShelf;
+
+  @override
+  Widget build(BuildContext context) => CNEmptyState(
+    icon: Icon(
+      Icons.auto_stories_outlined,
+      size: 38,
+      color: CNPalette.of(context).accent,
+    ),
+    title: authorFiltered
+        ? '没有符合作者条件的漫画'
+        : publicationFilter != LibraryPublicationFilter.all
+        ? '没有符合连载状态的漫画'
+        : wantToRead
+        ? '挑选下一部想读的作品'
+        : readingFilter != LibraryReadingFilter.all
+        ? '没有${readingFilter.label}的漫画'
+        : switch (storageScope) {
+            '已下载' => '还没有已下载的漫画',
+            '本地导入' => '还没有本地导入的漫画',
+            _ => filtered ? '这个书架还没有漫画' : '把喜欢的漫画放进书库',
+          },
+    description: authorFiltered
+        ? '可以清除作者筛选，或调整阅读状态、连载状态与当前书架。'
+        : publicationFilter != LibraryPublicationFilter.all
+        ? '可以切换连载状态筛选，或查看全部漫画。'
+        : wantToRead
+        ? '在作品菜单中选择“加入欲读清单”，慢慢安排接下来的阅读。清单由你手动整理。'
+        : readingFilter != LibraryReadingFilter.all
+        ? '可以切换阅读状态，或到全部漫画中浏览。'
+        : switch (storageScope) {
+            '已下载' => '在卷册详情下载到此设备后，会显示在这里。完整下载可在退出网盘账号后阅读。',
+            '本地导入' => '从本地导入漫画即可在这里查看。删除本地文件后，书库记录、笔记和进度仍会保留。',
+            _ => filtered ? '书架只展示符合条件或手动加入的漫画，全部漫画仍在书库中。' : '从左上角的「导入漫画」开始。',
+          },
+    primaryAction: onAddToShelf != null
+        ? FilledButton.icon(
+            onPressed: onAddToShelf,
+            icon: const Icon(CupertinoIcons.plus),
+            label: const Text('添加作品到此书架'),
+          )
+        : authorFiltered ||
+              publicationFilter != LibraryPublicationFilter.all ||
+              wantToRead ||
+              readingFilter != LibraryReadingFilter.all ||
+              storageScope == '已下载'
+        ? FilledButton(onPressed: onAll, child: const Text('查看全部漫画'))
+        : null,
+  );
+}

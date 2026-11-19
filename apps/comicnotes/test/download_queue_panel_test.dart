@@ -1,5 +1,6 @@
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_panel.dart';
+import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/offline/download_queue_ui.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -45,6 +46,40 @@ void main() {
     await tester.pumpWidget(_app(queue, catalog, selectedTab: 1));
     expect(find.text('队列为空。可以从作品详情选择文件加入队列。'), findsOneWidget);
     expect(catalog.documentQueries, isEmpty);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('network retry is explicit and still yields to reading', (
+    tester,
+  ) async {
+    queue.dispose();
+    queue = DownloadQueue(
+      store: SqliteDownloadQueueStore(fixture.db),
+      offline: fixture.coordinator,
+      readingActivity: const AlwaysStoppedAnimation(true),
+      isReading: () => true,
+      inspect: (_, _, _) async => fail('reading must defer queued work'),
+    )..recover();
+    final id = fixture.entry.document.id;
+    queue.enqueue(id);
+    SqliteDownloadQueueStore(fixture.db).save([
+      queue
+          .itemFor(id)!
+          .change(DownloadQueueState.needsAttention, reason: 'offline'),
+    ]);
+    queue.recover();
+    final opens = fixture.remote.opens;
+    await tester.pumpWidget(_app(queue, catalog));
+    expect(find.text('重试网络任务（1）'), findsOneWidget);
+    expect(queue.running, isFalse);
+    await tester.tap(find.byKey(const ValueKey('download-retry-network')));
+    await tester.pump();
+    expect(queue.running, isTrue);
+    expect(queue.blockedByReading, isTrue);
+    expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
+    expect(fixture.remote.opens, opens);
+    expect(find.byKey(const ValueKey('download-retry-network')), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

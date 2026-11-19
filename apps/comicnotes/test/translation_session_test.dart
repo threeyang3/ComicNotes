@@ -17,6 +17,79 @@ import 'package:comicnotes/features/translation/translation_settings.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 
 void main() {
+  test(
+    'incoming authored corrections refresh an open session and invalidate its draft',
+    () async {
+      final first = _Fixture(sync: true), second = _Fixture(sync: true);
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final observed = <List<String>>[];
+      final a = first.session(),
+          b = second.session(
+            onRecognized: (_, blocks) {
+              observed.add([for (final block in blocks) block.text]);
+            },
+          );
+      await a.start();
+      await b.start();
+      final id = a.entries.single.block.id;
+      expect(b.pageDigest, a.pageDigest);
+      final draft = b.correctionToken(id);
+      a.editSource(id, '遠端で修訂した原文');
+      second.data!.merge(first.data!.allVersions());
+      await Future<void>.delayed(Duration.zero);
+      expect(b.entries.single.effectiveSource, '遠端で修訂した原文');
+      expect(observed.last, ['遠端で修訂した原文']);
+      expect(
+        () => b.editCorrection(id, '旧草稿', source: true, expectedToken: draft),
+        throwsA(isA<PersonalDataConflictException>()),
+      );
+      expect(b.entries.single.effectiveSource, '遠端で修訂した原文');
+      final observationCount = observed.length;
+      a.editTranslation(id, '远端人工译文');
+      second.data!.merge(first.data!.allVersions());
+      await Future<void>.delayed(Duration.zero);
+      expect(b.entries.single.translationCorrection, '远端人工译文');
+      expect(observed.length, observationCount);
+      expect(observed.expand((texts) => texts), isNot(contains('远端人工译文')));
+      b.editCorrection(
+        id,
+        '按新版本保存的人工译文',
+        source: false,
+        expectedToken: b.correctionToken(id),
+      );
+      expect(b.entries.single.translationCorrection, '按新版本保存的人工译文');
+    },
+  );
+
+  test(
+    'incoming source change during translation rejects the old pending result',
+    () async {
+      final first = _Fixture(sync: true), second = _Fixture(sync: true);
+      addTearDown(first.dispose);
+      addTearDown(second.dispose);
+      final a = first.session(), b = second.session();
+      await a.start();
+      await b.start();
+      final id = a.entries.single.block.id;
+      a.editSource(id, '共有した原文');
+      second.data!.merge(first.data!.allVersions());
+      await Future<void>.delayed(Duration.zero);
+      second.apple.pending = Completer<Map<String, String>>();
+      final running = b.translate(force: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(second.apple.lastItems!.values.single, '共有した原文');
+      a.editSource(id, '処理中に修訂された原文');
+      second.data!.merge(first.data!.allVersions());
+      await Future<void>.delayed(Duration.zero);
+      expect(b.entries.single.effectiveSource, '処理中に修訂された原文');
+      second.apple.pending!.complete({id: '不能覆盖的新旧混淆译文'});
+      await running;
+      expect(b.entries.single.effectiveSource, '処理中に修訂された原文');
+      expect(b.entries.single.machineTranslation?.text, isNot('不能覆盖的新旧混淆译文'));
+    },
+  );
+
   test('source boxes round trip through all displayed rotations', () {
     final source = NormalizedRect(.12, .23, .48, .79);
     for (var turns = 0; turns < 4; turns++) {
@@ -665,8 +738,11 @@ class _Online implements TranslationProvider {
 }
 
 class _Fixture {
+  _Fixture({this.sync = false});
+  final bool sync;
   final database = sqlite3.openInMemory();
-  late final store = SqliteTranslationStore(database);
+  late final data = sync ? SqlitePersonalDataStore(database) : null;
+  late final store = SqliteTranslationStore(database, personalData: data);
   final ocr = _FakeOcr();
   final apple = _FakeApple();
   final credentials = _Credentials();
@@ -675,7 +751,10 @@ class _Fixture {
   final deepLKeys = <String>[];
   final sessions = <ReaderTranslationSession>[];
   bool current = true;
-  ReaderTranslationSession session({TranslationSettingsStore? settings}) {
+  ReaderTranslationSession session({
+    TranslationSettingsStore? settings,
+    void Function(TranslationOcrKey, List<TranslationBlock>)? onRecognized,
+  }) {
     final session = ReaderTranslationSession(
       request: ReaderTranslationRequest(
         documentId: const DocumentId('book-a'),
@@ -689,6 +768,7 @@ class _Fixture {
         isCurrent: () => current,
       ),
       store: store,
+      onRecognized: onRecognized,
       settings: settings ?? TranslationSettingsStore(),
       ocr: ocr,
       apple: apple,
@@ -703,10 +783,11 @@ class _Fixture {
     return session;
   }
 
-  void dispose() {
+  Future<void> dispose() async {
     for (final session in sessions) {
       session.dispose();
     }
+    await data?.dispose();
     database.dispose();
   }
 }

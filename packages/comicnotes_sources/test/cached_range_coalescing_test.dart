@@ -115,10 +115,81 @@ void main() {
     },
   );
 
+  test('cancelled caller returns before a shared range finishes', () async {
+    final input = _RecordingSource(64)..gate = Completer<void>();
+    final cache = CachedRandomAccessDataSource(
+      input,
+      blockSize: 4,
+      maxCachedBytes: 32,
+    );
+    addTearDown(cache.close);
+    final cancellation = CancellationController();
+    final cancelled = cache.readCancellable(
+      0,
+      16,
+      cancellation: cancellation.token,
+    );
+    final survivor = cache.read(4, 8);
+    var cancellationFinished = false;
+    final failed = expectLater(
+      cancelled,
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    ).then((_) => cancellationFinished = true);
+    await Future<void>.delayed(Duration.zero);
+    cancellation.cancel();
+    await Future<void>.delayed(Duration.zero);
+    final finishedBeforeRange = cancellationFinished;
+    input.gate!.complete();
+    await failed;
+    expect(await survivor, List.generate(8, (i) => i + 4));
+    expect(finishedBeforeRange, isTrue);
+    expect(input.requests, [(0, 16)]);
+  });
+
+  test('cancelled page does not wait for shared length validation', () async {
+    final input = _RecordingSource(64)..lengthGate = Completer<int>();
+    final cache = CachedRandomAccessDataSource(
+      input,
+      blockSize: 4,
+      maxCachedBytes: 32,
+    );
+    addTearDown(cache.close);
+    final cancellation = CancellationController();
+    var cancellationFinished = false;
+    final rejected = expectLater(
+      cache.readCancellable(0, 4, cancellation: cancellation.token),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    ).then((_) => cancellationFinished = true);
+    final survivor = cache.read(4, 4);
+    cancellation.cancel();
+    await Future<void>.delayed(Duration.zero);
+    final finishedBeforeLength = cancellationFinished;
+    input.lengthGate!.complete(64);
+    await rejected;
+    expect(await survivor, [4, 5, 6, 7]);
+    expect(finishedBeforeLength, isTrue);
+    expect(input.lengthCalls, 1);
+    expect(input.requests, [(4, 4)]);
+  });
+
   test(
-    'cancelled caller does not cancel a second caller sharing a range',
+    'late range failure after caller cancellation remains retryable',
     () async {
-      final input = _RecordingSource(64)..gate = Completer<void>();
+      final input = _RecordingSource(64)
+        ..gate = Completer<void>()
+        ..failNext = true;
       final cache = CachedRandomAccessDataSource(
         input,
         blockSize: 4,
@@ -126,19 +197,23 @@ void main() {
       );
       addTearDown(cache.close);
       final cancellation = CancellationController();
-      final cancelled = cache.readCancellable(
-        0,
-        16,
-        cancellation: cancellation.token,
+      final rejected = expectLater(
+        cache.readCancellable(0, 4, cancellation: cancellation.token),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
       );
-      final survivor = cache.read(4, 8);
-      final failed = expectLater(cancelled, throwsA(isA<Exception>()));
       await Future<void>.delayed(Duration.zero);
       cancellation.cancel();
+      await rejected;
       input.gate!.complete();
-      await failed;
-      expect(await survivor, List.generate(8, (i) => i + 4));
-      expect(input.requests, [(0, 16)]);
+      await Future<void>.delayed(Duration.zero);
+      expect(await cache.read(0, 4), [0, 1, 2, 3]);
+      expect(input.requests, [(0, 4), (0, 4)]);
     },
   );
 

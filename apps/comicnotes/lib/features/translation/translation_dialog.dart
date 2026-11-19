@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
@@ -112,27 +113,31 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
 
   Future<void> _edit(TranslationEntry entry, {required bool source}) async {
     if (session.busy || entry.historicalResult) return;
-    final result = await showDialog<_TranslationEditResult>(
-      context: context,
-      builder: (_) => _TranslationTextEditor(
-        source: source,
-        initialText: source
-            ? entry.effectiveSource
-            : entry.effectiveTranslation ?? '',
-        hasCorrection: source
-            ? entry.sourceCorrection != null
-            : entry.translationCorrection != null,
-      ),
-    );
-    if (!mounted || result == null || session.busy) return;
-    _perform(() {
-      final value = result.reset ? null : result.text;
-      if (source) {
-        session.editSource(entry.block.id, value);
-      } else {
-        session.editTranslation(entry.block.id, value);
-      }
-    });
+    try {
+      final token = session.correctionToken(entry.block.id);
+      setState(() => _localError = null);
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _TranslationTextEditor(
+          source: source,
+          initialText: source
+              ? entry.effectiveSource
+              : entry.effectiveTranslation ?? '',
+          hasCorrection: source
+              ? entry.sourceCorrection != null
+              : entry.translationCorrection != null,
+          onSave: (value) => session.editCorrection(
+            entry.block.id,
+            value,
+            source: source,
+            expectedToken: token,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _localError = _operationError(error));
+    }
   }
 
   Future<void> _configureOnline() async {
@@ -185,6 +190,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       pageId: session.request.pageId.value,
       pageIndex: session.request.pageIndex,
       region: entry.block.region,
+      pageDigest: session.pageDigest,
       addOnly: addOnly,
       credentials: session.credentials,
       isCurrent: () => mounted && session.request.isCurrent(),
@@ -486,6 +492,14 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               ),
             ],
           ),
+          if (session.correctionHasConflict(entry.block.id))
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text(
+                '此条有并发修订，请在同步设置核对保留的版本后再编辑。',
+                style: TextStyle(fontSize: 12, color: CNColors.warning),
+              ),
+            ),
           if (entry.translationIsStale)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
@@ -657,26 +671,23 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
 }
 
 String _operationError(Object error) => switch (error) {
+  PersonalDataConflictException() => '${error.message} 当前草稿仍保留，可先复制后核对。',
   TranslationFailure() => error.message,
   FormatException() => error.message,
   _ => '操作未完成，请重试。已有结果和人工修订仍然保留。',
 };
-
-class _TranslationEditResult {
-  const _TranslationEditResult({this.text, this.reset = false});
-  final String? text;
-  final bool reset;
-}
 
 class _TranslationTextEditor extends StatefulWidget {
   const _TranslationTextEditor({
     required this.source,
     required this.initialText,
     required this.hasCorrection,
+    required this.onSave,
   });
   final bool source;
   final String initialText;
   final bool hasCorrection;
+  final void Function(String?) onSave;
 
   @override
   State<_TranslationTextEditor> createState() => _TranslationTextEditorState();
@@ -699,7 +710,16 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
       setState(() => _error = '请输入 1–$limit 个字符。');
       return;
     }
-    Navigator.of(context).pop(_TranslationEditResult(text: value));
+    _commit(value);
+  }
+
+  void _commit(String? value) {
+    try {
+      widget.onSave(value);
+      Navigator.of(context).pop();
+    } catch (error) {
+      setState(() => _error = _operationError(error));
+    }
   }
 
   @override
@@ -740,9 +760,7 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
     actions: [
       if (widget.hasCorrection)
         TextButton(
-          onPressed: () => Navigator.of(
-            context,
-          ).pop(const _TranslationEditResult(reset: true)),
+          onPressed: () => _commit(null),
           child: Text(widget.source ? '恢复原始识别' : '恢复机器译文'),
         ),
       TextButton(

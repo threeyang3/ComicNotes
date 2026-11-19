@@ -10,9 +10,13 @@ import '../settings/remote_folder_picker.dart';
 import '../sources/sources_controller.dart';
 import 'notes_sync_data.dart';
 import 'nutstore_sync.dart';
+import 'personal_data_conflict_dialog.dart';
+import 'reading_data_conflict_dialog.dart';
 
 const _title = '坚果云同步';
-const _scope = '同步笔记、截图、书库与阅读进度，以及来源账号配置。在新设备上仍需连接网盘账号。';
+const _scope =
+    '同步笔记、截图、书库与阅读进度、个人评分和短评、阅读时长、词汇收藏及人工翻译校正，以及来源账号配置。'
+    '在新设备上仍需连接网盘账号。';
 const _help = '选择坚果云中的专用文件夹。要在多台设备间同步，请在每台设备选择同一个文件夹。';
 
 enum _SyncAction {
@@ -21,6 +25,8 @@ enum _SyncAction {
   migrateToIncremental,
   reviewNoteConflicts,
   reviewOrganizationConflicts,
+  reviewReadingDataConflicts,
+  reviewPersonalDataConflicts,
 }
 
 String _status(NutstoreSyncController model) {
@@ -46,6 +52,30 @@ Future<void> showNutstoreSyncPanel(
       parentSettings: parentSettings,
     );
     if (action == null || !context.mounted) return;
+    if (action == _SyncAction.reviewPersonalDataConflicts) {
+      final data = model.personalData;
+      if (data != null) {
+        await showPersonalDataConflicts(
+          context,
+          data,
+          parentSettings: parentSettings,
+          canResolve: () => !model.busy && identical(model.personalData, data),
+        );
+      }
+      continue;
+    }
+    if (action == _SyncAction.reviewReadingDataConflicts) {
+      final data = model.readingData;
+      if (data != null) {
+        await showReadingDataConflicts(
+          context,
+          data,
+          parentSettings: parentSettings,
+          canResolve: () => !model.busy,
+        );
+      }
+      continue;
+    }
     if (action == _SyncAction.reviewNoteConflicts) {
       await _reviewNoteConflicts(
         context,
@@ -132,6 +162,10 @@ Future<_SyncAction?> _showOptions(
   if (CNNativeForms.available) {
     List<Map<String, Object?>> content() => [
       {'label': _scope},
+      if (model.personalData?.unavailableReason case final reason?)
+        {'label': reason},
+      if ((model.personalData?.untrackedCorrections ?? 0) > 0)
+        {'label': personalDataUntrackedCorrectionsNotice},
       if (model.target case final target?)
         {
           'type': 'heading',
@@ -141,6 +175,20 @@ Future<_SyncAction?> _showOptions(
         {'label': _help},
       {'label': _status(model)},
       if (model.message case final message?) {'label': message},
+      if (model.personalData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'reviewPersonalDataConflicts',
+          'label': '检查个人资料冲突…',
+          'enabled': !model.busy,
+        },
+      if (model.readingData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'reviewReadingDataConflicts',
+          'label': '检查 EPUB 书签与文字笔记冲突…',
+          'enabled': !model.busy,
+        },
       if (model.notes.conflicts.isNotEmpty)
         {
           'type': 'button',
@@ -197,6 +245,10 @@ Future<_SyncAction?> _showOptions(
             await panel.close(_SyncAction.chooseIncrementalDirectory.name);
           case 'migrate':
             await panel.close(_SyncAction.migrateToIncremental.name);
+          case 'reviewReadingDataConflicts':
+            await panel.close(_SyncAction.reviewReadingDataConflicts.name);
+          case 'reviewPersonalDataConflicts':
+            await panel.close(_SyncAction.reviewPersonalDataConflicts.name);
           case 'reviewNoteConflicts':
             await panel.close(_SyncAction.reviewNoteConflicts.name);
           case 'reviewOrganizationConflicts':
@@ -231,6 +283,16 @@ Future<_SyncAction?> _showOptions(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(_scope),
+              if (model.personalData?.unavailableReason case final reason?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(reason),
+                ),
+              if ((model.personalData?.untrackedCorrections ?? 0) > 0)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(personalDataUntrackedCorrectionsNotice),
+                ),
               const SizedBox(height: 12),
               if (model.target case final target?)
                 SelectableText(
@@ -243,6 +305,26 @@ Future<_SyncAction?> _showOptions(
               const SizedBox(height: 8),
               Semantics(liveRegion: true, child: Text(_status(model))),
               if (model.message case final message?) Text(message),
+              if (model.personalData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _SyncAction.reviewPersonalDataConflicts,
+                        ),
+                  child: const Text('检查个人资料冲突…'),
+                ),
+              if (model.readingData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _SyncAction.reviewReadingDataConflicts,
+                        ),
+                  child: const Text('检查 EPUB 书签与文字笔记冲突…'),
+                ),
               if (model.notes.conflicts.isNotEmpty)
                 TextButton(
                   onPressed: model.busy

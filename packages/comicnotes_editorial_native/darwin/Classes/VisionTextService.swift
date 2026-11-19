@@ -1,5 +1,6 @@
 // Apple-framework-only OCR. Design reference: MangaTag vision_ocr.swift at
-// db85c44289dcdde2153a96256fd5950fd7bb951f (Apache-2.0); see THIRD_PARTY_NOTICES.
+// db85c44289dcdde2153a96256fd5950fd7bb951f (Apache-2.0); see
+// ../Resources/MangaTag-NOTICE.txt and ../Resources/MangaTag-LICENSE.txt.
 import Foundation
 import Vision
 import ImageIO

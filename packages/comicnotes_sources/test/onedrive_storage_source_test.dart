@@ -179,6 +179,150 @@ void main() {
     },
   );
 
+  test('browse and companion reads share one active parent listing', () async {
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var name = '星之旅 02.cbz.mangatag.json';
+    respond = (request) {
+      if (request.uri.path == itemPath) {
+        sendJson(request.response, {
+          ...volume(),
+          'parentReference': {'id': 'folder', 'driveId': drive},
+        });
+      } else {
+        expect(request.uri.path, folderPath);
+        if (!started.isCompleted) started.complete();
+        release.future.then((_) {
+          sendJson(request.response, {
+            'value': [
+              {'id': 'sidecar', 'name': name, 'file': {}, 'size': 9},
+            ],
+          });
+        });
+      }
+    };
+    final directory = OneDriveLocator.item(drive, 'folder');
+    final companion = source.siblingWithSuffix(
+      OneDriveLocator.item(drive, 'volume'),
+      '.mangatag.json',
+    );
+    await started.future;
+    final cancellation = CancellationController();
+    final rejected = expectLater(
+      source.list(directory, cancellation: cancellation.token),
+      throwsA(sourceError(SourceErrorKind.cancelled)),
+    );
+    final browsing = source.list(directory);
+    final secondBrowser = source.list(directory);
+    await Future<void>.delayed(Duration.zero);
+    cancellation.cancel();
+    await rejected;
+    final requestsBeforeRelease = requests
+        .where((request) => request.path == folderPath)
+        .length;
+    release.complete();
+    final entries = await browsing;
+    final otherEntries = await secondBrowser;
+    expect(await companion, OneDriveLocator.item(drive, 'sidecar'));
+    expect(requestsBeforeRelease, 1);
+    entries[0] = SourceEntry(
+      locator: OneDriveLocator.item(drive, 'different'),
+      name: '调用方替换的条目',
+      kind: SourceEntryKind.file,
+    );
+    expect(otherEntries.single.name, name);
+    name = '更新后的侧车.json';
+    expect((await source.list(directory)).single.name, name);
+    expect(
+      requests.where((request) => request.path == folderPath),
+      hasLength(2),
+      reason: 'A completed listing is never reused as freshness evidence',
+    );
+  });
+
+  test('directory requests are isolated between account sources', () async {
+    final other = OneDriveStorageSource(
+      id: const SourceId('onedrive/other-account'),
+      driveId: drive,
+      accessToken: ({required forceRefresh, cancellation}) async =>
+          'other-token',
+      loopbackPort: server.port,
+    );
+    addTearDown(other.dispose);
+    final started = Completer<void>();
+    final release = Completer<void>();
+    var count = 0;
+    respond = (request) {
+      if (++count == 2) started.complete();
+      release.future.then((_) => sendJson(request.response, {'value': []}));
+    };
+    final first = source.list(OneDriveLocator.root);
+    final second = other.list(OneDriveLocator.root);
+    await started.future;
+    release.complete();
+    expect(await first, isEmpty);
+    expect(await second, isEmpty);
+    expect(
+      requests.map((request) => request.authorization),
+      unorderedEquals(['Bearer old-token', 'Bearer other-token']),
+    );
+  });
+
+  test('failed shared directory scan is retryable', () async {
+    respond = (request) {
+      request.response
+        ..statusCode = 503
+        ..close();
+    };
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        expectLater(
+          source.list(OneDriveLocator.root),
+          throwsA(sourceError(SourceErrorKind.unavailable)),
+        ),
+    ]);
+    expect(requests, hasLength(1));
+    respond = (request) => sendJson(request.response, {'value': []});
+    expect(await source.list(OneDriveLocator.root), isEmpty);
+    expect(requests, hasLength(2));
+  });
+
+  test('disposing a source cancels shared directory authorization', () async {
+    final started = Completer<void>();
+    final release = Completer<String>();
+    CancellationToken? authorization;
+    final held = OneDriveStorageSource(
+      id: const SourceId('onedrive/held-account'),
+      driveId: drive,
+      accessToken: ({required forceRefresh, cancellation}) {
+        authorization = cancellation;
+        if (!started.isCompleted) started.complete();
+        return cancellation!.wait(release.future);
+      },
+      loopbackPort: server.port,
+    );
+    addTearDown(held.dispose);
+    addTearDown(() {
+      if (!release.isCompleted) release.complete('late-token');
+    });
+    final rejected = [
+      for (var i = 0; i < 2; i++)
+        expectLater(
+          held.list(OneDriveLocator.root),
+          throwsA(sourceError(SourceErrorKind.cancelled)),
+        ),
+    ];
+    await started.future;
+    held.dispose();
+    await Future.wait(rejected);
+    expect(authorization!.isCancelled, isTrue);
+    expect(requests, isEmpty);
+    await expectLater(
+      held.list(OneDriveLocator.root),
+      throwsA(sourceError(SourceErrorKind.cancelled)),
+    );
+  });
+
   test(
     'browses all pages and opens a file using an unauthenticated range',
     () async {

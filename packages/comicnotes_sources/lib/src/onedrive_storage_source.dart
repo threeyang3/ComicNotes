@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'cancellation.dart';
+import 'in_flight_source_requests.dart';
 import 'onedrive_http.dart';
 import 'random_access_data_source.dart';
 import 'source_account.dart';
@@ -73,6 +74,11 @@ final class OneDriveStorageSource
   final String displayName;
   final OneDriveAccessToken _accessToken;
   final OneDriveHttp _http;
+  final _directoryLifetime = CancellationController();
+  late final _directoryRequests =
+      InFlightSourceRequests<SourceLocator, List<SourceEntry>>(
+        (locator, cancellation) => _loadDirectory(locator, cancellation),
+      );
   static const _itemFields =
       'id,name,size,lastModifiedDateTime,eTag,cTag,file,folder,remoteItem';
   static const _downloadField = '@microsoft.graph.downloadUrl';
@@ -82,7 +88,11 @@ final class OneDriveStorageSource
   SourceCapabilities get capabilities =>
       const SourceCapabilities(browse: true, stat: true, randomAccess: true);
 
-  void dispose() => _http.dispose();
+  void dispose() {
+    _directoryLifetime.cancel();
+    _directoryRequests.clear();
+    _http.dispose();
+  }
 
   List<String> _itemPath(SourceLocator locator) => [
     'v1.0',
@@ -160,6 +170,24 @@ final class OneDriveStorageSource
     SourceLocator locator, {
     CancellationToken? cancellation,
   }) async {
+    final operation = CancellationController();
+    final stopOwner = _directoryLifetime.token.onCancel(operation.cancel);
+    final stopCaller = cancellation?.onCancel(operation.cancel);
+    try {
+      final entries = await _directoryRequests.run(locator, operation.token);
+      // Callers can keep or modify their own list without affecting another
+      // waiter. The shared pagination itself is discarded on completion.
+      return List.of(entries, growable: false);
+    } finally {
+      stopOwner();
+      stopCaller?.call();
+    }
+  }
+
+  Future<List<SourceEntry>> _loadDirectory(
+    SourceLocator locator,
+    CancellationToken cancellation,
+  ) async {
     Uri? page = _graphUri([
       ..._itemPath(locator),
       'children',

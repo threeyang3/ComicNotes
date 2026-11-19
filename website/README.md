@@ -2,9 +2,9 @@
 
 [已部署的漫笺说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site)保持私密访问，需要使用所有者的 ChatGPT 账号登录。
 
-首页介绍系列书库与阅读、画面笔记、聚合目录、卷册元数据和本机 MCP。说明中心与八篇使用指南从 `docs/guide/` 和 `docs/manjian-agent.md` 生成。读者可以点击首页实拍图查看原尺寸。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
+首页介绍系列书库与阅读、画面笔记、聚合目录、卷册元数据和本机 MCP。说明中心、当前开发状态及使用指南从 `docs/` 生成，共 18 个静态页面，具体路由以 `build.mjs` 的 `pages` 为准。读者可以点击首页实拍图查看原尺寸。[截图清单](../docs/screenshots.md)记录实拍环境和示例素材。
 
-网站内容于 2026-11-16 按 [main `120c845f`](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf) 核对。首页引导读者先查看安装说明。macOS 与 iPad 的私有测试包由维护者分发，具体功能以各包的说明为准。
+本分支文档于 2026-11-19 接续更新，基线与变更范围见[当前开发状态](../docs/project-status.md)。本地构建和链接检查不代表已部署网站已同步。首页引导读者先查看安装说明；macOS 与 iPad 的私有测试包由维护者分发，具体功能以各包的说明为准。
 
 ## 构建与检查
 
@@ -17,7 +17,7 @@ node website/build.mjs
 node website/check.mjs
 ```
 
-产物位于 `website/dist/`，含首页、说明中心与八篇指南。构建会重建该目录，Git 忽略生成文件。
+产物位于 `website/dist/`，含首页、说明中心、当前开发状态和指南，共 18 页。构建会重建该目录，Git 忽略生成文件。
 
 可在本地用 Python 启动静态预览。
 

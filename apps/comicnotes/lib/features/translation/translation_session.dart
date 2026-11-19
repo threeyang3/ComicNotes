@@ -41,12 +41,19 @@ class ReaderTranslationSession extends ChangeNotifier {
     this.onlineFactory = _online,
     this.deeplFactory = _deepl,
     this.vocabulary,
+    this.onRecognized,
   }) : ocr = ocr ?? NativeEditorial(),
-       apple = apple ?? NativeTranslation();
+       apple = apple ?? NativeTranslation() {
+    _dataChanges = store.personalData?.changes.listen(_personalDataChanged);
+  }
 
   final ReaderTranslationRequest request;
   final SqliteTranslationStore store;
   final SqliteVocabularyStore? vocabulary;
+
+  /// Observes only the source text already recognized for the current page.
+  /// A local index may opt in without requesting another page or translation.
+  final void Function(TranslationOcrKey, List<TranslationBlock>)? onRecognized;
   final TranslationSettingsStore settings;
   final NativeEditorial ocr;
   final NativeTranslation apple;
@@ -68,6 +75,8 @@ class ReaderTranslationSession extends ChangeNotifier {
   TranslationOcrKey? _key;
   TranslationCancellation? _cancellation;
   TranslationProvider? _provider;
+  StreamSubscription<PersonalDataChange>? _dataChanges;
+  String? get pageDigest => _key?.pageDigest;
 
   static TranslationProvider _online(TranslationSettings value, String key) =>
       ChatCompletionsTranslationProvider(
@@ -227,6 +236,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       store.saveOcr(key, blocks);
     }
     _refresh();
+    _reportRecognized();
     if (entries.isEmpty) {
       stage = ReaderTranslationStage.empty;
       message = '没有识别到日文。可放大后框选更小区域，或调整页面旋转后重试。';
@@ -432,15 +442,62 @@ class ReaderTranslationSession extends ChangeNotifier {
 
   void editSource(String blockId, String? text) {
     if (busy || _disposed || _key == null || _historicalResults) return;
-    store.editSource(_key!, blockId, text);
+    _saveSource(blockId, text);
+  }
+
+  void _saveSource(String blockId, String? text, {String? expectedToken}) {
+    store.editSource(_key!, blockId, text, expectedToken: expectedToken);
     _refresh();
+    _reportRecognized();
     message = '原文修订已保存；旧译文会标记为待更新。';
     _notify();
   }
 
+  String? correctionToken(String blockId) {
+    final key = _key;
+    return key == null ? null : store.correctionToken(key, blockId);
+  }
+
+  bool correctionHasConflict(String blockId) {
+    final key = _key;
+    return key != null && store.correctionHasConflict(key, blockId);
+  }
+
+  /// Commits while the editor is still open. Rejecting a stale snapshot leaves
+  /// its draft available for copying and comparison in the same dialog.
+  void editCorrection(
+    String blockId,
+    String? text, {
+    required bool source,
+    String? expectedToken,
+  }) {
+    if (busy ||
+        _disposed ||
+        _key == null ||
+        _historicalResults ||
+        !request.isCurrent()) {
+      throw const TranslationFailure(
+        'unavailable',
+        '当前页面暂时不能保存修订，请重新打开后核对；草稿仍保留。',
+      );
+    }
+    if (expectedToken != null && correctionToken(blockId) != expectedToken) {
+      throw const PersonalDataConflictException();
+    }
+    if (source) {
+      _saveSource(blockId, text, expectedToken: expectedToken);
+    } else {
+      _saveTranslation(blockId, text, expectedToken: expectedToken);
+    }
+  }
+
   void editTranslation(String blockId, String? text) {
     if (busy || _disposed || _key == null || _historicalResults) return;
-    store.editTranslation(_key!, blockId, text);
+    _saveTranslation(blockId, text);
+  }
+
+  void _saveTranslation(String blockId, String? text, {String? expectedToken}) {
+    store.editTranslation(_key!, blockId, text, expectedToken: expectedToken);
     _refresh();
     message = text == null ? '已恢复显示机器译文。' : '人工译文已保存，重译不会覆盖。';
     _notify();
@@ -554,6 +611,57 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
   }
 
+  void _personalDataChanged(PersonalDataChange change) {
+    if (_disposed ||
+        _key == null ||
+        !request.isCurrent() ||
+        !change.kinds.contains('translation-correction')) {
+      return;
+    }
+    try {
+      final before = entries;
+      _refresh();
+      final sourceChanged =
+          before.length != entries.length ||
+          Iterable<int>.generate(entries.length).any(
+            (index) =>
+                before[index].block.id != entries[index].block.id ||
+                before[index].block.region != entries[index].block.region ||
+                before[index].effectiveSource != entries[index].effectiveSource,
+          );
+      if (sourceChanged) _reportRecognized();
+    } catch (_) {
+      message = '修订已保存，但当前页面未能刷新，请重新打开查看。';
+    }
+    _notify();
+  }
+
+  void _reportRecognized() {
+    final key = _key;
+    final observer = onRecognized;
+    if (key == null || observer == null || _disposed || _historicalResults) {
+      return;
+    }
+    try {
+      observer(key, [
+        for (final entry in entries)
+          TranslationBlock(
+            id: entry.block.id,
+            text: entry.effectiveSource,
+            region: entry.block.region,
+            confidence: entry.block.confidence,
+          ),
+      ]);
+    } catch (_) {
+      // Saving a human edit has already succeeded. An optional index failure
+      // must not report that the user's correction failed to persist.
+      developer.log(
+        'Recognized-text observer failed',
+        name: 'comicnotes.translation',
+      );
+    }
+  }
+
   static String _errorMessage(Object error) {
     if (error is TranslationFailure) return error.message;
     if (error is FormatException) return error.message;
@@ -574,6 +682,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    unawaited(_dataChanges?.cancel());
     ++_generation;
     cancel();
     super.dispose();
