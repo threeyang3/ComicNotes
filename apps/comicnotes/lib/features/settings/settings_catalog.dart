@@ -349,6 +349,17 @@ final settingsSections = <SettingsSection>[
     ],
     description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。',
   ),
+  SettingsSection('about', SettingsCategory.general, '关于', [
+    SettingsItem(
+      'thirdPartyLicenses',
+      '第三方许可',
+      'doc.text',
+      SettingsControl.action,
+      detail: '查看依赖组件的许可与资源出处。',
+      button: '查看…',
+      opensLibraryDialog: true,
+    ),
+  ]),
   SettingsSection(
     'reading',
     SettingsCategory.reading,

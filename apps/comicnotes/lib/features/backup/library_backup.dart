@@ -12,6 +12,7 @@ import '../notes/saved_note_views.dart';
 import '../light_novel/light_novel_store.dart';
 import '../automation/agent_credential_store.dart';
 import '../library/series_background_selection.dart';
+import '../reader/epub_reader_state.dart';
 
 /// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
 class LibraryBackup {
@@ -381,11 +382,30 @@ class LibraryBackup {
       }
       await _verifyHashes(stage.path, files);
       await _validateStagedSnapshot(stage.path);
+      // An older backup may contain counters already published by this Mac.
+      // Rotate only the restored writer incarnation, retaining every observed
+      // clock and content. The original backup and current library stay intact.
+      final stagedFiles = {...files};
+      for (final name in [
+        'reader-preferences.json',
+        LightNovelStore.fileName,
+      ]) {
+        if (!stagedFiles.containsKey(name)) continue;
+        final file = File(p.join(stage.path, name));
+        if (await _rotateReadingWriter(
+          file,
+          lightNovel: name == LightNovelStore.fileName,
+        )) {
+          stagedFiles[name] = (await sha256.bind(file.openRead()).first)
+              .toString();
+        }
+      }
+      await _verifyHashes(stage.path, stagedFiles);
       final request = {
         'version': _version,
         'id': id,
         'dataDirectory': dataDirectory,
-        'files': files,
+        'files': stagedFiles,
       };
       final temp = File('$_request.tmp');
       await temp.writeAsString(jsonEncode(request), flush: true);
@@ -394,6 +414,40 @@ class LibraryBackup {
     } finally {
       if (!ready && await stage.exists()) await stage.delete(recursive: true);
     }
+  }
+
+  static Future<bool> _rotateReadingWriter(
+    File file, {
+    required bool lightNovel,
+  }) async {
+    Object? value;
+    try {
+      value = jsonDecode(await file.readAsString());
+    } on FormatException {
+      return false;
+    } // Retain an unreadable optional file verbatim.
+    if (value is! Map<String, dynamic>) return false;
+    final owner = lightNovel ? value : value['epub'];
+    if (owner is! Map<String, dynamic> || owner['readingSync'] == null) {
+      return false;
+    }
+    // Validate reference digests before changing even this private staging copy.
+    if (lightNovel) {
+      final store = LightNovelStore(json: value);
+      try {
+        if (store.loadError case final error?) throw FormatException(error);
+      } finally {
+        store.dispose();
+      }
+    } else {
+      final store = EpubReaderStateStore(json: owner);
+      if (store.syncError case final error?) throw FormatException(error);
+    }
+    final sync = Map<String, Object?>.from(owner['readingSync'] as Map);
+    sync['deviceId'] = generateUuidV4();
+    owner['readingSync'] = sync;
+    await file.writeAsString(jsonEncode(value), flush: true);
+    return true;
   }
 
   Future<void> cancelRestore() async {

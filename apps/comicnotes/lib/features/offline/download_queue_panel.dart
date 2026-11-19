@@ -39,6 +39,7 @@ class DownloadQueuePanel extends StatelessWidget {
         if (item.state == DownloadQueueState.waiting) item.documentId,
     ];
     final canClear = items.any((item) => item.finished);
+    final recoverable = queue.recoverableCount;
     final active = queue.active;
     final stateText = switch ((
       queue.running,
@@ -72,6 +73,14 @@ class DownloadQueuePanel extends StatelessWidget {
           TextButton(
             onPressed: queue.cancelCurrent,
             child: const Text('取消当前下载'),
+          ),
+        if (recoverable > 0)
+          TextButton(
+            key: const ValueKey('download-retry-network'),
+            onPressed: () {
+              if (queue.retryRecoverable() > 0) queue.start();
+            },
+            child: Text('重试网络任务（$recoverable）'),
           ),
         if (canClear)
           TextButton(

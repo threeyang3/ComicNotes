@@ -15,7 +15,11 @@ final class Pan115StorageSource
     required this.session,
   }) : _api = api,
        _credentials = credentials {
-    session.cancellation.onCancel(_api.close);
+    session.cancellation.onCancel(() {
+      _metadataRequests.clear();
+      _directoryRequests.clear();
+      _api.close();
+    });
   }
 
   /// Original content may be restricted even when listing and metadata work.
@@ -34,6 +38,14 @@ final class Pan115StorageSource
         (locator, cancellation) => _run(
           null,
           (token) => _resolveFresh(locator, token),
+          reader: cancellation,
+        ),
+      );
+  late final _directoryRequests =
+      InFlightSourceRequests<String, List<_Pan115Item>>(
+        (directory, cancellation) => _run(
+          null,
+          (token) => _loadDirectory(directory, token),
           reader: cancellation,
         ),
       );
@@ -67,7 +79,12 @@ final class Pan115StorageSource
     ];
   });
 
-  Future<List<_Pan115Item>> _list(
+  Future<List<_Pan115Item>> _list(String directory, CancellationToken token) =>
+      _directoryRequests.run(directory, token);
+
+  // Share a complete active pagination only. Every later lookup starts fresh,
+  // including both sides of companion/version validation.
+  Future<List<_Pan115Item>> _loadDirectory(
     String directory,
     CancellationToken token,
   ) async {

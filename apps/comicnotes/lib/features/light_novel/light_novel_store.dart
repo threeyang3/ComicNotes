@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/foundation.dart';
 
 import 'light_novel_models.dart';
+import '../sync/reading_data_versions.dart';
 
 export 'light_novel_models.dart';
 
@@ -14,6 +15,7 @@ export 'light_novel_models.dart';
 class LightNovelStore extends ChangeNotifier {
   LightNovelStore({this.file, Object? json, DateTime Function()? clock})
     : _clock = clock ?? DateTime.now {
+    Object? restored = json;
     try {
       if (json != null) {
         _state = _LightNovelSnapshot.fromJson(json);
@@ -21,14 +23,30 @@ class LightNovelStore extends ChangeNotifier {
         if (file!.lengthSync() > maximumFileBytes) {
           throw const FormatException('轻小说模块资料超过 16 MiB，未自动截断。');
         }
-        _state = _LightNovelSnapshot.fromJson(
-          jsonDecode(file!.readAsStringSync()),
-        );
+        restored = jsonDecode(file!.readAsStringSync());
+        _state = _LightNovelSnapshot.fromJson(restored);
       }
     } on FormatException catch (error) {
       _loadError = '轻小说模块资料无法读取：${error.message}';
     } on FileSystemException {
       _loadError = '轻小说模块资料无法读取，请检查文件和本机存储权限。';
+    }
+    _sync = ReadingDataVersions.bootstrap(_syncValues(_state.notes));
+    if (_loadError == null &&
+        restored is Map &&
+        restored['readingSync'] != null) {
+      try {
+        final versions = ReadingDataVersions.fromLocalJson(
+          restored['readingSync'],
+          _syncValues(_state.notes),
+        );
+        for (final row in versions.versions) {
+          validateSyncVersion(row);
+        }
+        _sync = versions;
+      } on FormatException {
+        _loadError = '轻小说同步修订无法读取，已保留原文件，请先恢复有效备份。';
+      }
     }
   }
 
@@ -43,6 +61,17 @@ class LightNovelStore extends ChangeNotifier {
   final File? file;
   final DateTime Function() _clock;
   _LightNovelSnapshot _state = const _LightNovelSnapshot();
+  late ReadingDataVersions _sync;
+
+  /// Only the UI view follows a catalog-proven alias. The stored note and its
+  /// causal identity keep the original document/series/publication references.
+  LightNovelTextNote Function(LightNovelTextNote note)? localNoteView;
+  LightNovelTextNote _localView(LightNovelTextNote note) =>
+      localNoteView?.call(note) ?? note;
+
+  Object get syncVersionToken => _sync;
+  Iterable<ReadingDataVersion> get syncVersions => _sync.versions;
+  List<List<ReadingDataVersion>> get syncConflicts => _sync.conflicts;
   String? _loadError;
   bool _disposed = false;
 
@@ -139,7 +168,10 @@ class LightNovelStore extends ChangeNotifier {
     _commit(_state.copyWith(editions: Map.unmodifiable(next)));
   }
 
-  LightNovelTextNote? noteFor(String id) => _state.notes[id];
+  LightNovelTextNote? noteFor(String id) {
+    final note = _state.notes[id];
+    return note == null ? null : _localView(note);
+  }
 
   List<LightNovelTextNote> notes({
     SeriesId? seriesId,
@@ -149,6 +181,7 @@ class LightNovelStore extends ChangeNotifier {
   }) {
     final result =
         _state.notes.values
+            .map(_localView)
             .where(
               (note) =>
                   (seriesId == null || note.seriesId == seriesId) &&
@@ -214,7 +247,13 @@ class LightNovelStore extends ChangeNotifier {
     if (previous == null) throw StateError('文字笔记已不存在，未创建同名记录。');
     if (anchor != null &&
         !anchor.matches(previous.documentId, previous.fingerprint)) {
-      throw const FormatException('不能把文字笔记移动到另一文档或文件版本。');
+      final local = _localView(previous);
+      if (!anchor.matches(local.documentId, local.fingerprint)) {
+        throw const FormatException('不能把文字笔记移动到另一文档或文件版本。');
+      }
+      // An editor receives the local view; normalize its proven document alias
+      // back to the stored identity before making a new causal revision.
+      anchor = anchor.copyWith(documentId: previous.documentId);
     }
     var now = _clock().toUtc();
     if (now.isBefore(previous.updatedAt)) now = previous.updatedAt;
@@ -231,7 +270,7 @@ class LightNovelStore extends ChangeNotifier {
     _commit(
       _state.copyWith(notes: Map.unmodifiable({..._state.notes, id: safe})),
     );
-    return safe;
+    return _localView(safe);
   }
 
   void removeNote(String id) {
@@ -240,14 +279,109 @@ class LightNovelStore extends ChangeNotifier {
     _commit(_state.copyWith(notes: Map.unmodifiable(next)));
   }
 
-  Map<String, Object?> toJson() => _state.toJson();
+  Map<String, Object?> toJson() => {
+    ..._state.toJson(),
+    'readingSync': _sync.toLocalJson(_syncValues(_state.notes)),
+  };
+
+  static Iterable<ReadingDataValue> _syncValues(
+    Map<String, LightNovelTextNote> notes,
+  ) sync* {
+    for (final note in notes.values) {
+      yield (
+        identity: ReadingDataIdentity(
+          'text-note',
+          note.documentId.value,
+          note.fingerprint,
+          note.id,
+        ),
+        value: note.toJson(),
+      );
+    }
+  }
+
+  static void validateSyncVersion(ReadingDataVersion row) {
+    if (row.identity.kind != 'text-note') {
+      throw const FormatException('Unexpected text note sync data');
+    }
+    if (row.deleted) return;
+    final note = LightNovelTextNote.fromJson(row.value);
+    if (note.id != row.identity.id ||
+        note.documentId.value != row.identity.documentId ||
+        note.fingerprint != row.identity.fingerprint ||
+        readingDataCanonical(note.toJson()) != row.contentKey) {
+      throw const FormatException('Text note sync identity mismatch');
+    }
+  }
+
+  bool mergeSyncVersions(Iterable<ReadingDataVersion> incoming) =>
+      prepareSyncVersions(incoming)();
+
+  bool Function() prepareSyncVersions(Iterable<ReadingDataVersion> incoming) {
+    _ensureWritable();
+    final rows = incoming.toList();
+    for (final row in rows) {
+      validateSyncVersion(row);
+    }
+    return _prepareSync(
+      _sync.capture(_syncValues(_state.notes), _clock()).merge(rows),
+    );
+  }
+
+  void resolveSyncConflict(String identityKey, String selectedKey) =>
+      _applySync(_sync.resolve(identityKey, selectedKey, _clock()));
+
+  bool _applySync(ReadingDataVersions versions) => _prepareSync(versions)();
+
+  bool Function() _prepareSync(ReadingDataVersions versions) {
+    _ensureWritable();
+    final previous = _sync;
+    if (jsonEncode(versions.toJson()) == jsonEncode(previous.toJson())) {
+      return () => false;
+    }
+    final notes = <String, LightNovelTextNote>{};
+    for (final row in versions.selected) {
+      if (row.deleted) continue;
+      final note = LightNovelTextNote.fromJson(row.value);
+      if (notes.containsKey(note.id)) {
+        // Reusing a note ID for another file revision is never a relink.
+        throw const FormatException('文字笔记 ID 与另一文档版本冲突，已保留原资料。');
+      }
+      notes[note.id] = note;
+    }
+    if (notes.length > maximumNotes) {
+      throw const FormatException('文字笔记超过本机上限，未删除已有笔记。');
+    }
+    final next = _state.copyWith(notes: Map.unmodifiable(notes));
+    final encoded = jsonEncode({
+      ...next.toJson(),
+      'readingSync': versions.toLocalJson(_syncValues(notes)),
+    });
+    if (utf8.encode(encoded).length > maximumFileBytes) {
+      throw const FormatException('轻小说模块资料超过 16 MiB，未删除或截断已有内容。');
+    }
+    return () {
+      if (!identical(_sync, previous)) throw StateError('文字笔记已更新，请重试同步。');
+      _commit(next, sync: versions);
+      return true;
+    };
+  }
 
   /// Explicit restoration validates the complete snapshot before replacing
   /// anything. Unlike routine writes, it can replace a damaged local file.
   void replaceFromJson(Object? value) {
     _ensureAlive();
     final next = _LightNovelSnapshot.fromJson(value);
-    _commit(next, restoring: true);
+    final versions = value is Map && value['readingSync'] != null
+        ? ReadingDataVersions.fromLocalJson(
+            value['readingSync'],
+            _syncValues(next.notes),
+          )
+        : ReadingDataVersions.bootstrap(_syncValues(next.notes));
+    for (final row in versions.versions) {
+      validateSyncVersion(row);
+    }
+    _commit(next, restoring: true, sync: versions.rotatedForRestore());
   }
 
   void _requireEnabled() {
@@ -266,17 +400,25 @@ class LightNovelStore extends ChangeNotifier {
     }
   }
 
-  void _commit(_LightNovelSnapshot next, {bool restoring = false}) {
+  void _commit(
+    _LightNovelSnapshot next, {
+    bool restoring = false,
+    ReadingDataVersions? sync,
+  }) {
     if (restoring) {
       _ensureAlive();
     } else {
       _ensureWritable();
     }
-    final encoded = jsonEncode(next.toJson());
+    final versions = sync ?? _sync.capture(_syncValues(next.notes), _clock());
+    final encoded = jsonEncode({
+      ...next.toJson(),
+      'readingSync': versions.toLocalJson(_syncValues(next.notes)),
+    });
     if (utf8.encode(encoded).length > maximumFileBytes) {
       throw const FormatException('轻小说模块资料超过 16 MiB，未删除或截断已有内容。');
     }
-    if (!restoring && encoded == jsonEncode(_state.toJson())) return;
+    if (!restoring && encoded == jsonEncode(toJson())) return;
     final destination = file;
     if (destination != null) {
       destination.parent.createSync(recursive: true);
@@ -291,6 +433,7 @@ class LightNovelStore extends ChangeNotifier {
     // Writes are synchronous and serialized on the owning isolate. Listeners
     // only observe committed state; failed writes never install a new snapshot.
     _state = next;
+    _sync = versions;
     _loadError = null;
     notifyListeners();
   }

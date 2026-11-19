@@ -1,6 +1,56 @@
-part of 'library_screen.dart';
+import 'library_macos_chrome.dart';
+import '../editorial/editorial_quick_access.dart';
+import 'library_context_menu.dart';
+import 'library_resource_link_menu.dart';
+import 'library_file_locations.dart';
+import 'remote_file_relocation.dart';
+import 'edition_tags.dart';
+import '../discovery/comic_discovery.dart';
+import '../discovery/series_metadata_panel.dart'
+    show SeriesCredits, SeriesMetadataAction, SeriesMetadataPanel;
+import '../discovery/wikipedia_publication_panel.dart';
+import 'series_detail_header.dart';
+import 'series_cinematic_hero.dart';
+import 'series_workspace_shell.dart';
+import 'series_workspace_notes.dart';
+import 'series_workspace_metadata.dart';
+import 'series_volume_rail.dart';
+import 'series_chapter_panel.dart';
+import 'series_resource_overview.dart';
+import 'series_resource_overview_panel.dart';
+import 'series_volume_actions.dart';
+import 'series_volume_count.dart';
+import 'series_volume_groups.dart';
+import 'series_volume_editions.dart';
+import 'series_volume_selection.dart';
+import 'series_cover.dart';
+import 'series_background_picker.dart';
+import 'series_background_selection.dart';
+import 'library_storage.dart';
+import 'media_library_filter.dart' show seriesPublicationDate;
+import '../settings/app_preferences.dart';
+import 'package:flutter/services.dart';
+import 'book_metadata.dart';
+import 'dart:math' as math;
+import 'dart:async';
+import '../covers/cover_cache.dart';
+import 'package:comicnotes_application/comicnotes_application.dart';
+import '../offline/download_queue.dart';
 
-class _SeriesDetailScreen extends StatelessWidget {
+import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
+
+import 'series_volume_sort.dart';
+import 'series_volume_layout.dart';
+import 'series_volume_row.dart';
+
+class SeriesDetailScreen extends StatelessWidget {
   final ComicDiscovery? discovery;
   final Widget? relatedLinks;
   final Widget? personalActivity;
@@ -17,7 +67,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
-  const _SeriesDetailScreen({
+  const SeriesDetailScreen({
+    super.key,
     this.onBrowseAuthor,
     required this.openMetadataDocument,
     required this.loadMetadata,
@@ -105,8 +156,8 @@ class _SeriesDetailScreen extends StatelessWidget {
   final List<LibraryEntry> filteredDocuments;
   final SeriesResourceOverview resourceOverview;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
-  final _VolumeSort sort;
-  final ValueChanged<_VolumeSort> onSort;
+  final SeriesVolumeSort sort;
+  final ValueChanged<SeriesVolumeSort> onSort;
   final DocumentId? volumeGroupAnchor;
   final ValueChanged<DocumentId> onVolumeGroupChanged;
   final SeriesEditionFilter editionFilter;
@@ -464,7 +515,7 @@ class _SeriesDetailScreen extends StatelessWidget {
       ValueChanged<SeriesWorkspacePage>? onSelected,
     }) {
       final documents = [...filteredDocuments]
-        ..sort((a, b) => _compareSeriesVolumes(sort, a, b));
+        ..sort((a, b) => compareSeriesVolumes(sort, a, b));
       final preferences = appPreferences.value;
       final cinematic = readingHome;
       final groups = groupSeriesVolumes(
@@ -627,8 +678,8 @@ class _SeriesDetailScreen extends StatelessWidget {
                             itemHeight:
                                 cardWidth / CNLayout.posterAspectRatio +
                                 (iPad
-                                    ? _iPadGalleryCaptionHeight(context)
-                                    : _cinematicGalleryCaptionHeight(context)),
+                                    ? iPadGalleryCaptionHeight(context)
+                                    : cinematicGalleryCaptionHeight(context)),
                             itemBuilder: (context, index) => _volumeTile(
                               context,
                               visibleDocuments[index],
@@ -671,8 +722,8 @@ class _SeriesDetailScreen extends StatelessWidget {
                                   mainAxisExtent:
                                       posterHeight +
                                       (iPad
-                                          ? _iPadGalleryCaptionHeight(context)
-                                          : _volumeGalleryTagHeight(context)),
+                                          ? iPadGalleryCaptionHeight(context)
+                                          : volumeGalleryTagHeight(context)),
                                 ),
                             itemCount: visibleDocuments.length,
                             findChildIndexCallback: (key) =>
@@ -1247,7 +1298,7 @@ class _SeriesDetailScreen extends StatelessWidget {
         !entry.isSyncedOnly &&
         entry.baiduUpload == null &&
         !storage.remote.contains(id);
-    final row = _SeriesVolumeRow(
+    final row = SeriesVolumeRow(
       layout: layout,
       showGalleryTitle: readingHome,
       highlightCover: readingHome && id == summary.lastRead?.document.id,
@@ -1600,12 +1651,12 @@ class _SeriesDetailScreen extends StatelessWidget {
           ),
         ],
       ];
-      final actions = SeriesVolumeActions<_VolumeSort>(
+      final actions = SeriesVolumeActions<SeriesVolumeSort>(
         key: const ValueKey('series-volume-actions'),
         onSort: onSort,
         onShowChapters: showChapters == null ? null : () => showChapters(null),
         sortItems: (_) => [
-          for (final value in _VolumeSort.values)
+          for (final value in SeriesVolumeSort.values)
             CNCheckedMenuItem(
               value: value,
               checked: value == sort,
@@ -1837,4 +1888,8 @@ class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
       child: widget.builder(_controller),
     );
   }
+}
+
+class _VolumePairKey extends ValueKey<DocumentId> {
+  const _VolumePairKey(super.value);
 }

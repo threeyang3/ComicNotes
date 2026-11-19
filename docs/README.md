@@ -2,9 +2,9 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [项目首页](../README.md) · [功能地图](guide/features.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> 功能基线为 2026-11-16 的 `main` 提交 `120c845f`（`0.1.0+7`）。私有测试包为 macOS Beta 6 与 iPad Beta 1，均来自更早的提交。安装、授权和设备支持范围以随包说明为准。
+> 本说明描述源码能力。代码基线、集成与验收进度统一见[当前开发状态](project-status.md)；安装、授权和设备支持范围以对应 Release 的提交及随包说明为准。历史截图与检查记录保留各自日期。
 
 ## 使用指南
 
@@ -40,6 +40,8 @@
 ## 开发与维护
 
 - [开发说明](development.md)：源码运行、目录分工与必要验证。
+- [当前功能与开发状态](project-status.md)：统一区分实现、自动检查、主分支集成、实机验收和发行。
+- [第三方许可与来源](third-party-notices.md)：随包声明、应用内查看入口及需要独立核对的素材范围。
 - [OPDS 外部书库决策](adr/0010-opds-external-catalogs.md)：目录、外部记录与馆藏边界，访问预算、schema 38、同步和回退限制。
 - [原生整理验证记录](validation/native-editorial-20261111.md)：本轮章节、资料、OCR 与 CBZ 副本的测试证据和平台限制。
 - [历史开发记录](development-status.md)：保留各阶段提交、测试和未完成事项；“当前／未推送”只对应记录当时。

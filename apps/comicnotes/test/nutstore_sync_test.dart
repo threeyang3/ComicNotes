@@ -17,6 +17,11 @@ import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/settings/sync_settings_status.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes/features/sync/nutstore_sync.dart';
+import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
+import 'package:comicnotes/features/sync/reading_progress_sync.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reader/epub_reader_state.dart';
+import 'package:comicnotes/features/light_novel/light_novel_store.dart';
 import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -82,6 +87,159 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  for (final incremental in [false, true]) {
+    test(
+      'EPUB reading sidecar integrates without changing legacy envelopes (incremental=$incremental)',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('epub-sidecar-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        final a = _device(temp, dav.endpoint, 'epub-a');
+        final b = _device(temp, dav.endpoint, 'epub-b');
+        final old = _device(temp, dav.endpoint, 'legacy-reader');
+        for (final controller in [a, b, old]) {
+          controller.setPollingPaused(true);
+        }
+        EpubStudySyncData attach(
+          NutstoreSyncController controller,
+          String name,
+        ) {
+          final preferences = ReaderPreferencesStore(
+            file: File('${temp.path}/$name/reader-preferences.json'),
+          );
+          final notes = LightNovelStore(
+            file: File('${temp.path}/$name/light-novel.json'),
+          );
+          final data = EpubStudySyncData(
+            epub: preferences.epub,
+            lightNovels: notes,
+            catalog: controller.catalog,
+          );
+          controller.attachReadingData(data);
+          addTearDown(() {
+            controller.attachReadingData(null);
+            data.dispose();
+            preferences.dispose();
+            notes.dispose();
+          });
+          return data;
+        }
+
+        final readingA = attach(a, 'epub-a'), readingB = attach(b, 'epub-b');
+        final fingerprint = 'epub-text-v1:${'a' * 64}';
+        const location = EpubReaderLocation(
+          cfi: 'epubcfi(/6/2!/4/2/1:32)',
+          href: 'OPS/first.xhtml',
+          spineIndex: 0,
+          page: 4,
+          pageCount: 10,
+        );
+        readingA.epub.saveLocation('text-book', fingerprint, location);
+        final mark = readingA.epub.addBookmark(
+          'text-book',
+          fingerprint,
+          location: location,
+          title: '同步书签',
+        );
+        readingA.lightNovels.install();
+        final note = readingA.lightNovels.addNote(
+          seriesId: _series,
+          publicationId: _publication,
+          anchor: LightNovelTextAnchor(
+            documentId: const DocumentId('text-book'),
+            fingerprint: fingerprint,
+            cfi: location.cfi,
+            href: location.href,
+            quote: 'Fixture text',
+          ),
+          kind: LightNovelNoteKind.excerpt,
+          body: '同步文字批注',
+        );
+        await a.chooseFolder(
+          const SourceId('epub-a'),
+          _target,
+          incremental: incremental,
+        );
+        await b.chooseFolder(
+          const SourceId('epub-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(a.message, isNull);
+        expect(b.message, isNull);
+        expect(readingB.epub.locationFor('text-book', fingerprint), location);
+        expect(
+          readingB.epub.bookmarksFor('text-book', fingerprint).single.id,
+          mark.id,
+        );
+        expect(readingB.lightNovels.noteFor(note.id)!.body, '同步文字批注');
+        expect(readingB.lightNovels.installed, isFalse);
+
+        final source =
+            a.registry.require(const SourceId('epub-a')) as WebDavStorageSource;
+        final storage = source.syncStorage(_target, incremental: incremental);
+        final legacy =
+            jsonDecode(
+                  utf8.decode(
+                    (await storage.readManifest(
+                      'manjian-progress-${a.target!.deviceId}.json',
+                    ))!,
+                  ),
+                )
+                as Map;
+        expect(legacy.keys.toSet(), {
+          'version',
+          'organization',
+          'remoteReferences',
+          'notes',
+          'reading',
+          'accounts',
+        });
+        expect(decodeReadingSyncPayload(legacy['reading']).progress, isEmpty);
+        await old.chooseFolder(
+          const SourceId('legacy-reader'),
+          _target,
+          incremental: incremental,
+        );
+        expect(old.message, isNull);
+        final listed = await storage.listSyncManifests();
+        expect(listed.readingData, hasLength(2));
+        expect(listed.library, hasLength(3));
+
+        // Offline devices may leave identical full snapshots indefinitely.
+        // Multiple mirrors must coalesce, then remain stale after deletion.
+        for (var mirror = 0; mirror < 3; mirror++) {
+          await storage.writeReadingDataManifest(
+            'manjian-reading-data-00000000-0000-4000-8000-00000000001$mirror.json',
+            utf8.encode(readingA.encode()),
+          );
+        }
+
+        readingA.epub.removeBookmark('text-book', fingerprint, mark.id);
+        readingA.lightNovels.removeNote(note.id);
+        await a.syncNow();
+        await b.syncNow();
+        expect(readingB.epub.bookmarksFor('text-book', fingerprint), isEmpty);
+        expect(readingB.lightNovels.notes(), isEmpty);
+        expect(readingA.encode(), readingB.encode());
+
+        if (!incremental) {
+          final own =
+              '${_directory}manjian-reading-data-${a.target!.deviceId}.json';
+          final future = utf8.encode(
+            '{"format":"manjian-reading-data","version":99,"records":[]}',
+          );
+          dav.files[own] = future;
+          final before = a.lastSuccessfulSyncAt;
+          await a.syncNow();
+          expect(a.message, contains('部分 EPUB'));
+          expect(a.lastSuccessfulSyncAt, before);
+          expect(dav.files[own], future);
+        }
+      },
+    );
+  }
+
   test(
     'migrates two existing devices and downloads small edits after restart',
     () async {

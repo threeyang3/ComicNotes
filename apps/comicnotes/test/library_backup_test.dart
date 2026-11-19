@@ -7,6 +7,8 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reader/epub_reader_state.dart';
 import 'package:comicnotes/features/light_novel/light_novel_store.dart';
 import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
@@ -276,6 +278,126 @@ void main() {
     },
   );
   test(
+    'restoring an older snapshot rotates reading writers without modifying source backup',
+    () async {
+      final prefsFile = File('${data.path}/reader-preferences.json');
+      final notesFile = File('${data.path}/${LightNovelStore.fileName}');
+      final preferences = ReaderPreferencesStore(file: prefsFile);
+      final novels = LightNovelStore(file: notesFile)..install();
+      final fingerprint = 'epub-text-v1:${'a' * 64}';
+      const location = EpubReaderLocation(
+        cfi: 'epubcfi(/6/2!/4/2/1:12)',
+        href: 'first.xhtml',
+        spineIndex: 0,
+      );
+      final mark = preferences.epub.addBookmark(
+        'novel',
+        fingerprint,
+        location: location,
+        title: 'backup title',
+      );
+      final note = novels.addNote(
+        seriesId: const SeriesId('novel-series'),
+        publicationId: const PublicationId('novel-publication'),
+        anchor: LightNovelTextAnchor(
+          documentId: const DocumentId('novel'),
+          fingerprint: fingerprint,
+          cfi: location.cfi,
+          href: location.href,
+          quote: 'Fixture',
+        ),
+        kind: LightNovelNoteKind.note,
+        body: 'backup note',
+      );
+      final backup = await service.create(destination.path);
+      final backupPreferences = File(
+        '$backup/reader-preferences.json',
+      ).readAsStringSync();
+      final backupNotes = File(
+        '$backup/${LightNovelStore.fileName}',
+      ).readAsStringSync();
+      for (var index = 0; index < 8; index++) {
+        preferences.epub.renameBookmark(
+          'novel',
+          fingerprint,
+          mark.id,
+          'published title $index',
+        );
+        novels.updateNote(note.id, body: 'published note $index');
+      }
+      final publishedMarks = preferences.epub.syncVersions.toList();
+      final publishedNotes = novels.syncVersions.toList();
+      await service.prepareRestore(backup);
+      // Preparation validates the original bytes, then hashes only its rotated
+      // staging copy. It never changes the backup or the current live files.
+      expect(
+        File('$backup/reader-preferences.json').readAsStringSync(),
+        backupPreferences,
+      );
+      expect(
+        File('$backup/${LightNovelStore.fileName}').readAsStringSync(),
+        backupNotes,
+      );
+      expect(
+        preferences.epub.bookmarksFor('novel', fingerprint).single.title,
+        'published title 7',
+      );
+      preferences.dispose();
+      novels.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restoredPreferences = ReaderPreferencesStore(file: prefsFile);
+      final restoredNotes = LightNovelStore(file: notesFile);
+      try {
+        final newWriter =
+            ((restoredPreferences.epub.toJson()['readingSync'])
+                as Map)['deviceId'];
+        final priorWriter =
+            ((jsonDecode(backupPreferences)['epub']['readingSync'])
+                as Map)['deviceId'];
+        expect(newWriter, isNot(priorWriter));
+        for (var index = 0; index < 3; index++) {
+          restoredPreferences.epub.renameBookmark(
+            'novel',
+            fingerprint,
+            mark.id,
+            'restored title $index',
+          );
+          restoredNotes.updateNote(note.id, body: 'restored note $index');
+        }
+        restoredPreferences.epub.mergeSyncVersions(publishedMarks);
+        restoredNotes.mergeSyncVersions(publishedNotes);
+        expect(
+          restoredPreferences.epub.syncConflicts.single
+              .map((row) => row.value!['title'])
+              .toSet(),
+          {'published title 7', 'restored title 2'},
+        );
+        expect(
+          restoredNotes.syncConflicts.single
+              .map((row) => row.value!['body'])
+              .toSet(),
+          {'published note 7', 'restored note 2'},
+        );
+        final reopened = ReaderPreferencesStore(file: prefsFile);
+        try {
+          expect(
+            (reopened.epub.toJson()['readingSync'] as Map)['deviceId'],
+            newWriter,
+          );
+        } finally {
+          reopened.dispose();
+        }
+        expect(service.hasPendingRestore, isFalse);
+      } finally {
+        restoredPreferences.dispose();
+        restoredNotes.dispose();
+      }
+    },
+  );
+
+  test(
     'full backup restores optional novel editions, notes and disabled state',
     () async {
       final file = File('${data.path}/${LightNovelStore.fileName}');
@@ -326,7 +448,19 @@ void main() {
       database = sqlite3.open('${data.path}/comicnotes.sqlite');
       final restored = LightNovelStore(file: file);
       try {
-        expect(restored.toJson(), saved);
+        final restoredJson = restored.toJson();
+        expect(
+          {...restoredJson}..remove('readingSync'),
+          {...saved}..remove('readingSync'),
+        );
+        expect(
+          (restoredJson['readingSync'] as Map)['records'],
+          (saved['readingSync'] as Map)['records'],
+        );
+        expect(
+          (restoredJson['readingSync'] as Map)['deviceId'],
+          isNot((saved['readingSync'] as Map)['deviceId']),
+        );
         expect(restored.enabled, isFalse);
         expect(restored.installed, isTrue);
         restored.enable();

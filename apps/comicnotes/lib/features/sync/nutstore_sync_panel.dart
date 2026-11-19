@@ -10,6 +10,7 @@ import '../settings/remote_folder_picker.dart';
 import '../sources/sources_controller.dart';
 import 'notes_sync_data.dart';
 import 'nutstore_sync.dart';
+import 'reading_data_conflict_dialog.dart';
 
 const _title = '坚果云同步';
 const _scope = '同步笔记、截图、书库与阅读进度，以及来源账号配置。在新设备上仍需连接网盘账号。';
@@ -21,6 +22,7 @@ enum _SyncAction {
   migrateToIncremental,
   reviewNoteConflicts,
   reviewOrganizationConflicts,
+  reviewReadingDataConflicts,
 }
 
 String _status(NutstoreSyncController model) {
@@ -46,6 +48,18 @@ Future<void> showNutstoreSyncPanel(
       parentSettings: parentSettings,
     );
     if (action == null || !context.mounted) return;
+    if (action == _SyncAction.reviewReadingDataConflicts) {
+      final data = model.readingData;
+      if (data != null) {
+        await showReadingDataConflicts(
+          context,
+          data,
+          parentSettings: parentSettings,
+          canResolve: () => !model.busy,
+        );
+      }
+      continue;
+    }
     if (action == _SyncAction.reviewNoteConflicts) {
       await _reviewNoteConflicts(
         context,
@@ -141,6 +155,13 @@ Future<_SyncAction?> _showOptions(
         {'label': _help},
       {'label': _status(model)},
       if (model.message case final message?) {'label': message},
+      if (model.readingData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'reviewReadingDataConflicts',
+          'label': '检查 EPUB 书签与文字笔记冲突…',
+          'enabled': !model.busy,
+        },
       if (model.notes.conflicts.isNotEmpty)
         {
           'type': 'button',
@@ -197,6 +218,8 @@ Future<_SyncAction?> _showOptions(
             await panel.close(_SyncAction.chooseIncrementalDirectory.name);
           case 'migrate':
             await panel.close(_SyncAction.migrateToIncremental.name);
+          case 'reviewReadingDataConflicts':
+            await panel.close(_SyncAction.reviewReadingDataConflicts.name);
           case 'reviewNoteConflicts':
             await panel.close(_SyncAction.reviewNoteConflicts.name);
           case 'reviewOrganizationConflicts':
@@ -243,6 +266,16 @@ Future<_SyncAction?> _showOptions(
               const SizedBox(height: 8),
               Semantics(liveRegion: true, child: Text(_status(model))),
               if (model.message case final message?) Text(message),
+              if (model.readingData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _SyncAction.reviewReadingDataConflicts,
+                        ),
+                  child: const Text('检查 EPUB 书签与文字笔记冲突…'),
+                ),
               if (model.notes.conflicts.isNotEmpty)
                 TextButton(
                   onPressed: model.busy

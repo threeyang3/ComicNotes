@@ -274,7 +274,9 @@ void main() {
       );
       expect(() => addNote(value, anchor: fallback), throwsFormatException);
       final note = addNote(value);
-      final snapshot = value.toJson();
+      // This fixture represents the historical file before sync metadata was
+      // introduced. New files verify visible contents against revision digests.
+      final snapshot = value.toJson()..remove('readingSync');
       final notes = snapshot['notes'] as List;
       ((notes.single as Map)['anchor'] as Map).remove('cfi');
       final restored = store(json: snapshot);

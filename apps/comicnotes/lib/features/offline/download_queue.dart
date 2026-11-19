@@ -361,6 +361,53 @@ class DownloadQueue extends ChangeNotifier {
     _schedule();
   }
 
+  /// Display estimate using only queue/account state. Transfer progress also
+  /// rebuilds hidden panels, so this must not load document page indexes or scan
+  /// replicas. The explicit retry validates current files and sources again.
+  int get recoverableCount => _items.values.where(_canRetryNetwork).length;
+
+  bool _canRetryNetwork(DownloadQueueItem item) =>
+      !_disposed &&
+      accountsRestoring?.call() != true &&
+      item.state == DownloadQueueState.needsAttention &&
+      const {
+        'timeout',
+        'offline',
+        'sourceRevoked',
+        'sourceUnavailable',
+        'unauthorized',
+        'authRequired',
+      }.contains(item.reason) &&
+      item.sourceReplicaId != null &&
+      item.sourceId != null &&
+      offline.registry.contains(item.sourceId!) &&
+      sourceNeedsReauthorization?.call(item.sourceId!) != true;
+
+  DocumentReplica? _recoverableSource(DownloadQueueItem item) {
+    if (!_canRetryNetwork(item) ||
+        offline.documents.documentById(item.documentId) == null ||
+        _hasLocal(item.documentId) ||
+        _protectedArtifact(offline.status(item.documentId)) != null) {
+      return null;
+    }
+    final source = _candidate(item.documentId, item.sourceReplicaId);
+    return source?.sourceId == item.sourceId ? source : null;
+  }
+
+  /// Explicitly requeues recoverable network failures in one durable write.
+  /// The caller decides whether to start a stopped queue. Eligibility is checked
+  /// again here because an account may have disconnected since the UI built.
+  int retryRecoverable() {
+    final changed = <DownloadQueueItem>[
+      for (final item in items)
+        if (_recoverableSource(item) case final source?)
+          item.change(DownloadQueueState.waiting, source: source),
+    ];
+    if (changed.isEmpty || !_persist(changed)) return 0;
+    _schedule();
+    return changed.length;
+  }
+
   void clearFinished() => _persist(
     [],
     remove: [

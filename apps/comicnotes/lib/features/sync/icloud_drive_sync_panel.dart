@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../settings/sync_settings_status.dart';
 import 'icloud_drive_sync.dart';
+import 'reading_data_conflict_dialog.dart';
 
 const _title = 'iCloud Drive 同步';
 const _description =
@@ -55,6 +56,13 @@ Future<void> showICloudDriveSyncPanel(
     List<Map<String, Object?>> contents() => [
       {'label': _description},
       for (final line in _statusLines(model)) {'label': line},
+      if (model.readingData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'readingDataConflicts',
+          'label': '检查 EPUB 书签与文字笔记冲突…',
+          'enabled': !model.busy,
+        },
       for (final action in _actions(model))
         {
           'type': 'button',
@@ -68,6 +76,18 @@ Future<void> showICloudDriveSyncPanel(
       items: contents(),
       parentSettings: parentSettings,
       onAction: (id, _) async {
+        if (id == 'readingDataConflicts') {
+          final data = model.readingData;
+          if (data != null) {
+            await showReadingDataConflicts(
+              context,
+              data,
+              parentSettings: parentSettings,
+              canResolve: () => !model.busy,
+            );
+          }
+          return;
+        }
         final action = _Action.values.firstWhere((action) => action.name == id);
         if (action.available(model)) await action.run(model);
       },
@@ -101,6 +121,17 @@ Future<void> showICloudDriveSyncPanel(
                   liveRegion: true,
                   child: Text(_statusLines(model).join('\n')),
                 ),
+                if (model.readingData?.conflicts.isNotEmpty == true)
+                  TextButton(
+                    onPressed: model.busy
+                        ? null
+                        : () => showReadingDataConflicts(
+                            context,
+                            model.readingData!,
+                            canResolve: () => !model.busy,
+                          ),
+                    child: const Text('检查 EPUB 书签与文字笔记冲突…'),
+                  ),
                 const Divider(height: 28),
                 Wrap(
                   spacing: 8,

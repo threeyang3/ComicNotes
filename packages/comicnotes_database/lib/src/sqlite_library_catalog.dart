@@ -194,6 +194,31 @@ class SqliteLibraryCatalog
       row['peer_document_id'] as String: row['document_id'] as String,
   };
 
+  /// Resolves only a previously verified alias for semantic EPUB reading data.
+  /// The caller retains its original sync identity; this proof is for local
+  /// presentation and edits, never for matching by title or fingerprint alone.
+  DocumentId? lookupReadingDataAlias(
+    DocumentId peerDocument,
+    String fingerprint,
+  ) {
+    if (!_readingDataFingerprint.hasMatch(fingerprint)) return null;
+    final match = _database
+        .select(
+          '''SELECT d.id FROM library_synced_aliases a
+      JOIN documents d ON d.id=a.document_id
+      WHERE a.peer_document_id=? AND d.format='epub' AND d.fingerprint=?
+        AND NOT EXISTS (SELECT 1 FROM documents WHERE id=a.peer_document_id)
+        AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources
+          WHERE document_id IN (a.peer_document_id,d.id))''',
+          [peerDocument.value, fingerprint],
+        )
+        .firstOrNull;
+    return match == null ? null : DocumentId(match['id'] as String);
+  }
+
+  static final _readingDataFingerprint = RegExp(r'^epub-text-v1:[a-f0-9]{64}$');
+
   @override
   DocumentId? lookupDocumentAlias(DocumentId peerDocument) {
     final match = _database
