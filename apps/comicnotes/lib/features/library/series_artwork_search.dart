@@ -11,8 +11,8 @@ import 'series_artwork_catalog.dart';
 import 'series_background_artwork.dart';
 import 'series_background_selection.dart';
 
-/// An optional, explicit lookup. Opening the editor or typing performs no
-/// network request, and selecting a candidate only updates the parent's draft.
+/// An optional, explicit lookup. Selecting a provider or editing the query
+/// performs no network request. Choosing an image updates the parent's draft.
 class SeriesArtworkSearch extends StatefulWidget {
   const SeriesArtworkSearch({
     super.key,
@@ -42,6 +42,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
   late final SeriesArtworkCatalog _catalog;
   late _ThumbnailQueue _thumbnails;
   final _noThumbnail = Future<Uint8List?>.value();
+  SeriesArtworkProvider _provider = SeriesArtworkProvider.kitsu;
   List<SeriesArtworkCandidate> _candidates = const [];
   int _generation = 0;
   bool _searching = false;
@@ -91,6 +92,20 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
     super.dispose();
   }
 
+  void _changeProvider(SeriesArtworkProvider provider) {
+    if (!widget.enabled || provider == _provider) return;
+    _cancelPending();
+    setState(() {
+      _provider = provider;
+      _searching = false;
+      _hasSearched = false;
+      _candidates = const [];
+      _choosingId = null;
+      _selectedId = null;
+      _error = null;
+    });
+  }
+
   Future<void> _search() async {
     if (!widget.enabled || _query.text.trim().isEmpty) return;
     _cancelPending();
@@ -104,7 +119,10 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
       _error = null;
     });
     try {
-      final candidates = await _catalog.search(_query.text);
+      final candidates = await _catalog.search(
+        _query.text,
+        provider: _provider,
+      );
       if (!_isCurrent(generation)) return;
       setState(() {
         _candidates = candidates
@@ -130,7 +148,9 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
     });
     Uint8List bytes;
     try {
-      bytes = await _catalog.download(candidate);
+      bytes =
+          _thumbnails.completedImage(candidate) ??
+          await _catalog.download(candidate);
     } catch (error) {
       if (!_isCurrent(generation)) return;
       setState(() {
@@ -197,18 +217,39 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
                 : _selectedId != null
                 ? '已载入候选背景，请确认预览后应用。'
                 : _hasSearched && _candidates.isEmpty
-                ? '没有找到横幅，可尝试原文名称或选取本地图片。'
+                ? '${_provider.label} 没有找到横幅，可尝试原文名称、切换来源或选取本地图片。'
                 : null);
         return Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'Kitsu · 漫画横幅',
-              style: TextStyle(
-                fontWeight: FontWeight.w600,
-                color: palette.textPrimary,
-              ),
+            Wrap(
+              spacing: CNSpace.sm,
+              runSpacing: CNSpace.xxs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '横幅来源',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                CNSegmentedButton<SeriesArtworkProvider>(
+                  segments: [
+                    for (final provider in SeriesArtworkProvider.values)
+                      ButtonSegment(
+                        value: provider,
+                        label: Text(provider.label),
+                      ),
+                  ],
+                  selected: {_provider},
+                  showSelectedIcon: false,
+                  onSelectionChanged: widget.enabled
+                      ? (values) => _changeProvider(values.single)
+                      : null,
+                ),
+              ],
             ),
             const SizedBox(height: 4),
             Text('按作品名称搜索，选中后预览。部分漫画没有横幅。', style: caption),
@@ -255,6 +296,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
                       child: _ArtworkCard(
                         key: ValueKey((
                           'series-artwork-candidate',
+                          candidate.source,
                           candidate.id,
                         )),
                         candidate: candidate,
@@ -455,6 +497,11 @@ class _ThumbnailQueue {
   final _futures = <String, Future<Uint8List?>>{};
   int _active = 0;
   bool _disposed = false;
+
+  Uint8List? completedImage(SeriesArtworkCandidate candidate) =>
+      candidate.thumbnailUri == candidate.imageUri
+      ? _completed[candidate.id]
+      : null;
 
   Future<Uint8List?> request(SeriesArtworkCandidate candidate) =>
       _futures.putIfAbsent(candidate.id, () {
