@@ -6,6 +6,8 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import 'series_volume_actions.dart';
+
 /// A bounded, text-only view of one work's notes. The parent owns scrolling and
 /// navigation; this widget never resolves source files or note attachments.
 class SeriesWorkspaceNotes extends StatefulWidget {
@@ -178,6 +180,9 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final iconStyle = Theme.of(context).platform == TargetPlatform.iOS
+        ? seriesVolumeTouchStyle(context)
+        : CNCompactWindowToolbar.buttonStyle(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -200,7 +205,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             IconButton(
               key: const ValueKey('series-notes-refresh'),
               tooltip: '刷新笔记',
-              style: CNCompactWindowToolbar.buttonStyle(context),
+              style: iconStyle,
               onPressed: _refresh,
               icon: const Icon(CupertinoIcons.arrow_clockwise, size: 16),
             ),
@@ -282,6 +287,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
               IconButton(
                 key: const ValueKey('series-notes-previous'),
                 tooltip: '上一页笔记',
+                style: iconStyle,
                 onPressed: _page == 0
                     ? null
                     : () => setState(() {
@@ -299,6 +305,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
               IconButton(
                 key: const ValueKey('series-notes-next'),
                 tooltip: '下一页笔记',
+                style: iconStyle,
                 onPressed: !_hasMore
                     ? null
                     : () => setState(() {

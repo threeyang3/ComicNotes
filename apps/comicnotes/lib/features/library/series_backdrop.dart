@@ -42,6 +42,7 @@ class SeriesBackdrop extends StatelessWidget {
         bytes: bytes,
         settings: selection.settings,
         fallback: automatic,
+        blendExposedEdges: true,
       ),
       SeriesBackgroundMode.gradient => const SizedBox.shrink(),
     };

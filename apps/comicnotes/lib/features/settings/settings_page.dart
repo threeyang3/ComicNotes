@@ -10,6 +10,7 @@ import 'shortcut_recorder.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
 import 'settings_previews.dart';
+import 'settings_reference_page.dart';
 import 'settings_status.dart';
 import 'settings_status_card.dart';
 
@@ -205,13 +206,9 @@ class _SettingsPageState extends State<SettingsPage>
               ? Theme.of(context).textTheme.headlineSmall
               : Theme.of(context).textTheme.headlineMedium,
         );
+        final inset = settingsHorizontalInset(bounds.maxWidth);
         return Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 12 : 24,
-            iPad ? 12 : 20,
-            compact ? 12 : 24,
-            0,
-          ),
+          padding: EdgeInsets.fromLTRB(inset, iPad ? 12 : 20, inset, 0),
           child: Align(
             alignment: iPad ? Alignment.topCenter : Alignment.topLeft,
             child: ConstrainedBox(
@@ -231,27 +228,12 @@ class _SettingsPageState extends State<SettingsPage>
                     ),
                   ],
                   SizedBox(height: iPad ? 10 : 14),
-                  TextField(
+                  SettingsSearchField(
                     controller: _search,
-                    key: const ValueKey('settings-search'),
+                    fieldKey: const ValueKey('settings-search'),
                     onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      hintText: '搜索设置',
-                      prefixIcon: iPad
-                          ? const Icon(Icons.search, size: 19)
-                          : const Icon(Icons.search),
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(iPad ? 10 : 4),
-                      ),
-                      suffixIcon: query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清除设置搜索',
-                              icon: const Icon(Icons.close),
-                              onPressed: () => setState(_search.clear),
-                            ),
-                    ),
+                    hint: '搜索设置',
+                    clearLabel: '清除设置搜索',
                   ),
                   SizedBox(height: iPad ? 6 : 10),
                   TabBar(

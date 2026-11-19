@@ -254,6 +254,9 @@ void main() {
     expect(before.$1, BoxFit.contain);
     expect(before.$2, const Alignment(.5, -1));
     final previewSize = tester.getSize(_background());
+    final previewPixels = await _seamSamples(tester, previewImage);
+    expect(_colorDistance(previewPixels[1], previewPixels[2]), lessThan(12));
+    expect(_colorDistance(previewPixels[0], previewPixels[2]), greaterThan(40));
     await tester.pumpWidget(
       _host(summary, backgroundSelection: draft.copyWith(uri: files.$2.uri)),
     );
@@ -266,6 +269,13 @@ void main() {
       savedImage.image!.height,
     ), before);
     expect(tester.getSize(_background()), previewSize);
+    final savedPixels = await _seamSamples(tester, savedImage);
+    for (var index = 0; index < previewPixels.length; index++) {
+      expect(
+        _colorDistance(savedPixels[index], previewPixels[index]),
+        lessThan(5),
+      );
+    }
     expect(_image(tester, _foreground()).fit, BoxFit.contain);
     expect(summary.series.coverUri, files.$1.uri);
     expect(tester.takeException(), isNull);
@@ -644,6 +654,47 @@ int _pixelDistance(Uint8List bytes, int width, int x, int y, Color other) {
   return (bytes[offset] - ((color >> 16) & 255)).abs() +
       (bytes[offset + 1] - ((color >> 8) & 255)).abs() +
       (bytes[offset + 2] - (color & 255)).abs();
+}
+
+Future<List<Color>> _seamSamples(
+  WidgetTester tester,
+  RenderImage artwork,
+) async {
+  final boundary = tester.renderObject<RenderRepaintBoundary>(
+    find.byKey(_boundaryKey),
+  );
+  final ratio = artwork.image!.height / artwork.image!.width;
+  return (await tester.runAsync(() async {
+    final picture = await boundary.toImage();
+    try {
+      final pixels = (await picture.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      ))!;
+      final edge = (picture.width * ratio).floor();
+      final x = (picture.width * .92).floor();
+      return [
+        for (final y in [edge - 48, edge - 1, edge])
+          Color.fromARGB(
+            255,
+            pixels.getUint8((y * picture.width + x) * 4),
+            pixels.getUint8((y * picture.width + x) * 4 + 1),
+            pixels.getUint8((y * picture.width + x) * 4 + 2),
+          ),
+      ];
+    } finally {
+      picture.dispose();
+    }
+  }))!;
+}
+
+int _colorDistance(Color before, Color after) {
+  final left = before.toARGB32();
+  final right = after.toARGB32();
+  return [0, 8, 16].fold(
+    0,
+    (distance, shift) =>
+        distance + (((left >> shift) & 255) - ((right >> shift) & 255)).abs(),
+  );
 }
 
 SeriesSummary _summary({

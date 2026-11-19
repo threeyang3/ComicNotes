@@ -81,6 +81,25 @@ void main() {
     _expectBounded(store);
   });
 
+  testWidgets('iPad note actions and paging have 44-point tap targets', (
+    tester,
+  ) async {
+    final store = _CountingStore([
+      for (var i = 0; i < 31; i++) _note('note-$i', order: i),
+    ]);
+    _disposeAfter(tester, store);
+    await tester.pumpWidget(_host(store: store, platform: TargetPlatform.iOS));
+    for (final key in [
+      'series-notes-refresh',
+      'series-notes-previous',
+      'series-notes-next',
+    ]) {
+      final size = tester.getSize(find.byKey(ValueKey(key)));
+      expect(size.width, greaterThanOrEqualTo(44), reason: key);
+      expect(size.height, greaterThanOrEqualTo(44), reason: key);
+    }
+  });
+
   testWidgets('full page reads thirty notes at a time without counting', (
     tester,
   ) async {
@@ -329,8 +348,9 @@ Widget _host({
   VoidCallback? onShowAll,
   Listenable? changes,
   int revision = 0,
+  TargetPlatform platform = TargetPlatform.macOS,
 }) => MaterialApp(
-  theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
+  theme: CNTheme.light().copyWith(platform: platform),
   home: Scaffold(
     body: SingleChildScrollView(
       padding: const EdgeInsets.all(16),
