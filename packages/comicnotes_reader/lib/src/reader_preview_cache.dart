@@ -95,7 +95,10 @@ class ReaderPreviewCache {
     ui.Image? image;
     var retained = false;
     try {
-      final request = read.pageRequest = pages.request(read.page);
+      final request = read.pageRequest = pages.request(
+        read.page,
+        priority: ReaderPagePriority.preview,
+      );
       final bytes = await request.future;
       if (_closed || read.consumers.isEmpty) return;
       image = await decode(bytes);

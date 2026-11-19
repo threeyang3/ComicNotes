@@ -136,6 +136,7 @@ class AppPreferences {
     this.seriesRatingSource = SeriesRatingSource.community,
     this.seriesReadingStatusSource = SeriesReadingStatusSource.local,
     this.showPublicationStatusOnCovers = true,
+    this.libraryListView = false,
     this.libraryCoverWidth = 160,
     this.mediaLibraryCoverWidth = 160,
     this.hiddenMediaLibraryCardFields = const {},
@@ -186,6 +187,7 @@ class AppPreferences {
   final SeriesRatingSource seriesRatingSource;
   final SeriesReadingStatusSource seriesReadingStatusSource;
   final bool showPublicationStatusOnCovers;
+  final bool libraryListView;
   static const libraryCoverWidths = [128.0, 160.0, 200.0, 240.0];
   static const seriesPageSizes = [10, 20, 50, 100];
   static const noteGalleryCardWidths = [160.0, 220.0, 280.0, 360.0];
@@ -236,6 +238,7 @@ class AppPreferences {
     SeriesRatingSource? seriesRatingSource,
     SeriesReadingStatusSource? seriesReadingStatusSource,
     bool? showPublicationStatusOnCovers,
+    bool? libraryListView,
     double? libraryCoverWidth,
     double? mediaLibraryCoverWidth,
     Set<MediaLibraryCardField>? hiddenMediaLibraryCardFields,
@@ -277,6 +280,7 @@ class AppPreferences {
         seriesReadingStatusSource ?? this.seriesReadingStatusSource,
     showPublicationStatusOnCovers:
         showPublicationStatusOnCovers ?? this.showPublicationStatusOnCovers,
+    libraryListView: libraryListView ?? this.libraryListView,
     libraryCoverWidth: libraryCoverWidth ?? this.libraryCoverWidth,
     mediaLibraryCoverWidth:
         mediaLibraryCoverWidth ?? this.mediaLibraryCoverWidth,
@@ -338,6 +342,7 @@ class AppPreferences {
     seriesRatingSource: seriesRatingSource,
     seriesReadingStatusSource: seriesReadingStatusSource,
     showPublicationStatusOnCovers: showPublicationStatusOnCovers,
+    libraryListView: libraryListView,
     libraryCoverWidth: libraryCoverWidth,
     mediaLibraryCoverWidth: mediaLibraryCoverWidth,
     hiddenMediaLibraryCardFields: hiddenMediaLibraryCardFields,
@@ -422,6 +427,7 @@ class AppPreferences {
         : SeriesReadingStatusSource.local,
     showPublicationStatusOnCovers:
         json['showPublicationStatusOnCovers'] != false,
+    libraryListView: json['libraryListView'] == true,
     libraryCoverWidth: _readCoverWidth(json['libraryCoverWidth']),
     mediaLibraryCoverWidth: _readCoverWidth(
       json.containsKey('mediaLibraryCoverWidth')
@@ -644,6 +650,7 @@ class AppPreferences {
     'seriesRatingSource': seriesRatingSource.name,
     'seriesReadingStatusSource': seriesReadingStatusSource.name,
     'showPublicationStatusOnCovers': showPublicationStatusOnCovers,
+    'libraryListView': libraryListView,
     'libraryCoverWidth': libraryCoverWidth,
     'mediaLibraryCoverWidth': mediaLibraryCoverWidth,
     if (hiddenMediaLibraryCardFields.isNotEmpty)
@@ -747,6 +754,8 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(seriesReadingStatusSource: value));
   void setShowPublicationStatusOnCovers(bool value) =>
       _save(_value.copyWith(showPublicationStatusOnCovers: value));
+  void setLibraryListView(bool value) =>
+      _save(_value.copyWith(libraryListView: value));
   void setHomeLayout(HomeLayout value) =>
       _save(_value.copyWith(homeLayout: value));
   void setShowHomeComicTitles(bool value) =>
@@ -881,6 +890,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesReadingStatusSource == _value.seriesReadingStatusSource &&
         next.showPublicationStatusOnCovers ==
             _value.showPublicationStatusOnCovers &&
+        next.libraryListView == _value.libraryListView &&
         next.libraryCoverWidth == _value.libraryCoverWidth &&
         next.mediaLibraryCoverWidth == _value.mediaLibraryCoverWidth &&
         setEquals(

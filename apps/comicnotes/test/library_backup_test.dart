@@ -143,6 +143,58 @@ void main() {
   }
 
   test(
+    'backup omits offline staging while preserving completed objects',
+    () async {
+      const transfer = '00000000-0000-4000-8000-000000000001';
+      final temporary = <String, String>{
+        'offline/staging/$transfer.part': 'incomplete download',
+        'offline/staging/$transfer.resume.json': '{"written":19}',
+        'offline/staging/$transfer.resume.tmp': '{"written":20}',
+      };
+      const completed = 'offline/objects/$transfer.cbz';
+      for (final entry in {
+        ...temporary,
+        completed: 'completed offline comic',
+      }.entries) {
+        final file = File('${data.path}/${entry.key}');
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(entry.value);
+      }
+
+      final backup = await service.create(destination.path);
+      final manifest = await service.inspect(backup);
+      final files = manifest['files'] as Map<String, String>;
+      expect(files.keys, contains(completed));
+      expect(
+        files.keys.where((name) => name.startsWith('offline/staging/')),
+        isEmpty,
+      );
+      expect(Directory('$backup/offline/staging').existsSync(), isFalse);
+      expect(
+        File('$backup/$completed').readAsStringSync(),
+        'completed offline comic',
+      );
+      for (final entry in temporary.entries) {
+        expect(
+          File('${data.path}/${entry.key}').readAsStringSync(),
+          entry.value,
+        );
+      }
+      expectLiveLibraryUnchanged();
+
+      await service.prepareRestore(backup);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      expect(
+        File('${data.path}/$completed').readAsStringSync(),
+        'completed offline comic',
+      );
+      expect(Directory('${data.path}/offline/staging').existsSync(), isFalse);
+    },
+  );
+
+  test(
     'a v1 backup with the original schema v7 restores and migrates',
     () async {
       final backup = legacyBackup();

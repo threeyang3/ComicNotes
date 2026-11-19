@@ -20,6 +20,109 @@ ui.Image _image(int width, int height) {
 
 void main() {
   test(
+    'slow previews and read-ahead leave a slot for the next visible page',
+    () async {
+      final reads = <int>[];
+      final pending = <int, Completer<Uint8List>>{};
+      var active = 0, peak = 0;
+      final pages = ReaderPageCache(
+        pageCount: 100,
+        ahead: 1,
+        behind: 0,
+        readPage: (page) async {
+          reads.add(page);
+          active++;
+          if (active > peak) peak = active;
+          try {
+            return await (pending[page] = Completer<Uint8List>()).future;
+          } finally {
+            active--;
+          }
+        },
+      );
+      final previews = ReaderPreviewCache(
+        pages: pages,
+        decode: (_) async => _image(24, 36),
+      );
+      addTearDown(() {
+        previews.dispose();
+        pages.dispose();
+      });
+      pages.focus([0]);
+      pending[0]!.complete(Uint8List.fromList([0]));
+      await _flush();
+      expect(reads, [0, 1]);
+      final old = previews.request(20);
+      final latest = previews.request(30);
+      pages.focus([50]);
+      final visible = pages.request(50);
+      pages.setReadAheadPaused(true);
+      expect(reads, [0, 1, 20, 50]);
+      expect(peak, 3);
+      // Both background reads stay blocked while the actual page completes.
+      pending[50]!.complete(Uint8List.fromList([50]));
+      expect(await visible.future, [50]);
+      visible.dispose();
+      old.dispose();
+      latest.dispose();
+      await expectLater(old.future, throwsStateError);
+      await expectLater(latest.future, throwsStateError);
+      pending[1]!.complete(Uint8List.fromList([1]));
+      pending[20]!.complete(Uint8List.fromList([20]));
+      await _flush();
+      expect(reads, [0, 1, 20, 50]);
+      expect(peak, 3);
+      expect(pages.cachedPages, 2); // Original and current visible pages only.
+    },
+  );
+
+  test(
+    'a foreground consumer promotes a queued preview and survives its release',
+    () async {
+      final reads = <int>[];
+      final pending = <int, Completer<Uint8List>>{};
+      final pages = ReaderPageCache(
+        pageCount: 100,
+        ahead: 1,
+        behind: 0,
+        readPage: (page) {
+          reads.add(page);
+          return (pending[page] = Completer<Uint8List>()).future;
+        },
+      );
+      final previews = ReaderPreviewCache(
+        pages: pages,
+        decode: (_) async => _image(24, 36),
+      );
+      addTearDown(() {
+        previews.dispose();
+        pages.dispose();
+      });
+      pages.focus([0]);
+      pending[0]!.complete(Uint8List.fromList([0]));
+      await _flush();
+      final old = previews.request(20);
+      final preview = previews.request(30);
+      expect(reads, [0, 1, 20]);
+      final foreground = pages.request(30);
+      expect(reads, [0, 1, 20, 30]);
+      preview.dispose();
+      await expectLater(preview.future, throwsStateError);
+      pending[30]!.complete(Uint8List.fromList([30]));
+      expect(await foreground.future, [30]);
+      foreground.dispose();
+      expect(await pages.get(30), [30]);
+      old.dispose();
+      await expectLater(old.future, throwsStateError);
+      pending[1]!.complete(Uint8List.fromList([1]));
+      pending[20]!.complete(Uint8List.fromList([20]));
+      await _flush();
+      expect(reads.where((page) => page == 30), [30]);
+      expect(previews.cachedImages, 0);
+    },
+  );
+
+  test(
     'preview hits reuse a bounded image independently of encoded pages',
     () async {
       final reads = <int>[];

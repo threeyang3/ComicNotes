@@ -362,6 +362,7 @@ Future<AppDependencies> openAppDependencies({
       resolveLocation: libraryFolders?.resolveDownload,
     ),
     activeLocationId: () => libraryFolders?.activeDownloadId,
+    accounts: accounts.accounts.records,
     usage: usage,
     validateImage: validatePageImage,
     inspector: factory,

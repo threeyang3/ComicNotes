@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
+enum ReaderPagePriority { foreground, preview }
+
 /// A mounted viewport's interest in a page. Releasing it never cancels another
 /// view, explicit [ReaderPageCache.get] call or internal read-ahead consumer.
 class ReaderPageRequest {
@@ -18,8 +20,9 @@ class ReaderPageRequest {
 
 /// Session-local image bytes shared by the viewport, previews and read-ahead.
 /// All reads share a small concurrency budget. Current pages go before queued
-/// foreground reads, which go before speculation. Only one speculative page is
-/// read at a time; changing position replaces unstarted speculative work.
+/// foreground reads, previews and speculation. Background work leaves one slot
+/// for a new foreground page when the budget permits it. Only one speculative
+/// page is read at a time; changing position replaces unstarted speculation.
 class ReaderPageCache {
   ReaderPageCache({
     required this.readPage,
@@ -96,7 +99,10 @@ class ReaderPageCache {
 
   /// Cancel queued work when its last viewport leaves. An already running read
   /// remains shareable until it finishes, but without demand it is not cached.
-  ReaderPageRequest request(int page) {
+  ReaderPageRequest request(
+    int page, {
+    ReaderPagePriority priority = ReaderPagePriority.foreground,
+  }) {
     if (_closed) {
       return ReaderPageRequest._(
         Future.error(StateError('Reader cache is closed')),
@@ -106,9 +112,14 @@ class ReaderPageCache {
     RangeError.checkValueInInterval(page, 0, pageCount - 1, 'page');
     final bytes = _cached(page);
     if (bytes != null) return ReaderPageRequest._(Future.value(bytes), null);
-    final read = _demand(page);
+    final preview = priority == ReaderPagePriority.preview;
+    final read = _demand(page, preview: preview);
     return ReaderPageRequest._(read.result.future, () {
-      read.viewers--;
+      if (preview) {
+        read.previewViewers--;
+      } else {
+        read.viewers--;
+      }
       if (read.hasDemand || read.result.isCompleted) return;
       // A disposed FutureBuilder need not attach an error handler again. The
       // original future still reports cancellation to any waiting caller.
@@ -127,7 +138,7 @@ class ReaderPageCache {
     return bytes;
   }
 
-  _PageRead _demand(int page, {bool persistent = false}) {
+  _PageRead _demand(int page, {bool persistent = false, bool preview = false}) {
     final request = _pending.putIfAbsent(
       page,
       () => _PageRead(page, _generation),
@@ -135,6 +146,8 @@ class ReaderPageCache {
     // A visible page or preview may adopt an already running speculative read.
     if (persistent) {
       request.persistent = true;
+    } else if (preview) {
+      request.previewViewers++;
     } else {
       request.viewers++;
     }
@@ -143,10 +156,13 @@ class ReaderPageCache {
     return request;
   }
 
-  _PageRead? _nextForeground() {
+  _PageRead? _nextDemand({bool preview = false}) {
     _PageRead? next;
     for (final request in _pending.values) {
-      if (request.started || !request.foreground) continue;
+      if (request.started ||
+          (preview ? request.previewViewers == 0 : !request.foreground)) {
+        continue;
+      }
       if (next == null ||
           (_visible.contains(request.page) && !_visible.contains(next.page)) ||
           (_visible.contains(request.page) == _visible.contains(next.page) &&
@@ -160,7 +176,18 @@ class ReaderPageCache {
   void _pump() {
     if (_closed) return;
     while (_activeReads < maxConcurrentReads) {
-      var request = _nextForeground();
+      var request = _nextDemand();
+      if (request == null) {
+        // A slow scrubber and read-ahead must not occupy every source slot.
+        // Count active shared reads by their current consumers: adopting a
+        // preview as the viewport promotes it without issuing a second read.
+        final background = _pending.values
+            .where((read) => read.started && !read.foreground)
+            .length;
+        final limit = maxConcurrentReads > 1 ? maxConcurrentReads - 1 : 1;
+        if (background >= limit) return;
+        request = _nextDemand(preview: true);
+      }
       if (request == null) {
         if (_readAheadPaused || _speculation != null) return;
         while (_queue.isNotEmpty) {
@@ -309,8 +336,9 @@ class _PageRead {
   int generation;
   bool persistent = false;
   int viewers = 0;
+  int previewViewers = 0;
   bool speculative = false;
   bool get foreground => persistent || viewers > 0;
-  bool get hasDemand => foreground || speculative;
+  bool get hasDemand => foreground || previewViewers > 0 || speculative;
   bool started = false;
 }

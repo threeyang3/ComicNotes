@@ -434,6 +434,92 @@ void main() {
   );
 
   test(
+    'concurrent PDF close callers wait for rendering and native source release',
+    () async {
+      final render = Completer<Uint8List>();
+      final nativeClose = Completer<void>();
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return switch (call.method) {
+          'openRemote' => {'handle': 'pdf-test', 'pageCount': 6},
+          'render' => await render.future,
+          'close' => await nativeClose.future,
+          _ => throw StateError(call.method),
+        };
+      });
+      final source = _VersionedFile(
+        await LocalFileDataSource.open(input.path),
+        'version-1',
+      );
+      final document = await PdfComicDocument.openRemote(
+        source,
+        id: const DocumentId('closing-pdf'),
+      );
+      final page = document.readPage(0);
+      final first = document.close();
+      final second = document.close();
+      var secondFinished = false;
+      unawaited(second.then((_) => secondFinished = true));
+      try {
+        await Future<void>.delayed(Duration.zero);
+        expect(secondFinished, isFalse);
+        expect(source.closed, isFalse);
+        expect(calls.where((call) => call.method == 'close'), isEmpty);
+        expect(() => document.readPage(1), throwsStateError);
+        render.complete(Uint8List.fromList([1, 2, 3]));
+        expect(await page, [1, 2, 3]);
+        await Future<void>.delayed(Duration.zero);
+        expect(secondFinished, isFalse);
+        expect(source.closed, isFalse);
+        expect(calls.where((call) => call.method == 'close'), hasLength(1));
+      } finally {
+        if (!render.isCompleted) render.complete(Uint8List(0));
+        nativeClose.complete();
+        await Future.wait([first, second]);
+      }
+      expect(source.closed, isTrue);
+      expect(secondFinished, isTrue);
+      expect(document.close(), same(first));
+    },
+  );
+
+  test(
+    'concurrent PDF close callers share failure after source cleanup',
+    () async {
+      final nativeClose = Completer<void>();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            return switch (call.method) {
+              'openRemote' => {'handle': 'pdf-test', 'pageCount': 6},
+              'close' => await nativeClose.future,
+              _ => throw StateError(call.method),
+            };
+          });
+      final source = _VersionedFile(
+        await LocalFileDataSource.open(input.path),
+        'version-1',
+      );
+      final document = await PdfComicDocument.openRemote(
+        source,
+        id: const DocumentId('failed-closing-pdf'),
+      );
+      final first = document.close();
+      final second = document.close();
+      final assertions = Future.wait([
+        expectLater(first, throwsA(isA<PlatformException>())),
+        expectLater(second, throwsA(isA<PlatformException>())),
+      ]);
+      nativeClose.completeError(PlatformException(code: 'close-failed'));
+      await assertions;
+      expect(source.closed, isTrue);
+      expect(calls.where((call) => call.method == 'close'), hasLength(1));
+    },
+  );
+
+  test(
     'reopen preserves page identity and refuses changed PDF content',
     () async {
       final document = await PdfComicDocument.open(

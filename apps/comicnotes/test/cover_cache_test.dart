@@ -697,6 +697,153 @@ void main() {
     expect(opens, 1);
   });
 
+  test(
+    'repeated cache-only probes reuse validation until the local file changes',
+    () async {
+      final writer = cache();
+      final file = (await writer.load(record))!;
+      await writer.dispose();
+      final original = await file.readAsBytes();
+      final covers = cache();
+      addTearDown(covers.dispose);
+      var reads = 0;
+      await IOOverrides.runWithIOOverrides(() async {
+        for (var index = 0; index < 5; index++) {
+          expect(
+            (await covers.load(record, cachedOnly: true))?.path,
+            file.path,
+          );
+        }
+        expect(reads, 1);
+        // Preserve length so size alone cannot disguise changed contents.
+        await file.writeAsBytes(Uint8List(original.length));
+        await file.setLastModified(DateTime.utc(2001));
+        expect(await covers.load(record, cachedOnly: true), isNull);
+        expect(reads, 2);
+        await file.writeAsBytes(original);
+        expect((await covers.load(record, cachedOnly: true))?.path, file.path);
+        expect(reads, 3);
+        await file.delete();
+        expect(await covers.load(record, cachedOnly: true), isNull);
+        expect(reads, 3);
+        await file.writeAsBytes(original);
+        expect((await covers.load(record, cachedOnly: true))?.path, file.path);
+        expect(reads, 4);
+      }, _CoverReadOverrides(file.path, () => reads++));
+      expect(opens, 1);
+    },
+  );
+
+  test(
+    'thumbnail validation records evict the oldest at the existing 128 limit',
+    () async {
+      final writer = cache();
+      final artwork = img.encodePng(img.Image(width: 24, height: 32));
+      final books = [
+        for (var index = 0; index < 129; index++)
+          Document(
+            id: DocumentId('validation-$index'),
+            format: record.format,
+            pageCount: 2,
+            fingerprint: 'same-revision',
+          ),
+      ];
+      File? first;
+      for (final book in books) {
+        final stored = await writer.storePrepared(
+          book,
+          artwork,
+          expectedGeneration: writer.generation,
+        );
+        expect(stored, isNotNull);
+        first ??= stored;
+      }
+      await writer.dispose();
+      final covers = cache();
+      addTearDown(covers.dispose);
+      var reads = 0;
+      await IOOverrides.runWithIOOverrides(() async {
+        for (final book in books.take(128)) {
+          expect(await covers.load(book, cachedOnly: true), isNotNull);
+        }
+        expect(reads, 1);
+        await covers.load(books.first, cachedOnly: true); // Promote the oldest.
+        expect(reads, 1);
+        await covers.load(books.last, cachedOnly: true);
+        await covers.load(books.first, cachedOnly: true);
+        expect(reads, 1);
+        // Touch the other 128 records, leaving the observed entry oldest.
+        for (final book in books.skip(1)) {
+          await covers.load(book, cachedOnly: true);
+        }
+        await covers.load(books.first, cachedOnly: true);
+        expect(reads, 2);
+      }, _CoverReadOverrides(first!.path, () => reads++));
+      expect(opens, 0);
+    },
+  );
+
+  test(
+    'shared thumbnail validation cannot revive across cleanup generations',
+    () async {
+      final writer = cache();
+      final file = (await writer.load(record))!;
+      await writer.dispose();
+      final activity = _CleanupAfterReadActivity();
+      final covers = CoverCache(
+        directory: '${root.path}/covers',
+        openDocument: open,
+        cacheActivity: activity,
+      );
+      addTearDown(covers.dispose);
+      final entered = Completer<void>(), resume = Completer<void>();
+      var reads = 0;
+      await IOOverrides.runWithIOOverrides(
+        () async {
+          final first = covers.load(record, cachedOnly: true);
+          await entered.future;
+          final second = covers.load(record, cachedOnly: true);
+          final request = covers.request(record, cachedOnly: true);
+          expect(activity.beginCleanup(), isNull);
+          activity.cleanupOnRelease = true;
+          resume.complete();
+          try {
+            final files = await Future.wait([first, second, request.future]);
+            expect(
+              files.map((result) => result?.path),
+              everyElement(file.path),
+            );
+            expect(reads, 1);
+            expect(activity.generation, 1);
+            // Cleanup advanced after the final lease released, before the old
+            // asynchronous result reached its caller. The unchanged path still
+            // needs a new validation under the new generation.
+            expect(
+              (await covers.load(record, cachedOnly: true))?.path,
+              file.path,
+            );
+            expect(reads, 2);
+            await covers.load(record, cachedOnly: true);
+            expect(reads, 2);
+          } finally {
+            request.dispose();
+          }
+        },
+        _CoverReadOverrides(
+          file.path,
+          () => reads++,
+          beforeRead: () async {
+            if (reads == 1) {
+              entered.complete();
+              await resume.future;
+            }
+          },
+        ),
+      );
+      expect(opens, 1);
+    },
+  );
+
   test('disk hits bypass an unrelated blocked source open', () async {
     final first = cache();
     final file = (await first.load(record))!;
@@ -1229,6 +1376,61 @@ void main() {
       restarted.dispose();
     },
   );
+}
+
+final class _CoverReadOverrides extends IOOverrides {
+  _CoverReadOverrides(this.target, this.onRead, {this.beforeRead});
+  final String target;
+  final void Function() onRead;
+  final Future<void> Function()? beforeRead;
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path == target ? _ObservedCacheFile(file, onRead, beforeRead) : file;
+  }
+}
+
+class _ObservedCacheFile implements File {
+  _ObservedCacheFile(this.inner, this.onRead, this.beforeRead);
+  final File inner;
+  final void Function() onRead;
+  final Future<void> Function()? beforeRead;
+
+  @override
+  String get path => inner.path;
+  @override
+  Future<bool> exists() => inner.exists();
+  @override
+  Future<FileStat> stat() => inner.stat();
+  @override
+  Future<Uint8List> readAsBytes() async {
+    onRead();
+    await beforeRead?.call();
+    return inner.readAsBytes();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _CleanupAfterReadActivity extends DiskCacheActivity {
+  bool cleanupOnRelease = false;
+
+  @override
+  Future<void Function()> acquire() async {
+    final release = await super.acquire();
+    return () {
+      release();
+      if (cleanupOnRelease) {
+        final finish = beginCleanup();
+        if (finish != null) {
+          cleanupOnRelease = false;
+          finish();
+        }
+      }
+    };
+  }
 }
 
 Future<void> _waitForImageWidget(WidgetTester tester) async {

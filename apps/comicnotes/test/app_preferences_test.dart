@@ -15,6 +15,7 @@ void main() {
     preferences.setCommunityTagLimit(CommunityTagLimit.twenty);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     preferences.setShowPublicationStatusOnCovers(false);
+    preferences.setLibraryListView(true);
     preferences.setLibraryCoverWidth(240);
     preferences.setMediaLibraryCoverWidth(128);
     expect(preferences.value.hiddenMediaLibraryCardFields, isEmpty);
@@ -71,6 +72,7 @@ void main() {
     expect(reopened.value.liquidGlass, isTrue);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
+    expect(reopened.value.libraryListView, isTrue);
     expect(reopened.value.libraryCoverWidth, 240);
     expect(reopened.value.mediaLibraryCoverWidth, 128);
     expect(reopened.value.hiddenMediaLibraryCardFields, {
@@ -137,6 +139,7 @@ void main() {
     expect(reset.value.visibleSingleBookColumns, isNull);
     expect(reset.value.communityTagLimit, CommunityTagLimit.twenty);
     expect(reset.value.showPublicationStatusOnCovers, isFalse);
+    expect(reset.value.libraryListView, isTrue);
     expect(reset.value.libraryCoverWidth, 240);
     expect(reset.value.mediaLibraryCoverWidth, 128);
     expect(reset.value.homeLayout, HomeLayout.readingFocus);
@@ -185,6 +188,7 @@ void main() {
       '{"seriesCinematicVolumeLayout":"compact"}',
       '{"seriesCinematicVolumeLayout":false}',
       '{"liquidGlass":"true"}',
+      '{"libraryListView":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
       '{"seriesReadingStatusSource":"unknown"}',
       '{"communityTagLimit":"unknown"}',
@@ -199,6 +203,7 @@ void main() {
       expect(preferences.value.liquidGlass, isFalse);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(preferences.value.showPublicationStatusOnCovers, isTrue);
+      expect(preferences.value.libraryListView, isFalse);
       expect(preferences.value.libraryCoverWidth, 160);
       expect(preferences.value.mediaLibraryCoverWidth, 160);
       expect(preferences.value.homeLayout, HomeLayout.coverShelves);

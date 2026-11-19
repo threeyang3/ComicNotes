@@ -4,6 +4,8 @@
 
 本轮从主分支 `9449c51e169bc576d0dec42c7c046da6149edf5c` 开始，在 `codex/comprehensive-improvements-20261119` 集中推进。用户明确暂缓实机验收和新的多平台版本；本记录仅描述源码改动及开发检查，没有新安装包或设备性能结论。
 
+本文保留首轮提交的实现与检查范围。后续在同一 Draft PR 中继续完成的性能、断点接续、工作区与 Files 改进，另见[接续改进记录](improvements-20261119-followup.md)。
+
 ## 工作区检查
 
 `tools/check_comicnotes.sh` 从根工作区清单发现成员，校验成员名、路径和 `resolution: workspace`，根据 Flutter SDK 声明选择测试执行器。全部 17 个成员自动进入范围，包括此前遗漏的 `comicnotes_catalogs`、`comicnotes_translation` 和 `comicnotes_ipad`。

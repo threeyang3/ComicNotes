@@ -524,7 +524,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _seriesTable = GlobalKey<LibraryTableState<SeriesSummary>>();
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
-  bool _listView = false;
+  bool get _listView => _appPreferences.value.libraryListView;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
@@ -1459,10 +1459,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             sort: _sort,
             coverWidth: _coverWidth,
             onToggleView: () {
-              setState(() {
-                _listView = !_listView;
-                _tableFilters = const [];
-              });
+              try {
+                _appPreferences.setLibraryListView(!_listView);
+              } catch (_) {
+                _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
+                return;
+              }
+              setState(() => _tableFilters = const []);
               _noteLibraryAction('changeView');
             },
             onChooseColumns: _chooseListColumns,

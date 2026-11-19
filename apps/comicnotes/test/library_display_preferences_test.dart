@@ -61,6 +61,52 @@ void main() {
   }
 
   testWidgets(
+    'library list view survives restart and can be switched back to gallery',
+    (tester) async {
+      viewport(tester);
+      final directory = Directory.systemTemp.createTempSync(
+        'library-view-preferences-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/app-preferences.json');
+      final data = catalog();
+      final preferences = AppPreferencesStore(file: file)
+        ..setStartupPage(AppStartupPage.library);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到列表视图'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('切换到画廊视图'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final reopened = AppPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: reopened),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('切换到画廊视图'), findsOneWidget);
+      await tester.tap(find.byTooltip('切换到画廊视图'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('切换到列表视图'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      final gallery = AppPreferencesStore(file: file);
+      addTearDown(gallery.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: data, appPreferences: gallery),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('切换到列表视图'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'home size is adjusted in settings independently of the library',
     (tester) async {
       viewport(tester);

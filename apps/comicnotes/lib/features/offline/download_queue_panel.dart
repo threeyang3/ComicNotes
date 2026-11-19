@@ -188,6 +188,9 @@ class _DownloadQueueRow extends StatelessWidget {
     final speed = status?.phase == OfflinePhase.transferring
         ? queue.offline.transferBytesPerSecond
         : null;
+    final retained = item.state == DownloadQueueState.active
+        ? 0
+        : queue.offline.retainedBytes(itemId);
     final label = switch (item.state) {
       DownloadQueueState.waiting =>
         item.reason == null ? '等待下载' : downloadQueueReason(item.reason),
@@ -200,8 +203,9 @@ class _DownloadQueueRow extends StatelessWidget {
             : '下载完成',
       DownloadQueueState.cancelled => '已取消',
     };
-    final retryable = item.canRetry;
-    final removable = item.canRemove;
+    final removing = queue.isRemoving(itemId);
+    final retryable = item.canRetry && !removing;
+    final removable = item.canRemove && !removing;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
@@ -224,6 +228,7 @@ class _DownloadQueueRow extends StatelessWidget {
               if (sourceId != null) downloadSourceLabel(queue, sourceId),
               label,
               if (speed != null) downloadSpeedLabel(speed),
+              if (retained > 0) retainedDownloadLabel(retained),
             ].join(' · '),
             style: TextStyle(color: CNPalette.of(context).textSecondary),
           ),
@@ -232,6 +237,7 @@ class _DownloadQueueRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(value: downloadFraction(status)),
             ),
+          if (removing) const Text('正在移出队列…'),
           if (removable || retryable)
             Wrap(
               spacing: 4,

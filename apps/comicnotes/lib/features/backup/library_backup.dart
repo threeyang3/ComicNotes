@@ -95,7 +95,13 @@ class LibraryBackup {
         final path = p.join(dataDirectory, name);
         if (await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.notFound) {
-          await _copy(path, p.join(stage.path, name));
+          await _copy(
+            path,
+            p.join(stage.path, name),
+            // Unpublished downloads and their checkpoints are disposable.
+            // Keep completed objects; older backups retain their restore path.
+            excludedSubtree: name == 'offline' ? p.join(path, 'staging') : null,
+          );
         }
       }
       await _copySeriesBackgrounds(stage.path);
@@ -574,12 +580,21 @@ class LibraryBackup {
     }
   }
 
-  static Future<void> _copy(String source, String target) async {
+  static Future<void> _copy(
+    String source,
+    String target, {
+    String? excludedSubtree,
+  }) async {
+    if (source == excludedSubtree) return;
     final type = await FileSystemEntity.type(source, followLinks: false);
     if (type == FileSystemEntityType.directory) {
       await Directory(target).create(recursive: true);
       await for (final child in Directory(source).list(followLinks: false)) {
-        await _copy(child.path, p.join(target, p.basename(child.path)));
+        await _copy(
+          child.path,
+          p.join(target, p.basename(child.path)),
+          excludedSubtree: excludedSubtree,
+        );
       }
     } else if (type == FileSystemEntityType.file) {
       final before = await File(source).stat();
