@@ -382,6 +382,10 @@ void main() {
         // This changes only a dedicated test cache, never a user's database.
         final fixture = sqlite3.open(path);
         try {
+          // macOS can enable defensive mode by default. This connection
+          // exists only to create the incompatible test fixture.
+          const sqliteDbConfigDefensive = 1010;
+          fixture.config.setIntConfig(sqliteDbConfigDefensive, 0);
           fixture.execute('PRAGMA writable_schema=ON');
           fixture.execute(
             "UPDATE sqlite_master SET sql=replace(sql,'trigram','unavailable_tokenizer') WHERE name='content_search_fts'",

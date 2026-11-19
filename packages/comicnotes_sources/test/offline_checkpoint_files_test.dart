@@ -13,7 +13,7 @@ void main() {
   setUp(() async {
     root = await Directory.systemTemp.createTemp('offline-checkpoint-files-');
     addTearDown(() => root.delete(recursive: true));
-    files = OfflineFiles(root.path);
+    files = OfflineFiles(await root.resolveSymbolicLinks());
   });
 
   Future<void> stage(List<int> bytes) async {
