@@ -34,6 +34,7 @@ void main() {
       final results = await catalog.search('  ONE   PIECE & 海贼王 ');
       expect(transport.requests, hasLength(1));
       final request = transport.requests.single;
+      expect(request.body, isNull);
       expect(request.uri.scheme, 'https');
       expect(request.uri.host, 'kitsu.app');
       expect(request.uri.path, '/api/edge/manga');
@@ -46,6 +47,7 @@ void main() {
       expect(request.headers['accept'], 'application/vnd.api+json');
       expect(request.headers.keys, isNot(contains('authorization')));
       final candidate = results.single;
+      expect(candidate.source, SeriesArtworkProvider.kitsu);
       expect(candidate.provider, 'Kitsu');
       expect(candidate.id, '38');
       expect(candidate.title, 'One Piece');
@@ -63,6 +65,203 @@ void main() {
       expect(() => results.clear(), throwsUnsupportedError);
     },
   );
+
+  test(
+    'AniList searches manga with GraphQL variables and credits the source',
+    () async {
+      transport.reply = (_, _) => _aniListJson([_aniListManga(30013)]);
+      final results = await catalog.search(
+        '  航海王   "ONE PIECE"  ',
+        provider: SeriesArtworkProvider.anilist,
+      );
+
+      final request = transport.requests.single;
+      expect(request.uri.toString(), 'https://graphql.anilist.co/');
+      expect(
+        request.headers[HttpHeaders.contentTypeHeader],
+        'application/json',
+      );
+      expect(
+        request.headers.keys,
+        isNot(contains(HttpHeaders.authorizationHeader)),
+      );
+      final payload =
+          jsonDecode(utf8.decode(request.body!)) as Map<String, dynamic>;
+      final query = payload['query'] as String;
+      expect(query, contains(r'Page(page: 1, perPage: $limit)'));
+      expect(query, contains(r'media(search: $search, type: MANGA)'));
+      expect(query, contains('title { romaji english native }'));
+      expect(query, contains('bannerImage'));
+      expect(query, isNot(contains('ONE PIECE')));
+      expect(payload['variables'], {
+        'search': '航海王 "ONE PIECE"',
+        'limit': SeriesArtworkCatalog.maxCandidates,
+      });
+
+      final candidate = results.single;
+      expect(candidate.source, SeriesArtworkProvider.anilist);
+      expect(candidate.provider, 'AniList');
+      expect(candidate.id, '30013');
+      expect(candidate.title, 'ONE PIECE');
+      expect(candidate.secondaryTitle, 'ワンピース');
+      expect(candidate.pageUri.toString(), 'https://anilist.co/manga/30013');
+      expect(
+        candidate.imageUri.toString(),
+        '$_aniListBannerBase/30013-hbbRZqC5MjYh.jpg',
+      );
+      expect(candidate.thumbnailUri, candidate.imageUri);
+      expect([candidate.width, candidate.height], [null, null]);
+    },
+  );
+
+  test('AniList skips unusable banners and bounds the returned page', () async {
+    final records = [
+      _aniListManga(1)..['bannerImage'] = null,
+      _aniListManga(2)..['bannerImage'] = '$_aniListBannerBase/22-wrong.jpg',
+      _aniListManga(3)
+        ..['bannerImage'] = '$_aniListBannerBase/3-signed.jpg?token=1',
+      _aniListManga(4)
+        ..['bannerImage'] =
+            'https://s4.anilist.co.evil.example/file/anilistcdn/media/manga/banner/4.jpg',
+      _aniListManga(5)
+        ..['bannerImage'] =
+            'https://s4.anilist.co/file/anilistcdn/media/anime/banner/5.jpg',
+      _aniListManga(6)..['id'] = '6',
+      _aniListManga(7)..['title'] = {'native': 'ワンピース'},
+      _aniListManga(7),
+      for (var id = 8; id <= 30; id++) _aniListManga(id),
+    ];
+    transport.reply = (_, _) => _aniListJson(records);
+    final results = await catalog.search(
+      'manga',
+      provider: SeriesArtworkProvider.anilist,
+    );
+
+    expect(results.map((candidate) => candidate.id), [
+      '7',
+      '8',
+      '9',
+      '10',
+      '11',
+    ]);
+    expect(results.first.title, 'ワンピース');
+    expect(transport.requests, hasLength(1));
+  });
+
+  test('AniList GraphQL failure produces a source-specific error', () async {
+    transport.reply = (_, _) => _response(
+      headers: {HttpHeaders.contentTypeHeader: 'application/json'},
+      bytes: utf8.encode('{"data":null,"errors":[{"message":"remote error"}]}'),
+    );
+    await expectLater(
+      catalog.search('manga', provider: SeriesArtworkProvider.anilist),
+      throwsA(
+        isA<SeriesArtworkException>()
+            .having(
+              (error) => error.kind,
+              'kind',
+              SeriesArtworkErrorKind.invalidResponse,
+            )
+            .having((error) => error.message, 'message', 'AniList 返回的作品资料无法读取'),
+      ),
+    );
+    expect(transport.requests, hasLength(1));
+  });
+
+  test('AniList GraphQL never resends the POST to a redirect', () async {
+    transport.reply = (_, _) =>
+        _response(status: 307, headers: {'location': 'https://s4.anilist.co/'});
+    await expectLater(
+      catalog.search('manga', provider: SeriesArtworkProvider.anilist),
+      _throwsKind(SeriesArtworkErrorKind.unsafeUrl),
+    );
+    expect(transport.requests.single.aborted, isTrue);
+  });
+
+  test(
+    'AniList downloads only bounded artwork for the returned manga',
+    () async {
+      transport.reply = (_, _) => _aniListJson([_aniListManga(30013)]);
+      final candidate = (await catalog.search(
+        'ONE PIECE',
+        provider: SeriesArtworkProvider.anilist,
+      )).single;
+      final image = Uint8List.fromList([1, 2, 3]);
+      transport.reply = (_, _) => _response(
+        bytes: image,
+        headers: {HttpHeaders.contentTypeHeader: 'image/jpeg'},
+      );
+      expect(await catalog.download(candidate, thumbnail: true), image);
+      expect(await catalog.download(candidate), image);
+      expect(transport.requests.skip(1).map((request) => request.uri), [
+        candidate.imageUri,
+        candidate.imageUri,
+      ]);
+      expect(
+        transport.requests.skip(1).every((request) => request.body == null),
+        isTrue,
+      );
+
+      transport.reply = (_, _) => _response(
+        headers: {HttpHeaders.contentTypeHeader: 'image/jpeg'},
+        body: Stream.fromIterable([
+          Uint8List(SeriesArtworkCatalog.maxThumbnailBytes),
+          [0],
+        ]),
+      );
+      await expectLater(
+        catalog.download(candidate, thumbnail: true),
+        _throwsKind(SeriesArtworkErrorKind.tooLarge),
+      );
+      expect(transport.requests.last.aborted, isTrue);
+
+      transport.requests.clear();
+      for (final location in [
+        '$_aniListBannerBase/300130-different.jpg',
+        'http://s4.anilist.co/file/anilistcdn/media/manga/banner/30013.jpg',
+      ]) {
+        transport.reply = (_, _) =>
+            _response(status: 302, headers: {'location': location});
+        await expectLater(
+          catalog.download(candidate),
+          _throwsKind(SeriesArtworkErrorKind.unsafeUrl),
+        );
+      }
+      expect(transport.requests.map((request) => request.uri), [
+        candidate.imageUri,
+        candidate.imageUri,
+      ]);
+    },
+  );
+
+  test('AniList throttling does not block Kitsu searches', () async {
+    transport.reply = (uri, _) => uri.host == 'graphql.anilist.co'
+        ? _response(status: 429, headers: {HttpHeaders.retryAfterHeader: '12'})
+        : _json([_manga('38')]);
+    final limited = throwsA(
+      isA<SeriesArtworkException>()
+          .having(
+            (error) => error.kind,
+            'kind',
+            SeriesArtworkErrorKind.rateLimited,
+          )
+          .having((error) => error.message, 'message', 'AniList 暂时限制请求，请稍后重试'),
+    );
+    await expectLater(
+      catalog.search('first', provider: SeriesArtworkProvider.anilist),
+      limited,
+    );
+    await expectLater(
+      catalog.search('second', provider: SeriesArtworkProvider.anilist),
+      limited,
+    );
+    final kitsu = await catalog.search('third');
+    expect(kitsu.single.source, SeriesArtworkProvider.kitsu);
+    expect(transport.requests.map((request) => request.uri.host), [
+      'graphql.anilist.co',
+      'kitsu.app',
+    ]);
+  });
 
   test(
     'search never requests another page or more than twelve candidates',
@@ -612,6 +811,30 @@ Map<String, dynamic> _manga(String id) => {
   },
 };
 
+const _aniListBannerBase =
+    'https://s4.anilist.co/file/anilistcdn/media/manga/banner';
+
+Map<String, dynamic> _aniListManga(int id) => {
+  'id': id,
+  'title': {'romaji': 'ONE PIECE', 'english': 'ONE PIECE', 'native': 'ワンピース'},
+  'bannerImage': '$_aniListBannerBase/$id-hbbRZqC5MjYh.jpg',
+  'siteUrl': 'https://external.example/untrusted-page',
+};
+
+SeriesArtworkResponse _aniListJson(List<Object?> media) => _response(
+  headers: {
+    HttpHeaders.contentTypeHeader:
+        'application/graphql-response+json; charset=utf-8',
+  },
+  bytes: utf8.encode(
+    jsonEncode({
+      'data': {
+        'Page': {'media': media},
+      },
+    }),
+  ),
+);
+
 Map<String, dynamic> _attributes(Map<String, dynamic> manga) =>
     manga['attributes'] as Map<String, dynamic>;
 
@@ -666,8 +889,22 @@ final class _FakeTransport implements SeriesArtworkTransport {
   bool disposed = false;
 
   @override
-  SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers}) {
-    final request = _FakeRequest(uri, Map.of(headers));
+  SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers}) =>
+      _request(uri, headers);
+
+  @override
+  SeriesArtworkRequest post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Uint8List body,
+  }) => _request(uri, headers, body: body);
+
+  SeriesArtworkRequest _request(
+    Uri uri,
+    Map<String, String> headers, {
+    Uint8List? body,
+  }) {
+    final request = _FakeRequest(uri, Map.of(headers), body);
     requests.add(request);
     request.response = Future.sync(() => reply(uri, headers));
     return request;
@@ -678,10 +915,11 @@ final class _FakeTransport implements SeriesArtworkTransport {
 }
 
 final class _FakeRequest implements SeriesArtworkRequest {
-  _FakeRequest(this.uri, this.headers);
+  _FakeRequest(this.uri, this.headers, this.body);
 
   final Uri uri;
   final Map<String, String> headers;
+  final Uint8List? body;
   bool aborted = false;
   @override
   late final Future<SeriesArtworkResponse> response;

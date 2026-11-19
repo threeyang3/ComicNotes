@@ -3,6 +3,15 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+enum SeriesArtworkProvider {
+  kitsu('Kitsu'),
+  anilist('AniList');
+
+  const SeriesArtworkProvider(this.label);
+
+  final String label;
+}
+
 /// A user-selected reference image, never a replacement for library metadata.
 final class SeriesArtworkCandidate {
   const SeriesArtworkCandidate({
@@ -12,6 +21,7 @@ final class SeriesArtworkCandidate {
     required this.pageUri,
     required this.thumbnailUri,
     required this.imageUri,
+    this.source = SeriesArtworkProvider.kitsu,
     this.width,
     this.height,
   });
@@ -22,9 +32,10 @@ final class SeriesArtworkCandidate {
   final Uri pageUri;
   final Uri thumbnailUri;
   final Uri imageUri;
+  final SeriesArtworkProvider source;
   final int? width;
   final int? height;
-  String get provider => 'Kitsu';
+  String get provider => source.label;
 }
 
 enum SeriesArtworkErrorKind {
@@ -59,6 +70,11 @@ final class SeriesArtworkException implements Exception {
 /// The small streaming boundary also permits deterministic, offline tests.
 abstract interface class SeriesArtworkTransport {
   SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers});
+  SeriesArtworkRequest post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Uint8List body,
+  });
   void dispose();
 }
 
@@ -84,16 +100,15 @@ final class SeriesArtworkResponse {
   final int contentLength;
 }
 
-/// Demand-driven access to Kitsu's public manga API. Construction is inert;
-/// callers invoke [search] only after an explicit search action. No credentials,
-/// background refresh, automatic retries, persistent cache or metadata sync.
+/// Demand-driven access to public manga artwork. Construction is inert.
+/// Callers invoke [search] only after an explicit search action.
 ///
-/// API: https://hummingbird-me.github.io/api-docs/
-/// Source: https://github.com/hummingbird-me/kitsu-server
-/// Kitsu's public API and source-code licence do not establish a licence to all
-/// artwork. Its repository terms refer to separate API terms upon request:
+/// APIs: https://hummingbird-me.github.io/api-docs/ and
+/// https://docs.anilist.co/
+/// Kitsu and AniList have separate terms for API use. Retain source
+/// attribution and consult the terms before redistributing images.
 /// https://github.com/hummingbird-me/kitsu-web/blob/the-future/markdown/terms.md
-/// Retain source attribution; do not bundle or bulk mirror returned images.
+/// https://anilist.co/terms
 final class SeriesArtworkCatalog {
   SeriesArtworkCatalog({
     SeriesArtworkTransport? transport,
@@ -122,7 +137,10 @@ final class SeriesArtworkCatalog {
 
   /// A new explicit search supersedes previous searches and thumbnail work.
   /// Merely editing a query must not call this method.
-  Future<List<SeriesArtworkCandidate>> search(String query) async {
+  Future<List<SeriesArtworkCandidate>> search(
+    String query, {
+    SeriesArtworkProvider provider = SeriesArtworkProvider.kitsu,
+  }) async {
     _checkOpen();
     cancel();
     final generation = _generation;
@@ -135,39 +153,57 @@ final class SeriesArtworkCatalog {
         message: '请输入不超过 200 个字符的作品名称',
       );
     }
-    final uri = Uri.https('kitsu.app', '/api/edge/manga', {
-      'filter[text]': normalized,
-      'page[limit]': '$maxCandidates',
-      'fields[manga]': 'slug,canonicalTitle,titles,subtype,coverImage',
-    });
-    final bytes = await _read(
-      uri,
-      maxBytes: maxSearchBytes,
-      accept: 'application/vnd.api+json',
-      allowed: _isApiUri,
-      isImage: false,
-    );
+    final bytes = switch (provider) {
+      SeriesArtworkProvider.kitsu => await _read(
+        Uri.https('kitsu.app', '/api/edge/manga', {
+          'filter[text]': normalized,
+          'page[limit]': '$maxCandidates',
+          'fields[manga]': 'slug,canonicalTitle,titles,subtype,coverImage',
+        }),
+        maxBytes: maxSearchBytes,
+        accept: 'application/vnd.api+json',
+        allowed: _isKitsuApiUri,
+        provider: provider,
+        isImage: false,
+      ),
+      SeriesArtworkProvider.anilist => await _read(
+        Uri.https('graphql.anilist.co', '/'),
+        maxBytes: maxSearchBytes,
+        accept: 'application/json, application/graphql-response+json',
+        allowed: _isAniListApiUri,
+        provider: provider,
+        isImage: false,
+        postBody: utf8.encode(
+          jsonEncode({
+            'query': _aniListQuery,
+            'variables': {'search': normalized, 'limit': maxCandidates},
+          }),
+        ),
+      ),
+    };
     if (_disposed || generation != _generation) throw _cancelled;
     try {
       final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map<String, dynamic> || decoded['data'] is! List) {
-        throw const FormatException();
-      }
+      final items = _searchItems(decoded, provider);
+      final parseCandidate = switch (provider) {
+        SeriesArtworkProvider.kitsu => _parseKitsuCandidate,
+        SeriesArtworkProvider.anilist => _parseAniListCandidate,
+      };
       final candidates = <SeriesArtworkCandidate>[];
       final ids = <String>{};
-      for (final item in (decoded['data'] as List).take(maxCandidates)) {
-        final candidate = _parseCandidate(item);
+      for (final item in items.take(maxCandidates)) {
+        final candidate = parseCandidate(item);
         if (candidate != null && ids.add(candidate.id)) {
           candidates.add(candidate);
         }
       }
       return List.unmodifiable(candidates);
     } on FormatException {
-      throw _invalid('Kitsu 返回的作品资料无法读取');
+      throw _invalid('${provider.label} 返回的作品资料无法读取');
     }
   }
 
-  /// Only the two bounded derivatives returned for this manga are accepted.
+  /// Only artwork URLs for the same source and manga are accepted.
   /// The caller freezes the first frame and validates pixels before displaying
   /// or importing it; GIF/WebP artwork must not animate in the background.
   Future<Uint8List> download(
@@ -176,11 +212,23 @@ final class SeriesArtworkCatalog {
   }) async {
     _checkOpen();
     final uri = thumbnail ? candidate.thumbnailUri : candidate.imageUri;
+    final allowed = switch (candidate.source) {
+      SeriesArtworkProvider.kitsu => (Uri value) => _isKitsuImageUri(
+        value,
+        candidate.id,
+        thumbnail,
+      ),
+      SeriesArtworkProvider.anilist => (Uri value) => _isAniListImageUri(
+        value,
+        candidate.id,
+      ),
+    };
     return _read(
       uri,
       maxBytes: thumbnail ? maxThumbnailBytes : maxImageBytes,
       accept: 'image/jpeg, image/png, image/webp, image/gif',
-      allowed: (value) => _isImageUri(value, candidate.id, thumbnail),
+      allowed: allowed,
+      provider: candidate.source,
       isImage: true,
     );
   }
@@ -209,7 +257,9 @@ final class SeriesArtworkCatalog {
     required int maxBytes,
     required String accept,
     required bool Function(Uri) allowed,
+    required SeriesArtworkProvider provider,
     required bool isImage,
+    Uint8List? postBody,
   }) async {
     _checkOpen();
     if (!allowed(uri)) throw _unsafeUrl;
@@ -217,7 +267,7 @@ final class SeriesArtworkCatalog {
     if (remaining != null && remaining > Duration.zero) {
       throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.rateLimited,
-        message: 'Kitsu 暂时限制请求，请稍后重试',
+        message: '${provider.label} 暂时限制请求，请稍后重试',
         statusCode: 429,
         retryAfter: remaining,
       );
@@ -238,13 +288,15 @@ final class SeriesArtworkCatalog {
       for (var redirects = 0; ; redirects++) {
         operation.check();
         if (!allowed(current)) throw _unsafeUrl;
-        final request = operation.request = _transport.get(
-          current,
-          headers: {
-            HttpHeaders.acceptHeader: accept,
-            HttpHeaders.userAgentHeader: 'ComicNotes/Artwork',
-          },
-        );
+        final headers = {
+          HttpHeaders.acceptHeader: accept,
+          HttpHeaders.userAgentHeader: 'ComicNotes/Artwork',
+          if (postBody != null)
+            HttpHeaders.contentTypeHeader: 'application/json',
+        };
+        final request = operation.request = postBody == null
+            ? _transport.get(current, headers: headers)
+            : _transport.post(current, headers: headers, body: postBody);
         final response = await operation.wait(request.response);
         operation.response = response;
         if (const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
@@ -252,6 +304,7 @@ final class SeriesArtworkCatalog {
           operation.discardResponse();
           request.abort();
           operation.request = null;
+          if (postBody != null) throw _unsafeUrl;
           if (location == null || redirects >= _maxRedirects) {
             throw _invalid('背景来源的跳转无效或次数过多');
           }
@@ -262,7 +315,7 @@ final class SeriesArtworkCatalog {
           }
           continue;
         }
-        _requireStatus(response, current.host);
+        _requireStatus(response, current.host, provider);
         final type = response.headers[HttpHeaders.contentTypeHeader]
             ?.split(';')
             .first
@@ -270,9 +323,13 @@ final class SeriesArtworkCatalog {
             .toLowerCase();
         final accepted = isImage
             ? const {'image/jpeg', 'image/png', 'image/webp', 'image/gif'}
-            : const {'application/vnd.api+json', 'application/json'};
+            : postBody == null
+            ? const {'application/vnd.api+json', 'application/json'}
+            : const {'application/json', 'application/graphql-response+json'};
         if (!accepted.contains(type)) {
-          throw _invalid(isImage ? '来源返回的不是受支持的图片' : 'Kitsu 返回的不是作品资料');
+          throw _invalid(
+            isImage ? '来源返回的不是受支持的图片' : '${provider.label} 返回的不是作品资料',
+          );
         }
         if (response.contentLength > maxBytes) throw _tooLarge;
         final bytes = BytesBuilder(copy: false);
@@ -288,7 +345,7 @@ final class SeriesArtworkCatalog {
       }
     } catch (error) {
       operation.abort();
-      throw operation.error ?? _mapError(error);
+      throw operation.error ?? _mapError(error, provider);
     } finally {
       deadline.cancel();
       operation.finish();
@@ -296,7 +353,11 @@ final class SeriesArtworkCatalog {
     }
   }
 
-  void _requireStatus(SeriesArtworkResponse response, String host) {
+  void _requireStatus(
+    SeriesArtworkResponse response,
+    String host,
+    SeriesArtworkProvider provider,
+  ) {
     final status = response.statusCode;
     if (status == HttpStatus.ok) return;
     if (status == HttpStatus.tooManyRequests) {
@@ -308,7 +369,7 @@ final class SeriesArtworkCatalog {
       _notBefore[host] = now.add(delay);
       throw SeriesArtworkException(
         kind: SeriesArtworkErrorKind.rateLimited,
-        message: 'Kitsu 暂时限制请求，请稍后重试',
+        message: '${provider.label} 暂时限制请求，请稍后重试',
         statusCode: status,
         retryAfter: delay,
       );
@@ -317,13 +378,75 @@ final class SeriesArtworkCatalog {
       kind: SeriesArtworkErrorKind.unavailable,
       message: status == 404 || status == 410
           ? '来源中的背景图片已不可用，请重新搜索'
-          : 'Kitsu 暂时无法提供背景，请稍后重试',
+          : '${provider.label} 暂时无法提供背景，请稍后重试',
       statusCode: status,
     );
   }
 }
 
-SeriesArtworkCandidate? _parseCandidate(Object? value) {
+const _aniListQuery = r'''
+query SeriesArtwork($search: String!, $limit: Int!) {
+  Page(page: 1, perPage: $limit) {
+    media(search: $search, type: MANGA) {
+      id
+      title { romaji english native }
+      bannerImage
+    }
+  }
+}
+''';
+
+List<dynamic> _searchItems(Object? decoded, SeriesArtworkProvider provider) {
+  if (decoded is! Map<String, dynamic>) throw const FormatException();
+  final data = decoded['data'];
+  if (provider == SeriesArtworkProvider.kitsu && data is List) return data;
+  if (provider == SeriesArtworkProvider.anilist &&
+      data is Map<String, dynamic> &&
+      decoded['errors'] == null) {
+    final page = data['Page'];
+    if (page is Map<String, dynamic> && page['media'] is List) {
+      return page['media'] as List;
+    }
+  }
+  throw const FormatException();
+}
+
+SeriesArtworkCandidate? _parseAniListCandidate(Object? value) {
+  if (value is! Map<String, dynamic>) return null;
+  final id = value['id'];
+  final banner = value['bannerImage'];
+  final titles = value['title'];
+  if (id is! int ||
+      id <= 0 ||
+      banner is! String ||
+      titles is! Map<String, dynamic>) {
+    return null;
+  }
+  final image = Uri.tryParse(banner);
+  final key = id.toString();
+  if (image == null || !_isAniListImageUri(image, key)) return null;
+
+  final romanized = _title(titles['romaji']);
+  final english = _title(titles['english']);
+  final native = _title(titles['native']);
+  final title = romanized ?? english ?? native;
+  if (title == null) return null;
+  final secondary = [
+    native,
+    english,
+  ].whereType<String>().where((value) => value != title).firstOrNull;
+  return SeriesArtworkCandidate(
+    id: key,
+    title: title,
+    secondaryTitle: secondary,
+    pageUri: Uri.https('anilist.co', '/manga/$key'),
+    thumbnailUri: image,
+    imageUri: image,
+    source: SeriesArtworkProvider.anilist,
+  );
+}
+
+SeriesArtworkCandidate? _parseKitsuCandidate(Object? value) {
   if (value is! Map<String, dynamic> || value['type'] != 'manga') return null;
   final id = value['id'];
   final attributes = value['attributes'];
@@ -334,8 +457,8 @@ SeriesArtworkCandidate? _parseCandidate(Object? value) {
   }
   final cover = attributes['coverImage'];
   if (cover is! Map<String, dynamic>) return null;
-  final tiny = _imageUri(cover['tiny'], id, true);
-  final small = _imageUri(cover['small'], id, false);
+  final tiny = _kitsuImageUri(cover['tiny'], id, true);
+  final small = _kitsuImageUri(cover['small'], id, false);
   if (tiny == null || small == null) return null;
   final titles = attributes['titles'];
   final alternatives = titles is Map<String, dynamic>
@@ -399,6 +522,9 @@ final _slugPattern = RegExp(r'^[a-z0-9][a-z0-9-]{0,199}$');
 final _imageNamePattern = RegExp(
   r'^(tiny|small)(?:[-_][a-zA-Z0-9_-]+)?\.(?:jpe?g|png|webp|gif)$',
 );
+final _aniListImageNamePattern = RegExp(
+  r'^([1-9][0-9]{0,19})(?:-[a-zA-Z0-9_-]+)?\.(?:jpe?g|png|webp|gif)$',
+);
 
 bool _safeOrigin(Uri uri, String host) =>
     uri.scheme == 'https' &&
@@ -409,10 +535,29 @@ bool _safeOrigin(Uri uri, String host) =>
     !uri.hasFragment &&
     uri.toString().length <= 4096;
 
-bool _isApiUri(Uri uri) =>
+bool _isKitsuApiUri(Uri uri) =>
     _safeOrigin(uri, 'kitsu.app') && uri.path == '/api/edge/manga';
 
-bool _isImageUri(Uri uri, String id, bool thumbnail) {
+bool _isAniListApiUri(Uri uri) =>
+    _safeOrigin(uri, 'graphql.anilist.co') && uri.path == '/' && !uri.hasQuery;
+
+bool _isAniListImageUri(Uri uri, String id) {
+  if (!_safeOrigin(uri, 's4.anilist.co') ||
+      uri.hasQuery ||
+      uri.toString().length > 1024) {
+    return false;
+  }
+  final parts = uri.pathSegments;
+  return parts.length == 6 &&
+      parts[0] == 'file' &&
+      parts[1] == 'anilistcdn' &&
+      parts[2] == 'media' &&
+      parts[3] == 'manga' &&
+      parts[4] == 'banner' &&
+      _aniListImageNamePattern.firstMatch(parts[5])?.group(1) == id;
+}
+
+bool _isKitsuImageUri(Uri uri, String id, bool thumbnail) {
   if (!_safeOrigin(uri, 'media.kitsu.app') ||
       !_idPattern.hasMatch(id) ||
       uri.hasQuery ||
@@ -428,10 +573,10 @@ bool _isImageUri(Uri uri, String id, bool thumbnail) {
       parts[3].startsWith(thumbnail ? 'tiny' : 'small');
 }
 
-Uri? _imageUri(Object? value, String id, bool thumbnail) {
+Uri? _kitsuImageUri(Object? value, String id, bool thumbnail) {
   if (value is! String) return null;
   final uri = Uri.tryParse(value);
-  return uri != null && _isImageUri(uri, id, thumbnail) ? uri : null;
+  return uri != null && _isKitsuImageUri(uri, id, thumbnail) ? uri : null;
 }
 
 Duration _retryAfter(String? value, DateTime now) {
@@ -450,13 +595,13 @@ Duration _retryAfter(String? value, DateTime now) {
   return const Duration(seconds: 30);
 }
 
-Object _mapError(Object error) {
+Object _mapError(Object error, SeriesArtworkProvider provider) {
   if (error is SeriesArtworkException) return error;
   if (error is TimeoutException) return _timedOut;
   if (error is SocketException || error is HandshakeException) {
-    return const SeriesArtworkException(
+    return SeriesArtworkException(
       kind: SeriesArtworkErrorKind.offline,
-      message: '无法连接 Kitsu，请检查网络后重试',
+      message: '无法连接 ${provider.label}，请检查网络后重试',
     );
   }
   return _invalid('背景来源的响应无法读取');
@@ -559,22 +704,34 @@ final class _HttpArtworkTransport implements SeriesArtworkTransport {
   final Duration timeout;
   HttpClient? _client;
 
+  HttpClient get _httpClient => _client ??= (HttpClient()
+    ..connectionTimeout = timeout
+    ..idleTimeout = const Duration(seconds: 15)
+    ..maxConnectionsPerHost = 3);
+
   @override
-  SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers}) {
-    final client = _client ??= (HttpClient()
-      ..connectionTimeout = timeout
-      ..idleTimeout = const Duration(seconds: 15)
-      ..maxConnectionsPerHost = 3);
-    return _HttpArtworkRequest(client, uri, headers);
-  }
+  SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers}) =>
+      _HttpArtworkRequest(_httpClient, uri, headers);
+
+  @override
+  SeriesArtworkRequest post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Uint8List body,
+  }) => _HttpArtworkRequest(_httpClient, uri, headers, body: body);
 
   @override
   void dispose() => _client?.close(force: true);
 }
 
 final class _HttpArtworkRequest implements SeriesArtworkRequest {
-  _HttpArtworkRequest(HttpClient client, Uri uri, Map<String, String> headers) {
-    response = _open(client, uri, headers);
+  _HttpArtworkRequest(
+    HttpClient client,
+    Uri uri,
+    Map<String, String> headers, {
+    Uint8List? body,
+  }) {
+    response = _open(client, uri, headers, body);
   }
 
   @override
@@ -586,14 +743,21 @@ final class _HttpArtworkRequest implements SeriesArtworkRequest {
     HttpClient client,
     Uri uri,
     Map<String, String> headers,
+    Uint8List? body,
   ) async {
-    final request = _request = await client.getUrl(uri);
+    final request = _request = await (body == null
+        ? client.getUrl(uri)
+        : client.postUrl(uri));
     if (_aborted) {
       request.abort();
       throw _cancelled;
     }
     request.followRedirects = false;
     headers.forEach(request.headers.set);
+    if (body != null) {
+      request.contentLength = body.length;
+      request.add(body);
+    }
     final response = await request.close();
     if (_aborted) {
       _discard(response);

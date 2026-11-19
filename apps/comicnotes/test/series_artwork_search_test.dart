@@ -54,6 +54,95 @@ void main() {
     expect(find.text('已载入候选背景，请确认预览后应用。'), findsOneWidget);
   });
 
+  testWidgets('switching sources cancels a search and preserves the query', (
+    tester,
+  ) async {
+    final transport = _Transport();
+    final oldReply = Completer<SeriesArtworkResponse>();
+    transport.reply = (uri) => uri.host == 'kitsu.app'
+        ? oldReply.future
+        : uri.host == _anilistHost
+        ? _anilistResults()
+        : _picture();
+    final selected = <SeriesArtworkCandidate>[];
+    await _mount(
+      tester,
+      transport,
+      onSelected: (candidate, _) => selected.add(candidate),
+    );
+    await tester.enterText(_query, 'ワンピース');
+    await tester.tap(_search);
+    await tester.pump();
+    final kitsuSearch = transport.searches.single;
+    expect(kitsuSearch.uri.host, 'kitsu.app');
+    await tester.tap(find.text('AniList'));
+    await tester.pumpAndSettle();
+    expect(kitsuSearch.aborted, isTrue);
+    expect(transport.requests, hasLength(1));
+    expect(tester.widget<TextField>(_query).controller!.text, 'ワンピース');
+    expect(find.text('正在搜索漫画横幅…'), findsNothing);
+    oldReply.complete(_results('38', 'Stale result'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stale result'), findsNothing);
+    expect(transport.requests, hasLength(1));
+
+    await _startSearch(tester);
+    final anilistSearch = transport.searches.last;
+    expect(anilistSearch.uri.host, _anilistHost);
+    final payload =
+        jsonDecode(utf8.decode(anilistSearch.postBody!))
+            as Map<String, dynamic>;
+    expect((payload['variables'] as Map<String, dynamic>)['search'], 'ワンピース');
+    expect(_card('30013', SeriesArtworkProvider.anilist), findsOneWidget);
+    expect(transport.anilistImages, hasLength(1));
+    expect(selected, isEmpty);
+    await tester.tap(_card('30013', SeriesArtworkProvider.anilist));
+    await tester.pumpAndSettle();
+    expect(transport.anilistImages, hasLength(1));
+    expect(selected.single.source, SeriesArtworkProvider.anilist);
+    expect(find.text('已载入候选背景，请确认预览后应用。'), findsOneWidget);
+  });
+
+  testWidgets('switching sources clears old cards without replacing a draft', (
+    tester,
+  ) async {
+    final transport = _Transport();
+    final pending = Completer<SeriesArtworkResponse>();
+    final selected = <SeriesArtworkProvider>[];
+    await _mount(
+      tester,
+      transport,
+      onSelected: (candidate, _) => selected.add(candidate.source),
+    );
+    transport.reply = (uri) =>
+        uri.host == 'kitsu.app' ? _results('30013') : _picture();
+    await _startSearch(tester);
+    await tester.tap(_card('30013'));
+    await tester.pumpAndSettle();
+    expect(selected, [SeriesArtworkProvider.kitsu]);
+
+    transport.reply = (uri) => uri.path.contains('/small-')
+        ? pending.future
+        : uri.host == _anilistHost
+        ? _anilistResults()
+        : _picture();
+    await tester.tap(_card('30013'));
+    await tester.pump();
+    await tester.tap(find.text('AniList'));
+    await tester.pumpAndSettle();
+    expect(transport.fullImages.last.aborted, isTrue);
+    expect(_card('30013'), findsNothing);
+    expect(find.text('已载入候选背景，请确认预览后应用。'), findsNothing);
+    expect(transport.searches, hasLength(1));
+    pending.complete(_picture());
+    await tester.pumpAndSettle();
+
+    await _startSearch(tester);
+    expect(_card('30013', SeriesArtworkProvider.anilist), findsOneWidget);
+    expect(transport.anilistImages, hasLength(1));
+    expect(selected, [SeriesArtworkProvider.kitsu]);
+  });
+
   testWidgets(
     'a replacement search cancels the old query and ignores its reply',
     (tester) async {
@@ -170,7 +259,7 @@ void main() {
     transport.reply = (_) => _json({'data': <Object>[]});
     await _mount(tester, transport);
     await _startSearch(tester);
-    expect(find.text('没有找到横幅，可尝试原文名称或选取本地图片。'), findsOneWidget);
+    expect(find.text('Kitsu 没有找到横幅，可尝试原文名称、切换来源或选取本地图片。'), findsOneWidget);
     transport.reply = (_) =>
         SeriesArtworkResponse(statusCode: 503, body: const Stream.empty());
     await tester.tap(_search);
@@ -197,6 +286,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
       final transport = _Transport();
+      transport.reply = (uri) =>
+          uri.host == _anilistHost ? _anilistResults() : _picture();
       final selected = <String>[];
       await _mount(
         tester,
@@ -204,11 +295,14 @@ void main() {
         scale: 1.8,
         onSelected: (candidate, _) => selected.add(candidate.id),
       );
-      await _startSearch(tester);
-      await tester.ensureVisible(_card('38'));
-      await tester.tap(_card('38'));
+      await tester.tap(find.text('AniList'));
       await tester.pumpAndSettle();
-      expect(selected, ['38']);
+      await _startSearch(tester);
+      final card = _card('30013', SeriesArtworkProvider.anilist);
+      await tester.ensureVisible(card);
+      await tester.tap(card);
+      await tester.pumpAndSettle();
+      expect(selected, ['30013']);
       expect(tester.takeException(), isNull);
     },
   );
@@ -216,8 +310,10 @@ void main() {
 
 final _query = find.byKey(const ValueKey('series-artwork-query'));
 final _search = find.byKey(const ValueKey('series-artwork-search'));
-Finder _card(String id) =>
-    find.byKey(ValueKey(('series-artwork-candidate', id)));
+Finder _card(
+  String id, [
+  SeriesArtworkProvider provider = SeriesArtworkProvider.kitsu,
+]) => find.byKey(ValueKey(('series-artwork-candidate', provider, id)));
 
 Future<void> _mount(
   WidgetTester tester,
@@ -294,9 +390,29 @@ SeriesArtworkResponse _results([
   ],
 });
 
-SeriesArtworkResponse _json(Map<String, Object> value) => SeriesArtworkResponse(
+SeriesArtworkResponse _anilistResults() => _json({
+  'data': {
+    'Page': {
+      'media': [
+        {
+          'id': 30013,
+          'type': 'MANGA',
+          'format': 'MANGA',
+          'title': {'english': 'ONE PIECE', 'native': 'ワンピース'},
+          'bannerImage':
+              'https://s4.anilist.co/file/anilistcdn/media/manga/banner/30013-test.png',
+        },
+      ],
+    },
+  },
+}, contentType: 'application/json');
+
+SeriesArtworkResponse _json(
+  Map<String, Object> value, {
+  String contentType = 'application/vnd.api+json',
+}) => SeriesArtworkResponse(
   statusCode: 200,
-  headers: {'content-type': 'application/vnd.api+json'},
+  headers: {'content-type': contentType},
   body: Stream.value(utf8.encode(jsonEncode(value))),
 );
 
@@ -306,17 +422,23 @@ SeriesArtworkResponse _picture() => SeriesArtworkResponse(
   body: Stream.value(_image),
 );
 
+const _anilistHost = 'graphql.anilist.co';
+
 final class _Transport implements SeriesArtworkTransport {
   FutureOr<SeriesArtworkResponse> Function(Uri) reply = (uri) =>
       uri.host == 'kitsu.app' ? _results() : _picture();
   final requests = <_Request>[];
   bool disposed = false;
-  Iterable<_Request> get searches =>
-      requests.where((request) => request.uri.host == 'kitsu.app');
+  Iterable<_Request> get searches => requests.where(
+    (request) =>
+        request.uri.host == 'kitsu.app' || request.uri.host == _anilistHost,
+  );
   Iterable<_Request> get thumbnails =>
       requests.where((request) => request.uri.path.contains('/tiny-'));
   Iterable<_Request> get fullImages =>
       requests.where((request) => request.uri.path.contains('/small-'));
+  Iterable<_Request> get anilistImages =>
+      requests.where((request) => request.uri.host == 's4.anilist.co');
 
   @override
   SeriesArtworkRequest get(Uri uri, {required Map<String, String> headers}) {
@@ -326,12 +448,28 @@ final class _Transport implements SeriesArtworkTransport {
   }
 
   @override
+  SeriesArtworkRequest post(
+    Uri uri, {
+    required Map<String, String> headers,
+    required Uint8List body,
+  }) {
+    final request = _Request(
+      uri,
+      Future.sync(() => reply(uri)),
+      postBody: body,
+    );
+    requests.add(request);
+    return request;
+  }
+
+  @override
   void dispose() => disposed = true;
 }
 
 final class _Request implements SeriesArtworkRequest {
-  _Request(this.uri, this.response);
+  _Request(this.uri, this.response, {this.postBody});
   final Uri uri;
+  final Uint8List? postBody;
   @override
   final Future<SeriesArtworkResponse> response;
   bool aborted = false;
