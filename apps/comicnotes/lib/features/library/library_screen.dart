@@ -72,6 +72,7 @@ import '../settings/app_shortcuts.dart';
 import '../settings/account_settings_status.dart';
 import '../settings/settings_category.dart';
 import '../settings/settings_page.dart';
+import '../settings/user_guide_page.dart';
 import '../settings/native_settings.dart';
 import '../kindle/kindle_mail.dart';
 import '../kindle/kindle_panel.dart';
@@ -88,6 +89,7 @@ import '../sync/reading_progress_sync_panel.dart';
 import '../sync/icloud_drive_sync.dart';
 import '../sync/portable_library_archive.dart';
 import '../../platform/library_folder_locations.dart';
+import '../../platform/series_web_link.dart';
 import '../settings/library_folders_panel.dart';
 import '../sync/icloud_drive_sync_panel.dart';
 import '../sync/nutstore_sync.dart';
@@ -490,6 +492,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onAgentSettings: _openAgentSettings(parentSettings: true),
         onLocalStorage: _openLocalStorage(parentSettings: true),
         onThirdPartyLicenses: () => showThirdPartyLicenses(context),
+        onUserGuide: () => showUserGuide(context),
+        onGuideWebsite: () => _openGuideWebsite(native: true),
         onLibraryFolders: _openLibraryFolders(parentSettings: true),
         onLightNovelModule: () => showLightNovelModulePanel(
           context,
@@ -513,6 +517,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
           }
         },
       );
+  Future<void> _openGuideWebsite({bool native = false}) async {
+    if (await openSeriesWebLink(userGuideWebsite)) return;
+    const message = '无法打开说明网站。请检查默认浏览器后重试。';
+    if (native) {
+      throw PlatformException(
+        code: 'guide_website_unavailable',
+        message: message,
+      );
+    }
+    if (mounted) _showMessage(message, kind: CNNoticeKind.error);
+  }
+
   bool get _useNativeSettings =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   String _filter = '主页';
@@ -1698,6 +1714,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLocalStorage: _openLocalStorage(),
                         onThirdPartyLicenses: () =>
                             showThirdPartyLicenses(context),
+                        onUserGuide: () => showUserGuide(context),
+                        onGuideWebsite: _openGuideWebsite,
                         onLibraryFolders: _openLibraryFolders(),
                         onLightNovelModule: () =>
                             showLightNovelModulePanel(context, _lightNovels),

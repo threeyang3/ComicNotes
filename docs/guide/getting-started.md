@@ -4,6 +4,8 @@
 
 漫笺将漫画书库、阅读和画面笔记放在同一个地方。第一次使用，可以先导入一本本地漫画，读几页、收藏一个画面，再去笔记工作区找到它。这个过程不需要连接网盘、Bangumi 或其他账号。
 
+已经装好漫笺时，可在 Mac 或 iPad 的「设置 → 帮助」打开「应用内使用说明」，离线搜索操作步骤。旁边的「说明网站」在默认浏览器打开图文指南，访问私密站点需要有权限的 ChatGPT 账号。
+
 ## 获取测试版
 
 测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Release 获取。当前测试版本为 macOS Beta 7 和 iPad Beta 2，安装与授权以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)

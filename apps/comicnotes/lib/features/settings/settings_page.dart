@@ -46,6 +46,8 @@ class SettingsPage extends StatefulWidget {
     this.onBackup,
     this.onNotes,
     this.onThirdPartyLicenses,
+    this.onUserGuide,
+    this.onGuideWebsite,
     this.readStatuses,
     this.statusChanges,
     this.initialCategory = SettingsCategory.general,
@@ -65,7 +67,7 @@ class SettingsPage extends StatefulWidget {
       onAiTranslationSettings,
       onOpdsConnections;
   final VoidCallback? onLightNovelModule;
-  final VoidCallback? onThirdPartyLicenses;
+  final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -104,6 +106,8 @@ class _SettingsPageState extends State<SettingsPage>
     'backup': widget.onBackup,
     'notes': widget.onNotes,
     'thirdPartyLicenses': widget.onThirdPartyLicenses,
+    'userGuide': widget.onUserGuide,
+    'guideWebsite': widget.onGuideWebsite,
   };
 
   @override
@@ -657,6 +661,7 @@ class _SettingsPageState extends State<SettingsPage>
     SettingsCategory.accounts => Icons.person_outline,
     SettingsCategory.data => Icons.storage_outlined,
     SettingsCategory.shortcuts => Icons.keyboard_outlined,
+    SettingsCategory.help => Icons.help_outline,
   };
   IconData _symbol(String symbol) => switch (symbol) {
     'cloud' || 'icloud' => Icons.cloud_outlined,
@@ -679,6 +684,7 @@ class _SettingsPageState extends State<SettingsPage>
     'arrow.triangle.2.circlepath' => Icons.sync,
     'arrow.clockwise' => Icons.refresh,
     'book' || 'book.closed' => Icons.menu_book_outlined,
+    'arrow.up.right.square' => Icons.open_in_new,
     _ => Icons.tune,
   };
   String _legacyKey(String id) =>

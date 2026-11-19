@@ -6,6 +6,8 @@
 
 本页介绍源码中的功能，新增能力需要使用包含相应变更的构建。代码集成、自动检查与实机验收状态统一见[当前开发状态](../project-status.md)。macOS 和 iPadOS 私有测试包的安装、授权与平台范围见[开始使用](getting-started.md)；历史文字阅读检查保留在[对应记录](../validation/epub-reflow-20261118.md)。
 
+在「设置 → 帮助」可以离线搜索日常操作和排障，也可以打开图文说明网站。
+
 ![主页的继续阅读、欲读清单和最近加入](../media/library-overview-real.webp)
 
 *macOS 实拍，书目与阅读进度为演示数据。*
