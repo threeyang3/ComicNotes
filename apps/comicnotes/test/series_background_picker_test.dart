@@ -372,6 +372,18 @@ void main() {
         .widget<Slider>(find.byKey(const ValueKey('水平位置')))
         .value;
     expect(focalX, greaterThan(0));
+    final vertical = find.byKey(const ValueKey('垂直位置'));
+    expect(tester.widget<Slider>(vertical).value, initial.settings.focalY);
+    await tester.ensureVisible(vertical);
+    await tester.pumpAndSettle();
+    await tester.drag(vertical, const Offset(54, 0));
+    await tester.pumpAndSettle();
+    final focalY = tester.widget<Slider>(vertical).value;
+    expect(focalY, greaterThan(initial.settings.focalY));
+    await _tap(tester, '完整横幅');
+    await _tap(tester, '铺满裁切');
+    await _tap(tester, '完整横幅');
+    expect(tester.widget<Slider>(vertical).value, focalY);
     expect(
       await tester.runAsync(() => data.store.loadSelection(_series)),
       initial,
@@ -382,7 +394,7 @@ void main() {
     expect(result!.selection.source, source);
     expect(result!.selection.settings.fit, SeriesBackgroundFit.contain);
     expect(result!.selection.settings.focalX, focalX);
-    expect(result!.selection.settings.focalY, -1);
+    expect(result!.selection.settings.focalY, focalY);
     expect(await tester.runAsync(File.fromUri(old).readAsBytes), originalBytes);
     expect(
       await tester.runAsync(() => data.store.loadSelection(_series)),
@@ -435,6 +447,50 @@ void main() {
     expect(bytes, isNull);
     await _tap(tester, '关闭');
     expect(await tester.runAsync(() => data.store.load(_series)), isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wide preview and controls reflow without distorting the page', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1400, 1000);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final data = await _workspace(tester);
+    final image = (await tester.runAsync(
+      () => data.store.importBytes(_series, _landscape()),
+    ))!;
+    await _open(
+      tester,
+      data.store,
+      current: image,
+      pick: () async => null,
+      previewBuilder: (_, _, _) => const SizedBox(
+        width: 1346,
+        height: 944,
+        child: ColoredBox(color: Colors.blue),
+      ),
+      onResult: (_) {},
+    );
+
+    final preview = find.byKey(const ValueKey('series-background-preview'));
+    final controls = find.byType(CNSegmentedButton<SeriesBackgroundMode>);
+    final wide = tester.getRect(preview);
+    expect(wide.width, greaterThan(580));
+    expect(wide.height, greaterThan(400));
+    expect(wide.width / wide.height, closeTo(1346 / 944, .001));
+    expect(tester.getRect(controls).left, greaterThan(wide.right));
+
+    await _tap(tester, '调整画面位置');
+    expect(find.byKey(const ValueKey('垂直位置')), findsOneWidget);
+    tester.view.physicalSize = const Size(560, 700);
+    await tester.pumpAndSettle();
+    final narrow = tester.getRect(preview);
+    expect(narrow.width / narrow.height, closeTo(1346 / 944, .001));
+    expect(tester.getRect(controls).top, greaterThan(narrow.bottom));
+    expect(find.byKey(const ValueKey('垂直位置')), findsOneWidget);
+    expect(find.text('关闭').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

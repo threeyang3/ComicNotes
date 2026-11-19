@@ -15,6 +15,7 @@ import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'publication_status.dart';
 import 'series_cover.dart';
+import 'series_workspace_shell.dart';
 
 /// The work's editable local identity and its separately labelled references.
 /// Editors remain owned by the host. Opening this page reads saved metadata and
@@ -68,7 +69,6 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
     final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final padding = constraints.maxWidth < 560 ? 16.0 : 28.0;
         final twoColumns = constraints.maxWidth >= 900 * scale.clamp(1.0, 1.5);
         final local = _MetadataCard(
           key: const ValueKey('series-metadata-local'),
@@ -220,50 +220,46 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
               ),
               controller: _scroll,
               primary: false,
-              padding: EdgeInsets.all(padding),
               child: Align(
-                alignment: Alignment.topLeft,
+                alignment: AlignmentDirectional.topStart,
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1200),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Wrap(
-                        spacing: 20,
-                        runSpacing: 12,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text(
-                            '作品资料',
-                            style: CNTypography.titleLarge.copyWith(
-                              color: palette.textPrimary,
-                            ),
-                          ),
-                          FilledButton.tonalIcon(
+                  constraints: const BoxConstraints(
+                    maxWidth: SeriesWorkspaceLayout.maxContentWidth,
+                  ),
+                  child: Padding(
+                    padding: SeriesWorkspaceLayout.pagePadding(
+                      constraints.maxWidth,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SeriesWorkspaceHeading(
+                          title: '作品资料',
+                          action: FilledButton.tonalIcon(
                             key: const ValueKey('series-metadata-edit'),
                             onPressed: widget.onEdit,
                             icon: const Icon(CupertinoIcons.pencil, size: 16),
                             label: const Text('编辑资料'),
                           ),
+                        ),
+                        const SizedBox(height: CNSpace.lg),
+                        if (twoColumns)
+                          Row(
+                            key: const ValueKey('series-metadata-two-columns'),
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(flex: 3, child: local),
+                              const SizedBox(width: CNSpace.xl),
+                              Expanded(flex: 2, child: references),
+                            ],
+                          )
+                        else ...[
+                          local,
+                          const SizedBox(height: CNSpace.lg),
+                          references,
                         ],
-                      ),
-                      const SizedBox(height: 24),
-                      if (twoColumns)
-                        Row(
-                          key: const ValueKey('series-metadata-two-columns'),
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(flex: 3, child: local),
-                            const SizedBox(width: 24),
-                            Expanded(flex: 2, child: references),
-                          ],
-                        )
-                      else ...[
-                        local,
-                        const SizedBox(height: 20),
-                        references,
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),

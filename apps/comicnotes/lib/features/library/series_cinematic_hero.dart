@@ -12,11 +12,13 @@ import 'series_backdrop.dart';
 import 'series_background_selection.dart';
 import 'series_cover.dart';
 import 'series_volume_actions.dart';
-
-double _cinematicInset(double width) => width < 650 ? CNSpace.md : CNSpace.xl;
+import 'series_workspace_shell.dart';
 
 double _cinematicArtworkWidth(double width) {
-  final available = math.max(0.0, width - _cinematicInset(width) * 2);
+  final available = math.max(
+    0.0,
+    width - SeriesWorkspaceLayout.horizontalInset(width) * 2,
+  );
   final preferred = width >= 720
       ? (available * .18).clamp(160.0, 208.0)
       : (available * .26).clamp(80.0, 112.0);
@@ -74,7 +76,7 @@ class SeriesReadingBackdrop extends StatelessWidget {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final textEdge =
             ((artworkWidth +
-                        _cinematicInset(width) * 2 +
+                        SeriesWorkspaceLayout.horizontalInset(width) * 2 +
                         540 * math.max(1.0, scale)) /
                     width)
                 .clamp(.45, .88);
@@ -153,7 +155,7 @@ class SeriesCinematicHero extends StatelessWidget {
         final width = constraints.hasBoundedWidth
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
-        final inset = _cinematicInset(width);
+        final inset = SeriesWorkspaceLayout.horizontalInset(width);
         final available = math.max(0.0, width - inset * 2);
         final artworkWidth = _cinematicArtworkWidth(width);
         final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;

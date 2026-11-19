@@ -4,14 +4,53 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 enum SeriesWorkspacePage {
-  reading('阅读首页', CupertinoIcons.book),
-  resources('卷册与资源', CupertinoIcons.square_stack_3d_up),
-  metadata('作品资料', CupertinoIcons.info_circle),
-  activity('笔记与记录', CupertinoIcons.doc_text);
+  reading('阅读首页', '阅读', CupertinoIcons.book),
+  resources('卷册与资源', '资源', CupertinoIcons.square_stack_3d_up),
+  metadata('作品资料', '资料', CupertinoIcons.info_circle),
+  activity('笔记与记录', '笔记', CupertinoIcons.doc_text);
 
-  const SeriesWorkspacePage(this.label, this.icon);
-  final String label;
+  const SeriesWorkspacePage(this.label, this.shortLabel, this.icon);
+  final String label, shortLabel;
   final IconData icon;
+}
+
+abstract final class SeriesWorkspaceLayout {
+  static const maxContentWidth = 1200.0;
+
+  static double horizontalInset(double width) =>
+      width < 650 ? CNSpace.md : CNSpace.xl;
+
+  static EdgeInsets pagePadding(double width) {
+    final inset = horizontalInset(width);
+    return EdgeInsets.fromLTRB(inset, CNSpace.xl, inset, CNSpace.xxl);
+  }
+}
+
+class SeriesWorkspaceHeading extends StatelessWidget {
+  const SeriesWorkspaceHeading({super.key, required this.title, this.action});
+
+  final String title;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final heading = Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: CNTypography.titleLarge.copyWith(
+          color: CNPalette.of(context).textPrimary,
+        ),
+      ),
+    );
+    if (action == null) return heading;
+    return Wrap(
+      spacing: CNSpace.lg,
+      runSpacing: CNSpace.sm,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [heading, action!],
+    );
+  }
 }
 
 typedef SeriesWorkspacePageBuilder =
@@ -117,6 +156,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
 
   Widget _narrowNavigation(BuildContext context) {
     final palette = CNPalette.of(context);
+    final touch = Theme.of(context).platform == TargetPlatform.iOS;
     return DecoratedBox(
       key: const ValueKey('series-workspace-tabs'),
       decoration: BoxDecoration(
@@ -126,12 +166,41 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         primary: false,
-        padding: const EdgeInsets.fromLTRB(8, 5, 8, 2),
-        child: Row(
-          spacing: 6,
-          children: [
-            for (final tab in _tabs(compact: true))
-              SizedBox(width: 48, child: tab),
+        padding: const EdgeInsets.symmetric(
+          horizontal: CNSpace.md,
+          vertical: CNSpace.xxs,
+        ),
+        child: CNSegmentedButton<SeriesWorkspacePage>(
+          selected: {_selected},
+          showSelectedIcon: false,
+          onSelectionChanged: (pages) => _select(pages.single),
+          segments: [
+            for (final page in SeriesWorkspacePage.values)
+              ButtonSegment(
+                value: page,
+                label: ConstrainedBox(
+                  key: ValueKey('series-workspace-page-${page.name}'),
+                  // The shared segmented control adds 16×10 pt around labels.
+                  constraints: BoxConstraints(
+                    minWidth: touch ? 28 : 0,
+                    minHeight: touch ? 34 : 24,
+                  ),
+                  child: Align(
+                    alignment: Alignment.center,
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Tooltip(
+                      message: page.label,
+                      excludeFromSemantics: true,
+                      child: Semantics(
+                        label: page.label,
+                        excludeSemantics: true,
+                        child: Text(page.shortLabel, maxLines: 1),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),

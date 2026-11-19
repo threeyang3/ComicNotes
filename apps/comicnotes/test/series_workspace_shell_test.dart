@@ -1,5 +1,8 @@
+import 'dart:ui' show PointerDeviceKind;
+
 import 'package:comicnotes/features/library/series_workspace_shell.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -140,6 +143,46 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    testWidgets(
+      'compact tabs show short labels and explain the full names on $platform',
+      (tester) async {
+        _viewport(tester, const Size(480, 420));
+        await tester.pumpWidget(
+          _host(
+            platform: platform,
+            child: SeriesWorkspaceShell(
+              pageBuilder: (context, page, select) => Text('内容：${page.label}'),
+            ),
+          ),
+        );
+        final notes = _page(SeriesWorkspacePage.activity);
+        expect(find.text('笔记'), findsOneWidget);
+        expect(find.byTooltip('笔记与记录'), findsOneWidget);
+        if (platform == TargetPlatform.iOS) {
+          final segmented = find.byType(
+            CupertinoSlidingSegmentedControl<SeriesWorkspacePage>,
+          );
+          expect(tester.getSize(segmented).height, greaterThanOrEqualTo(44));
+          await tester.longPress(find.text('笔记'));
+        } else {
+          final mouse = await tester.createGesture(
+            kind: PointerDeviceKind.mouse,
+          );
+          await mouse.addPointer(location: tester.getCenter(notes));
+          addTearDown(mouse.removePointer);
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pump(const Duration(milliseconds: 200));
+        expect(find.text('笔记与记录'), findsOneWidget);
+        await tester.tap(notes);
+        await tester.pumpAndSettle();
+        expect(find.text('内容：笔记与记录'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
   for (final dark in [false, true]) {
     for (final (size, scale) in [
       (const Size(360, 420), 2.0),
@@ -164,6 +207,20 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        final compactTabs = find.byKey(const ValueKey('series-workspace-tabs'));
+        if (size.width <= 520) {
+          for (final page in SeriesWorkspacePage.values) {
+            expect(
+              find.descendant(
+                of: compactTabs,
+                matching: find.text(page.shortLabel),
+              ),
+              findsOneWidget,
+            );
+          }
+        } else {
+          expect(compactTabs, findsNothing);
+        }
         await tester.ensureVisible(_page(SeriesWorkspacePage.activity));
         await tester.pumpAndSettle();
         await tester.tap(_page(SeriesWorkspacePage.activity));

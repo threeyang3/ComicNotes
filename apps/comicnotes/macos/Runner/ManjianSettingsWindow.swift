@@ -5,7 +5,7 @@ import FlutterMacOS
 /// or alter global UserDefaults; NSApp.appearance is owned by the app bridge.
 final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate, NSSearchFieldDelegate {
   private enum Category: String, CaseIterable {
-    case general, reading, accounts, data, shortcuts
+    case general, reading, accounts, data, shortcuts, help
     var title: String {
       switch self {
       case .general: return "通用"
@@ -13,6 +13,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .accounts: return "账号"
       case .data: return "数据"
       case .shortcuts: return "快捷键"
+      case .help: return "帮助"
       }
     }
     var symbol: String {
@@ -22,6 +23,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .accounts: return "person.crop.circle"
       case .data: return "externaldrive"
       case .shortcuts: return "keyboard"
+      case .help: return "questionmark.circle"
       }
     }
     var identifier: NSToolbarItem.Identifier { .init("manjian.settings.\(rawValue)") }
@@ -713,6 +715,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       guard let self, self.requestGeneration == generation else { return }
       if let error = response as? FlutterError {
         self.errorLabel.stringValue = error.message ?? "操作暂不可用。"
+      } else {
+        self.errorLabel.stringValue = ""
       }
       if restoreWindow {
         self.presentingLibraryDialog = false

@@ -52,8 +52,14 @@ void main() {
   });
 
   testWidgets(
-    'license page loads once on opening and searches without reload',
+    'iPad license page clears search and navigates below the status bar',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 850);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetPadding);
       var loads = 0;
       const original =
           'Original notice.\n  Preserved indentation.\n\nAttribution.';
@@ -67,7 +73,12 @@ void main() {
         },
       );
       expect(loads, 0);
-      await tester.pumpWidget(MaterialApp(home: page));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.iOS),
+          home: page,
+        ),
+      );
       await tester.pumpAndSettle();
       expect(loads, 1);
       await tester.enterText(
@@ -81,6 +92,16 @@ void main() {
       await tester.tap(find.text('Fixture EPUB'));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(SelectableText, original), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byType(BackButton)).dy,
+        greaterThanOrEqualTo(24),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Other component'), findsNothing);
+      await tester.tap(find.byTooltip('清除许可搜索'));
+      await tester.pumpAndSettle();
+      expect(find.text('Other component'), findsOneWidget);
       expect(loads, 1);
       expect(tester.takeException(), isNull);
     },

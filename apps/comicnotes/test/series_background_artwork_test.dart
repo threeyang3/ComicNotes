@@ -84,6 +84,98 @@ void main() {
     },
   );
 
+  for (final (label, sourceSize, alignment, points) in [
+    (
+      'top-aligned ultrawide banner',
+      const Size(1900, 400),
+      Alignment.topCenter,
+      [
+        (470, 5, greaterThan(230)),
+        (470, 90, inInclusiveRange(50, 160)),
+        (470, 100, lessThan(15)),
+        (470, 102, 0),
+      ],
+    ),
+    (
+      'offset portrait',
+      const Size(240, 960),
+      const Alignment(.5, 0),
+      [
+        (302, 150, 0),
+        (305, 150, lessThan(45)),
+        (313, 150, inInclusiveRange(60, 170)),
+        (341, 2, greaterThan(230)),
+        (370, 150, inInclusiveRange(50, 160)),
+        (377, 150, lessThan(30)),
+        (381, 150, 0),
+      ],
+    ),
+  ]) {
+    testWidgets('contain blends exposed artwork edges ($label)', (
+      tester,
+    ) async {
+      const capture = ValueKey('banner-seam-capture');
+      final bytes = img.encodePng(
+        img.fill(
+          img.Image(
+            width: sourceSize.width.toInt(),
+            height: sourceSize.height.toInt(),
+          ),
+          color: img.ColorRgb8(240, 0, 0),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: capture,
+              child: SizedBox(
+                width: 480,
+                height: 300,
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: SeriesBackgroundArtwork(
+                    bytes: bytes,
+                    settings: SeriesBackgroundSettings(
+                      fit: SeriesBackgroundFit.contain,
+                      focalX: alignment.x,
+                      focalY: alignment.y,
+                    ),
+                    blendExposedEdges: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _image(tester);
+      await tester.pumpAndSettle();
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(capture),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final pixels = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          for (final (x, y, expected) in points) {
+            expect(
+              pixels.getUint8((y * image.width + x) * 4),
+              expected,
+              reason: 'Artwork contribution at ($x, $y)',
+            );
+          }
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('changing crop placement reuses one bounded preview frame', (
     tester,
   ) async {

@@ -276,7 +276,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
   }
 
   void _mode(SeriesBackgroundMode mode) {
-    if (_busy) return;
+    if (_busy || mode == _draft.mode) return;
     setState(() {
       _selectionRevision++;
       _draft = _draft.copyWith(mode: mode);
@@ -295,191 +295,65 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final image = _draft.mode == SeriesBackgroundMode.image;
-    final source = image ? _draft.source : null;
-    final hintStyle = TextStyle(color: palette.textSecondary, fontSize: 12);
     final selectionRevision = _selectionRevision;
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
-        maxWidth: 900,
+        maxWidth: 1050,
         title: Text('作品背景 · ${widget.title}', maxLines: 2),
         content: SizedBox(
-          width: 840,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _previewWidget(context),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
+          width: 1010,
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final width = bounds.maxWidth;
+              final sideBySide =
+                  width >= 740 &&
+                  MediaQuery.textScalerOf(context).scale(14) <= 18;
+              final previewWidth = sideBySide
+                  ? ((width - CNSpace.xl) * .61).floorToDouble()
+                  : width;
+              final controlsWidth = sideBySide
+                  ? width - previewWidth - CNSpace.xl
+                  : width;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  _modeChip('自动封面', SeriesBackgroundMode.automatic),
-                  _modeChip('自选图片', SeriesBackgroundMode.image),
-                  _modeChip('柔和渐变', SeriesBackgroundMode.gradient),
+                  // Keep both panes mounted when resizing or changing text
+                  // scale so an expanded section and selector retain focus.
+                  Wrap(
+                    spacing: CNSpace.xl,
+                    runSpacing: CNSpace.md,
+                    children: [
+                      SizedBox(
+                        width: previewWidth,
+                        child: _previewWidget(context),
+                      ),
+                      SizedBox(
+                        width: controlsWidth,
+                        child: _backgroundControls(context),
+                      ),
+                    ],
+                  ),
+                  if (_search) ...[
+                    const Divider(height: CNSpace.xxl),
+                    SeriesArtworkSearch(
+                      initialQuery: widget.title,
+                      enabled: !_busy,
+                      selectionRevision: selectionRevision,
+                      catalogFactory: widget.catalogFactory,
+                      onSelected: (candidate, bytes) {
+                        // Respect another choice even before the next frame
+                        // delivers its revision to the search widget.
+                        if (selectionRevision == _selectionRevision) {
+                          _selectCandidate(candidate, bytes);
+                        }
+                      },
+                    ),
+                  ],
                 ],
-              ),
-              const SizedBox(height: 8),
-              Text(switch (_draft.mode) {
-                SeriesBackgroundMode.automatic => '沿用作品封面背景，可随时切换为横图或渐变。',
-                SeriesBackgroundMode.image => '仅调整详情页背景，保留完整封面与阅读内容。',
-                SeriesBackgroundMode.gradient => '使用随主题变化的静态渐变，适合暂时没有合适横图的作品。',
-              }, style: hintStyle),
-              if (image && _hasImage) ...[
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ChoiceChip(
-                      label: const Text('铺满裁切'),
-                      selected:
-                          _draft.settings.fit == SeriesBackgroundFit.cover,
-                      onSelected: _busy
-                          ? null
-                          : (_) => _settings(
-                              _draft.settings.copyWith(
-                                fit: SeriesBackgroundFit.cover,
-                              ),
-                            ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('完整横幅'),
-                      selected:
-                          _draft.settings.fit == SeriesBackgroundFit.contain,
-                      onSelected: _busy
-                          ? null
-                          : (_) => _settings(
-                              _draft.settings.copyWith(
-                                fit: SeriesBackgroundFit.contain,
-                                focalY: -1,
-                              ),
-                            ),
-                    ),
-                    if (_dimensions != null)
-                      Text(_dimensions!, style: hintStyle),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  _draft.settings.fit == SeriesBackgroundFit.contain
-                      ? '完整显示图片，空白处由渐变衔接。超宽横图推荐此方式。'
-                      : '保留图片比例并填满背景，使用位置调整避开重要画面。',
-                  style: hintStyle,
-                ),
-                ExpansionTile(
-                  key: const ValueKey('background-position-controls'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding: EdgeInsets.zero,
-                  title: const Text('调整画面位置'),
-                  children: [
-                    _positionSlider(
-                      '水平位置',
-                      _draft.settings.focalX,
-                      (value) =>
-                          _settings(_draft.settings.copyWith(focalX: value)),
-                    ),
-                    _positionSlider(
-                      '垂直位置',
-                      _draft.settings.focalY,
-                      (value) =>
-                          _settings(_draft.settings.copyWith(focalY: value)),
-                    ),
-                  ],
-                ),
-                if (source != null)
-                  TextButton.icon(
-                    onPressed: _busy || source.pageUri == null
-                        ? null
-                        : () => _openSource(source.pageUri!),
-                    icon: const Icon(Icons.open_in_new, size: 14),
-                    label: Text(
-                      '来源：${source.provider} · ${source.title}',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _choose,
-                    icon: const Icon(Icons.photo_library_outlined, size: 17),
-                    label: const Text('选取图片…'),
-                  ),
-                  if (widget.loadCover != null)
-                    TextButton.icon(
-                      onPressed: _busy ? null : _cropCover,
-                      icon: const Icon(Icons.crop, size: 17),
-                      label: const Text('裁剪封面…'),
-                    ),
-                  TextButton.icon(
-                    onPressed: _busy
-                        ? null
-                        : () => setState(() => _search = !_search),
-                    icon: Icon(
-                      _search ? Icons.expand_less : Icons.search,
-                      size: 17,
-                    ),
-                    label: Text(_search ? '收起在线检索' : '查找漫画横图'),
-                  ),
-                ],
-              ),
-              if (_search) ...[
-                const SizedBox(height: 12),
-                SeriesArtworkSearch(
-                  initialQuery: widget.title,
-                  enabled: !_busy,
-                  selectionRevision: selectionRevision,
-                  catalogFactory: widget.catalogFactory,
-                  onSelected: (candidate, bytes) {
-                    // Respect a mode/local-image change even before the next
-                    // frame delivers the new revision to the search widget.
-                    if (selectionRevision == _selectionRevision) {
-                      _selectCandidate(candidate, bytes);
-                    }
-                  },
-                ),
-              ],
-              const SizedBox(height: 10),
-              Text(
-                '先预览，点击“应用背景”后保存到本机。PNG、JPEG、WebP，不超过 40 MB。',
-                style: hintStyle,
-              ),
-              if (_busy) ...[
-                const SizedBox(height: 12),
-                const Row(
-                  children: [
-                    SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                    SizedBox(width: 8),
-                    Flexible(child: Text('正在处理背景…')),
-                  ],
-                ),
-              ],
-              if (_error case final message?) ...[
-                const SizedBox(height: 12),
-                Semantics(
-                  liveRegion: true,
-                  child: Text(
-                    message,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ],
+              );
+            },
           ),
         ),
         actions: [
@@ -503,11 +377,169 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     );
   }
 
-  Widget _modeChip(String label, SeriesBackgroundMode mode) => ChoiceChip(
-    label: Text(label),
-    selected: _draft.mode == mode,
-    onSelected: _busy ? null : (_) => _mode(mode),
-  );
+  Widget _backgroundControls(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = CNPalette.of(context);
+    final hint = theme.textTheme.bodySmall?.copyWith(
+      color: palette.textSecondary,
+    );
+    final image = _draft.mode == SeriesBackgroundMode.image;
+    final source = image ? _draft.source : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        CNSegmentedButton<SeriesBackgroundMode>(
+          segments: const [
+            ButtonSegment(
+              value: SeriesBackgroundMode.automatic,
+              label: Text('自动封面'),
+            ),
+            ButtonSegment(
+              value: SeriesBackgroundMode.image,
+              label: Text('自选图片'),
+            ),
+            ButtonSegment(
+              value: SeriesBackgroundMode.gradient,
+              label: Text('柔和渐变'),
+            ),
+          ],
+          selected: {_draft.mode},
+          showSelectedIcon: false,
+          onSelectionChanged: _busy ? null : (values) => _mode(values.single),
+        ),
+        const SizedBox(height: CNSpace.xs),
+        Text(switch (_draft.mode) {
+          SeriesBackgroundMode.automatic => '使用作品封面作为阅读首页背景。',
+          SeriesBackgroundMode.image => '选取图片或搜索漫画横图。',
+          SeriesBackgroundMode.gradient => '背景随应用主题显示柔和渐变。',
+        }, style: hint),
+        if (image && _hasImage) ...[
+          const SizedBox(height: CNSpace.md),
+          Wrap(
+            spacing: CNSpace.xs,
+            runSpacing: CNSpace.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              CNSegmentedButton<SeriesBackgroundFit>(
+                segments: const [
+                  ButtonSegment(
+                    value: SeriesBackgroundFit.cover,
+                    label: Text('铺满裁切'),
+                  ),
+                  ButtonSegment(
+                    value: SeriesBackgroundFit.contain,
+                    label: Text('完整横幅'),
+                  ),
+                ],
+                selected: {_draft.settings.fit},
+                showSelectedIcon: false,
+                onSelectionChanged: _busy
+                    ? null
+                    : (values) => _settings(
+                        _draft.settings.copyWith(fit: values.single),
+                      ),
+              ),
+              if (_dimensions != null) Text(_dimensions!, style: hint),
+            ],
+          ),
+          const SizedBox(height: CNSpace.xxs),
+          Text(
+            _draft.settings.fit == SeriesBackgroundFit.contain
+                ? '显示整张图片，用渐变衔接边缘。适合超宽横图。'
+                : '填满阅读首页。可调整位置，让主体留在画面中。',
+            style: hint,
+          ),
+          ExpansionTile(
+            key: const ValueKey('background-position-controls'),
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            title: const Text('调整画面位置'),
+            children: [
+              _positionSlider(
+                '水平位置',
+                _draft.settings.focalX,
+                (value) => _settings(_draft.settings.copyWith(focalX: value)),
+              ),
+              _positionSlider(
+                '垂直位置',
+                _draft.settings.focalY,
+                (value) => _settings(_draft.settings.copyWith(focalY: value)),
+              ),
+            ],
+          ),
+          if (source != null)
+            TextButton.icon(
+              onPressed: _busy || source.pageUri == null
+                  ? null
+                  : () => _openSource(source.pageUri!),
+              icon: const Icon(CupertinoIcons.arrow_up_right, size: 14),
+              label: Text(
+                '${source.provider} · ${source.title}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+        const SizedBox(height: CNSpace.sm),
+        Wrap(
+          spacing: CNSpace.xs,
+          runSpacing: CNSpace.xxs,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _busy ? null : _choose,
+              icon: const Icon(CupertinoIcons.photo_on_rectangle, size: 17),
+              label: const Text('选取图片…'),
+            ),
+            if (widget.loadCover != null)
+              TextButton.icon(
+                onPressed: _busy ? null : _cropCover,
+                icon: const Icon(CupertinoIcons.crop, size: 17),
+                label: const Text('裁剪封面…'),
+              ),
+            TextButton.icon(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() => _search = !_search),
+              icon: Icon(
+                _search ? CupertinoIcons.chevron_up : CupertinoIcons.search,
+                size: 17,
+              ),
+              label: Text(_search ? '收起在线检索' : '查找漫画横图'),
+            ),
+          ],
+        ),
+        const SizedBox(height: CNSpace.xs),
+        Text('支持 PNG、JPEG、WebP，最大 40 MB。', style: hint),
+        if (_busy) ...[
+          const SizedBox(height: CNSpace.sm),
+          const Row(
+            children: [
+              SizedBox(
+                width: 14,
+                height: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: CNSpace.xs),
+              Flexible(child: Text('正在处理背景…')),
+            ],
+          ),
+        ],
+        if (_error case final message?) ...[
+          const SizedBox(height: CNSpace.sm),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              message,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _positionSlider(
     String label,
@@ -535,18 +567,22 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     final image = _draft.mode == SeriesBackgroundMode.image;
     final palette = CNPalette.of(context);
     if (widget.previewBuilder case final builder?) {
+      final maxHeight = (MediaQuery.sizeOf(context).height * .52).clamp(
+        140.0,
+        460.0,
+      );
       return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ClipRRect(
             key: const ValueKey('series-background-preview'),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: CNRadius.control,
             child: IgnorePointer(
               child: ExcludeFocus(
                 child: ExcludeSemantics(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 320),
+                    constraints: BoxConstraints(maxHeight: maxHeight),
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.topLeft,
@@ -557,7 +593,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: CNSpace.xs),
           Text(
             '阅读首页效果预览 · 按比例缩小',
             style: TextStyle(color: palette.textSecondary, fontSize: 12),
@@ -566,7 +602,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       );
     }
     return ClipRRect(
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: CNRadius.control,
       child: LayoutBuilder(
         builder: (context, constraints) => SizedBox(
           height:

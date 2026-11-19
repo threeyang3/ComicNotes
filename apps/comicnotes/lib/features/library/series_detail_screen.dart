@@ -581,13 +581,20 @@ class SeriesDetailScreen extends StatelessWidget {
         builder: (context, constraints) {
           final width = cinematic
               ? constraints.maxWidth
-              : math.min(constraints.maxWidth, workspace ? 1440.0 : 960.0);
+              : math.min(
+                  constraints.maxWidth,
+                  workspace ? SeriesWorkspaceLayout.maxContentWidth : 960.0,
+                );
           final compact = width < 650;
           final railWidth = iPad
               ? (width * .21).clamp(124.0, 164.0)
               : (width * .25).clamp(152.0, 208.0);
           final railInset = iPad ? 12.0 : 16.0;
-          final contentInset = compact ? 16.0 : (iPad ? 20.0 : 24.0);
+          final contentInset = workspace
+              ? SeriesWorkspaceLayout.horizontalInset(width)
+              : compact
+              ? 16.0
+              : (iPad ? 20.0 : 24.0);
           final description = summary.series.description?.trim() ?? '';
           final headerContent = detailHeader(
             context,
@@ -842,31 +849,21 @@ class SeriesDetailScreen extends StatelessWidget {
           if (workspace && !readingHome) {
             return _SeriesDetailScrollView(
               builder: (scrollController) => Align(
-                alignment: Alignment.topCenter,
+                alignment: AlignmentDirectional.topStart,
                 child: SizedBox(
-                  width: math.min(width, 1200),
+                  width: width,
                   child: CustomScrollView(
                     key: const PageStorageKey('series-resources-scroll'),
                     controller: scrollController,
                     slivers: [
                       SliverPadding(
-                        padding: EdgeInsets.fromLTRB(
-                          contentInset,
-                          24,
-                          contentInset,
-                          32,
-                        ),
+                        padding: SeriesWorkspaceLayout.pagePadding(width),
                         sliver: SliverMainAxisGroup(
                           slivers: [
-                            SliverToBoxAdapter(
+                            const SliverToBoxAdapter(
                               child: Padding(
-                                padding: const EdgeInsets.only(bottom: 16),
-                                child: Text(
-                                  '卷册与资源',
-                                  style: CNTypography.titleLarge.copyWith(
-                                    color: palette.textPrimary,
-                                  ),
-                                ),
+                                padding: EdgeInsets.only(bottom: CNSpace.lg),
+                                child: SeriesWorkspaceHeading(title: '卷册与资源'),
                               ),
                             ),
                             resources,
@@ -1087,38 +1084,42 @@ class SeriesDetailScreen extends StatelessWidget {
                         builder: (scrollController) => SingleChildScrollView(
                           key: const PageStorageKey('series-activity-scroll'),
                           controller: scrollController,
-                          padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
                           child: Align(
-                            alignment: Alignment.topCenter,
+                            alignment: AlignmentDirectional.topStart,
                             child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 1000),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  Text(
-                                    '笔记与记录',
-                                    style: CNTypography.titleLarge.copyWith(
-                                      color: palette.textPrimary,
+                              constraints: const BoxConstraints(
+                                maxWidth: SeriesWorkspaceLayout.maxContentWidth,
+                              ),
+                              child: Padding(
+                                padding: SeriesWorkspaceLayout.pagePadding(
+                                  constraints.maxWidth,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    const SeriesWorkspaceHeading(
+                                      title: '笔记与记录',
                                     ),
-                                  ),
-                                  const SizedBox(height: 20),
-                                  SeriesWorkspaceNotes(
-                                    store: annotationStore,
-                                    documentIds: annotationDocumentIds,
-                                    changes: annotationChanges,
-                                    onOpen: onOpenAnnotation,
-                                  ),
-                                  if (personalActivity != null) ...[
-                                    const SizedBox(height: 24),
-                                    Text(
-                                      '阅读与感受',
-                                      style: CNTypography.headline.copyWith(
-                                        color: palette.textPrimary,
+                                    const SizedBox(height: CNSpace.lg),
+                                    SeriesWorkspaceNotes(
+                                      store: annotationStore,
+                                      documentIds: annotationDocumentIds,
+                                      changes: annotationChanges,
+                                      onOpen: onOpenAnnotation,
+                                    ),
+                                    if (personalActivity != null) ...[
+                                      const SizedBox(height: CNSpace.xl),
+                                      Text(
+                                        '阅读与感受',
+                                        style: CNTypography.headline.copyWith(
+                                          color: palette.textPrimary,
+                                        ),
                                       ),
-                                    ),
-                                    personalActivity!,
+                                      personalActivity!,
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
                             ),
                           ),

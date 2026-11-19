@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart' show LicenseEntry, LicenseRegistry;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../features/settings/settings_reference_page.dart';
+
 /// Canonical files are also used by the renderer or native resource bundle.
 /// Reading them here neither grants a project license nor fetches online terms.
 const bundledThirdPartyNotices = <({String title, String asset})>[
@@ -92,94 +94,73 @@ class ThirdPartyLicensesPage extends StatefulWidget {
 
 class _ThirdPartyLicensesPageState extends State<ThirdPartyLicensesPage> {
   late Future<List<ThirdPartyNotice>> _notices = _load();
-  String _query = '';
+  final _search = TextEditingController();
 
   Future<List<ThirdPartyNotice>> _load() =>
       widget.load?.call() ?? loadThirdPartyNotices();
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: CNCompactWindowToolbar(
-      onBack: () => Navigator.of(context).pop(),
-      title: const Text('第三方许可'),
-      actions: const [],
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsReferencePage(
+    title: '第三方许可',
+    search: SettingsSearchField(
+      fieldKey: const ValueKey('third-party-license-search'),
+      controller: _search,
+      hint: '搜索组件或来源',
+      clearLabel: '清除许可搜索',
+      onChanged: (_) => setState(() {}),
     ),
-    body: SafeArea(
-      top: false,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
-            child: TextField(
-              key: const ValueKey('third-party-license-search'),
-              decoration: const InputDecoration(
-                hintText: '搜索组件或来源',
-                prefixIcon: Icon(CupertinoIcons.search),
-              ),
-              onChanged: (value) => setState(() => _query = value.trim()),
-            ),
-          ),
-          Expanded(
-            child: FutureBuilder<List<ThirdPartyNotice>>(
-              future: _notices,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text('暂时无法读取许可文本。'),
-                        const SizedBox(height: 8),
-                        TextButton(
-                          onPressed: () {
-                            final notices = _load();
-                            setState(() {
-                              _notices = notices;
-                            });
-                          },
-                          child: const Text('重试'),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final query = _query.toLowerCase();
-                final notices = snapshot.data!
-                    .where(
-                      (notice) => notice.title.toLowerCase().contains(query),
-                    )
-                    .toList();
-                if (notices.isEmpty) {
-                  return const Center(child: Text('没有匹配的组件或来源。'));
-                }
-                return ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  itemCount: notices.length,
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemBuilder: (context, index) {
-                    final notice = notices[index];
-                    return ListTile(
-                      title: Text(notice.title),
-                      trailing: const Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 16,
-                      ),
-                      onTap: () => Navigator.of(context).push<void>(
-                        MaterialPageRoute(
-                          builder: (_) => _ThirdPartyNoticePage(notice: notice),
-                        ),
-                      ),
-                    );
+    body: FutureBuilder<List<ThirdPartyNotice>>(
+      future: _notices,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: CNSpace.xs,
+              children: [
+                const Text('暂时无法读取许可文本。'),
+                TextButton(
+                  onPressed: () {
+                    final notices = _load();
+                    setState(() {
+                      _notices = notices;
+                    });
                   },
-                );
-              },
+                  child: const Text('重试'),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final query = _search.text.trim().toLowerCase();
+        final notices = snapshot.data!
+            .where((notice) => notice.title.toLowerCase().contains(query))
+            .toList();
+        return SettingsReferenceList(
+          itemCount: notices.length,
+          emptyMessage: '没有匹配的组件或来源。',
+          itemBuilder: (context, index) {
+            final notice = notices[index];
+            return SettingsReferenceRow(
+              title: notice.title,
+              onTap: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => _ThirdPartyNoticePage(notice: notice),
+                ),
+              ),
+            );
+          },
+        );
+      },
     ),
   );
 }
@@ -190,17 +171,13 @@ class _ThirdPartyNoticePage extends StatelessWidget {
   final ThirdPartyNotice notice;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: CNCompactWindowToolbar(
-      onBack: () => Navigator.of(context).pop(),
-      title: Text(notice.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-      actions: const [],
-    ),
-    body: SafeArea(
-      top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: SelectableText(notice.text),
+  Widget build(BuildContext context) => SettingsReferencePage(
+    title: notice.title,
+    body: SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(vertical: CNSpace.xl),
+      child: SelectableText(
+        notice.text,
+        style: Theme.of(context).textTheme.bodyLarge?.copyWith(height: 1.6),
       ),
     ),
   );

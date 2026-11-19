@@ -632,6 +632,25 @@ final settingsSections = <SettingsSection>[
     ],
     description: '默认翻页方向随漫画的阅读方向切换。每项可单独更改、停用或恢复默认。',
   ),
+  SettingsSection('help', SettingsCategory.help, '帮助与指南', [
+    SettingsItem(
+      'userGuide',
+      '应用内使用说明',
+      'book',
+      SettingsControl.action,
+      detail: '离线查阅导入、阅读、整理、笔记、同步与备份等操作。',
+      button: '查看指南…',
+      opensLibraryDialog: true,
+    ),
+    SettingsItem(
+      'guideWebsite',
+      '说明网站',
+      'arrow.up.right.square',
+      SettingsControl.action,
+      detail: '在浏览器查看图文指南。私密站点需有访问权限的 ChatGPT 账号。',
+      button: '打开网站',
+    ),
+  ]),
 ];
 
 SettingsItem? settingFor(String id) => settingsSections
@@ -645,6 +664,7 @@ String settingsCategoryLabel(SettingsCategory category) => switch (category) {
   SettingsCategory.accounts => '账号',
   SettingsCategory.data => '数据',
   SettingsCategory.shortcuts => '快捷键',
+  SettingsCategory.help => '帮助',
 };
 
 /// One validated write path for either presenter. The stores persist before

@@ -20,12 +20,16 @@ class SeriesBackgroundArtwork extends StatefulWidget {
     this.bytes,
     this.settings = const SeriesBackgroundSettings(),
     this.fallback,
+    this.blendExposedEdges = false,
   }) : assert(uri == null || bytes == null);
 
   final Uri? uri;
   final Uint8List? bytes;
   final SeriesBackgroundSettings settings;
   final Widget? fallback;
+
+  /// Blend the exposed edges of complete artwork into the surrounding canvas.
+  final bool blendExposedEdges;
 
   @override
   State<SeriesBackgroundArtwork> createState() =>
@@ -86,16 +90,21 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
       _focal(widget.settings.focalX, 0),
       _focal(widget.settings.focalY, -.5),
     );
+    final blend = widget.blendExposedEdges && fit == BoxFit.contain;
     final fallback = widget.fallback ?? const SizedBox.expand();
     final uri = widget.uri;
     final image = widget.bytes != null
         ? _preview == null
               ? fallback
-              : RawImage(
-                  image: _preview,
-                  fit: fit,
+              : _blendArtworkEdges(
+                  RawImage(
+                    image: _preview,
+                    fit: fit,
+                    alignment: alignment,
+                    filterQuality: FilterQuality.low,
+                  ),
                   alignment: alignment,
-                  filterQuality: FilterQuality.low,
+                  enabled: blend,
                 )
         : uri != null && uri.scheme == 'file' && uri.host.isEmpty
         ? Image(
@@ -109,11 +118,65 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
             alignment: alignment,
             filterQuality: FilterQuality.low,
             excludeFromSemantics: true,
+            frameBuilder: blend
+                ? (_, child, _, _) => child is RawImage
+                      ? _blendArtworkEdges(
+                          child,
+                          alignment: alignment,
+                          enabled: true,
+                        )
+                      : child
+                : null,
             errorBuilder: (_, _, _) => fallback,
           )
         : fallback;
     return ClipRect(child: ExcludeSemantics(child: image));
   }
+}
+
+Widget _blendArtworkEdges(
+  RawImage artwork, {
+  required Alignment alignment,
+  required bool enabled,
+}) {
+  final decoded = artwork.image;
+  if (!enabled || decoded == null) return artwork;
+  final source = Size(decoded.width.toDouble(), decoded.height.toDouble());
+  return ShaderMask(
+    blendMode: BlendMode.dstIn,
+    shaderCallback: (viewport) {
+      final size = applyBoxFit(BoxFit.contain, source, viewport.size);
+      final destination = alignment.inscribe(size.destination, viewport);
+      // Contain leaves space along at most one axis. An edge that touches
+      // the viewport needs no transition, even when the opposite edge does.
+      final horizontal = viewport.width - destination.width > .01;
+      final start = horizontal ? destination.left : destination.top;
+      final end = horizontal ? destination.right : destination.bottom;
+      final span = end - start;
+      final fadeStart =
+          start - (horizontal ? viewport.left : viewport.top) > .01;
+      final fadeEnd =
+          (horizontal ? viewport.right : viewport.bottom) - end > .01;
+      if (span <= 0 || (!fadeStart && !fadeEnd)) {
+        return const LinearGradient(
+          colors: [Colors.white, Colors.white],
+        ).createShader(viewport);
+      }
+      final feather = math.min(36.0 / span, .24);
+      return ui.Gradient.linear(
+        horizontal ? Offset(start, 0) : Offset(0, start),
+        horizontal ? Offset(end, 0) : Offset(0, end),
+        [
+          fadeStart ? Colors.transparent : Colors.white,
+          Colors.white,
+          Colors.white,
+          fadeEnd ? Colors.transparent : Colors.white,
+        ],
+        [0, feather, 1 - feather, 1],
+      );
+    },
+    child: artwork,
+  );
 }
 
 double _focal(double value, double fallback) =>
