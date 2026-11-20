@@ -47,6 +47,7 @@ const _description =
     '年轻的邮差和守灯人穿过四季，在陌生的小城里收集关于故乡的故事。'
     '每一次停留，都是一次新的相遇。';
 const _captureSize = Size(1400, 1000);
+const _homeCaptureSize = Size(1400, 1210);
 const _fontFamily = '.AppleSystemUIFont';
 
 void main() {
@@ -361,33 +362,53 @@ void main() {
     );
   }
 
-  testWidgets(
-    'the original home remains a separate destination from the media library',
-    (tester) async {
-      final fixture = await _mount(
-        tester,
-        ThemeMode.light,
-        startupPage: AppStartupPage.home,
-      );
-      expect(find.byType(LibraryHome), findsOneWidget);
-      expect(find.byType(MediaLibraryScreen), findsNothing);
-      expect(find.text('继续阅读'), findsWidgets);
-      expect(find.text('最近加入'), findsOneWidget);
-      await _settleCovers(tester);
-      await _capture(tester, fixture.boundary, 'home-light.png');
+  for (final (theme, label) in [
+    (ThemeMode.light, 'light'),
+    (ThemeMode.dark, 'dark'),
+  ]) {
+    testWidgets(
+      'the original home remains a separate destination from the media library ($label)',
+      (tester) async {
+        final fixture = await _mount(
+          tester,
+          theme,
+          startupPage: AppStartupPage.home,
+          viewport: _homeCaptureSize,
+        );
+        expect(find.byType(LibraryHome), findsOneWidget);
+        expect(find.byType(MediaLibraryScreen), findsNothing);
+        await _settleCovers(tester);
+        final viewport = tester.getRect(
+          find.byKey(const ValueKey('library-home-scroll')),
+        );
+        for (final section in ['reading', 'want-to-read', 'recent-added']) {
+          expect(
+            find.byKey(ValueKey('home-show-$section')).hitTestable(),
+            findsOneWidget,
+          );
+          final poster = find.byKey(ValueKey('home-$section:preview-0'));
+          expect(poster, findsOneWidget);
+          expect(
+            tester.getRect(poster).bottom,
+            lessThanOrEqualTo(viewport.bottom),
+            reason: '$section should show a complete poster in the capture',
+          );
+        }
+        await _capture(tester, fixture.boundary, 'home-$label.png');
 
-      await _tap(tester, find.text('媒体库'));
-      expect(find.byType(MediaLibraryScreen), findsOneWidget);
-      expect(find.byType(LibraryHome), findsNothing);
-      await _tap(tester, find.text('主页'));
-      expect(find.byType(LibraryHome), findsOneWidget);
-      expect(find.byType(MediaLibraryScreen), findsNothing);
-      expect(fixture.openCount, 0);
-      expect(fixture.metadata.calls, 0);
-      expect(tester.takeException(), isNull);
-    },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-  );
+        await _tap(tester, find.text('媒体库'));
+        expect(find.byType(MediaLibraryScreen), findsOneWidget);
+        expect(find.byType(LibraryHome), findsNothing);
+        await _tap(tester, find.text('主页'));
+        expect(find.byType(LibraryHome), findsOneWidget);
+        expect(find.byType(MediaLibraryScreen), findsNothing);
+        expect(fixture.openCount, 0);
+        expect(fixture.metadata.calls, 0);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
 
   testWidgets(
     'media library card fields toggle independently from the toolbar',
@@ -608,8 +629,9 @@ Future<_VisualFixture> _mount(
   ThemeMode theme, {
   AppStartupPage startupPage = AppStartupPage.library,
   bool withCustomBackground = false,
+  Size viewport = _captureSize,
 }) async {
-  tester.view.physicalSize = _captureSize;
+  tester.view.physicalSize = viewport;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
