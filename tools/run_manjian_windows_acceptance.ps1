@@ -38,6 +38,17 @@ try {
   if ($resolvedRun -and
       [IO.Path]::GetDirectoryName($resolvedRun.ProviderPath) -eq $tempParent.TrimEnd('\') -and
       [IO.Path]::GetFileName($resolvedRun.ProviderPath) -like 'manjian-windows-acceptance-*') {
-    Remove-Item -LiteralPath $resolvedRun.ProviderPath -Recurse -Force
+    # WebView2 can release the profile lock just after the runner exits.
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+      try {
+        Remove-Item -LiteralPath $resolvedRun.ProviderPath -Recurse -Force
+        break
+      } catch [System.IO.IOException] {
+        $win32Error = $_.Exception.HResult -band 0xffff
+        if ($win32Error -notin 32,33 -or $attempt -eq 39) { throw }
+        Start-Sleep -Milliseconds 300
+        if (-not (Test-Path -LiteralPath $resolvedRun.ProviderPath)) { break }
+      }
+    }
   }
 }
