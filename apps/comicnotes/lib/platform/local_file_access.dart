@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:developer' as developer;
 import 'dart:io';
 
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 
@@ -32,6 +34,23 @@ class LocalFileAccess {
   final MethodChannel channel;
   bool _closed = false;
   Future<void> _queue = Future<void>.value();
+
+  static const _androidPickerPrefix = '/__manjian_android_saf__/';
+
+  /// An internal name preserves import identity and folder hints for a SAF
+  /// selection. It is never a readable source outside its active selection.
+  static bool isAndroidSelection(String path) =>
+      path.startsWith(_androidPickerPrefix);
+
+  static String displayLocation(String path) {
+    if (!isAndroidSelection(path)) return path;
+    final name = path
+        .substring(_androidPickerPrefix.length)
+        .split('/')
+        .skip(1)
+        .join('/');
+    return name.isEmpty ? '系统文件选择器' : name;
+  }
 
   Future<LocalFileSelection?> pick({bool folder = false}) async {
     try {
@@ -77,6 +96,44 @@ class LocalFileAccess {
       });
     } on MissingPluginException {
       await File(source).copy(target);
+    }
+  }
+
+  Future<Uint8List?> readSmallFile(String path, int limit) async {
+    if (isAndroidSelection(path)) {
+      return channel.invokeMethod<Uint8List>('readFile', {
+        'path': path,
+        'limit': limit,
+      });
+    }
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      throw const FormatException('请选择普通文件。');
+    }
+    final file = await File(path).open();
+    try {
+      if (await file.length() > limit) return null;
+      final bytes = await file.read(limit + 1);
+      return bytes.length <= limit ? bytes : null;
+    } finally {
+      await file.close();
+    }
+  }
+
+  Future<String?> readMangaTagSidecar(String path) async {
+    if (!isAndroidSelection(path)) return readLocalMangaTagSidecar(path);
+    try {
+      final bytes = await channel.invokeMethod<Uint8List>(
+        'readMangaTagSidecar',
+        {'path': path, 'limit': mangaTagSidecarMaxBytes},
+      );
+      return bytes == null ? null : utf8.decode(bytes);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    } on FormatException {
+      return null;
     }
   }
 

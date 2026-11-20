@@ -38,6 +38,25 @@ void main() {
   });
 
   test(
+    'Android note restore uses its own import method and the same lease',
+    () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        if (call.method == 'importNoteBackup') {
+          return {'path': '/tmp/note-copy', 'token': 'note-backup'};
+        }
+        expect(call.arguments, 'note-backup');
+        return null;
+      });
+      final backup = (await transfer.importBackup(notesOnly: true))!;
+      expect(backup.path, '/tmp/note-copy');
+      await backup.close();
+      expect(calls, ['importNoteBackup', 'releaseImport']);
+    },
+  );
+
+  test(
     'cancelled import has no lease; malformed replies are rejected',
     () async {
       messenger.setMockMethodCallHandler(channel, (_) async => null);

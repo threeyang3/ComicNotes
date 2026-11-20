@@ -104,7 +104,7 @@ class GlobalSearchField extends StatelessWidget {
             : null,
         suffixIconConstraints: compact
             ? const BoxConstraints.tightFor(width: 30, height: 30)
-            : Theme.of(context).platform == TargetPlatform.iOS
+            : CNTheme.usesTouchLayout(context)
             ? const BoxConstraints.tightFor(width: 44, height: 44)
             : null,
         prefixIcon: Icon(CupertinoIcons.search, size: compact ? 15 : 18),

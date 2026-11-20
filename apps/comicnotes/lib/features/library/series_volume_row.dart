@@ -116,7 +116,7 @@ class SeriesVolumeRow extends StatelessWidget {
 
   Widget _buildCard(BuildContext context, bool showDetails) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final fullTitle = publicationFullName(entry);
     final editions = editionLabelsForEntry(entry);
@@ -716,7 +716,7 @@ class SeriesVolumeRow extends StatelessWidget {
     required VoidCallback? onTap,
   }) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return Semantics(
       label: title,
       checked: selected,

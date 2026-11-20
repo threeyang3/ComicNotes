@@ -6,9 +6,9 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
 
-async function main() {
+async function main(android) {
   const session = '0123456789abcdef0123456789abcdef';
-  const origin = `manjian-epub://${session}`;
+  const origin = android ? `https://${session}.manjian-epub.invalid` : `manjian-epub://${session}`;
   const packagePath = 'OPS/package.opf';
   const resources = new Map([
     [packagePath, `<?xml version="1.0"?>
@@ -76,18 +76,35 @@ async function main() {
     });
     return publication;
   };
-  context.webkit = {messageHandlers:{epubReader:{postMessage(message) {
-    events.push(message);
-    if (message.kind !== 'resource') return;
-    const url = new URL(message.url);
-    assert.equal(url.protocol, 'manjian-epub:');
-    assert.equal(url.host, session);
+  function readResource(value) {
+    const url = new URL(value);
+    assert.equal(url.protocol, new URL(origin).protocol);
+    assert.equal(url.host, new URL(origin).host);
     const name = decodeURIComponent(url.pathname.slice('/book/'.length));
     requests.push(name);
-    const text = resources.get(name);
-    context.ManjianEpub.resourceResponse(message.id, text === undefined
-      ? {error:'Missing fixture: '+name} : {text,mimeType:'application/xml'});
-  }}}};
+    return resources.get(name);
+  }
+  if (android) {
+    context.ManjianAndroidEpub = {postMessage: value => events.push(JSON.parse(value))};
+    context.fetch = async (url, options) => {
+      assert.equal(options.credentials, 'omit');
+      assert.equal(options.redirect, 'error');
+      const text = readResource(url);
+      return {
+        ok: text !== undefined,
+        arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+        headers: {get: () => 'application/xml'},
+      };
+    };
+  } else {
+    context.webkit = {messageHandlers:{epubReader:{postMessage(message) {
+      events.push(message);
+      if (message.kind !== 'resource') return;
+      const text = readResource(message.url);
+      context.ManjianEpub.resourceResponse(message.id, text === undefined
+        ? {error:'Missing fixture: '+message.url} : {text,mimeType:'application/xml'});
+    }}}};
+  }
   vm.runInContext(await fs.readFile(path.join(assets, 'reader_interactions.js'), 'utf8'), context);
   vm.runInContext(await fs.readFile(path.join(assets, 'reader.js'), 'utf8'), context);
   try {
@@ -130,10 +147,10 @@ async function main() {
     assert.equal(requests.length, count, 'Rejected targets must not request resources');
     assert(!events.some(event => event.kind === 'error'));
     assert(events.some(event => event.kind === 'ready'));
-    console.log('Real EPUB.js OPF/spine loading, archive href mapping, Unicode/escaped links, settings CFI and origin isolation passed. Rendering was not exercised.');
+    console.log(`${android ? 'Android HTTPS' : 'Apple custom-scheme'}: EPUB.js OPF/spine loading, archive href mapping, Unicode/escaped links, settings CFI and origin isolation passed. Rendering was not exercised.`);
   } finally {
     context.ManjianEpub.destroy();
   }
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+main(false).then(() => main(true)).catch(error => { console.error(error); process.exitCode = 1; });

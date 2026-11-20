@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart' show LicenseEntry, LicenseRegistry;
 import 'package:flutter/material.dart';
@@ -72,6 +74,16 @@ Future<List<ThirdPartyNotice>> loadThirdPartyNotices({
   for (final notice in bundledThirdPartyNotices) {
     final text = await assets.loadString(notice.asset, cache: false);
     notices.add(ThirdPartyNotice.text(notice.title, text));
+  }
+  if (Platform.isAndroid) {
+    notices.add(
+      const ThirdPartyNotice.text(
+        'Google ML Kit',
+        'Android 版可显示由 Google 提供的本机译文。Google 对译文不提供任何明示或默示保证，'
+            '包括准确性、可靠性、适销性、特定用途适用性及不侵权的保证。\n\n'
+            'https://developers.google.com/ml-kit/language/translation/translation-terms',
+      ),
+    );
   }
   notices.sort(
     (a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()),

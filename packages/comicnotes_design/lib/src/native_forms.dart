@@ -1,3 +1,4 @@
+import 'tokens.dart';
 import 'package:flutter/material.dart';
 import 'dialog.dart';
 import 'package:flutter/foundation.dart';
@@ -84,7 +85,7 @@ Future<T?> cnAlert<T>(
     }
   }
   if (!context.mounted) return null;
-  if (Theme.of(context).platform == TargetPlatform.iOS) {
+  if (CNTheme.usesTouchLayout(context)) {
     return showCupertinoDialog<T>(
       context: context,
       builder: (dialogContext) => CupertinoAlertDialog(

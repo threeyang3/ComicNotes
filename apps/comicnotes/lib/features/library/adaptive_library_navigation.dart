@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 /// Presentation only: LibraryScreen still owns destinations, shelf selection,
@@ -84,7 +85,7 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
 
   @override
   Widget build(BuildContext context) {
-    if (Theme.of(context).platform != TargetPlatform.iOS) return widget.child;
+    if (!CNTheme.usesTouchLayout(context)) return widget.child;
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =

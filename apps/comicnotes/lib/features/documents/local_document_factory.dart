@@ -368,6 +368,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     DocumentId id, {
     void Function(String)? onChapterVersion,
     Future<void> Function(String, String)? copyFile,
+    Future<String?> Function(String)? readSidecar,
   }) async {
     final format = formatForPath(selectedPath);
     if (format == DocumentFormat.cbz) {
@@ -377,7 +378,13 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         id: id,
         copyFile: copyFile,
       );
-      return _importSidecar(imported, selectedPath, format, onChapterVersion);
+      return _importSidecar(
+        imported,
+        selectedPath,
+        format,
+        onChapterVersion,
+        readSidecar,
+      );
     }
     await Directory(directory).create(recursive: true);
     // A new directory prevents accidental overwrite, even for concurrent imports.
@@ -406,6 +413,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         selectedPath,
         format,
         format == DocumentFormat.epub ? onChapterVersion : null,
+        readSidecar,
       );
     } catch (_) {
       await owned.delete(recursive: true);
@@ -418,6 +426,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     String selectedPath,
     DocumentFormat format,
     void Function(String)? onChapterVersion,
+    Future<String?> Function(String)? readSidecar,
   ) async {
     final path = p.normalize(p.absolute(selectedPath));
     Future<String?> version() async {
@@ -439,7 +448,9 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     final before = await version();
     final String? json;
     try {
-      json = await readLocalMangaTagSidecar(path, requireRead: before != null);
+      json = readSidecar == null
+          ? await readLocalMangaTagSidecar(path, requireRead: before != null)
+          : await readSidecar(path);
     } on FileSystemException {
       // A transient sidecar error must not be saved as a verified empty result.
       return imported;

@@ -1,10 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:path/path.dart' as p;
 
 enum ReadingTranslationProvider { apple, online, deepl }
+
+String get localTranslationName =>
+    Platform.isAndroid ? 'Google 本机翻译' : 'Apple 系统翻译（本机）';
 
 /// Small local preferences only. API keys belong to the existing Keychain.
 final class TranslationSettings {
@@ -69,9 +73,11 @@ final class TranslationSettings {
 
   TranslationEngine get engine => switch (provider) {
     ReadingTranslationProvider.apple => TranslationEngine(
-      id: 'apple-translation',
-      model: Platform.operatingSystemVersion,
-      promptVersion: 'apple-text-v1',
+      id: NativeTranslation.engineId,
+      model: Platform.isAndroid
+          ? 'ml-kit-17.0.3'
+          : Platform.operatingSystemVersion,
+      promptVersion: Platform.isAndroid ? 'ml-kit-text-v1' : 'apple-text-v1',
     ),
     ReadingTranslationProvider.online =>
       ChatCompletionsTranslationProvider.engineFor(

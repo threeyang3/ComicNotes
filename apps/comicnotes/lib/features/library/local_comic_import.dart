@@ -10,6 +10,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/ipad_original_files.dart';
+import '../../platform/local_file_access.dart';
 import '../covers/cover_cache.dart';
 import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
@@ -127,7 +128,7 @@ Future<LocalFolderScan> scanLocalComicFolder(
         }
       }
     } on Exception {
-      result.issues.add('无法读取目录：$folder');
+      result.issues.add('无法读取目录：${LocalFileAccess.displayLocation(folder)}');
     }
     onProgress?.call(result);
     await Future<void>.delayed(Duration.zero);
@@ -160,6 +161,7 @@ class LocalComicImporter {
     this.capabilities = DocumentCapabilities.all,
     this.importCopy,
     this.copyFile,
+    this.readSidecar,
     this.listDirectory,
     this.onMetadata,
     this.onImported,
@@ -191,6 +193,7 @@ class LocalComicImporter {
   final Future<ImportedComicDocument> Function(String, String, DocumentId)?
   importCopy;
   final Future<void> Function(String, String)? copyFile;
+  final Future<String?> Function(String)? readSidecar;
   final Future<List<FileSystemEntity>> Function(String)? listDirectory;
   final void Function(DocumentId, String, ComicInfo?)? onMetadata;
   final void Function(LibraryEntry, String)? onImported;
@@ -421,6 +424,7 @@ class LocalComicImporter {
                 id,
                 onChapterVersion: (value) => chapterVersion = value,
                 copyFile: copyFile,
+                readSidecar: readSidecar,
               )
             : await importCopy!(origin, directory, id);
       }

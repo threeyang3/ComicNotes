@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -13,6 +12,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import '../../platform/directory_access.dart';
+import '../../platform/mobile_file_transfer.dart';
 import '../library/library_window_toolbar.dart' show LibraryPageTools;
 import 'note_attachments.dart';
 import 'note_editor.dart';
@@ -2327,14 +2327,19 @@ class NotesGalleryState extends State<NotesGallery> {
     _Maintenance action,
     NoteAttachments attachments,
   ) async {
-    final useFiles = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final useFiles = usesMobileFileTransfer;
     Directory? stage;
     DirectoryAccess? access;
+    IPadImportedBackup? imported;
     try {
       final String directory;
       if (action == _Maintenance.backup && useFiles) {
-        stage = await Directory.systemTemp.createTemp('manjian-note-backup-');
+        stage = await createMobileTransferStage('manjian-note-backup-');
         directory = stage.path;
+      } else if (usesAndroidDocuments) {
+        imported = await mobileFileTransfer.importBackup(notesOnly: true);
+        if (imported == null) return;
+        directory = imported.path;
       } else {
         access = await DirectoryAccess.pick(
           confirmButtonText: action == _Maintenance.backup
@@ -2354,7 +2359,7 @@ class NotesGalleryState extends State<NotesGallery> {
         final result = await backup.create(directory);
         if (!mounted) return;
         if (useFiles &&
-            !await const IPadFileTransfer().exportDirectory(result.directory)) {
+            !await mobileFileTransfer.exportDirectory(result.directory)) {
           if (mounted) _message('已取消备份导出');
           return;
         }
@@ -2392,6 +2397,7 @@ class NotesGalleryState extends State<NotesGallery> {
     } finally {
       try {
         await access?.close();
+        await imported?.close();
       } finally {
         if (stage != null && await stage.exists()) {
           await stage.delete(recursive: true);
@@ -2920,7 +2926,7 @@ class NotesGalleryState extends State<NotesGallery> {
     final count = _checked.isNotEmpty ? _checked.length : _total;
     final scope = _exportScope(count);
     final compactSheet =
-        Theme.of(context).platform == TargetPlatform.iOS &&
+        CNTheme.usesTouchLayout(context) &&
         MediaQuery.sizeOf(context).shortestSide < 600;
     return CNPopupMenuButton<_ExportFormat>(
       key: const ValueKey('notes-export-menu'),
@@ -2938,21 +2944,22 @@ class NotesGalleryState extends State<NotesGallery> {
             enabled: false,
             child: Text(scope, style: Theme.of(context).textTheme.labelMedium),
           ),
-        const PopupMenuItem(
-          value: _ExportFormat.obsidian,
-          child: Text('增量导出到 Obsidian…'),
-        ),
-        if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS)
+        if (!usesAndroidDocuments)
+          const PopupMenuItem(
+            value: _ExportFormat.obsidian,
+            child: Text('增量导出到 Obsidian…'),
+          ),
+        if (!usesMobileFileTransfer)
           const PopupMenuItem(
             value: _ExportFormat.eagle,
             child: Text('导入到 Eagle…'),
           ),
-        if (widget.publications != null)
+        if (!usesAndroidDocuments && widget.publications != null)
           const PopupMenuItem(
             value: _ExportFormat.publication,
             child: Text('追加到作品随记…'),
           ),
-        const PopupMenuDivider(),
+        if (!usesAndroidDocuments) const PopupMenuDivider(),
         const PopupMenuItem(
           value: _ExportFormat.markdown,
           child: Text('导出 Markdown 与原图快照…'),
@@ -3457,7 +3464,7 @@ class NotesGalleryState extends State<NotesGallery> {
   Future<void> _export(_ExportFormat format) async {
     if (_trash || _exporting || _maintaining || _publishing) return;
     if (format == _ExportFormat.publication) {
-      await _publishWorkNote();
+      if (!usesAndroidDocuments) await _publishWorkNote();
       return;
     }
     final items = _exportItems();
@@ -3468,10 +3475,10 @@ class NotesGalleryState extends State<NotesGallery> {
       return;
     }
     if (format == _ExportFormat.obsidian) {
-      await _exportObsidian(items);
+      if (!usesAndroidDocuments) await _exportObsidian(items);
       return;
     }
-    final useFiles = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    final useFiles = usesMobileFileTransfer;
     setState(() {
       _exporting = true;
       _cancelExport = false;
@@ -3486,7 +3493,7 @@ class NotesGalleryState extends State<NotesGallery> {
         for (final item in items) item.note.documentId.value: item.source,
       };
       final stage = useFiles
-          ? await Directory.systemTemp.createTemp('manjian-notes-export-')
+          ? await createMobileTransferStage('manjian-notes-export-')
           : null;
       final String path;
       try {
@@ -3518,7 +3525,7 @@ class NotesGalleryState extends State<NotesGallery> {
         }
         if (useFiles &&
             (isCancelled() ||
-                !await const IPadFileTransfer().exportDirectory(directory))) {
+                !await mobileFileTransfer.exportDirectory(directory))) {
           throw const AnnotationExportCancelled();
         }
       } finally {
@@ -3608,7 +3615,7 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _exportEagle(List<NoteGalleryItem> items, String scope) async {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+    if (usesMobileFileTransfer) {
       _message('Eagle 导入需要在电脑端使用；可在此设备导出 Markdown 或 HTML 图文快照。');
       return;
     }

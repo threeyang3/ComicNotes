@@ -42,11 +42,15 @@ Future<Widget> _initializeApp(
       unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
     });
   }
-  return buildComicNotesWorkspace(dependencies);
+  return buildComicNotesWorkspace(
+    dependencies,
+    androidTablet: Platform.isAndroid,
+  );
 }
 
 String _startupError() {
   if (Platform.isIOS) return '无法打开此 iPad 上的资料库，请检查设备存储后重试。';
+  if (Platform.isAndroid) return '无法打开漫笺资料库，请检查设备存储后重试。';
   if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
   if (Platform.isMacOS && OpenListWebAuthorization.enabled) {
     return '网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。';

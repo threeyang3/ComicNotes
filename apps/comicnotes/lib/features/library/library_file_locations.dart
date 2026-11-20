@@ -4,6 +4,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/ipad_original_files.dart';
+import '../../platform/local_file_access.dart';
 import 'volume_display_name.dart';
 
 enum LibraryFileAvailability { readable, noReadableCopy, disconnected }
@@ -48,9 +49,11 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
 }) => showDialog<LibraryFileLocationAction>(
   context: context,
   builder: (context) {
-    final device = Theme.of(context).platform == TargetPlatform.iOS
-        ? '这台 iPad'
-        : '此 Mac';
+    final device = switch (Theme.of(context).platform) {
+      TargetPlatform.iOS => '这台 iPad',
+      TargetPlatform.android when CNTheme.usesTouchLayout(context) => '此设备',
+      _ => '此 Mac',
+    };
     return CNDialog(
       title: Text(volumeDisplayName(entry, includeSeries: true)),
       content: SizedBox(
@@ -78,7 +81,9 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
               for (final location in entry.originLocations)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: SelectableText(location),
+                  child: SelectableText(
+                    LocalFileAccess.displayLocation(location),
+                  ),
                 ),
             ],
           ],

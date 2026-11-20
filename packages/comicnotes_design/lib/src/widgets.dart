@@ -107,7 +107,7 @@ class CNSidebarItem extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     void select() {
       if (touch) {
         final scaffold = Scaffold.maybeOf(context);
@@ -384,7 +384,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
                   child:
                       _coverHovered ||
                           _focused ||
-                          Theme.of(context).platform == TargetPlatform.iOS
+                          CNTheme.usesTouchLayout(context)
                       ? Container(
                           alignment: Alignment.bottomLeft,
                           padding: const EdgeInsets.fromLTRB(

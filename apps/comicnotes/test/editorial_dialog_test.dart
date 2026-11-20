@@ -347,7 +347,7 @@ void main() {
       await _openEditor(tester, _session(fixture, native));
       await _selectTab(tester, '文字识别');
       await tester.pumpAndSettle();
-      expect(find.textContaining('当前设备没有可用的 Apple Vision'), findsOneWidget);
+      expect(find.textContaining('当前设备没有可用的本机文字识别'), findsOneWidget);
       expect(find.text('识别选区'), findsNothing);
       expect(document.pageReads, isEmpty);
       expect(native.requests, isEmpty);

@@ -12,6 +12,7 @@ import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/library/local_import_dialog.dart';
 import 'package:comicnotes/features/library/local_import_removal.dart';
 import 'package:comicnotes/platform/ipad_original_files.dart';
+import 'package:comicnotes/platform/local_file_access.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -149,6 +150,85 @@ class _OriginalFileGrants {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Android folder selection streams once into a durable managed copy',
+    () async {
+      final root = await _workspace();
+      final fixture = await _comic(p.join(root.path, 'fixture.cbz'));
+      final sourceBytes = await fixture.readAsBytes();
+      final selectedFolder = p.join(root.path, 'provider-alias', '旅行');
+      final selectedBook = p.join(selectedFolder, '旅行 第01卷.cbz');
+      final directory = p.join(root.path, 'managed');
+      final catalog = _catalog();
+      const channel = MethodChannel('comicnotes/test-android-file-access');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var selectionActive = false;
+      var streamed = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pickFolder':
+            selectionActive = true;
+            return {
+              'paths': [selectedFolder],
+              'lease': 'tree',
+            };
+          case 'listDirectory':
+            expect(selectionActive, isTrue);
+            expect(call.arguments, selectedFolder);
+            return [
+              {'path': selectedBook, 'directory': false},
+            ];
+          case 'copyFile':
+            expect(selectionActive, isTrue);
+            expect(call.arguments['source'], selectedBook);
+            streamed++;
+            await File(
+              call.arguments['target'] as String,
+            ).writeAsBytes(sourceBytes);
+            return null;
+          case 'release':
+            expect(call.arguments, 'tree');
+            selectionActive = false;
+            return null;
+          default:
+            throw UnsupportedError(call.method);
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final access = LocalFileAccess(channel: channel);
+      LocalComicImporter importer() => LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        copyFile: access.copyFile,
+        listDirectory: access.listDirectory,
+      );
+      final selection = (await access.pick(folder: true))!;
+      expect(selection.canReference, isFalse);
+      final scan = await scanLocalComicFolder(
+        selection.paths.single,
+        knownPaths: const {},
+        listDirectory: access.listDirectory,
+      );
+      expect(scan.files.single.path, selectedBook);
+      expect(streamed, 0);
+      expect(await Directory(selectedFolder).exists(), isFalse);
+      final first = await importer().importFile(scan.files.single.path);
+      await access.release(selection);
+      final replica = first.entry.replica!;
+      expect(replica.kind, DocumentReplicaKind.managedLocal);
+      expect(await File(replica.location).readAsBytes(), sourceBytes);
+      expect(await _managedFiles(directory), [replica.location]);
+      final retry = (await access.pick(folder: true))!;
+      expect((await importer().importFile(selectedBook)).existing, isTrue);
+      await access.release(retry);
+      expect(selectionActive, isFalse);
+      expect(streamed, 1);
+      expect(catalog.entries, hasLength(1));
+      expect(await fixture.readAsBytes(), sourceBytes);
+    },
+  );
 
   test('received comics keep only a managed copy and filename hints', () async {
     final workspace = await _workspace();

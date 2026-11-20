@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 class VolumeCardActions extends StatelessWidget {
@@ -39,9 +40,8 @@ class VolumeCardActions extends StatelessWidget {
           ];
   }
 
-  double minimumHeightFor(BuildContext context) => _minimumHeight(
-    _slots(touch: Theme.of(context).platform == TargetPlatform.iOS),
-  );
+  double minimumHeightFor(BuildContext context) =>
+      _minimumHeight(_slots(touch: CNTheme.usesTouchLayout(context)));
 
   double _minimumHeight(List<({Widget? child, double height})> slots) =>
       slots.fold(
@@ -52,7 +52,7 @@ class VolumeCardActions extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final slots = _slots(touch: touch);
     if (slots.isEmpty) return const SizedBox.shrink();
     final width = touch ? _touchSize : _controlSize;
