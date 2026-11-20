@@ -356,6 +356,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
     final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final iPadWorkspace = iPad && cinematic;
     final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
     final adaptiveGalleryCaption =
         !iPad && volumeCaptionLayout == SeriesVolumeCaptionLayout.adaptive;
@@ -465,6 +466,7 @@ class SeriesDetailScreen extends StatelessWidget {
           coverRefresh: coverRefresh,
           header: header,
           cachedOnly: cachedOnly,
+          trailingInset: iPadWorkspace ? 44 + CNSpace.xs : 0,
         );
 
     Widget readingPage(
@@ -573,6 +575,13 @@ class SeriesDetailScreen extends StatelessWidget {
             actionMenu('作品资料', CupertinoIcons.info_circle, workMenuItems),
             actionMenu('复制链接', CupertinoIcons.link, linkMenuItems),
           ];
+    final workspaceMenu = iPadWorkspace
+        ? Material(
+            color: palette.surfaceElevated,
+            borderRadius: CNRadius.control,
+            child: actions.single,
+          )
+        : null;
     Widget volumePage({
       required bool readingHome,
       required bool workspace,
@@ -899,10 +908,15 @@ class SeriesDetailScreen extends StatelessWidget {
                         padding: SeriesWorkspaceLayout.pagePadding(width),
                         sliver: SliverMainAxisGroup(
                           slivers: [
-                            const SliverToBoxAdapter(
+                            SliverToBoxAdapter(
                               child: Padding(
-                                padding: EdgeInsets.only(bottom: CNSpace.lg),
-                                child: SeriesWorkspaceHeading(title: '卷册与资源'),
+                                padding: const EdgeInsets.only(
+                                  bottom: CNSpace.lg,
+                                ),
+                                child: SeriesWorkspaceHeading(
+                                  title: '卷册与资源',
+                                  trailing: workspaceMenu,
+                                ),
                               ),
                             ),
                             resources,
@@ -942,11 +956,24 @@ class SeriesDetailScreen extends StatelessWidget {
                     ),
                   ],
                 );
+                final viewport = workspaceMenu == null
+                    ? scroll
+                    : Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          scroll,
+                          PositionedDirectional(
+                            top: CNSpace.lg,
+                            end: contentInset,
+                            child: workspaceMenu,
+                          ),
+                        ],
+                      );
                 return background == null
-                    ? readingPage(null, scroll)
+                    ? readingPage(null, viewport)
                     : ValueListenableBuilder<SeriesBackgroundSelection>(
                         valueListenable: background!,
-                        child: scroll,
+                        child: viewport,
                         builder: (_, selection, child) =>
                             readingPage(selection, child!),
                       );
@@ -1050,7 +1077,9 @@ class SeriesDetailScreen extends StatelessWidget {
     return Scaffold(
       primary: !compactToolbar,
       extendBodyBehindAppBar: !cinematic && !iPad && (!mac || !compactToolbar),
-      appBar: compactToolbar
+      appBar: iPadWorkspace
+          ? null
+          : compactToolbar
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               glassActions: false,
@@ -1081,11 +1110,21 @@ class SeriesDetailScreen extends StatelessWidget {
             ),
       body: cinematic
           ? SafeArea(
-              top: false,
+              top: iPadWorkspace,
               bottom: false,
               child: SeriesWorkspaceShell(
                 key: ValueKey(summary.series.id),
                 initialPage: initialPage,
+                backButton: iPadWorkspace
+                    ? IconButton(
+                        tooltip: MaterialLocalizations.of(
+                          context,
+                        ).backButtonTooltip,
+                        onPressed: () => Navigator.maybePop(context),
+                        style: seriesVolumeTouchStyle(context),
+                        icon: const Icon(CupertinoIcons.chevron_back, size: 18),
+                      )
+                    : null,
                 pageBuilder: (context, page, onSelected) => LayoutBuilder(
                   builder: (context, constraints) {
                     workspaceViewport = constraints.biggest;
@@ -1112,6 +1151,7 @@ class SeriesDetailScreen extends StatelessWidget {
                             ? null
                             : showCoverActions,
                         onManageBackground: manageBackground,
+                        headingTrailing: workspaceMenu,
                         sourceActions: actionMenu(
                           '资料来源',
                           CupertinoIcons.ellipsis,
@@ -1137,8 +1177,9 @@ class SeriesDetailScreen extends StatelessWidget {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    const SeriesWorkspaceHeading(
+                                    SeriesWorkspaceHeading(
                                       title: '笔记与记录',
+                                      trailing: workspaceMenu,
                                     ),
                                     const SizedBox(height: CNSpace.lg),
                                     SeriesWorkspaceNotes(

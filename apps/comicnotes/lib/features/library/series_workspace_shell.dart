@@ -27,10 +27,16 @@ abstract final class SeriesWorkspaceLayout {
 }
 
 class SeriesWorkspaceHeading extends StatelessWidget {
-  const SeriesWorkspaceHeading({super.key, required this.title, this.action});
+  const SeriesWorkspaceHeading({
+    super.key,
+    required this.title,
+    this.action,
+    this.trailing,
+  });
 
   final String title;
   final Widget? action;
+  final Widget? trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -43,12 +49,21 @@ class SeriesWorkspaceHeading extends StatelessWidget {
         ),
       ),
     );
-    if (action == null) return heading;
-    return Wrap(
-      spacing: CNSpace.lg,
-      runSpacing: CNSpace.sm,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [heading, action!],
+    final content = action == null
+        ? heading
+        : Wrap(
+            spacing: CNSpace.lg,
+            runSpacing: CNSpace.sm,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [heading, action!],
+          );
+    if (trailing == null) return content;
+    return Row(
+      spacing: CNSpace.xs,
+      children: [
+        Expanded(child: content),
+        trailing!,
+      ],
     );
   }
 }
@@ -70,10 +85,12 @@ class SeriesWorkspaceShell extends StatefulWidget {
     super.key,
     required this.pageBuilder,
     this.initialPage = SeriesWorkspacePage.reading,
+    this.backButton,
   });
 
   final SeriesWorkspacePage initialPage;
   final SeriesWorkspacePageBuilder pageBuilder;
+  final Widget? backButton;
 
   @override
   State<SeriesWorkspaceShell> createState() => _SeriesWorkspaceShellState();
@@ -105,26 +122,35 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
   Widget _sidebar(BuildContext context) {
     final palette = CNPalette.of(context);
     final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final toggle = IconButton(
+      key: const ValueKey('series-workspace-sidebar-toggle'),
+      tooltip: _collapsed ? '展开作品侧栏' : '收起作品侧栏',
+      onPressed: () => setState(() => _collapsed = !_collapsed),
+      style: IconButton.styleFrom(
+        foregroundColor: palette.textSecondary,
+        minimumSize: Size.square(touch ? 44 : 32),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
+    );
     final contents = ListView(
       primary: false,
       padding: EdgeInsets.zero,
       children: [
-        Align(
-          alignment: _collapsed
-              ? Alignment.center
-              : AlignmentDirectional.centerEnd,
-          child: IconButton(
-            key: const ValueKey('series-workspace-sidebar-toggle'),
-            tooltip: _collapsed ? '展开作品侧栏' : '收起作品侧栏',
-            onPressed: () => setState(() => _collapsed = !_collapsed),
-            style: IconButton.styleFrom(
-              foregroundColor: palette.textSecondary,
-              minimumSize: Size.square(touch ? 44 : 32),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
+        if (!_collapsed && widget.backButton != null)
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [widget.backButton!, toggle],
+          )
+        else ...[
+          if (widget.backButton case final back?) Center(child: back),
+          Align(
+            alignment: _collapsed
+                ? Alignment.center
+                : AlignmentDirectional.centerEnd,
+            child: toggle,
           ),
-        ),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: CNSpace.xs),
           child: Divider(height: 1, color: palette.separator),
@@ -157,53 +183,67 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
   Widget _narrowNavigation(BuildContext context) {
     final palette = CNPalette.of(context);
     final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final back = widget.backButton;
+    final tabs = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      primary: false,
+      padding: EdgeInsetsDirectional.fromSTEB(
+        back == null ? CNSpace.md : CNSpace.xxs,
+        CNSpace.xxs,
+        CNSpace.md,
+        CNSpace.xxs,
+      ),
+      child: CNSegmentedButton<SeriesWorkspacePage>(
+        selected: {_selected},
+        showSelectedIcon: false,
+        onSelectionChanged: (pages) => _select(pages.single),
+        segments: [
+          for (final page in SeriesWorkspacePage.values)
+            ButtonSegment(
+              value: page,
+              label: ConstrainedBox(
+                key: ValueKey('series-workspace-page-${page.name}'),
+                // The shared segmented control adds 16×10 pt around labels.
+                constraints: BoxConstraints(
+                  minWidth: touch ? 28 : 0,
+                  minHeight: touch ? 34 : 24,
+                ),
+                child: Align(
+                  alignment: Alignment.center,
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Tooltip(
+                    message: page.label,
+                    excludeFromSemantics: true,
+                    child: Semantics(
+                      label: page.label,
+                      excludeSemantics: true,
+                      child: Text(page.shortLabel, maxLines: 1),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
     return DecoratedBox(
       key: const ValueKey('series-workspace-tabs'),
       decoration: BoxDecoration(
         color: palette.sidebar,
         border: Border(bottom: BorderSide(color: palette.separator)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        primary: false,
-        padding: const EdgeInsets.symmetric(
-          horizontal: CNSpace.md,
-          vertical: CNSpace.xxs,
-        ),
-        child: CNSegmentedButton<SeriesWorkspacePage>(
-          selected: {_selected},
-          showSelectedIcon: false,
-          onSelectionChanged: (pages) => _select(pages.single),
-          segments: [
-            for (final page in SeriesWorkspacePage.values)
-              ButtonSegment(
-                value: page,
-                label: ConstrainedBox(
-                  key: ValueKey('series-workspace-page-${page.name}'),
-                  // The shared segmented control adds 16×10 pt around labels.
-                  constraints: BoxConstraints(
-                    minWidth: touch ? 28 : 0,
-                    minHeight: touch ? 34 : 24,
-                  ),
-                  child: Align(
-                    alignment: Alignment.center,
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: Tooltip(
-                      message: page.label,
-                      excludeFromSemantics: true,
-                      child: Semantics(
-                        label: page.label,
-                        excludeSemantics: true,
-                        child: Text(page.shortLabel, maxLines: 1),
-                      ),
-                    ),
-                  ),
-                ),
+      child: back == null
+          ? tabs
+          : Padding(
+              padding: const EdgeInsetsDirectional.only(start: CNSpace.xxs),
+              child: Row(
+                children: [
+                  back,
+                  Expanded(child: tabs),
+                ],
               ),
-          ],
-        ),
-      ),
+            ),
     );
   }
 
