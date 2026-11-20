@@ -10,6 +10,7 @@ import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/offline_actions.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -499,36 +500,51 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       const pdfId = DocumentId('synced-pdf');
-      restored.catalog.add(
-        LibraryEntry(
-          series: entry.series,
-          publication: Publication(
-            id: const PublicationId('synced-pdf-publication'),
-            seriesId: entry.series.id,
-            title: '从 Mac 同步的 PDF',
+      final fingerprint =
+          'pdf-sha256:${sha256.convert(utf8.encode('peer-pdf'))}';
+      final syncedCatalog = restored.catalog as SqliteLibraryCatalog;
+      expect(
+        syncedCatalog.mergeLibraryEntries([
+          LibraryEntry(
+            series: entry.series,
+            publication: Publication(
+              id: const PublicationId('synced-pdf-publication'),
+              seriesId: entry.series.id,
+              title: '从 Mac 同步的 PDF',
+            ),
+            document: Document(
+              id: pdfId,
+              format: DocumentFormat.pdf,
+              fingerprint: fingerprint,
+              pageCount: 3,
+            ),
+            isSyncedOnly: true,
           ),
-          document: Document(
-            id: pdfId,
-            format: DocumentFormat.pdf,
-            pageCount: 3,
-          ),
-          isSyncedOnly: true,
-          progress: DocumentProgress(
-            documentId: pdfId,
+        ]),
+        1,
+      );
+      expect(
+        syncedCatalog.mergeReadingProgress({
+          (format: 'pdf', fingerprint: fingerprint, pageCount: 3): (
             pageIndex: 1,
+            completed: false,
             updatedAt: now,
           ),
-        ),
+        }),
+        1,
       );
+      final pdf = syncedCatalog.browseDocument(pdfId)!;
+      expect(pdf.isSyncedOnly, isTrue);
+      expect(pdf.replica, isNull);
+      expect(pdf.progress?.pageIndex, 1);
       await showSeries(entry);
-      final pdfRow = volumeRow(restored.catalog.browseDocument(pdfId)!);
+      final pdfRow = volumeRow(pdf);
       expect(pdfRow, findsOneWidget);
       expect(tester.widget<ListTile>(pdfRow).onTap, isNotNull);
       expect(
         find.descendant(of: pdfRow, matching: find.byType(OfflineActions)),
         findsNothing,
       );
-      expect(restored.catalog.browseDocument(pdfId)?.progress?.pageIndex, 1);
       await close();
     },
   );
