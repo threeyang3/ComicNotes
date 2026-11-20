@@ -8,6 +8,7 @@ import 'package:comicnotes/features/notes/note_source_link.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+import 'package:path/path.dart' as p;
 
 void main() {
   late Directory root;
@@ -179,7 +180,9 @@ void main() {
       throwsStateError,
     );
     expect(keep.readAsStringSync(), 'unchanged');
-    expect(root.listSync().map((e) => e.path), [keep.path]);
+    expect(root.listSync().map((e) => p.normalize(e.path)), [
+      p.normalize(keep.path),
+    ]);
   });
 
   test(

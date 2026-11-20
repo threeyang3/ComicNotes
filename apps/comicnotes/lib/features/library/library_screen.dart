@@ -4845,7 +4845,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.localStorage:
         await _openLocalStorage()?.call();
       case AgentWorkflow.fileAssociations:
-        if (_useNativeSettings) await showFileAssociations(context);
+        if (_useNativeSettings ||
+            defaultTargetPlatform == TargetPlatform.windows) {
+          await showFileAssociations(context);
+        }
       case AgentWorkflow.agentSettings:
         await _openAgentSettings()?.call();
       case AgentWorkflow.editorial:

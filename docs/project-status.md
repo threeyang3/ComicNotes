@@ -20,7 +20,8 @@ Windows 分支从 Android 预览的已提交版本 `75295ac` 开始，复用 Mac
 
 - Windows 11 x64 原生验收覆盖中文路径 CBZ、翻页、书签、整库备份恢复、便携文件写入和中文 OCR。测试使用隔离资料库与合成样本。
 - PDF 验收覆盖旋转和裁切、更新的交叉引用、远程分段读取、网络故障及再次打开的页身份。文字 EPUB 验收覆盖插图、重排、章节跳转和 CFI 位置恢复。
-- 平台限制、运行时前提与安装方式见[Windows 桌面预览](guide/windows-desktop-preview.md)。
+- 发布前复查在 Windows 11 上覆盖侧栏 11 个工作区、深色设置、阅读与笔记的混排字体、PDF MangaTag 目录和 EPUB 排版，并补上 OneDrive 登录入口、原文件外挂资料、Agent 文件关联设置与 EPUB 的键盘交互。Mac 对照使用 Beta 8 的源码和项目截图。
+- 平台限制、运行时前提与安装方式见[Windows 桌面预览](guide/windows-desktop-preview.md)，维护者打包与隔离验收见[Windows 预发行](release/WINDOWS.md)。
 
 ## 2026-11-19 开发范围
 

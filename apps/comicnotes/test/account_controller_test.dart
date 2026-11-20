@@ -910,6 +910,64 @@ void main() {
     },
   );
   test(
+    'OneDrive launches a verified Microsoft URL through the desktop host',
+    () async {
+      final service = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => service.close(force: true));
+      const url = 'https://www.microsoft.com/link';
+      service.listen((request) async {
+        await request.drain<void>();
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'device_code': 'synthetic-device-code',
+            'user_code': 'PUBLIC-CODE',
+            'verification_uri': url,
+            'expires_in': 60,
+            'interval': 1,
+          }),
+        );
+        await request.response.close();
+      });
+      final oauth = HttpOverrides.runWithHttpOverrides(
+        () => OneDriveAuth(
+          clientId: '00000000-0000-4000-8000-000000000001',
+          loopbackPort: service.port,
+        ),
+        _LoopbackHttpOverrides(),
+      );
+      addTearDown(oauth.dispose);
+      final accounts = AccountController(
+        records: Records(),
+        credentials: Credentials(),
+        registry: SourceRegistry(),
+        exchange: Exchange(),
+      );
+      addTearDown(accounts.dispose);
+      accounts.cloud.challenge = await oauth.begin();
+      const platform = MethodChannel('comicnotes/platform');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <(String, Object?)>[];
+      messenger.setMockMethodCallHandler(platform, (call) async {
+        calls.add((call.method, (call.arguments as Map)['url']));
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(platform, null));
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      await accounts.cloud.openBrowser();
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      await accounts.cloud.openBrowser();
+      expect(calls, [
+        ('openAuthorization', url),
+        ('openOneDriveAuthorization', url),
+      ]);
+    },
+  );
+
+  test(
     'QR loads in app, web is explicit, cancel clears image and pending login',
     () async {
       var browsers = 0;
@@ -1078,6 +1136,8 @@ void main() {
   });
 
   test('Baidu Keychain retry preserves an in-flight 115 renewal', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
     final records = Records(), credentials = Credentials();
     final registry = SourceRegistry();
     final exchange = Exchange();
@@ -1243,3 +1303,5 @@ void main() {
     },
   );
 }
+
+class _LoopbackHttpOverrides extends HttpOverrides {}

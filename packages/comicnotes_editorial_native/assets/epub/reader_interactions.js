@@ -217,6 +217,17 @@
       return true;
     }
 
+    function readerKey(event) {
+      if (modalKey(event)) return true;
+      if (!options.onEscape || event.key !== "Escape" || event.defaultPrevented ||
+          event.repeat || event.altKey || event.ctrlKey || event.metaKey ||
+          event.shiftKey) return false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      options.onEscape();
+      return true;
+    }
+
     async function openNote(link, contents) {
       const current = dialog("注释", "note", link);
       current.body.textContent = "正在加载注释…";
@@ -473,7 +484,7 @@
         }
       }
       function key(event) {
-        if (modalKey(event)) return;
+        if (readerKey(event)) return;
         if (["Enter", " "].includes(event.key) && event.target.localName === "img" &&
             event.target.hasAttribute("data-manjian-illustration") && options.getSettings().imageZoom) {
           event.preventDefault(); event.stopImmediatePropagation(); openImage(event.target, contents);
@@ -581,10 +592,10 @@
       for (const state of attached.values()) state.cleanup();
       attached.clear();
       paintedViews.clear();
-      hostWindow.removeEventListener("keydown", modalKey, true);
+      hostWindow.removeEventListener("keydown", readerKey, true);
       hostWindow.removeEventListener("resize", refresh);
     }
-    hostWindow.addEventListener("keydown", modalKey, true);
+    hostWindow.addEventListener("keydown", readerKey, true);
     hostWindow.addEventListener("resize", refresh);
     return {attach, prune, refresh, command, closeOverlay, destroy, isModalOpen: () => overlay !== null};
   }

@@ -160,9 +160,22 @@ void main() {
         'manjian-native-pdf-',
       );
       addTearDown(() => directory.delete(recursive: true));
+      final pdf = _pdf();
       final source = await File(
-        '${directory.path}/source.pdf',
-      ).writeAsBytes(_pdf());
+        '${directory.path}/漫画 第2卷 #目录.pdf',
+      ).writeAsBytes(pdf);
+      final sidecar = jsonEncode({
+        'version': 1,
+        'format': 'pdf',
+        'sha256': sha256.convert(pdf).toString(),
+        'chapters': [
+          {
+            'title': '第二章',
+            'start': {'index': 1},
+          },
+        ],
+      });
+      await File('${source.path}$mangaTagSidecarSuffix').writeAsString(sidecar);
       const id = DocumentId('native-pdf-fixture');
       final imported = await LocalDocumentFactory.importCopy(
         source.path,
@@ -170,7 +183,15 @@ void main() {
         id,
       );
       final document = imported.document;
+      addTearDown(document.close);
       expect(document.pageCount, 2);
+      expect(document.embeddedComicInfo!.chapters.single.pageIndex, 1);
+      expect(
+        await File(
+          '${imported.replicaLocation}$mangaTagSidecarSuffix',
+        ).readAsString(),
+        sidecar,
+      );
       final first = img.decodePng(await document.readPage(0))!;
       final second = img.decodePng(await document.readPage(1))!;
       expect(first.height, greaterThan(first.width));
@@ -184,7 +205,7 @@ void main() {
       final pageMap = document.documentPages;
       final fingerprint = document.fingerprint;
       await document.close();
-      final reopened = await const LocalDocumentFactory().open(
+      final reopenedPdf = await const LocalDocumentFactory().open(
         document: Document(
           id: id,
           title: 'PDF fixture',
@@ -196,6 +217,13 @@ void main() {
         source: await LocalFileDataSource.open(imported.replicaLocation),
         pageMap: pageMap,
       );
+      final reopened = await attachLocalMangaTagSidecar(
+        reopenedPdf,
+        imported.replicaLocation,
+        format: 'pdf',
+      );
+      addTearDown(reopened.close);
+      expect(reopened.embeddedComicInfo!.chapters.single.title, '第二章');
       expect(
         reopened.pages.map((page) => page.id),
         pageMap.map((page) => page.id),

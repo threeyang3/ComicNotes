@@ -7,6 +7,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   FolderLocation remote(
@@ -207,9 +208,16 @@ void main() {
           kind: DocumentReplicaKind.managedLocal,
           location: '/应用数据/documents/book.cbz',
         ),
-        originLocations: const ['file:///漫画/作品/01.cbz'],
+        originLocations: [
+          Uri.file(
+            Platform.isWindows ? r'D:\漫画\作品\01.cbz' : '/漫画/作品/01.cbz',
+          ).toString(),
+        ],
       );
-      expect(store.folderForEntry(entry)!.locator, '/漫画/作品');
+      expect(
+        store.folderForEntry(entry)!.locator,
+        p.join(Platform.isWindows ? r'D:\' : '/', '漫画', '作品'),
+      );
       final known = remote('stable-folder');
       store.rememberDocumentFolder(id.value, known);
       expect(store.folderForEntry(entry)!.key, known.key);

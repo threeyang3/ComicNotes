@@ -1,4 +1,6 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart'
+    show CupertinoSearchTextField, CupertinoTextField;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,9 +16,14 @@ void main() {
         expect(style?.fontFamilyFallback?.first, 'Microsoft YaHei UI');
       }
 
-      for (final theme in [CNTheme.light(), CNTheme.dark()]) {
+      for (final theme in [
+        CNTheme.light(),
+        CNTheme.dark(),
+        CNTheme.light(skin: CNSkin.values.last),
+      ]) {
         expectWindowsFont(theme.textTheme.bodyMedium);
         expectWindowsFont(theme.primaryTextTheme.titleMedium);
+        expectWindowsFont(theme.cupertinoOverrideTheme?.textTheme?.textStyle);
         expectWindowsFont(theme.inputDecorationTheme.labelStyle);
         expectWindowsFont(theme.dialogTheme.titleTextStyle);
         expectWindowsFont(theme.popupMenuTheme.textStyle);
@@ -36,9 +43,13 @@ void main() {
                   context: context,
                   builder: (context) => CNDialog(
                     title: const Text('资料库 Windows'),
-                    content: const Text(
-                      '中文与 English 123',
-                      style: CNTypography.body,
+                    content: const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('中文与 English 123', style: CNTypography.body),
+                        CupertinoTextField(placeholder: '输入备注'),
+                        CupertinoSearchTextField(placeholder: '筛选漫画'),
+                      ],
                     ),
                     actions: [
                       CNDialogAction.primary(
@@ -55,7 +66,20 @@ void main() {
       );
       await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
-      for (final label in ['资料库 Windows', '中文与 English 123', '确认']) {
+      final editors = tester.widgetList<EditableText>(
+        find.byType(EditableText),
+      );
+      expect(editors, hasLength(2));
+      for (final editor in editors) {
+        expectWindowsFont(editor.style);
+      }
+      for (final label in [
+        '资料库 Windows',
+        '中文与 English 123',
+        '确认',
+        '输入备注',
+        '筛选漫画',
+      ]) {
         final richText = find.descendant(
           of: find.text(label),
           matching: find.byType(RichText),

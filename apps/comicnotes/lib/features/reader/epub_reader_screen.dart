@@ -417,6 +417,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     });
   }
 
+  void _handleEscape() {
+    if (_panel != null) {
+      _togglePanel(_panel!);
+    } else {
+      unawaited(_leave());
+    }
+  }
+
   Future<void> _switchVolume(VoidCallback? action) async {
     if (action == null || _busy) return;
     await _capturePosition();
@@ -545,6 +553,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       onError: _showError,
       onReady: _markReady,
       desktopVisible: visible && !_studyUiOpen && _error == null && !_busy,
+      onEscapePressed: _handleEscape,
     );
     return ColoredBox(
       color: _pageColor,
@@ -672,13 +681,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
             _turn(!_publication.rightToLeft),
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _turn(_publication.rightToLeft),
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_panel != null) {
-            _togglePanel(_panel!);
-          } else {
-            unawaited(_leave());
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
       },
       child: Focus(
         autofocus: true,

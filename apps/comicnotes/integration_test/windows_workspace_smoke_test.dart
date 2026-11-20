@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/workspace_app.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/library/library_sidebar.dart';
 import 'package:comicnotes/features/sync/portable_file_folder.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -14,7 +15,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as im;
 import 'package:integration_test/integration_test.dart';
@@ -107,7 +108,9 @@ void main() {
     );
     await tester.tap(find.byTooltip('添加笔记'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('页面书签').first);
+    final bookmark = find.text('页面书签').first;
+    _expectWindowsFont(tester, bookmark);
+    await tester.tap(bookmark);
     await _until(
       tester,
       () =>
@@ -118,6 +121,22 @@ void main() {
         .single;
     expect(annotation.kind, AnnotationKind.bookmark);
     expect(annotation.pageIndex, 1);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('添加笔记'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('整页笔记').first);
+    final titleField = find.byKey(const ValueKey('note-title'));
+    await _until(tester, () => titleField.evaluate().isNotEmpty);
+    const noteTitle = '雨后画面 · Windows 123';
+    await tester.enterText(titleField, noteTitle);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存').last);
+    await _until(
+      tester,
+      () => dependencies.annotationStore
+          .forDocument(book.document.id)
+          .any((note) => note.title == noteTitle),
+    );
     expect(tester.takeException(), isNull);
 
     await tester.pumpAndSettle();
@@ -126,6 +145,47 @@ void main() {
     await tester.tap(back);
     await _until(tester, () => reader.evaluate().isEmpty);
     await tester.pumpAndSettle();
+    final sidebar = find.byType(LibrarySidebar);
+    for (final (section, heading) in const [
+      ('主页', '主页'),
+      ('媒体库', '媒体库'),
+      ('全部', '全部'),
+      ('欲读清单', '欲读清单'),
+      ('已下载', '已下载'),
+      ('本地导入', '本地导入'),
+      ('题材标签', '题材标签'),
+      ('阅读统计', '阅读统计'),
+      ('笔记', '笔记工作区'),
+      ('网盘来源', '网盘来源'),
+      ('设置', '设置'),
+    ]) {
+      final row = find.descendant(of: sidebar, matching: find.text(section));
+      _expectWindowsFont(tester, row);
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final title = find.byKey(const ValueKey('library-window-title'));
+      expect(tester.widget<Text>(title).data, heading);
+      _expectWindowsFont(tester, title);
+      if (section == '笔记') {
+        _expectWindowsFont(tester, find.text(noteTitle).first);
+      }
+      expect(tester.takeException(), isNull, reason: section);
+    }
+    dependencies.appPreferences.setTheme(ThemeMode.dark);
+    await tester.pumpAndSettle();
+    final settingsSearch = find.byKey(const ValueKey('settings-search'));
+    final editor = find.descendant(
+      of: settingsSearch,
+      matching: find.byType(EditableText),
+    );
+    final style = tester.widget<EditableText>(editor).style;
+    expect(style.fontFamily, 'Segoe UI');
+    expect(style.fontFamilyFallback?.first, 'Microsoft YaHei UI');
+    await tester.enterText(editor, '阅读');
+    await tester.pumpAndSettle();
+    expect(find.text('阅读'), findsWidgets);
+    expect(tester.takeException(), isNull);
     final destination = await Directory(p.join(root.path, '备份')).create();
     final backup = LibraryBackup(library.path);
     final saved = await backup.create(destination.path);
@@ -231,6 +291,21 @@ Future<File> _comic(String path) async {
     archive.addFile(ArchiveFile.bytes('00$index.png', im.encodePng(page)));
   }
   return File(path).writeAsBytes(ZipEncoder().encode(archive));
+}
+
+void _expectWindowsFont(WidgetTester tester, Finder text) {
+  final richText = find.descendant(of: text, matching: find.byType(RichText));
+  final style = tester.widget<RichText>(richText).text.style;
+  expect(
+    style?.fontFamily,
+    'Segoe UI',
+    reason: text.describeMatch(Plurality.one),
+  );
+  expect(
+    style?.fontFamilyFallback?.first,
+    'Microsoft YaHei UI',
+    reason: text.describeMatch(Plurality.one),
+  );
 }
 
 Future<void> _until(WidgetTester tester, bool Function() done) async {

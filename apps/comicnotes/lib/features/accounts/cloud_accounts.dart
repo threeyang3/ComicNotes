@@ -653,7 +653,9 @@ class CloudAccounts extends ChangeNotifier {
     if (current == null || !current.expiresAt.isAfter(DateTime.now())) return;
     try {
       final opened = await _platform.invokeMethod<bool>(
-        'openOneDriveAuthorization',
+        defaultTargetPlatform == TargetPlatform.windows
+            ? 'openAuthorization'
+            : 'openOneDriveAuthorization',
         {'url': current.verificationUri.toString()},
       );
       if (opened == true) return;

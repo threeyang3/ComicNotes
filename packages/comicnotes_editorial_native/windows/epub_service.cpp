@@ -220,7 +220,6 @@ class Session : public std::enable_shared_from_this<Session> {
       winrt::check_hresult(controller_->get_CoreWebView2(&view_));
       ComPtr<ICoreWebView2Settings> settings;
       winrt::check_hresult(view_->get_Settings(&settings));
-      settings->put_AreDefaultContextMenusEnabled(FALSE);
       settings->put_AreDevToolsEnabled(FALSE);
       settings->put_AreHostObjectsAllowed(FALSE);
       settings->put_AreDefaultScriptDialogsEnabled(FALSE);
@@ -232,6 +231,7 @@ class Session : public std::enable_shared_from_this<Session> {
       }
       InstallNavigationPolicy();
       InstallResourcePolicy();
+      InstallSelectionMenu();
       InstallBridge();
       winrt::check_hresult(view_->Navigate(reader_url_.c_str()));
     } catch (...) {
@@ -320,6 +320,44 @@ class Session : public std::enable_shared_from_this<Session> {
   bool AllowedFrame(std::wstring_view uri) const {
     return uri == L"about:blank" || uri == L"about:srcdoc" ||
            uri.starts_with(L"blob:" + origin_ + L"/");
+  }
+
+  void InstallSelectionMenu() {
+    ComPtr<ICoreWebView2_11> menus;
+    winrt::check_hresult(view_.As(&menus));
+    EventRegistrationToken event;
+    winrt::check_hresult(menus->add_ContextMenuRequested(
+        Callback<ICoreWebView2ContextMenuRequestedEventHandler>(
+            [](ICoreWebView2*, ICoreWebView2ContextMenuRequestedEventArgs* args)
+                -> HRESULT {
+              ComPtr<ICoreWebView2ContextMenuTarget> target;
+              ComPtr<ICoreWebView2ContextMenuItemCollection> items;
+              BOOL selected = FALSE;
+              UINT32 count = 0;
+              if (FAILED(args->get_ContextMenuTarget(&target)) || !target ||
+                  FAILED(target->get_HasSelection(&selected)) || !selected ||
+                  FAILED(args->get_MenuItems(&items)) || !items ||
+                  FAILED(items->get_Count(&count))) {
+                return args->put_Handled(TRUE);
+              }
+              // Preserve WebView2's native, localized Copy command for the
+              // selected text. The reader owns the rest of the context menu.
+              bool copy = false;
+              for (UINT32 index = count; index > 0; --index) {
+                ComPtr<ICoreWebView2ContextMenuItem> item;
+                CoString name;
+                if (FAILED(items->GetValueAtIndex(index - 1, &item)) || !item ||
+                    FAILED(item->get_Name(&name.data))) {
+                  return args->put_Handled(TRUE);
+                }
+                if (name.view() == L"copy") {
+                  copy = true;
+                } else if (FAILED(items->RemoveValueAtIndex(index - 1))) {
+                  return args->put_Handled(TRUE);
+                }
+              }
+              return copy ? S_OK : args->put_Handled(TRUE);
+            }).Get(), &event));
   }
 
   void InstallResourcePolicy() {
@@ -522,6 +560,14 @@ class Session : public std::enable_shared_from_this<Session> {
     if (!visible && !region) return;
     if (SetWindowRgn(surface_, region, TRUE)) {
       surface_visible_ = visible;
+      if (!visible) {
+        GUITHREADINFO input{};
+        input.cbSize = sizeof(input);
+        if (GetGUIThreadInfo(0, &input) && input.hwndFocus &&
+            (input.hwndFocus == surface_ || IsChild(surface_, input.hwndFocus))) {
+          SetFocus(parent_);
+        }
+      }
     } else if (region) {
       DeleteObject(region);
     }

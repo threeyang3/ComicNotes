@@ -91,6 +91,7 @@ class NativeEpubView extends StatefulWidget {
     this.onError,
     this.onReady,
     this.desktopVisible = true,
+    this.onEscapePressed,
   });
 
   final NativeEpubController controller;
@@ -117,6 +118,9 @@ class NativeEpubView extends StatefulWidget {
   /// A Windows child window is painted separately from the Flutter reader.
   /// The reader hides it while an in-page panel or error covers this surface.
   final bool desktopVisible;
+
+  /// The Windows WebView handles keyboard events while it has native focus.
+  final VoidCallback? onEscapePressed;
 
   static bool get _windowsSurface =>
       !kIsWeb &&
@@ -367,6 +371,12 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     }
     if (event is! Map || event['kind'] is! String) return null;
     final kind = event['kind'] as String;
+    if (kind == 'escape') {
+      if (_ready && widget.desktopVisible && _routeCurrent) {
+        widget.onEscapePressed?.call();
+      }
+      return null;
+    }
     if (kind == 'commandResult') {
       final pending = _windowsCommands[event['id']];
       if (pending == null || pending.isCompleted) return null;

@@ -334,7 +334,8 @@
     interactions = window.ManjianEpubInteractions.create({window, getBook: () => book,
       getRendition: () => rendition, getSettings: () => settings,
       getFontFamily: () => settings.fontFamily === "publisher" ? null : fontFamilies[settings.fontFamily],
-      getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit});
+      getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit,
+      onEscape: window.chrome?.webview ? () => emit("escape") : null});
     applyTheme();
     rendition.hooks.render.register(locateTextAnchors);
     rendition.hooks.content.register(contentReady);

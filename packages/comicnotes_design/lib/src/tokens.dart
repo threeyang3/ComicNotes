@@ -1,4 +1,9 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoThemeData;
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoIcons,
+        CupertinoTextThemeData,
+        CupertinoThemeData,
+        NoDefaultCupertinoThemeData;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
@@ -417,6 +422,15 @@ abstract final class CNTheme {
       brightness: Brightness.dark,
       fontFamily: _fontFamily,
       fontFamilyFallback: _fontFallback,
+      cupertinoOverrideTheme: _windows
+          ? NoDefaultCupertinoThemeData(
+              textTheme: CupertinoTextThemeData(
+                textStyle: withSystemFont(
+                  const CupertinoTextThemeData().textStyle,
+                ),
+              ),
+            )
+          : null,
       colorScheme: scheme,
       scaffoldBackgroundColor: CNColors.canvas,
       dividerColor: CNColors.separator,
@@ -602,6 +616,7 @@ abstract final class CNTheme {
       popupMenuTheme: base.popupMenuTheme.copyWith(color: tones.panel),
       dialogTheme: base.dialogTheme.copyWith(backgroundColor: tones.panel),
       cupertinoOverrideTheme: CupertinoThemeData(
+        textTheme: base.cupertinoOverrideTheme?.textTheme,
         brightness: base.brightness,
         primaryColor: tones.accent,
         scaffoldBackgroundColor: tones.canvas,
