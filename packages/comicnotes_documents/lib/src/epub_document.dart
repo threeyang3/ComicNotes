@@ -446,6 +446,25 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     return text == null || text.isEmpty ? null : text;
   }
 
+  final titles = fields('title');
+  final mainTitleIds = {
+    for (final meta
+        in metadata?.findElements('meta', namespace: opf) ??
+            const <XmlElement>[])
+      if (meta.getAttribute('property') == 'title-type' &&
+          value(meta) == 'main')
+        if (meta.getAttribute('refines') case final String target) target,
+  };
+  final title =
+      titles
+          .where((element) {
+            final id = element.getAttribute('id');
+            return id != null && mainTitleIds.contains('#$id');
+          })
+          .map(value)
+          .nonNulls
+          .firstOrNull ??
+      titles.map(value).nonNulls.firstOrNull;
   final roles = {
     for (final meta in metadata?.childElements ?? const <XmlElement>[])
       if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
@@ -474,7 +493,8 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     'language',
   ).map(value).whereType<String>().firstOrNull;
   final series = metadata == null ? null : _epubSeries(metadata);
-  if (writer.isEmpty &&
+  if (title == null &&
+      writer.isEmpty &&
       publisher == null &&
       language == null &&
       series == null &&
@@ -482,6 +502,7 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     return null;
   }
   return ComicInfo(
+    title: title,
     series: series?.title,
     number: series?.number,
     writer: writer.isEmpty ? null : writer,
@@ -495,10 +516,21 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
   final collections = <({String target, String title})>[];
   final types = <String, Set<String>>{};
   final positions = <String, Set<String>>{};
+  final calibreSeries = <String>{};
+  final calibrePositions = <String>{};
   for (final meta in metadata.findElements(
     'meta',
     namespace: 'http://www.idpf.org/2007/opf',
   )) {
+    final content = meta.getAttribute('content')?.trim();
+    if (content != null && content.isNotEmpty) {
+      switch (meta.getAttribute('name')) {
+        case 'calibre:series':
+          calibreSeries.add(content);
+        case 'calibre:series_index':
+          calibrePositions.add(content);
+      }
+    }
     final text = meta.innerText.trim();
     if (text.isEmpty) continue;
     final refines = meta.getAttribute('refines');
@@ -518,14 +550,24 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     final labels = types[collection.target];
     return labels != null && labels.length == 1 && labels.single == 'series';
   }).toList();
+  if (series.isEmpty &&
+      !types.values.any((labels) => labels.contains('series')) &&
+      calibreSeries.length == 1) {
+    return (
+      title: calibreSeries.single,
+      number: _epubVolumeNumber(calibrePositions.singleOrNull),
+    );
+  }
   if (series.length != 1) return null;
   final book = series.single;
   final indexes = positions[book.target];
-  return (
-    title: book.title,
-    number: indexes != null && indexes.length == 1 ? indexes.single : null,
-  );
+  return (title: book.title, number: _epubVolumeNumber(indexes?.singleOrNull));
 }
+
+String? _epubVolumeNumber(String? value) =>
+    value?.replaceFirstMapped(_integralEpubVolume, (match) => match[1]!);
+
+final _integralEpubVolume = RegExp(r'^(\d+)\.0+$');
 
 typedef _EpubSpinePage = ({
   SourcePageLocator locator,

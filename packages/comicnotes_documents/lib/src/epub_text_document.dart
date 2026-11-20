@@ -165,12 +165,13 @@ final class EpubTextDocument extends ComicDocument
       throw const ComicDocumentException('EPUB 内容或阅读顺序已改变，请重新导入。');
     }
     final navigation = await package.readNavigation(archive);
-    final title = package.field('title') ?? 'EPUB';
     final language = package.field('language');
     final chapters = [
       for (final item in navigation)
         ComicChapter(title: item.title, pageIndex: item.spineIndex),
     ];
+    final embedded = _epubComicInfo(package.xml, chapters);
+    final title = embedded?.title ?? package.field('title') ?? 'EPUB';
     final titles = <int, String>{};
     for (final item in navigation) {
       titles.putIfAbsent(item.spineIndex, () => item.title);
@@ -193,7 +194,6 @@ final class EpubTextDocument extends ComicDocument
       navigation: navigation,
     );
     final saved = {for (final page in pageMap) page.pageIndex: page.id};
-    final embedded = _epubComicInfo(package.xml, chapters);
     return EpubTextDocument._(
       archive: archive,
       package: package,

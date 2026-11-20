@@ -26,7 +26,7 @@ ComicDocument withMangaTagSidecar(
   return info == null ? document : _MangaTagDocument(document, info);
 }
 
-/// Reads a MangaTag v1 sidecar and fills gaps in the embedded ComicInfo.
+/// Reads MangaTag metadata alongside the file's embedded fields.
 ComicInfo? parseMangaTagSidecar(
   String json,
   ComicDocument document, {
@@ -77,10 +77,13 @@ ComicInfo? _parseMangaTag(
     return value ?? (record is Map ? _nonempty(record['value']) : null);
   }
 
+  // Manjian writes edited EPUB titles and series to the sidecar.
+  String? titleField(String? native, String? edited) =>
+      format == 'epub' ? edited ?? native : native ?? edited;
   return ComicInfo(
-    title: embedded?.title ?? field('title'),
-    series: embedded?.series ?? field('series'),
-    number: embedded?.number ?? field('volume') ?? field('issue'),
+    title: titleField(embedded?.title, field('title')),
+    series: titleField(embedded?.series, field('series')),
+    number: titleField(embedded?.number, field('volume') ?? field('issue')),
     writer: embedded?.writer ?? field('author'),
     penciller: embedded?.penciller ?? field('artist'),
     translator: embedded?.translator ?? field('translator'),

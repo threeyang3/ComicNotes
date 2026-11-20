@@ -85,6 +85,44 @@ void main() {
   });
 
   test(
+    'EPUB keeps its main title and supports edited bibliographic fields',
+    () async {
+      final files = _files();
+      const opf = 'OPS/book.opf';
+      files[opf] = utf8.encode(
+        utf8
+            .decode(files[opf]!)
+            .replaceFirst('refines="#series">01', 'refines="#series">3.0')
+            .replaceFirst('</metadata>', '''
+      <dc:title>别名</dc:title>
+      <dc:title id="work">作品名 3</dc:title>
+      <meta property="title-type" refines="#work">main</meta>
+      <meta name="calibre:series" content="次要系列"/>
+      </metadata>'''),
+      );
+      final document = await _openFiles(temp, files, 'metadata');
+      addTearDown(document.close);
+      final info = document.embeddedComicInfo!;
+      expect(info.title, '作品名 3');
+      expect(info.series, '検証シリーズ');
+      expect(info.number, '3');
+
+      final edited = parseMangaTagSidecar(
+        jsonEncode({
+          'version': 1,
+          'format': 'epub',
+          'metadata': {'title': '人工卷名', 'series': '人工系列', 'volume': '4'},
+        }),
+        document,
+        format: 'epub',
+      )!;
+      expect(edited.title, '人工卷名');
+      expect(edited.series, '人工系列');
+      expect(edited.number, '4');
+    },
+  );
+
+  test(
     'EPUB 3 updates XHTML and NCX and links to a later image block',
     () async {
       final files = _files(sequence: true, withNav: true);
