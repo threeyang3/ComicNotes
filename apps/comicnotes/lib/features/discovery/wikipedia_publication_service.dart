@@ -5,8 +5,10 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'moegirl_publication_client.dart';
 import 'moegirl_publication_link.dart';
+import 'publication_search_candidate.dart';
 import 'publication_status_adoption.dart';
 import 'serialization_status.dart';
+import 'series_metadata.dart' show matchName;
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 
@@ -51,7 +53,7 @@ class WikipediaPublicationReference {
   }
 }
 
-/// Owns a single source-specific snapshot per series. Reads are entirely local.
+/// Stores a single confirmed publication reference per series.
 class WikipediaPublicationService {
   WikipediaPublicationService(
     this._database, {
@@ -129,6 +131,77 @@ class WikipediaPublicationService {
       unsupportedReason: data['unsupportedReason'] as String?,
       serialization: SerializationEvidence.fromJson(data['serialization']),
     );
+  }
+
+  /// Publishes results as each source completes its search.
+  Future<PublicationSearchResult> searchCandidates(
+    Iterable<String> names, {
+    CancellationToken? cancellation,
+    void Function(PublicationSearchResult)? onProgress,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final queries = <String, String>{};
+    for (final name in names) {
+      final trimmed = name.trim();
+      if (trimmed.isEmpty) continue;
+      queries.putIfAbsent(trimmed.toLowerCase(), () => trimmed);
+    }
+    if (queries.isEmpty) return const PublicationSearchResult(candidates: []);
+    final titleKeys = queries.values.map(matchName).toSet();
+    final unavailable = <PublicationSource>{};
+    final completed = <PublicationSource, List<PublicationSearchCandidate>>{};
+
+    Future<List<PublicationSearchCandidate>> search(
+      PublicationSource source,
+    ) async {
+      final find = switch (source) {
+        PublicationSource.wikipedia => _client.search,
+        PublicationSource.moegirl => _moegirlClient.search,
+      };
+      final articles = <Uri, PublicationSearchCandidate>{};
+      for (final query in queries.values) {
+        cancellation?.throwIfCancelled();
+        try {
+          final pending = find(query, cancellation: cancellation);
+          final matches = await (cancellation?.wait(pending) ?? pending);
+          for (final match in matches) {
+            articles.putIfAbsent(match.uri.removeFragment(), () => match);
+          }
+        } on WikipediaPublicationException {
+          cancellation?.throwIfCancelled();
+          unavailable.add(source);
+          break;
+        }
+      }
+      return articles.values.toList();
+    }
+
+    bool exact(PublicationSearchCandidate match) =>
+        titleKeys.contains(matchName(match.title));
+
+    PublicationSearchResult snapshot() {
+      final results = [
+        for (final source in PublicationSource.values) ...?completed[source],
+      ];
+      return PublicationSearchResult(
+        candidates: List.unmodifiable([
+          ...results.where(exact),
+          ...results.where((match) => !exact(match)),
+        ]),
+        unavailableSources: Set.unmodifiable(unavailable),
+      );
+    }
+
+    await Future.wait(
+      PublicationSource.values.map((source) async {
+        final matches = await search(source);
+        cancellation?.throwIfCancelled();
+        completed[source] = matches;
+        onProgress?.call(snapshot());
+      }),
+    );
+    cancellation?.throwIfCancelled();
+    return snapshot();
   }
 
   Future<WikipediaPublicationPreview> preview(

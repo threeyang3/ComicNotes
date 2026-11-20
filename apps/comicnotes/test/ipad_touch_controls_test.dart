@@ -217,6 +217,7 @@ void main() {
       await tester.tap(find.text('文件打开方式'));
       await tester.pumpAndSettle();
       expect(find.text('在 iPad 上打开漫画'), findsOneWidget);
+      expect(find.textContaining('共享 → 漫笺」'), findsOneWidget);
       expect(find.text('设为默认'), findsNothing);
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();

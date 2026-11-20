@@ -48,17 +48,20 @@ final class MacFileAccess {
     case "release":
       if let id = call.arguments as? String { inbox.release(id) }
       result(nil)
-    case "pickFolder", "pickFiles":
+    case "pickFolder", "pickFiles", "pickComicToRead":
       guard picker == nil else {
         result(FlutterError(code: "busy", message: "文件选择窗口已打开", details: nil)); return
       }
       let folder = call.method == "pickFolder"
+      let reading = call.method == "pickComicToRead"
       let panel = NSOpenPanel()
       panel.canChooseDirectories = folder
       panel.canChooseFiles = !folder
-      panel.allowsMultipleSelection = !folder
-      panel.prompt = folder ? "扫描文件夹" : "导入"
-      if !folder { panel.allowedFileTypes = ["cbz", "epub", "mobi", "pdf", "json"] }
+      panel.allowsMultipleSelection = !folder && !reading
+      panel.prompt = folder ? "扫描文件夹" : (reading ? "打开" : "导入")
+      if !folder {
+        panel.allowedFileTypes = reading ? ["cbz", "epub", "mobi", "pdf"] : ["cbz", "epub", "mobi", "pdf", "json"]
+      }
       picker = panel
       let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
         guard let self else { result(nil); return }

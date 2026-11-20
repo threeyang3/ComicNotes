@@ -100,11 +100,14 @@ class SeriesMetadata {
     _ => null,
   };
 
-  bool matches(String query) => [
-    data['name'],
+  Iterable<String> get names => [
     data['name_cn'],
+    data['name'],
     if (data['aliases'] case final List aliases) ...aliases,
-  ].whereType<String>().any((s) => matchName(s) == matchName(query));
+  ].map(_text).nonNulls;
+
+  bool matches(String query) =>
+      names.any((name) => matchName(name) == matchName(query));
 
   static SeriesMetadata parse(Map<String, dynamic> raw) {
     // Bangumi's `series` identifies a book series' main entry, not manga.

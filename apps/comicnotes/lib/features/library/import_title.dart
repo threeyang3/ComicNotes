@@ -24,6 +24,13 @@ class ImportTitle {
       )
       .trim();
 
+  static bool hasSeriesName(String filename) {
+    final stem = _stripEditions(fileStem(_withoutFileLayoutTag(filename)));
+    return stem.isNotEmpty &&
+        !_bareNumber.hasMatch(stem) &&
+        _explicitVolume.firstMatch(stem)?.start != 0;
+  }
+
   static String volumeLabel(int number) => '第 $number 卷';
 
   static ImportTitle forLocalPath(
@@ -63,7 +70,8 @@ class ImportTitle {
             _titleKey(parsed.series) == _titleKey(series))) {
       return parsed.publication;
     }
-    final bare = _bareNumber.firstMatch(title);
+    final bare =
+        _bareNumber.firstMatch(title) ?? _wrappedNumber.firstMatch(title);
     if (bare != null && _number(bare.group(1)!) == number) {
       return volumeLabel(number!);
     }
@@ -211,18 +219,18 @@ class ImportTitle {
           _paddedSpaceSuffix.firstMatch(title) ??
           (labels.isEmpty ? null : _editionNumber.firstMatch(title));
       if (suffix == null && isKnownSeries != null) {
-        final hyphen = _unpaddedHyphenSuffix.firstMatch(title);
-        if (hyphen != null && !isKnownSeries(_cleanSeriesTitle(title))) {
+        final numbered = _knownSeriesNumberSuffix.firstMatch(title);
+        if (numbered != null && !isKnownSeries(_cleanSeriesTitle(title))) {
           final prefix = _cleanSeriesTitle(
-            _stripEditions(title.substring(0, hyphen.start)),
+            _stripEditions(title.substring(0, numbered.start)),
           );
-          if (isKnownSeries(prefix)) suffix = hyphen;
+          if (isKnownSeries(prefix)) suffix = numbered;
         }
       }
       if (suffix != null) {
         final prefix = title.substring(0, suffix.start).trim();
         if (prefix.isNotEmpty && !_nonVolumePrefix.hasMatch(prefix)) {
-          number = _number(suffix.group(1)!);
+          number = _number(suffix.group(1) ?? suffix.group(2)!);
           title = prefix;
         }
       }
@@ -257,13 +265,16 @@ class ImportTitle {
     String? subtitle,
   ) => [?edition, volumeLabel(number), ?subtitle].join(' · ');
   static final _bareNumber = RegExp(r'^(?:第\s*)?([0-9０-９一二三四五六七八九十百零〇两]+)$');
+  static final _wrappedNumber = RegExp(r'^[（(\[]\s*([0-9０-９]{1,3})\s*[）)\]]$');
   static final _contextNumber = RegExp(
     r'^[\[(（【]?([0-9０-９]{1,3})(?![0-9０-９])[\])）】]?(?:(?:\s*[·：:_—–-]\s*|\s+)(.*))?$',
   );
   static final _paddedSpaceSuffix = RegExp(r'\s+([0０][0-9０-９]{1,2})$');
-  // An unpadded hyphenated number can be part of a title, such as ゴルゴ-13.
+  // A short number can be part of a title, such as ゴルゴ-13.
   static final _numericSuffix = RegExp(r'(?:_|-(?=[0０]))([0-9０-９]{1,3})$');
-  static final _unpaddedHyphenSuffix = RegExp(r'-([1-9１-９][0-9０-９]{0,2})$');
+  static final _knownSeriesNumberSuffix = RegExp(
+    r'(?:[-\s]+([0-9０-９]{1,3})|\s*[（(\[]([0-9０-９]{1,3})[）)\]])$',
+  );
   static final _editionNumber = RegExp(r'\s*[（(]([0-9０-９]{1,3})[）)]$');
   static final _editionPattern = RegExp(
     r'[（(\[【]?\s*(台版|臺版|日版|港版|陆版|陸版|大陆版|大陸版|简体版|繁体版|简中|繁中|彩版|全彩版|黑白版)\s*[）)\]】]?\s*$',

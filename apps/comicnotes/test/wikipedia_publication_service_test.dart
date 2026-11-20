@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
+import 'package:comicnotes/features/discovery/publication_search_candidate.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
@@ -67,6 +68,131 @@ void main() {
     final preview = await service.preview(_link);
     service.save('work', preview, range: preview.result.ranges.single);
   }
+
+  test(
+    'searches all distinct names on both sources before any extraction',
+    () async {
+      final wiki = PublicationSearchCandidate(
+        source: PublicationSource.wikipedia,
+        title: '作品別名',
+        uri: Uri.parse('https://zh.wikipedia.org/wiki/作品別名'),
+      );
+      final moe = PublicationSearchCandidate(
+        source: PublicationSource.moegirl,
+        title: '原作名',
+        uri: Uri.parse('https://mzh.moegirl.org.cn/原作名'),
+      );
+      final related = PublicationSearchCandidate(
+        source: PublicationSource.wikipedia,
+        title: '原作名 (动画)',
+        uri: Uri.parse('https://zh.wikipedia.org/wiki/原作名_(动画)'),
+      );
+      client.searchResponse = (query) async => switch (query) {
+        'Work' => [related],
+        '作品別名' || '原作名' => [wiki],
+        _ => [],
+      };
+      moegirl.searchResponse = (query) async => query == '原作名' ? [moe] : [];
+
+      final result = await service.searchCandidates([
+        ' Work ',
+        '',
+        '原作名',
+        'work',
+        '作品別名',
+      ]);
+
+      expect(client.searches, ['Work', '原作名', '作品別名']);
+      expect(moegirl.searches, client.searches);
+      expect(result.candidates, [wiki, moe, related]);
+      expect(result.unavailableSources, isEmpty);
+      expect(client.requests, isEmpty);
+      expect(moegirl.requests, isEmpty);
+      expect(service.reference('work'), isNull);
+    },
+  );
+
+  test('keeps other candidates when a source fails mid-search', () async {
+    final wiki = PublicationSearchCandidate(
+      source: PublicationSource.wikipedia,
+      title: '作品名',
+      uri: Uri.parse('https://zh.wikipedia.org/wiki/作品名'),
+    );
+    final moe = PublicationSearchCandidate(
+      source: PublicationSource.moegirl,
+      title: '原作名',
+      uri: Uri.parse('https://mzh.moegirl.org.cn/原作名'),
+    );
+    client.searchResponse = (query) async => query == '作品名'
+        ? [wiki]
+        : throw const WikipediaPublicationException('维基百科请求受限');
+    moegirl.searchResponse = (query) async => query == '原作名' ? [moe] : [];
+
+    final result = await service.searchCandidates(['作品名', '原作名', '別名']);
+
+    expect(result.candidates, [wiki, moe]);
+    expect(result.unavailableSources, {PublicationSource.wikipedia});
+    expect(client.searches, ['作品名', '原作名']);
+    expect(moegirl.searches, ['作品名', '原作名', '別名']);
+  });
+
+  test(
+    'publishes completed source candidates while another is pending',
+    () async {
+      final article = PublicationSearchCandidate(
+        source: PublicationSource.wikipedia,
+        title: '作品名',
+        uri: Uri.parse('https://zh.wikipedia.org/wiki/作品名'),
+      );
+      final delayed = Completer<List<PublicationSearchCandidate>>();
+      final first = Completer<PublicationSearchResult>();
+      client.searchResponse = (_) async => [article];
+      moegirl.searchResponse = (_) => delayed.future;
+
+      final pending = service.searchCandidates(
+        ['作品名'],
+        onProgress: (result) {
+          if (!first.isCompleted) first.complete(result);
+        },
+      );
+      expect((await first.future).candidates, [article]);
+      expect(delayed.isCompleted, isFalse);
+      delayed.completeError(const WikipediaPublicationException('连接失败'));
+
+      final result = await pending;
+      expect(result.candidates, [article]);
+      expect(result.unavailableSources, {PublicationSource.moegirl});
+    },
+  );
+
+  test(
+    'cancelling candidate lookup stops further aliases immediately',
+    () async {
+      final response = Completer<List<PublicationSearchCandidate>>();
+      client.searchResponse = (_) => response.future;
+      moegirl.searchResponse = (_) => response.future;
+      final cancellation = CancellationController();
+      final search = service.searchCandidates([
+        '作品名',
+        '別名',
+      ], cancellation: cancellation.token);
+
+      cancellation.cancel();
+      await expectLater(
+        search,
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      response.complete([]);
+      expect(client.searches, ['作品名']);
+      expect(moegirl.searches, ['作品名']);
+    },
+  );
 
   test(
     'persists snapshots independently and keeps elapsed dates scheduled',
@@ -434,6 +560,18 @@ void main() {
 class _Client implements WikipediaPublicationClient {
   final requests = <Object>[];
   Future<WikipediaPage> Function() response = () async => _page();
+  final searches = <String>[];
+  Future<List<PublicationSearchCandidate>> Function(String) searchResponse =
+      (_) async => [];
+
+  @override
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) {
+    searches.add(query);
+    return searchResponse(query);
+  }
 
   @override
   Future<WikipediaPage> fetch({
@@ -449,6 +587,18 @@ class _Client implements WikipediaPublicationClient {
 class _MoegirlClient implements MoegirlPublicationClient {
   final requests = <Object>[];
   late Future<WikipediaPage> Function() response;
+  final searches = <String>[];
+  Future<List<PublicationSearchCandidate>> Function(String) searchResponse =
+      (_) async => [];
+
+  @override
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) {
+    searches.add(query);
+    return searchResponse(query);
+  }
 
   @override
   Future<WikipediaPage> fetch({

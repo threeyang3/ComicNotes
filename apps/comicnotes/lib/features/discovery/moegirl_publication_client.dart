@@ -7,19 +7,23 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:html/parser.dart' as html;
 
 import 'moegirl_publication_link.dart';
+import 'publication_search_candidate.dart';
 import 'wikipedia_publication_client.dart';
 
 const _badLink = WikipediaPublicationException('请输入萌娘百科的官方条目链接。');
 const _badArticle = WikipediaPublicationException('萌娘百科未返回可识别的条目正文。');
 const _badIdentity = WikipediaPublicationException('无法核对萌娘百科条目身份。');
+const _badSearch = WikipediaPublicationException('萌娘百科未返回可识别的搜索结果。');
 const _rateLimited = WikipediaPublicationException('萌娘百科请求受限，请稍后重试。');
+const _desktopHost = 'zh.moegirl.org.cn';
+const _mobileHost = 'mzh.moegirl.org.cn';
 const _redirects = {301, 302, 303, 307, 308};
 final _resourceLoaderConfig = RegExp(
   r'\bRLCONF\s*=\s*(\{.*?\})\s*;\s*(?:RLSTATE\s*=|$)',
   dotAll: true,
 );
 
-/// Reads one official article, consulting the API only to verify identity.
+/// Searches official article titles and verifies the identity of retrieved articles.
 class MoegirlPublicationClient {
   MoegirlPublicationClient({
     HttpClient Function()? createHttpClient,
@@ -30,6 +34,11 @@ class MoegirlPublicationClient {
   final HttpClient Function() _createHttpClient;
   final DateTime Function() _now;
   final _pending = <(Uri, int?, CancellationToken?), Future<WikipediaPage>>{};
+  final _pendingSearches =
+      <
+        (String, CancellationToken?),
+        Future<List<PublicationSearchCandidate>>
+      >{};
   Future<void> _queue = Future.value();
   DateTime? _retryAfter;
 
@@ -50,40 +59,78 @@ class MoegirlPublicationClient {
     );
     if (article == null) throw _badLink;
     final uri = article.removeFragment();
+    final alternate = uri.replace(
+      host: uri.host == _mobileHost ? _desktopHost : _mobileHost,
+    );
     final key = (uri, previous?.pageId, cancellation);
-    final pending = _pending.putIfAbsent(key, () {
-      final request = _queue
-          .then((_) => _fetch(uri, previous, cancellation))
-          .whenComplete(() {
-            _pending.remove(key);
-          });
-      _queue = request.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-      return request;
-    });
+    final pending = _enqueue(
+      key,
+      _pending,
+      () => _request(
+        (client) => _read(client, uri, previous, cancellation),
+        retry: (client) => _read(client, alternate, previous, cancellation),
+        cancellation: cancellation,
+        invalidResponse: _badArticle,
+      ),
+    );
     return cancellation == null ? pending : cancellation.wait(pending);
   }
 
-  Future<WikipediaPage> _fetch(
-    Uri uri,
-    WikipediaPageIdentity? previous,
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
     CancellationToken? cancellation,
-  ) async {
+  }) async {
+    cancellation?.throwIfCancelled();
+    final title = query.trim();
+    if (title.isEmpty) return const [];
+    final pending = _enqueue(
+      (title, cancellation),
+      _pendingSearches,
+      () => _request(
+        (client) => _search(client, title),
+        cancellation: cancellation,
+        invalidResponse: _badSearch,
+      ),
+    );
+    return cancellation == null ? pending : cancellation.wait(pending);
+  }
+
+  Future<T> _enqueue<K, T>(
+    K key,
+    Map<K, Future<T>> pending,
+    Future<T> Function() operation,
+  ) => pending.putIfAbsent(key, () {
+    final request = _queue.then((_) => operation()).whenComplete(() {
+      pending.remove(key);
+    });
+    _queue = request.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return request;
+  });
+
+  Future<T> _request<T>(
+    Future<T> Function(HttpClient client) operation, {
+    required CancellationToken? cancellation,
+    required WikipediaPublicationException invalidResponse,
+    Future<T> Function(HttpClient client)? retry,
+  }) async {
     cancellation?.throwIfCancelled();
     if (_retryAfter case final retryAfter? when _now().isBefore(retryAfter)) {
       throw _rateLimited;
     }
-    final client = _createHttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
     try {
-      final request = _read(
-        client,
-        uri,
-        previous,
-        cancellation,
-      ).timeout(const Duration(seconds: 20));
-      return await (cancellation == null
-          ? request
-          : cancellation.wait(request));
+      try {
+        return await _attempt(operation, cancellation);
+      } on Exception catch (error) {
+        // The two official hosts serve the same wiki. A transport failure
+        // can leave one reachable while the other's article body stalls.
+        if (retry == null ||
+            !(error is TimeoutException ||
+                error is SocketException ||
+                error is HttpException)) {
+          rethrow;
+        }
+        return await _attempt(retry, cancellation);
+      }
     } on TimeoutException {
       throw const WikipediaPublicationException('萌娘百科请求超时，请检查网络后重试。');
     } on SocketException {
@@ -93,10 +140,75 @@ class MoegirlPublicationClient {
     } on HttpException {
       throw const WikipediaPublicationException('萌娘百科网络请求失败，请稍后重试。');
     } on FormatException {
-      throw _badArticle;
+      throw invalidResponse;
+    }
+  }
+
+  Future<T> _attempt<T>(
+    Future<T> Function(HttpClient client) operation,
+    CancellationToken? cancellation,
+  ) async {
+    cancellation?.throwIfCancelled();
+    final client = _createHttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = operation(client).timeout(const Duration(seconds: 20));
+      return await (cancellation?.wait(request) ?? request);
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<List<PublicationSearchCandidate>> _search(
+    HttpClient client,
+    String query,
+  ) async {
+    // The mobile API supports OpenSearch for anonymous title lookup.
+    final uri = Uri.https(_mobileHost, '/api.php', {
+      'action': 'opensearch',
+      'search': query,
+      'namespace': '0',
+      'limit': '8',
+      'format': 'json',
+    });
+    final response = await _get(client, uri, accept: 'application/json');
+    final decoded = jsonDecode(response.body!);
+    if (decoded case {'error': {'code': 'ratelimited' || 'maxlag'}}) {
+      _limit(response.retryAfter);
+    }
+    if (decoded case [
+      String(),
+      final List<Object?> titles,
+      final List<Object?> descriptions,
+      final List<Object?> links,
+    ] when titles.length == links.length) {
+      final results = <PublicationSearchCandidate>[];
+      final seen = <Uri>{};
+      for (var index = 0; index < titles.length; index++) {
+        final title = titles[index];
+        final link = links[index];
+        if (title is! String || title.trim().isEmpty || link is! String) {
+          continue;
+        }
+        final article = parseMoegirlPublicationLink(link)?.removeFragment();
+        if (article == null || !seen.add(article)) continue;
+        final description = index < descriptions.length
+            ? descriptions[index]
+            : null;
+        results.add(
+          PublicationSearchCandidate(
+            source: PublicationSource.moegirl,
+            title: title.trim(),
+            uri: article,
+            description: description is String && description.trim().isNotEmpty
+                ? description.trim()
+                : null,
+          ),
+        );
+      }
+      return results;
+    }
+    throw _badSearch;
   }
 
   Future<WikipediaPage> _read(
@@ -217,7 +329,10 @@ class MoegirlPublicationClient {
     const tooLarge = WikipediaPublicationException('萌娘百科正文超过大小限制。');
     if (response.contentLength > maxBytes) throw tooLarge;
     final bytes = BytesBuilder(copy: false);
-    await for (final chunk in response) {
+    final chunks = allowRedirect
+        ? response.timeout(const Duration(seconds: 8))
+        : response;
+    await for (final chunk in chunks) {
       if (chunk.length > maxBytes - bytes.length) throw tooLarge;
       bytes.add(chunk);
     }

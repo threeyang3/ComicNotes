@@ -147,35 +147,52 @@ final class IPadOriginalFiles {
       let access = try Access(anchor, container: self.container)
       let target = try self.target(at: anchor, child: record.child)
       let folder = record.child.isEmpty ? nil : anchor
-      let leaseID = UUID().uuidString
-      let opened: OpenedFile
-      do {
-        opened = try self.coordinateFile(target, folder: folder) { url, _ in
-          // Confirm that the original is readable and record the provider's
-          // version after its first materialization.
-          let file = try FileHandle(forReadingFrom: url)
-          try file.close()
-          let version = try Self.fileVersion(at: url)
-          // The provider can supply a different URL within an accessor. Use
-          // the bookmarked target when creating a new coordinated request.
-          let lease = ReadLease(url: target, access: access,
-                                directoryAccess: folder != nil, version: version)
-          self.leaseLock.withLock {
-            self.leases[leaseID] = lease
-            if self.presentersEnabled { NSFileCoordinator.addFilePresenter(lease) }
-          }
-          return OpenedFile(path: url.standardizedFileURL.path, lease: leaseID, size: version.size)
-        }
-      } catch {
-        self.releaseLease(leaseID)
-        throw error
-      }
+      let opened = try self.openReadLease(target: target, folder: folder, access: access)
       if stale, let data = try? Self.bookmark(for: access.url) {
         record.data = data
         // A blocked metadata refresh must not discard an otherwise usable open.
         try? self.save(record, at: recordURL)
       }
       return opened
+    }
+  }
+
+  func openSelection(path: String, selection: ManjianLocalFilesInbox.Selection,
+                     completion: @escaping (Result<OpenedFile, Error>) -> Void) {
+    run(completion) {
+      let requested = URL(fileURLWithPath: path).standardizedFileURL
+      guard selection.canReference, path.hasPrefix("/"), !path.contains("\0"),
+            ManjianLocalFilesInbox.extensions.contains(requested.pathExtension.lowercased()),
+            let item = selection.items.first(where: { $0.url.standardizedFileURL.path == requested.path }) else {
+        throw CocoaError(.fileReadNoPermission)
+      }
+      let access = try Access(item.url, container: self.container)
+      let target = try self.target(at: access.url, child: [])
+      return try self.openReadLease(target: target, folder: nil, access: access)
+    }
+  }
+
+  private func openReadLease(target: URL, folder: URL?, access: Access) throws -> OpenedFile {
+    let leaseID = UUID().uuidString
+    do {
+      return try coordinateFile(target, folder: folder) { url, _ in
+        // Confirm access and record the version after materialization.
+        let file = try FileHandle(forReadingFrom: url)
+        try file.close()
+        let version = try Self.fileVersion(at: url)
+        // A provider can supply a different URL within an accessor. Retain
+        // the authorized target for subsequent coordinated reads.
+        let lease = ReadLease(url: target, access: access,
+                              directoryAccess: folder != nil, version: version)
+        leaseLock.withLock {
+          leases[leaseID] = lease
+          if presentersEnabled { NSFileCoordinator.addFilePresenter(lease) }
+        }
+        return OpenedFile(path: url.standardizedFileURL.path, lease: leaseID, size: version.size)
+      }
+    } catch {
+      releaseLease(leaseID)
+      throw error
     }
   }
 

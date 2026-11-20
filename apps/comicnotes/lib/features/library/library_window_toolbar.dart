@@ -71,6 +71,7 @@ class LibraryPageTools extends StatelessWidget {
     required this.collapsed,
     required this.onToggleSidebar,
     required this.onImport,
+    this.onOpenLocal,
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
@@ -82,7 +83,7 @@ class LibraryPageTools extends StatelessWidget {
 
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd, onSearch;
-  final VoidCallback? onSources, onReceiveFromComputer;
+  final VoidCallback? onSources, onReceiveFromComputer, onOpenLocal;
   final List<Widget> actions;
   final Widget? search;
 
@@ -117,6 +118,7 @@ class LibraryPageTools extends StatelessWidget {
       ),
       _importMenu(
         onImport: onImport,
+        onOpenLocal: onOpenLocal,
         onImportFolder: onImportFolder,
         onAdd: onAdd,
         onSources: onSources,
@@ -215,6 +217,7 @@ Widget _sidebarButton({
 
 Widget _importMenu({
   required VoidCallback onImport,
+  VoidCallback? onOpenLocal,
   required VoidCallback onImportFolder,
   required VoidCallback onAdd,
   required VoidCallback? onSources,
@@ -230,6 +233,8 @@ Widget _importMenu({
   position: position,
   onSelected: (value) {
     switch (value) {
+      case 'openLocal':
+        onOpenLocal?.call();
       case 'local':
         onImport();
       case 'folder':
@@ -243,6 +248,8 @@ Widget _importMenu({
     }
   },
   itemBuilder: (_) => [
+    if (onOpenLocal != null)
+      const PopupMenuItem(value: 'openLocal', child: Text('打开本地漫画…')),
     const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
     const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
     if (onReceiveFromComputer != null)
@@ -262,6 +269,7 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.collapsed,
     required this.onToggleSidebar,
     required this.onImport,
+    this.onOpenLocal,
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
@@ -271,7 +279,7 @@ class LibraryWindowToolbar extends StatelessWidget
   });
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
-  final VoidCallback? onSources;
+  final VoidCallback? onSources, onOpenLocal;
   final VoidCallback? onSearch;
   final Widget? search, trailing;
 
@@ -334,6 +342,7 @@ class LibraryWindowToolbar extends StatelessWidget
                     ),
                     _importMenu(
                       onImport: onImport,
+                      onOpenLocal: onOpenLocal,
                       onImportFolder: onImportFolder,
                       onAdd: onAdd,
                       onSources: onSources,

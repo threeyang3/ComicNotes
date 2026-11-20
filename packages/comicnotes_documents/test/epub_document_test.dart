@@ -61,6 +61,41 @@ void main() {
       await document.close();
     },
   );
+  test('EPUB metadata exposes the main title and series position', () async {
+    final files = _files();
+    const package = 'OPS/book.opf';
+    files[package] = utf8.encode(
+      utf8.decode(files[package]!).replaceFirst(
+        '</metadata>',
+        '''<dc:title>別のタイトル</dc:title>
+      <dc:title id="work">作品名 3</dc:title>
+      <meta property="title-type" refines="#work">main</meta>
+      <meta property="belongs-to-collection" id="set">別の組</meta>
+      <meta property="belongs-to-collection" id="series">作品名</meta>
+      <meta property="collection-type" refines="#series">series</meta>
+      <meta property="group-position" refines="#series">3.0</meta>
+      </metadata>''',
+      ),
+    );
+    final document = await _openFiles(temp, files, 'metadata');
+    addTearDown(document.close);
+    final info = document.embeddedComicInfo!;
+    expect(info.title, '作品名 3');
+    expect(info.series, '作品名');
+    expect(info.number, '3');
+    final edited = parseMangaTagSidecar(
+      jsonEncode({
+        'version': 1,
+        'format': 'epub',
+        'metadata': {'title': '人工卷名', 'series': '人工系列', 'volume': '4'},
+      }),
+      document,
+      format: 'epub',
+    )!;
+    expect(edited.title, '人工卷名');
+    expect(edited.series, '人工系列');
+    expect(edited.number, '4');
+  });
   test(
     'does not silently discard body text from a comic-looking EPUB',
     () async {

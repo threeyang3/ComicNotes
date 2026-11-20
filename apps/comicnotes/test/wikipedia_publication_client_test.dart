@@ -76,35 +76,96 @@ void main() {
     );
   });
 
+  test(
+    'searches for articles and returns safe titles, URLs and text',
+    () async {
+      final requests = <Uri>[];
+      final client = await _client((request) {
+        requests.add(request.uri);
+        _writeSearch(request.response, [
+          {
+            'ns': 0,
+            'pageid': 42,
+            'title': '漫畫 標題 + 100%',
+            'snippet':
+                '<span class="searchmatch">漫畫</span> &amp; 故事 '
+                '<script>alert(1)</script><style>.x{}</style>',
+          },
+          {'ns': 0, 'pageid': 42, 'title': '重複結果'},
+          {'ns': 1, 'pageid': 43, 'title': 'Talk:漫畫'},
+          {'ns': 0, 'pageid': 44, 'title': 'Special:Redirect/page/42'},
+          {'ns': 0, 'pageid': 45, 'title': '漫畫/../index.php'},
+          {'ns': 0, 'pageid': 46, 'title': '續集'},
+        ]);
+      });
+
+      expect(await client.search('  '), isEmpty);
+      expect(requests, isEmpty);
+      final candidates = await client.search('  漫畫 標題 + 100%  ');
+      expect(requests.single.queryParameters, {
+        'action': 'query',
+        'list': 'search',
+        'srsearch': '漫畫 標題 + 100%',
+        'srnamespace': '0',
+        'srprop': 'snippet',
+        'srlimit': '8',
+        'format': 'json',
+        'formatversion': '2',
+      });
+      expect(candidates.map((candidate) => candidate.title), [
+        '漫畫 標題 + 100%',
+        '續集',
+      ]);
+      final first = candidates.first;
+      expect(first.source, PublicationSource.wikipedia);
+      expect(first.uri.origin, 'https://zh.wikipedia.org');
+      expect(first.uri.pathSegments, ['wiki', '漫畫_標題_+_100%']);
+      expect(
+        WikipediaPublicationClient.articleUri(first.uri.toString()),
+        first.uri,
+      );
+      expect(first.description, '漫畫 & 故事');
+      expect(candidates.last.description, isNull);
+    },
+  );
+
   test('coalesces duplicates and skips cancelled queued requests', () async {
     final requested = Completer<void>();
     final reply = Completer<void>();
     final pageIds = <String?>[];
     final client = await _client((request) async {
-      final pageId = request.uri.queryParameters['pageid'];
-      pageIds.add(pageId);
+      final query = request.uri.queryParameters;
+      final pageId = query['pageid'];
+      pageIds.add(pageId ?? query['srsearch']);
       if (pageId == '42') {
         requested.complete();
         await reply.future;
       }
-      _writePage(request.response);
+      if (pageId != null) {
+        _writePage(request.response);
+      } else {
+        _writeSearch(request.response, []);
+      }
     });
     final first = client.fetch(pageId: 42);
     await requested.future;
     final duplicate = client.fetch(pageId: 42);
     final cancellation = CancellationController();
     final skipped = expectLater(
-      client.fetch(pageId: 43, cancellation: cancellation.token),
+      client.search('不應請求', cancellation: cancellation.token),
       throwsA(isA<SourceException>()),
     );
+    final search = client.search('漫畫');
+    final duplicateSearch = client.search('漫畫');
     final last = client.fetch(pageId: 44);
     cancellation.cancel();
     await skipped;
     expect(pageIds, ['42']);
     reply.complete();
     expect(await duplicate, same(await first));
+    expect(await duplicateSearch, same(await search));
     await last;
-    expect(pageIds, ['42', '44']);
+    expect(pageIds, ['42', '漫畫', '44']);
   });
 
   test('honors Retry-After and refuses HTTP redirects', () async {
@@ -120,7 +181,7 @@ void main() {
         request.response.headers.set(HttpHeaders.locationHeader, '/unexpected');
       }
     }, now: () => now);
-    await expectLater(client.fetch(pageId: 42), throwsA(_error('请求受限')));
+    await expectLater(client.search('漫畫'), throwsA(_error('请求受限')));
     now = now.add(const Duration(seconds: 19));
     await expectLater(client.fetch(pageId: 42), throwsA(_error('请求受限')));
     expect(count, 1);
@@ -168,6 +229,14 @@ void _writePage(HttpResponse response) {
         'revid': 10,
         'text': '<div>contents</div>',
       },
+    }),
+  );
+}
+
+void _writeSearch(HttpResponse response, List<Map<String, Object?>> matches) {
+  response.write(
+    jsonEncode({
+      'query': {'search': matches},
     }),
   );
 }

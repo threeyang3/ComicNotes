@@ -105,6 +105,44 @@ class RunnerTests: XCTestCase {
     let _: Void = try await complete { reopened.close(opened.lease, completion: $0) }
   }
 
+  func testInPlaceSelectionReadsWithoutPersistingAReference() async throws {
+    let files = FileManager.default
+    let workspace = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try files.createDirectory(at: workspace, withIntermediateDirectories: true)
+    addTeardownBlock { try FileManager.default.removeItem(at: workspace) }
+    let library = workspace.appendingPathComponent("Library", isDirectory: true)
+    let original = workspace.appendingPathComponent("volume.cbz")
+    let other = workspace.appendingPathComponent("other.cbz")
+    let bytes = Data([1, 2, 3, 4])
+    try bytes.write(to: original)
+    try bytes.write(to: other)
+
+    let inbox = ManjianLocalFilesInbox()
+    let pickerLease = try XCTUnwrap(inbox.retain([original], canReference: true)?["lease"] as? String)
+    let store = IPadOriginalFiles(libraryDirectory: library, container: workspace)
+    let opened = try await openSelected(inbox, pickerLease, original, store)
+    do {
+      _ = try await openSelected(inbox, pickerLease, other, store)
+      XCTFail("Opened a file outside the picker selection")
+    } catch {
+      XCTAssertEqual((error as? CocoaError)?.code, .fileReadNoPermission)
+    }
+    inbox.release(pickerLease)
+    XCTAssertNil(inbox.selection(for: pickerLease))
+    XCTAssertEqual(opened.size, bytes.count)
+    let range = try await complete { store.read(opened.lease, offset: 1, length: 2, completion: $0) }
+    XCTAssertEqual(range, Data([2, 3]))
+    let _: Void = try await complete { store.close(opened.lease, completion: $0) }
+    XCTAssertFalse(files.fileExists(atPath: library.path))
+    XCTAssertEqual(try Data(contentsOf: original), bytes)
+  }
+
+  private func openSelected(_ inbox: ManjianLocalFilesInbox, _ lease: String, _ file: URL,
+                            _ store: IPadOriginalFiles) async throws -> IPadOriginalFiles.OpenedFile {
+    let selection = try XCTUnwrap(inbox.selection(for: lease))
+    return try await complete { store.openSelection(path: file.path, selection: selection, completion: $0) }
+  }
+
   private func complete<Value>(
     _ operation: (@escaping (Result<Value, Error>) -> Void) -> Void
   ) async throws -> Value {

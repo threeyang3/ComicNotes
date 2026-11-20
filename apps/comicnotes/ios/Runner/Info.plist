@@ -4,11 +4,11 @@
 <dict>
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <key>CFBundleDevelopmentRegion</key><string>$(DEVELOPMENT_LANGUAGE)</string>
-  <key>CFBundleDisplayName</key><string>漫笺预览</string>
+  <key>CFBundleDisplayName</key><string>漫笺</string>
   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>comicnotes</string>
+  <key>CFBundleName</key><string>漫笺</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$(FLUTTER_BUILD_NAME)</string>
   <key>CFBundleSignature</key><string>????</string>

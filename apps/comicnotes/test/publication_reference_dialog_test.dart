@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/discovery/publication_search_candidate.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
@@ -96,11 +98,15 @@ void main() {
   testWidgets('an original count is preselected and saved with its basis', (
     tester,
   ) async {
+    final search = Completer<PublicationSearchResult>();
     final fixture = _Fixture(client: _ReportedCountClient());
+    fixture.service.pendingSearch = search.future;
     addTearDown(fixture.dispose);
     await _open(tester, fixture, size: const Size(880, 800));
     await tester.tap(find.text('关联出版来源…'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('正在搜索中文维基百科与萌娘百科…'), findsOneWidget);
     await tester.enterText(
       find.byType(TextField),
       'https://zh.wikipedia.org/wiki/測試作品',
@@ -108,6 +114,9 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('获取条目'));
     await tester.pumpAndSettle();
+    expect(fixture.service.searchToken?.isCancelled, isTrue);
+    search.complete(const PublicationSearchResult(candidates: []));
+    await tester.pump();
     expect(find.text('预览：12 卷'), findsOneWidget);
     expect(find.text('卷数依据：冊數 · 日本：12卷'), findsOneWidget);
     await tester.tap(find.text('确认并保存'));
@@ -120,6 +129,132 @@ void main() {
     expect(find.text('冊數 · 日本：12卷'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('search offers source-labelled candidates before extracting', (
+    tester,
+  ) async {
+    final fixture = _Fixture(client: _ReportedCountClient());
+    addTearDown(fixture.dispose);
+    fixture.store.applyMetadata('work', {
+      'id': 123,
+      'name': 'スキップとローファー',
+      'name_cn': '躍動青春',
+      'aliases': ['青春の跳躍', '跳跃和乐福鞋', ' '],
+    });
+    final wikipedia = Uri.https('zh.wikipedia.org', '/wiki/測試作品');
+    fixture.service.searchResult = PublicationSearchResult(
+      candidates: [
+        PublicationSearchCandidate(
+          source: PublicationSource.wikipedia,
+          title: '維基候選漫畫',
+          uri: wikipedia,
+          description: '日本漫畫',
+        ),
+        PublicationSearchCandidate(
+          source: PublicationSource.moegirl,
+          title: '萌娘候選漫畫',
+          uri: Uri.https('zh.moegirl.org.cn', '/測試作品'),
+        ),
+      ],
+    );
+
+    await _open(tester, fixture, size: const Size(360, 640));
+    await tester.tap(find.text('关联出版来源…'));
+    await tester.pumpAndSettle();
+    expect(fixture.service.searches.single, [
+      '跳跃和乐福鞋',
+      'スキップとローファー',
+      '躍動青春',
+      '青春の跳躍',
+    ]);
+    expect(find.text('中文维基百科 · 日本漫畫'), findsOneWidget);
+    expect(find.text('萌娘百科'), findsOneWidget);
+    expect(find.text('手动粘贴条目链接').hitTestable(), findsOneWidget);
+    expect(fixture.service.previewLinks, isEmpty);
+
+    await tester.tap(find.text('維基候選漫畫'));
+    await tester.pumpAndSettle();
+    expect(fixture.service.previewLinks, [wikipedia.toString()]);
+    expect(find.text('预览：12 卷'), findsOneWidget);
+    expect(fixture.service.reference('work'), isNull);
+
+    await tester.tap(find.text('确认并保存'));
+    await tester.pumpAndSettle();
+    expect(fixture.service.publicationVolumeCount('work'), 12);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a candidate can be selected while another source searches', (
+    tester,
+  ) async {
+    final search = Completer<PublicationSearchResult>();
+    final fixture = _Fixture(client: _ReportedCountClient());
+    fixture.service.pendingSearch = search.future;
+    addTearDown(fixture.dispose);
+    await _open(tester, fixture, size: const Size(360, 640));
+    await tester.tap(find.text('关联出版来源…'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final wikipedia = Uri.https('zh.wikipedia.org', '/wiki/測試作品');
+    fixture.service.searchProgress!(
+      PublicationSearchResult(
+        candidates: [
+          PublicationSearchCandidate(
+            source: PublicationSource.wikipedia,
+            title: '已找到維基條目',
+            uri: wikipedia,
+          ),
+        ],
+      ),
+    );
+    await tester.pump();
+    expect(find.text('仍在搜索其他出版条目…'), findsOneWidget);
+    expect(
+      find.byKey(ValueKey((PublicationSource.wikipedia, wikipedia))),
+      findsOneWidget,
+    );
+    expect(fixture.service.previewLinks, isEmpty);
+
+    await tester.tap(find.text('已找到維基條目'));
+    await tester.pumpAndSettle();
+    expect(fixture.service.searchToken?.isCancelled, isTrue);
+    expect(fixture.service.previewLinks, [wikipedia.toString()]);
+    expect(find.text('预览：12 卷'), findsOneWidget);
+    search.complete(const PublicationSearchResult(candidates: []));
+    await tester.pump();
+    expect(find.text('预览：12 卷'), findsOneWidget);
+    expect(fixture.service.reference('work'), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'search is offered when replacing a source and skipped for reconfirmation',
+    (tester) async {
+      final fixture = _Fixture()..saveReference();
+      addTearDown(fixture.dispose);
+      await _open(tester, fixture, size: const Size(880, 800));
+      expect(fixture.service.searches, isEmpty);
+
+      await tester.tap(find.byTooltip('来源管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('重新确认…'));
+      await tester.pumpAndSettle();
+      expect(find.text('重新确认出版来源'), findsOneWidget);
+      expect(find.text('获取条目'), findsOneWidget);
+      expect(fixture.service.searches, isEmpty);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('来源管理'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('改选来源…'));
+      await tester.pumpAndSettle();
+      expect(find.text('改选出版来源'), findsOneWidget);
+      expect(fixture.service.searches.single, ['跳跃和乐福鞋', 'スキップとローファー']);
+      expect(fixture.service.reference('work')?.page.pageId, 42);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final compact in [false, true]) {
     testWidgets(
@@ -337,7 +472,11 @@ class _Fixture {
     catalog = SqliteLibraryCatalog(db);
     catalog.add(
       LibraryEntry(
-        series: Series(id: const SeriesId('work'), title: '跳跃和乐福鞋'),
+        series: Series(
+          id: const SeriesId('work'),
+          title: '跳跃和乐福鞋',
+          originalTitle: 'スキップとローファー',
+        ),
         publication: const Publication(
           id: PublicationId('volume'),
           seriesId: SeriesId('work'),
@@ -350,7 +489,7 @@ class _Fixture {
         ),
       ),
     );
-    service = WikipediaPublicationService(
+    service = _FixturePublicationService(
       db,
       client: client,
       now: () => DateTime.utc(2026, 11, 8),
@@ -371,7 +510,7 @@ class _Fixture {
 
   final db = sqlite3.openInMemory();
   late final SqliteLibraryCatalog catalog;
-  late final WikipediaPublicationService service;
+  late final _FixturePublicationService service;
   late final DiscoveryStore store;
   late final ComicDiscovery model;
 
@@ -426,7 +565,51 @@ class _Fixture {
   }
 }
 
+class _FixturePublicationService extends WikipediaPublicationService {
+  _FixturePublicationService(super.database, {super.client, super.now});
+
+  final searches = <List<String>>[];
+  final previewLinks = <String>[];
+  PublicationSearchResult searchResult = const PublicationSearchResult(
+    candidates: [],
+  );
+  Future<PublicationSearchResult>? pendingSearch;
+  CancellationToken? searchToken;
+  void Function(PublicationSearchResult)? searchProgress;
+
+  @override
+  Future<PublicationSearchResult> searchCandidates(
+    Iterable<String> names, {
+    CancellationToken? cancellation,
+    void Function(PublicationSearchResult)? onProgress,
+  }) async {
+    searches.add(names.toList());
+    searchToken = cancellation;
+    searchProgress = onProgress;
+    final pending = pendingSearch;
+    return pending == null
+        ? searchResult
+        : cancellation?.wait(pending) ?? pending;
+  }
+
+  @override
+  Future<WikipediaPublicationPreview> preview(
+    String link, {
+    CancellationToken? cancellation,
+    WikipediaPublicationReference? previous,
+  }) {
+    previewLinks.add(link);
+    return super.preview(link, cancellation: cancellation, previous: previous);
+  }
+}
+
 class _ReportedCountClient implements WikipediaPublicationClient {
+  @override
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) async => [];
+
   @override
   Future<WikipediaPage> fetch({
     String? link,

@@ -40,9 +40,20 @@ final class IPadOriginalFiles {
     String locator, {
     CancellationToken? cancellation,
   }) async {
-    final scope = await _acquire(locator, cancellation);
-    return IPadOriginalDataSource._(this, scope.path, scope.lease, scope.size);
+    cancellation?.throwIfCancelled();
+    if (!_locator.hasMatch(locator)) throw _failure(_unavailable);
+    return _acquire('openOriginalReference', locator, cancellation);
   }
+
+  /// Open one in-place picker item for the lifetime of a reading session.
+  Future<IPadOriginalDataSource> openSelection(
+    String path,
+    String selectionLease, {
+    CancellationToken? cancellation,
+  }) => _acquire('openOriginalSelection', {
+    'path': path,
+    'lease': selectionLease,
+  }, cancellation);
 
   Future<bool> isReadable(String locator) async {
     try {
@@ -80,27 +91,23 @@ final class IPadOriginalFiles {
     Future<T> Function(String) action, {
     CancellationToken? cancellation,
   }) async {
-    final scope = await _acquire(locator, cancellation);
+    final scope = await openReference(locator, cancellation: cancellation);
     try {
-      final result = await action(scope.path);
+      final result = await action(scope.identifier);
       cancellation?.throwIfCancelled();
       return result;
     } finally {
-      await _release(scope.lease);
+      await scope.close();
     }
   }
 
-  Future<({String path, String lease, int size})> _acquire(
-    String locator,
+  Future<IPadOriginalDataSource> _acquire(
+    String method,
+    Object args,
     CancellationToken? cancellation,
   ) async {
     cancellation?.throwIfCancelled();
-    if (!_locator.hasMatch(locator)) throw _failure(_unavailable);
-    final value = await _invoke(
-      'openOriginalReference',
-      locator,
-      message: _unavailable,
-    );
+    final value = await _invoke(method, args, message: _unavailable);
     final lease = switch (value) {
       {'lease': final String id} when id.isNotEmpty => id,
       _ => null,
@@ -112,7 +119,7 @@ final class IPadOriginalFiles {
               path.startsWith('/') &&
               !path.contains('\u0000') &&
               size >= 0) {
-        return (path: path, lease: lease, size: size);
+        return IPadOriginalDataSource._(this, path, lease, size);
       }
       throw _failure(_unavailable);
     } catch (_) {

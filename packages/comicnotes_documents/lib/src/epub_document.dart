@@ -408,9 +408,54 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     return text == null || text.isEmpty ? null : text;
   }
 
+  final metas = (metadata?.childElements ?? const <XmlElement>[])
+      .where((element) => element.name.local == 'meta')
+      .toList();
+  String? refined(String? id, String property) => id == null
+      ? null
+      : value(
+          metas
+              .where(
+                (meta) =>
+                    meta.getAttribute('refines') == '#$id' &&
+                    meta.getAttribute('property') == property,
+              )
+              .firstOrNull,
+        );
+  String? calibre(String field) => metas
+      .where((meta) => meta.getAttribute('name') == 'calibre:$field')
+      .map((meta) => meta.getAttribute('content')?.trim())
+      .whereType<String>()
+      .where((text) => text.isNotEmpty)
+      .firstOrNull;
+  final mainTitle = fields('title')
+      .where(
+        (element) =>
+            refined(element.getAttribute('id'), 'title-type') == 'main',
+      )
+      .firstOrNull;
+  final title =
+      value(mainTitle) ?? fields('title').map(value).nonNulls.firstOrNull;
+  final collection = metas
+      .where(
+        (meta) =>
+            meta.getAttribute('property') == 'belongs-to-collection' &&
+            refined(meta.getAttribute('id'), 'collection-type') == 'series' &&
+            value(meta) != null,
+      )
+      .singleOrNull;
+  final series = value(collection) ?? calibre('series');
+  final position = collection != null
+      ? refined(collection.getAttribute('id'), 'group-position')
+      : series == null
+      ? null
+      : calibre('series_index');
+  final number = RegExp(
+    r'^(\d+)(?:\.0+)?$',
+  ).firstMatch(position ?? '')?.group(1);
   final roles = {
-    for (final meta in metadata?.childElements ?? const <XmlElement>[])
-      if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
+    for (final meta in metas)
+      if (meta.getAttribute('property') == 'role')
         if (meta.getAttribute('refines') case final String target)
           target: meta.innerText.trim().toLowerCase(),
   };
@@ -435,13 +480,18 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
   final language = fields(
     'language',
   ).map(value).whereType<String>().firstOrNull;
-  if (writer.isEmpty &&
+  if (title == null &&
+      series == null &&
+      writer.isEmpty &&
       publisher == null &&
       language == null &&
       chapters.isEmpty) {
     return null;
   }
   return ComicInfo(
+    title: title,
+    series: series,
+    number: number,
     writer: writer.isEmpty ? null : writer,
     publisher: publisher,
     languageIso: language,

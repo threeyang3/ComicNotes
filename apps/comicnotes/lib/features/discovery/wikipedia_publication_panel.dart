@@ -1,3 +1,4 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
@@ -5,6 +6,8 @@ import 'package:flutter/services.dart';
 
 import 'comic_discovery.dart';
 import 'moegirl_publication_link.dart';
+import 'publication_search_candidate.dart';
+import 'series_metadata.dart';
 import 'series_metadata_panel.dart';
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
@@ -58,7 +61,7 @@ Future<void> showSeriesPublicationReferenceDialog(
         child: ListenableBuilder(
           listenable: model,
           builder: (context, _) {
-            final hasBangumi = model.store.metadataRecord(seriesId) != null;
+            final bangumiData = model.store.metadata(seriesId);
             final hasMoegirl =
                 service != null &&
                 (service.reference(seriesId)?.page.source !=
@@ -71,13 +74,17 @@ Future<void> showSeriesPublicationReferenceDialog(
                   _PublicationSourcePanel(
                     service: service,
                     seriesId: seriesId,
+                    searchNames: _publicationSearchNames(
+                      model.catalog.findSeries(SeriesId(seriesId)),
+                      bangumiData == null ? null : SeriesMetadata(bangumiData),
+                    ),
                     onChanged: model.changed,
                   )
                 else
                   const _PublicationEmptyState(),
-                if (hasBangumi || hasMoegirl) ...[
+                if (bangumiData != null || hasMoegirl) ...[
                   const SizedBox(height: 12),
-                  if (hasBangumi)
+                  if (bangumiData != null)
                     SeriesPublicationReferenceDetails(
                       model: model,
                       seriesId: seriesId,
@@ -107,6 +114,21 @@ Future<void> showSeriesPublicationReferenceDialog(
     );
   },
 );
+
+List<String> _publicationSearchNames(Series? series, SeriesMetadata? metadata) {
+  final names = <String, String>{};
+  for (final name in [
+    ?series?.title,
+    ?series?.originalTitle,
+    if (metadata != null) ...metadata.names,
+  ]) {
+    final trimmed = name.trim();
+    if (trimmed.isNotEmpty) {
+      names.putIfAbsent(trimmed.toLowerCase(), () => trimmed);
+    }
+  }
+  return names.values.toList();
+}
 
 class _PublicationEmptyState extends StatelessWidget {
   const _PublicationEmptyState({this.onAssociate});
@@ -210,11 +232,13 @@ class _PublicationSourcePanel extends StatefulWidget {
   const _PublicationSourcePanel({
     required this.service,
     required this.seriesId,
+    required this.searchNames,
     required this.onChanged,
   });
 
   final WikipediaPublicationService service;
   final String seriesId;
+  final List<String> searchNames;
   final VoidCallback onChanged;
 
   @override
@@ -250,6 +274,7 @@ class _PublicationSourcePanelState extends State<_PublicationSourcePanel> {
         previous: previous,
         chooseSource: chooseSource || previous == null,
         moegirlLink: widget.service.moegirlLink(widget.seriesId),
+        searchNames: widget.searchNames,
       ),
     );
     if (!mounted) return;
@@ -905,12 +930,14 @@ class _PublicationAssociationDialog extends StatefulWidget {
     required this.previous,
     required this.chooseSource,
     required this.moegirlLink,
+    required this.searchNames,
   });
 
   final WikipediaPublicationService service;
   final WikipediaPublicationReference? previous;
   final bool chooseSource;
   final Uri? moegirlLink;
+  final List<String> searchNames;
 
   @override
   State<_PublicationAssociationDialog> createState() =>
@@ -929,11 +956,55 @@ class _PublicationAssociationDialogState
   };
   late final _link = TextEditingController(text: _initialLink(_source));
   final _userLabel = TextEditingController();
+  CancellationController? _searchRequest;
+  PublicationSearchResult? _searchResult;
+  bool _searchComplete = false;
+  bool _manual = false;
   CancellationController? _request;
   WikipediaPublicationPreview? _preview;
   WikipediaPublicationRange? _range;
   String? _error;
   Uri? _original;
+
+  bool get _canSearch => widget.chooseSource && widget.searchNames.isNotEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    if (_canSearch) _search();
+  }
+
+  Future<void> _search() async {
+    if (_searchRequest != null || _request != null) return;
+    final request = CancellationController();
+    setState(() {
+      _searchRequest = request;
+      _searchResult = null;
+      _searchComplete = false;
+    });
+    PublicationSearchResult result;
+    try {
+      result = await widget.service.searchCandidates(
+        widget.searchNames,
+        cancellation: request.token,
+        onProgress: (snapshot) {
+          if (!mounted || _searchRequest != request) return;
+          setState(() => _searchResult = snapshot);
+        },
+      );
+    } catch (_) {
+      result = PublicationSearchResult(
+        candidates: const [],
+        unavailableSources: PublicationSource.values.toSet(),
+      );
+    }
+    if (!mounted || _searchRequest != request) return;
+    setState(() {
+      _searchRequest = null;
+      _searchResult = result;
+      _searchComplete = true;
+    });
+  }
 
   String? _initialLink(PublicationSource source) {
     final previous = widget.previous;
@@ -955,23 +1026,33 @@ class _PublicationAssociationDialogState
 
   @override
   void dispose() {
+    _searchRequest?.cancel();
     _request?.cancel();
     _link.dispose();
     _userLabel.dispose();
     super.dispose();
   }
 
-  Future<void> _fetch() async {
-    final link = _link.text.trim();
+  Future<void> _fetch({PublicationSearchCandidate? candidate}) async {
+    final link = candidate?.uri.toString() ?? _link.text.trim();
     if (link.isEmpty || _request != null) return;
-    final article = _articleUri(link, _source);
+    final source = candidate?.source ?? _source;
+    final article = _articleUri(link, source);
     if (article == null) {
-      setState(() => _error = '请输入${_source.label}的官方条目链接。');
+      setState(() => _error = '请输入${source.label}的官方条目链接。');
       return;
     }
+    _searchRequest?.cancel();
     final request = CancellationController();
     setState(() {
+      _searchRequest = null;
       _request = request;
+      if (candidate != null) {
+        _source = source;
+        _link.text = link;
+      } else {
+        _manual = true;
+      }
       _clearPreview();
     });
     WikipediaPublicationPreview? preview;
@@ -981,7 +1062,7 @@ class _PublicationAssociationDialogState
       final previous = widget.previous;
       preview =
           previous != null &&
-              previous.page.source == _source &&
+              previous.page.source == source &&
               link == previous.page.uri.toString()
           ? await widget.service.reconfirm(
               previous,
@@ -993,7 +1074,7 @@ class _PublicationAssociationDialogState
               cancellation: request.token,
             );
     } catch (failure) {
-      error = _failureMessage(failure, '无法获取${_source.label}条目，请稍后重试。');
+      error = _failureMessage(failure, '无法获取${source.label}条目，请稍后重试。');
       original = article;
     }
     if (!mounted || _request != request) return;
@@ -1033,6 +1114,69 @@ class _PublicationAssociationDialogState
     }
   }
 
+  Widget _candidateList(BuildContext context) {
+    final result = _searchResult;
+    final searching = _searchRequest != null;
+    if (result == null && !searching) {
+      return TextButton(
+        onPressed: _request == null ? _search : null,
+        child: const Text('搜索出版条目'),
+      );
+    }
+    final candidates =
+        result?.candidates ?? const <PublicationSearchCandidate>[];
+    final unavailable =
+        result?.unavailableSources ?? const <PublicationSource>{};
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (searching) ...[
+          Text(candidates.isEmpty ? '正在搜索中文维基百科与萌娘百科…' : '仍在搜索其他出版条目…'),
+          const SizedBox(height: 8),
+          const LinearProgressIndicator(minHeight: 2),
+          const SizedBox(height: 12),
+        ],
+        if (candidates.isNotEmpty) ...[
+          Text('选择出版条目', style: Theme.of(context).textTheme.titleSmall),
+          for (final candidate in candidates)
+            ListTile(
+              key: ValueKey((candidate.source, candidate.uri)),
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                candidate.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  candidate.source.label,
+                  if (candidate.description case final description?
+                      when description.trim().isNotEmpty)
+                    description,
+                ].join(' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: const Icon(CupertinoIcons.chevron_forward, size: 16),
+              onTap: _request == null
+                  ? () => _fetch(candidate: candidate)
+                  : null,
+            ),
+        ] else if (_searchComplete &&
+            unavailable.length < PublicationSource.values.length)
+          const Text('未找到候选条目。'),
+        if (unavailable.isNotEmpty)
+          Text('${unavailable.map((source) => source.label).join('、')}搜索暂不可用。'),
+        if (!searching && (!_searchComplete || unavailable.isNotEmpty))
+          TextButton(
+            onPressed: _request == null ? _search : null,
+            child: Text(_searchComplete ? '重新搜索' : '搜索其他条目'),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final preview = _preview;
@@ -1042,6 +1186,8 @@ class _PublicationAssociationDialogState
     final keepPrevious =
         preview != null && ranges.isEmpty && previous?.range != null;
     final range = _range;
+    final candidates = _searchResult?.candidates;
+    final showManual = !_canSearch || _manual || candidates?.isEmpty != false;
     return CNDialog(
       title: Text(
         previous == null
@@ -1056,8 +1202,21 @@ class _PublicationAssociationDialogState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (widget.chooseSource)
+            if (_canSearch && preview == null && !showManual)
+              TextButton(
+                onPressed: _request != null
+                    ? null
+                    : () => setState(() => _manual = true),
+                child: const Text('手动粘贴条目链接'),
+              ),
+            if (_canSearch && preview != null)
+              TextButton(
+                onPressed: () => setState(_clearPreview),
+                child: const Text('改选条目'),
+              ),
+            if (showManual && widget.chooseSource)
               CNDropdownButtonFormField<PublicationSource>(
+                key: ValueKey(_source),
                 initialValue: _source,
                 decoration: const InputDecoration(labelText: '出版来源'),
                 items: [
@@ -1069,28 +1228,38 @@ class _PublicationAssociationDialogState
                     : (source) {
                         if (source == null || source == _source) return;
                         setState(() {
+                          _manual = true;
                           _source = source;
                           _link.text = _initialLink(source) ?? '';
                           _clearPreview();
                         });
                       },
               ),
-            TextField(
-              controller: _link,
-              autofocus: previous == null,
-              readOnly: _request != null,
-              keyboardType: TextInputType.url,
-              decoration: InputDecoration(labelText: '${_source.label}条目链接'),
-              onSubmitted: (_) => _fetch(),
-              onChanged: (_) => setState(_clearPreview),
-            ),
+            if (showManual)
+              TextField(
+                controller: _link,
+                readOnly: _request != null,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(labelText: '${_source.label}条目链接'),
+                onSubmitted: (_) => _fetch(),
+                onTap: () => _manual = true,
+                onChanged: (_) => setState(() {
+                  _manual = true;
+                  _clearPreview();
+                }),
+              ),
             if (previous != null) const Text('确认保存后才会替换当前出版参考。'),
-            TextButton(
-              onPressed: _request != null || _link.text.trim().isEmpty
-                  ? null
-                  : _fetch,
-              child: const Text('获取条目'),
-            ),
+            if (showManual)
+              TextButton(
+                onPressed: _request != null || _link.text.trim().isEmpty
+                    ? null
+                    : _fetch,
+                child: const Text('获取条目'),
+              ),
+            if (_canSearch && preview == null) ...[
+              const SizedBox(height: 8),
+              _candidateList(context),
+            ],
             if (_request != null) const LinearProgressIndicator(minHeight: 2),
             if (_error case final error?)
               Text(
