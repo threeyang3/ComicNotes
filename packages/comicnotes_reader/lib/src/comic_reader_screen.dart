@@ -1502,71 +1502,108 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
+  bool _navigatorDocumentIsCurrent(ComicDocument document) =>
+      mounted &&
+      !_leavingReader &&
+      !_volumeBusy &&
+      identical(widget.document, document);
+
+  List<ComicChapter> _navigatorChapters(ComicDocument document) =>
+      widget.chapterProvider?.call() ??
+      document.embeddedComicInfo?.chapters ??
+      const [];
+
+  static const _chaptersLoading = '正在加载章节目录…';
+  static const _chaptersUnavailable = '暂时无法加载章节目录';
+
+  Future<List<ComicChapter>?> _loadNavigatorChapters(
+    ComicDocument document,
+  ) async {
+    try {
+      await document.loadComicInfo();
+      return _navigatorDocumentIsCurrent(document)
+          ? _navigatorChapters(document)
+          : null;
+    } on SourceException {
+      return null;
+    }
+  }
+
   Future<void> _openNavigator() async {
     if (_navigatorOpening || _leavingReader || _volumeBusy) return;
     final document = widget.document;
-    if (document.hasDeferredComicInfo) {
-      _navigatorOpening = true;
-      try {
-        await document.loadComicInfo();
-      } on SourceException {
-        // A revoked source must not open navigation for the old session.
-        return;
-      } finally {
-        _navigatorOpening = false;
-      }
-    }
-    if (!mounted ||
-        _leavingReader ||
-        _volumeBusy ||
-        !identical(widget.document, document)) {
-      return;
-    }
-    await _showNavigator();
-  }
-
-  Future<void> _showNavigator() async {
     final annotations =
         widget.navigatorAnnotations?.call() ?? _currentNavigatorAnnotations();
-    final visiblePages = _pagesFor(_page).map(_pageIdAt).toSet();
-    final target = CNNativeForms.available
-        ? await _nativeNavigator(annotations, visiblePages)
-        : await _showReaderDialog<Object>(
-            (_) => ReaderNavigator(
-              document: widget.document,
-              page: _page,
-              annotations: annotations,
-              visiblePages: visiblePages,
-              chapters: widget.chapterProvider?.call(),
-              canEditDocument: widget.onEditDocument != null,
-            ),
-          );
-    if (!mounted || _leavingReader || _volumeBusy) return;
+    final page = _page;
+    final visiblePages = _pagesFor(page).map(_pageIdAt).toSet();
+    final chapters = _navigatorChapters(document);
+    final deferredChapters = document.hasDeferredComicInfo
+        ? _loadNavigatorChapters(document)
+        : null;
+    final canEditDocument = widget.onEditDocument != null;
+    Widget navigator(List<ComicChapter> entries, {String? chaptersStatus}) =>
+        ReaderNavigator(
+          document: document,
+          page: page,
+          annotations: annotations,
+          visiblePages: visiblePages,
+          chapters: entries,
+          chaptersStatus: chaptersStatus,
+          canEditDocument: canEditDocument,
+        );
+
+    final Object? target;
+    _navigatorOpening = true;
+    try {
+      target = CNNativeForms.available
+          ? await _nativeNavigator(
+              annotations,
+              visiblePages,
+              chapters,
+              deferredChapters,
+            )
+          : await _showReaderDialog<Object>((_) {
+              if (deferredChapters == null) return navigator(chapters);
+              return FutureBuilder<List<ComicChapter>?>(
+                future: deferredChapters,
+                builder: (_, snapshot) => navigator(
+                  snapshot.data ?? chapters,
+                  chaptersStatus:
+                      snapshot.connectionState != ConnectionState.done
+                      ? _chaptersLoading
+                      : snapshot.data == null
+                      ? _chaptersUnavailable
+                      : null,
+                ),
+              );
+            });
+    } finally {
+      _navigatorOpening = false;
+    }
+    if (!_navigatorDocumentIsCurrent(document)) return;
     if (target == ReaderNavigatorAction.editDocument) {
       await _editDocument();
       return;
     }
-    if (target is Annotation) {
+    if (target case final Annotation annotation) {
       final reveal = widget.onRevealAnnotation;
       final ReaderAnnotationDestination? destination;
       if (reveal != null) {
-        destination = await reveal(target);
+        destination = await reveal(annotation);
       } else {
         final page = widget.onNavigateToAnnotation != null
-            ? await widget.onNavigateToAnnotation!(target)
+            ? await widget.onNavigateToAnnotation!(annotation)
             : annotations
-                  .where((item) => item.annotation.id == target.id)
+                  .where((item) => item.annotation.id == annotation.id)
                   .firstOrNull
                   ?.pageIndex;
-        destination = page == null ? null : (page: page, annotation: target);
+        destination = page == null
+            ? null
+            : (page: page, annotation: annotation);
       }
-      if (!mounted || _leavingReader || _volumeBusy || destination == null) {
-        return;
-      }
+      if (!_navigatorDocumentIsCurrent(document) || destination == null) return;
       _revealNavigatorDestination(destination);
-    } else if (target is int &&
-        target >= 0 &&
-        target < widget.document.pageCount) {
+    } else if (target is int && target >= 0 && target < document.pageCount) {
       _setPage(target);
       _focusNode.requestFocus();
     }
@@ -1928,11 +1965,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<Object?> _nativeNavigator(
     List<ReaderNavigatorAnnotation> annotations,
     Set<PageId> visiblePages,
+    List<ComicChapter> chapters,
+    Future<List<ComicChapter>?>? deferredChapters,
   ) async {
-    final chapters =
-        widget.chapterProvider?.call() ??
-        widget.document.embeddedComicInfo?.chapters ??
-        const [];
+    final document = widget.document;
+    List<Map<String, Object?>> chapterRows(List<ComicChapter> entries) => [
+      for (final chapter in entries)
+        {'title': chapter.title, 'page': chapter.pageIndex},
+    ];
     final notes = <Map<String, Object?>>[];
     final bookmarks = <Map<String, Object?>>[];
     final rowById = <AnnotationId, Map<String, Object?>>{};
@@ -1963,10 +2003,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           'type': 'navigator',
           'currentPage': _page,
           'pageCount': widget.document.pageCount,
-          'chapters': [
-            for (final chapter in chapters)
-              {'title': chapter.title, 'page': chapter.pageIndex},
-          ],
+          'chapters': chapterRows(chapters),
+          if (deferredChapters != null) 'chaptersStatus': _chaptersLoading,
           'notes': notes,
           'bookmarks': bookmarks,
           'initialNoteScope': scopes.initialScope.index,
@@ -1987,7 +2025,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ],
       onAction: (_, _) async {},
     );
-    final result = await _showNativePanel(panel);
+    final selection = _showNativePanel(panel);
+    if (deferredChapters != null) {
+      unawaited(
+        deferredChapters.then((loaded) async {
+          if (!_navigatorDocumentIsCurrent(document)) return;
+          await panel.update([
+            {
+              ...panel.items.single,
+              'chapters': chapterRows(loaded ?? chapters),
+              'chaptersStatus': loaded == null ? _chaptersUnavailable : null,
+            },
+          ]);
+        }),
+      );
+    }
+    final result = await selection;
     if (result == null) return null;
     if (result == _nativeEditorialDestination) {
       return ReaderNavigatorAction.editDocument;

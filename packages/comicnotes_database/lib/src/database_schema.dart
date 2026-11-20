@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'schema_v31.dart' as legacy;
 import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 42;
+const comicNotesSchemaVersion = 43;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -317,6 +317,15 @@ void migrateComicNotesDatabase(Database database) {
         ON epub_reader_position_changes(change_order)''',
       );
       createSeriesBrowseRevisions(database);
+    });
+    version = 42;
+  }
+  if (version == 42) {
+    _migrate(database, 43, () {
+      database.execute(
+        'CREATE INDEX IF NOT EXISTS shelf_series_by_series ON shelf_series(series_id,shelf_id)',
+      );
+      createShelfBrowseRevision(database);
     });
   }
 }

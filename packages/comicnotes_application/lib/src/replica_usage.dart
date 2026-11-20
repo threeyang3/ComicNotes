@@ -36,6 +36,7 @@ class LeasedDocument
         ComicPresentation,
         ComicInfoDocument,
         DeferredComicInfoDocument,
+        ComicReadShutdown,
         CancellableComicPageReads,
         EpubResourceDocument {
   LeasedDocument(
@@ -88,10 +89,16 @@ class LeasedDocument
   @override
   Future<Uint8List> readPage(int i) => inner.readPage(i);
   @override
+  void stopPendingReads() => inner.stopPendingReads();
+  @override
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     try {
-      await inner.close();
+      try {
+        stopPendingReads();
+      } finally {
+        await inner.close();
+      }
     } finally {
       release();
     }

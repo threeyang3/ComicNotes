@@ -64,15 +64,22 @@ class SqliteLibraryCatalog
     SeriesId series,
     void Function() onChanged,
   ) {
-    final row = _database.select(
-      'SELECT rowid, revision FROM series_browse_revisions WHERE series_id=?',
-      [series.value],
-    ).firstOrNull;
+    final row = _database
+        .select(
+          '''SELECT series.rowid AS series_rowid, series.revision AS series_revision,
+                shelf.revision AS shelf_revision
+           FROM shelf_browse_revision shelf
+           LEFT JOIN series_browse_revisions series ON series.series_id=?
+           WHERE shelf.singleton=1''',
+          [series.value],
+        )
+        .single;
     return LibraryBrowseObserver(
       _database,
       onChanged,
-      seriesRowId: row?['rowid'] as int?,
-      seriesStamp: row?['revision'] as int?,
+      seriesRowId: row['series_rowid'] as int?,
+      seriesStamp: row['series_revision'] as int?,
+      shelfStamp: row['shelf_revision'] as int,
     );
   }
 
@@ -1206,6 +1213,15 @@ class SqliteLibraryCatalog
     ))
       _seriesFromRow(row),
   ];
+
+  @override
+  Set<ShelfId> shelfIdsForSeries(SeriesId seriesId) => {
+    for (final row in _database.select(
+      'SELECT shelf_id FROM shelf_series WHERE series_id=?',
+      [seriesId.value],
+    ))
+      ShelfId(row['shelf_id'] as String),
+  };
 
   static Series _seriesFromRow(Row row) => Series(
     id: SeriesId(row['id'] as String),

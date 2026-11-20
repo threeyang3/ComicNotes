@@ -9,6 +9,7 @@ class SessionDocument
         ComicPresentation,
         ComicInfoDocument,
         DeferredComicInfoDocument,
+        ComicReadShutdown,
         CancellableComicPageReads,
         EpubResourceDocument {
   SessionDocument(this.inner, this.session);
@@ -53,6 +54,8 @@ class SessionDocument
   @override
   Future<Uint8List> readPage(int index) =>
       session.protect(() => inner.readPage(index));
+  @override
+  void stopPendingReads() => inner.stopPendingReads();
   @override
   Future<void> close() async => await inner.close();
 }

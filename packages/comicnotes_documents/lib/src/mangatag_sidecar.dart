@@ -159,6 +159,7 @@ class _MangaTagDocument extends ComicDocument
         ComicPresentation,
         ComicInfoDocument,
         EpubResourceDocument,
+        ComicReadShutdown,
         CancellableComicPageReads {
   _MangaTagDocument(this._inner, this.embeddedComicInfo);
 
@@ -187,6 +188,8 @@ class _MangaTagDocument extends ComicDocument
   bool get rightToLeft => _inner.prefersRightToLeft;
   @override
   Future<Uint8List> readCover() => _inner.coverBytes();
+  @override
+  void stopPendingReads() => _inner.stopPendingReads();
   @override
   FutureOr<void> close() => _inner.close();
 }

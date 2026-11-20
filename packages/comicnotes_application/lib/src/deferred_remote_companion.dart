@@ -177,9 +177,12 @@ final class DeferredRemoteCompanion extends LeasedDocument {
   }
 
   @override
-  Future<void> close() {
-    _lifetime.cancel();
-    _detach();
-    return super.close();
+  void stopPendingReads() {
+    try {
+      _lifetime.cancel();
+    } finally {
+      _detach();
+      super.stopPendingReads();
+    }
   }
 }

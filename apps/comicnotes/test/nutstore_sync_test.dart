@@ -266,80 +266,114 @@ void main() {
     );
   }
 
-  test('a failed chunk publication keeps the previous personal head', () async {
-    final temp = await Directory.systemTemp.createTemp('personal-chunks-');
-    addTearDown(() => temp.delete(recursive: true));
-    final dav = await _DavFixture.start();
-    SqlitePersonalDataStore attach(
-      Database db,
-      NutstoreSyncController controller, {
-      int maximum = SqlitePersonalDataStore.maximumRecords,
-    }) {
-      final journal = SqlitePersonalDataStore(
-        db,
-        maximumStoredVersions: maximum,
-      );
-      journal.registerKind(
-        'vocabulary',
-        validate: (_, _) {},
-        project: (_, _) {},
-      );
-      controller.attachPersonalData(PersonalDataSyncData(journal));
-      controller.setPollingPaused(true);
-      addTearDown(() async {
-        controller.attachPersonalData(null);
-        await journal.dispose();
-      });
-      return journal;
-    }
+  for (final incremental in [false, true]) {
+    test(
+      'failed chunks preserve the head and retry publishes a bare V3 pointer '
+      '(incremental=$incremental)',
+      () async {
+        final directory = incremental ? _incrementalDirectory : _directory;
+        final temp = await Directory.systemTemp.createTemp('personal-chunks-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        SqlitePersonalDataStore attach(
+          Database db,
+          NutstoreSyncController controller, {
+          int maximum = SqlitePersonalDataStore.maximumRecords,
+        }) {
+          final journal = SqlitePersonalDataStore(
+            db,
+            maximumStoredVersions: maximum,
+          );
+          journal.registerKind(
+            'vocabulary',
+            validate: (_, _) {},
+            project: (_, _) {},
+          );
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          controller.setPollingPaused(true);
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            await journal.dispose();
+          });
+          return journal;
+        }
 
-    late final SqlitePersonalDataStore sender;
-    final a = _device(
-      temp,
-      dav.endpoint,
-      'personal-chunks-a',
-      onOpened: (db, controller) => sender = attach(db, controller),
-    );
-    sender.write('vocabulary', 'old', null);
-    await a.chooseFolder(const SourceId('personal-chunks-a'), _target);
-    final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
-    final oldManifest = dav.files['$_directory$ownName']!;
-    for (var i = 0; i < 26; i++) {
-      sender.write('vocabulary', 'word-$i', {'human': '日' * 110000});
-    }
-    final planned = a.personalData!.encodePublication();
-    final lastChunk = planned.chunks.keys.last;
-    dav.failMoveOnce = '${_directory}personal-data-chunks/$lastChunk.json';
-    await a.syncNow();
-    expect(a.message, contains('可稍后重试'));
-    expect(dav.files['$_directory$ownName'], oldManifest);
-    expect(
-      dav.files.containsKey(
-        '${_directory}personal-data-chunks/$lastChunk.json',
-      ),
-      isFalse,
-    );
-    await a.syncNow();
-    expect(a.message, isNull);
-    expect(dav.files['$_directory$ownName'], planned.manifest);
-    expect(
-      dav.files['${_directory}personal-data-chunks/$lastChunk.json'],
-      planned.chunks[lastChunk],
-    );
+        late final SqlitePersonalDataStore sender;
+        final a = _device(
+          temp,
+          dav.endpoint,
+          'personal-chunks-a',
+          onOpened: (db, controller) => sender = attach(db, controller),
+        );
+        sender.write('vocabulary', 'old', null);
+        await a.chooseFolder(
+          const SourceId('personal-chunks-a'),
+          _target,
+          incremental: incremental,
+        );
+        final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+        final oldManifest = dav.files['$directory$ownName']!;
+        for (var i = 0; i < 26; i++) {
+          sender.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+        }
+        final objectDirectory =
+            '${directory}personal-data-objects/${a.target!.deviceId}/';
+        var successfulObjectMoves = 0;
+        dav.failMoveWhen = (target) =>
+            target.startsWith(objectDirectory) && successfulObjectMoves++ == 1;
+        await a.syncNow();
+        expect(a.message, contains('可稍后重试'));
+        expect(dav.files['$directory$ownName'], oldManifest);
+        final interruptedObjects = dav.files.keys
+            .where((path) => path.startsWith(objectDirectory))
+            .toSet();
+        expect(interruptedObjects, hasLength(1));
+        expect(interruptedObjects.single, isNot(contains('manjian-pending-')));
 
-    late final SqlitePersonalDataStore receiver;
-    final b = _device(
-      temp,
-      dav.endpoint,
-      'personal-chunks-b',
-      onOpened: (db, controller) =>
-          receiver = attach(db, controller, maximum: 1),
+        await a.syncNow();
+        expect(a.message, isNull);
+        final headBytes = dav.files['$directory$ownName']!;
+        final head = jsonDecode(utf8.decode(headBytes)) as Map;
+        expect(
+          dav.files['${directory}bases/${sha256.convert(headBytes)}.json'],
+          isNull,
+        );
+        expect(head['version'], 3);
+        expect(head['device'], ownName);
+        final descriptors = head['chunks'] as List;
+        expect(descriptors, hasLength(3));
+        for (final chunk in descriptors) {
+          final id = chunk['object'] as String;
+          final path = '$objectDirectory${id[0]}/$id.json';
+          final bytes = dav.files[path]!;
+          expect(bytes.length, chunk['bytes']);
+          expect(sha256.convert(bytes).toString(), chunk['sha256']);
+          expect(interruptedObjects, isNot(contains(path)));
+        }
+        expect(dav.files[interruptedObjects.single], isNotNull);
+        await a.syncNow();
+        expect(a.message, isNull);
+        expect(dav.files['$directory$ownName'], headBytes);
+
+        late final SqlitePersonalDataStore receiver;
+        final b = _device(
+          temp,
+          dav.endpoint,
+          'personal-chunks-b',
+          onOpened: (db, controller) =>
+              receiver = attach(db, controller, maximum: 1),
+        );
+        await b.chooseFolder(
+          const SourceId('personal-chunks-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(b.message, contains('超过同步容量'));
+        expect(receiver.allVersions(), isEmpty);
+        expect(sender.selected('vocabulary', 'old')!.deleted, isTrue);
+      },
     );
-    await b.chooseFolder(const SourceId('personal-chunks-b'), _target);
-    expect(b.message, contains('超过同步容量'));
-    expect(receiver.allVersions(), isEmpty);
-    expect(sender.selected('vocabulary', 'old')!.deleted, isTrue);
-  });
+  }
 
   test(
     'personal reading checkpoints batch separately from manual edits',
@@ -3752,6 +3786,7 @@ final class _DavFixture {
   String? failPutOnce;
   String? forbiddenPath;
   String? failMoveOnce;
+  bool Function(String)? failMoveWhen;
   bool listingTags = false, responseTags = false;
   final transfers = <({String method, String path, int bytes})>[];
 
@@ -3813,6 +3848,14 @@ final class _DavFixture {
         }
         final entries = [
           _row(path),
+          if (request.headers.value('Depth') == '1')
+            for (final directory in directories)
+              if (directory != path &&
+                  directory.startsWith(path) &&
+                  !directory
+                      .substring(path.length, directory.length - 1)
+                      .contains('/'))
+                _row(directory),
           if (request.headers.value('Depth') == '1')
             for (final file in files.entries)
               if (file.key.startsWith(path) &&
@@ -3881,8 +3924,9 @@ final class _DavFixture {
       case 'MOVE':
         final destination = Uri.parse(request.headers.value('Destination')!);
         final target = Uri.decodeComponent(destination.path);
-        if (target == failMoveOnce) {
+        if (target == failMoveOnce || (failMoveWhen?.call(target) ?? false)) {
           failMoveOnce = null;
+          failMoveWhen = null;
           response.statusCode = HttpStatus.serviceUnavailable;
           break;
         }

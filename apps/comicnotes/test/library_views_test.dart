@@ -5,6 +5,7 @@ import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/library_table.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_detail_screen.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
@@ -25,7 +26,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
-  testWidgets('series detail reuses committed summaries across UI updates', (
+  testWidgets('series detail reuses committed summaries and shelf membership', (
     tester,
   ) async {
     final db = sqlite3.openInMemory();
@@ -62,12 +63,13 @@ void main() {
     );
     // A complete related file lets the fixture also exercise document writes
     // made by background metadata preparation.
+    const unrelatedSeries = SeriesId('unrelated-detail');
     catalog.add(
       LibraryEntry(
-        series: Series(id: const SeriesId('unrelated-detail'), title: '后台作品'),
+        series: Series(id: unrelatedSeries, title: '后台作品'),
         publication: const Publication(
           id: PublicationId('unrelated-volume'),
-          seriesId: SeriesId('unrelated-detail'),
+          seriesId: unrelatedSeries,
           title: '第一卷',
         ),
         document: Document(
@@ -77,6 +79,20 @@ void main() {
         ),
       ),
     );
+    const selected = ShelfId('detail-selected');
+    const other = ShelfId('detail-other');
+    const empty = ShelfId('detail-empty');
+    catalog.saveShelf(
+      Shelf(id: selected, title: '当前书架'),
+      initialSeries: series.id,
+    );
+    catalog.saveShelf(
+      Shelf(id: other, title: '其他书架'),
+      initialSeries: unrelatedSeries,
+    );
+    catalog.saveShelf(Shelf(id: empty, title: '空书架'));
+    catalog.setSeriesOnShelf(selected, unrelatedSeries, true);
+
     await tester.pumpWidget(
       ComicNotesApp(
         catalog: catalog,
@@ -85,10 +101,22 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final listQueriesBeforeDetail = catalog.shelfListQueries;
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
     final initial = catalog.summaryQueries;
     expect(initial, 1);
+    expect(catalog.shelfListQueries - listQueriesBeforeDetail, 1);
+    expect(catalog.shelfMembershipQueries, 1);
+    expect(catalog.shelfMembershipRows, 1);
+    expect(catalog.fullShelfQueries, 0);
+    SeriesDetailScreen detail() =>
+        tester.widget(find.byType(SeriesDetailScreen));
+    expect(
+      detail().shelves.map((shelf) => shelf.id),
+      unorderedEquals([selected, other, empty]),
+    );
+    expect(detail().seriesShelves, {selected});
 
     for (final layout in SeriesVolumeCaptionLayout.values) {
       db.execute('UPDATE documents SET title=? WHERE id=?', [
@@ -100,18 +128,25 @@ void main() {
       await tester.pumpAndSettle();
     }
     expect(catalog.summaryQueries, initial);
+    expect(catalog.shelfMembershipQueries, 1);
+    expect(catalog.shelfMembershipRows, 1);
+    expect(catalog.fullShelfQueries, 0);
 
     db.execute('BEGIN');
     db.execute('UPDATE series SET title=? WHERE id=?', [
       '回滚名称',
       series.id.value,
     ]);
+    catalog.setSeriesOnShelf(other, series.id, true);
     preparations.schedule();
     await tester.pumpAndSettle();
+    expect(detail().seriesShelves, {selected});
     db.execute('ROLLBACK');
     await tester.pumpAndSettle();
     expect(find.text('回滚名称'), findsNothing);
     expect(catalog.summaryQueries, initial);
+    expect(detail().seriesShelves, {selected});
+    expect(catalog.shelfMembershipQueries, 1);
 
     db.execute('BEGIN');
     db.execute('UPDATE series SET title=? WHERE id=?', [
@@ -127,6 +162,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('新名称'), findsOneWidget);
     expect(catalog.summaryQueries, initial + 1);
+    expect(catalog.shelfMembershipQueries, 1);
+
+    // Include raw writes as used by organization sync and undo.
+    db.execute('BEGIN');
+    db.execute('INSERT INTO shelf_series (shelf_id, series_id) VALUES (?,?)', [
+      other.value,
+      series.id.value,
+    ]);
+    db.execute('UPDATE shelves SET title=? WHERE id=?', ['新书架名称', empty.value]);
+    await tester.pumpAndSettle();
+    expect(detail().seriesShelves, {selected});
+    db.execute('COMMIT');
+    await tester.pumpAndSettle();
+    expect(detail().seriesShelves, {selected, other});
+    expect(
+      detail().shelves.singleWhere((shelf) => shelf.id == empty).title,
+      '新书架名称',
+    );
+    expect(catalog.summaryQueries, initial + 1);
+    expect(catalog.shelfMembershipQueries, 2);
+    expect(catalog.shelfMembershipRows, 3);
+
+    catalog.deleteShelf(selected);
+    await tester.pumpAndSettle();
+    expect(detail().seriesShelves, {other});
+    expect(
+      detail().shelves.map((shelf) => shelf.id),
+      unorderedEquals([other, empty]),
+    );
+    expect(catalog.shelfMembershipQueries, 3);
+    expect(catalog.shelfMembershipRows, 4);
+    expect(catalog.fullShelfQueries, 0);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1062,10 +1129,34 @@ class _CountingSeriesCatalog extends SqliteLibraryCatalog {
   _CountingSeriesCatalog(super.database);
 
   int summaryQueries = 0;
+  int shelfListQueries = 0;
+  int shelfMembershipQueries = 0;
+  int shelfMembershipRows = 0;
+  int fullShelfQueries = 0;
 
   @override
   List<LibraryEntry> summariesForSeries(SeriesId id) {
     summaryQueries++;
     return super.summariesForSeries(id);
+  }
+
+  @override
+  List<Shelf> get shelves {
+    shelfListQueries++;
+    return super.shelves;
+  }
+
+  @override
+  Set<ShelfId> shelfIdsForSeries(SeriesId seriesId) {
+    shelfMembershipQueries++;
+    final ids = super.shelfIdsForSeries(seriesId);
+    shelfMembershipRows += ids.length;
+    return ids;
+  }
+
+  @override
+  List<Series> seriesOnShelf(ShelfId id) {
+    fullShelfQueries++;
+    return super.seriesOnShelf(id);
   }
 }

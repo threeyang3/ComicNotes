@@ -1,4 +1,4 @@
-import 'dart:developer' show Timeline;
+import 'dart:developer' show Timeline, log;
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -43,7 +43,7 @@ final class PersonalDataExchange {
     var candidate = PersonalDataSnapshot.empty();
     final names = listed.toSet();
     PersonalDataExchangeIssue? issue;
-    String? ownDigest;
+    VerifiedPersonalDataSnapshot? ownHead;
     var canPublish = true;
     void reject(String name, PersonalDataExchangeIssue reason) {
       if (issue == null || reason.index > issue!.index) issue = reason;
@@ -69,14 +69,16 @@ final class PersonalDataExchange {
             bytes,
             readChunk: (digest) =>
                 storage.readPersonalDataChunk(digest, cancellation: token),
+            device: name,
+            readObject: (id) =>
+                storage.readPersonalDataObject(name, id, cancellation: token),
             cancellation: token,
           );
           if (!stillCurrent() || !data.available) return stopped();
-          if (!digests.contains(verified.digest)) {
+          if (digests.add(verified.contentDigest)) {
             candidate = candidate.merge(verified.versions);
-            digests.add(verified.digest);
           }
-          if (name == ownName) ownDigest = verified.digest;
+          if (name == ownName) ownHead = verified;
         } on PersonalDataCapacityException {
           // Do not merge a subset of the peers merely to fit the local limit.
           rethrow;
@@ -113,12 +115,17 @@ final class PersonalDataExchange {
         }
       }
 
-      if (publish && canPublish && (ownDigest != null || data.hasRecords)) {
-        final outgoing = data.encodePublication();
-        if (outgoing.digest != ownDigest) {
-          if (outgoing.chunks.isNotEmpty) {
-            await storage.writePersonalDataChunks(
-              outgoing.chunks,
+      var referenced = ownHead?.objectReferences ?? const <String>{};
+      if (publish && canPublish && (ownHead != null || data.hasRecords)) {
+        final outgoing = data.encodePublication().forDevice(
+          ownName,
+          previous: ownHead,
+        );
+        if (outgoing.digest != ownHead?.digest) {
+          if (outgoing.objects.isNotEmpty) {
+            await storage.writePersonalDataObjects(
+              ownName,
+              outgoing.objects,
               cancellation: token,
             );
             token.throwIfCancelled();
@@ -127,9 +134,26 @@ final class PersonalDataExchange {
           await storage.writePersonalDataManifest(
             ownName,
             outgoing.manifest,
-            replaceExisting: ownDigest != null,
+            replaceExisting: ownHead != null,
+            chunked: outgoing.references.isNotEmpty,
             cancellation: token,
           );
+          referenced = outgoing.references;
+        }
+      }
+      if (publish && issue == null && stillCurrent() && data.available) {
+        try {
+          await storage.collectPersonalDataObjects(
+            ownName,
+            referenced,
+            now: DateTime.now(),
+            cancellation: token,
+          );
+        } on SourceException catch (error) {
+          token.throwIfCancelled();
+          log('Personal data object maintenance deferred: ${error.kind.name}');
+        } on FormatException {
+          log('Invalid personal data object maintenance state');
         }
       }
     } on PersonalDataCapacityException {

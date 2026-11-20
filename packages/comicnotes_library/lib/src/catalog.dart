@@ -57,6 +57,10 @@ abstract interface class LibraryCatalog {
   void deleteShelf(ShelfId shelfId);
   void setSeriesOnShelf(ShelfId shelfId, SeriesId seriesId, bool included);
   List<Series> seriesOnShelf(ShelfId shelfId);
+
+  /// Shelves that contain the whole series, regardless of file exceptions.
+  Set<ShelfId> shelfIdsForSeries(SeriesId seriesId);
+
   void setDocumentOnShelf(
     ShelfId shelfId,
     DocumentId documentId,

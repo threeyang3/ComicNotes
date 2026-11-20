@@ -16,7 +16,11 @@ part 'epub_resource_policy.dart';
 /// Image-only EPUB pages in package spine order. Text/composite layouts are
 /// rejected rather than silently dropping content or relocating annotations.
 class EpubComicDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument, CancellableComicPageReads {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads {
   EpubComicDocument._(
     this._archive,
     this.id,
@@ -222,6 +226,8 @@ class EpubComicDocument extends ComicDocument
   @override
   Future<Uint8List> readCover() =>
       _cover == null ? readPage(0) : _archive.read(_cover);
+  @override
+  void stopPendingReads() => _archive.stopPendingReads();
   @override
   Future<void> close() => _archive.close();
 

@@ -56,6 +56,28 @@ void createSeriesBrowseRevisions(Database database) {
   }
 }
 
+/// Track committed menu changes, including imports and cascading deletes.
+void createShelfBrowseRevision(Database database) {
+  database.execute('''
+    CREATE TABLE IF NOT EXISTS shelf_browse_revision (
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+      revision INTEGER NOT NULL
+    )
+  ''');
+  database.execute('INSERT OR IGNORE INTO shelf_browse_revision VALUES (1,0)');
+  for (final table in ['shelves', 'shelf_series']) {
+    for (final operation in ['INSERT', 'DELETE', 'UPDATE']) {
+      database.execute('''
+        CREATE TRIGGER IF NOT EXISTS shelf_browse_${operation.toLowerCase()}_$table
+        AFTER $operation ON $table
+        BEGIN
+          UPDATE shelf_browse_revision SET revision=revision+1 WHERE singleton=1;
+        END
+      ''');
+    }
+  }
+}
+
 void _track(
   Database database,
   String table,

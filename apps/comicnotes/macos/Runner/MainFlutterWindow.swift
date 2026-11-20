@@ -1880,7 +1880,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   private let pageCount: Int
   private let currentPage: Int
-  private let chapters: [Destination]
+  private var chapters: [Destination]
+  private var chaptersStatus: String?
   private let noteScopes: [NoteScope]
   private let bookmarks: [Destination]
   private let jump: (String) -> Void
@@ -1890,12 +1891,29 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
                                           target: nil, action: nil)
   private let table = ManjianNavigatorTable()
   private let emptySection = NSTextField(labelWithString: "")
+  private let chapterStatusLabel = NSTextField(labelWithString: "")
   private let pageField = NSTextField()
   private let pageHint = NSTextField(labelWithString: "")
   private let pageJump = NSStackView()
   private let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("destination"))
 
   var initialFocus: NSView { table }
+
+  private static func chapterDestinations(_ rows: Any?, pageCount: Int) -> [Destination] {
+    (rows as? [[String: Any]] ?? []).compactMap { item in
+      guard let title = item["title"] as? String, let page = item["page"] as? Int,
+            page >= 0, page < pageCount else { return nil }
+      return Destination(
+        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
+    }
+  }
+
+  func updateChapters(_ payload: [String: Any]) {
+    chapters = Self.chapterDestinations(payload["chapters"], pageCount: pageCount)
+    chaptersStatus = payload["chaptersStatus"] as? String
+    sections.setLabel("目录 \(chapters.count)", forSegment: 0)
+    if sections.selectedSegment == 0 { changeSection() }
+  }
 
   init(_ payload: [String: Any], jump: @escaping (String) -> Void) {
     let count = payload["pageCount"] as? Int ?? 0
@@ -1908,12 +1926,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     }
     pageCount = count
     currentPage = payload["currentPage"] as? Int ?? 0
-    chapters = (payload["chapters"] as? [[String: Any]] ?? []).compactMap { item in
-      guard let title = item["title"] as? String, let page = item["page"] as? Int,
-            page >= 0, page < count else { return nil }
-      return Destination(
-        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
-    }
+    chapters = Self.chapterDestinations(payload["chapters"], pageCount: count)
+    chaptersStatus = payload["chaptersStatus"] as? String
     let notes = savedDestinations(payload["notes"])
     bookmarks = savedDestinations(payload["bookmarks"])
     let scopedNotes = (payload["noteScopes"] as? [[String: Any]] ?? []).compactMap { scope -> NoteScope? in
@@ -1971,6 +1985,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     scroll.borderType = .noBorder
     scroll.drawsBackground = false
     emptySection.textColor = .secondaryLabelColor
+    chapterStatusLabel.textColor = .secondaryLabelColor
     pageField.stringValue = "\(currentPage + 1)"
     pageField.setAccessibilityLabel("跳转页码")
     pageField.target = self
@@ -1984,7 +1999,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     pageJump.spacing = 8
     [pageField, pageHint, button].forEach { pageJump.addArrangedSubview($0) }
 
-    let content = NSStackView(views: [sections, scopes, pageJump, scroll])
+    let content = NSStackView(views: [sections, scopes, pageJump, chapterStatusLabel, scroll])
     content.orientation = .vertical
     content.alignment = .centerX
     content.spacing = 12
@@ -2055,10 +2070,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   @objc private func changeSection() {
     pageJump.isHidden = !showingPages
     scopes.isHidden = sections.selectedSegment != 1 || noteScopes.count == 1
+    chapterStatusLabel.stringValue = chaptersStatus ?? ""
+    chapterStatusLabel.isHidden = sections.selectedSegment != 0 || chapters.isEmpty || chaptersStatus == nil
     switch sections.selectedSegment {
     case 1: emptySection.stringValue = activeNoteScope.emptyLabel
     case 2: emptySection.stringValue = "这个系列还没有页面书签"
-    default: emptySection.stringValue = "此卷没有可用的章节目录"
+    default: emptySection.stringValue = chaptersStatus ?? "此卷没有可用的章节目录"
     }
     emptySection.isHidden = !destinations.isEmpty
     let label: String? = sections.selectedSegment == 1 ? activeNoteScope.label
@@ -2103,6 +2120,7 @@ private final class ManjianLivePanel: NSObject {
   private let channel: FlutterMethodChannel
   private let done = NSButton()
   private let navigatorEditorialDestination: String?
+  private var readerNavigator: ManjianReaderNavigator?
   private var doneGlass: ManjianGlassButtons?
   private var glassAppearanceObserver: NSObjectProtocol?
   private var outsideClickMonitor: Any?
@@ -2137,6 +2155,7 @@ private final class ManjianLivePanel: NSObject {
       let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] destination in
         self?.finish(destination)
       }
+      self.readerNavigator = readerNavigator
       content = readerNavigator
       window.setContentSize(NSSize(width: 500, height: 394))
     } else {
@@ -2287,6 +2306,12 @@ private final class ManjianLivePanel: NSObject {
   }
 
   func render(_ items: [[String:Any]]) {
+    if let readerNavigator {
+      if let navigator = items.first, navigator["type"] as? String == "navigator" {
+        readerNavigator.updateChapters(navigator)
+      }
+      return
+    }
     var offset = scroll.contentView.bounds.origin
     let nextDraftKey = items.compactMap { $0["draftKey"] as? String }.first
     let draft = nextDraftKey != nil && nextDraftKey == draftKey

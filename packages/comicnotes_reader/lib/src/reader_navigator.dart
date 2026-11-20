@@ -106,6 +106,7 @@ class ReaderNavigator extends StatefulWidget {
     required this.annotations,
     this.visiblePages,
     this.chapters,
+    this.chaptersStatus,
     this.canEditDocument = false,
   });
   final ComicDocument document;
@@ -113,6 +114,7 @@ class ReaderNavigator extends StatefulWidget {
   final List<ReaderNavigatorAnnotation> annotations;
   final Set<PageId>? visiblePages;
   final List<ComicChapter>? chapters;
+  final String? chaptersStatus;
   final bool canEditDocument;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
@@ -291,26 +293,43 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                     child: TabBarView(
                       children: [
                         if (chapters.isEmpty)
-                          const Center(
+                          Center(
                             child: Text(
-                              '此卷没有可用的章节目录',
-                              style: TextStyle(fontSize: 13),
+                              widget.chaptersStatus ?? '此卷没有可用的章节目录',
+                              style: const TextStyle(fontSize: 13),
                             ),
                           )
                         else
-                          ListView.builder(
-                            itemCount: chapters.length,
-                            itemBuilder: (context, index) {
-                              final chapter = chapters[index];
-                              return ListTile(
-                                selected: chapter.pageIndex == widget.page,
-                                dense: true,
-                                title: Text(chapter.title),
-                                trailing: Text('第 ${chapter.pageIndex + 1} 页'),
-                                onTap: () =>
-                                    Navigator.pop(context, chapter.pageIndex),
-                              );
-                            },
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (widget.chaptersStatus case final status?)
+                                Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: Text(status),
+                                ),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: chapters.length,
+                                  itemBuilder: (context, index) {
+                                    final chapter = chapters[index];
+                                    return ListTile(
+                                      selected:
+                                          chapter.pageIndex == widget.page,
+                                      dense: true,
+                                      title: Text(chapter.title),
+                                      trailing: Text(
+                                        '第 ${chapter.pageIndex + 1} 页',
+                                      ),
+                                      onTap: () => Navigator.pop(
+                                        context,
+                                        chapter.pageIndex,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         notesTab,
                         pagesTab,

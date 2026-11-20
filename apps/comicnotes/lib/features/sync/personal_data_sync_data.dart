@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:developer' show Timeline;
 import 'dart:typed_data';
 
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';
@@ -89,7 +90,6 @@ final class PersonalDataSyncData {
   Object? _publishedRevision;
   PersonalDataPublication? _publication;
   int? _decodedRevision;
-  int _decodedBytes = 0;
   final _decoded = <String, VerifiedPersonalDataSnapshot>{};
   static const _decodedBudget = SqlitePersonalDataStore.maximumBytes;
 
@@ -97,6 +97,8 @@ final class PersonalDataSyncData {
     Uint8List manifest, {
     required Future<Uint8List?> Function(String) readChunk,
     required CancellationToken cancellation,
+    String? device,
+    Future<Uint8List?> Function(String)? readObject,
   }) async {
     _requireAvailable();
     cancellation.throwIfCancelled();
@@ -106,24 +108,32 @@ final class PersonalDataSyncData {
     final validators = store.validationRevision;
     if (_decodedRevision != validators) {
       _decoded.clear();
-      _decodedBytes = 0;
       _decodedRevision = validators;
     }
     final digest = sha256.convert(manifest).toString();
-    final cached = _decoded.remove(digest);
+    final cached = _decoded[digest];
     if (cached != null) {
+      if (cached._pointer?.device case final owner? when owner != device) {
+        throw const FormatException('个人资料分块设备不符。');
+      }
+      _decoded.remove(digest);
       _decoded[digest] = cached;
       return cached;
     }
     final raw = _decodeJson(manifest);
     final List<PersonalDataVersion> rows;
     var bytes = manifest.length;
-    if (raw is Map<String, Object?> && raw['version'] == 2) {
-      final head = _PersonalDataPointer.fromJson(raw);
+    _PersonalDataPointer? head;
+    if (raw is Map<String, Object?> &&
+        (raw['version'] == 2 || raw['version'] == 3)) {
+      head = _PersonalDataPointer.fromJson(raw, device: device);
       final records = <PersonalDataVersion>[];
       var recordBytes = 0;
       for (final part in head.chunks) {
-        final chunk = await readChunk(part.digest);
+        final objectId = part.objectId;
+        final chunk = objectId == null
+            ? await readChunk(part.digest)
+            : await readObject?.call(objectId);
         cancellation.throwIfCancelled();
         _requireAvailable();
         if (chunk == null ||
@@ -150,18 +160,39 @@ final class PersonalDataSyncData {
     }
     // Validate the full new payload before using or caching any prefix.
     _validateVersions(rows);
-    final snapshot = VerifiedPersonalDataSnapshot._(digest, rows, bytes);
+    // Verify the specific head's objects before sharing its immutable rows
+    // with already-verified mirrors. Each head keeps its own path proof.
+    final contentDigest = head?.contentDigest ?? digest;
+    final shared = _decoded.values
+        .where((item) => item.contentDigest == contentDigest)
+        .firstOrNull;
+    final snapshot = VerifiedPersonalDataSnapshot._(
+      digest: digest,
+      contentDigest: contentDigest,
+      versions: shared?.versions ?? List.unmodifiable(rows),
+      bytes: bytes,
+      manifestBytes: manifest.length,
+      pointer: head,
+    );
     if (bytes <= _decodedBudget && store.validationRevision == validators) {
-      final previous = _decoded.remove(digest);
-      _decodedBytes -= previous?.bytes ?? 0;
-      while (_decoded.isNotEmpty &&
-          (_decoded.length >= 12 || _decodedBytes + bytes > _decodedBudget)) {
-        _decodedBytes -= _decoded.remove(_decoded.keys.first)!.bytes;
-      }
+      _decoded.remove(digest);
       _decoded[digest] = snapshot;
-      _decodedBytes += bytes;
+      while (_decoded.length > 12 || _decodedSize() > _decodedBudget) {
+        _decoded.remove(_decoded.keys.first);
+      }
     }
     return snapshot;
+  }
+
+  int _decodedSize() {
+    final content = <String>{};
+    var total = 0;
+    for (final snapshot in _decoded.values) {
+      total += content.add(snapshot.contentDigest)
+          ? snapshot.bytes
+          : snapshot.manifestBytes;
+    }
+    return total;
   }
 
   List<List<PersonalDataVersion>> get conflicts {
@@ -207,11 +238,11 @@ final class PersonalDataSyncData {
   }
 
   String encode() {
-    final publication = encodePublication();
-    if (publication.chunks.isNotEmpty) {
+    final inline = encodePublication()._inline;
+    if (inline == null) {
       throw const PersonalDataCapacityException('个人资料超过单文件容量，请使用新版分块同步。');
     }
-    return utf8.decode(publication.manifest);
+    return utf8.decode(inline);
   }
 
   PersonalDataPublication encodePublication() {
