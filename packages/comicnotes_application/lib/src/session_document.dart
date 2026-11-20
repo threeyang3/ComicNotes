@@ -25,6 +25,18 @@ class SessionDocument
   @override
   Future<ComicInfo?> loadComicInfo() => session.protect(inner.loadComicInfo);
   @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) async {
+    try {
+      return await session.protect(
+        () => inner.loadComicInfoResult(retry: retry),
+      );
+    } on SourceException catch (error) {
+      if (error.kind != SourceErrorKind.cancelled) rethrow;
+      return (info: embeddedComicInfo, status: ComicInfoLoadStatus.cancelled);
+    }
+  }
+
+  @override
   bool get hasDeferredComicInfo => inner.hasDeferredComicInfo;
   @override
   CancellableComicPageRead? get cancellablePageRead {

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data' show Endian;
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
@@ -616,6 +618,148 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final waitsForBudget in [true, false]) {
+    testWidgets(
+      waitsForBudget
+          ? 'reader exit cancels a text EPUB resource queued behind a CBZ'
+          : 'reader exit keeps the text EPUB source open during active I/O',
+      (tester) async {
+        final source = _GatedZipSource(_textEpub());
+        final text = await EpubDocument.openSource(
+          source,
+          id: const DocumentId('leased-text-epub'),
+        );
+        expect(text, isA<EpubTextDocument>());
+        var releases = 0;
+        final document = LeasedDocument(
+          SessionDocument(text, SourceSession()),
+          () => releases++,
+        );
+        final holderSource = waitsForBudget
+            ? _GatedZipSource(_budgetHoldingCbz(), failPausedRead: true)
+            : null;
+        final holder = holderSource == null
+            ? null
+            : await CbzDocument.openSource(
+                holderSource,
+                id: const DocumentId('zip-budget-holder'),
+              );
+        if (holderSource != null) {
+          holderSource.pauseNext = true;
+          holder!.readPage(0).ignore();
+        } else {
+          source.pauseNext = true;
+        }
+
+        const codec = StandardMethodCodec();
+        final messenger = tester.binding.defaultBinaryMessenger;
+        MethodChannel? native;
+        String? session;
+        var nativeDisposals = 0;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+          call,
+        ) async {
+          if (call.method == 'create') {
+            final args = call.arguments as Map;
+            final params =
+                const StandardMessageCodec().decodeMessage(
+                      ByteData.sublistView(args['params'] as Uint8List),
+                    )
+                    as Map;
+            session = params['session'] as String;
+            final channel = native = MethodChannel(
+              'comicnotes/epub-view/${args['id']}',
+            );
+            messenger.setMockMethodCallHandler(channel, (request) async {
+              if (request.method == 'dispose') nativeDisposals++;
+              return null;
+            });
+          }
+          return null;
+        });
+        addTearDown(() {
+          messenger.setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            null,
+          );
+          if (native case final channel?) {
+            messenger.setMockMethodCallHandler(channel, null);
+          }
+        });
+        try {
+          await tester.pump();
+          if (holderSource != null) expect(holderSource.started, isTrue);
+          await tester.pumpWidget(
+            MaterialApp(
+              home: EpubReaderScreen(document: document, title: '测试小说'),
+            ),
+          );
+          await tester.pump();
+          final readsBefore = source.reads;
+          final reply = messenger.handlePlatformMessage(
+            native!.name,
+            codec.encodeMethodCall(
+              MethodCall('readResource', {
+                'url': 'manjian-epub://$session/book/OPS/second.xhtml',
+              }),
+            ),
+            null,
+          );
+          final rejected = expectLater(
+            reply.then((message) => codec.decodeEnvelope(message!)),
+            throwsA(
+              isA<PlatformException>().having(
+                (error) => error.code,
+                'code',
+                'epub_resource_unavailable',
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(source.started, !waitsForBudget);
+          expect(source.reads, readsBefore + (waitsForBudget ? 0 : 1));
+
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          expect(nativeDisposals, 1);
+          if (holderSource != null) {
+            expect(holderSource.resume.isCompleted, isFalse);
+            expect(source.reads, readsBefore);
+          } else {
+            expect(source.closes, 0);
+            expect(releases, 0);
+            source.resume.complete();
+            await tester.pump();
+          }
+          expect(source.closes, 1);
+          expect(releases, 1);
+          await rejected;
+        } finally {
+          if (!source.resume.isCompleted) source.resume.complete();
+          holderSource?.resume.complete();
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump();
+          await Future.wait([
+            document.close(),
+            if (holder != null) holder.close(),
+          ]);
+        }
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  testWidgets('a failed EPUB stop signal still releases the document', (
+    tester,
+  ) async {
+    final document = _FailingEpubStopDocument();
+    await _mount(tester, document, capture: (_) {});
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    expect(document.closes, 1);
+    expect(tester.takeException(), same(document.failure));
+  });
+
   testWidgets('narrow reader keeps its mounted surface while panels change', (
     tester,
   ) async {
@@ -972,6 +1116,66 @@ class _TextDocument extends ComicDocument implements EpubResourceDocument {
   void close() => closes++;
 }
 
+class _FailingEpubStopDocument extends _TextDocument
+    implements ComicReadShutdown {
+  final failure = StateError('synthetic EPUB stop failure');
+
+  @override
+  void stopPendingReads() => throw failure;
+}
+
+class _GatedZipSource implements RandomAccessDataSource {
+  _GatedZipSource(this.bytes, {this.failPausedRead = false});
+
+  final Uint8List bytes;
+  final bool failPausedRead;
+  final resume = Completer<void>();
+  bool pauseNext = false;
+  bool started = false;
+  int reads = 0;
+  int closes = 0;
+
+  @override
+  String get identifier => 'epub-exit-fixture';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  Future<int> length() async => bytes.length;
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    reads++;
+    if (pauseNext) {
+      pauseNext = false;
+      started = true;
+      await resume.future;
+      if (failPausedRead) throw const ComicDocumentException('Fixture stopped');
+    }
+    if (closes != 0) throw StateError('Source closed during a read');
+    return Uint8List.sublistView(
+      bytes,
+      offset,
+      math.min(bytes.length, offset + maxLength),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closes++;
+  }
+}
+
+Uint8List _budgetHoldingCbz() {
+  final encoded = ZipEncoder().encodeBytes(
+    Archive()..addFile(ArchiveFile.bytes('page.jpg', Uint8List(4096))),
+  );
+  final bytes = ByteData.sublistView(encoded);
+  final directory = bytes.getUint32(encoded.length - 6, Endian.little);
+  expect(bytes.getUint16(directory + 10, Endian.little), 8);
+  // Reserve the entire shared ZIP budget without allocating a large payload.
+  bytes.setUint32(directory + 24, 64 * 1024 * 1024, Endian.little);
+  return encoded;
+}
+
 class _MountedSurface extends StatefulWidget {
   const _MountedSurface({required this.onMount, required this.onDispose});
   final VoidCallback onMount, onDispose;
@@ -997,7 +1201,7 @@ class _MountedSurfaceState extends State<_MountedSurface> {
   Widget build(BuildContext context) => const SizedBox.expand();
 }
 
-List<int> _textEpub() {
+Uint8List _textEpub() {
   final archive = Archive();
   final entries = {
     'mimetype': 'application/epub+zip',
@@ -1025,5 +1229,5 @@ List<int> _textEpub() {
     final bytes = utf8.encode(entry.value);
     archive.addFile(ArchiveFile(entry.key, bytes.length, bytes));
   }
-  return ZipEncoder().encode(archive);
+  return ZipEncoder().encodeBytes(archive);
 }

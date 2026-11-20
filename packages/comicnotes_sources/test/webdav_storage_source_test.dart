@@ -9,6 +9,145 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'recovers a real Nutstore listing cap using persisted object ages',
+    () async {
+      const ownerId = '10000000-0101-4040-8080-111111111111';
+      const manifest = 'manjian-personal-data-$ownerId.json';
+      const directory = '/dav/Manjian Sync/personal-data-objects/$ownerId/';
+      const shard = '${directory}a/';
+      const state = '${directory}unreferenced.json';
+      final bytes = utf8.encode('[]');
+      final digest = sha256.convert(bytes);
+      String object(int serial) =>
+          'a0000000-0000-4000-8000-${serial.toString().padLeft(12, '0')}-$digest';
+
+      final active = object(1);
+      final previouslySeen = '$shard${object(2)}.json';
+      final visible = '$shard${object(3)}.json';
+      final hidden = '$shard${object(4)}.json';
+      const stage =
+          '${shard}manjian-pending-b0000000-0000-4000-8000-000000000001.json';
+      final files = <String, List<int>>{
+        '$shard$active.json': bytes,
+        previouslySeen: bytes,
+      };
+      final deletions = <String>[];
+      final source = await _fixture((request) async {
+        final path = Uri.decodeComponent(request.uri.path);
+        final response = request.response;
+        switch (request.method) {
+          case 'PROPFIND':
+            await request.drain<void>();
+            final listing = switch (path) {
+              directory => [
+                _row('${Uri(path: directory)}', directory: true),
+                _row('${Uri(path: shard)}', directory: true),
+              ],
+              shard => [
+                _row('${Uri(path: shard)}', directory: true),
+                for (final file in [
+                  ...files.keys.where(
+                    (name) =>
+                        name.startsWith(shard) &&
+                        name != previouslySeen &&
+                        name != hidden,
+                  ),
+                  if (files.containsKey(previouslySeen)) previouslySeen,
+                  if (files.containsKey(hidden)) hidden,
+                ].take(749))
+                  _row('${Uri(path: file)}'),
+              ],
+              _ => fail('Unexpected listing of $path'),
+            };
+            await _xml(request, listing.join());
+            return;
+          case 'GET':
+            if (files[path] case final file?) {
+              response.add(file);
+            } else {
+              response.statusCode = HttpStatus.notFound;
+            }
+          case 'PUT':
+            expect(path, state);
+            files[path] = await request.fold<List<int>>(
+              [],
+              (all, next) => all..addAll(next),
+            );
+            response.statusCode = HttpStatus.created;
+          case 'DELETE':
+            deletions.add(path);
+            response.statusCode = files.remove(path) == null
+                ? HttpStatus.notFound
+                : HttpStatus.noContent;
+          default:
+            fail('Unexpected request ${request.method} $path');
+        }
+        await response.close();
+      }, nutstore: true);
+
+      final start = DateTime.utc(2026, 1, 1);
+      DateTime day(int offset) => start.add(Duration(days: offset));
+      WebDavSyncStorage open() => source.syncStorage(WebDavStorageSource.root);
+      var storage = open();
+      Future<void> collect(int offset) => storage.collectPersonalDataObjects(
+        manifest,
+        {active},
+        now: day(offset),
+      );
+      Map<String, Object?> marks() =>
+          (jsonDecode(utf8.decode(files[state]!))
+                  as Map<String, Object?>)['objects']!
+              as Map<String, Object?>;
+      final shardLocator = SourceLocator(
+        'webdav:/Manjian%20Sync/personal-data-objects/$ownerId/a/',
+      );
+
+      await collect(0);
+      expect(marks()['a/${object(2)}.json'], day(0).millisecondsSinceEpoch);
+
+      files.addAll({
+        visible: bytes,
+        stage: bytes,
+        for (var i = 0; i < 746; i++) '${shard}unmanaged-$i': bytes,
+        hidden: bytes,
+      });
+      await expectLater(
+        source.list(shardLocator),
+        throwsA(same(WebDavStorageSource.directoryLimit)),
+      );
+      await collect(1);
+      expect(marks(), {
+        'a/${object(2)}.json': day(0).millisecondsSinceEpoch,
+        'a/${object(3)}.json': day(1).millisecondsSinceEpoch,
+        'a/${stage.split('/').last}': day(1).millisecondsSinceEpoch,
+      });
+      expect(deletions, isEmpty);
+
+      storage = open();
+      await collect(7);
+      expect(deletions, [previouslySeen]);
+      expect(marks()['a/${object(3)}.json'], day(1).millisecondsSinceEpoch);
+      expect(files[hidden], bytes);
+
+      await collect(8);
+      expect(deletions, unorderedEquals([previouslySeen, visible, stage]));
+      expect(await source.list(shardLocator), hasLength(748));
+      expect(files[hidden], bytes);
+      await collect(9);
+      expect(marks()['a/${object(4)}.json'], day(9).millisecondsSinceEpoch);
+      await collect(15);
+      expect(files[hidden], bytes);
+      await collect(16);
+      expect(files[hidden], isNull);
+      expect(await storage.readPersonalDataObject(manifest, active), bytes);
+      expect(
+        files.keys.where((file) => file.startsWith('${shard}unmanaged-')),
+        hasLength(746),
+      );
+    },
+  );
+
   test('initial revision accepts only a fresh strong ETag', () async {
     for (final tag in ['"revision1"', 'W/"revision1"', '', null]) {
       var calls = 0;
@@ -696,21 +835,61 @@ const _password = 'fixture-password';
 final _auth = 'Basic ${base64.encode(utf8.encode('$_username:$_password'))}';
 
 Future<WebDavStorageSource> _fixture(
-  Future<void> Function(HttpRequest) serve,
-) async {
+  Future<void> Function(HttpRequest) serve, {
+  bool nutstore = false,
+}) async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen(serve);
   addTearDown(() => server.close(force: true));
-  final source = WebDavStorageSource(
+  final localEndpoint = Uri.parse('http://127.0.0.1:${server.port}/dav');
+  WebDavStorageSource open() => WebDavStorageSource(
     id: const SourceId('dav-fixture'),
     displayName: 'Fixture WebDAV',
-    endpoint: Uri.parse('http://127.0.0.1:${server.port}/dav'),
+    endpoint: nutstore ? WebDavStorageSource.nutstoreEndpoint : localEndpoint,
     username: _username,
     password: _password,
-    allowInsecureLoopback: true,
+    allowInsecureLoopback: !nutstore,
   );
+  final WebDavStorageSource source;
+  if (nutstore) {
+    final client = HttpClient();
+    source = HttpOverrides.runZoned(
+      open,
+      createHttpClient: (_) => _LoopbackDavClient(client, localEndpoint),
+    );
+  } else {
+    source = open();
+  }
   addTearDown(source.dispose);
   return source;
+}
+
+// Keep the Nutstore hostname inside the source while serving its HTTP requests
+// locally, without contacting the provider or relying on system DNS.
+final class _LoopbackDavClient implements HttpClient {
+  _LoopbackDavClient(this.client, this.endpoint);
+
+  final HttpClient client;
+  final Uri endpoint;
+
+  @override
+  set autoUncompress(bool value) => client.autoUncompress = value;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) => client.openUrl(
+    method,
+    url.replace(
+      scheme: endpoint.scheme,
+      host: endpoint.host,
+      port: endpoint.port,
+    ),
+  );
+
+  @override
+  void close({bool force = false}) => client.close(force: force);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 Future<void> _xml(HttpRequest request, String rows) async {

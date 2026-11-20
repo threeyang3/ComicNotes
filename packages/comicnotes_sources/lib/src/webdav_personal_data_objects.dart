@@ -62,8 +62,8 @@ extension PersonalDataObjectStorage on WebDavSyncStorage {
     }
   }
 
-  /// Run only for the local device, after reading all current heads and
-  /// finishing publication, in the same serialized sync operation. No other
+  /// Run only for the local device, with its verified or newly published
+  /// head, in the same serialized sync operation. No other
   /// device can name objects in this namespace, and retired names never return.
   /// Persist the *observation* of absence so a long-lived object is protected
   /// for the full grace period after retirement, including across app restarts.
@@ -89,43 +89,38 @@ extension PersonalDataObjectStorage on WebDavSyncStorage {
       return;
     }
 
-    final unreferenced = <(String, String)>[];
-    final cappedShards = <String>{};
+    final observed = <String>{};
+    final incomplete = <String>{};
     for (final shard in listing) {
       if (shard.kind != SourceEntryKind.directory ||
           !_personalObjectShard.hasMatch(shard.name)) {
         continue;
       }
-      final List<SourceEntry> entries;
-      try {
-        entries = await _source._list(
-          _locator([...directory, shard.name], SourceEntryKind.directory),
-          cancellation,
-          allowRedirects: false,
-        );
-      } on SourceException catch (error) {
-        if (!identical(error, WebDavStorageSource.directoryLimit)) rethrow;
-        cappedShards.add(shard.name);
-        continue;
-      }
-      for (final file in entries) {
-        if (file.kind != SourceEntryKind.file ||
-            !_isManagedObjectFile(shard.name, file.name)) {
-          continue;
+      final files = await _source._listWithCompleteness(
+        _locator([...directory, shard.name], SourceEntryKind.directory),
+        cancellation,
+        allowRedirects: false,
+      );
+      if (!files.complete) incomplete.add(shard.name);
+      for (final file in files.entries) {
+        if (file.kind == SourceEntryKind.file &&
+            _isManagedObjectFile(shard.name, file.name)) {
+          observed.add('${shard.name}/${file.name}');
         }
-        final id = file.name.substring(0, file.name.length - '.json'.length);
-        if (!referenced.contains(id)) unreferenced.add((shard.name, file.name));
       }
     }
 
     final previous = await _readUnreferenced(directory, cancellation);
-    final remaining = {
-      for (final entry in previous.entries)
-        if (cappedShards.contains(entry.key[0])) entry.key: entry.value,
-    };
+    // A capped listing cannot prove that a previously observed object
+    // disappeared. Reclaim it by name once its original grace has elapsed.
+    observed.addAll(previous.keys.where((key) => incomplete.contains(key[0])));
+    final remaining = <String, int>{};
     final cutoff = now.subtract(_objectGrace).millisecondsSinceEpoch;
-    for (final (shard, file) in unreferenced) {
-      final key = '$shard/$file';
+    for (final key in observed) {
+      final shard = key[0];
+      final file = key.substring(2);
+      final id = file.substring(0, file.length - '.json'.length);
+      if (referenced.contains(id)) continue;
       final firstSeen = previous[key];
       if (firstSeen == null || firstSeen > cutoff) {
         remaining[key] = firstSeen ?? now.millisecondsSinceEpoch;
@@ -138,7 +133,7 @@ extension PersonalDataObjectStorage on WebDavSyncStorage {
         alternateStatuses: const {HttpStatus.ok, HttpStatus.notFound},
         cancellation: cancellation,
       );
-      _forgetManifest('${directory.join('/')}/$shard/$file');
+      _forgetManifest('${directory.join('/')}/$key');
     }
 
     if (remaining.length == previous.length &&
@@ -148,7 +143,9 @@ extension PersonalDataObjectStorage on WebDavSyncStorage {
       return;
     }
     final state = utf8.encode(jsonEncode({'version': 1, 'objects': remaining}));
-    WebDavSyncStorage._checkSize(state, WebDavSyncStorage.maximumManifestBytes);
+    if (state.length > WebDavSyncStorage.maximumManifestBytes) {
+      throw WebDavSyncStorage.responseLimitExceeded;
+    }
     await _request(
       'PUT',
       _locator([...directory, _unreferencedFile], SourceEntryKind.file),

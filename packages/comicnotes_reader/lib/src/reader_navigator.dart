@@ -107,6 +107,7 @@ class ReaderNavigator extends StatefulWidget {
     this.visiblePages,
     this.chapters,
     this.chaptersStatus,
+    this.onRetryChapters,
     this.canEditDocument = false,
   });
   final ComicDocument document;
@@ -115,6 +116,7 @@ class ReaderNavigator extends StatefulWidget {
   final Set<PageId>? visiblePages;
   final List<ComicChapter>? chapters;
   final String? chaptersStatus;
+  final VoidCallback? onRetryChapters;
   final bool canEditDocument;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
@@ -187,6 +189,17 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       },
     );
   }
+
+  Widget _chapterStatus(String status) => Wrap(
+    alignment: WrapAlignment.center,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      Text(status, style: const TextStyle(fontSize: 13)),
+      if (widget.onRetryChapters case final retry?)
+        TextButton(onPressed: retry, child: const Text('重试目录')),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -294,9 +307,8 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                       children: [
                         if (chapters.isEmpty)
                           Center(
-                            child: Text(
+                            child: _chapterStatus(
                               widget.chaptersStatus ?? '此卷没有可用的章节目录',
-                              style: const TextStyle(fontSize: 13),
                             ),
                           )
                         else
@@ -306,7 +318,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                               if (widget.chaptersStatus case final status?)
                                 Padding(
                                   padding: const EdgeInsets.all(8),
-                                  child: Text(status),
+                                  child: _chapterStatus(status),
                                 ),
                               Expanded(
                                 child: ListView.builder(

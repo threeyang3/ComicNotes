@@ -1882,9 +1882,11 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   private let currentPage: Int
   private var chapters: [Destination]
   private var chaptersStatus: String?
+  private var retryChaptersAction: String?
   private let noteScopes: [NoteScope]
   private let bookmarks: [Destination]
   private let jump: (String) -> Void
+  private let sendAction: (String) -> Void
   private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
                                             target: nil, action: nil)
   private let scopes = NSSegmentedControl(labels: [], trackingMode: .selectOne,
@@ -1892,6 +1894,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   private let table = ManjianNavigatorTable()
   private let emptySection = NSTextField(labelWithString: "")
   private let chapterStatusLabel = NSTextField(labelWithString: "")
+  private let chapterRetryButton = NSButton()
+  private let chapterStatus = NSStackView()
   private let pageField = NSTextField()
   private let pageHint = NSTextField(labelWithString: "")
   private let pageJump = NSStackView()
@@ -1911,11 +1915,13 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   func updateChapters(_ payload: [String: Any]) {
     chapters = Self.chapterDestinations(payload["chapters"], pageCount: pageCount)
     chaptersStatus = payload["chaptersStatus"] as? String
+    retryChaptersAction = payload["retryChaptersAction"] as? String
     sections.setLabel("目录 \(chapters.count)", forSegment: 0)
     if sections.selectedSegment == 0 { changeSection() }
   }
 
-  init(_ payload: [String: Any], jump: @escaping (String) -> Void) {
+  init(_ payload: [String: Any], jump: @escaping (String) -> Void,
+       sendAction: @escaping (String) -> Void) {
     let count = payload["pageCount"] as? Int ?? 0
     func savedDestinations(_ rows: Any?) -> [Destination] {
       (rows as? [[String: Any]] ?? []).compactMap { item in
@@ -1928,6 +1934,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     currentPage = payload["currentPage"] as? Int ?? 0
     chapters = Self.chapterDestinations(payload["chapters"], pageCount: count)
     chaptersStatus = payload["chaptersStatus"] as? String
+    retryChaptersAction = payload["retryChaptersAction"] as? String
     let notes = savedDestinations(payload["notes"])
     bookmarks = savedDestinations(payload["bookmarks"])
     let scopedNotes = (payload["noteScopes"] as? [[String: Any]] ?? []).compactMap { scope -> NoteScope? in
@@ -1939,6 +1946,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       ? [NoteScope(label: "全系列", emptyLabel: "这个系列还没有笔记", destinations: notes)]
       : scopedNotes
     self.jump = jump
+    self.sendAction = sendAction
     super.init(frame: .zero)
 
     sections.selectedSegment = 0
@@ -1986,6 +1994,15 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     scroll.drawsBackground = false
     emptySection.textColor = .secondaryLabelColor
     chapterStatusLabel.textColor = .secondaryLabelColor
+    chapterRetryButton.title = "重试目录"
+    chapterRetryButton.bezelStyle = .rounded
+    chapterRetryButton.target = self
+    chapterRetryButton.action = #selector(retryChapters)
+    chapterStatus.orientation = .horizontal
+    chapterStatus.alignment = .centerY
+    chapterStatus.spacing = 8
+    chapterStatus.addArrangedSubview(chapterStatusLabel)
+    chapterStatus.addArrangedSubview(chapterRetryButton)
     pageField.stringValue = "\(currentPage + 1)"
     pageField.setAccessibilityLabel("跳转页码")
     pageField.target = self
@@ -1999,7 +2016,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     pageJump.spacing = 8
     [pageField, pageHint, button].forEach { pageJump.addArrangedSubview($0) }
 
-    let content = NSStackView(views: [sections, scopes, pageJump, chapterStatusLabel, scroll])
+    let content = NSStackView(views: [sections, scopes, pageJump, chapterStatus, scroll])
     content.orientation = .vertical
     content.alignment = .centerX
     content.spacing = 12
@@ -2071,13 +2088,16 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     pageJump.isHidden = !showingPages
     scopes.isHidden = sections.selectedSegment != 1 || noteScopes.count == 1
     chapterStatusLabel.stringValue = chaptersStatus ?? ""
-    chapterStatusLabel.isHidden = sections.selectedSegment != 0 || chapters.isEmpty || chaptersStatus == nil
+    chapterRetryButton.isHidden = retryChaptersAction == nil
+    chapterRetryButton.isEnabled = retryChaptersAction != nil
+    chapterStatus.isHidden = sections.selectedSegment != 0 || chaptersStatus == nil
+      || (chapters.isEmpty && retryChaptersAction == nil)
     switch sections.selectedSegment {
     case 1: emptySection.stringValue = activeNoteScope.emptyLabel
     case 2: emptySection.stringValue = "这个系列还没有页面书签"
     default: emptySection.stringValue = chaptersStatus ?? "此卷没有可用的章节目录"
     }
-    emptySection.isHidden = !destinations.isEmpty
+    emptySection.isHidden = !destinations.isEmpty || !chapterStatus.isHidden
     let label: String? = sections.selectedSegment == 1 ? activeNoteScope.label
       : showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment)
     table.setAccessibilityLabel(label)
@@ -2093,6 +2113,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   }
 
   @objc private func clickRow() { openRow(table.clickedRow) }
+
+  @objc private func retryChapters() {
+    guard let retryChaptersAction else { return }
+    chapterRetryButton.isEnabled = false
+    sendAction(retryChaptersAction)
+  }
 
   private func openRow(_ row: Int) {
     guard (0..<table.numberOfRows).contains(row) else { return }
@@ -2152,9 +2178,11 @@ private final class ManjianLivePanel: NSObject {
     }
     let content: NSView
     if let navigator {
-      let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] destination in
+      let readerNavigator = ManjianReaderNavigator(navigator, jump: { [weak self] destination in
         self?.finish(destination)
-      }
+      }, sendAction: { [weak self] action in
+        self?.send(action, NSNull())
+      })
       self.readerNavigator = readerNavigator
       content = readerNavigator
       window.setContentSize(NSSize(width: 500, height: 394))

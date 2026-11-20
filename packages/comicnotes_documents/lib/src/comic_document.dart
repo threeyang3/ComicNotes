@@ -174,9 +174,18 @@ abstract interface class ComicInfoDocument {
   ComicInfo? get embeddedComicInfo;
 }
 
+enum ComicInfoLoadStatus { loaded, absent, failed, cancelled }
+
+/// Usable metadata can accompany any outcome, including an embedded fallback.
+typedef ComicInfoLoadResult = ({ComicInfo? info, ComicInfoLoadStatus status});
+
 /// Optional companion metadata can arrive after the document is readable.
 abstract interface class DeferredComicInfoDocument {
   Future<ComicInfo?> loadComicInfo();
+
+  /// An explicit retry may replace a failed attempt. Concurrent callers join
+  /// the same attempt, and successful or confirmed absent results are reused.
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false});
 
   /// Reader companions are optional. Even after loading, an absent result
   /// must not be recorded as a verified empty directory by a cache writer.
@@ -191,6 +200,22 @@ extension ComicInfoAccess on ComicDocument {
   Future<ComicInfo?> loadComicInfo() => this is DeferredComicInfoDocument
       ? (this as DeferredComicInfoDocument).loadComicInfo()
       : Future.value(embeddedComicInfo);
+
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) {
+    final document = this;
+    if (document is DeferredComicInfoDocument) {
+      return (document as DeferredComicInfoDocument).loadComicInfoResult(
+        retry: retry,
+      );
+    }
+    final info = embeddedComicInfo;
+    return Future.value((
+      info: info,
+      status: info == null
+          ? ComicInfoLoadStatus.absent
+          : ComicInfoLoadStatus.loaded,
+    ));
+  }
 
   bool get hasDeferredComicInfo =>
       this is DeferredComicInfoDocument &&

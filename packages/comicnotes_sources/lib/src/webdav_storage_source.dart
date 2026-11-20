@@ -193,9 +193,28 @@ final class WebDavStorageSource
     CancellationToken? cancellation, {
     bool allowRedirects = true,
   }) async {
+    final listing = await _listWithCompleteness(
+      locator,
+      cancellation,
+      allowRedirects: allowRedirects,
+    );
+    if (!listing.complete) throw directoryLimit;
+    return listing.entries;
+  }
+
+  Future<({List<SourceEntry> entries, bool complete})> _listWithCompleteness(
+    SourceLocator locator,
+    CancellationToken? cancellation, {
+    required bool allowRedirects,
+  }) async {
     if (!locator.value.endsWith('/')) throw _notDirectory;
     final directoryPath = _relativeLocator(locator);
-    if (_folder != null) return _folderEntries(directoryPath, cancellation);
+    if (_folder != null) {
+      return (
+        entries: await _folderEntries(directoryPath, cancellation),
+        complete: true,
+      );
+    }
     final directory = _resourceUri(locator);
     final children = <SourceLocator, SourceEntry>{};
     final pages = <Uri>{};
@@ -238,12 +257,13 @@ final class WebDavStorageSource
       page = _nextPage(response.link, page, [..._rootPath, ...directoryPath]);
     }
     // A Nutstore response at the documented 750-row cap can omit children.
-    if (endpoint.host == nutstoreEndpoint.host &&
-        pages.length == 1 &&
-        children.length >= 749) {
-      throw directoryLimit;
-    }
-    return children.values.toList(growable: false);
+    return (
+      entries: children.values.toList(growable: false),
+      complete:
+          endpoint.host != nutstoreEndpoint.host ||
+          pages.length != 1 ||
+          children.length < 749,
+    );
   }
 
   @override

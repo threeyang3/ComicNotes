@@ -233,17 +233,10 @@ void main() {
       expect(await staged.exists(), isTrue);
 
       access.failListing = null;
-      access.cappedListing = p.join(directory, 'b');
       await restarted.collectPersonalDataObjects(owner, {
         activeId,
       }, now: retiredAt.add(const Duration(days: 8)));
       expect(await restarted.readPersonalDataObject(owner, retiredId), isNull);
-      expect(await staged.exists(), isTrue);
-
-      access.cappedListing = null;
-      await restarted.collectPersonalDataObjects(owner, {
-        activeId,
-      }, now: retiredAt.add(const Duration(days: 9)));
       expect(await staged.exists(), isFalse);
       expect(await userFile.exists(), isTrue);
       expect(await restarted.readPersonalDataObject(owner, activeId), active);
@@ -301,7 +294,6 @@ final class _LocalFolder implements SyncFolderAccess {
   final Directory root;
   final bool failRead;
   String? failListing;
-  String? cappedListing;
 
   String _path(List<String> segments) => p.joinAll([root.path, ...segments]);
 
@@ -311,7 +303,6 @@ final class _LocalFolder implements SyncFolderAccess {
     if (name == failListing) {
       throw const FileSystemException('Folder listing unavailable');
     }
-    if (name == cappedListing) throw WebDavStorageSource.directoryLimit;
     final directory = Directory(_path(path));
     if (!await directory.exists()) return null;
     return [

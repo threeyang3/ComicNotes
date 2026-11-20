@@ -439,17 +439,24 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   }
 
   Future<void> _releaseDocument() async {
+    final document = widget.document;
     try {
-      await _controller.dispose();
-    } catch (_) {
-      // A terminated WebKit process must not hold the source lease forever.
-    }
-    await Future.wait([
-      for (final read in _reads.toList())
-        read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-    ]);
-    try {
-      await widget.document.close();
+      try {
+        // The controller drains its loader, whose active requests can still
+        // be waiting for the archive's shared ZIP budget.
+        document.stopPendingReads();
+      } finally {
+        try {
+          await _controller.dispose();
+        } catch (_) {
+          // A terminated WebKit process must not hold the source lease forever.
+        }
+        await Future.wait([
+          for (final read in _reads.toList())
+            read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        ]);
+        await document.close();
+      }
     } catch (error, stack) {
       FlutterError.reportError(
         FlutterErrorDetails(
