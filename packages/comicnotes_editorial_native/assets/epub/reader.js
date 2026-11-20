@@ -7,7 +7,11 @@
     light: { background: "#ffffff", foreground: "#242424", link: "#315f97" },
     dark: { background: "#202124", foreground: "#e2e0dc", link: "#a6c8ed" }
   };
-  const fontFamilies = {
+  const fontFamilies = window.chrome?.webview ? {
+    system: '"Segoe UI", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Yu Gothic UI", sans-serif',
+    sans: '"Segoe UI", "Microsoft YaHei", "Microsoft JhengHei", "Yu Gothic", sans-serif',
+    serif: 'Georgia, "SimSun", "PMingLiU", "Yu Mincho", serif'
+  } : {
     system: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
     sans: '"PingFang SC", "Hiragino Sans", sans-serif',
     serif: '"Songti SC", "Hiragino Mincho ProN", Georgia, serif'

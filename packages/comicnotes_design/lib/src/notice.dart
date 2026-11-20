@@ -84,11 +84,8 @@ class _CNNoticeThemeState extends State<CNNoticeTheme> {
               width: highContrast ? 1.0 : .75,
             ),
           ),
-          contentTextStyle: TextStyle(
-            fontFamily: '.AppleSystemUIFont',
-            color: palette.textPrimary,
-            fontSize: 13,
-            height: 1.3,
+          contentTextStyle: CNTheme.withSystemFont(
+            TextStyle(color: palette.textPrimary, fontSize: 13, height: 1.3),
           ),
           actionTextColor: palette.dark
               ? const Color(0xFF85C1FF)
@@ -239,25 +236,27 @@ class _NoticeContent extends StatelessWidget {
             children: [
               Text(
                 notice.title,
-                style: TextStyle(
-                  fontFamily: '.AppleSystemUIFont',
-                  decoration: TextDecoration.none,
-                  color: palette.textPrimary,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  height: 1.3,
+                style: CNTheme.withSystemFont(
+                  TextStyle(
+                    decoration: TextDecoration.none,
+                    color: palette.textPrimary,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
                 ),
               ),
               if (detail != null) ...[
                 const SizedBox(height: 2),
                 Text(
                   detail,
-                  style: TextStyle(
-                    fontFamily: '.AppleSystemUIFont',
-                    decoration: TextDecoration.none,
-                    color: palette.textSecondary,
-                    fontSize: 12,
-                    height: 1.35,
+                  style: CNTheme.withSystemFont(
+                    TextStyle(
+                      decoration: TextDecoration.none,
+                      color: palette.textSecondary,
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
                   ),
                 ),
               ],

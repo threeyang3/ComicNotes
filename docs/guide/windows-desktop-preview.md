@@ -1,6 +1,6 @@
 # 漫笺 Windows 桌面预览
 
-Windows 版沿用 Mac 版的书库、侧栏、卷册管理和阅读工具栏。文件选择、窗口按钮和全屏由 Windows 处理。预览构建面向 Windows 10/11 x64，在 Windows 11 x64 上验收。
+Windows 版沿用 Mac 版的书库、侧栏、卷册管理和阅读工具栏。文件选择、窗口按钮和全屏由 Windows 处理。预览构建面向 Windows 10/11 x64，在 Windows 11 x64 上验收。 界面使用 Windows 自带的 Segoe UI 和微软雅黑 UI。
 
 ## 解压并开始阅读
 

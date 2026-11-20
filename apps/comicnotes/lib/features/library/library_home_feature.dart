@@ -2,8 +2,6 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
-const _fontFallback = ['PingFang SC'];
-
 /// The most recently read volume, with its original artwork and resume action.
 class HomeReadingFeature extends StatelessWidget {
   const HomeReadingFeature({
@@ -146,20 +144,14 @@ class HomeReadingFeature extends StatelessWidget {
                 (wide
                         ? CNTypography.display.copyWith(fontSize: 34)
                         : CNTypography.titleLarge)
-                    .copyWith(
-                      color: palette.textPrimary,
-                      fontFamilyFallback: _fontFallback,
-                    ),
+                    .copyWith(color: palette.textPrimary),
           ),
         ),
         if (volume.isNotEmpty && volume != title) ...[
           SizedBox(height: wide ? CNSpace.xs : CNSpace.xxs),
           Text(
             volume,
-            style: CNTypography.body.copyWith(
-              color: palette.textSecondary,
-              fontFamilyFallback: _fontFallback,
-            ),
+            style: CNTypography.body.copyWith(color: palette.textSecondary),
           ),
         ],
         SizedBox(height: wide ? CNSpace.md : CNSpace.xs),
@@ -171,10 +163,7 @@ class HomeReadingFeature extends StatelessWidget {
           excludeSemantics: true,
           child: Text(
             progressLabel,
-            style: CNTypography.label.copyWith(
-              color: palette.textSecondary,
-              fontFamilyFallback: _fontFallback,
-            ),
+            style: CNTypography.label.copyWith(color: palette.textSecondary),
           ),
         ),
         if (!percentageOnly && fraction != null) ...[
@@ -200,7 +189,7 @@ class HomeReadingFeature extends StatelessWidget {
       minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
       visualDensity: VisualDensity.standard,
       textStyle: WidgetStatePropertyAll(
-        CNTypography.body.copyWith(fontFamilyFallback: _fontFallback),
+        CNTheme.withSystemFont(CNTypography.body),
       ),
       side: focus,
     );

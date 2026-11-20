@@ -94,7 +94,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
         backgroundColor: expanded ? palette.selected : null,
         shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: const TextStyle(fontSize: 13),
+        textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 13)),
       ),
     );
     return Column(
@@ -605,9 +605,11 @@ class _MediaOption extends StatelessWidget {
             visualDensity: VisualDensity.standard,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
-            textStyle: TextStyle(
-              fontSize: prominent ? 14 : 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            textStyle: CNTheme.withSystemFont(
+              TextStyle(
+                fontSize: prominent ? 14 : 12,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              ),
             ),
           ),
           child: ConstrainedBox(

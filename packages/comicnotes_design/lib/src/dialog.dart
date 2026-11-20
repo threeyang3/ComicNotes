@@ -290,12 +290,10 @@ ThemeData _macActionTheme(
     disabledBackgroundColor: control.withValues(alpha: .50),
     disabledForegroundColor: palette.textSecondary.withValues(alpha: .72),
   );
-  const buttonText = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
-    fontSize: 13,
-    fontWeight: FontWeight.w500,
+  final buttonText = CNTheme.withSystemFont(
+    const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
   );
-  const common = ButtonStyle(
+  final common = ButtonStyle(
     minimumSize: WidgetStatePropertyAll(Size(64, 28)),
     padding: WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: 14, vertical: 5),

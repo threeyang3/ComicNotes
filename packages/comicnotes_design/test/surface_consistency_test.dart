@@ -6,6 +6,66 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   tearDown(() => CNNativeGlass.available = false);
 
+  testWidgets(
+    'Windows uses the installed system fonts for text, fields and controls',
+    (tester) async {
+      void expectWindowsFont(TextStyle? style) {
+        expect(style?.fontFamily, 'Segoe UI');
+        expect(style?.fontFamilyFallback?.first, 'Microsoft YaHei UI');
+      }
+
+      for (final theme in [CNTheme.light(), CNTheme.dark()]) {
+        expectWindowsFont(theme.textTheme.bodyMedium);
+        expectWindowsFont(theme.primaryTextTheme.titleMedium);
+        expectWindowsFont(theme.inputDecorationTheme.labelStyle);
+        expectWindowsFont(theme.dialogTheme.titleTextStyle);
+        expectWindowsFont(theme.popupMenuTheme.textStyle);
+        expectWindowsFont(theme.tooltipTheme.textStyle);
+        expectWindowsFont(
+          theme.filledButtonTheme.style?.textStyle?.resolve({}),
+        );
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                child: const Text('打开'),
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => CNDialog(
+                    title: const Text('资料库 Windows'),
+                    content: const Text(
+                      '中文与 English 123',
+                      style: CNTypography.body,
+                    ),
+                    actions: [
+                      CNDialogAction.primary(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('确认'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      for (final label in ['资料库 Windows', '中文与 English 123', '确认']) {
+        final richText = find.descendant(
+          of: find.text(label),
+          matching: find.byType(RichText),
+        );
+        expectWindowsFont(tester.widget<RichText>(richText).text.style);
+      }
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   for (final dark in [false, true]) {
     testWidgets(
       'mixed toolbar uses one palette surface without live blur, dark=$dark',

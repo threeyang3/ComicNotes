@@ -1156,7 +1156,9 @@ class _LibraryPreview extends StatelessWidget {
                         LibraryListColumn.title,
                     value,
                     palette,
-                    textStyle: const TextStyle(fontSize: 12),
+                    textStyle: CNTheme.withSystemFont(
+                      const TextStyle(fontSize: 12),
+                    ),
                     wrapText: true,
                   ),
                 ),

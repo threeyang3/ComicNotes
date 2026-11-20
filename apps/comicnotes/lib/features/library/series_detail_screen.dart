@@ -1936,7 +1936,9 @@ class SeriesDetailScreen extends StatelessWidget {
                       minimumSize: Size(0, touch ? 44 : 26),
                       padding: const EdgeInsets.symmetric(horizontal: 6),
                       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: const TextStyle(fontSize: 11),
+                      textStyle: CNTheme.withSystemFont(
+                        const TextStyle(fontSize: 11),
+                      ),
                     ),
                     child: const Text('清除筛选'),
                   ),

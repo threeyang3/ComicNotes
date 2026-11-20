@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'library_startup.dart';
@@ -55,8 +57,11 @@ class _AppBootstrapState extends State<AppBootstrap> {
   Widget build(BuildContext context) {
     if (_app case final app?) return app;
     final progress = _progress;
+    final windows = !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
+      theme: windows ? CNTheme.light() : null,
+      darkTheme: windows ? CNTheme.dark() : null,
       home: Scaffold(
         body: Center(
           child: Padding(
