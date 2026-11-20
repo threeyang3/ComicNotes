@@ -84,11 +84,12 @@ void main() {
     },
   );
 
-  for (final (label, sourceSize, alignment, points) in [
+  for (final (label, sourceSize, alignment, zoom, points) in [
     (
       'top-aligned ultrawide banner',
       const Size(1900, 400),
       Alignment.topCenter,
+      100,
       [
         (470, 5, greaterThan(230)),
         (470, 90, inInclusiveRange(50, 160)),
@@ -97,9 +98,24 @@ void main() {
       ],
     ),
     (
+      'zoomed top-aligned ultrawide banner',
+      const Size(1900, 400),
+      Alignment.topCenter,
+      125,
+      [
+        (2, 5, greaterThan(230)),
+        (477, 5, greaterThan(230)),
+        (470, 90, greaterThan(230)),
+        (470, 115, inInclusiveRange(50, 160)),
+        (470, 125, lessThan(25)),
+        (470, 128, 0),
+      ],
+    ),
+    (
       'offset portrait',
       const Size(240, 960),
       const Alignment(.5, 0),
+      100,
       [
         (302, 150, 0),
         (305, 150, lessThan(45)),
@@ -140,6 +156,7 @@ void main() {
                       fit: SeriesBackgroundFit.contain,
                       focalX: alignment.x,
                       focalY: alignment.y,
+                      zoomPercent: zoom,
                     ),
                     blendExposedEdges: true,
                   ),
@@ -192,6 +209,7 @@ void main() {
             fit: SeriesBackgroundFit.contain,
             focalX: .8,
             focalY: -1,
+            zoomPercent: 118,
           ),
         ),
       );

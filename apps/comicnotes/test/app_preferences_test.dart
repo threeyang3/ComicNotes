@@ -27,6 +27,9 @@ void main() {
     preferences.setSeriesVolumesPerPage(50);
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
     preferences.setSeriesCinematicVolumeLayout(SeriesVolumeLayout.gallerySmall);
+    preferences.setSeriesVolumeCaptionLayout(
+      SeriesVolumeCaptionLayout.adaptive,
+    );
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
     preferences.setSidebarCollapsed(true);
@@ -85,6 +88,10 @@ void main() {
     expect(
       reopened.value.seriesCinematicVolumeLayout,
       SeriesVolumeLayout.gallerySmall,
+    );
+    expect(
+      reopened.value.seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.adaptive,
     );
     expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.masonry);
     expect(reopened.value.noteGalleryCardWidth, 220);
@@ -149,6 +156,10 @@ void main() {
     expect(
       reset.value.seriesCinematicVolumeLayout,
       SeriesVolumeLayout.gallerySmall,
+    );
+    expect(
+      reset.value.seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.adaptive,
     );
     expect(reset.value.noteGalleryLayout, NoteGalleryLayout.masonry);
     expect(reset.value.noteGalleryCardWidth, 220);
@@ -387,6 +398,21 @@ void main() {
       );
     },
   );
+
+  test('reading-home captions default to aligned for existing preferences', () {
+    for (final value in [null, false, 'future-layout']) {
+      expect(
+        AppPreferences.fromJson({
+          'seriesVolumeCaptionLayout': value,
+        }).seriesVolumeCaptionLayout,
+        SeriesVolumeCaptionLayout.aligned,
+      );
+    }
+    expect(
+      AppPreferences.fromJson({}).seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.aligned,
+    );
+  });
 
   test('community visibility reads the former boolean preference', () {
     expect(

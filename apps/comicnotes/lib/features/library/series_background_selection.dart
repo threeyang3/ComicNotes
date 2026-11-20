@@ -9,33 +9,42 @@ class SeriesBackgroundSettings {
     this.fit = SeriesBackgroundFit.cover,
     double focalX = 0,
     double focalY = -.5,
+    int zoomPercent = minZoomPercent,
   }) : _focalX = focalX,
-       _focalY = focalY;
+       _focalY = focalY,
+       _zoomPercent = zoomPercent;
 
   // Keep the framing of backgrounds saved before layout settings existed.
   static const legacy = SeriesBackgroundSettings(focalX: -.10, focalY: -.16);
+  static const minZoomPercent = 100;
+  static const maxZoomPercent = 130;
 
   final SeriesBackgroundFit fit;
   final double _focalX;
   final double _focalY;
+  final int _zoomPercent;
 
   double get focalX => _coordinate(_focalX, 0);
   double get focalY => _coordinate(_focalY, -.5);
+  int get zoomPercent => _zoomPercent.clamp(minZoomPercent, maxZoomPercent);
 
   SeriesBackgroundSettings copyWith({
     SeriesBackgroundFit? fit,
     double? focalX,
     double? focalY,
+    int? zoomPercent,
   }) => SeriesBackgroundSettings(
     fit: fit ?? this.fit,
     focalX: focalX ?? this.focalX,
     focalY: focalY ?? this.focalY,
+    zoomPercent: zoomPercent ?? this.zoomPercent,
   );
 
   Map<String, Object> toJson() => {
     'fit': fit.name,
     'focalX': focalX,
     'focalY': focalY,
+    if (zoomPercent != minZoomPercent) 'zoomPercent': zoomPercent,
   };
 
   static SeriesBackgroundSettings fromJson(Object? value) {
@@ -50,6 +59,9 @@ class SeriesBackgroundSettings {
       focalY: value['focalY'] is num
           ? (value['focalY'] as num).toDouble()
           : -.5,
+      zoomPercent: value['zoomPercent'] is int
+          ? value['zoomPercent'] as int
+          : minZoomPercent,
     );
   }
 
@@ -61,10 +73,11 @@ class SeriesBackgroundSettings {
       other is SeriesBackgroundSettings &&
       other.fit == fit &&
       other.focalX == focalX &&
-      other.focalY == focalY;
+      other.focalY == focalY &&
+      other.zoomPercent == zoomPercent;
 
   @override
-  int get hashCode => Object.hash(fit, focalX, focalY);
+  int get hashCode => Object.hash(fit, focalX, focalY, zoomPercent);
 }
 
 /// Public attribution only. Credentials, local paths and signed image queries

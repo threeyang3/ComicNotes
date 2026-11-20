@@ -40,6 +40,7 @@ void main() {
       fit: SeriesBackgroundFit.contain,
       focalX: .7,
       focalY: -1,
+      zoomPercent: 120,
     );
     final source = SeriesBackgroundSource(
       provider: 'Kitsu',
@@ -87,16 +88,31 @@ void main() {
     final legacy = await store.loadSelection(first);
     expect(legacy.mode, SeriesBackgroundMode.image);
     expect(legacy.settings, SeriesBackgroundSettings.legacy);
+    expect(legacy.settings.zoomPercent, 100);
     expect(legacy.source, isNull);
 
-    const settings = SeriesBackgroundSettings(focalX: -1, focalY: 1);
+    final v2 = SeriesBackgroundManifest(
+      mode: SeriesBackgroundMode.image,
+      asset: p.basename(image.path),
+      settings: SeriesBackgroundSettings.legacy,
+    );
+    await manifest.writeAsString(jsonEncode(v2.toJson()));
+    expect((await store.loadSelection(first)).settings.zoomPercent, 100);
+
+    const settings = SeriesBackgroundSettings(
+      focalX: -1,
+      focalY: 1,
+      zoomPercent: 121,
+    );
     final changed = await store.updateSettings(first, settings);
     expect(changed.uri, uri);
     expect(changed.settings, settings);
     expect(await image.readAsBytes(), bytes);
     expect(await image.lastModified(), modified);
     expect(await store.loadSelection(first), changed);
-    expect(jsonDecode(await manifest.readAsString())['version'], 2);
+    final map = jsonDecode(await manifest.readAsString()) as Map;
+    expect(map['version'], 2);
+    expect((map['settings'] as Map)['zoomPercent'], 121);
   });
 
   test(
@@ -176,7 +192,12 @@ void main() {
           'version': 2,
           'mode': 'image',
           'asset': p.basename(File.fromUri(uri).path),
-          'settings': {'fit': 'unknown', 'focalX': 400, 'focalY': -400},
+          'settings': {
+            'fit': 'unknown',
+            'focalX': 400,
+            'focalY': -400,
+            'zoomPercent': 400,
+          },
           'source': {
             'provider': 'Example',
             'title': 'Image',
@@ -189,6 +210,7 @@ void main() {
       expect(loaded.settings.fit, SeriesBackgroundFit.cover);
       expect(loaded.settings.focalX, 1);
       expect(loaded.settings.focalY, -1);
+      expect(loaded.settings.zoomPercent, 130);
       expect(loaded.source, isNull);
       final changed = await store.updateSettings(
         first,

@@ -446,10 +446,11 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
           const SizedBox(height: CNSpace.xxs),
           Text(
             _draft.settings.fit == SeriesBackgroundFit.contain
-                ? '显示整张图片，用渐变衔接边缘。适合超宽横图。'
+                ? '100% 显示整张图片，用渐变衔接边缘。放大后可调整构图。'
                 : '填满阅读首页。可调整位置，让主体留在画面中。',
             style: hint,
           ),
+          _zoomSlider(),
           ExpansionTile(
             key: const ValueKey('background-position-controls'),
             tilePadding: EdgeInsets.zero,
@@ -537,6 +538,34 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
             ),
           ),
         ],
+      ],
+    );
+  }
+
+  Widget _zoomSlider() {
+    final zoom = _draft.settings.zoomPercent;
+    const min = SeriesBackgroundSettings.minZoomPercent;
+    const max = SeriesBackgroundSettings.maxZoomPercent;
+    return Row(
+      children: [
+        const Text('背景缩放'),
+        Expanded(
+          child: Slider(
+            key: const ValueKey('series-background-zoom'),
+            min: min.toDouble(),
+            max: max.toDouble(),
+            divisions: max - min,
+            value: zoom.toDouble(),
+            label: '$zoom%',
+            onChanged: _busy
+                ? null
+                : (value) => _settings(
+                    _draft.settings.copyWith(zoomPercent: value.round()),
+                  ),
+            semanticFormatterCallback: (value) => '背景缩放 ${value.round()}%',
+          ),
+        ),
+        Text('$zoom%'),
       ],
     );
   }

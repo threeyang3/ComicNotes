@@ -48,6 +48,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'series_volume_sort.dart';
 import 'series_volume_layout.dart';
+import 'volume_display_name.dart';
 import 'series_volume_row.dart';
 
 class SeriesDetailScreen extends StatelessWidget {
@@ -347,6 +348,9 @@ class SeriesDetailScreen extends StatelessWidget {
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
     final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
+    final adaptiveGalleryCaption =
+        !iPad && volumeCaptionLayout == SeriesVolumeCaptionLayout.adaptive;
     final palette = CNPalette.of(context);
     final showLabels =
         MediaQuery.sizeOf(context).width >= 580 &&
@@ -527,6 +531,24 @@ class SeriesDetailScreen extends StatelessWidget {
                       ),
                       child: Text(layout.label),
                     ),
+                if (!iPad) ...[
+                  const PopupMenuDivider(),
+                  for (final layout in SeriesVolumeCaptionLayout.values)
+                    CNCheckedMenuItem(
+                      checked: volumeCaptionLayout == layout,
+                      value: LibraryMenuCommand(
+                        layout.label,
+                        CupertinoIcons.text_alignleft,
+                        () => _saveDisplaySetting(
+                          context,
+                          () => appPreferences.setSeriesVolumeCaptionLayout(
+                            layout,
+                          ),
+                        ),
+                      ),
+                      child: Text(layout.label),
+                    ),
+                ],
                 const PopupMenuDivider(),
                 LibraryMenuCommand(
                   '经典详情',
@@ -728,6 +750,17 @@ class SeriesDetailScreen extends StatelessWidget {
                                 cardWidth / CNLayout.posterAspectRatio +
                                 (iPad
                                     ? iPadGalleryCaptionHeight(context)
+                                    : adaptiveGalleryCaption
+                                    ? adaptiveCinematicGalleryCaptionHeight(
+                                        context,
+                                        cardWidth,
+                                        visibleDocuments.map(
+                                          (entry) => volumeDisplayName(
+                                            entry,
+                                            includeVolumeTitle: true,
+                                          ),
+                                        ),
+                                      )
                                     : cinematicGalleryCaptionHeight(context)),
                             itemBuilder: (context, index) => _volumeTile(
                               context,
@@ -735,6 +768,7 @@ class SeriesDetailScreen extends StatelessWidget {
                               selection,
                               readingHome: readingHome,
                               readingSummary: readingSummary,
+                              adaptiveGalleryCaption: adaptiveGalleryCaption,
                               hasHiddenReadingVersions:
                                   readingHiddenPublications.contains(
                                     visibleDocuments[index].publication.id,
@@ -1336,6 +1370,7 @@ class SeriesDetailScreen extends StatelessWidget {
     SeriesVolumeSelectionControls selection, {
     required bool readingHome,
     SeriesSummary? readingSummary,
+    bool adaptiveGalleryCaption = false,
     bool hasHiddenReadingVersions = false,
   }) {
     final layout = _volumeLayout(readingHome);
@@ -1354,6 +1389,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final row = SeriesVolumeRow(
       layout: layout,
       showGalleryTitle: readingHome,
+      adaptiveGalleryCaption: adaptiveGalleryCaption,
       highlightCover:
           readingHome && id == readingSummary?.lastRead?.document.id,
       readingStyle: appPreferences.value.volumeReadingStyle,

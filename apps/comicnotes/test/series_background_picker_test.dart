@@ -450,6 +450,78 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('background zoom previews immediately and saves only on apply', (
+    tester,
+  ) async {
+    final data = await _workspace(tester);
+    final uri = (await tester.runAsync(
+      () => data.store.importBytes(
+        _series,
+        _landscape(),
+        settings: const SeriesBackgroundSettings(
+          fit: SeriesBackgroundFit.contain,
+          focalY: -1,
+        ),
+      ),
+    ))!;
+    Future<SeriesBackgroundSelection> readSaved() async =>
+        (await tester.runAsync(() => data.store.loadSelection(_series)))!;
+    final initial = await readSaved();
+    var preview = initial;
+    SeriesBackgroundChoice? result;
+    Future<void> open(SeriesBackgroundSelection current) => _open(
+      tester,
+      data.store,
+      selection: current,
+      pick: () async => null,
+      previewBuilder: (_, selection, _) {
+        preview = selection;
+        return const SizedBox(width: 1200, height: 800);
+      },
+      onResult: (choice) => result = choice,
+    );
+    final zoom = find.byKey(const ValueKey('series-background-zoom'));
+    Future<int> enlarge() async {
+      await tester.ensureVisible(zoom);
+      await tester.pumpAndSettle();
+      await tester.drag(zoom, const Offset(35, 0));
+      await tester.pumpAndSettle();
+      final amount = tester.widget<Slider>(zoom).value.round();
+      expect(amount, inInclusiveRange(101, 130));
+      expect(preview.settings.zoomPercent, amount);
+      expect(preview.settings.focalY, -1);
+      expect(await readSaved(), initial);
+      return amount;
+    }
+
+    await open(initial);
+    expect(tester.widget<Slider>(zoom).value, 100);
+    await enlarge();
+    await _tap(tester, '关闭');
+    await tester.pumpAndSettle();
+    expect(result, isNull);
+    expect(await readSaved(), initial);
+
+    await open(initial);
+    expect(tester.widget<Slider>(zoom).value, 100);
+    final amount = await enlarge();
+    await _tap(tester, '铺满裁切');
+    await _tap(tester, '完整横幅');
+    expect(tester.widget<Slider>(zoom).value, amount);
+    await _tap(tester, '应用背景');
+    await _wait(tester, () => result != null);
+    final saved = await readSaved();
+    expect(saved.settings.zoomPercent, amount);
+    expect(saved.uri, uri);
+    expect(saved, result!.selection);
+    await open(saved);
+    expect(tester.widget<Slider>(zoom).value, amount);
+    expect(_button(tester, '应用背景').onPressed, isNull);
+    await _tap(tester, '关闭');
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('wide preview and controls reflow without distorting the page', (
     tester,
   ) async {

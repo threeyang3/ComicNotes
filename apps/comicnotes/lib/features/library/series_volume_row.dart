@@ -36,6 +36,7 @@ class SeriesVolumeRow extends StatelessWidget {
     super.key,
     this.layout = SeriesVolumeLayout.adaptive,
     this.showGalleryTitle = false,
+    this.adaptiveGalleryCaption = false,
     this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.hasHiddenPublicationVersions = false,
@@ -78,6 +79,7 @@ class SeriesVolumeRow extends StatelessWidget {
   final LibraryEntry entry;
   final SeriesVolumeLayout layout;
   final bool showGalleryTitle;
+  final bool adaptiveGalleryCaption;
   final bool highlightCover;
   final VolumeReadingStyle readingStyle;
   final VoidCallback? onRenameVolume;
@@ -346,21 +348,30 @@ class SeriesVolumeRow extends StatelessWidget {
       key: ValueKey(coverRefresh),
       centerInFrame: true,
     );
-    final card = gallery
+    final galleryCover = gallery
+        ? _galleryCover(
+            context,
+            title: title,
+            cover: cover,
+            progress: currentPage == null ? null : entry.progressFraction,
+            actions: showGalleryTitle ? null : trailingActions,
+            readTint: tileTint,
+            onTap: onTap,
+          )
+        : null;
+    final adaptiveCaption =
+        !touch && showGalleryTitle && adaptiveGalleryCaption;
+    final card = galleryCover != null
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: _galleryCover(
-                  context,
-                  title: title,
-                  cover: cover,
-                  progress: currentPage == null ? null : entry.progressFraction,
-                  actions: showGalleryTitle ? null : trailingActions,
-                  readTint: tileTint,
-                  onTap: onTap,
-                ),
-              ),
+              if (adaptiveCaption)
+                AspectRatio(
+                  aspectRatio: CNLayout.posterAspectRatio,
+                  child: galleryCover,
+                )
+              else
+                Expanded(child: galleryCover),
               if (touch)
                 _iPadGalleryCaption(
                   context,
@@ -373,7 +384,9 @@ class SeriesVolumeRow extends StatelessWidget {
                 )
               else if (showGalleryTitle)
                 SizedBox(
-                  height: cinematicGalleryCaptionHeight(context),
+                  height: adaptiveCaption
+                      ? null
+                      : cinematicGalleryCaptionHeight(context),
                   child: Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Column(
@@ -387,13 +400,14 @@ class SeriesVolumeRow extends StatelessWidget {
                           )),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.3,
+                          style: cinematicGalleryTitleStyle.copyWith(
                             color: palette.textPrimary,
                           ),
                         ),
-                        const Spacer(),
+                        if (adaptiveCaption)
+                          const SizedBox(height: 3)
+                        else
+                          const Spacer(),
                         Tooltip(
                           message: cinematicPosition,
                           child: Text(

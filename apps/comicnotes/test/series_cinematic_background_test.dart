@@ -238,6 +238,7 @@ void main() {
         fit: SeriesBackgroundFit.contain,
         focalX: .5,
         focalY: -1,
+        zoomPercent: 125,
       ),
     );
     await tester.pumpWidget(
@@ -254,7 +255,8 @@ void main() {
     expect(before.$1, BoxFit.contain);
     expect(before.$2, const Alignment(.5, -1));
     final previewSize = tester.getSize(_background());
-    final previewPixels = await _seamSamples(tester, previewImage);
+    final zoom = draft.settings.zoomPercent / 100;
+    final previewPixels = await _seamSamples(tester, previewImage, zoom);
     expect(_colorDistance(previewPixels[1], previewPixels[2]), lessThan(12));
     expect(_colorDistance(previewPixels[0], previewPixels[2]), greaterThan(40));
     await tester.pumpWidget(
@@ -269,7 +271,7 @@ void main() {
       savedImage.image!.height,
     ), before);
     expect(tester.getSize(_background()), previewSize);
-    final savedPixels = await _seamSamples(tester, savedImage);
+    final savedPixels = await _seamSamples(tester, savedImage, zoom);
     for (var index = 0; index < previewPixels.length; index++) {
       expect(
         _colorDistance(savedPixels[index], previewPixels[index]),
@@ -659,6 +661,7 @@ int _pixelDistance(Uint8List bytes, int width, int x, int y, Color other) {
 Future<List<Color>> _seamSamples(
   WidgetTester tester,
   RenderImage artwork,
+  double zoom,
 ) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
     find.byKey(_boundaryKey),
@@ -670,7 +673,7 @@ Future<List<Color>> _seamSamples(
       final pixels = (await picture.toByteData(
         format: ui.ImageByteFormat.rawRgba,
       ))!;
-      final edge = (picture.width * ratio).floor();
+      final edge = (picture.width * ratio * zoom).floor();
       final x = (picture.width * .92).floor();
       return [
         for (final y in [edge - 48, edge - 1, edge])
