@@ -1,6 +1,6 @@
 # iPad 完整工作区：个人设备测试
 
-当前 iPad 私有测试版为 Beta 2（`0.1.0+19`），支持从「文件」直接读取原文件、在局域网接收漫画以及阅读 PDF。安装与签名见 [iPad 私有测试发行说明](../release/IPADOS.md)。
+当前 iPad 私有测试版为 Beta 3（`0.1.0+20`），支持从「文件」直接读取原文件、在局域网接收漫画以及阅读 PDF。安装与签名见 [iPad 私有测试发行说明](../release/IPADOS.md)。
 
 私有 IPA 候选的生成和安装步骤见 [iPad 私有测试发行](../release/IPADOS.md)。
 
@@ -87,9 +87,9 @@ bash tools/run_ipad_private.sh <你的iPad设备ID>
 
 ## 平台限制
 
-iPad 支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI。PDF 可以从「文件」导入、从电脑接收，也可以从支持的网盘下载整册。需要密码的 PDF 须先解锁。下载需要保持应用在前台。Apple Pencil 自由手写与桌面 Agent/MCP 暂不可用。
+iPad 支持 CBZ、PDF、图片与文字 EPUB，以及经典图片 MOBI。PDF 可以从「文件」导入、从电脑接收，也可以从支持的网盘下载整册。需要密码的 PDF 须先解锁。下载需要保持应用在前台。Apple Pencil 自由手写与桌面 Agent/MCP 暂不可用。
 
-独立笔记备份、恢复、Obsidian 增量导出和作品随记目录授权已接入现有 Files 能力，代码和组件检查见[接续改进记录](../improvements-20261119-followup.md#现有-ipad-文件流程)。这些改动没有生成新的 IPA，也没有替代真实文件提供器验收。
+Beta 3 包含通过「文件」独立备份和恢复笔记的功能，以及 Obsidian 增量导出和作品随记的目录授权改进。实际读写取决于所选文件提供器及其授予的权限。 [接续改进记录](../improvements-20261119-followup.md#现有-ipad-文件流程)
 
 Eagle 依赖电脑端本机接口，iPad 隐藏该入口，直接命令也会说明可用的快照导出方式。原生 CBZ／PDF／EPUB 副本整理仍受现有 macOS 能力约束，iPad 不开放相应控件；本轮没有新增该原生后端。原有 JSON 分享、库内编辑、图片分享各自保留既有范围。
 
