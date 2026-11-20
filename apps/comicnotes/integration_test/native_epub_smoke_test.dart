@@ -67,9 +67,7 @@ Future<File> _writeBook(Directory workspace) async {
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
-  testWidgets('native EPUB ZIP to WebKit layout, reflow and CFI resume', (
-    tester,
-  ) async {
+  testWidgets('native EPUB ZIP layout, reflow and CFI resume', (tester) async {
     final workspace = await Directory.systemTemp.createTemp(
       'manjian-epub-native.',
     );
@@ -125,12 +123,12 @@ void main() {
       expect(
         errors,
         isEmpty,
-        reason: 'WebKit EPUB startup, resources read $reads',
+        reason: 'Native EPUB startup, resources read $reads',
       );
       expect(
         ready,
         isTrue,
-        reason: 'WebKit ready event, resources read $reads',
+        reason: 'Native EPUB ready event, resources read $reads',
       );
       return controller;
     }
@@ -159,18 +157,21 @@ void main() {
 
     final resumed = await open(saved);
     final restored = (await resumed.location())!;
+      await resumed.display(saved['cfi']! as String);
+      final jumped = (await resumed.location())!;
     expect(restored['href'], _first);
     expect(
       restored['page'],
       saved['page'],
-      reason: 'saved $saved, restored $restored',
+        reason: 'saved $saved, restored $restored, explicit jump $jumped',
     );
+      expect(jumped['page'], saved['page']);
     expect(events, isNotEmpty);
     expect(errors, isEmpty);
     await resumed.dispose();
     await tester.pumpWidget(const SizedBox.shrink());
     debugPrint(
-      'WebKit EPUB passed: ${first['pageCount']} initial pages, '
+      'Native EPUB passed: ${first['pageCount']} initial pages, '
       '${reflowed['pageCount']} after reflow, resumed page ${restored['page']}.',
     );
   });

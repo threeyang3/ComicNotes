@@ -1,6 +1,37 @@
 /* Parent-owned interactions for script-disabled EPUB chapter iframes. */
 (function () {
   "use strict";
+  // The Windows child surface is clipped while Flutter draws a modal or the
+  // loading state. EPUB.js still needs its queued layout callbacks to run.
+  if (window.chrome?.webview && typeof window.cancelAnimationFrame === "function") {
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    const cancelFrame = window.cancelAnimationFrame.bind(window);
+    const pending = new Map();
+    let nextFrame = 0;
+
+    function cancel(id) {
+      const request = pending.get(id);
+      if (!request) return false;
+      pending.delete(id);
+      cancelFrame(request.frame);
+      clearTimeout(request.timer);
+      return true;
+    }
+
+    window.requestAnimationFrame = callback => {
+      const id = ++nextFrame;
+      const complete = time => {
+        if (cancel(id)) callback(time);
+      };
+      pending.set(id, {
+        frame: requestFrame(complete),
+        timer: setTimeout(() => complete(performance.now()), 200),
+      });
+      return id;
+    };
+    window.cancelAnimationFrame = cancel;
+  }
+
   const epubNamespace = "http://www.idpf.org/2007/ops";
   const highlightColors = { yellow: "#f2c94c", green: "#75c98e", blue: "#75b8ec", pink: "#eb9fbd" };
   const noteTags = new Set(["p", "div", "span", "br", "strong", "b", "em", "i", "u", "s",

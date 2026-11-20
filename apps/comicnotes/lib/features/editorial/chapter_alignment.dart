@@ -175,7 +175,7 @@ List<AlignedChapter> alignChapterToc(
       final offset = page - entry.printedPage;
       if (lines.any(
         (line) =>
-            line.confidence >= .5 &&
+            (line.confidence ?? 0) >= .5 &&
             (line.box[1] >= .87 || line.box[1] <= .07) &&
             int.tryParse(_digits(line.text.trim())) == entry.printedPage,
       )) {
@@ -185,7 +185,11 @@ List<AlignedChapter> alignChapterToc(
           folios[row] = -1;
         }
       }
-      final labels = lines.where((line) => line.confidence >= .28);
+      // WinRT does not provide confidence. Headings can still infer an offset
+      // from independent matches. A single folio above still needs confidence.
+      final labels = lines.where(
+        (line) => line.confidence == null || line.confidence! >= .28,
+      );
       if (labels.any((line) => _headingMatches(entry.title, line.text)) ||
           _horizontalRows(
             labels,

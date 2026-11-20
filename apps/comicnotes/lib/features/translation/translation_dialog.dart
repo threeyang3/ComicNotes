@@ -273,10 +273,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                       border: OutlineInputBorder(),
                     ),
                     items: [
-                      DropdownMenuItem(
-                        value: ReadingTranslationProvider.apple,
-                        child: Text(localTranslationName),
-                      ),
+                      if (hasNativeReadingTranslation)
+                        DropdownMenuItem(
+                          value: ReadingTranslationProvider.apple,
+                          child: Text(localTranslationName),
+                        ),
                       const DropdownMenuItem(
                         value: ReadingTranslationProvider.deepl,
                         child: Text('DeepL（在线文本翻译）'),

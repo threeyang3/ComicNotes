@@ -35,6 +35,7 @@ class SettingsPage extends StatefulWidget {
     this.onDeepLSettings,
     this.onAiTranslationSettings,
     this.onOpdsConnections,
+    this.onKindle,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -67,7 +68,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
       onOpdsConnections;
-  final VoidCallback? onLightNovelModule;
+  final VoidCallback? onLightNovelModule, onKindle;
   final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
@@ -95,6 +96,7 @@ class _SettingsPageState extends State<SettingsPage>
     'deeplSettings': widget.onDeepLSettings,
     'aiTranslationSettings': widget.onAiTranslationSettings,
     'opdsConnections': widget.onOpdsConnections,
+    'kindle': widget.onKindle,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,

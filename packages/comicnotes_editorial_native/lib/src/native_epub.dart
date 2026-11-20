@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -88,6 +90,7 @@ class NativeEpubView extends StatefulWidget {
     this.onSelection,
     this.onError,
     this.onReady,
+    this.desktopVisible = true,
   });
 
   final NativeEpubController controller;
@@ -111,9 +114,19 @@ class NativeEpubView extends StatefulWidget {
   final ValueChanged<String>? onError;
   final VoidCallback? onReady;
 
+  /// A Windows child window is painted separately from the Flutter reader.
+  /// The reader hides it while an in-page panel or error covers this surface.
+  final bool desktopVisible;
+
+  static bool get _windowsSurface =>
+      !kIsWeb &&
+      Platform.isWindows &&
+      defaultTargetPlatform == TargetPlatform.windows;
+
   static bool get supported =>
       !kIsWeb &&
       (Platform.isAndroid ||
+          _windowsSurface ||
           defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.iOS);
 
@@ -123,6 +136,14 @@ class NativeEpubView extends StatefulWidget {
 
 class _NativeEpubViewState extends State<NativeEpubView> {
   static const _viewType = 'comicnotes/epub-view';
+  static const _desktopHost = MethodChannel('comicnotes/epub-surface');
+  final _surfaceKey = GlobalKey();
+  final _windowsCommands = <String, Completer<Object?>>{};
+  int _nextCommand = 0;
+  bool _boundsScheduled = false;
+  bool _desktopCreated = false;
+  bool _routeCurrent = true;
+  Map<String, Object?>? _lastBounds;
   late final String _session;
   late final EpubResourceLoader _loader;
   late final NativeEpubController _controller;
@@ -149,7 +170,9 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       session: _session,
       readResource: widget.readResource,
     );
-    if (!NativeEpubView.supported) {
+    if (NativeEpubView._windowsSurface) {
+      unawaited(_createWindowsSurface());
+    } else if (!NativeEpubView.supported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closed) {
           widget.onError?.call('当前平台不支持文字 EPUB 阅读。');
@@ -179,7 +202,29 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     }
   }
 
-  Future<void> _created(int id) async {
+  Future<void> _createWindowsSurface() async {
+    try {
+      await _desktopHost.invokeMethod<void>('create', _session);
+      if (_closed || !mounted) {
+        await _desktopHost.invokeMethod<void>('dispose', _session);
+        return;
+      }
+      _desktopCreated = true;
+      await _attach(_session, windows: true);
+    } on PlatformException catch (error) {
+      if (mounted && !_closed) {
+        widget.onError?.call(error.message ?? 'EPUB 阅读器未能启动。');
+      }
+    } on MissingPluginException {
+      if (mounted && !_closed) {
+        widget.onError?.call('EPUB 阅读器未能启动，请重新打开应用。');
+      }
+    }
+  }
+
+  Future<void> _created(int id) => _attach('$id');
+
+  Future<void> _attach(String id, {bool windows = false}) async {
     final channel = MethodChannel('comicnotes/epub-view/$id');
     if (_closed || !mounted) {
       try {
@@ -193,12 +238,17 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     }
     _channel = channel;
     channel.setMethodCallHandler(_fromNative);
+    if (windows) _scheduleWindowsBounds();
     try {
-      await channel.invokeMethod<void>('start', {
+      final configuration = {
         'packagePath': widget.packagePath,
         'settings': normalizeEpubSettings(widget.settings),
         'initialLocation': widget.initialLocation,
-      });
+      };
+      await channel.invokeMethod<void>(
+        'start',
+        windows ? jsonEncode(configuration) : configuration,
+      );
     } on PlatformException catch (error) {
       if (mounted && !_closed) {
         widget.onError?.call(error.message ?? 'EPUB 阅读器未能启动。');
@@ -213,6 +263,8 @@ class _NativeEpubViewState extends State<NativeEpubView> {
   Future<Object?> _fromNative(MethodCall call) async {
     if (_closed) throw PlatformException(code: 'epub_closed');
     switch (call.method) {
+      case 'jsonEvent':
+        return _windowsEvent(call.arguments);
       case 'readResource':
         final arguments = call.arguments;
         if (arguments is! Map || arguments['url'] is! String) {
@@ -239,6 +291,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         }
       case 'ready':
         _ready = true;
+        if (NativeEpubView._windowsSurface) _scheduleWindowsBounds();
         final pendingSettings = _pendingSettings;
         _pendingSettings = null;
         if (pendingSettings != null) {
@@ -268,10 +321,113 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       _pendingSettings = args;
       return null;
     }
-    return _channel?.invokeMethod<Object?>('command', {
-      'name': name,
-      if (args != null) 'arguments': args,
+    final channel = _channel;
+    if (channel == null) return null;
+    final command = {'name': name, if (args != null) 'arguments': args};
+    if (!NativeEpubView._windowsSurface) {
+      return channel.invokeMethod<Object?>('command', command);
+    }
+    if (!_ready) return null;
+    if (_windowsCommands.length >= 32) {
+      throw PlatformException(
+        code: 'epub_command_busy',
+        message: 'EPUB 操作过多，请稍后重试。',
+      );
+    }
+    final id = '${++_nextCommand}';
+    final response = _windowsCommands[id] = Completer<Object?>();
+    try {
+      final values = await Future.wait<Object?>([
+        channel.invokeMethod<Object?>(
+          'command',
+          jsonEncode({...command, 'id': id}),
+        ),
+        response.future.timeout(
+          const Duration(seconds: 30),
+          onTimeout: () => throw PlatformException(
+            code: 'epub_command_timeout',
+            message: 'EPUB 阅读操作超时，请重试。',
+          ),
+        ),
+      ], eagerError: true);
+      return values.last;
+    } finally {
+      _windowsCommands.remove(id);
+      if (!response.isCompleted) response.complete();
+    }
+  }
+
+  Future<Object?> _windowsEvent(Object? payload) async {
+    if (!NativeEpubView._windowsSurface || payload is! String) return null;
+    final Object? event;
+    try {
+      event = jsonDecode(payload);
+    } on FormatException {
+      return null;
+    }
+    if (event is! Map || event['kind'] is! String) return null;
+    final kind = event['kind'] as String;
+    if (kind == 'commandResult') {
+      final pending = _windowsCommands[event['id']];
+      if (pending == null || pending.isCompleted) return null;
+      if (event['error'] == true) {
+        pending.completeError(
+          PlatformException(
+            code: 'epub_command_failed',
+            message: 'EPUB 阅读操作未完成，请重试。',
+          ),
+        );
+      } else {
+        pending.complete(event['value']);
+      }
+    } else if (const {
+      'ready',
+      'location',
+      'selection',
+      'error',
+    }.contains(kind)) {
+      return _fromNative(MethodCall(kind, event['value']));
+    }
+    return null;
+  }
+
+  void _scheduleWindowsBounds() {
+    if (_boundsScheduled || _closed) return;
+    _boundsScheduled = true;
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
+      _boundsScheduled = false;
+      if (mounted && !_closed) unawaited(_updateWindowsBounds());
     });
+    binding.ensureVisualUpdate();
+  }
+
+  Future<void> _updateWindowsBounds() async {
+    final channel = _channel;
+    final box = _surfaceKey.currentContext?.findRenderObject();
+    if (channel == null || box is! RenderBox || !box.hasSize) return;
+    final scale = View.of(context).devicePixelRatio;
+    final topLeft = box.localToGlobal(Offset.zero);
+    final bottomRight = box.localToGlobal(box.size.bottomRight(Offset.zero));
+    if (!topLeft.isFinite || !bottomRight.isFinite) return;
+    final bounds = <String, Object?>{
+      'left': (topLeft.dx * scale).round(),
+      'top': (topLeft.dy * scale).round(),
+      'right': (bottomRight.dx * scale).round(),
+      'bottom': (bottomRight.dy * scale).round(),
+      'visible': _ready && widget.desktopVisible && _routeCurrent,
+    };
+    if (mapEquals(_lastBounds, bounds)) return;
+    _lastBounds = bounds;
+    try {
+      await channel.invokeMethod<void>('bounds', bounds);
+    } on MissingPluginException {
+      // Geometry can follow the native session's disposal.
+    } on PlatformException catch (error) {
+      if (mounted && !_closed) {
+        widget.onError?.call(error.message ?? 'EPUB 页面无法调整大小。');
+      }
+    }
   }
 
   Future<void> _shutdown() {
@@ -284,9 +440,16 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     _closed = true;
     _pendingSettings = null;
     final native = _channel;
+    for (final response in _windowsCommands.values) {
+      if (!response.isCompleted) response.complete();
+    }
     final draining = _loader.close();
     try {
-      await native?.invokeMethod<void>('dispose');
+      if (_desktopCreated) {
+        await _desktopHost.invokeMethod<void>('dispose', _session);
+      } else if (!NativeEpubView._windowsSurface) {
+        await native?.invokeMethod<void>('dispose');
+      }
     } on PlatformException {
       // Native view teardown can race Flutter platform-view disposal.
     } on MissingPluginException {
@@ -307,6 +470,15 @@ class _NativeEpubViewState extends State<NativeEpubView> {
 
   @override
   Widget build(BuildContext context) {
+    if (NativeEpubView._windowsSurface) {
+      _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+      _scheduleWindowsBounds();
+      return _EpubWindowsSurface(
+        key: _surfaceKey,
+        onPaint: _scheduleWindowsBounds,
+        child: const SizedBox.expand(),
+      );
+    }
     final arguments = <String, Object>{'session': _session};
     return switch (defaultTargetPlatform) {
       TargetPlatform.macOS when !kIsWeb => AppKitView(
@@ -332,6 +504,37 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       ),
       _ => const Center(child: Text('当前平台不支持文字 EPUB 阅读。')),
     };
+  }
+}
+
+class _EpubWindowsSurface extends SingleChildRenderObjectWidget {
+  const _EpubWindowsSurface({
+    super.key,
+    required this.onPaint,
+    required super.child,
+  });
+
+  final VoidCallback onPaint;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _EpubWindowsRenderBox(onPaint);
+
+  @override
+  void updateRenderObject(BuildContext context, _EpubWindowsRenderBox box) {
+    box.onPaint = onPaint;
+  }
+}
+
+class _EpubWindowsRenderBox extends RenderProxyBox {
+  _EpubWindowsRenderBox(this.onPaint);
+
+  VoidCallback onPaint;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    onPaint();
   }
 }
 

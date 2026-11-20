@@ -9,6 +9,7 @@ import 'package:comicnotes/features/kindle/kindle_epub.dart';
 import 'package:comicnotes/features/kindle/kindle_mail.dart';
 import 'package:comicnotes/features/kindle/kindle_options.dart';
 import 'package:comicnotes/features/kindle/kindle_panel.dart';
+import 'package:comicnotes/features/kindle/kindle_windows_images.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,94 @@ import 'package:image/image.dart' as image;
 import 'package:xml/xml.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Windows renderer retains RTL split order and composites alpha on white',
+    () async {
+      final spread = image.Image(width: 240, height: 160, numChannels: 4);
+      for (final pixel in spread) {
+        if (pixel.x >= 120) pixel.setRgba(230, 10, 20, 128);
+      }
+      final frames = await renderWindowsKindleImages(
+        image.encodePng(spread),
+        const KindleOptions(
+          size: KindleSize.compact,
+          spread: KindleSpread.split,
+        ),
+        true,
+        isCover: false,
+        quality: .85,
+        scale: .15,
+        enhanceContrast: false,
+      );
+      expect(frames, hasLength(2));
+      expect(
+        frames.every((frame) => frame.width <= 114 && frame.height <= 154),
+        isTrue,
+      );
+      final right = image.decodeJpg(frames.first.bytes)!.getPixel(45, 45);
+      expect(right.r, greaterThan(210));
+      expect(right.g, inInclusiveRange(120, 145));
+      final left = image.decodeJpg(frames.last.bytes)!.getPixel(45, 45);
+      expect([left.r, left.g, left.b], everyElement(greaterThan(245)));
+    },
+  );
+
+  test(
+    'Windows renderer appends overview only for artwork crossing the seam',
+    () async {
+      final spread = image.Image(width: 384, height: 256);
+      for (final pixel in spread) {
+        final shade = (pixel.y ~/ 18).isEven ? 50 : 225;
+        pixel.setRgb(shade, shade, shade);
+      }
+      Future<List<KindleImage>> render() => renderWindowsKindleImages(
+        image.encodePng(spread),
+        const KindleOptions(
+          size: KindleSize.compact,
+          spread: KindleSpread.both,
+        ),
+        true,
+        isCover: false,
+        quality: .85,
+        scale: .2,
+        enhanceContrast: false,
+      );
+      final continuous = await render();
+      expect(continuous, hasLength(3));
+      expect(continuous.last.height, lessThan(continuous.first.height));
+      for (var y = 0; y < spread.height; y++) {
+        for (var x = 168; x < 216; x++) {
+          spread.setPixelRgb(x, y, 255, 255, 255);
+        }
+      }
+      expect(await render(), hasLength(2));
+    },
+  );
+  test(
+    'Windows renderer uses presented JPEG orientation before layout',
+    () async {
+      final exifRotated = image.Image(width: 240, height: 160)
+        ..clear(image.ColorRgb8(60, 80, 120));
+      exifRotated.exif.imageIfd.orientation = 6;
+      final output = await renderWindowsKindleImages(
+        image.encodeJpg(exifRotated),
+        const KindleOptions(
+          size: KindleSize.compact,
+          spread: KindleSpread.split,
+        ),
+        true,
+        isCover: false,
+        quality: .85,
+        scale: .2,
+        enhanceContrast: false,
+      );
+      expect(output, hasLength(1));
+      expect(output.single.height, greaterThan(output.single.width));
+    },
+  );
+
   test('QQ settings allow a saved code only for the same sender', () {
     final fields = {
       'sender': 'user@qq.com',

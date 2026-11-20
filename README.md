@@ -6,7 +6,7 @@
 
 漫笺是一款漫画书库、阅读器与画面笔记工具，提供 **macOS 和 iPadOS 私有测试版**。
 
-[Android 平板预览](docs/guide/android-tablet-testing.md) · [Android 源码构建](docs/development.md#android-平板构建)
+[Android 平板预览](docs/guide/android-tablet-testing.md) · [Android 源码构建](docs/development.md#android-平板构建) · [Windows 桌面预览](docs/guide/windows-desktop-preview.md)
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Codex 查询和管理本机书库。
 

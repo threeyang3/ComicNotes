@@ -60,9 +60,65 @@ Future<void> showFileAssociations(
   }
   await showDialog<void>(
     context: context,
-    builder: (context) => Theme.of(context).platform == TargetPlatform.iOS
-        ? const _IPadOpenFiles()
-        : const _FileAssociations(),
+    builder: (context) => switch (Theme.of(context).platform) {
+      TargetPlatform.iOS => const _IPadOpenFiles(),
+      TargetPlatform.windows => const _WindowsOpenFiles(),
+      _ => const _FileAssociations(),
+    },
+  );
+}
+
+class _WindowsOpenFiles extends StatefulWidget {
+  const _WindowsOpenFiles();
+
+  @override
+  State<_WindowsOpenFiles> createState() => _WindowsOpenFilesState();
+}
+
+class _WindowsOpenFilesState extends State<_WindowsOpenFiles> {
+  String? _result;
+
+  Future<void> _registerNoteLinks() async {
+    const platform = OptionalMethodChannel('comicnotes/platform');
+    var registered = false;
+    try {
+      registered =
+          await platform.invokeMethod<bool>('registerNoteLinks') == true;
+    } on PlatformException {
+      registered = false;
+    }
+    if (!mounted) return;
+    setState(() => _result = registered ? '已启用笔记回源链接。' : '无法启用笔记回源链接。');
+  }
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text(_title),
+    content: SizedBox(
+      width: 460,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          const Text(
+            '在文件资源管理器中右键单击 CBZ、PDF、EPUB 或 MOBI 文件，选择“打开方式 → 选择其他应用”。'
+            '选择漫笺或浏览到当前 manjian.exe，然后选择“始终”。',
+          ),
+          const Text('启用笔记回源链接后，可以从导出的 Markdown、HTML 或 Eagle 打开漫笺中的原页。'),
+          TextButton(
+            onPressed: _registerNoteLinks,
+            child: const Text('启用笔记回源链接'),
+          ),
+          if (_result case final result?) Text(result),
+        ],
+      ),
+    ),
+    actions: [
+      CNDialogAction.primary(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('完成'),
+      ),
+    ],
   );
 }
 

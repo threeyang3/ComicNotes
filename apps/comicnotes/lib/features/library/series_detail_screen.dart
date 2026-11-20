@@ -354,7 +354,7 @@ class SeriesDetailScreen extends StatelessWidget {
     }
 
     final compactToolbar = CNCompactWindowToolbar.available;
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final iPad = CNTheme.usesTouchLayout(context);
     final iPadWorkspace = iPad && cinematic;
     final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
@@ -1542,7 +1542,7 @@ class SeriesDetailScreen extends StatelessWidget {
     VoidCallback? onManageResources,
   }) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
@@ -1951,7 +1951,7 @@ class SeriesDetailScreen extends StatelessWidget {
 
   Widget _shelfMenu(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,

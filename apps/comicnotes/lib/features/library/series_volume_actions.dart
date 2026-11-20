@@ -47,7 +47,7 @@ class SeriesVolumeActions<T> extends StatelessWidget {
 
   Widget _chaptersButton(BuildContext context, VoidCallback showChapters) {
     const key = ValueKey('series-chapters-action');
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     // Use a labelled tooltip when the text button would crowd the toolbar.
     final showLabel =
@@ -104,7 +104,7 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     return CNPopupMenuButton<T>(
       tooltip: tooltip,

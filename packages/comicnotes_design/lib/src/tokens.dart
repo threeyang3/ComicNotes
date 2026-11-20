@@ -1,4 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoThemeData;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 abstract final class CNColors {
@@ -243,6 +244,14 @@ abstract final class CNTypography {
 }
 
 abstract final class CNTheme {
+  /// Shared desktop controls, independent of AppKit or Liquid Glass.
+  static bool usesDesktopControls(BuildContext context) =>
+      !kIsWeb &&
+      const {
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(Theme.of(context).platform);
+
   /// Presentation for the shared touch workspace. Native capabilities still
   /// check the real platform.
   static bool usesTouchLayout(BuildContext context) {
@@ -545,7 +554,14 @@ abstract final class CNTheme {
 
   static ThemeData _applySkin(ThemeData base, CNSkin skin, bool androidTablet) {
     final workspace = _CNWorkspaceTheme(skin, androidTablet);
-    if (androidTablet) {
+    if (base.platform == TargetPlatform.windows) {
+      base = base.copyWith(
+        textTheme: base.textTheme.apply(
+          fontFamily: 'Segoe UI',
+          fontFamilyFallback: const ['Microsoft YaHei UI', 'Yu Gothic UI'],
+        ),
+      );
+    } else if (androidTablet) {
       base = base.copyWith(
         textTheme: base.textTheme.apply(fontFamily: 'sans-serif'),
       );

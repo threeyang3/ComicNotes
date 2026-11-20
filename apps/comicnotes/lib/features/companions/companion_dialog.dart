@@ -392,7 +392,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
     final current = session.documentIsCurrent;
     final disabled = busy || !current || !_supported;
     final targets = env.targets(session);
-    final fileActionsMenu = Theme.of(context).platform == TargetPlatform.macOS
+    final fileActionsMenu = CNTheme.usesDesktopControls(context)
         ? CNPopupMenuButton<String>.new
         : PopupMenuButton<String>.new;
     return PopScope(

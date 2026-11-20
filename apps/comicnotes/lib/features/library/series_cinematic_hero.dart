@@ -221,7 +221,7 @@ class SeriesCinematicHero extends StatelessWidget {
                               onPressed: onManageCover,
                               style: touch
                                   ? seriesVolumeTouchStyle(context)
-                                  : usesMacLibraryChrome(context)
+                                  : usesDesktopLibraryChrome(context)
                                   ? macLibraryIconStyle(
                                       context,
                                       size: const Size.square(32),

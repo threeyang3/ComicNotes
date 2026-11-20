@@ -39,7 +39,7 @@ class SeriesDetailHeader extends StatelessWidget {
   });
 
   static double actionHeight(BuildContext context) =>
-      usesMacLibraryChrome(context)
+      usesDesktopLibraryChrome(context)
       ? 36
       : CNTheme.usesTouchLayout(context)
       ? 44
@@ -61,7 +61,7 @@ class SeriesDetailHeader extends StatelessWidget {
 
   Widget _wantToReadAction(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
     if (compact) {
@@ -133,7 +133,7 @@ class SeriesDetailHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
@@ -288,7 +288,7 @@ class _SeriesReadingAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final palette = CNPalette.of(context);
     final style = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(

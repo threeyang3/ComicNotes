@@ -149,7 +149,7 @@ class CNMacControlGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (Theme.of(context).platform != TargetPlatform.macOS) return child;
+    if (!CNTheme.usesDesktopControls(context)) return child;
     final fallback = decoration(context, radius: radius);
     final iconStyle = IconButtonTheme.of(context).style ?? const ButtonStyle();
     final content = ClipPath(
@@ -332,8 +332,7 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       toolbarHeight: compact ? 48 : null,
       automaticallyImplyLeading: false,
       leadingWidth:
-          CNNativeGlass.available &&
-              Theme.of(context).platform == TargetPlatform.macOS
+          CNNativeGlass.available && CNTheme.usesDesktopControls(context)
           ? 50
           : 42,
       leading: splitSurface ? null : Center(child: leading),
@@ -420,7 +419,7 @@ class CNCompactWindowToolbar extends StatelessWidget
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     ).copyWith(
       shape: WidgetStatePropertyAll(
-        Theme.of(context).platform == TargetPlatform.macOS
+        CNTheme.usesDesktopControls(context)
             ? const StadiumBorder()
             : const RoundedRectangleBorder(borderRadius: CNRadius.control),
       ),

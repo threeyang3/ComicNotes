@@ -1,9 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-bool usesMacLibraryChrome(BuildContext context) =>
-    !kIsWeb && Theme.of(context).platform == TargetPlatform.macOS;
+bool usesDesktopLibraryChrome(BuildContext context) =>
+    CNTheme.usesDesktopControls(context);
 
 const macLibraryControlRadius = BorderRadius.all(Radius.circular(9));
 const macLibraryControlShape = RoundedRectangleBorder(

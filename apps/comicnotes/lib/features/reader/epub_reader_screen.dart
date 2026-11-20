@@ -532,7 +532,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     );
   }
 
-  Widget _surface() {
+  Widget _surface({required bool visible}) {
     final native = NativeEpubView(
       key: ValueKey('epub-native-$_surfaceVersion'),
       controller: _controller,
@@ -544,6 +544,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       onSelection: _receiveSelection,
       onError: _showError,
       onReady: _markReady,
+      desktopVisible: visible && !_studyUiOpen && _error == null && !_busy,
     );
     return ColoredBox(
       color: _pageColor,
@@ -728,7 +729,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                             index: narrow && _panel != null ? 1 : 0,
                             sizing: StackFit.expand,
                             children: [
-                              _surface(),
+                              _surface(visible: !narrow || _panel == null),
                               if (narrow && _panel != null) _sidePanel(),
                             ],
                           ),

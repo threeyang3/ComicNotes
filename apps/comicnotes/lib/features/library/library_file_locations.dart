@@ -52,7 +52,8 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
     final device = switch (Theme.of(context).platform) {
       TargetPlatform.iOS => '这台 iPad',
       TargetPlatform.android when CNTheme.usesTouchLayout(context) => '此设备',
-      _ => '此 Mac',
+      TargetPlatform.macOS => '此 Mac',
+      _ => '此设备',
     };
     return CNDialog(
       title: Text(volumeDisplayName(entry, includeSeries: true)),

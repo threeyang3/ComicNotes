@@ -154,7 +154,7 @@ void main() {
     expect(remote.opens, remote.closes);
   });
   testWidgets(
-    'PDFKit renders rotated pages and preserves identities on reopen',
+    'Native PDF renders rotated pages and preserves identities on reopen',
     (tester) async {
       final directory = await Directory.systemTemp.createTemp(
         'manjian-native-pdf-',

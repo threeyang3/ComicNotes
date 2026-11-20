@@ -110,7 +110,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     return IconButton(
       tooltip: label,
       isSelected: _active,
-      style: usesMacLibraryChrome(context)
+      style: usesDesktopLibraryChrome(context)
           ? macLibraryIconStyle(
               context,
               active: _active,

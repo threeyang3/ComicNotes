@@ -141,6 +141,8 @@ Future<AppDependencies> openAppDependencies({
           ? await _quarkExperimentDirectory()
           : cloudPreview && Platform.isMacOS
           ? await _cloudPreviewDirectory()
+          : Platform.isWindows
+          ? await _windowsLibraryDirectory()
           : await getApplicationSupportDirectory());
   final isolated =
       cloudPreview || quarkExperimentEnabled || isolatedTestDirectory != null;
@@ -263,7 +265,15 @@ Future<AppDependencies> openAppDependencies({
     database,
     onChanged: catalog.organizationDidChange,
   );
-  final libraryFolders = !isolated && (Platform.isMacOS || Platform.isIOS)
+  final libraryFolders = isolated
+      ? null
+      : Platform.isWindows
+      ? LibraryFolderLocations(
+          desktopPreferences: File(
+            p.join(directory.path, 'library-folders.json'),
+          ),
+        )
+      : Platform.isMacOS || Platform.isIOS
       ? LibraryFolderLocations()
       : null;
   await libraryFolders?.restore();
@@ -549,7 +559,7 @@ Future<AppDependencies> openAppDependencies({
         statusCode: 503,
       );
     }
-    if (Platform.isMacOS) {
+    if (Platform.isMacOS || Platform.isWindows) {
       await const MethodChannel(
         'comicnotes/platform',
       ).invokeMethod<void>('showLibraryWindow');
@@ -660,6 +670,15 @@ Future<AppDependencies> openAppDependencies({
     appPreferences: appPreferences,
     readerPreferences: readerPreferences,
   );
+}
+
+Future<Directory> _windowsLibraryDirectory() async {
+  final local = Platform.environment['LOCALAPPDATA'];
+  if (local == null || !p.isAbsolute(local)) {
+    throw StateError('Windows Local AppData directory is unavailable.');
+  }
+  // Comic originals and large caches must stay off roaming profiles.
+  return Directory(p.join(local, 'Manjian', 'Library')).create(recursive: true);
 }
 
 Future<Directory> _quarkExperimentDirectory() async {

@@ -31,6 +31,8 @@
     if (value !== undefined) message.value = value;
     if (window.ManjianAndroidEpub) {
       window.ManjianAndroidEpub.postMessage(JSON.stringify(message));
+    } else if (window.chrome?.webview) {
+      window.chrome.webview.postMessage(message);
     } else {
       window.webkit.messageHandlers.epubReader.postMessage(message);
     }
@@ -101,7 +103,7 @@
     url.hash = "";
     const extension = url.pathname.split(".").pop().toLowerCase();
     if (readerOrigin.protocol === "https:") {
-      // Android serves the same bounded archive members directly to WebView.
+      // Android and Windows serve bounded archive members directly to the web view.
       // This avoids Base64 copies and large JS bridge messages for illustrations.
       return fetch(url.href, {credentials: "omit", redirect: "error"}).then(async response => {
         if (!response.ok || closed) throw new Error("EPUB resource unavailable");
@@ -255,11 +257,18 @@
     contents.locationOf = (value, ignoreClass) => {
       if (typeof value === "string" && value.startsWith("epubcfi(")) {
         const range = contents.range(value, ignoreClass);
-        if (range?.startContainer.nodeType === Node.TEXT_NODE) {
-          // EPUB.js extends the range on WebKit. Its combined rectangle can
-          // start in the preceding column when the CFI is on a page break.
+        const text = range?.startContainer;
+        if (text?.nodeType === Node.TEXT_NODE) {
+          // One character identifies the new column when a caret at the same
+          // offset still attaches to the end of the preceding column.
           range.collapse(true);
-          const rect = range.getBoundingClientRect();
+          const offset = range.startOffset;
+          if (offset < text.length) {
+            const unit = text.data.charCodeAt(offset);
+            const length = unit >= 0xD800 && unit <= 0xDBFF ? 2 : 1;
+            range.setEnd(text, Math.min(text.length, offset + length));
+          }
+          const rect = range.getClientRects()[0] || range.getBoundingClientRect();
           if (rect.width || rect.height) return { left: rect.left, top: rect.top };
         }
       }

@@ -1,14 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import 'glass.dart';
 import 'tokens.dart';
-
-bool _usesMacNotices(BuildContext context) =>
-    !kIsWeb && Theme.of(context).platform == TargetPlatform.macOS;
 
 /// Shows brief feedback in the window. Prompts and notices with buttons still
 /// use their own dialog or SnackBar so their actions retain their lifecycle.
@@ -19,7 +15,7 @@ void cnShowNotice(
   Duration fallbackDuration = const Duration(seconds: 4),
 }) {
   final host = context.getInheritedWidgetOfExactType<_NoticeScope>()?.host;
-  if (_usesMacNotices(context) && host != null) {
+  if (CNTheme.usesDesktopControls(context) && host != null) {
     host.show(notice);
     return;
   }
@@ -65,7 +61,7 @@ class _CNNoticeThemeState extends State<CNNoticeTheme> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_usesMacNotices(context)) return widget.child;
+    if (!CNTheme.usesDesktopControls(context)) return widget.child;
     final palette = CNPalette.of(context);
     final highContrast = MediaQuery.highContrastOf(context);
     final surface = palette.skin != CNSkin.classic
@@ -193,7 +189,7 @@ class CNNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final detail = this.detail;
-    if (!_usesMacNotices(context)) {
+    if (!CNTheme.usesDesktopControls(context)) {
       return Text(detail == null ? title : '$title\n$detail');
     }
     return _NoticeContent(notice: this);

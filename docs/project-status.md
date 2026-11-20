@@ -14,6 +14,14 @@
 - [Android 文档集成测试](../apps/comicnotes/integration_test/android_document_smoke_test.dart)在模拟器通过本地 PDF、分段 PDF、离线日语选区 OCR 和文字 EPUB 章节与位置恢复。
 - ARM64 本地签名包核对了安装、冷启动、文字 EPUB 正文、漫画日语 OCR、语言包下载及生成日译中译文。Apple 原生构建、Android 实机及真实网盘账号的验收仍待补充。
 
+## Windows 桌面预览
+
+Windows 分支从 Android 预览的已提交版本 `75295ac` 开始，复用 Mac 桌面工作区。Windows 宿主处理文件选择、窗口、剪贴板、单实例文件交接与 DPAPI 凭据，PDF、OCR 和文字 EPUB 分别使用 Windows.Data.Pdf、Windows.Media.Ocr 和 WebView2。
+
+- Windows 11 x64 原生验收覆盖中文路径 CBZ、翻页、书签、整库备份恢复、便携文件写入和中文 OCR。测试使用隔离资料库与合成样本。
+- PDF 验收覆盖旋转和裁切、更新的交叉引用、远程分段读取、网络故障及再次打开的页身份。文字 EPUB 验收覆盖插图、重排、章节跳转和 CFI 位置恢复。
+- 平台限制、运行时前提与安装方式见[Windows 桌面预览](guide/windows-desktop-preview.md)。
+
 ## 2026-11-19 开发范围
 
 本轮推进工程检查、远程读取效率、现有设备间的阅读资料同步、书库结构、下载恢复入口、第三方许可和文档维护；接续改进增加前台读取名额、封面校验复用、有条件的下载断点接续、持久显示偏好、笔记选择修正和现有 iPad 文件流程。第三轮继续完成个人评分／短评／阅读时间、生词与人工翻译纠正同步，增加手动开启的本机正文索引，并让系列阅读首页默认优先台版、一次显示一个版本。

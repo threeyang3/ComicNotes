@@ -15,6 +15,7 @@ class NoteImageClipboard {
       (Platform.isAndroid ||
           const {
             TargetPlatform.macOS,
+            TargetPlatform.windows,
             TargetPlatform.iOS,
           }.contains(defaultTargetPlatform));
 

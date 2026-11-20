@@ -11,8 +11,7 @@ import 'adaptive_menu.dart';
 import 'tokens.dart';
 
 bool _usesWorkspaceControls(BuildContext context) =>
-    Theme.of(context).platform == TargetPlatform.macOS ||
-    CNTheme.usesTouchLayout(context);
+    CNTheme.usesDesktopControls(context) || CNTheme.usesTouchLayout(context);
 
 class CNDropdownButton<T> extends StatelessWidget {
   const CNDropdownButton({

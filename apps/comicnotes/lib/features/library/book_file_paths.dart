@@ -5,10 +5,11 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import '../../platform/local_file_access.dart';
 
 class BookFilePath {
-  const BookFilePath(this.label, this.path);
+  const BookFilePath(this.label, this.path, {this.isLocal = false});
 
   final String label;
   final String path;
+  final bool isLocal;
 }
 
 List<DocumentReplica> _replicas(
@@ -43,6 +44,7 @@ List<BookFilePath> knownBookFilePaths(
             ? '本机副本路径'
             : '本地路径',
         path,
+        isLocal: !remote,
       ),
     );
   }
@@ -50,7 +52,7 @@ List<BookFilePath> knownBookFilePaths(
     if (LocalFileAccess.isAndroidSelection(location)) continue;
     final path = _locatorPath(location);
     if (path != null && !result.any((value) => value.path == path)) {
-      result.add(BookFilePath('原始位置', path));
+      result.add(BookFilePath('原始位置', path, isLocal: true));
     }
   }
   return result;
