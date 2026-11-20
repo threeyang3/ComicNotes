@@ -8,7 +8,7 @@
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Codex 查询和管理本机书库。
 
-**当前测试包为 macOS Beta 8 和 iPad Beta 3，版本均为 `0.1.0+20`。** 有权限的测试者可从私有 GitHub Releases 获取。截图基线为 2026-11-16 的 `main` 提交 `120c845f`，安装与授权请以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) · [截图基线](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf)
+**当前测试包为 macOS Beta 8（`0.1.0+20`）和 iPad Beta 4（`0.1.0+21`）。** 有权限的测试者可从私有 GitHub Releases 获取。截图基线为 2026-11-16 的 `main` 提交 `120c845f`，安装与授权请以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) · [截图基线](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf)
 
 [在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [聚合目录与元数据](docs/guide/metadata-and-chapters.md) · [MCP 接入](docs/manjian-agent.md)
 
