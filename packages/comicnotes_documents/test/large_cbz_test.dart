@@ -16,6 +16,67 @@ final _png = base64Decode(
 
 void main() {
   test(
+    'large ZIP directory retains order and identity after worker parsing',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'large-cbz-index-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      const pages = 10001;
+      final fixture = await _writeSparseCbz(
+        directory,
+        count: pages,
+        pageSize: 128,
+      );
+      final source = _CountingSource(
+        await LocalFileDataSource.open(fixture.path),
+      );
+      final doc = await CbzDocument.openSource(
+        source,
+        id: const DocumentId('large-directory'),
+      );
+      addTearDown(doc.close);
+      expect(doc.pageCount, pages);
+      expect(doc.pageAt(pages - 1).name, _name(pages - 1));
+      expect(source.largestRead, greaterThan(512 * 1024));
+      final bytes = await doc.readPage(pages - 1);
+      expect(ByteData.sublistView(bytes).getUint32(124, Endian.little), pages);
+      expect(doc.fingerprint, matches(RegExp(r'^[0-9a-f]{64}$')));
+    },
+  );
+
+  test(
+    'large stored and deflated entries keep the same bytes through the worker',
+    () async {
+      final original = Uint8List(5 * 1024 * 1024)
+        ..[0] = 42
+        ..[3 * 1024 * 1024] = 85
+        ..last = 217;
+      for (final stored in [true, false]) {
+        final archive = Archive()
+          ..addFile(
+            stored
+                ? ArchiveFile.noCompress('page.png', original.length, original)
+                : ArchiveFile.bytes('page.png', original),
+          );
+        final bytes = ZipEncoder().encodeBytes(archive);
+        final doc = await CbzDocument.openSource(
+          _ShortSource(bytes, maxChunk: 1024 * 1024),
+          id: DocumentId('worker-$stored'),
+        );
+        addTearDown(doc.close);
+        final page = await doc.readPage(0);
+        expect(page.length, original.length);
+        expect(page[0], 42);
+        expect(page[3 * 1024 * 1024], 85);
+        expect(page.last, 217);
+        expect(getCrc32(page), getCrc32(original));
+        await doc.close();
+      }
+    },
+  );
+
+  test(
     'a sparse 1 GiB CBZ opens and seeks without reading the whole archive',
     () async {
       final directory = await Directory.systemTemp.createTemp('large-cbz-');
@@ -312,8 +373,9 @@ class _CountingSource implements RandomAccessDataSource {
 }
 
 class _ShortSource implements RandomAccessDataSource {
-  _ShortSource(this.bytes);
+  _ShortSource(this.bytes, {this.maxChunk = 19});
   final Uint8List bytes;
+  final int maxChunk;
   bool closed = false;
   int reads = 0;
   @override
@@ -329,7 +391,7 @@ class _ShortSource implements RandomAccessDataSource {
     return Uint8List.sublistView(
       bytes,
       offset,
-      math.min(bytes.length, offset + math.min(19, maxLength)),
+      math.min(bytes.length, offset + math.min(maxChunk, maxLength)),
     );
   }
 

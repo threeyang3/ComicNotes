@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -437,4 +438,121 @@ void main() {
       expect(store.enabled, isTrue);
     },
   );
+
+  test('common-term paging filters only index hits in a large library', () {
+    final store = _store();
+    final database = store.database;
+    const unitCount = 2000, indexedDocuments = 250, libraryDocuments = 10000;
+    const term = '常見原文';
+    final body = '$term${' filler' * 580}';
+    final bytes = utf8.encode(body).length;
+    final identities = _CountingIdentities({
+      for (var i = 0; i < libraryDocuments; i++) 'doc-$i': 'version-one',
+    });
+    final expected = <({String document, int group, int page, int row})>[];
+    database.execute('BEGIN');
+    final insert = database.prepare('''
+      INSERT INTO content_search_units
+        (identity,document_id,fingerprint,kind,unit_key,page_index,
+         content_digest,title,body,search_text,fragments_json,text_bytes,updated_at)
+      VALUES (?,?,'version-one',?,?,?,'fixture','正文',?,?,'[]',?,?)
+    ''');
+    try {
+      for (var i = 0; i < unitCount; i++) {
+        final document = 'doc-${i % indexedDocuments}';
+        final group = i ~/ 1000;
+        final page = i ~/ 500;
+        insert.execute([
+          'observation-$i',
+          document,
+          i ~/ indexedDocuments % 2 == 0 ? 'ocr' : 'epub',
+          'unit-$i',
+          page,
+          body,
+          body,
+          bytes,
+          '2026-11-2${group}T00:00:00.000Z',
+        ]);
+        expected.add((document: document, group: group, page: page, row: i));
+      }
+      if (store.usesTrigram) {
+        database.execute('''INSERT INTO content_search_fts(rowid,body)
+          SELECT id,search_text FROM content_search_units''');
+      }
+      database.execute('COMMIT');
+    } finally {
+      insert.dispose();
+    }
+    expected.sort((a, b) {
+      final byTime = b.group.compareTo(a.group);
+      if (byTime != 0) return byTime;
+      final byDocument = a.document.compareTo(b.document);
+      if (byDocument != 0) return byDocument;
+      final byPage = a.page.compareTo(b.page);
+      return byPage == 0 ? a.row.compareTo(b.row) : byPage;
+    });
+
+    void checkPage(String query, int offset) {
+      identities.lookups = 0;
+      final result = store.search(
+        query,
+        validDocuments: identities,
+        offset: offset,
+      );
+      expect(result.total, expected.length);
+      expect(
+        result.hits.map((hit) => hit.id),
+        expected.skip(offset).take(30).map((row) => 'observation-${row.row}'),
+      );
+      expect(result.hits.every((hit) => hit.snippet.contains(query)), isTrue);
+      expect(identities.lookups, unitCount);
+    }
+
+    expect(unitCount * bytes, lessThan(store.maximumTextBytes));
+    checkPage(term, 0);
+    checkPage(term, 30);
+    final coverage = store.coverage(identities);
+    expect(coverage.documents, indexedDocuments);
+    expect(coverage.ocrPages, 1000);
+    expect(coverage.epubChapters, 1000);
+    expect(coverage.textBytes, unitCount * bytes);
+
+    identities.remove('doc-0');
+    identities['doc-1'] = 'version-two';
+    expected.removeWhere(
+      (row) => row.document == 'doc-0' || row.document == 'doc-1',
+    );
+    checkPage(term, 0);
+    checkPage('常見', expected.length - 2);
+    checkPage(term, expected.length);
+    final changed = store.coverage(identities);
+    expect(changed.documents, 248);
+    expect(changed.units, 1984);
+    expect(changed.textBytes, 1984 * bytes);
+  });
+}
+
+class _CountingIdentities extends MapBase<String, String> {
+  _CountingIdentities(this.valuesById);
+  final Map<String, String> valuesById;
+  int lookups = 0;
+
+  @override
+  String? operator [](Object? id) {
+    lookups++;
+    return valuesById[id];
+  }
+
+  @override
+  void operator []=(String id, String fingerprint) =>
+      valuesById[id] = fingerprint;
+
+  @override
+  Iterable<String> get keys => valuesById.keys;
+
+  @override
+  String? remove(Object? key) => valuesById.remove(key);
+
+  @override
+  void clear() => valuesById.clear();
 }

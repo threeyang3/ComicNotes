@@ -18,6 +18,8 @@ final class SqliteDocumentStore
 
   final Database _database;
 
+  bool usesDatabase(Database database) => identical(_database, database);
+
   @override
   Document? documentById(DocumentId documentId) {
     final rows = _database.select(

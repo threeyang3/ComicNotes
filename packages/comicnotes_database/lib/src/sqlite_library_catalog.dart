@@ -60,6 +60,22 @@ class SqliteLibraryCatalog
   LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
       LibraryBrowseObserver(_database, onChanged);
 
+  LibraryBrowseObserver observeSeriesChanges(
+    SeriesId series,
+    void Function() onChanged,
+  ) {
+    final row = _database.select(
+      'SELECT rowid, revision FROM series_browse_revisions WHERE series_id=?',
+      [series.value],
+    ).firstOrNull;
+    return LibraryBrowseObserver(
+      _database,
+      onChanged,
+      seriesRowId: row?['rowid'] as int?,
+      seriesStamp: row?['revision'] as int?,
+    );
+  }
+
   late final _sourceMetadataActor = 'file-metadata-${generateUuidV4()}';
   late final organization = SqliteLibraryOrganization(_database);
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
@@ -284,6 +300,51 @@ class SqliteLibraryCatalog
     filters: ['s.id = ?'],
     parameters: [id.value],
   );
+
+  /// Keep this predicate aligned with Document.isReflowableEpub.
+  static const _hasReflowableEpub = '''
+    EXISTS (
+      SELECT 1 FROM publication_documents pd
+      JOIN documents d ON d.id=pd.document_id
+      WHERE pd.publication_id=p.id AND d.format='epub'
+        AND d.fingerprint GLOB 'epub-text-v1:*'
+    )
+  ''';
+
+  /// Current series with text editions, without reading document summaries.
+  List<Series> reflowableEpubSeries() => [
+    for (final row in _database.select('''
+      SELECT s.* FROM series s WHERE EXISTS (
+        SELECT 1 FROM publications p
+        WHERE p.series_id=s.id AND $_hasReflowableEpub
+      )
+    '''))
+      _seriesFromRow(row),
+  ];
+
+  /// A second publication with the same number makes the match ambiguous.
+  Publication? findReflowableEpubVolume(SeriesId id, int number) {
+    final rows = _database.select(
+      '''SELECT p.* FROM publications p
+        WHERE p.series_id=? AND p.number=? AND p.type='volume'
+          AND $_hasReflowableEpub
+        LIMIT 2''',
+      [id.value, number],
+    );
+    if (rows.length != 1) return null;
+    final row = rows.single;
+    return Publication(
+      id: PublicationId(row['id'] as String),
+      seriesId: id,
+      title: row['title'] as String,
+      number: number,
+      sortOrder: row['sort_order'] as int,
+      releaseDate: _dateOrNull(row['release_date'] as String?),
+      coverUri: _uriOrNull(row['cover_uri'] as String?),
+      fullTitle: row['full_title'] as String?,
+      hasDisplayTitle: row['custom_display_title'] == 1,
+    );
+  }
 
   List<LibraryEntry> searchSummaries(
     String query,

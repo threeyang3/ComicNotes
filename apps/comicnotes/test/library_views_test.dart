@@ -8,6 +8,7 @@ import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
 import 'package:comicnotes/features/offline/download_queue_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/sources/remote_preparation_controller.dart';
 import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -24,6 +25,111 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('series detail reuses committed summaries across UI updates', (
+    tester,
+  ) async {
+    final db = sqlite3.openInMemory();
+    final catalog = _CountingSeriesCatalog(db);
+    addTearDown(catalog.close);
+    final preferences = AppPreferencesStore()
+      ..setStartupPage(AppStartupPage.library);
+    addTearDown(preferences.dispose);
+    final preparations = RemotePreparationController(
+      catalog: catalog,
+      registry: SourceRegistry([]),
+      importer: AddRemotePublication(
+        catalog: catalog,
+        validateFirstPage: (_) async {},
+      ),
+      openRaw: (id) async => throw StateError('Unexpected open: $id'),
+    );
+    addTearDown(preparations.dispose);
+    final series = Series(id: const SeriesId('live-detail'), title: '当前作品');
+    catalog.add(
+      LibraryEntry(
+        series: series,
+        publication: const Publication(
+          id: PublicationId('live-detail-volume'),
+          seriesId: SeriesId('live-detail'),
+          title: '第一卷',
+        ),
+        document: Document(
+          id: const DocumentId('live-detail-file'),
+          format: DocumentFormat.cbz,
+          pageCount: 11,
+        ),
+      ),
+    );
+    // A complete related file lets the fixture also exercise document writes
+    // made by background metadata preparation.
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: const SeriesId('unrelated-detail'), title: '后台作品'),
+        publication: const Publication(
+          id: PublicationId('unrelated-volume'),
+          seriesId: SeriesId('unrelated-detail'),
+          title: '第一卷',
+        ),
+        document: Document(
+          id: const DocumentId('unrelated-file'),
+          format: DocumentFormat.cbz,
+          pageCount: 5,
+        ),
+      ),
+    );
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: catalog,
+        appPreferences: preferences,
+        preparations: preparations,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(series.title));
+    await tester.pumpAndSettle();
+    final initial = catalog.summaryQueries;
+    expect(initial, 1);
+
+    for (final layout in SeriesVolumeCaptionLayout.values) {
+      db.execute('UPDATE documents SET title=? WHERE id=?', [
+        '后台更新 ${layout.name}',
+        'unrelated-file',
+      ]);
+      preparations.schedule();
+      preferences.setSeriesVolumeCaptionLayout(layout);
+      await tester.pumpAndSettle();
+    }
+    expect(catalog.summaryQueries, initial);
+
+    db.execute('BEGIN');
+    db.execute('UPDATE series SET title=? WHERE id=?', [
+      '回滚名称',
+      series.id.value,
+    ]);
+    preparations.schedule();
+    await tester.pumpAndSettle();
+    db.execute('ROLLBACK');
+    await tester.pumpAndSettle();
+    expect(find.text('回滚名称'), findsNothing);
+    expect(catalog.summaryQueries, initial);
+
+    db.execute('BEGIN');
+    db.execute('UPDATE series SET title=? WHERE id=?', [
+      '新名称',
+      series.id.value,
+    ]);
+    preparations.schedule();
+    await tester.pumpAndSettle();
+    expect(find.text(series.title), findsOneWidget);
+    expect(find.text('新名称'), findsNothing);
+    expect(catalog.summaryQueries, initial);
+    db.execute('COMMIT');
+    await tester.pumpAndSettle();
+    expect(find.text('新名称'), findsOneWidget);
+    expect(catalog.summaryQueries, initial + 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
     'desktop series titles appear at the bottom of the cover on hover',
     (tester) async {
@@ -950,4 +1056,16 @@ void main() {
     expect(unitToggle.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+class _CountingSeriesCatalog extends SqliteLibraryCatalog {
+  _CountingSeriesCatalog(super.database);
+
+  int summaryQueries = 0;
+
+  @override
+  List<LibraryEntry> summariesForSeries(SeriesId id) {
+    summaryQueries++;
+    return super.summariesForSeries(id);
+  }
 }

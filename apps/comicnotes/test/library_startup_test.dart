@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_backup_v7.dart';
+
 void main() {
   late Directory root;
   setUp(() async {
@@ -151,12 +153,13 @@ void main() {
   test(
     'pre-migration snapshot includes committed WAL data and remains standalone',
     () async {
-      // Fixed minimal v29 schema: tests checkpoint mechanics, not the full
-      // historical migration contract (covered by the existing migration suite).
-      final writer = _v29(path('comicnotes.sqlite'));
+      // A released schema exercises the real migration and lets the new
+      // catalogue observers depend on the same tables as a user's library.
+      final writer = sqlite3.open(path('comicnotes.sqlite'));
+      writer.execute(legacyLibraryV7Sql);
       writer.execute('PRAGMA journal_mode=WAL');
       writer.execute('PRAGMA wal_autocheckpoint=0');
-      writer.execute("INSERT INTO series VALUES ('stable-series', '保留标题')");
+      writer.execute("UPDATE series SET title='保留标题' WHERE id='legacy-series'");
       final database = await openLibraryDatabase(root);
       try {
         expect(database.userVersion, comicNotesSchemaVersion);
@@ -173,7 +176,7 @@ void main() {
           mode: OpenMode.readOnly,
         );
         try {
-          expect(saved.userVersion, 29);
+          expect(saved.userVersion, 7);
           expect(
             saved.select('SELECT title FROM series').single['title'],
             '保留标题',

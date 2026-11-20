@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -34,6 +35,7 @@ final class PersonalDataStores {
     int maximumStoredBytes = SqlitePersonalDataStore.maximumBytes,
     int maximumStoredVersions = SqlitePersonalDataStore.maximumRecords,
     DateTime Function()? now,
+    File? readingRecoveryFile,
   }) {
     final journal = SqlitePersonalDataStore(
       database,
@@ -50,7 +52,9 @@ final class PersonalDataStores {
       } else {
         try {
           journal.transaction(() {
-            journal.verifyCapacity();
+            // A runtime outbox already guards transport. Keep domain owners
+            // attached on restart, even if the configured capacity shrank.
+            if (!journal.hasPendingReadingTime) journal.verifyCapacity();
             statistics = ReadingStatisticsStore(database, journal);
             reviews = PersonalReviewStore(
               database,
@@ -76,14 +80,23 @@ final class PersonalDataStores {
       final catalog = SqliteLibraryCatalog(database, personalData: attached);
       catalog.vocabulary;
       catalog.translations;
+      final reading = statistics ?? ReadingStatisticsStore(database);
+      if (readingRecoveryFile != null) {
+        reading.openCheckpointRecovery(
+          file: readingRecoveryFile,
+          writerId: journal.writerId,
+        );
+      }
+      reading.retryCheckpoints();
       return PersonalDataStores._(
         journal: journal,
         catalog: catalog,
-        readingStatistics: statistics ?? ReadingStatisticsStore(database),
+        readingStatistics: reading,
         personalReviews: reviews ?? PersonalReviewStore(database, now: now),
         syncData: PersonalDataSyncData(
           journal,
           unavailableReason: unavailable,
+          readingCheckpointMessage: () => reading.checkpointStatus.message,
           untrackedCorrections: () =>
               catalog.translations.untrackedCorrectionCount,
         ),

@@ -11,28 +11,27 @@ final class CatalogLocalScope {
           row['document_id'] as String,
       },
       publications = {
-        for (final row in db.select('''
-          SELECT o.id FROM catalog_local_objects o WHERE o.kind='publication'
-          AND NOT EXISTS (
-            SELECT 1 FROM publication_documents pd
-            WHERE pd.publication_id=o.id AND NOT EXISTS (
-              SELECT 1 FROM catalog_resources r WHERE r.document_id=pd.document_id
-            )
-          )'''))
-          row['id'] as String,
+        for (final row in db.select(publicationIdsSql)) row['id'] as String,
       },
-      series = {
-        for (final row in db.select('''
-          SELECT o.id FROM catalog_local_objects o WHERE o.kind='series'
-          AND NOT EXISTS (
-            SELECT 1 FROM publications p JOIN publication_documents pd
-              ON pd.publication_id=p.id
-            WHERE p.series_id=o.id AND NOT EXISTS (
-              SELECT 1 FROM catalog_resources r WHERE r.document_id=pd.document_id
-            )
-          )'''))
-          row['id'] as String,
-      };
+      series = {for (final row in db.select(seriesIdsSql)) row['id'] as String};
+
+  static const publicationIdsSql = '''
+    SELECT o.id FROM catalog_local_objects o WHERE o.kind='publication'
+    AND NOT EXISTS (
+      SELECT 1 FROM publication_documents pd
+      WHERE pd.publication_id=o.id AND NOT EXISTS (
+        SELECT 1 FROM catalog_resources r WHERE r.document_id=pd.document_id
+      )
+    )''';
+  static const seriesIdsSql = '''
+    SELECT o.id FROM catalog_local_objects o WHERE o.kind='series'
+    AND NOT EXISTS (
+      SELECT 1 FROM publications p JOIN publication_documents pd
+        ON pd.publication_id=p.id
+      WHERE p.series_id=o.id AND NOT EXISTS (
+        SELECT 1 FROM catalog_resources r WHERE r.document_id=pd.document_id
+      )
+    )''';
 
   final Set<String> documents;
   final Set<String> publications;

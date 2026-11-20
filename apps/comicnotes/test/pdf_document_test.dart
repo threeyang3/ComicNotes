@@ -245,13 +245,28 @@ void main() {
             expect(reopened.fingerprint, fingerprint);
             expect(reopened.pages.map((p) => p.id), pages.map((p) => p.id));
             expect(remote.opened.transferred, await remoteFile.length());
-            expect(calls.where((call) => call.method == 'open'), isNotEmpty);
+            expect(calls.where((call) => call.method == 'open'), hasLength(1));
             expect(await cacheDirectory.exists(), isTrue);
           } finally {
             await reopened.close();
           }
+          // A persisted cache hit still verifies the whole file. It must not
+          // inherit the transfer proof from the previous open.
+          final hash = fingerprint.substring('pdf-sha256:'.length);
+          final cached = File('${cacheDirectory.path}/$hash.pdf');
+          final validBytes = await cached.readAsBytes();
+          final changed = Uint8List.fromList(validBytes)..[0] = 0;
+          await cached.writeAsBytes(changed);
+          calls.clear();
+          await expectLater(
+            opener.execute(id, includeSidecar: false),
+            throwsA(isA<ComicDocumentException>()),
+          );
+          expect(calls.where((call) => call.method == 'open'), isEmpty);
+          expect(remote.opened.transferred, 0);
+          expect(remote.opened.closed, isTrue);
         }
-        expect(remote.opens, 1);
+        expect(remote.opens, catalogDocument ? 1 : 2);
         expect(remote.opened.closed, isTrue);
         expect(replicas.documentById(id)!.fingerprint, fingerprint);
         expect(
@@ -445,6 +460,7 @@ void main() {
         return switch (call.method) {
           'openRemote' => {'handle': 'pdf-test', 'pageCount': 6},
           'render' => await render.future,
+          'cancelPending' => true,
           'close' => await nativeClose.future,
           _ => throw StateError(call.method),
         };
@@ -466,6 +482,10 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(secondFinished, isFalse);
         expect(source.closed, isFalse);
+        expect(
+          calls.where((call) => call.method == 'cancelPending'),
+          hasLength(1),
+        );
         expect(calls.where((call) => call.method == 'close'), isEmpty);
         expect(() => document.readPage(1), throwsStateError);
         render.complete(Uint8List.fromList([1, 2, 3]));

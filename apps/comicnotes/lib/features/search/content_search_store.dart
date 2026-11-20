@@ -441,60 +441,82 @@ class ContentSearchStore extends ChangeNotifier {
       return const ContentSearchResults(0, []);
     }
     final indexed = _trigram && normalized.runes.length >= 3;
-    final from =
-        '''FROM content_search_units u
-      ${indexed ? 'JOIN content_search_fts ON content_search_fts.rowid=u.id' : ''}
-      JOIN json_each(?) live ON live.key=u.document_id AND live.value=u.fingerprint
-      WHERE ${indexed ? 'content_search_fts MATCH ? AND ' : ''}
-      instr(u.search_text,?)>0''';
-    final args = <Object?>[
-      jsonEncode(validDocuments),
-      if (indexed) '"${normalized.replaceAll('"', '""')}"',
-      normalized,
-    ];
-    final total =
-        database.select('SELECT count(*) AS n $from', args).single['n'] as int;
-    final rows = database.select(
-      '''SELECT u.* $from
-      ORDER BY u.updated_at DESC,u.document_id,u.page_index,u.id LIMIT ? OFFSET ?''',
-      [...args, limit, offset],
-    );
-    return ContentSearchResults(total, [
-      for (final row in rows)
-        ContentSearchHit(
-          id: row['identity'] as String,
-          documentId: row['document_id'] as String,
-          fingerprint: row['fingerprint'] as String,
-          kind: ContentSearchKind.values.byName(row['kind'] as String),
-          pageId: row['page_id'] as String?,
-          pageIndex: row['page_index'] as int,
-          unitKey: row['unit_key'] as String,
-          contentDigest: row['content_digest'] as String,
-          title: row['title'] as String,
-          snippet: _snippet(row['body'] as String, normalized),
-        ),
-    ]);
+    const order = 'updated_at DESC,document_id,page_index,id';
+    return _transaction(() {
+      // The store bounds its own index. Filter each candidate against the
+      // caller's map once, independent of the number of unindexed documents.
+      final candidates = database.select(
+        '''SELECT u.id,u.document_id,u.fingerprint
+        FROM content_search_units u
+        ${indexed ? 'JOIN content_search_fts ON content_search_fts.rowid=u.id' : ''}
+        WHERE ${indexed ? 'content_search_fts MATCH ? AND ' : ''}
+        instr(u.search_text,?)>0
+        ORDER BY $order''',
+        [if (indexed) '"${normalized.replaceAll('"', '""')}"', normalized],
+      );
+      var total = 0;
+      final page = <int>[];
+      for (final row in candidates) {
+        if (validDocuments[row['document_id']] != row['fingerprint']) {
+          continue;
+        }
+        if (total >= offset && page.length < limit) {
+          page.add(row['id'] as int);
+        }
+        total++;
+      }
+      if (page.isEmpty) return ContentSearchResults(total, const []);
+      // Keep both statements in the same read snapshot. Only the selected
+      // rows need original body text to construct snippets.
+      final rows = database.select(
+        '''SELECT identity,document_id,fingerprint,kind,page_id,page_index,
+          unit_key,content_digest,title,body FROM content_search_units
+        WHERE id IN (${List.filled(page.length, '?').join(',')})
+        ORDER BY $order''',
+        page,
+      );
+      return ContentSearchResults(total, [
+        for (final row in rows)
+          ContentSearchHit(
+            id: row['identity'] as String,
+            documentId: row['document_id'] as String,
+            fingerprint: row['fingerprint'] as String,
+            kind: ContentSearchKind.values.byName(row['kind'] as String),
+            pageId: row['page_id'] as String?,
+            pageIndex: row['page_index'] as int,
+            unitKey: row['unit_key'] as String,
+            contentDigest: row['content_digest'] as String,
+            title: row['title'] as String,
+            snippet: _snippet(row['body'] as String, normalized),
+          ),
+      ]);
+    }, name: 'content_search_read');
   }
 
   ContentSearchCoverage coverage(Map<String, String> validDocuments) {
     if (_disposed || validDocuments.isEmpty) {
       return const ContentSearchCoverage();
     }
-    final row = database
-        .select(
-          '''SELECT count(DISTINCT u.document_id) AS documents,
-      sum(u.kind='ocr') AS pages,sum(u.kind='epub') AS chapters,
-      coalesce(sum(u.text_bytes),0) AS bytes
-      FROM content_search_units u JOIN json_each(?) live
-      ON live.key=u.document_id AND live.value=u.fingerprint''',
-          [jsonEncode(validDocuments)],
-        )
-        .single;
+    final documents = <String>{};
+    var pages = 0, chapters = 0, bytes = 0;
+    for (final row in database.select(
+      'SELECT document_id,fingerprint,kind,text_bytes FROM content_search_units',
+    )) {
+      final document = row['document_id'] as String;
+      if (validDocuments[document] != row['fingerprint']) continue;
+      documents.add(document);
+      if (row['kind'] == ContentSearchKind.ocr.name) {
+        pages++;
+      } else {
+        chapters++;
+      }
+      bytes += row['text_bytes'] as int;
+    }
     return ContentSearchCoverage(
-      documents: row['documents'] as int,
-      ocrPages: (row['pages'] as int?) ?? 0,
-      epubChapters: (row['chapters'] as int?) ?? 0,
-      textBytes: row['bytes'] as int,
+      documents: documents.length,
+      ocrPages: pages,
+      epubChapters: chapters,
+      textBytes: bytes,
     );
   }
 
@@ -565,14 +587,18 @@ class ContentSearchStore extends ChangeNotifier {
     [identity],
   ).firstOrNull;
 
-  void _transaction(void Function() action) {
-    database.execute('SAVEPOINT content_search_write');
+  T _transaction<T>(
+    T Function() action, {
+    String name = 'content_search_write',
+  }) {
+    database.execute('SAVEPOINT $name');
     try {
-      action();
-      database.execute('RELEASE content_search_write');
+      final result = action();
+      database.execute('RELEASE $name');
+      return result;
     } catch (_) {
-      database.execute('ROLLBACK TO content_search_write');
-      database.execute('RELEASE content_search_write');
+      database.execute('ROLLBACK TO $name');
+      database.execute('RELEASE $name');
       rethrow;
     }
   }

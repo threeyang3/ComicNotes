@@ -190,7 +190,12 @@ Future<AppDependencies> openAppDependencies({
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   unawaited(cacheBudget.trim());
-  final personalStores = PersonalDataStores.open(database);
+  final personalStores = PersonalDataStores.open(
+    database,
+    readingRecoveryFile: File(
+      p.join(directory.path, 'reading-time-recovery.json'),
+    ),
+  );
   final catalog = personalStores.catalog;
   final readingStatistics = personalStores.readingStatistics;
   final personalReviews = personalStores.personalReviews;
@@ -426,6 +431,7 @@ Future<AppDependencies> openAppDependencies({
     importer: importer,
     openRaw: opener.execute,
     openRawCancellable: opener.execute,
+    openReadyForReading: opener.openForReading,
     readMangaTagMetadata: opener.readMangaTagMetadata,
     openPreview: quarkEnabled
         ? (id, {cancellation, required readMobiByPage}) =>
@@ -533,6 +539,7 @@ Future<AppDependencies> openAppDependencies({
   final agentLinks = StreamController<Uri>.broadcast();
   final readerPreferences = ReaderPreferencesStore(
     file: File(p.join(directory.path, 'reader-preferences.json')),
+    database: database,
   );
   Future<void> dispatchAgentLink(Uri uri) async {
     if (!agentLinks.hasListener) {

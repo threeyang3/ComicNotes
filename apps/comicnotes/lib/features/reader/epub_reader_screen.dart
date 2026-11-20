@@ -105,6 +105,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
   late Map<String, Object?> _initialLocation;
   late bool _lookupOnly = widget.lookupOnly;
   EpubReaderLocation? _location;
+  int _locationRevision = 0;
   _EpubPanel? _panel;
   Timer? _positionTimer, _settingsTimer;
   final _reads = <Future<NativeEpubResource>>{};
@@ -230,7 +231,10 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     if (location == null || location.spineIndex >= _publication.spine.length) {
       return;
     }
-    setState(() => _location = location);
+    setState(() {
+      _location = location;
+      _locationRevision++;
+    });
     _positionTimer?.cancel();
     _positionTimer = Timer(const Duration(milliseconds: 350), _flushPosition);
   }
@@ -280,11 +284,20 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
 
   Future<void> _capturePosition() async {
     if (!_ready || _closing) return;
+    final controller = _controller;
+    final revision = _locationRevision;
     try {
-      final value = await _controller.location().timeout(
+      final value = await controller.location().timeout(
         const Duration(seconds: 2),
       );
-      if (value != null && mounted && !_closing) _receiveLocation(value);
+      // A notification received while awaiting the native reply is newer.
+      if (value != null &&
+          mounted &&
+          !_closing &&
+          identical(controller, _controller) &&
+          revision == _locationRevision) {
+        _receiveLocation(value);
+      }
     } catch (_) {
       // The latest delivered semantic position is still usable when WebKit is
       // suspended or its process exited. Do not prevent closing the reader.

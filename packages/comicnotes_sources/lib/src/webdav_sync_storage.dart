@@ -20,6 +20,15 @@ final class WebDavSyncStorage {
 
   static const maximumManifestBytes = 8 * 1024 * 1024;
   static const maximumImageBytes = 256 * 1024 * 1024;
+  static const responseLimitExceeded = SourceException(
+    kind: SourceErrorKind.protocol,
+    message: 'The WebDAV response exceeds the configured size limit',
+    retryable: false,
+  );
+
+  static bool isCapacityFailure(Object error) =>
+      identical(error, responseLimitExceeded) ||
+      error is SourceException && (error.cause == 413 || error.cause == 507);
   static final _manifestName = RegExp(
     r'^manjian-(?:progress-)?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
@@ -60,6 +69,10 @@ final class WebDavSyncStorage {
   final List<String> _directory;
   List<String> get _images => [..._directory, 'images'];
   List<String> get _bases => [..._directory, 'bases'];
+  List<String> get _personalDataChunks => [
+    ..._directory,
+    'personal-data-chunks',
+  ];
 
   // Base objects are immutable and verified against their names. Keep a
   // bounded hot set for currently active device manifests.
@@ -73,6 +86,7 @@ final class WebDavSyncStorage {
   final _manifests = <String, ({String etag, Uint8List bytes})>{};
   int _manifestBytes = 0;
   final _listedVersions = <String, String>{};
+  final _oversizedPersonalManifests = <String>{};
   Future<Map<String, int?>?>? _imageListing;
 
   static String? _strongVersion(String? value) =>
@@ -135,6 +149,7 @@ final class WebDavSyncStorage {
   >
   listSyncManifests({CancellationToken? cancellation}) async {
     _listedVersions.clear();
+    _oversizedPersonalManifests.clear();
     _heads.clear();
     _imageListing = null;
     final files = await _source._list(
@@ -146,6 +161,10 @@ final class WebDavSyncStorage {
     for (final file in files) {
       if (file.kind != SourceEntryKind.file) continue;
       names.add(file.name);
+      if (_personalDataManifestName.hasMatch(file.name) &&
+          (file.size ?? 0) > maximumManifestBytes) {
+        _oversizedPersonalManifests.add(file.name);
+      }
       if (file.revision case final revision?) {
         _listedVersions[file.name] = revision;
       }
@@ -194,10 +213,15 @@ final class WebDavSyncStorage {
   Future<Uint8List?> readPersonalDataManifest(
     String name, {
     CancellationToken? cancellation,
-  }) => _readManifest(
-    _checkManifest(name, _personalDataManifestName),
-    cancellation,
-  );
+  }) {
+    final checked = _checkManifest(name, _personalDataManifestName);
+    if (_oversizedPersonalManifests.contains(checked)) {
+      _source.session.check();
+      cancellation?.throwIfCancelled();
+      throw responseLimitExceeded;
+    }
+    return _readManifest(checked, cancellation);
+  }
 
   Future<void> writePersonalDataManifest(
     String name,
@@ -210,6 +234,60 @@ final class WebDavSyncStorage {
     replaceExisting: replaceExisting,
     cancellation: cancellation,
   );
+
+  Future<Uint8List?> readPersonalDataChunk(
+    String digest, {
+    CancellationToken? cancellation,
+  }) => _readManifestPayload(
+    _personalDataChunkName(digest),
+    cancellation,
+    directory: _personalDataChunks,
+  );
+
+  /// Immutable chunks are fully written and checked before the caller updates
+  /// its device manifest. Publication never deletes old or shared chunks.
+  Future<void> writePersonalDataChunks(
+    Map<String, Uint8List> chunks, {
+    CancellationToken? cancellation,
+  }) async {
+    if (chunks.isEmpty) return;
+    await _ensureDirectory(_personalDataChunks, cancellation);
+    for (final MapEntry(key: digest, value: bytes) in chunks.entries) {
+      final name = _personalDataChunkName(digest);
+      _checkSize(bytes, maximumManifestBytes);
+      if (sha256.convert(bytes).toString() != digest) throw _changed;
+      Future<bool> existingVerified() async {
+        final existing = await readPersonalDataChunk(
+          digest,
+          cancellation: cancellation,
+        );
+        if (existing == null) return false;
+        if (existing.length != bytes.length ||
+            sha256.convert(existing).toString() != digest) {
+          throw _changed;
+        }
+        return true;
+      }
+
+      if (await existingVerified()) continue;
+      final published = await _publish(
+        _personalDataChunks,
+        name,
+        bytes,
+        contentType: 'application/json; charset=utf-8',
+        overwrite: false,
+        cancellation: cancellation,
+      );
+      if (!published && !await existingVerified()) throw _changed;
+    }
+  }
+
+  static String _personalDataChunkName(String digest) {
+    if (!_imageHash.hasMatch(digest)) {
+      throw const FormatException('Invalid personal data chunk digest');
+    }
+    return '$digest.json';
+  }
 
   Future<void> writeReadingDataManifest(
     String name,
@@ -418,6 +496,7 @@ final class WebDavSyncStorage {
     _checkSize(bytes, maximumManifestBytes);
     _forgetManifest(manifest);
     _listedVersions.remove(manifest);
+    _oversizedPersonalManifests.remove(manifest);
     if (replaceExisting) {
       // Nutstore rejects MOVE over an existing file even with Overwrite: T.
       // Each device writes only its own snapshot, so update it in place.
@@ -568,22 +647,24 @@ final class WebDavSyncStorage {
 
   Future<Uint8List?> _readManifestPayload(
     String name,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    List<String>? directory,
+  }) async {
     _source.session.check();
     cancellation?.throwIfCancelled();
-    final cached = _manifests[name];
+    final key = directory == null ? name : '${directory.last}/$name';
+    final cached = _manifests[key];
     // Consume the listing evidence once. Reads outside a fresh sync round
     // always revalidate with the server.
-    final listed = _listedVersions.remove(name);
+    final listed = directory == null ? _listedVersions.remove(key) : null;
     if (cached != null && listed == cached.etag) {
-      return _reuseManifest(name, cached);
+      return _reuseManifest(key, cached);
     }
     final validator = listed == null ? cached?.etag : null;
     try {
       final response = await _request(
         'GET',
-        _locator([..._directory, name], SourceEntryKind.file),
+        _locator([...(directory ?? _directory), name], SourceEntryKind.file),
         status: HttpStatus.ok,
         alternateStatuses: {if (validator != null) HttpStatus.notModified},
         headers: {
@@ -593,13 +674,13 @@ final class WebDavSyncStorage {
         cancellation: cancellation,
       );
       if (response.status == HttpStatus.notModified) {
-        return _reuseManifest(name, cached!);
+        return _reuseManifest(key, cached!);
       }
-      _rememberManifest(name, response.etag, response.body);
+      _rememberManifest(key, response.etag, response.body);
       return response.body;
     } on SourceException catch (error) {
       if (error.kind != SourceErrorKind.notFound) rethrow;
-      _forgetManifest(name);
+      _forgetManifest(key);
       return null;
     }
   }

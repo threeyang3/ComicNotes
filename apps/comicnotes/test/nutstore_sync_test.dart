@@ -259,12 +259,162 @@ void main() {
             '{"format":"manjian-personal-data","version":99,"records":[]}';
         dav.files['$directory$ownName'] = utf8.encode(damaged);
         await a.syncNow();
-        expect(a.message, contains('个人评价'));
+        expect(a.message, contains('无法识别或校验失败'));
         expect(utf8.decode(dav.files['$directory$ownName']!), damaged);
         expect(owners['a']!.reviews.get(reviewTarget)!.deleted, isTrue);
       },
     );
   }
+
+  test('a failed chunk publication keeps the previous personal head', () async {
+    final temp = await Directory.systemTemp.createTemp('personal-chunks-');
+    addTearDown(() => temp.delete(recursive: true));
+    final dav = await _DavFixture.start();
+    SqlitePersonalDataStore attach(
+      Database db,
+      NutstoreSyncController controller, {
+      int maximum = SqlitePersonalDataStore.maximumRecords,
+    }) {
+      final journal = SqlitePersonalDataStore(
+        db,
+        maximumStoredVersions: maximum,
+      );
+      journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+      controller.attachPersonalData(PersonalDataSyncData(journal));
+      controller.setPollingPaused(true);
+      addTearDown(() async {
+        controller.attachPersonalData(null);
+        await journal.dispose();
+      });
+      return journal;
+    }
+
+    late final SqlitePersonalDataStore sender;
+    final a = _device(
+      temp,
+      dav.endpoint,
+      'personal-chunks-a',
+      onOpened: (db, controller) => sender = attach(db, controller),
+    );
+    sender.write('vocabulary', 'old', null);
+    await a.chooseFolder(const SourceId('personal-chunks-a'), _target);
+    final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+    final oldManifest = dav.files['$_directory$ownName']!;
+    for (var i = 0; i < 26; i++) {
+      sender.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+    }
+    final planned = a.personalData!.encodePublication();
+    final lastChunk = planned.chunks.keys.last;
+    dav.failMoveOnce = '${_directory}personal-data-chunks/$lastChunk.json';
+    await a.syncNow();
+    expect(a.message, contains('可稍后重试'));
+    expect(dav.files['$_directory$ownName'], oldManifest);
+    expect(
+      dav.files.containsKey(
+        '${_directory}personal-data-chunks/$lastChunk.json',
+      ),
+      isFalse,
+    );
+    await a.syncNow();
+    expect(a.message, isNull);
+    expect(dav.files['$_directory$ownName'], planned.manifest);
+    expect(
+      dav.files['${_directory}personal-data-chunks/$lastChunk.json'],
+      planned.chunks[lastChunk],
+    );
+
+    late final SqlitePersonalDataStore receiver;
+    final b = _device(
+      temp,
+      dav.endpoint,
+      'personal-chunks-b',
+      onOpened: (db, controller) =>
+          receiver = attach(db, controller, maximum: 1),
+    );
+    await b.chooseFolder(const SourceId('personal-chunks-b'), _target);
+    expect(b.message, contains('超过同步容量'));
+    expect(receiver.allVersions(), isEmpty);
+    expect(sender.selected('vocabulary', 'old')!.deleted, isTrue);
+  });
+
+  test(
+    'personal reading checkpoints batch separately from manual edits',
+    () async {
+      final delays = <Duration>[];
+      await runZoned(
+        () async {
+          final temp = await Directory.systemTemp.createTemp('personal-batch-');
+          addTearDown(() => temp.delete(recursive: true));
+          final dav = await _DavFixture.start();
+          late final SqlitePersonalDataStore journal;
+          final controller = _device(
+            temp,
+            dav.endpoint,
+            'personal-batch',
+            onOpened: (db, sync) {
+              journal = SqlitePersonalDataStore(db);
+              for (final kind in ['reading-time', 'vocabulary']) {
+                journal.registerKind(
+                  kind,
+                  validate: (_, _) {},
+                  project: (_, _) {},
+                );
+              }
+              sync.attachPersonalData(PersonalDataSyncData(journal));
+              addTearDown(() async {
+                sync.attachPersonalData(null);
+                await journal.dispose();
+              });
+            },
+          );
+          controller.setPollingPaused(true);
+          await controller.chooseFolder(
+            const SourceId('personal-batch'),
+            _target,
+          );
+          final ownName =
+              'manjian-personal-data-${controller.target!.deviceId}.json';
+          delays.clear();
+          for (final milliseconds in [30000, 60000, 90000]) {
+            journal.write('reading-time', 'fixture-session', {
+              'elapsedMilliseconds': milliseconds,
+            });
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(
+            delays.where((delay) => delay == const Duration(minutes: 2)),
+            hasLength(1),
+          );
+          expect(delays, isNot(contains(const Duration(seconds: 8))));
+          expect(dav.files.containsKey('$_directory$ownName'), isFalse);
+          expect(
+            journal
+                .selected('reading-time', 'fixture-session')!
+                .value!['elapsedMilliseconds'],
+            90000,
+          );
+
+          journal.write('vocabulary', 'user-initiated', {'note': '明确编辑'});
+          await Future<void>.delayed(Duration.zero);
+          expect(delays, contains(const Duration(seconds: 8)));
+          await controller.syncNow();
+          final published = utf8.decode(dav.files['$_directory$ownName']!);
+          expect(published, contains('90000'));
+          expect(published, contains('明确编辑'));
+        },
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, delay, run) {
+            delays.add(delay);
+            return parent.createTimer(zone, delay, run);
+          },
+        ),
+      );
+    },
+  );
 
   for (final incremental in [false, true]) {
     test(

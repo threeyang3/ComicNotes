@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show CancellationToken;
 
 abstract class ComicDocument {
   DocumentId get id;
@@ -12,6 +14,21 @@ abstract class ComicDocument {
   List<DocumentPage> get documentPages;
   Future<Uint8List> readPage(int index);
   FutureOr<void> close();
+}
+
+typedef CancellableComicPageRead =
+    Future<Uint8List> Function(int page, CancellationToken cancellation);
+
+/// Optional capability for stopping work that no longer has a page consumer.
+abstract interface class CancellableComicPageReads {
+  CancellableComicPageRead? get cancellablePageRead;
+}
+
+extension ComicPageReadAccess on ComicDocument {
+  CancellableComicPageRead? get cancellablePageRead => switch (this) {
+    final CancellableComicPageReads document => document.cancellablePageRead,
+    _ => null,
+  };
 }
 
 class ImportedComicDocument {
@@ -141,8 +158,25 @@ abstract interface class ComicInfoDocument {
   ComicInfo? get embeddedComicInfo;
 }
 
+/// Optional companion metadata can arrive after the document is readable.
+abstract interface class DeferredComicInfoDocument {
+  Future<ComicInfo?> loadComicInfo();
+
+  /// Reader companions are optional. Even after loading, an absent result
+  /// must not be recorded as a verified empty directory by a cache writer.
+  bool get hasDeferredComicInfo;
+}
+
 extension ComicInfoAccess on ComicDocument {
   ComicInfo? get embeddedComicInfo => this is ComicInfoDocument
       ? (this as ComicInfoDocument).embeddedComicInfo
       : null;
+
+  Future<ComicInfo?> loadComicInfo() => this is DeferredComicInfoDocument
+      ? (this as DeferredComicInfoDocument).loadComicInfo()
+      : Future.value(embeddedComicInfo);
+
+  bool get hasDeferredComicInfo =>
+      this is DeferredComicInfoDocument &&
+      (this as DeferredComicInfoDocument).hasDeferredComicInfo;
 }

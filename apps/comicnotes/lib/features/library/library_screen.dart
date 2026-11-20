@@ -148,6 +148,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
 
 import 'series_detail_screen.dart';
+import 'series_detail_snapshot.dart';
 import 'library_browse_controls.dart';
 import 'library_series_views.dart';
 import 'series_volume_sort.dart';
@@ -3072,6 +3073,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
     );
     unawaited(backgroundLoaded);
+    final catalog = _catalog;
+    final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
+
     _cancelReaderOpening();
     final route = PageRouteBuilder<_SeriesReadingTarget>(
       transitionDuration: Duration.zero,
@@ -3083,33 +3087,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             widget.sources?.discovery,
             _storageRevision,
             _appPreferences,
+            snapshot,
           ]),
           builder: (context, _) {
-            final catalog = _catalog;
-            final summaries = catalog is SqliteLibraryCatalog
-                ? summarizeSeries(catalog.summariesForSeries(summary.series.id))
-                : catalog.seriesSummaries;
-            final fullSummary =
-                summaries
-                    .where((series) => series.series.id == summary.series.id)
-                    .firstOrNull ??
-                SeriesSummary(
-                  series:
-                      catalog.findSeries(summary.series.id) ?? summary.series,
-                  publications: const [],
-                  documents: const [],
-                );
-            final storage = LibraryStorage(
-              fullSummary.documents,
-              offline: widget.offline,
-            );
-            if (catalog is SqliteLibraryCatalog) {
-              storage.remote.addAll(
-                catalog.documentsWithRemoteReferences(
-                  storage.imported.difference(storage.remote),
-                ),
-              );
-            }
+            final (summary: fullSummary, :storage) = snapshot.read();
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
@@ -3573,6 +3554,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       selected = await Navigator.of(context).push(route);
     } finally {
+      snapshot.dispose();
       backgroundClosed = true;
       backgroundSelection.dispose();
       unawaited(backgrounds?.dispose());

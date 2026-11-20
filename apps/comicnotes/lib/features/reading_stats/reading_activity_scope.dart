@@ -39,6 +39,7 @@ class ReadingActivityTracker {
   late DateTime _lastWall;
   final _days = <String, ReadingTimeSession>{};
   final _dirty = <String>{};
+  final _savedDays = <String>{};
   bool _frameReady = false, _foreground = true, _routeVisible = true;
   bool _enabled = true,
       _readerPaused = false,
@@ -146,17 +147,22 @@ class ReadingActivityTracker {
   }
 
   void _persist() {
+    Object? failure;
     for (final day in _dirty.toList()) {
+      final checkpoint = _days[day]!;
       try {
-        store.save(_days[day]!);
+        store.save(checkpoint);
         _dirty.remove(day);
-        lastWriteError = null;
+        _savedDays.add(day);
       } catch (error) {
-        // Keep the cumulative checkpoint for a later retry. Reading remains
-        // usable when the storage is temporarily unavailable or read-only.
-        lastWriteError = error;
+        store.retainFailedCheckpoint(
+          checkpoint,
+          previouslySaved: _savedDays.contains(day),
+        );
+        failure = error;
       }
     }
+    lastWriteError = failure;
   }
 
   void dispose() {
@@ -197,10 +203,13 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   late final ReadingActivityTracker _tracker;
   Timer? _timer;
   bool _disposing = false;
+  ScaffoldMessengerState? _messenger;
+  late ReadingCheckpointStatus _lastReportedStatus;
 
   @override
   void initState() {
     super.initState();
+    _lastReportedStatus = widget.store.checkpointStatus;
     _tracker =
         widget.trackerFactory?.call(_syncTimer) ??
         ReadingActivityTracker(
@@ -221,6 +230,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
     _tracker.setRouteVisible(ModalRoute.isCurrentOf(context) != false);
   }
 
@@ -246,6 +256,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   }
 
   void _syncTimer() {
+    _reportCheckpointStatus();
     if (_disposing || !_tracker.isCounting) {
       _timer?.cancel();
       _timer = null;
@@ -257,6 +268,20 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
     }
   }
 
+  void _reportCheckpointStatus() {
+    final status = widget.store.checkpointStatus;
+    if (_lastReportedStatus == status) return;
+    _lastReportedStatus = status;
+    final messenger = _messenger;
+    final message = status.message;
+    if (message == null || messenger == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
+    });
+  }
+
   @override
   void dispose() {
     _disposing = true;
@@ -264,6 +289,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
     HardwareKeyboard.instance.removeHandler(_key);
     _timer?.cancel();
     _tracker.dispose();
+    _reportCheckpointStatus();
     super.dispose();
   }
 

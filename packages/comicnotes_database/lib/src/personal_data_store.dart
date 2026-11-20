@@ -18,7 +18,9 @@ const personalDataKinds = {
 /// A valid local journal has reached its configured storage budget. Corrupt
 /// rows and malformed imported values remain ordinary format errors.
 final class PersonalDataCapacityException extends FormatException {
-  const PersonalDataCapacityException() : super('个人资料同步记录超过上限，未覆盖已有内容。');
+  const PersonalDataCapacityException([
+    super.message = '个人资料同步记录超过上限，未覆盖已有内容。',
+  ]);
 }
 
 bool _scopeExcludes(
@@ -82,9 +84,12 @@ final class PersonalDataVersion {
            : _freeze(value, 0) as Map<String, Object?> {
     _validateIdentity(kind, id);
     _validateClock(this.clock);
-    if (utf8.encode(personalDataCanonical(toJson())).length > maximumBytes) {
+    final encoded = utf8.encode(personalDataCanonical(toJson()));
+    if (encoded.length > maximumBytes) {
       throw const FormatException('个人资料单条记录超过上限。');
     }
+    byteCount = encoded.length;
+    key = sha256.convert(encoded).toString();
   }
 
   static const maximumBytes = 512 * 1024;
@@ -93,12 +98,11 @@ final class PersonalDataVersion {
   final DateTime updatedAt;
   final Map<String, Object?>? value;
   bool get deleted => value == null;
-  String get identityKey => jsonEncode([kind, id]);
+  late final int byteCount;
+  late final String identityKey = jsonEncode([kind, id]);
   late final String contentKey = personalDataCanonical(value);
   late final String revisionKey = personalDataCanonical(clock);
-  late final String key = sha256
-      .convert(utf8.encode(personalDataCanonical(toJson())))
-      .toString();
+  late final String key;
 
   Map<String, Object?> toJson() => {
     'kind': kind,
@@ -172,6 +176,12 @@ final class SqlitePersonalDataStore {
     );
     writerId; // Validate restored local metadata before accepting edits.
     _capacityUnavailable = capacityPaused;
+    _exportUpdates = database.updatesSync.listen((update) {
+      _observedUpdates++;
+      if (_exportTables.contains(update.tableName)) _exportRevision++;
+      if (update.tableName == 'translation_regions')
+        _legacyCorrectionRevision++;
+    });
   }
 
   static const maximumRecords = 50000;
@@ -189,6 +199,50 @@ final class SqlitePersonalDataStore {
   int _depth = 0, _savepoint = 0, _revision = 0;
   CatalogLocalScope? _transactionScope;
   int get revision => _revision;
+  int _exportRevision = 0, _validationRevision = 0, _observedUpdates = 0;
+  int _legacyCorrectionRevision = 0;
+  late final StreamSubscription<SqliteUpdate> _exportUpdates;
+  static const _exportTables = {
+    'personal_data_versions',
+    'personal_data_local_only',
+    'catalog_resources',
+    'catalog_local_objects',
+    'publications',
+    'publication_documents',
+  };
+
+  int get validationRevision => _validationRevision;
+
+  /// Null while the connection can see an uncommitted edit. The same value
+  /// identifies a reusable export and merge outcome within this store.
+  Object? get exportRevision {
+    _requireExchangeAvailable();
+    if (!database.autocommit) return null;
+    final row = database
+        .select('SELECT data_version, total_changes() FROM pragma_data_version')
+        .single;
+    // SQLite's update hook can omit some bulk deletes and REPLACE deletes.
+    // Do not reuse a cached export after an unexplained write.
+    final unobserved = (row[1] as int) - _observedUpdates;
+    return (_exportRevision, _validationRevision, row[0], unobserved);
+  }
+
+  Object? get mergeRevision {
+    final revision = exportRevision;
+    // The translation owner may bind a legacy correction during merge.
+    return revision == null ? null : (revision, _legacyCorrectionRevision);
+  }
+
+  /// A locally saved checkpoint must reach the causal journal before older
+  /// personal snapshots may be exchanged again.
+  bool get hasPendingReadingTime => database
+      .select('SELECT 1 FROM reading_time_pending_sync LIMIT 1')
+      .isNotEmpty;
+
+  void readingTimeRecoveryChanged({required bool retrySync}) {
+    _checkOpen();
+    _changes.add(PersonalDataChange({'reading-time'}, local: retrySync));
+  }
 
   /// An existing journal cannot resume publishing after untracked local edits.
   /// Only a deliberate reconciliation may clear this durable pause marker.
@@ -245,6 +299,7 @@ final class SqlitePersonalDataStore {
     _requireAvailable();
     if (!personalDataKinds.contains(kind)) throw ArgumentError.value(kind);
     _bindings[kind] = _KindBinding(validate, project, isConflict, prepareMerge);
+    _validationRevision++;
   }
 
   T transaction<T>(T Function() action) {
@@ -316,9 +371,55 @@ final class SqlitePersonalDataStore {
     return rows.isEmpty ? null : selectPersonalDataVersion(rows);
   }
 
+  /// Match export's identity-wide privacy checks without reading clock or
+  /// record bodies into Dart. A catalog-only sibling hides the entire identity.
+  bool get hasExportableRecords {
+    _requireExchangeAvailable();
+    return database
+        .select(
+          '''
+      WITH local_publications(id) AS (${CatalogLocalScope.publicationIdsSql}),
+           local_series(id) AS (${CatalogLocalScope.seriesIdsSql})
+      '''
+          r'''
+      SELECT 1 FROM personal_data_versions v
+      WHERE NOT EXISTS (
+        SELECT 1 FROM personal_data_local_only o
+        WHERE o.kind=v.kind AND o.record_id=v.record_id
+      ) AND NOT EXISTS (
+        SELECT 1 FROM personal_data_versions peer
+        WHERE peer.kind=v.kind AND peer.record_id=v.record_id AND (
+          CASE WHEN json_valid(peer.record_id) THEN
+            CASE peer.kind
+              WHEN 'personal-review' THEN json_array_length(peer.record_id)=2 AND (
+                (json_extract(peer.record_id,'$[0]')='series' AND
+                 json_extract(peer.record_id,'$[1]') IN (SELECT id FROM local_series))
+                OR (json_extract(peer.record_id,'$[0]')='publication' AND
+                 json_extract(peer.record_id,'$[1]') IN (SELECT id FROM local_publications))
+              )
+              WHEN 'translation-correction' THEN json_extract(peer.record_id,'$[0]')
+                IN (SELECT document_id FROM catalog_resources)
+            END
+          END OR CASE WHEN json_valid(peer.value_json) THEN (
+            json_extract(peer.value_json,'$.documentId')
+              IN (SELECT document_id FROM catalog_resources)
+            OR json_extract(peer.value_json,'$.publicationId')
+              IN (SELECT id FROM local_publications)
+            OR json_extract(peer.value_json,'$.seriesId')
+              IN (SELECT id FROM local_series)
+          ) END
+        )
+      )
+      LIMIT 1
+    ''',
+        )
+        .isNotEmpty;
+  }
+
   /// OPDS/catalog items remain local, including their later deletion markers.
   /// Re-check live scope so catalog records registered after an edit are safe.
   List<PersonalDataVersion> exportVersions() {
+    _requireExchangeAvailable();
     final scope = CatalogLocalScope(database);
     final local = {
       for (final row in database.select(
@@ -431,15 +532,14 @@ final class SqlitePersonalDataStore {
   /// Each remote record and its materialized view use the same SQLite commit.
   /// Unknown kinds, invalid values, overflow and projection failures roll back.
   bool merge(Iterable<PersonalDataVersion> incoming) => transaction(() {
-    _requireAvailable();
+    _requireExchangeAvailable();
     final grouped = <String, List<PersonalDataVersion>>{};
     var incomingCount = 0;
     var incomingBytes = 0;
     for (final row in incoming) {
       if (++incomingCount > maximumRecords ||
-          (incomingBytes += utf8.encode(jsonEncode(row.toJson())).length) >
-              maximumBytes) {
-        throw const FormatException('个人资料同步记录超过上限。');
+          (incomingBytes += row.byteCount) > maximumBytes) {
+        throw const PersonalDataCapacityException();
       }
       _binding(row.kind).validate(row.id, row.value);
       grouped.putIfAbsent(row.identityKey, () => []).add(row);
@@ -497,6 +597,7 @@ final class SqlitePersonalDataStore {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    await _exportUpdates.cancel();
     await _changes.close();
   }
 
@@ -558,7 +659,7 @@ final class SqlitePersonalDataStore {
     required bool local,
   }) {
     if (rows.length > maximumVersionsPerRecord) {
-      throw const FormatException('个人资料冲突版本过多，请先核对已有版本。');
+      throw const PersonalDataCapacityException('个人资料冲突版本过多，请先核对已有版本。');
     }
     if (_isLocalOnly(kind, id, [...versions(kind, id), ...rows])) {
       database.execute(
@@ -582,7 +683,7 @@ final class SqlitePersonalDataStore {
           jsonEncode(row.clock),
           row.updatedAt.toIso8601String(),
           row.value == null ? null : jsonEncode(row.value),
-          utf8.encode(jsonEncode(row.toJson())).length,
+          row.byteCount,
         ],
       );
     }
@@ -623,6 +724,13 @@ final class SqlitePersonalDataStore {
   void _requireAvailable() {
     _checkOpen();
     if (_capacityUnavailable) throw StateError('个人资料同步已暂停，本机修改尚未核对。');
+  }
+
+  void _requireExchangeAvailable() {
+    _requireAvailable();
+    if (hasPendingReadingTime) {
+      throw StateError('阅读统计已保存在本机，等待补记个人资料同步记录。');
+    }
   }
 
   static PersonalDataVersion _read(Row row) {
@@ -681,7 +789,7 @@ List<PersonalDataVersion> reducePersonalDataVersions(
         row,
   ]..sort((a, b) => a.key.compareTo(b.key));
   if (result.length > SqlitePersonalDataStore.maximumVersionsPerRecord) {
-    throw const FormatException('个人资料冲突版本过多，请先核对已有版本。');
+    throw const PersonalDataCapacityException('个人资料冲突版本过多，请先核对已有版本。');
   }
   return result;
 }

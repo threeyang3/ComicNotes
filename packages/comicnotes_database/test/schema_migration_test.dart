@@ -9,7 +9,7 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
-  test('v40 retains personal rows and introduces an empty causal journal', () {
+  test('upgrading v39 retains personal rows and adds the recovery schema', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);
     final words = SqliteVocabularyStore(db);
@@ -44,13 +44,31 @@ void main() {
     expect(words.get(old.id)!.notes, '用户手写');
     expect(db.select('SELECT * FROM personal_data_versions'), isEmpty);
     expect(db.select('SELECT * FROM personal_data_state'), isEmpty);
-    expect(db.userVersion, 40);
+    expect(db.userVersion, comicNotesSchemaVersion);
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);
     expect(
       () =>
           db.execute('UPDATE reading_vocabulary SET page_digest=?', ['x' * 64]),
       throwsA(isA<SqliteException>()),
     );
+  });
+
+  test('v41 upgrades an existing journal without touching its records', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqlitePersonalDataStore(db);
+    addTearDown(store.dispose);
+    SqliteVocabularyStore(db, personalData: store).add(term: 'ページ');
+    final versions = store.allVersions().map((value) => value.key).toList();
+    db.execute('DROP TABLE reading_time_pending_sync');
+    db.userVersion = 40;
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(store.allVersions().map((value) => value.key), versions);
+    expect(store.hasPendingReadingTime, isFalse);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
   });
 
   test('v35 retains default paths for downloads created before v35', () {

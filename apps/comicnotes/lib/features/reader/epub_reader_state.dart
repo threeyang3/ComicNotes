@@ -2,8 +2,11 @@ import 'dart:collection';
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 import '../sync/reading_data_versions.dart';
+
+part 'epub_reader_persistence.dart';
 
 /// System-font preferences passed directly to the on-demand EPUB renderer.
 class EpubReaderSettings {
@@ -191,18 +194,28 @@ class EpubReaderBookmark {
 
 /// Bounded EPUB state embedded in the existing reader-preferences.json backup.
 ///
-/// The owner persists each complete preferences snapshot atomically. Mutations
-/// here are synchronous: a later ordinary preferences write cannot race a queued
-/// EPUB write, and a failed disk write leaves the previous state intact. The
-/// reader should debounce location events before calling [saveLocation].
+/// The owner commits each edit before publishing it in memory. Production
+/// SQLite stores frequent locations separately from other preferences.
 class EpubReaderStateStore {
   EpubReaderStateStore({
     Object? json,
     void Function(Map<String, Object?> snapshot)? onPersist,
+    Database? database,
     DateTime Function()? clock,
   }) : _onPersist = onPersist,
+       _persistence = database == null
+           ? null
+           : _EpubReaderPersistence(database),
        _clock = clock ?? DateTime.now {
     restore(json);
+    try {
+      _persistence?.restore(this);
+      _hasDatabaseSnapshot = _persistence != null;
+    } on FormatException {
+      _storageError = 'EPUB 阅读资料无法读取，已保留原资料。';
+    } on SqliteException {
+      _storageError = 'EPUB 阅读资料无法读取，请检查本机存储。';
+    }
   }
 
   static const maximumDocuments = 512;
@@ -210,6 +223,10 @@ class EpubReaderStateStore {
   static const maximumBookmarks = 2048;
 
   final void Function(Map<String, Object?> snapshot)? _onPersist;
+  final _EpubReaderPersistence? _persistence;
+  bool _hasDatabaseSnapshot = false;
+  bool get hasDatabaseSnapshot => _hasDatabaseSnapshot;
+  String? _storageError;
   final DateTime Function() _clock;
   final _listeners = <void Function()>{};
   ReadingDataVersions _sync = ReadingDataVersions.bootstrap(const []);
@@ -221,7 +238,7 @@ class EpubReaderStateStore {
   /// Stored/synced identities remain untouched.
   String Function(String documentId, String fingerprint)? resolveLocalDocument;
 
-  String? get syncError => _syncError;
+  String? get syncError => _storageError ?? _syncError;
   Object get syncVersionToken => _sync;
   Iterable<ReadingDataVersion> get syncVersions => _sync.versions;
   List<List<ReadingDataVersion>> get syncConflicts => _sync.conflicts;
@@ -235,6 +252,9 @@ class EpubReaderStateStore {
   /// Reads an optional embedded snapshot without writing or notifying the owner.
   /// Malformed records are ignored independently of other books and settings.
   void restore(Object? value) {
+    if (_hasDatabaseSnapshot) {
+      throw StateError('SQLite EPUB state is restored with its library.');
+    }
     _settings = const EpubReaderSettings();
     _documents = LinkedHashMap();
     _sync = ReadingDataVersions.bootstrap(const []);
@@ -368,7 +388,23 @@ class EpubReaderStateStore {
         _readingRecord(documentId, fingerprint) ??
         _record(documentId, fingerprint);
     if (current.location == safe) return;
-    _saveRecord(current.copyWith(location: safe));
+    final record = current.copyWith(location: safe);
+    final persistence = _persistence;
+    if (persistence == null) {
+      _saveRecord(record);
+      return;
+    }
+    _requireWritable();
+    final (documents, evicted) = _withRecord(record);
+    final identity = record.locationIdentity;
+    final versions = _sync.recordLocation(
+      identity,
+      safe.toJson(),
+      _clock(),
+      evicted: evicted?.location == null ? null : evicted!.locationIdentity,
+    );
+    persistence.saveLocation(versions.selectedFor(identity.key)!, evicted);
+    _install(_settings, documents, versions);
   }
 
   EpubReaderBookmark addBookmark(
@@ -483,7 +519,7 @@ class EpubReaderStateStore {
   bool _applySync(ReadingDataVersions merged) => _prepareSync(merged)();
 
   bool Function() _prepareSync(ReadingDataVersions merged) {
-    if (_syncError != null) throw StateError(_syncError!);
+    _requireWritable();
     final previous = _sync;
     if (jsonEncode(merged.toJson()) == jsonEncode(previous.toJson())) {
       return () => false;
@@ -585,9 +621,17 @@ class EpubReaderStateStore {
   }
 
   void _saveRecord(_EpubDocumentState record) {
+    final (documents, _) = _withRecord(record);
+    _commit(_settings, documents);
+  }
+
+  (LinkedHashMap<String, _EpubDocumentState>, _EpubDocumentState?) _withRecord(
+    _EpubDocumentState record,
+  ) {
     final key = _key(record.documentId, record.fingerprint);
     final next = LinkedHashMap<String, _EpubDocumentState>.of(_documents)
       ..remove(key);
+    _EpubDocumentState? evicted;
     if (next.length >= maximumDocuments) {
       // Only disposable reading positions can be evicted. User bookmarks are
       // never silently removed to make room for another book or file revision.
@@ -597,10 +641,10 @@ class EpubReaderStateStore {
       if (disposable == null) {
         throw StateError('已保存的 EPUB 书签文档过多，请先清理不再需要的书签。');
       }
-      next.remove(disposable.key);
+      evicted = next.remove(disposable.key);
     }
     next[key] = record;
-    _commit(_settings, next);
+    return (next, evicted);
   }
 
   void _commit(
@@ -608,9 +652,28 @@ class EpubReaderStateStore {
     LinkedHashMap<String, _EpubDocumentState> documents, {
     ReadingDataVersions? sync,
   }) {
-    if (_syncError != null) throw StateError(_syncError!);
+    _requireWritable();
     final versions = sync ?? _sync.capture(_syncValues(documents), _clock());
-    _onPersist?.call(_snapshot(settings, documents, versions));
+    if (_persistence != null || _onPersist != null) {
+      final snapshot = _snapshot(settings, documents, versions);
+      if (_persistence case final persistence?) {
+        persistence.replace(snapshot, documents);
+      } else {
+        _onPersist?.call(snapshot);
+      }
+    }
+    _install(settings, documents, versions);
+  }
+
+  void _requireWritable() {
+    if (syncError case final error?) throw StateError(error);
+  }
+
+  void _install(
+    EpubReaderSettings settings,
+    LinkedHashMap<String, _EpubDocumentState> documents,
+    ReadingDataVersions versions,
+  ) {
     _settings = settings;
     _documents = documents;
     _sync = versions;
@@ -651,6 +714,8 @@ class _EpubDocumentState {
   final String documentId, fingerprint;
   final EpubReaderLocation? location;
   final List<EpubReaderBookmark> bookmarks;
+  ReadingDataIdentity get locationIdentity =>
+      ReadingDataIdentity('epub-location', documentId, fingerprint, 'location');
 
   _EpubDocumentState copyWith({
     EpubReaderLocation? location,

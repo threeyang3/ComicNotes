@@ -8,6 +8,64 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart'
     show MethodChannel, MissingPluginException, PlatformException;
 
+/// The verification is usable only by this freshly written copy. Cache files
+/// found on disk must keep using [PdfComicDocument.open].
+final class VerifiedRemotePdfCopy {
+  VerifiedRemotePdfCopy._(this._file, this._fingerprint);
+
+  File? _file;
+  final String _fingerprint;
+
+  static Future<VerifiedRemotePdfCopy> write(
+    File staging,
+    RandomAccessDataSource source, {
+    required int size,
+    required String expectedFingerprint,
+  }) async {
+    Stream<List<int>> transfer() async* {
+      final output = await staging.open(mode: FileMode.write);
+      try {
+        const chunkSize = 1024 * 1024;
+        for (var offset = 0; offset < size; offset += chunkSize) {
+          final remaining = size - offset;
+          final bytes = await source.readExact(
+            offset,
+            remaining < chunkSize ? remaining : chunkSize,
+          );
+          await output.writeFrom(bytes);
+          yield bytes;
+        }
+      } finally {
+        await output.close();
+      }
+    }
+
+    final fingerprint = 'pdf-sha256:${await sha256.bind(transfer()).first}';
+    if (fingerprint != expectedFingerprint) {
+      throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
+    }
+    return VerifiedRemotePdfCopy._(staging, fingerprint);
+  }
+
+  Future<void> publish(String path) async {
+    _file = await _file!.rename(path);
+  }
+
+  Future<PdfComicDocument> open({
+    required DocumentId id,
+    required List<DocumentPage> pageMap,
+  }) {
+    final file = _file!;
+    _file = null;
+    return PdfComicDocument._openLocal(
+      file.path,
+      id: id,
+      pageMap: pageMap,
+      verifiedFingerprint: _fingerprint,
+    );
+  }
+}
+
 class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   PdfComicDocument._(
     this._source,
@@ -194,21 +252,45 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
   }) async {
-    String? handle;
+    final String fingerprint;
     try {
-      var fingerprint = expectedFingerprint?.startsWith('pdf-range-v1:') == true
+      var computed = expectedFingerprint?.startsWith('pdf-range-v1:') == true
           ? await _rangeFingerprint(source)
           : 'pdf-sha256:${await sha256.bind(File(source.identifier).openRead()).first}';
       if (expectedFingerprint != null &&
-          fingerprint.startsWith('pdf-range-v1:') &&
-          expectedFingerprint.startsWith('$fingerprint:')) {
-        fingerprint = expectedFingerprint;
+          computed.startsWith('pdf-range-v1:') &&
+          expectedFingerprint.startsWith('$computed:')) {
+        computed = expectedFingerprint;
       }
-      if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
+      if (expectedFingerprint != null && expectedFingerprint != computed) {
         throw const ComicDocumentException('PDF 内容已改变，请重新导入，以保留原有笔记的位置。');
       }
+      fingerprint = computed;
+    } catch (_) {
+      await source.close();
+      rethrow;
+    }
+    return _openLocal(
+      source.identifier,
+      id: id,
+      pageMap: pageMap,
+      verifiedFingerprint: fingerprint,
+      source: source,
+    );
+  }
+
+  static Future<PdfComicDocument> _openLocal(
+    String path, {
+    required DocumentId id,
+    required List<DocumentPage> pageMap,
+    required String verifiedFingerprint,
+    LocalFileDataSource? source,
+  }) async {
+    final input = source ?? await LocalFileDataSource.open(path);
+    String? handle;
+    try {
       final metadata = await _channel.invokeMapMethod<String, dynamic>('open', {
-        'path': source.identifier,
+        'path': path,
       });
       handle = metadata!['handle'] as String;
       final count = metadata['pageCount'] as int;
@@ -224,18 +306,21 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
                 ComicChapter(title: title, pageIndex: page),
       ];
       return PdfComicDocument._(
-        source,
+        input,
         handle,
         id,
-        fingerprint,
+        verifiedFingerprint,
         List.unmodifiable(pages),
         chapters.isEmpty ? null : ComicInfo(chapters: chapters),
       );
     } catch (error) {
-      if (handle != null) {
-        await _channel.invokeMethod<void>('close', {'handle': handle});
+      try {
+        if (handle != null) {
+          await _channel.invokeMethod<void>('close', {'handle': handle});
+        }
+      } finally {
+        await input.close();
       }
-      await source.close();
       if (error is PlatformException) {
         throw ComicDocumentException(error.message ?? '无法打开 PDF。');
       }
@@ -304,6 +389,15 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
     _closed = true;
     _cache.clear();
     _cachedBytes = 0;
+    if (_pending.isNotEmpty) {
+      try {
+        await _channel.invokeMethod<void>('cancelPending', {'handle': _handle});
+      } on MissingPluginException {
+        // Older runners still drain all renders before closing.
+      } on PlatformException {
+        // Cancellation is optional; the native handle still needs releasing.
+      }
+    }
     await Future.wait(
       _pending.values.toList().map((future) async {
         try {

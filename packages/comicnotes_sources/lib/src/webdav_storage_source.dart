@@ -493,8 +493,10 @@ final class WebDavStorageSource
         final encoding = response.headers.value(
           HttpHeaders.contentEncodingHeader,
         );
-        if (response.contentLength > maxBytes ||
-            (encoding != null && encoding.toLowerCase() != 'identity')) {
+        if (response.contentLength > maxBytes) {
+          throw WebDavSyncStorage.responseLimitExceeded;
+        }
+        if (encoding != null && encoding.toLowerCase() != 'identity') {
           throw _protocol;
         }
         checkRange?.call(response, authenticated);
@@ -503,7 +505,9 @@ final class WebDavStorageSource
         final bytes = BytesBuilder(copy: false);
         while (await stop.token.wait(iterator.moveNext())) {
           final chunk = iterator.current;
-          if (chunk.length > maxBytes - bytes.length) throw _protocol;
+          if (chunk.length > maxBytes - bytes.length) {
+            throw WebDavSyncStorage.responseLimitExceeded;
+          }
           bytes.add(chunk);
         }
         return _DavResponse(
@@ -906,6 +910,7 @@ SourceException _statusError(int status) {
   return SourceException(
     kind: kind,
     message: 'WebDAV HTTP status $status',
+    cause: status == 413 || status == 507 ? status : null,
     retryable:
         kind == SourceErrorKind.timeout || kind == SourceErrorKind.unavailable,
   );

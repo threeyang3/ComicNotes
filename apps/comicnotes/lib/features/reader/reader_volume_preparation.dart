@@ -104,7 +104,11 @@ Future<MapEntry<int, Uint8List>> _preparePage(
 /// The reader consumes prepared bytes once. Concurrent requests for a warming
 /// page share its operation; close joins all reads before releasing the source.
 class PreparedVolumeDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        DeferredComicInfoDocument,
+        CancellableComicPageReads {
   PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen) {
     for (final entry in firstScreen.entries) {
       _checkPage(entry.key);
@@ -148,6 +152,10 @@ class PreparedVolumeDocument extends ComicDocument
   List<DocumentPage> get documentPages => _inner.documentPages;
   @override
   ComicInfo? get embeddedComicInfo => _inner.embeddedComicInfo;
+  @override
+  Future<ComicInfo?> loadComicInfo() => _inner.loadComicInfo();
+  @override
+  bool get hasDeferredComicInfo => _inner.hasDeferredComicInfo;
   @override
   bool get rightToLeft => _inner.prefersRightToLeft;
 
@@ -214,12 +222,29 @@ class PreparedVolumeDocument extends ComicDocument
   }
 
   @override
-  Future<Uint8List> readPage(int index) async {
+  CancellableComicPageRead? get cancellablePageRead =>
+      _inner.cancellablePageRead == null ? null : _readPage;
+
+  @override
+  Future<Uint8List> readPage(int index) => _readPage(index, null);
+
+  Future<Uint8List> _readPage(
+    int index,
+    CancellationToken? cancellation,
+  ) async {
     _ensureOpen();
     _checkPage(index);
+    cancellation?.throwIfCancelled();
     final prepared = _firstScreen.remove(index);
-    final bytes =
-        await (prepared ?? _startRead(index, () => _inner.readPage(index)));
+    final operation =
+        prepared ??
+        _startRead(
+          index,
+          () => cancellation == null
+              ? _inner.readPage(index)
+              : _inner.cancellablePageRead!(index, cancellation),
+        );
+    final bytes = await (cancellation?.wait(operation) ?? operation);
     _ensureOpen();
     return bytes;
   }

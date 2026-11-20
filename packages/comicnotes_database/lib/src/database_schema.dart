@@ -1,8 +1,9 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
+import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 40;
+const comicNotesSchemaVersion = 42;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -281,6 +282,41 @@ void migrateComicNotesDatabase(Database database) {
           ))''',
         );
       }
+    });
+    version = 40;
+  }
+  if (version == 40) {
+    _migrate(database, 41, () {
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_time_pending_sync (
+        session_id TEXT NOT NULL,
+        local_day TEXT NOT NULL,
+        PRIMARY KEY(session_id, local_day),
+        FOREIGN KEY(session_id, local_day)
+          REFERENCES reading_time_sessions(session_id, local_day) ON DELETE CASCADE
+      )''');
+    });
+    version = 41;
+  }
+  if (version == 41) {
+    _migrate(database, 42, () {
+      database.execute('''CREATE TABLE IF NOT EXISTS epub_reader_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        snapshot_json TEXT NOT NULL
+      )''');
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS epub_reader_position_changes (
+        document_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        change_order INTEGER NOT NULL,
+        revision_json TEXT,
+        PRIMARY KEY(document_id, fingerprint)
+      )''',
+      );
+      database.execute(
+        '''CREATE UNIQUE INDEX IF NOT EXISTS epub_position_change_order
+        ON epub_reader_position_changes(change_order)''',
+      );
+      createSeriesBrowseRevisions(database);
     });
   }
 }

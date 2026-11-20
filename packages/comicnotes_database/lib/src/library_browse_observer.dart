@@ -5,7 +5,13 @@ import 'package:sqlite3/sqlite3.dart';
 /// An optional observer for a live collection view. Creating a catalog does
 /// not install these hooks; the view owns and disposes the observer.
 class LibraryBrowseObserver {
-  LibraryBrowseObserver(this._database, this._onChanged) {
+  LibraryBrowseObserver(
+    this._database,
+    this._onChanged, {
+    int? seriesRowId,
+    int? seriesStamp,
+  }) : _seriesRowId = seriesRowId,
+       _seriesStamp = seriesStamp {
     _updates = _database.updatesSync.listen(_updated);
     _commits = _database.commits.listen((_) => _scheduleNotification());
     _rollbacks = _database.rollbacks.listen((_) => _scheduleNotification());
@@ -13,6 +19,9 @@ class LibraryBrowseObserver {
 
   final Database _database;
   final void Function() _onChanged;
+  final int? _seriesRowId;
+  int? _seriesStamp;
+  bool _wakeAfterTransaction = false;
   late final StreamSubscription<SqliteUpdate> _updates;
   late final StreamSubscription<void> _commits, _rollbacks;
   bool _pending = false, _scheduled = false, _disposed = false;
@@ -28,6 +37,7 @@ class LibraryBrowseObserver {
   /// transaction across event-loop turns must explicitly re-read on completion.
   void requestNotificationAfterTransaction() {
     if (_disposed) return;
+    _wakeAfterTransaction = true;
     _pending = true;
     _scheduleNotification();
   }
@@ -51,7 +61,12 @@ class LibraryBrowseObserver {
 
   void _updated(SqliteUpdate update) {
     if (_disposed) return;
-    if (_entryTables.contains(update.tableName)) {
+    if (_seriesRowId case final seriesRowId?) {
+      if (update.tableName != 'series_browse_revisions' ||
+          update.rowId != seriesRowId) {
+        return;
+      }
+    } else if (_entryTables.contains(update.tableName)) {
       entriesRevision++;
     } else if (update.tableName == 'series_metadata') {
       metadataRevision++;
@@ -73,6 +88,18 @@ class LibraryBrowseObserver {
       _scheduled = false;
       if (_disposed || !_pending || transactionActive) return;
       _pending = false;
+      final wake = _wakeAfterTransaction;
+      _wakeAfterTransaction = false;
+      if (_seriesRowId case final rowId?) {
+        final row = _database.select(
+          'SELECT revision FROM series_browse_revisions WHERE rowid=?',
+          [rowId],
+        ).firstOrNull;
+        final stamp = row?['revision'] as int?;
+        if (stamp == _seriesStamp && !wake) return;
+        if (stamp != _seriesStamp) entriesRevision++;
+        _seriesStamp = stamp;
+      }
       _onChanged();
     });
   }

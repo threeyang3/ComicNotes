@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,6 +11,36 @@ import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'foreground commit and first page can precede chapter discovery',
+    () async {
+      final observed = <ComicInfo>[];
+      final fixture = _Fixture(
+        onPreparedMetadata: (_, _, info) => observed.add(info),
+      );
+      fixture.source.sidecarGate = Completer<void>();
+      final pending = await fixture.register();
+      final opened = await fixture
+          .prepare(deferCompanion: true)
+          .timeout(const Duration(seconds: 2));
+      addTearDown(opened.document.close);
+      expect(opened.result.entry.document.id, pending.entry.document.id);
+      expect(opened.result.entry.document.needsPreparation, isFalse);
+      expect(await opened.document.readPage(0), [1, 2, 3]);
+      expect(fixture.source.sidecarOpens, 0);
+      expect(fixture.memory.chapterCache(opened.document.id), isNull);
+      expect(observed, isEmpty);
+
+      fixture.source.sidecarGate!.complete();
+      final info = await opened.document.loadComicInfo();
+      expect(info?.chapters.single.title, 'Second chapter');
+      expect(fixture.source.siblingLookups, 1);
+      expect(fixture.source.sidecarOpens, 1);
+      expect(observed.single.writer, 'Sidecar author');
+      expect(fixture.memory.chapterCache(opened.document.id), isNull);
+    },
+  );
+
   test(
     'foreground preparation hands off one archive and its validated first page',
     () async {
@@ -373,6 +404,7 @@ class _Fixture {
   );
   Future<({RemoteImportResult result, ComicDocument document})> prepare({
     Future<void> Function(Document, Uint8List)? onCoverPrepared,
+    bool deferCompanion = false,
   }) => importer.prepareForReading(
     binding: binding,
     entry: entry,
@@ -381,6 +413,7 @@ class _Fixture {
     usage: usage,
     onCoverPrepared: onCoverPrepared,
     cancellation: cancellation.token,
+    deferCompanion: deferCompanion,
   );
 }
 
@@ -393,6 +426,7 @@ class _Source extends SessionStorageSource {
   bool failFirstLookup = false;
   bool deterministicSibling = false;
   String? sidecarRevision = 'sidecar-original';
+  Completer<void>? sidecarGate;
 
   @override
   Future<SourceStat> stat(
@@ -417,8 +451,11 @@ class _Source extends SessionStorageSource {
     SourceLocator file,
     String suffix, {
     CancellationToken? cancellation,
-  }) {
+  }) async {
     siblingLookups++;
+    if (sidecarGate case final gate?) {
+      await (cancellation?.wait(gate.future) ?? gate.future);
+    }
     if (failFirstLookup && siblingLookups == 1) {
       return Future.error(
         const SourceException(

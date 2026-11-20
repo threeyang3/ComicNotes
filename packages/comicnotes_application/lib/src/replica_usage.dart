@@ -35,6 +35,8 @@ class LeasedDocument
         ComicDocument,
         ComicPresentation,
         ComicInfoDocument,
+        DeferredComicInfoDocument,
+        CancellableComicPageReads,
         EpubResourceDocument {
   LeasedDocument(
     this.inner,
@@ -60,6 +62,13 @@ class LeasedDocument
       inner.readEpubResource(path);
   @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
+  @override
+  Future<ComicInfo?> loadComicInfo() => inner.loadComicInfo();
+  @override
+  bool get hasDeferredComicInfo => inner.hasDeferredComicInfo;
+  @override
+  CancellableComicPageRead? get cancellablePageRead =>
+      inner.cancellablePageRead;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override

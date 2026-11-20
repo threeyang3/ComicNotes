@@ -142,6 +142,16 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
               children: [
+                if (widget.store.checkpointStatus.message case final message?)
+                  MaterialBanner(
+                    content: Text(message),
+                    actions: [
+                      TextButton(
+                        onPressed: widget.store.retryCheckpoints,
+                        child: const Text('重试保存'),
+                      ),
+                    ],
+                  ),
                 _StatisticsPeriodTabs(
                   period: _period,
                   onChanged: (period) => setState(() => _period = period),

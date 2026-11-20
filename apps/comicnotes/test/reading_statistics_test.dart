@@ -292,6 +292,75 @@ void main() {
     },
   );
 
+  for (final canStage in [true, false]) {
+    testWidgets(
+      'reader reports a failed save and statistics retries (staged=$canStage)',
+      (tester) async {
+        final directory = Directory.systemTemp.createTempSync('reading-retry-');
+        addTearDown(() => directory.deleteSync(recursive: true));
+        final recovery = File('${directory.path}/staging/checkpoints.json');
+        if (!canStage) File(recovery.parent.path).createSync();
+        final db = sqlite3.openInMemory();
+        addTearDown(db.dispose);
+        migrateComicNotesDatabase(db);
+        db.execute('''
+        CREATE TEMP TRIGGER unavailable_checkpoint
+        BEFORE INSERT ON reading_time_sessions
+        BEGIN SELECT RAISE(ABORT, 'checkpoint write denied'); END
+      ''');
+        final store = ReadingStatisticsStore(db)
+          ..openCheckpointRecovery(file: recovery, writerId: 'reader-test');
+        addTearDown(store.dispose);
+        final clock = _Clock(DateTime(2026, 11, 9, 12));
+        late ReadingActivityTracker tracker;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: ReadingActivityScope(
+                store: store,
+                target: _target,
+                trackerFactory: (changed) =>
+                    tracker = _tracker(store, clock, changed: changed),
+                builder: (_, _) => const Text('测试阅读器'),
+              ),
+            ),
+          ),
+        );
+        tracker.markFrameReady();
+        clock.advance(const Duration(seconds: 15));
+        tracker.checkpoint();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        final status = canStage
+            ? ReadingCheckpointStatus.waitingForDatabase
+            : ReadingCheckpointStatus.unsaved;
+        expect(store.checkpointStatus, status);
+        expect(find.widgetWithText(SnackBar, status.message!), findsOneWidget);
+        expect(recovery.existsSync(), canStage);
+        expect(store.totalMilliseconds(), 0);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReadingStatisticsPage(store: store, now: clock.wall),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.widgetWithText(MaterialBanner, status.message!),
+          findsOneWidget,
+        );
+        db.execute('DROP TRIGGER unavailable_checkpoint');
+        await tester.tap(find.text('重试保存'));
+        await tester.pumpAndSettle();
+        expect(store.checkpointStatus, ReadingCheckpointStatus.saved);
+        expect(store.totalMilliseconds(), 15000);
+        expect(find.byType(MaterialBanner), findsNothing);
+        expect(recovery.existsSync(), isFalse);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'scope pauses for popup routes and app focus without per-tick rebuilds',
     (tester) async {

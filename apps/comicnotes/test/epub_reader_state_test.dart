@@ -3,8 +3,10 @@ import 'dart:io';
 
 import 'package:comicnotes/features/reader/epub_reader_state.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   const first = EpubReaderLocation(
@@ -74,6 +76,131 @@ void main() {
     expect(preferences.epub.locationFor('novel', 'revision'), isNull);
     expect(file.readAsStringSync(), original);
   });
+
+  test(
+    'SQLite migrates old EPUB settings and commits only the changed location',
+    () {
+      final directory = Directory.systemTemp.createTempSync(
+        'epub-position-db-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/reader-preferences.json');
+      final legacy = ReaderPreferencesStore(file: file);
+      legacy.save('comics', const ReaderPreferences(brightness: .7));
+      legacy.epub.saveLocation('novel', 'edition', first);
+      final bookmark = legacy.epub.addBookmark(
+        'novel',
+        'edition',
+        location: first,
+      );
+      legacy.epub.saveSettings(legacy.epub.settings.copyWith(fontSize: 28));
+      legacy.dispose();
+      final before = file.readAsStringSync();
+      final path = '${directory.path}/library.sqlite';
+
+      final db = sqlite3.open(path);
+      try {
+        migrateComicNotesDatabase(db);
+        final preferences = ReaderPreferencesStore(file: file, database: db);
+        try {
+          expect(preferences.epub.settings.fontSize, 28);
+          expect(
+            preferences.epub.bookmarksFor('novel', 'edition').single.id,
+            bookmark.id,
+          );
+          final base = db
+              .select('SELECT snapshot_json FROM epub_reader_state')
+              .single;
+          preferences.epub.saveLocation('novel', 'edition', second);
+          final positionVersion = preferences.epub.syncVersions
+              .singleWhere((row) => row.identity.kind == 'epub-location')
+              .key;
+          expect(positionVersion, isNotEmpty);
+          expect(file.readAsStringSync(), before);
+          expect(
+            db.select('SELECT snapshot_json FROM epub_reader_state').single,
+            base,
+          );
+          expect(
+            db
+                .select('SELECT document_id FROM epub_reader_position_changes')
+                .single['document_id'],
+            'novel',
+          );
+          db.execute('''
+          CREATE TEMP TRIGGER fail_epub_position BEFORE INSERT ON epub_reader_position_changes
+          BEGIN SELECT RAISE(ABORT, 'test storage failure'); END
+        ''');
+          expect(
+            () => preferences.epub.saveLocation('novel', 'edition', first),
+            throwsA(isA<SqliteException>()),
+          );
+          expect(preferences.epub.locationFor('novel', 'edition'), second);
+        } finally {
+          preferences.dispose();
+        }
+      } finally {
+        db.dispose();
+      }
+      final reopenedDb = sqlite3.open(path);
+      addTearDown(reopenedDb.dispose);
+      final reopened = ReaderPreferencesStore(file: file, database: reopenedDb);
+      addTearDown(reopened.dispose);
+      expect(reopened.epub.locationFor('novel', 'edition'), second);
+      expect(
+        reopened.epub.bookmarksFor('novel', 'edition').single.id,
+        bookmark.id,
+      );
+      reopened.save('comics', const ReaderPreferences(brightness: .6));
+      expect(
+        (jsonDecode(file.readAsStringSync()) as Map).containsKey('epub'),
+        isFalse,
+      );
+      reopened.epub.renameBookmark('novel', 'edition', bookmark.id, '已修改');
+      expect(
+        reopenedDb.select('SELECT * FROM epub_reader_position_changes'),
+        isEmpty,
+      );
+      final loaded = ReaderPreferencesStore(file: file, database: reopenedDb);
+      addTearDown(loaded.dispose);
+      expect(loaded.epub.locationFor('novel', 'edition'), second);
+      expect(loaded.epub.bookmarksFor('novel', 'edition').single.title, '已修改');
+      expect(loaded.forSeries('comics').brightness, .6);
+    },
+  );
+
+  test(
+    'SQLite position updates prune discarded rows without resurrecting base history',
+    () {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      migrateComicNotesDatabase(db);
+      final store = EpubReaderStateStore(database: db);
+      const maximum = EpubReaderStateStore.maximumDocuments;
+      for (var i = 0; i < maximum; i++) {
+        store.saveLocation('book-$i', 'edition', first);
+      }
+      store.addBookmark('book-0', 'edition', location: first);
+      for (var i = maximum; i < maximum * 3; i++) {
+        store.saveLocation('book-$i', 'edition', second);
+      }
+      expect(
+        db
+            .select('SELECT count(*) AS n FROM epub_reader_position_changes')
+            .single['n'],
+        lessThanOrEqualTo(maximum * 2),
+      );
+      final reopened = EpubReaderStateStore(database: db);
+      expect(reopened.syncError, isNull);
+      expect(reopened.bookmarksFor('book-0', 'edition'), hasLength(1));
+      expect(reopened.locationFor('book-1', 'edition'), isNull);
+      expect(reopened.locationFor('book-$maximum', 'edition'), isNull);
+      expect(
+        reopened.locationFor('book-${maximum * 3 - 1}', 'edition'),
+        second,
+      );
+    },
+  );
 
   test('clamps restored settings and rejects nonfinite or unknown values', () {
     final settings = EpubReaderSettings.fromJson({

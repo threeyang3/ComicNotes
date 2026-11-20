@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_editor.dart';
 import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
 import 'package:comicnotes/features/library/series_volume_groups.dart';
@@ -46,6 +47,61 @@ LibraryEntry entry() => LibraryEntry(
   ),
 );
 void main() {
+  testWidgets('manual series move distinguishes authors of same-name works', (
+    tester,
+  ) async {
+    LibraryEntry create(String key, String title, String author) {
+      final seriesId = SeriesId(key);
+      return LibraryEntry(
+        series: Series(id: seriesId, title: title, author: author),
+        publication: Publication(
+          id: PublicationId('$key-volume'),
+          seriesId: seriesId,
+          title: '第一卷',
+        ),
+        document: Document(
+          id: DocumentId('$key-file'),
+          format: DocumentFormat.epub,
+          pageCount: 4,
+        ),
+      );
+    }
+
+    final source = create('source', '待整理', '乙作者');
+    final first = create('a', '同名作品', '甲作者');
+    final second = create('b', '同名作品', '乙作者');
+    final catalog = MemoryLibraryCatalog([source, first, second]);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => moveToSeries(context, catalog, source),
+              child: const Text('选择归属'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('选择归属'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('待整理'));
+    await tester.pumpAndSettle();
+    expect(find.text('同名作品 · 甲作者').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('同名作品 · 乙作者'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移动'));
+    await tester.pumpAndSettle();
+    expect(
+      catalog.browseDocument(source.document.id)?.series.id,
+      second.series.id,
+    );
+    expect(
+      catalog.browseDocument(first.document.id)?.series.id,
+      first.series.id,
+    );
+  });
+
   const capture = bool.fromEnvironment('DETAIL_CAPTURE');
   const coverPath = String.fromEnvironment('DETAIL_COVER_PATH');
   setUpAll(() async {
