@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/covers/cover_crop_preview.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
@@ -191,6 +192,9 @@ void main() {
         }
 
         await openSeries();
+        final readingViewportAspect = tester
+            .getSize(find.byType(SeriesReadingBackdrop))
+            .aspectRatio;
         expect(
           fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,
           originalCover,
@@ -276,6 +280,26 @@ void main() {
           );
           await _settleCovers(tester, minimumCovers: 1);
           await _capture(tester, fixture.boundary, 'artwork-picker-light.png');
+          final frameBackground = find.text('框选背景…');
+          await tester.ensureVisible(frameBackground);
+          await tester.pumpAndSettle();
+          await tester.tap(frameBackground);
+          await tester.pump();
+          final cropPreview = find.byType(CoverCropPreview);
+          final ready = await tester.runAsync(() async {
+            for (var attempt = 0; attempt < 150; attempt++) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+              await tester.pump(const Duration(milliseconds: 16));
+              if (cropPreview.evaluate().isNotEmpty) return true;
+            }
+            return false;
+          });
+          expect(ready, isTrue);
+          expect(
+            tester.widget<CoverCropPreview>(cropPreview).aspectRatio,
+            closeTo(readingViewportAspect, .0001),
+          );
+          await _tap(tester, find.text('取消'));
           await _tap(tester, find.text('关闭'));
         }
         expect(

@@ -78,6 +78,14 @@ enum SeriesVolumeLayout {
   final double? galleryCoverWidth;
 }
 
+enum SeriesVolumeCaptionLayout {
+  aligned('卷册标题 · 对齐'),
+  adaptive('卷册标题 · 自适应');
+
+  const SeriesVolumeCaptionLayout(this.label);
+  final String label;
+}
+
 enum SeriesInfoPosition {
   aboveVolumes('卷册列表上方'),
   belowVolumes('卷册列表下方'),
@@ -151,6 +159,7 @@ class AppPreferences {
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     SeriesVolumeLayout seriesCinematicVolumeLayout =
         SeriesVolumeLayout.galleryLarge,
+    this.seriesVolumeCaptionLayout = SeriesVolumeCaptionLayout.aligned,
     this.alternateSeriesVolumeLayout = SeriesVolumeLayout.galleryMedium,
     this.seriesDescriptionPosition = SeriesInfoPosition.aboveVolumes,
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
@@ -208,6 +217,7 @@ class AppPreferences {
   final int seriesVolumesPerPage;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout seriesCinematicVolumeLayout;
+  final SeriesVolumeCaptionLayout seriesVolumeCaptionLayout;
   final SeriesVolumeLayout alternateSeriesVolumeLayout;
   final SeriesInfoPosition seriesDescriptionPosition;
   final SeriesInfoPosition seriesResourceOverviewPosition;
@@ -254,6 +264,7 @@ class AppPreferences {
     int? seriesVolumesPerPage,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? seriesCinematicVolumeLayout,
+    SeriesVolumeCaptionLayout? seriesVolumeCaptionLayout,
     SeriesVolumeLayout? alternateSeriesVolumeLayout,
     SeriesInfoPosition? seriesDescriptionPosition,
     SeriesInfoPosition? seriesResourceOverviewPosition,
@@ -300,6 +311,8 @@ class AppPreferences {
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesCinematicVolumeLayout:
         seriesCinematicVolumeLayout ?? this.seriesCinematicVolumeLayout,
+    seriesVolumeCaptionLayout:
+        seriesVolumeCaptionLayout ?? this.seriesVolumeCaptionLayout,
     alternateSeriesVolumeLayout:
         alternateSeriesVolumeLayout ?? this.alternateSeriesVolumeLayout,
     seriesDescriptionPosition:
@@ -360,6 +373,7 @@ class AppPreferences {
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesCinematicVolumeLayout: seriesCinematicVolumeLayout,
+    seriesVolumeCaptionLayout: seriesVolumeCaptionLayout,
     alternateSeriesVolumeLayout: alternateSeriesVolumeLayout,
     seriesDescriptionPosition: seriesDescriptionPosition,
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
@@ -474,6 +488,11 @@ class AppPreferences {
             .firstOrNull ??
         SeriesVolumeLayout.adaptive,
     seriesCinematicVolumeLayout: _readCinematicVolumeLayout(json),
+    seriesVolumeCaptionLayout:
+        SeriesVolumeCaptionLayout.values
+            .where((value) => value.name == json['seriesVolumeCaptionLayout'])
+            .firstOrNull ??
+        SeriesVolumeCaptionLayout.aligned,
     alternateSeriesVolumeLayout:
         SeriesVolumeLayout.values
             .where((value) => value.name == json['alternateSeriesVolumeLayout'])
@@ -707,6 +726,7 @@ class AppPreferences {
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesCinematicVolumeLayout': seriesCinematicVolumeLayout.name,
+    'seriesVolumeCaptionLayout': seriesVolumeCaptionLayout.name,
     'alternateSeriesVolumeLayout': alternateSeriesVolumeLayout.name,
     'seriesDescriptionPosition': seriesDescriptionPosition.name,
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
@@ -840,6 +860,8 @@ class AppPreferencesStore extends ChangeNotifier {
 
   void setSeriesCinematicVolumeLayout(SeriesVolumeLayout value) =>
       _save(_value.copyWith(seriesCinematicVolumeLayout: value));
+  void setSeriesVolumeCaptionLayout(SeriesVolumeCaptionLayout value) =>
+      _save(_value.copyWith(seriesVolumeCaptionLayout: value));
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
@@ -961,6 +983,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesCinematicVolumeLayout ==
             _value.seriesCinematicVolumeLayout &&
+        next.seriesVolumeCaptionLayout == _value.seriesVolumeCaptionLayout &&
         next.alternateSeriesVolumeLayout ==
             _value.alternateSeriesVolumeLayout &&
         next.seriesDescriptionPosition == _value.seriesDescriptionPosition &&

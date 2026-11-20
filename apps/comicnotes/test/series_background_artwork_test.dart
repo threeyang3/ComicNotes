@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -84,11 +85,157 @@ void main() {
     },
   );
 
-  for (final (label, sourceSize, alignment, points) in [
+  testWidgets('a crop samples only selected artwork at every viewport ratio', (
+    tester,
+  ) async {
+    final directory = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-background-crop-'),
+    ))!;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await directory.delete(recursive: true);
+    });
+    final source = img.Image(width: 400, height: 240);
+    for (final (x1, y1, x2, y2, color) in [
+      (0, 0, 399, 239, img.ColorRgb8(240, 0, 0)),
+      (80, 60, 319, 179, img.ColorRgb8(0, 220, 0)),
+      (80, 60, 139, 179, img.ColorRgb8(200, 200, 0)),
+      (260, 60, 319, 179, img.ColorRgb8(0, 200, 200)),
+      (80, 60, 319, 83, img.ColorRgb8(70, 70, 70)),
+      (80, 156, 319, 179, img.ColorRgb8(210, 210, 210)),
+    ]) {
+      img.fillRect(source, x1: x1, y1: y1, x2: x2, y2: y2, color: color);
+    }
+    final bytes = img.encodePng(source);
+    final file = (await tester.runAsync(
+      () => File('${directory.path}/artwork.png').writeAsBytes(bytes),
+    ))!;
+    const settings = SeriesBackgroundSettings(
+      fit: SeriesBackgroundFit.contain,
+      focalX: 1,
+      focalY: 1,
+      zoomPercent: 130,
+      cropRect: Rect.fromLTRB(.2, .25, .8, .75),
+    );
+    const boundaryKey = ValueKey('selected-area-capture');
+    Widget preview(
+      Size size, {
+      required bool saved,
+      SeriesBackgroundSettings framing = settings,
+    }) => MaterialApp(
+      home: Scaffold(
+        body: RepaintBoundary(
+          key: boundaryKey,
+          child: SizedBox.fromSize(
+            size: size,
+            child: SeriesBackgroundArtwork(
+              bytes: saved ? null : bytes,
+              uri: saved ? file.uri : null,
+              settings: framing,
+              blendExposedEdges: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Future<List<List<int>>> captureSamples() async {
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(boundaryKey),
+      );
+      return (await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        try {
+          final pixels = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          final middleX = image.width ~/ 2;
+          final middleY = image.height ~/ 2;
+          return [
+            for (final (x, y) in [
+              (2, middleY),
+              (middleX, middleY),
+              (image.width - 3, middleY),
+              (middleX, 2),
+              (middleX, image.height - 3),
+            ])
+              [
+                for (var channel = 0; channel < 3; channel++)
+                  pixels.getUint8((y * image.width + x) * 4 + channel),
+              ],
+          ];
+        } finally {
+          image.dispose();
+        }
+      }))!;
+    }
+
+    final paintedCrop = find.descendant(
+      of: find.byType(SeriesBackgroundArtwork),
+      matching: find.byType(CustomPaint),
+    );
+    const middle = [0, 220, 0];
+    const upper = [70, 70, 70];
+    const lower = [210, 210, 210];
+    for (final (size, expected) in [
+      (
+        const Size(200, 100),
+        [
+          [200, 200, 0],
+          middle,
+          [0, 200, 200],
+          upper,
+          lower,
+        ],
+      ),
+      (const Size(100, 100), [middle, middle, middle, upper, lower]),
+      (
+        const Size(200, 50),
+        [
+          [200, 200, 0],
+          middle,
+          [0, 200, 200],
+          middle,
+          middle,
+        ],
+      ),
+    ]) {
+      for (final saved in [false, true]) {
+        await tester.pumpWidget(preview(size, saved: saved));
+        await tester.runAsync(() async {
+          for (var attempt = 0; attempt < 200; attempt++) {
+            if (paintedCrop.evaluate().isNotEmpty) return;
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+            await tester.pump();
+          }
+          fail('The selected area should paint from the decoded image');
+        });
+        expect(await captureSamples(), expected, reason: '$size, saved=$saved');
+      }
+    }
+
+    await tester.pumpWidget(
+      preview(
+        const Size(200, 100),
+        saved: true,
+        framing: settings.copyWith(clearCrop: true),
+      ),
+    );
+    await _image(tester);
+    final render = tester.renderObject<RenderImage>(find.byType(RawImage));
+    expect(render.fit, BoxFit.contain);
+    expect(render.alignment, Alignment.bottomRight);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (label, sourceSize, alignment, zoom, points) in [
     (
       'top-aligned ultrawide banner',
       const Size(1900, 400),
       Alignment.topCenter,
+      100,
       [
         (470, 5, greaterThan(230)),
         (470, 90, inInclusiveRange(50, 160)),
@@ -97,9 +244,24 @@ void main() {
       ],
     ),
     (
+      'zoomed top-aligned ultrawide banner',
+      const Size(1900, 400),
+      Alignment.topCenter,
+      125,
+      [
+        (2, 5, greaterThan(230)),
+        (477, 5, greaterThan(230)),
+        (470, 90, greaterThan(230)),
+        (470, 115, inInclusiveRange(50, 160)),
+        (470, 125, lessThan(25)),
+        (470, 128, 0),
+      ],
+    ),
+    (
       'offset portrait',
       const Size(240, 960),
       const Alignment(.5, 0),
+      100,
       [
         (302, 150, 0),
         (305, 150, lessThan(45)),
@@ -140,6 +302,7 @@ void main() {
                       fit: SeriesBackgroundFit.contain,
                       focalX: alignment.x,
                       focalY: alignment.y,
+                      zoomPercent: zoom,
                     ),
                     blendExposedEdges: true,
                   ),
@@ -192,6 +355,7 @@ void main() {
             fit: SeriesBackgroundFit.contain,
             focalX: .8,
             focalY: -1,
+            zoomPercent: 118,
           ),
         ),
       );

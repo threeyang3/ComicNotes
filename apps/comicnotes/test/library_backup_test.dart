@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -666,6 +667,7 @@ void main() {
         fit: SeriesBackgroundFit.contain,
         focalX: .4,
         focalY: -1,
+        cropRect: Rect.fromLTRB(.1, .2, .9, .7),
       );
       final source = SeriesBackgroundSource(
         provider: 'Kitsu',

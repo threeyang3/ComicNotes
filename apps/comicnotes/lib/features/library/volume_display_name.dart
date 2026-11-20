@@ -46,31 +46,50 @@ String volumeDisplayName(
 }
 
 String? _specificVolumeTitle(LibraryEntry entry, int number) {
-  final title = withoutEditionTagSuffix(entry.publication.title.trim());
-  final parsed = ImportTitle.parse(title);
-  final subtitle = _parsedVolumeSubtitle(parsed, number);
-  if (subtitle != null) return subtitle;
+  final publicationTitle = _volumeTitleFromHint(
+    entry.publication.title,
+    entry.series,
+    number,
+    allowUnnumbered: true,
+  );
+  if (publicationTitle != null) return publicationTitle;
 
-  final series = _titleKey(entry.series.title);
-  final key = _titleKey(title);
-  final generic =
-      key.isEmpty ||
-      key == series ||
-      int.tryParse(key) == number ||
-      _isNumberedSeries(key, series, number) ||
-      (parsed.number == number &&
-          (parsed.series == title || _titleKey(parsed.series) == series));
-  if (!generic) return title;
+  // Older imports can have a generated label and still retain the original
+  // filename or a full title. Only use hints identifying this same volume.
+  for (final hint in {
+    originalVolumeFilename(entry),
+    entry.publication.fullTitle,
+    entry.document.title,
+  }.whereType<String>()) {
+    final subtitle = _volumeTitleFromHint(hint, entry.series, number);
+    if (subtitle != null) return subtitle;
+  }
+  return null;
+}
 
-  // Older imports can have a generated publication label and still retain
-  // the source filename. Use it only when it identifies this same volume.
-  final filename = originalVolumeFilename(entry) ?? entry.document.title;
-  return filename == null
-      ? null
-      : _parsedVolumeSubtitle(
-          ImportTitle.parse(withoutEditionTagSuffix(filename)),
-          number,
-        );
+String? _volumeTitleFromHint(
+  String hint,
+  Series series,
+  int number, {
+  bool allowUnnumbered = false,
+}) {
+  final stem = ImportTitle.fileStem(hint);
+  final title = withoutEditionTagSuffix(stem);
+  final parsedTitle = _parseVolumeHint(title);
+  // A trailing hyphen may belong to the title itself. Retry without a
+  // separator only when removing an edition tag exposed an unparsed label.
+  final parsed = parsedTitle.number == null && title != stem
+      ? _parseVolumeHint(title.replaceFirst(_tagSeparator, ''))
+      : parsedTitle;
+  final subtitle = switch (parsed.number) {
+    int value when value == number => _parsedVolumeSubtitle(parsed, number),
+    null when allowUnnumbered => title,
+    _ => null,
+  };
+  if (subtitle == null || _isGenericVolumeTitle(subtitle, series, number)) {
+    return null;
+  }
+  return subtitle;
 }
 
 String? _parsedVolumeSubtitle(ImportTitle title, int number) {
@@ -81,9 +100,44 @@ String? _parsedVolumeSubtitle(ImportTitle title, int number) {
     '',
   ].join(' · ');
   return title.publication.startsWith(prefix)
-      ? title.publication.substring(prefix.length)
+      ? title.publication.substring(prefix.length).trim()
       : null;
 }
+
+bool _isGenericVolumeTitle(String title, Series series, int number) {
+  final key = _titleKey(title);
+  if (key.isEmpty || int.tryParse(key) == number) return true;
+  for (final name in [series.title, ?series.originalTitle]) {
+    final seriesKey = _titleKey(name);
+    if (key == seriesKey || _isNumberedSeries(key, seriesKey, number)) {
+      return true;
+    }
+  }
+  final parsed = _parseVolumeHint(title);
+  return parsed.number == number &&
+      (parsed.series == title ||
+          parsed.series == _normalizeLegacyVolumeMarker(title));
+}
+
+// Manga records imported from some editions use 第…集 as their volume label.
+// Normalize this for display only so chapter and filename parsing stay intact.
+final _legacyVolumeMarker = RegExp(
+  r'(第\s*[0-9０-９一二三四五六七八九十百零〇两兩]+\s*)集(?=$|[\s·：:—–])',
+);
+final _tagSeparator = RegExp(r'[\s·_—–-]+$');
+
+ImportTitle _parseVolumeHint(String title) {
+  final parsed = ImportTitle.parse(title);
+  if (parsed.number != null || !_legacyVolumeMarker.hasMatch(title)) {
+    return parsed;
+  }
+  return ImportTitle.parse(_normalizeLegacyVolumeMarker(title));
+}
+
+String _normalizeLegacyVolumeMarker(String title) => title.replaceFirstMapped(
+  _legacyVolumeMarker,
+  (match) => '${match[1]!.replaceAll('兩', '两')}卷',
+);
 
 String _titleKey(String title) => String.fromCharCodes(
   title

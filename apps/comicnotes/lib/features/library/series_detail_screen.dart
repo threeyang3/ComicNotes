@@ -48,6 +48,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'series_volume_sort.dart';
 import 'series_volume_layout.dart';
+import 'volume_display_name.dart';
 import 'series_volume_row.dart';
 
 class SeriesDetailScreen extends StatelessWidget {
@@ -170,7 +171,8 @@ class SeriesDetailScreen extends StatelessWidget {
       onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueListenable<SeriesBackgroundSelection>? background;
-  final ValueChanged<SeriesBackgroundPreviewBuilder>? onManageSeriesBackground;
+  final void Function(SeriesBackgroundPreviewBuilder, Size)?
+  onManageSeriesBackground;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
@@ -246,10 +248,17 @@ class SeriesDetailScreen extends StatelessWidget {
           entry.publication.id,
     };
     Size? workspaceViewport;
-    late SeriesBackgroundPreviewBuilder buildBackgroundPreview;
+    late SeriesBackgroundPreviewBuilder Function(Size) buildBackgroundPreview;
     final manageBackground = onManageSeriesBackground == null
         ? null
-        : () => onManageSeriesBackground!(buildBackgroundPreview);
+        : () {
+            final viewport =
+                workspaceViewport ?? context.size ?? MediaQuery.sizeOf(context);
+            onManageSeriesBackground!(
+              buildBackgroundPreview(viewport),
+              viewport,
+            );
+          };
     final coverCommands = [
       if (onChooseSeriesCover case final choose?)
         LibraryMenuCommand('选择系列封面…', CupertinoIcons.photo, choose),
@@ -347,6 +356,9 @@ class SeriesDetailScreen extends StatelessWidget {
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
     final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
+    final adaptiveGalleryCaption =
+        !iPad && volumeCaptionLayout == SeriesVolumeCaptionLayout.adaptive;
     final palette = CNPalette.of(context);
     final showLabels =
         MediaQuery.sizeOf(context).width >= 580 &&
@@ -470,30 +482,27 @@ class SeriesDetailScreen extends StatelessWidget {
       child: child,
     );
 
-    buildBackgroundPreview = (previewContext, selection, bytes) {
-      final viewport =
-          workspaceViewport ?? context.size ?? MediaQuery.sizeOf(context);
-      return SizedBox.fromSize(
-        size: viewport,
-        child: readingPage(
-          selection,
-          SingleChildScrollView(
-            primary: false,
-            physics: const NeverScrollableScrollPhysics(),
-            child: readingHero(
-              detailHeader(
-                previewContext,
-                cinematic: true,
-                compact: viewport.width < 650,
+    buildBackgroundPreview = (viewport) =>
+        (previewContext, selection, bytes) => SizedBox.fromSize(
+          size: viewport,
+          child: readingPage(
+            selection,
+            SingleChildScrollView(
+              primary: false,
+              physics: const NeverScrollableScrollPhysics(),
+              child: readingHero(
+                detailHeader(
+                  previewContext,
+                  cinematic: true,
+                  compact: viewport.width < 650,
+                ),
+                cachedOnly: true,
               ),
-              cachedOnly: true,
             ),
+            bytes: bytes,
+            cachedOnly: true,
           ),
-          bytes: bytes,
-          cachedOnly: true,
-        ),
-      );
-    };
+        );
 
     final actions = cinematic
         ? [
@@ -527,6 +536,24 @@ class SeriesDetailScreen extends StatelessWidget {
                       ),
                       child: Text(layout.label),
                     ),
+                if (!iPad) ...[
+                  const PopupMenuDivider(),
+                  for (final layout in SeriesVolumeCaptionLayout.values)
+                    CNCheckedMenuItem(
+                      checked: volumeCaptionLayout == layout,
+                      value: LibraryMenuCommand(
+                        layout.label,
+                        CupertinoIcons.text_alignleft,
+                        () => _saveDisplaySetting(
+                          context,
+                          () => appPreferences.setSeriesVolumeCaptionLayout(
+                            layout,
+                          ),
+                        ),
+                      ),
+                      child: Text(layout.label),
+                    ),
+                ],
                 const PopupMenuDivider(),
                 LibraryMenuCommand(
                   '经典详情',
@@ -728,6 +755,17 @@ class SeriesDetailScreen extends StatelessWidget {
                                 cardWidth / CNLayout.posterAspectRatio +
                                 (iPad
                                     ? iPadGalleryCaptionHeight(context)
+                                    : adaptiveGalleryCaption
+                                    ? adaptiveCinematicGalleryCaptionHeight(
+                                        context,
+                                        cardWidth,
+                                        visibleDocuments.map(
+                                          (entry) => volumeDisplayName(
+                                            entry,
+                                            includeVolumeTitle: true,
+                                          ),
+                                        ),
+                                      )
                                     : cinematicGalleryCaptionHeight(context)),
                             itemBuilder: (context, index) => _volumeTile(
                               context,
@@ -735,6 +773,7 @@ class SeriesDetailScreen extends StatelessWidget {
                               selection,
                               readingHome: readingHome,
                               readingSummary: readingSummary,
+                              adaptiveGalleryCaption: adaptiveGalleryCaption,
                               hasHiddenReadingVersions:
                                   readingHiddenPublications.contains(
                                     visibleDocuments[index].publication.id,
@@ -1336,6 +1375,7 @@ class SeriesDetailScreen extends StatelessWidget {
     SeriesVolumeSelectionControls selection, {
     required bool readingHome,
     SeriesSummary? readingSummary,
+    bool adaptiveGalleryCaption = false,
     bool hasHiddenReadingVersions = false,
   }) {
     final layout = _volumeLayout(readingHome);
@@ -1354,6 +1394,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final row = SeriesVolumeRow(
       layout: layout,
       showGalleryTitle: readingHome,
+      adaptiveGalleryCaption: adaptiveGalleryCaption,
       highlightCover:
           readingHome && id == readingSummary?.lastRead?.document.id,
       readingStyle: appPreferences.value.volumeReadingStyle,

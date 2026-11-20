@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show Rect;
 
 import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
@@ -40,6 +41,7 @@ void main() {
       fit: SeriesBackgroundFit.contain,
       focalX: .7,
       focalY: -1,
+      zoomPercent: 120,
     );
     final source = SeriesBackgroundSource(
       provider: 'Kitsu',
@@ -56,6 +58,18 @@ void main() {
       settings: settings,
       source: source,
     );
+    final asset = File.fromUri(uri);
+    final bytes = await asset.readAsBytes();
+    final modified = await asset.lastModified();
+    final cropped = settings.copyWith(
+      cropRect: const Rect.fromLTRB(.2, .1, .8, .9),
+    );
+    final selection = await store.updateSettings(first, cropped);
+    expect(selection.uri, uri);
+    expect(selection.settings, cropped);
+    expect(selection.source, source);
+    expect(await asset.readAsBytes(), bytes);
+    expect(await asset.lastModified(), modified);
     await store.dispose();
     final reopened = SeriesBackgroundStore(directory);
     addTearDown(reopened.dispose);
@@ -64,7 +78,7 @@ void main() {
       SeriesBackgroundSelection(
         mode: SeriesBackgroundMode.image,
         uri: uri,
-        settings: settings,
+        settings: cropped,
         source: source,
       ),
     );
@@ -73,6 +87,43 @@ void main() {
       await reopened.loadSelection(second),
       const SeriesBackgroundSelection(),
     );
+    final reset = await reopened.updateSettings(
+      first,
+      cropped.copyWith(clearCrop: true),
+    );
+    expect(reset.settings, settings);
+    expect(reset.uri, uri);
+    expect(reset.source, source);
+    expect(await asset.readAsBytes(), bytes);
+    expect(await asset.lastModified(), modified);
+  });
+
+  test('malformed crops fall back to the rest of the saved framing', () {
+    for (final crop in [
+      'invalid',
+      {'top': 0, 'right': .8, 'bottom': .9},
+      {'left': -.1, 'top': 0, 'right': .8, 'bottom': .9},
+      {'left': .1, 'top': .2, 'right': .8, 'bottom': 1.1},
+      {'left': .2, 'top': .2, 'right': .2, 'bottom': .9},
+      {'left': .4, 'top': .2, 'right': .3, 'bottom': .9},
+      {'left': 0, 'top': double.nan, 'right': .3, 'bottom': .9},
+    ]) {
+      final framing = SeriesBackgroundSettings.fromJson({
+        'fit': 'contain',
+        'focalX': .4,
+        'zoomPercent': 120,
+        'cropRect': crop,
+      });
+      expect(
+        framing,
+        const SeriesBackgroundSettings(
+          fit: SeriesBackgroundFit.contain,
+          focalX: .4,
+          zoomPercent: 120,
+        ),
+      );
+      expect(framing.toJson(), isNot(contains('cropRect')));
+    }
   });
 
   test('legacy artwork gains framing without rewriting its image', () async {
@@ -87,16 +138,32 @@ void main() {
     final legacy = await store.loadSelection(first);
     expect(legacy.mode, SeriesBackgroundMode.image);
     expect(legacy.settings, SeriesBackgroundSettings.legacy);
+    expect(legacy.settings.zoomPercent, 100);
+    expect(legacy.settings.cropRect, isNull);
     expect(legacy.source, isNull);
 
-    const settings = SeriesBackgroundSettings(focalX: -1, focalY: 1);
+    final v2 = SeriesBackgroundManifest(
+      mode: SeriesBackgroundMode.image,
+      asset: p.basename(image.path),
+      settings: SeriesBackgroundSettings.legacy,
+    );
+    await manifest.writeAsString(jsonEncode(v2.toJson()));
+    expect((await store.loadSelection(first)).settings.zoomPercent, 100);
+
+    const settings = SeriesBackgroundSettings(
+      focalX: -1,
+      focalY: 1,
+      zoomPercent: 121,
+    );
     final changed = await store.updateSettings(first, settings);
     expect(changed.uri, uri);
     expect(changed.settings, settings);
     expect(await image.readAsBytes(), bytes);
     expect(await image.lastModified(), modified);
     expect(await store.loadSelection(first), changed);
-    expect(jsonDecode(await manifest.readAsString())['version'], 2);
+    final map = jsonDecode(await manifest.readAsString()) as Map;
+    expect(map['version'], 2);
+    expect((map['settings'] as Map)['zoomPercent'], 121);
   });
 
   test(
@@ -176,7 +243,12 @@ void main() {
           'version': 2,
           'mode': 'image',
           'asset': p.basename(File.fromUri(uri).path),
-          'settings': {'fit': 'unknown', 'focalX': 400, 'focalY': -400},
+          'settings': {
+            'fit': 'unknown',
+            'focalX': 400,
+            'focalY': -400,
+            'zoomPercent': 400,
+          },
           'source': {
             'provider': 'Example',
             'title': 'Image',
@@ -189,6 +261,7 @@ void main() {
       expect(loaded.settings.fit, SeriesBackgroundFit.cover);
       expect(loaded.settings.focalX, 1);
       expect(loaded.settings.focalY, -1);
+      expect(loaded.settings.zoomPercent, 130);
       expect(loaded.source, isNull);
       final changed = await store.updateSettings(
         first,

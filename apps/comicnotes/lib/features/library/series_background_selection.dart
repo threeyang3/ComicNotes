@@ -1,41 +1,81 @@
+import 'dart:ui' show Rect;
+
 /// Background appearance is local to a series; it is never cover metadata.
 enum SeriesBackgroundMode { automatic, image, gradient }
 
 enum SeriesBackgroundFit { cover, contain }
 
-/// The image remains uncropped on disk. Position is applied only when painting.
+/// The image remains uncropped on disk. Framing is applied only when painting.
 class SeriesBackgroundSettings {
   const SeriesBackgroundSettings({
     this.fit = SeriesBackgroundFit.cover,
     double focalX = 0,
     double focalY = -.5,
+    int zoomPercent = minZoomPercent,
+    Rect? cropRect,
   }) : _focalX = focalX,
-       _focalY = focalY;
+       _focalY = focalY,
+       _zoomPercent = zoomPercent,
+       _cropRect = cropRect;
 
   // Keep the framing of backgrounds saved before layout settings existed.
   static const legacy = SeriesBackgroundSettings(focalX: -.10, focalY: -.16);
+  static const minZoomPercent = 100;
+  static const maxZoomPercent = 130;
 
   final SeriesBackgroundFit fit;
   final double _focalX;
   final double _focalY;
+  final int _zoomPercent;
+  final Rect? _cropRect;
 
   double get focalX => _coordinate(_focalX, 0);
   double get focalY => _coordinate(_focalY, -.5);
+  int get zoomPercent => _zoomPercent.clamp(minZoomPercent, maxZoomPercent);
+
+  /// Selected source area in normalized coordinates.
+  Rect? get cropRect {
+    final rect = _cropRect;
+    if (rect == null ||
+        !rect.isFinite ||
+        rect.left < 0 ||
+        rect.top < 0 ||
+        rect.right > 1 ||
+        rect.bottom > 1 ||
+        rect.width <= 1e-6 ||
+        rect.height <= 1e-6) {
+      return null;
+    }
+    return rect;
+  }
 
   SeriesBackgroundSettings copyWith({
     SeriesBackgroundFit? fit,
     double? focalX,
     double? focalY,
+    int? zoomPercent,
+    Rect? cropRect,
+    bool clearCrop = false,
   }) => SeriesBackgroundSettings(
     fit: fit ?? this.fit,
     focalX: focalX ?? this.focalX,
     focalY: focalY ?? this.focalY,
+    zoomPercent: zoomPercent ?? this.zoomPercent,
+    cropRect: clearCrop ? null : cropRect ?? this.cropRect,
   );
 
   Map<String, Object> toJson() => {
     'fit': fit.name,
     'focalX': focalX,
     'focalY': focalY,
+    if (zoomPercent != minZoomPercent) 'zoomPercent': zoomPercent,
+    if (cropRect case final rect?)
+      'cropRect': {
+        'left': rect.left,
+        'top': rect.top,
+        'right': rect.right,
+        'bottom': rect.bottom,
+      },
   };
 
   static SeriesBackgroundSettings fromJson(Object? value) {
@@ -50,8 +90,28 @@ class SeriesBackgroundSettings {
       focalY: value['focalY'] is num
           ? (value['focalY'] as num).toDouble()
           : -.5,
+      zoomPercent: value['zoomPercent'] is int
+          ? value['zoomPercent'] as int
+          : minZoomPercent,
+      cropRect: _readCrop(value['cropRect']),
     );
   }
+
+  static Rect? _readCrop(Object? value) => switch (value) {
+    {
+      'left': final num left,
+      'top': final num top,
+      'right': final num right,
+      'bottom': final num bottom,
+    } =>
+      Rect.fromLTRB(
+        left.toDouble(),
+        top.toDouble(),
+        right.toDouble(),
+        bottom.toDouble(),
+      ),
+    _ => null,
+  };
 
   static double _coordinate(double value, double fallback) =>
       value.isFinite ? value.clamp(-1.0, 1.0) : fallback;
@@ -61,10 +121,12 @@ class SeriesBackgroundSettings {
       other is SeriesBackgroundSettings &&
       other.fit == fit &&
       other.focalX == focalX &&
-      other.focalY == focalY;
+      other.focalY == focalY &&
+      other.zoomPercent == zoomPercent &&
+      other.cropRect == cropRect;
 
   @override
-  int get hashCode => Object.hash(fit, focalX, focalY);
+  int get hashCode => Object.hash(fit, focalX, focalY, zoomPercent, cropRect);
 }
 
 /// Public attribution only. Credentials, local paths and signed image queries

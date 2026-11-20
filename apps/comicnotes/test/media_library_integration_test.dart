@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_sidebar.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
@@ -19,13 +20,19 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
 const _seriesId = SeriesId('cinematic-library-series');
 const _title = '海与群星';
 
-LibraryEntry _entry(int number, {String edition = '台版', bool read = false}) {
+LibraryEntry _entry(
+  int number, {
+  String edition = '台版',
+  bool read = false,
+  String? displayTitle,
+}) {
   final id = DocumentId('$edition-$number');
   return LibraryEntry(
     series: Series(
@@ -37,7 +44,8 @@ LibraryEntry _entry(int number, {String edition = '台版', bool read = false}) 
     publication: Publication(
       id: PublicationId('volume-$number'),
       seriesId: _seriesId,
-      title: '第 $number 卷',
+      title: displayTitle ?? '第 $number 卷',
+      hasDisplayTitle: displayTitle != null,
       number: number,
       sortOrder: number,
     ),
@@ -411,6 +419,121 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
+  );
+
+  testWidgets(
+    'reading home adapts captions to their actual lines without changing covers',
+    (tester) async {
+      _viewport(tester, const Size(1200, 1120));
+      const longTitle = '漫长夜航之后旅人们终于看见地平线上的灯塔';
+      final catalog = MemoryLibraryCatalog([
+        for (var i = 1; i <= 10; i++) _entry(i),
+        _entry(11, displayTitle: longTitle),
+        _entry(12),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      await _tap(
+        tester,
+        find.byWidgetPredicate((w) => w is CNPosterCard && w.title == _title),
+      );
+
+      Finder caption(String name, int number) =>
+          find.byKey(ValueKey((name, DocumentId('台版-$number'))));
+      Finder title(int number) => caption('series-volume-caption', number);
+      Finder position(int number) => caption('series-volume-position', number);
+      Finder edition(int number) => find.descendant(
+        of: _volume('台版-$number'),
+        matching: find.byType(EditionTag),
+      );
+      Finder cover(int number) => find.descendant(
+        of: _volume('台版-$number'),
+        matching: find.byKey(const ValueKey('series-gallery-cover')),
+      );
+      double captionGap(int number) =>
+          tester.getTopLeft(position(number)).dy -
+          tester.getBottomLeft(title(number)).dy;
+      final rail = find.byType(SeriesVolumeRail);
+      final originalHeight = tester.getSize(rail).height;
+      final coverSize = tester.getSize(cover(1));
+      expect(captionGap(1), greaterThan(8));
+      expect(
+        preferences.value.seriesVolumeCaptionLayout,
+        SeriesVolumeCaptionLayout.aligned,
+      );
+
+      Future<void> choose(SeriesVolumeCaptionLayout layout) async {
+        await _tap(tester, find.byTooltip('更多操作'));
+        await _tap(tester, find.text(layout.label));
+        expect(preferences.value.seriesVolumeCaptionLayout, layout);
+      }
+
+      await choose(SeriesVolumeCaptionLayout.adaptive);
+      expect(captionGap(1), closeTo(3, .1));
+      expect(tester.getSize(rail).height, lessThan(originalHeight));
+      expect(tester.getSize(cover(1)), coverSize);
+
+      final forward = find.byTooltip('向右浏览卷册');
+      await _tap(tester, forward);
+      final railScroll = tester.state<ScrollableState>(
+        find.descendant(of: rail, matching: find.byType(Scrollable)),
+      );
+      expect(railScroll.position.pixels, greaterThan(0));
+      await _tap(tester, find.byTooltip('向左浏览卷册'));
+      expect(railScroll.position.pixels, 0);
+
+      await _tap(tester, find.text('全部卷册'));
+      await _tap(tester, find.byTooltip('下一组卷册'));
+      await _workspacePage(tester, SeriesWorkspacePage.reading);
+      expect(title(11), findsOneWidget);
+      final longParagraph = tester.renderObject<RenderParagraph>(title(11));
+      final lineTops = longParagraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: longTitle.length),
+          )
+          .map((box) => box.top)
+          .toSet();
+      expect(lineTops, hasLength(2));
+      expect(captionGap(11), closeTo(3, .1));
+      expect(captionGap(12), closeTo(3, .1));
+      expect(
+        tester.getTopLeft(position(12)).dy,
+        lessThan(tester.getTopLeft(position(11)).dy),
+      );
+
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      await tester.pumpAndSettle();
+      expect(
+        tester.renderObject<RenderParagraph>(title(11)).didExceedMaxLines,
+        isTrue,
+      );
+      for (final number in [11, 12]) {
+        expect(captionGap(number), closeTo(3, .1));
+        expect(
+          tester.getTopLeft(edition(number)).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(position(number)).dy),
+        );
+        expect(
+          tester.getBottomLeft(edition(number)).dy,
+          lessThanOrEqualTo(tester.getBottomLeft(_volume('台版-$number')).dy),
+        );
+      }
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      await choose(SeriesVolumeCaptionLayout.aligned);
+      expect(captionGap(12), greaterThan(8));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
