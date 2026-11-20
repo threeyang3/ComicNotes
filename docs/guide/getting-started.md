@@ -8,7 +8,7 @@
 
 ## 获取测试版
 
-测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Release 获取。当前测试版本为 macOS Beta 8 和 iPad Beta 3，安装与授权以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
+测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Release 获取。当前测试版本为 macOS Beta 8 和 iPad Beta 4，安装与授权以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
 
 | 项目 | 当前说明 |
 | --- | --- |
