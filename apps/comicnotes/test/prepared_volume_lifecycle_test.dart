@@ -1,3 +1,4 @@
+import 'dart:ui' show Size;
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -256,7 +257,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       );
       var settled = false;
@@ -291,7 +293,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       );
       final started = List<int>.of(inner.reads);
@@ -315,7 +318,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       ),
       throwsA(isA<SourceException>()),
@@ -325,7 +329,8 @@ void main() {
         inner,
         page: 5,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: CancellationController().token,
       ),
       throwsRangeError,

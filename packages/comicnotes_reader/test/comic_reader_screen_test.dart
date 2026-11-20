@@ -12,7 +12,27 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'reader_fixture_images.dart';
+
 void main() {
+  setUp(() async {
+    final images = [_TestDocument._png, _TestDocument._portraitPng];
+    await prepareReaderFixtureImages(
+      images,
+      const Size(800, 600),
+      pixelRatio: 3,
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+    await prepareReaderFixtureImages(
+      images,
+      const Size(1280, 900),
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+  });
   for (final (kind, label) in [
     (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
     (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
@@ -3454,7 +3474,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3473,7 +3493,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3926,16 +3946,6 @@ void main() {
           ),
           onPageChanged: changed.add,
         ),
-      ),
-    );
-    final context = tester.element(find.byType(ComicReaderScreen));
-    await tester.runAsync(
-      () => precacheImage(
-        readerImageProvider(
-          _TestDocument._png,
-          width: readerPageDecodeWidth(1280),
-        ),
-        context,
       ),
     );
     await tester.pumpAndSettle();

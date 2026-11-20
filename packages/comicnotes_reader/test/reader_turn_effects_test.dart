@@ -17,6 +17,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'reader_fixture_images.dart';
+
 void main() {
   testWidgets(
     'reading controls pause page turns until the panel closes',
@@ -1410,17 +1412,15 @@ Future<void> _mount(
       ),
     ),
   );
-  await tester.runAsync(() async {
-    final context = tester.element(find.byType(ComicReaderScreen));
-    for (final bytes in document.bytes) {
-      for (final width in [
-        readerPageDecodeWidth(1280),
-        if (preferences.doublePage) readerPageDecodeWidth(1280) ~/ 2,
-      ]) {
-        await precacheImage(readerImageProvider(bytes, width: width), context);
-      }
-    }
-  });
+  await tester.runAsync(
+    () => prepareReaderFixtureImages(
+      document.bytes,
+      const Size(1280, 900),
+      pairs: preferences.doublePage,
+      split: preferences.splitWide,
+      rotations: rotations.isNotEmpty,
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

@@ -74,6 +74,13 @@ class ReaderFullscreenSession {
 }
 
 typedef ReaderAnnotationDestination = ({int page, Annotation annotation});
+typedef _PageDecode = ({
+  int page,
+  Uint8List bytes,
+  ReaderViewportDecode target,
+  ReaderPageCrop? crop,
+  int flex,
+});
 typedef _NavigatorChapters = ({
   List<ComicChapter> entries,
   String? status,
@@ -284,11 +291,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   int _pageDetailGeneration = 0;
   bool _decodingPageDetail = false;
   bool _pageDetailRefreshPending = false;
+  Timer? _nextDecodeTimer;
+  final _warmedPages = <_PageDecode>[];
+  bool _decodingNextStep = false;
+  int _nextDecodeGeneration = 0;
   late final ReaderPageCache _pageCache = ReaderPageCache(
     readPage: widget.document.readPage,
     readPageCancellable: widget.document.cancellablePageRead,
     pageCount: widget.document.pageCount,
     onEvicted: _readerImages.evict,
+    onCached: _scheduleNextDecode,
   );
   late final _previewCache = ReaderPreviewCache(pages: _pageCache);
 
@@ -378,7 +390,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _cancelControlsHide();
     }
     if ((oldWidget.volumeLoadingLabel != null) != _volumeBusy) {
-      if (_volumeBusy) _stopPageTurn();
+      if (_volumeBusy) {
+        _clearNextDecodes();
+        _stopPageTurn();
+      }
       _updateReadAheadPause();
       if (_volumeBusy) _focusNode.requestFocus();
     }
@@ -391,6 +406,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _previewCache.clear();
     setState(() {
       _pageTurnMemoryPressure = Stopwatch()..start();
+      _clearNextDecodes();
       _clearPageDetail();
       _stopPageTurn();
     });
@@ -401,6 +417,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _applicationActive = state == AppLifecycleState.resumed;
     if (!_applicationActive) {
+      _clearNextDecodes();
       _clearPageDetail();
       _pointersDown.clear();
       _clearPageTap();
@@ -854,6 +871,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _pauseReadAheadForExit() {
     _exit.markLeaving();
+    _clearNextDecodes();
     _stopPageTurn();
     _updateReadAheadPause();
   }
@@ -1670,6 +1688,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final oldPaging = _paging;
     setState(() {
       _clearPageDetail();
+      _clearNextDecodes(visible: _pagesFor(_page));
       change();
       final anchor = _pendingAnchor;
       if (anchor != null) _page = anchor.page;
@@ -1710,14 +1729,51 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
   }
 
-  ResizeImage _pageImage(Uint8List bytes, int page, int baseWidth) {
+  static ui.Image? _paintedPageImage(BuildContext context) {
+    final box = context.findRenderObject();
+    final painter = box is RenderCustomPaint ? box.painter : null;
+    return box is RenderImage
+        ? box.image
+        : (painter is ReaderCropPainter ? painter.image : null);
+  }
+
+  static ImageProvider? _paintedPageProvider(BuildContext context) {
+    final widget = context.widget;
+    return widget is Image
+        ? widget.image
+        : context
+              .findAncestorWidgetOfExactType<_ProjectedPageImage>()
+              ?.imageProvider;
+  }
+
+  ImageProvider _fullPagePreviewImage(int page, Uint8List bytes, int width) {
+    final context = _imageKeys[page]?.currentContext;
+    final image = context == null ? null : _paintedPageImage(context);
+    if (context != null &&
+        image != null &&
+        _readerImages.isOriginalSize(bytes, image)) {
+      final provider = _paintedPageProvider(context);
+      if (provider is ResizeImage) {
+        final source = provider.imageProvider;
+        if (source is MemoryImage && identical(source.bytes, bytes))
+          return provider;
+      }
+    }
+    return _readerImages.image(bytes, width: width);
+  }
+
+  ResizeImage _pageImage(
+    Uint8List bytes,
+    int page,
+    ReaderViewportDecode target,
+  ) {
     final detail = _pageDetail;
     if (detail != null &&
         detail.page == page &&
         identical(detail.bytes, bytes)) {
       return detail.provider;
     }
-    return _readerImages.image(bytes, width: baseWidth);
+    return _readerImages.viewportImage(bytes, target);
   }
 
   void _clearPageDetail() {
@@ -1736,6 +1792,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _schedulePageDetail() {
     if (!_applicationActive || _leavingReader) return;
+    _scheduleNextDecode();
     _pageDetailTimer?.cancel();
     _pageDetailTimer = Timer(const Duration(milliseconds: 160), () {
       if (_decodingPageDetail) {
@@ -1744,6 +1801,127 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         unawaited(_refreshPageDetail());
       }
     });
+  }
+
+  void _clearNextDecodes({List<int> visible = const []}) {
+    _nextDecodeTimer?.cancel();
+    _nextDecodeTimer = null;
+    _nextDecodeGeneration++;
+    for (final item in _warmedPages) {
+      if (!visible.contains(item.page)) {
+        _readerImages.evictViewport(item.bytes, item.target);
+      }
+    }
+    _warmedPages.clear();
+  }
+
+  void _scheduleNextDecode() {
+    if (!mounted ||
+        _layout == ReaderLayout.continuous ||
+        !_applicationActive ||
+        _leavingReader ||
+        _volumeBusy ||
+        _nextDecodeTimer != null ||
+        _decodingNextStep) {
+      return;
+    }
+    _nextDecodeTimer = Timer(const Duration(milliseconds: 240), () {
+      _nextDecodeTimer = null;
+      unawaited(_decodeNextStep());
+    });
+  }
+
+  bool get _canDecodeNextStep =>
+      _canRefreshPageDetail &&
+      _layout != ReaderLayout.continuous &&
+      !_isZoomed &&
+      !_decodingPageDetail &&
+      !_pageReveal.isAnimating &&
+      _pointersDown.isEmpty &&
+      _pageController.hasClients &&
+      !_pageController.position.isScrollingNotifier.value;
+
+  List<_PageDecode> _nextStepDecodePlan() {
+    final next = _dragDestination(true);
+    // Both halves of a split use the same decoded surface.
+    if (next == null || next.page == _page) return const [];
+    final pages = _pagesFor(next.page);
+    final bytes = <Uint8List>[];
+    for (final page in pages) {
+      final cached = _pageCache.cachedPage(page);
+      if (cached == null) return const [];
+      bytes.add(cached);
+    }
+    final plan = _pageDecodePlan(pages, bytes);
+    // Count a spread against one budget, including pixels outside any crop.
+    const maxNextStepPixels = 4 * 1024 * 1024;
+    final pixels = plan.fold(
+      0,
+      (total, item) =>
+          total +
+          readerViewportDecodePixelLimit(item.target, bytes: item.bytes),
+    );
+    return pixels <= maxNextStepPixels ? plan : const [];
+  }
+
+  static bool _sameDecode(_PageDecode a, _PageDecode b) =>
+      a.page == b.page && identical(a.bytes, b.bytes) && a.target == b.target;
+
+  Future<void> _decodeNextStep() async {
+    if (!_canDecodeNextStep) return;
+    final visible = _pagesFor(_page);
+    if (visible.any((page) => _geometryFor(page) == null)) return;
+    final plan = _nextStepDecodePlan();
+    if (_warmedPages.any(
+      (old) => !plan.any((item) => _sameDecode(old, item)),
+    )) {
+      _clearNextDecodes(visible: visible);
+    }
+    if (plan.every(
+      (item) => _warmedPages.any((old) => _sameDecode(old, item)),
+    )) {
+      return;
+    }
+    final origin = _page;
+    final generation = _nextDecodeGeneration;
+    _decodingNextStep = true;
+    try {
+      for (final item in plan) {
+        if (!_canDecodeNextStep ||
+            generation != _nextDecodeGeneration ||
+            origin != _page ||
+            !_nextStepDecodePlan().any(
+              (current) => _sameDecode(current, item),
+            )) {
+          break;
+        }
+        if (_warmedPages.any((old) => _sameDecode(old, item))) continue;
+        _warmedPages.add(item);
+        final provider = _readerImages.viewportImage(item.bytes, item.target);
+        final stream = provider.resolve(ImageConfiguration.empty);
+        final firstFrame = Completer<void>();
+        final listener = ImageStreamListener(
+          (frame, _) {
+            frame.dispose();
+            if (!firstFrame.isCompleted) firstFrame.complete();
+          },
+          onError: (_, _) {
+            if (!firstFrame.isCompleted) firstFrame.complete();
+          },
+        );
+        stream.addListener(listener);
+        try {
+          await firstFrame.future;
+        } finally {
+          stream.removeListener(listener);
+        }
+      }
+    } finally {
+      _decodingNextStep = false;
+      if (origin != _page || generation != _nextDecodeGeneration) {
+        _scheduleNextDecode();
+      }
+    }
   }
 
   int? _detailPageInView() {
@@ -1781,7 +1959,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           const Duration(seconds: 30);
 
   Future<void> _refreshPageDetail() async {
-    if (!_canRefreshPageDetail) return;
+    if (!_canRefreshPageDetail || !_isZoomed) return;
     final page = _detailPageInView();
     if (_pageDetail != null && _pageDetail!.page != page) {
       setState(_releasePageDetail);
@@ -1789,17 +1967,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final pageContext = _imageKeys[page]?.currentContext;
     final geometry = page == null ? null : _geometryFor(page);
     if (page == null || pageContext == null || geometry == null) return;
-    final box = pageContext.findRenderObject();
-    final painter = box is RenderCustomPaint ? box.painter : null;
-    final image = box is RenderImage
-        ? box.image
-        : (painter is ReaderCropPainter ? painter.image : null);
-    final widget = pageContext.widget;
-    final provider = widget is Image
-        ? widget.image
-        : pageContext
-              .findAncestorWidgetOfExactType<_ProjectedPageImage>()
-              ?.imageProvider;
+    final image = _paintedPageImage(pageContext);
+    final provider = _paintedPageProvider(pageContext);
     if (image == null ||
         provider is! ResizeImage ||
         provider.imageProvider is! MemoryImage) {
@@ -1809,13 +1978,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final sourceWidth = _rotationFor(page).quarterTurns.isOdd
         ? bounds.height
         : bounds.width;
+    final bytes = (provider.imageProvider as MemoryImage).bytes;
     final width = readerDetailDecodeWidth(
       sourceWidth * MediaQuery.devicePixelRatioOf(context),
       image: image,
       current: provider,
+      sourceWidth: _readerImages.sourceWidth(bytes),
     );
     if (width == null) return;
-    final bytes = (provider.imageProvider as MemoryImage).bytes;
     final detail = _readerImages.image(bytes, width: width);
     final generation = _pageDetailGeneration;
     var failed = false;
@@ -3057,7 +3227,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (_viewportSize != constraints.biggest) {
         // The recorded page uses the old viewport's coordinates. Resizing
         // settles the page instead of stretching an obsolete turn surface.
-        if (_pageTurnFrame != null) _stopPageTurn();
+        if (_pageTurnFrame != null) {
+          _stopPageTurn();
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) setState(() {});
+          });
+        }
         _pendingAnchor ??= _heldAnchor ?? _lastAnchor;
       }
       _viewportSize = constraints.biggest;
@@ -3215,6 +3390,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     setState(() {
       _clearPageDetail();
       _page = page;
+      _clearNextDecodes(visible: _pagesFor(page));
       _zoomScale = 1;
       _transform.value = Matrix4.identity();
       _splitHalf = initialSplitHalf;
@@ -4321,6 +4497,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _clearRecentControlTap();
     _exit.markLeaving();
     if (_canCancelOpening) widget.onCancelOpening?.call();
+    _clearNextDecodes();
     _clearPageDetail();
     _releasePageTurn();
     _pageReveal.dispose();
@@ -5323,9 +5500,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                               pages[index],
                             ).quarterTurns,
                             child: Image(
-                              image: _readerImages.image(
+                              image: _fullPagePreviewImage(
+                                pages[index],
                                 snapshot.data![index],
-                                width: width,
+                                width,
                               ),
                               fit: BoxFit.contain,
                               filterQuality: FilterQuality.medium,
@@ -5798,7 +5976,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     List<Uint8List> bytes,
     Map<PageId, List<Annotation>> pageAnnotations,
   ) {
-    final bounds = _visibleGutterBounds(pages, bytes);
+    final plan = _pageDecodePlan(pages, bytes);
     final spreadSelection =
         pages.length == 2 &&
         _supportsSpreadCapture &&
@@ -5809,14 +5987,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       // The layout engine already supplies pages in physical left-to-right order.
       textDirection: TextDirection.ltr,
       children: [
-        for (final (index, page) in pages.indexed)
+        for (final item in plan)
           _pageStripItem(
-            page,
-            bytes[index],
-            pages.length,
-            pageAnnotations[_pageIdAt(page)] ?? const [],
+            item,
+            pageAnnotations[_pageIdAt(item.page)] ?? const [],
             spreadSelection: spreadSelection,
-            crop: _pageGutterCrop(pages, index, bounds),
           ),
       ],
     );
@@ -5839,33 +6014,84 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
   }
 
-  Widget _pageStripItem(
-    int page,
-    Uint8List bytes,
-    int pageCount,
-    List<Annotation> annotations, {
-    required bool spreadSelection,
-    required ReaderPageCrop? crop,
-  }) => Flexible(
-    flex: pageCount == 2 && crop != null
-        ? (_rotationFor(page).aspectRatio * crop.width * 1000).round().clamp(
+  List<_PageDecode> _pageDecodePlan(List<int> pages, List<Uint8List> bytes) {
+    final bounds = _visibleGutterBounds(pages, bytes);
+    final crops = [
+      for (var index = 0; index < pages.length; index++)
+        _pageGutterCrop(pages, index, bounds),
+    ];
+    final flexes = [
+      for (final (index, page) in pages.indexed)
+        if (crops[index] case final crop? when pages.length == 2)
+          (_rotationFor(page).aspectRatio * crop.width * 1000).round().clamp(
             1,
             2000,
           )
-        : 1,
+        else
+          1,
+    ];
+    final totalFlex = flexes.fold(0, (total, flex) => total + flex);
+    return [
+      for (final (index, page) in pages.indexed)
+        (
+          page: page,
+          bytes: bytes[index],
+          crop: crops[index],
+          flex: flexes[index],
+          target: _viewportDecode(
+            page,
+            Size(
+              _viewportSize.width * flexes[index] / totalFlex,
+              _viewportSize.height,
+            ),
+            fit: _fit.boxFit,
+            crop: crops[index],
+            split: _usesSplitProjection(pages.length),
+          ),
+        ),
+    ];
+  }
+
+  bool _usesSplitProjection(int pageCount) =>
+      _splitWidePages &&
+      !_usesSpreads &&
+      pageCount == 1 &&
+      _layout != ReaderLayout.continuous;
+
+  ReaderViewportDecode _viewportDecode(
+    int page,
+    Size slot, {
+    required BoxFit fit,
+    ReaderPageCrop? crop,
+    bool split = false,
+  }) => readerViewportDecode(
+    slot,
+    devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+    fit: fit,
+    rotated: _rotationFor(page).quarterTurns.isOdd,
+    cropWidth: crop?.width,
+    splitWide: split,
+  );
+
+  Widget _pageStripItem(
+    _PageDecode item,
+    List<Annotation> annotations, {
+    required bool spreadSelection,
+  }) => Flexible(
+    flex: item.flex,
     child: Stack(
       fit: StackFit.passthrough,
       children: [
-        _pageVisual(bytes, pageCount, page, crop: crop),
+        _pageVisual(item.bytes, item.page, item.target, crop: item.crop),
         Positioned.fill(
           child: _pageAnnotationCanvas(
-            page,
+            item.page,
             annotations,
             allowCapture: !spreadSelection,
-            crop: crop,
+            crop: item.crop,
           ),
         ),
-        _sourceHighlight(page, split: true, crop: crop),
+        _sourceHighlight(item.page, split: true, crop: item.crop),
       ],
     ),
   );
@@ -6048,22 +6274,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Widget _pageVisual(
     Uint8List bytes,
-    int pageCount,
-    int pageIndex, {
+    int pageIndex,
+    ReaderViewportDecode target, {
     ReaderPageCrop? crop,
   }) {
-    final cacheWidth = _cacheWidth(context) ~/ pageCount;
     final rotation = _rotationFor(pageIndex);
-    final split =
-        _splitWidePages &&
-        !_usesSpreads &&
-        pageCount == 1 &&
-        _layout != ReaderLayout.continuous;
+    final split = target.splitWide;
     if (split || crop != null) {
       return _tonePage(
         _ProjectedPageImage(
           imageKey: _imageKeys.putIfAbsent(pageIndex, GlobalKey.new),
-          imageProvider: _pageImage(bytes, pageIndex, cacheWidth),
+          imageProvider: _pageImage(bytes, pageIndex, target),
           rotation: rotation,
           wide: _sourceAspectRatios.containsKey(pageIndex)
               ? rotation.isWide
@@ -6074,8 +6295,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           halfFromLeft: split ? _splitDisplayHalf(pageIndex) : null,
           crop: crop,
           fitAvailableWidth: _layout == ReaderLayout.continuous,
-          onAspectRatioChanged: (ratio) =>
-              _onPageAspectRatioDetected(pageIndex, ratio),
+          onAspectRatioChanged: (ratio) => _onPageAspectRatioDetected(
+            pageIndex,
+            _readerImages.sourceAspectRatio(bytes) ?? ratio,
+          ),
           onPaintReady: () => _onPagePaintReady(pageIndex),
           onPaintFailed: () => _settleOpening([pageIndex], failed: true),
           showLoadingIndicator: !_openingPagePending,
@@ -6086,7 +6309,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       RotatedBox(
         quarterTurns: rotation.quarterTurns,
         child: Image(
-          image: _pageImage(bytes, pageIndex, cacheWidth),
+          image: _pageImage(bytes, pageIndex, target),
           key: _pagedImages.putIfAbsent(pageIndex, GlobalKey.new),
           fit: _fitForRotation(_fit.boxFit, rotation.quarterTurns),
           excludeFromSemantics: true,
@@ -6169,7 +6392,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       if (box is RenderImage && box.image != null) {
         final image = box.image!;
-        _onPageAspectRatioDetected(page, image.width / image.height);
+        final bytes = _pageCache.cachedPage(page);
+        final aspect = bytes == null
+            ? null
+            : _readerImages.sourceAspectRatio(bytes);
+        _onPageAspectRatioDetected(page, aspect ?? image.width / image.height);
       }
     });
     _scheduleRestore();
@@ -6297,16 +6524,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         child: LayoutBuilder(
           builder: (context, constraints) {
             final rotation = _rotationFor(page);
+            final target = _viewportDecode(
+              page,
+              Size(constraints.maxWidth, 0),
+              fit: BoxFit.fitWidth,
+              crop: crop,
+            );
             return Stack(
               children: [
                 if (crop != null)
-                  _pageVisual(bytes, 1, page, crop: crop)
+                  _pageVisual(bytes, page, target, crop: crop)
                 else
                   _tonePage(
                     RotatedBox(
                       quarterTurns: rotation.quarterTurns,
                       child: Image(
-                        image: _pageImage(bytes, page, _cacheWidth(context)),
+                        image: _pageImage(bytes, page, target),
                         key: _continuousImages.putIfAbsent(page, GlobalKey.new),
                         fit: _fitForRotation(
                           BoxFit.fitWidth,

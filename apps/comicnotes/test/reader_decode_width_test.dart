@@ -16,30 +16,36 @@ void main() {
 
   for (final split in [false, true]) {
     testWidgets(
-      'reader reuses prepared image and resize widths (split=$split)',
+      'reader reuses the preparation decode across nearby viewport widths (split=$split)',
       (tester) async {
         cache.clear();
         cache.clearLiveImages();
         cache.loads.clear();
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(1000, 720);
+        tester.view.devicePixelRatio = 2;
+        tester.view.physicalSize = const Size(2000, 1440);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final document = _OnePageDocument(bytes);
+        final document = _ImageDocument([bytes]);
         final preferences = ReaderPreferences(splitWide: split);
         final prepared = await tester.runAsync(
           () => prepareVolumeFirstScreen(
             document,
             page: 0,
             preferences: preferences,
-            decodeWidth: readerPageDecodeWidth(1000),
+            viewport: const Size(1000, 720),
+            devicePixelRatio: 2,
             cancellation: CancellationController().token,
           ),
         );
-        final initialKey = await readerImageProvider(
+        final initialKey = await readerViewportImageProvider(
           bytes,
-          width: 2048,
+          readerViewportDecode(
+            const Size(1000, 720),
+            devicePixelRatio: 2,
+            fit: BoxFit.contain,
+            splitWide: split,
+          ),
         ).obtainKey(ImageConfiguration.empty);
         expect(cache.loads, [initialKey]);
 
@@ -61,21 +67,116 @@ void main() {
         await tester.pumpAndSettle();
 
         for (var width = 1001.0; width <= 1006; width++) {
-          tester.view.physicalSize = Size(width, 720);
+          tester.view.physicalSize = Size(width * 2, 1440);
           await tester.pump();
         }
         expect(cache.loads, [initialKey]);
         expect(document.reads, 1);
 
-        tester.view.physicalSize = const Size(1030, 720);
+        tester.view.physicalSize = const Size(2060, 1440);
         await tester.pump();
         await tester.pump();
-        final largerKey = await readerImageProvider(
+        final largerKey = await readerViewportImageProvider(
           bytes,
-          width: 2112,
+          readerViewportDecode(
+            const Size(1030, 720),
+            devicePixelRatio: 2,
+            fit: BoxFit.contain,
+            splitWide: split,
+          ),
         ).obtainKey(ImageConfiguration.empty);
         expect(cache.loads, [initialKey, largerKey]);
         expect(document.reads, 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
+  for (final spread in [false, true]) {
+    testWidgets(
+      'only the next reading step is decoded and adopted (spread=$spread)',
+      (tester) async {
+        cache.clear();
+        cache.clearLiveImages();
+        cache.loads.clear();
+        tester.view.devicePixelRatio = 2;
+        tester.view.physicalSize = const Size(2160, 1620);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final document = _ImageDocument([
+          for (var page = 0; page < 6; page++)
+            img.encodePng(img.Image(width: 120, height: 180)),
+        ]);
+        final count = spread ? 2 : 1;
+        final target = readerViewportDecode(
+          Size(1080 / count, 810),
+          devicePixelRatio: 2,
+          fit: BoxFit.contain,
+        );
+        Future<Object> key(int page) => readerViewportImageProvider(
+          document.images[page],
+          target,
+        ).obtainKey(ImageConfiguration.empty);
+        final nextKeys = [
+          for (var page = count; page < count * 2; page++) await key(page),
+        ];
+        final later = await key(count * 2);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: document,
+              preferences: ReaderPreferences(
+                coverAlone: false,
+                doublePage: spread,
+                turnEffect: 'none',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final visible = tester.elementList(find.byType(Image)).toList();
+        await tester.runAsync(() async {
+          for (final element in visible) {
+            await precacheImage((element.widget as Image).image, element);
+          }
+        });
+        await tester.pump();
+        expect(cache.loads, hasLength(count));
+        expect(document.readPages, containsAll([count, count * 2]));
+        await tester.pump(const Duration(milliseconds: 241));
+        for (
+          var attempt = 0;
+          attempt < 60 &&
+              nextKeys.any((key) => !cache.statusForKey(key).keepAlive);
+          attempt++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump();
+        }
+        expect(
+          nextKeys.every((key) => cache.statusForKey(key).keepAlive),
+          isTrue,
+        );
+        expect(cache.loads, hasLength(count * 2));
+        expect(cache.containsKey(later), isFalse);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        await tester.pump();
+        expect(cache.loads, hasLength(count * 2));
+        final shown = tester.widgetList<Image>(find.byType(Image));
+        final shownKeys = [
+          for (final image in shown)
+            await image.image.obtainKey(ImageConfiguration.empty),
+        ];
+        expect(shownKeys, containsAll(nextKeys));
+        for (var page = 0; page < count * 2; page++) {
+          expect(
+            document.readPages.where((read) => read == page),
+            hasLength(1),
+          );
+        }
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );
@@ -93,7 +194,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
 
     final bytes = img.encodePng(img.Image(width: 2400, height: 2200));
-    final document = _OnePageDocument(bytes);
+    final document = _ImageDocument([bytes]);
     final pages = <int>[];
     await tester.pumpWidget(
       MaterialApp(
@@ -111,7 +212,8 @@ void main() {
     await tester.runAsync(() => precacheImage(original, context));
     await tester.pump();
     final base = tester.renderObject<RenderImage>(image).image!;
-    expect(base.width, 1600);
+    expect(base.width, 1256);
+    expect(base.height, 1152);
     final demand = find.byType(InteractiveViewer);
 
     for (var step = 0; step < 4; step++) {
@@ -147,7 +249,7 @@ void main() {
 
     await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
     await tester.pump();
-    expect(tester.renderObject<RenderImage>(image).image!.width, 1600);
+    expect(tester.renderObject<RenderImage>(image).image!.width, base.width);
     expect(cache.containsKey(detailKey), isFalse);
     expect(document.reads, 1);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -175,11 +277,12 @@ class _DecodeCountingCache extends ImageCache {
   }
 }
 
-class _OnePageDocument extends ComicDocument {
-  _OnePageDocument(this.bytes);
+class _ImageDocument extends ComicDocument {
+  _ImageDocument(this.images);
 
-  final Uint8List bytes;
-  int reads = 0;
+  final List<Uint8List> images;
+  final readPages = <int>[];
+  int get reads => readPages.length;
 
   @override
   DocumentId get id => const DocumentId('decode-width-fixture');
@@ -189,35 +292,37 @@ class _OnePageDocument extends ComicDocument {
 
   @override
   late final pages = [
-    ComicPage(
-      id: const PageId('page-0'),
-      index: 0,
-      name: '0.png',
-      size: bytes.length,
-      locator: SourcePageLocator(
-        entryName: '0.png',
-        entryOccurrence: 0,
-        archiveOrder: 0,
-        uncompressedSize: bytes.length,
-        crc32: 0,
+    for (final (index, bytes) in images.indexed)
+      ComicPage(
+        id: PageId('page-$index'),
+        index: index,
+        name: '$index.png',
+        size: bytes.length,
+        locator: SourcePageLocator(
+          entryName: '$index.png',
+          entryOccurrence: 0,
+          archiveOrder: index,
+          uncompressedSize: bytes.length,
+          crc32: 0,
+        ),
       ),
-    ),
   ];
 
   @override
   List<DocumentPage> get documentPages => [
-    DocumentPage(
-      id: pages.single.id,
-      pageIndex: 0,
-      sourceName: pages.single.name,
-      locator: pages.single.locator,
-    ),
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
   ];
 
   @override
   Future<Uint8List> readPage(int index) async {
-    reads++;
-    return bytes;
+    readPages.add(index);
+    return images[index];
   }
 
   @override
