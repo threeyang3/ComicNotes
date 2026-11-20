@@ -68,6 +68,10 @@ class AppDelegate: FlutterAppDelegate {
     invokeLibraryMenu("importComic")
   }
 
+  @IBAction func openComic(_ sender: Any?) {
+    invokeLibraryMenu("openComic")
+  }
+
   @IBAction func showManjianSettings(_ sender: Any?) {
     invokeLibraryMenu("showSettings")
   }

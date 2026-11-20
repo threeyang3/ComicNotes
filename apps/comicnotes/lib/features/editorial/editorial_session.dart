@@ -791,6 +791,7 @@ bool fillComicSourceMetadata(
   ComicInfo info, {
   bool keepTitle = false,
   bool keepNumber = false,
+  String? sourceTitle,
 }) {
   final entry = catalog.summaryForDocument(id);
   if (entry == null) return false;
@@ -836,13 +837,15 @@ bool fillComicSourceMetadata(
   }
   if (keepNumber) fields.remove(EditorialField.number);
   if (info.title?.trim().isNotEmpty == true) {
-    fields[EditorialField.title] = sourceVolumeTitle(
-      info,
-      series: info.series ?? entry.series.title,
-      guessed: guessed,
-      number: number ?? entry.publication.number,
-      fallback: fallbackTitle,
-    );
+    fields[EditorialField.title] =
+        sourceTitle ??
+        sourceVolumeTitle(
+          info,
+          series: info.series ?? entry.series.title,
+          guessed: guessed,
+          number: number ?? entry.publication.number,
+          fallback: fallbackTitle,
+        );
   }
   return catalog.commitOrganizationChanges(() {
     final changed = catalog.fillSourceEditorial(

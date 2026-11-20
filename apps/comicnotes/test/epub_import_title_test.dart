@@ -248,6 +248,43 @@ void main() {
     },
   );
 
+  test(
+    'duplicate review keeps an identically named EPUB by a different author separate',
+    () async {
+      final workspace = await _workspace();
+      final catalog = _CountingBrowseCatalog();
+      addTearDown(catalog.close);
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(workspace.path, 'managed'),
+      );
+      final first = await _epub(
+        p.join(workspace.path, 'first', '同名作品 第1卷.epub'),
+        title: '同名作品 第1卷',
+        author: '作者甲',
+      );
+      final second = await _epub(
+        p.join(workspace.path, 'second', '同名作品 第1卷.epub'),
+        title: '同名作品 第1卷',
+        author: '作者乙',
+      );
+      final original = (await importer.importFile(first.path)).entry;
+      var reviewed = false;
+      final imported = (await importer.importFile(
+        second.path,
+        reviewDuplicate: (review) async {
+          reviewed = true;
+          expect(review.matches.single.kind, LocalDuplicateKind.sameFilename);
+          return const LocalDuplicateDecision.importAsNew();
+        },
+      )).entry;
+      expect(reviewed, isTrue);
+      expect(imported.series.author, '作者乙');
+      expect(imported.series.id, isNot(original.series.id));
+      expect(imported.publication.id, isNot(original.publication.id));
+    },
+  );
+
   for (final reverseBrowse in [false, true]) {
     test(
       'ambiguous identical series are not chosen (reverse: $reverseBrowse)',
