@@ -3273,7 +3273,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               background: backgroundSelection,
               onManageSeriesBackground: backgrounds == null
                   ? null
-                  : (previewBuilder) async {
+                  : (previewBuilder, previewViewport) async {
                       if (choosingBackground) return;
                       choosingBackground = true;
                       try {
@@ -3289,6 +3289,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           currentBackground: backgroundSelection.value.uri,
                           currentSelection: backgroundSelection.value,
                           previewBuilder: previewBuilder,
+                          previewViewport: previewViewport,
                           loadCover: switch (_covers) {
                             final covers?
                                 when fullSummary.publications.isNotEmpty =>

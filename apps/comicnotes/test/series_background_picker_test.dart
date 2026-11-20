@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:comicnotes/features/covers/cover_crop_preview.dart';
 import 'package:comicnotes/features/library/series_background_picker.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes/features/library/series_background_artwork.dart';
@@ -522,6 +523,97 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'a background frame previews before applying and reuses its image',
+    (tester) async {
+      final data = await _workspace(tester);
+      final uri = (await tester.runAsync(
+        () => data.store.importBytes(
+          _series,
+          _landscape(width: 600, height: 200),
+          settings: const SeriesBackgroundSettings(zoomPercent: 115),
+          source: SeriesBackgroundSource(
+            provider: 'AniList',
+            title: 'ONE PIECE',
+            pageUri: Uri.parse('https://anilist.co/manga/30013'),
+          ),
+        ),
+      ))!;
+      Future<SeriesBackgroundSelection> readSaved() async =>
+          (await tester.runAsync(() => data.store.loadSelection(_series)))!;
+      final original = await readSaved();
+      final originalBytes = await tester.runAsync(
+        File.fromUri(uri).readAsBytes,
+      );
+      SeriesBackgroundChoice? result;
+      var preview = original;
+      Future<void> open(SeriesBackgroundSelection selection) => _open(
+        tester,
+        data.store,
+        selection: selection,
+        previewViewport: const Size(1200, 800),
+        previewBuilder: (_, selection, _) {
+          preview = selection;
+          return const SizedBox(width: 1200, height: 800);
+        },
+        pick: () async => null,
+        onResult: (choice) => result = choice,
+      );
+      final frame = find.byType(CoverCropPreview);
+      Future<Rect> frameDraft() async {
+        await _tap(tester, '框选背景…');
+        await _wait(tester, () => frame.evaluate().isNotEmpty);
+        final initial = tester.widget<CoverCropPreview>(frame);
+        expect(initial.aspectRatio, 1.5);
+        expect(initial.crop.width / initial.crop.height, closeTo(.5, .001));
+        await tester.drag(
+          find.byKey(const ValueKey('cover-crop-selection')),
+          const Offset(58, 0),
+        );
+        await tester.pumpAndSettle();
+        final crop = tester.widget<CoverCropPreview>(frame).crop;
+        expect(crop.left, greaterThan(initial.crop.left));
+        await _tap(tester, '查看预览');
+        await tester.pumpAndSettle();
+        expect(preview.settings.cropRect, crop);
+        expect(preview.settings.zoomPercent, 115);
+        expect(await readSaved(), original);
+        return crop;
+      }
+
+      await open(original);
+      await frameDraft();
+      await _tap(tester, '关闭');
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      expect(await readSaved(), original);
+
+      await open(original);
+      final crop = await frameDraft();
+      await _tap(tester, '应用背景');
+      await _wait(tester, () => result != null);
+      final saved = await readSaved();
+      expect(saved.settings.cropRect, crop);
+      expect(saved.uri, uri);
+      expect(saved.source, original.source);
+      expect(
+        await tester.runAsync(File.fromUri(uri).readAsBytes),
+        originalBytes,
+      );
+
+      await open(saved);
+      await _tap(tester, '重新框选…');
+      await _wait(tester, () => frame.evaluate().isNotEmpty);
+      expect(tester.widget<CoverCropPreview>(frame).crop, crop);
+      await _tap(tester, '取消');
+      await tester.pumpAndSettle();
+      await _tap(tester, '清除选框');
+      expect(preview.settings.cropRect, isNull);
+      expect(await readSaved(), saved);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('wide preview and controls reflow without distorting the page', (
     tester,
   ) async {
@@ -679,6 +771,7 @@ Future<void> _open(
   Uri? current,
   SeriesBackgroundSelection? selection,
   SeriesBackgroundPreviewBuilder? previewBuilder,
+  Size? previewViewport,
   double scale = 1,
   Future<Uint8List> Function()? loadCover,
   required Future<XFile?> Function() pick,
@@ -705,6 +798,7 @@ Future<void> _open(
                 currentBackground: current,
                 currentSelection: selection,
                 previewBuilder: previewBuilder,
+                previewViewport: previewViewport,
                 pickImage: pick,
                 loadCover: loadCover,
               ),

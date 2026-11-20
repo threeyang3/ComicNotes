@@ -12,6 +12,7 @@ import '../covers/cover_crop_dialog.dart';
 import 'series_artwork_catalog.dart';
 import 'series_artwork_search.dart';
 import 'series_backdrop.dart';
+import 'series_background_crop_dialog.dart';
 import 'series_background_selection.dart';
 import 'series_background_store.dart';
 
@@ -39,6 +40,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   required Uri? currentBackground,
   SeriesBackgroundSelection? currentSelection,
   SeriesBackgroundPreviewBuilder? previewBuilder,
+  Size? previewViewport,
   Future<Uint8List> Function()? loadCover,
   Future<XFile?> Function()? pickImage,
   SeriesArtworkCatalog Function()? catalogFactory,
@@ -63,6 +65,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
     loadCover: loadCover,
     pickImage: pickImage ?? _pickImage,
     previewBuilder: previewBuilder,
+    previewViewport: previewViewport ?? MediaQuery.sizeOf(context),
     catalogFactory: catalogFactory,
   ),
 );
@@ -89,6 +92,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
     required this.store,
     required this.current,
     required this.pickImage,
+    required this.previewViewport,
     this.previewBuilder,
     this.loadCover,
     this.catalogFactory,
@@ -100,6 +104,7 @@ class _SeriesBackgroundDialog extends StatefulWidget {
   final Future<XFile?> Function() pickImage;
   final Future<Uint8List> Function()? loadCover;
   final SeriesBackgroundPreviewBuilder? previewBuilder;
+  final Size previewViewport;
   final SeriesArtworkCatalog Function()? catalogFactory;
 
   @override
@@ -138,6 +143,38 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
       await _preview(await file.readAsBytes());
     } catch (error) {
       _showError(error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _cropBackground() async {
+    final bytes = _bytes;
+    final uri = _draft.uri;
+    if (_busy || (bytes == null && uri?.scheme != 'file')) return;
+    final ratio = widget.previewViewport.aspectRatio;
+    if (!ratio.isFinite || ratio <= 0) return;
+    setState(() {
+      _busy = true;
+      _selectionRevision++;
+      _error = null;
+    });
+    try {
+      final crop = await showSeriesBackgroundCropDialog(
+        context,
+        title: widget.title,
+        aspectRatio: ratio,
+        initialCrop: _draft.settings.cropRect,
+        loadOriginal: () => bytes != null
+            ? Future.value(bytes)
+            : File.fromUri(uri!).readAsBytes(),
+      );
+      if (!mounted || crop == null) return;
+      setState(() {
+        _draft = _draft.copyWith(
+          settings: _draft.settings.copyWith(cropRect: crop),
+        );
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -385,6 +422,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     );
     final image = _draft.mode == SeriesBackgroundMode.image;
     final source = image ? _draft.source : null;
+    final crop = _draft.settings.cropRect;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -416,57 +454,79 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
         }, style: hint),
         if (image && _hasImage) ...[
           const SizedBox(height: CNSpace.md),
+          if (crop == null) ...[
+            Wrap(
+              spacing: CNSpace.xs,
+              runSpacing: CNSpace.xxs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                CNSegmentedButton<SeriesBackgroundFit>(
+                  segments: const [
+                    ButtonSegment(
+                      value: SeriesBackgroundFit.cover,
+                      label: Text('铺满裁切'),
+                    ),
+                    ButtonSegment(
+                      value: SeriesBackgroundFit.contain,
+                      label: Text('完整横幅'),
+                    ),
+                  ],
+                  selected: {_draft.settings.fit},
+                  showSelectedIcon: false,
+                  onSelectionChanged: _busy
+                      ? null
+                      : (values) => _settings(
+                          _draft.settings.copyWith(fit: values.single),
+                        ),
+                ),
+                if (_dimensions != null) Text(_dimensions!, style: hint),
+              ],
+            ),
+            const SizedBox(height: CNSpace.xxs),
+            Text(
+              _draft.settings.fit == SeriesBackgroundFit.contain
+                  ? '100% 显示整张图片，用渐变衔接边缘。放大后可调整构图。'
+                  : '填满阅读首页。可调整位置，让主体留在画面中。',
+              style: hint,
+            ),
+            _zoomSlider(),
+            ExpansionTile(
+              key: const ValueKey('background-position-controls'),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: EdgeInsets.zero,
+              title: const Text('调整画面位置'),
+              children: [
+                _positionSlider(
+                  '水平位置',
+                  _draft.settings.focalX,
+                  (value) => _settings(_draft.settings.copyWith(focalX: value)),
+                ),
+                _positionSlider(
+                  '垂直位置',
+                  _draft.settings.focalY,
+                  (value) => _settings(_draft.settings.copyWith(focalY: value)),
+                ),
+              ],
+            ),
+          ] else
+            Text('使用框选区域填满阅读首页。', style: hint),
           Wrap(
             spacing: CNSpace.xs,
-            runSpacing: CNSpace.xxs,
-            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              CNSegmentedButton<SeriesBackgroundFit>(
-                segments: const [
-                  ButtonSegment(
-                    value: SeriesBackgroundFit.cover,
-                    label: Text('铺满裁切'),
-                  ),
-                  ButtonSegment(
-                    value: SeriesBackgroundFit.contain,
-                    label: Text('完整横幅'),
-                  ),
-                ],
-                selected: {_draft.settings.fit},
-                showSelectedIcon: false,
-                onSelectionChanged: _busy
-                    ? null
-                    : (values) => _settings(
-                        _draft.settings.copyWith(fit: values.single),
-                      ),
+              TextButton.icon(
+                onPressed: _busy ? null : _cropBackground,
+                icon: const Icon(CupertinoIcons.crop, size: 17),
+                label: Text(crop == null ? '框选背景…' : '重新框选…'),
               ),
-              if (_dimensions != null) Text(_dimensions!, style: hint),
-            ],
-          ),
-          const SizedBox(height: CNSpace.xxs),
-          Text(
-            _draft.settings.fit == SeriesBackgroundFit.contain
-                ? '100% 显示整张图片，用渐变衔接边缘。放大后可调整构图。'
-                : '填满阅读首页。可调整位置，让主体留在画面中。',
-            style: hint,
-          ),
-          _zoomSlider(),
-          ExpansionTile(
-            key: const ValueKey('background-position-controls'),
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: EdgeInsets.zero,
-            title: const Text('调整画面位置'),
-            children: [
-              _positionSlider(
-                '水平位置',
-                _draft.settings.focalX,
-                (value) => _settings(_draft.settings.copyWith(focalX: value)),
-              ),
-              _positionSlider(
-                '垂直位置',
-                _draft.settings.focalY,
-                (value) => _settings(_draft.settings.copyWith(focalY: value)),
-              ),
+              if (crop != null)
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _settings(
+                          _draft.settings.copyWith(clearCrop: true),
+                        ),
+                  child: const Text('清除选框'),
+                ),
             ],
           ),
           if (source != null)
@@ -512,7 +572,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
         ),
         const SizedBox(height: CNSpace.xs),
         Text('支持 PNG、JPEG、WebP，最大 40 MB。', style: hint),
-        if (_busy) ...[
+        if (_busy && ModalRoute.isCurrentOf(context) == true) ...[
           const SizedBox(height: CNSpace.sm),
           const Row(
             children: [

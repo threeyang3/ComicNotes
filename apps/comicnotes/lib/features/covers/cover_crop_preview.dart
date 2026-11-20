@@ -11,6 +11,7 @@ class CoverCropPreview extends StatefulWidget {
   const CoverCropPreview({
     super.key,
     required this.image,
+    this.sourceSize,
     required this.crop,
     required this.aspectRatio,
     required this.editable,
@@ -19,6 +20,9 @@ class CoverCropPreview extends StatefulWidget {
   });
 
   final ui.Image image;
+
+  /// Size before decoding the bounded working frame, if available.
+  final Size? sourceSize;
   final Rect crop;
   final double? aspectRatio;
   final bool editable;
@@ -44,7 +48,9 @@ class _CropPreviewState extends State<CoverCropPreview> {
       final image = widget.image;
       final crop = widget.crop;
       final size = constraints.biggest;
-      final imageSize = Size(image.width.toDouble(), image.height.toDouble());
+      final imageSize =
+          widget.sourceSize ??
+          Size(image.width.toDouble(), image.height.toDouble());
       final fitted = applyBoxFit(
         BoxFit.contain,
         imageSize,

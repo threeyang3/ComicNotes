@@ -91,11 +91,17 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
       _focal(widget.settings.focalY, -.5),
     );
     final zoom = widget.settings.zoomPercent / 100;
+    final crop = widget.settings.cropRect;
     final blend = widget.blendExposedEdges && fit == BoxFit.contain;
     final fallback = widget.fallback ?? const SizedBox.expand();
     final uri = widget.uri;
-    Widget frame(RawImage artwork) =>
-        _frameArtwork(artwork, alignment: alignment, zoom: zoom, blend: blend);
+    Widget frame(RawImage artwork) => _frameArtwork(
+      artwork,
+      alignment: alignment,
+      zoom: zoom,
+      blend: blend,
+      crop: crop,
+    );
     final image = widget.bytes != null
         ? _preview == null
               ? fallback
@@ -119,7 +125,7 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
             alignment: alignment,
             filterQuality: FilterQuality.low,
             excludeFromSemantics: true,
-            frameBuilder: zoom != 1 || blend
+            frameBuilder: crop != null || zoom != 1 || blend
                 ? (_, child, _, _) => child is RawImage ? frame(child) : child
                 : null,
             errorBuilder: (_, _, _) => fallback,
@@ -134,9 +140,16 @@ Widget _frameArtwork(
   required Alignment alignment,
   required double zoom,
   required bool blend,
+  required Rect? crop,
 }) {
   final decoded = artwork.image;
   if (decoded == null) return artwork;
+  if (crop != null) {
+    return CustomPaint(
+      painter: _CroppedArtworkPainter(decoded, crop),
+      size: Size(decoded.width.toDouble(), decoded.height.toDouble()),
+    );
+  }
   final framed = zoom == 1
       ? artwork
       : Transform.scale(scale: zoom, alignment: alignment, child: artwork);
@@ -179,6 +192,38 @@ Widget _frameArtwork(
     },
     child: framed,
   );
+}
+
+class _CroppedArtworkPainter extends CustomPainter {
+  const _CroppedArtworkPainter(this.image, this.crop);
+
+  final ui.Image image;
+  final Rect crop;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final source = Rect.fromLTRB(
+      image.width * crop.left,
+      image.height * crop.top,
+      image.width * crop.right,
+      image.height * crop.bottom,
+    );
+    // The selected area is already framed for the original viewport. Fill a
+    // resized viewport by trimming that area further, without exposing any
+    // part of the image outside the user's selection.
+    final fit = applyBoxFit(BoxFit.cover, source.size, size);
+    canvas.drawImageRect(
+      image,
+      Alignment.center.inscribe(fit.source, source),
+      Offset.zero & size,
+      Paint()..filterQuality = FilterQuality.low,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_CroppedArtworkPainter oldDelegate) =>
+      image != oldDelegate.image || crop != oldDelegate.crop;
 }
 
 double _focal(double value, double fallback) =>

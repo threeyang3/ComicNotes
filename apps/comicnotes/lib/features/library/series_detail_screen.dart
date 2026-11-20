@@ -171,7 +171,8 @@ class SeriesDetailScreen extends StatelessWidget {
       onResetSeriesCover;
   final ValueChanged<LibraryEntry>? onCropBookCover, onResetBookCover;
   final ValueListenable<SeriesBackgroundSelection>? background;
-  final ValueChanged<SeriesBackgroundPreviewBuilder>? onManageSeriesBackground;
+  final void Function(SeriesBackgroundPreviewBuilder, Size)?
+  onManageSeriesBackground;
   final ValueChanged<LibraryEntry>? onRenameVolume;
   final ValueChanged<LibraryEntry>? onEditEditorial;
   final Future<bool> Function(List<LibraryEntry>)? onRenameVolumes,
@@ -247,10 +248,17 @@ class SeriesDetailScreen extends StatelessWidget {
           entry.publication.id,
     };
     Size? workspaceViewport;
-    late SeriesBackgroundPreviewBuilder buildBackgroundPreview;
+    late SeriesBackgroundPreviewBuilder Function(Size) buildBackgroundPreview;
     final manageBackground = onManageSeriesBackground == null
         ? null
-        : () => onManageSeriesBackground!(buildBackgroundPreview);
+        : () {
+            final viewport =
+                workspaceViewport ?? context.size ?? MediaQuery.sizeOf(context);
+            onManageSeriesBackground!(
+              buildBackgroundPreview(viewport),
+              viewport,
+            );
+          };
     final coverCommands = [
       if (onChooseSeriesCover case final choose?)
         LibraryMenuCommand('选择系列封面…', CupertinoIcons.photo, choose),
@@ -474,30 +482,27 @@ class SeriesDetailScreen extends StatelessWidget {
       child: child,
     );
 
-    buildBackgroundPreview = (previewContext, selection, bytes) {
-      final viewport =
-          workspaceViewport ?? context.size ?? MediaQuery.sizeOf(context);
-      return SizedBox.fromSize(
-        size: viewport,
-        child: readingPage(
-          selection,
-          SingleChildScrollView(
-            primary: false,
-            physics: const NeverScrollableScrollPhysics(),
-            child: readingHero(
-              detailHeader(
-                previewContext,
-                cinematic: true,
-                compact: viewport.width < 650,
+    buildBackgroundPreview = (viewport) =>
+        (previewContext, selection, bytes) => SizedBox.fromSize(
+          size: viewport,
+          child: readingPage(
+            selection,
+            SingleChildScrollView(
+              primary: false,
+              physics: const NeverScrollableScrollPhysics(),
+              child: readingHero(
+                detailHeader(
+                  previewContext,
+                  cinematic: true,
+                  compact: viewport.width < 650,
+                ),
+                cachedOnly: true,
               ),
-              cachedOnly: true,
             ),
+            bytes: bytes,
+            cachedOnly: true,
           ),
-          bytes: bytes,
-          cachedOnly: true,
-        ),
-      );
-    };
+        );
 
     final actions = cinematic
         ? [
