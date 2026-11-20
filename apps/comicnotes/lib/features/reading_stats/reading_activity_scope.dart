@@ -43,12 +43,13 @@ class ReadingActivityTracker {
   bool _frameReady = false, _foreground = true, _routeVisible = true;
   bool _enabled = true,
       _readerPaused = false,
+      _comicReaderPaused = false,
       _loading = false,
       _closed = false;
 
   Object? lastWriteError;
 
-  bool get _eligible =>
+  bool get _readerAvailable =>
       !_closed &&
       _frameReady &&
       _foreground &&
@@ -57,16 +58,28 @@ class ReadingActivityTracker {
       !_readerPaused &&
       !_loading;
 
+  bool get _eligible => _readerAvailable && !_comicReaderPaused;
+
   bool get isCounting =>
       _eligible && _monotonicClock() - _lastActivity < idleTimeout;
 
-  void _condition(bool changed, VoidCallback update) {
+  // Keep an existing checkpoint due even when a burst of page turns
+  // repeatedly stops the counting clock.
+  bool get _needsCheckpoint =>
+      isCounting ||
+      (_readerAvailable && _comicReaderPaused && _dirty.isNotEmpty);
+
+  void _condition(
+    bool changed,
+    VoidCallback update, {
+    bool flushCheckpoint = true,
+  }) {
     if (_closed || !changed) return;
     final wasEligible = _eligible;
     _advance();
     update();
     if (!wasEligible && _eligible) _lastActivity = _lastTick;
-    if (!_eligible) _persist();
+    if (flushCheckpoint && !_eligible) _persist();
     onStateChanged?.call();
   }
 
@@ -79,6 +92,11 @@ class ReadingActivityTracker {
       _condition(_enabled != value, () => _enabled = value);
   void setReaderPaused(bool value) =>
       _condition(_readerPaused != value, () => _readerPaused = value);
+  void setComicReaderPaused(bool value) => _condition(
+    _comicReaderPaused != value,
+    () => _comicReaderPaused = value,
+    flushCheckpoint: false,
+  );
   void setLoading(bool value) =>
       _condition(_loading != value, () => _loading = value);
 
@@ -257,7 +275,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
 
   void _syncTimer() {
     _reportCheckpointStatus();
-    if (_disposing || !_tracker.isCounting) {
+    if (_disposing || !_tracker._needsCheckpoint) {
       _timer?.cancel();
       _timer = null;
     } else {

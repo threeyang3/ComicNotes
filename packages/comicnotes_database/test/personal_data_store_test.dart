@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:comicnotes_database/src/personal_data_store.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -76,6 +77,179 @@ void main() {
     await b.close();
     await c.close();
   });
+
+  test(
+    'warm capacity checks avoid rescanning and isolate a rolled-back savepoint',
+    () async {
+      final db = _ObservedDatabase(sqlite3.openInMemory());
+      addTearDown(db.dispose);
+      final store = SqlitePersonalDataStore(db, maximumStoredVersions: 5);
+      addTearDown(store.dispose);
+      store.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+      void write(String id, int value) =>
+          store.write(kind, id, {'value': value});
+      store.transaction(() {
+        for (var i = 0; i < 4; i++) {
+          write('initial-$i', i);
+        }
+      });
+      expect(db.capacityScans, 1);
+      for (var i = 0; i < 16; i++) {
+        write('initial-0', 100 + i);
+      }
+      expect(db.capacityScans, 1);
+      store.transaction(() {
+        expect(
+          () => store.transaction(() {
+            write('failed', 0);
+            throw StateError('Test nested rollback');
+          }),
+          throwsStateError,
+        );
+        write('fifth', 0);
+      });
+      expect(db.capacityScans, 1);
+      expect(store.selected(kind, 'failed'), isNull);
+      expect(
+        () => write('sixth', 0),
+        throwsA(isA<PersonalDataCapacityException>()),
+      );
+      expect(db.capacityScans, 1);
+      expect(store.allVersions(), hasLength(5));
+      expect(store.selected(kind, 'sixth'), isNull);
+    },
+  );
+
+  test('raw inner savepoint rollback cannot undercount versions', () async {
+    final db = _ObservedDatabase(sqlite3.openInMemory());
+    addTearDown(db.dispose);
+    final store = SqlitePersonalDataStore(db, maximumStoredVersions: 2);
+    addTearDown(store.dispose);
+    store.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+    final first = a.write('conflict', 'first');
+    final second = b.write('conflict', 'second');
+    store.merge([first, second]);
+    final token = store.token(kind, 'conflict');
+    expect(store.versions(kind, 'conflict'), hasLength(2));
+    expect(db.capacityScans, 1);
+
+    expect(
+      () => store.transaction(() {
+        db.execute('SAVEPOINT caller');
+        store.resolve(kind, 'conflict', first.key, expectedToken: token);
+        expect(store.versions(kind, 'conflict'), hasLength(1));
+        db.execute('ROLLBACK TO SAVEPOINT caller');
+        db.execute('RELEASE SAVEPOINT caller');
+        store.write(kind, 'overflow', {'text': 'third'});
+      }),
+      throwsA(isA<PersonalDataCapacityException>()),
+    );
+    expect(store.versions(kind, 'conflict'), hasLength(2));
+    expect(store.selected(kind, 'overflow'), isNull);
+    expect(db.capacityScans, 1);
+  });
+
+  test('raw inner savepoint rollback cannot undercount stored bytes', () async {
+    final db = _ObservedDatabase(sqlite3.openInMemory());
+    addTearDown(db.dispose);
+    final store = SqlitePersonalDataStore(db, maximumStoredBytes: 1000);
+    addTearDown(store.dispose);
+    store.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+    final initial = store.write(kind, 'existing', {'text': 'a' * 640});
+
+    expect(
+      () => store.transaction(() {
+        db.execute('SAVEPOINT caller');
+        store.write(kind, 'existing', {'text': 'small'});
+        db.execute('ROLLBACK TO SAVEPOINT caller');
+        db.execute('RELEASE SAVEPOINT caller');
+        // Update the same identity again after its first edit was rolled back.
+        store.write(kind, 'existing', {'text': 'b' * 640});
+        store.write(kind, 'overflow', {'text': 'c' * 200});
+      }),
+      throwsA(isA<PersonalDataCapacityException>()),
+    );
+    expect(store.selected(kind, 'existing')!.key, initial.key);
+    expect(store.selected(kind, 'overflow'), isNull);
+    expect(db.capacityScans, 1);
+  });
+
+  test('large merges use one capacity scan, then reuse its size', () async {
+    final db = _ObservedDatabase(sqlite3.openInMemory());
+    addTearDown(db.dispose);
+    final store = SqlitePersonalDataStore(db);
+    addTearDown(store.dispose);
+    store.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+    store.write(kind, 'existing', {'text': 'initial'});
+    expect(db.capacityScans, 1);
+
+    store.merge([
+      for (var i = 0; i < 100; i++) a.write('incoming-$i', 'remote'),
+    ]);
+    expect(db.capacityScans, 2);
+    expect(db.indexedBudgetReads, 0);
+    expect(store.allVersions(), hasLength(101));
+
+    store.write(kind, 'existing', {'text': 'updated'});
+    expect(db.capacityScans, 2);
+    expect(db.indexedBudgetReads, 1);
+  });
+
+  test(
+    'capacity reconciles changes from another connection and raw local writes',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('journal-budget-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/library.sqlite';
+      final db = _ObservedDatabase(sqlite3.open(path));
+      addTearDown(db.dispose);
+      final store = SqlitePersonalDataStore(
+        db,
+        maximumStoredVersions: 2,
+        maximumStoredBytes: 1000,
+      );
+      addTearDown(store.dispose);
+      store.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+      store.write(kind, 'first', {'text': 'tracked'});
+      expect(db.capacityScans, 1);
+
+      final peerDb = sqlite3.open(path);
+      addTearDown(peerDb.dispose);
+      final peer = SqlitePersonalDataStore(peerDb);
+      addTearDown(peer.dispose);
+      peer.registerKind(kind, validate: (_, _) {}, project: (_, _) {});
+      peer.write(kind, 'external', {'text': 'external'});
+      expect(
+        () => store.write(kind, 'over-count', {'text': 'excess'}),
+        throwsA(isA<PersonalDataCapacityException>()),
+      );
+      expect(db.capacityScans, 2);
+      expect(store.selected(kind, 'over-count'), isNull);
+
+      // Reestablish a warm baseline, then change just the persisted byte count.
+      store.write(kind, 'first', {'text': 'new tracked value'});
+      final capacityScans = db.capacityScans;
+      db.execute(
+        'UPDATE personal_data_versions SET byte_count=1000 WHERE record_id=?',
+        ['external'],
+      );
+      expect(
+        () => store.write(kind, 'first', {'text': 'over-bytes'}),
+        throwsA(isA<PersonalDataCapacityException>()),
+      );
+      expect(db.capacityScans, capacityScans + 1);
+      expect(
+        store.selected(kind, 'first')!.value!['text'],
+        'new tracked value',
+      );
+      expect(store.selected(kind, 'external')!.value!['text'], 'external');
+
+      db.execute('DELETE FROM personal_data_versions');
+      store.write(kind, 'after-delete', {'text': 'fits restored capacity'});
+      expect(store.allVersions().single.id, 'after-delete');
+      store.verifyCapacity();
+    },
+  );
 
   test(
     'legacy prepare hook runs after full validation and rolls back with projection failure',
@@ -412,4 +586,39 @@ void main() {
       );
     },
   );
+}
+
+// Records SQL calls while forwarding all fixture operations to real SQLite.
+final class _ObservedDatabase implements Database {
+  _ObservedDatabase(this._database);
+  final Database _database;
+  int capacityScans = 0, indexedBudgetReads = 0;
+
+  @override
+  ResultSet select(String sql, [List<Object?> parameters = const []]) {
+    if (sql.contains('SUM(byte_count)')) capacityScans++;
+    if (sql.startsWith('SELECT byte_count FROM personal_data_versions WHERE')) {
+      indexedBudgetReads++;
+    }
+    return _database.select(sql, parameters);
+  }
+
+  @override
+  void execute(String sql, [List<Object?> parameters = const []]) =>
+      _database.execute(sql, parameters);
+
+  @override
+  Stream<SqliteUpdate> get updatesSync => _database.updatesSync;
+
+  @override
+  int get updatedRows => _database.updatedRows;
+
+  @override
+  bool get autocommit => _database.autocommit;
+
+  @override
+  void dispose() => _database.dispose();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

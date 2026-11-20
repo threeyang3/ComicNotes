@@ -573,7 +573,7 @@ Future<void> _settleImages(WidgetTester tester) async {
   await tester.pump();
   // Lazy relayout can mount another image after its predecessor is decoded.
   // Engine decoding runs in real time, separately from pumpAndSettle.
-  for (var attempt = 0; attempt < 4; attempt++) {
+  for (var attempt = 0; attempt < 60; attempt++) {
     final images = tester.elementList(find.byType(Image)).toList();
     await tester.runAsync(() async {
       for (final element in images) {
@@ -587,11 +587,24 @@ Future<void> _settleImages(WidgetTester tester) async {
           throw StateError('Fixture decode: $decodeError');
       }
     });
-    await tester.pumpAndSettle();
+    final projecting = find
+        .byType(CircularProgressIndicator)
+        .evaluate()
+        .isNotEmpty;
+    if (projecting) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 8)),
+      );
+    }
+    await tester.pump(const Duration(milliseconds: 20));
     final rendered = tester.renderObjectList<RenderImage>(
       find.byType(RawImage),
     );
-    if (rendered.every((image) => image.image != null)) return;
+    if (!tester.binding.hasScheduledFrame &&
+        find.byType(CircularProgressIndicator).evaluate().isEmpty &&
+        rendered.every((image) => image.image != null)) {
+      return;
+    }
   }
   fail('Reader fixture images were not decoded after relayout.');
 }

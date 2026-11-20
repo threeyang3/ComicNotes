@@ -36,7 +36,9 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   ComicDocument document, {
   required int page,
   required ReaderPreferences preferences,
-  required int decodeWidth,
+  required Size viewport,
+  required double devicePixelRatio,
+  Map<PageId, ReaderPageRotation> pageRotations = const {},
   required CancellationToken cancellation,
   List<int> standalonePages = const [],
 }) async {
@@ -47,11 +49,32 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
     preferences: preferences,
     standalonePages: standalonePages,
   );
-  final width = math.max(1, decodeWidth ~/ pages.length);
-  final prepared = await Future.wait(
-    pages.map((index) => _preparePage(document, index, width, cancellation)),
-    eagerError: false,
+  final continuous = preferences.layout == 'continuous';
+  final slot = Size(
+    continuous ? math.min(viewport.width, 1100) : viewport.width / pages.length,
+    viewport.height,
   );
+  final fit = continuous
+      ? BoxFit.fitWidth
+      : ReaderFit.values.byName(preferences.fit).boxFit;
+  final prepared = await Future.wait([
+    for (final index in pages)
+      _preparePage(
+        document,
+        index,
+        readerViewportDecode(
+          slot,
+          devicePixelRatio: devicePixelRatio,
+          fit: fit,
+          rotated:
+              pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
+              false,
+          splitWide:
+              !continuous && !preferences.doublePage && preferences.splitWide,
+        ),
+        cancellation,
+      ),
+  ], eagerError: false);
   cancellation.throwIfCancelled();
   return Map.fromEntries(prepared);
 }
@@ -59,7 +82,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
 Future<MapEntry<int, Uint8List>> _preparePage(
   ComicDocument document,
   int index,
-  int decodeWidth,
+  ReaderViewportDecode target,
   CancellationToken cancellation,
 ) async {
   cancellation.throwIfCancelled();
@@ -74,7 +97,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
     throw const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。');
   }
   cancellation.throwIfCancelled();
-  final provider = readerImageProvider(data, width: decodeWidth);
+  final provider = readerViewportImageProvider(data, target);
   final stream = provider.resolve(ImageConfiguration.empty);
   final decoded = Completer<void>();
   final listener = ImageStreamListener(

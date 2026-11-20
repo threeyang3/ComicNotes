@@ -37,6 +37,7 @@ class ReaderPageCache {
     this.ahead = 6,
     this.behind = 2,
     this.onEvicted,
+    this.onCached,
   }) {
     if (maxConcurrentReads < 1) {
       throw ArgumentError.value(maxConcurrentReads, 'maxConcurrentReads');
@@ -52,6 +53,7 @@ class ReaderPageCache {
   final int ahead;
   final int behind;
   final void Function(Uint8List)? onEvicted;
+  final void Function()? onCached;
   final LinkedHashMap<int, Uint8List> _ready = LinkedHashMap();
   final Map<int, _PageRead> _pending = {};
   List<int> _queue = [];
@@ -66,6 +68,9 @@ class ReaderPageCache {
 
   int get cachedBytes => _bytes;
   int get cachedPages => _ready.length;
+
+  /// Observe read-ahead bytes without issuing a new read or changing priority.
+  Uint8List? cachedPage(int page) => _ready[page];
 
   /// Release offscreen data after a system memory warning without making the
   /// current page reload. Abandoned read-ahead may finish at the source, but
@@ -254,6 +259,7 @@ class ReaderPageCache {
           onEvicted?.call(removed);
         }
       }
+      if (identical(_ready[page], bytes)) onCached?.call();
       request.result.complete(bytes);
       // A distant page that cannot fit should not keep pulling more data only
       // to evict it again. A new focus will restart nearby read-ahead.

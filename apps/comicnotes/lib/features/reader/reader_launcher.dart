@@ -341,6 +341,7 @@ class ReaderLauncher {
         final operation = pending = CancellationController();
         final title = _volumeTitle(latest);
         final viewport = MediaQuery.sizeOf(readerContext);
+        final devicePixelRatio = MediaQuery.devicePixelRatioOf(readerContext);
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
           prepared = await prepareWithRecovery(
@@ -356,6 +357,7 @@ class ReaderLauncher {
               restart: start,
               cancellation: operation.token,
               viewport: viewport,
+              devicePixelRatio: devicePixelRatio,
             ),
             isActive: () =>
                 onReader(readerContext) && !operation.token.isCancelled,
@@ -484,6 +486,7 @@ class ReaderLauncher {
     try {
       beginLoading();
       final viewport = MediaQuery.sizeOf(context);
+      final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
       volume = await prepareWithRecovery(
         context,
         entry,
@@ -498,6 +501,7 @@ class ReaderLauncher {
           targetContent: targetContent,
           restart: fromStart,
           viewport: viewport,
+          devicePixelRatio: devicePixelRatio,
           cancellation: openingCancellation?.token,
           preflight: false,
         ),
@@ -800,6 +804,7 @@ class ReaderLauncher {
     required bool Function() active,
     required bool recordProgress,
     required Size viewport,
+    required double devicePixelRatio,
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
@@ -965,7 +970,9 @@ class ReaderLauncher {
           page: page,
           preferences: readerPreferences,
           standalonePages: standalonePages,
-          decodeWidth: readerPageDecodeWidth(viewport.width),
+          viewport: viewport,
+          devicePixelRatio: devicePixelRatio,
+          pageRotations: pageRotations,
           cancellation: cancellation,
         );
         ensureActive();
@@ -1344,10 +1351,7 @@ class ReaderLauncher {
       }
       return NoteCapturePromptHost(
         key: volume.capturePromptKey,
-        onInputFocusChanged: (focused) {
-          volume.namingInputFocused = focused;
-          activity?.setReaderPaused(volume.readerPaused || focused);
-        },
+        onInputFocusChanged: activity?.setReaderPaused,
         child: ComicReaderScreen(
           key: ValueKey(entry.document.id),
           document: opened,
@@ -1503,10 +1507,7 @@ class ReaderLauncher {
           onChooseVolume: onChoose,
           showVolumeEnd: true,
           onReturnHome: onReturnHome,
-          onReadingPausedChanged: (paused) {
-            volume.readerPaused = paused;
-            activity?.setReaderPaused(paused || volume.namingInputFocused);
-          },
+          onReadingPausedChanged: activity?.setComicReaderPaused,
           volumeLoadingLabel: loadingLabel,
           onCancelVolume: onCancel,
           title: preview != null && CNCompactWindowToolbar.available
@@ -1926,7 +1927,6 @@ class _ReaderVolume {
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};
-  bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;

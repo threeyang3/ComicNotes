@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 
+import 'reader_fixture_images.dart';
+
 void main() {
   testWidgets('translation stays absent when the host has not enabled it', (
     tester,
@@ -721,18 +723,15 @@ Future<void> _settle(WidgetTester tester) async {
   final screen = find.byType(ComicReaderScreen);
   final document =
       tester.widget<ComicReaderScreen>(screen).document as _TranslationDocument;
-  final context = tester.element(screen);
-  await tester.runAsync(() async {
-    for (final width in [
-      readerPageDecodeWidth(1280),
-      readerPageDecodeWidth(1280) ~/ 2,
-    ]) {
-      await precacheImage(
-        readerImageProvider(document.bytes, width: width),
-        context,
-      );
-    }
-  });
+  await tester.runAsync(
+    () => prepareReaderFixtureImages(
+      [document.bytes],
+      const Size(1280, 900),
+      split: true,
+      rotations: true,
+      continuous: true,
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

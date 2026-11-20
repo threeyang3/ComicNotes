@@ -17,6 +17,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'reader_fixture_images.dart';
+
 void main() {
   testWidgets(
     'reading controls pause page turns until the panel closes',
@@ -208,6 +210,188 @@ void main() {
         TargetPlatform.macOS,
         TargetPlatform.iOS,
       }),
+    );
+  }
+
+  testWidgets(
+    'iPad curl tracks displacement linearly before easing on release',
+    (tester) async {
+      final pages = <int>[];
+      await _mount(
+        tester,
+        _TurnDocument(3),
+        preferences: const ReaderPreferences(turnEffect: 'curl'),
+        onPageChanged: pages.add,
+      );
+      final bounds = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final gesture = await tester.startGesture(bounds.center);
+      double curlProgress() => tester
+          .widget<ReaderPageCurl>(find.byType(ReaderPageCurl))
+          .progress
+          .value;
+
+      for (final fraction in [.125, .25, .5]) {
+        await gesture.moveTo(
+          bounds.center - Offset(bounds.width * .78 * fraction, 0),
+        );
+        await tester.pump();
+        expect(curlProgress(), closeTo(fraction, 1e-6));
+        expect(pages, isEmpty);
+      }
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 20));
+      // A half-finished drag has a 95 ms release animation by design.
+      final eased = .5 + .5 * Curves.easeOutCubic.transform(20 / 95);
+      expect(curlProgress(), closeTo(eased, 1e-6));
+      expect(pages, isEmpty);
+      await tester.pumpAndSettle();
+      expect(pages, [1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  for (final (platform, kind, doublePage, expected) in [
+    (TargetPlatform.iOS, PointerDeviceKind.touch, true, [2, 4]),
+    (TargetPlatform.macOS, PointerDeviceKind.mouse, false, [1]),
+  ]) {
+    testWidgets(
+      'rapid same-side $kind taps respect the input type',
+      (tester) async {
+        final pages = <int>[];
+        await _mount(
+          tester,
+          _TurnDocument(6),
+          preferences: ReaderPreferences(
+            doublePage: doublePage,
+            coverAlone: false,
+            turnEffect: 'curl',
+          ),
+          onPageChanged: pages.add,
+        );
+        final bounds = tester.getRect(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        final side = Offset(bounds.right - 30, bounds.center.dy);
+        for (final milliseconds in [0, 60]) {
+          final tap = await tester.createGesture(kind: kind);
+          await tap.down(side, timeStamp: Duration(milliseconds: milliseconds));
+          await tap.up(timeStamp: Duration(milliseconds: milliseconds + 12));
+          await tester.pump(const Duration(milliseconds: 30));
+        }
+        await tester.pumpAndSettle();
+        expect(pages, expected);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
+  testWidgets(
+    'iPad diagonal still resolves to paging after an undecided start',
+    (tester) async {
+      final pages = <int>[];
+      await _mount(
+        tester,
+        _TurnDocument(3),
+        preferences: const ReaderPreferences(turnEffect: 'curl'),
+        onPageChanged: pages.add,
+      );
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final curl = find.byType(ReaderPageCurl);
+      var drag = await tester.startGesture(center);
+      await drag.moveTo(center + const Offset(-12, 66));
+      await drag.moveTo(center + const Offset(-230, 66));
+      await tester.pump();
+      expect(curl, findsNothing);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(pages, isEmpty);
+
+      drag = await tester.startGesture(center);
+      for (final offset in [const Offset(-24, 22), const Offset(-90, 80)]) {
+        await drag.moveTo(center + offset);
+        await tester.pump();
+        expect(curl, findsNothing);
+        expect(pages, isEmpty);
+      }
+      await drag.moveTo(center + const Offset(-230, 80));
+      await tester.pump();
+      expect(tester.widget<ReaderPageCurl>(curl).outgoing.sourcePages, [0]);
+      expect(pages, isEmpty);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(pages, [1]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  for (final (firstDistance, waitForSettle, expected) in [
+    (260.0, false, [1, 2]),
+    (260.0, true, [1, 2]),
+    (62.0, false, [1]),
+  ]) {
+    testWidgets(
+      'a second iPad drag survives the previous release ($firstDistance, $waitForSettle)',
+      (tester) async {
+        final pages = <int>[];
+        await _mount(
+          tester,
+          _TurnDocument(4),
+          preferences: const ReaderPreferences(turnEffect: 'curl'),
+          onPageChanged: pages.add,
+        );
+        final center = tester.getCenter(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        final curl = find.byType(ReaderPageCurl);
+        final first = await tester.startGesture(center);
+        await first.moveTo(
+          center - Offset(firstDistance, 0),
+          timeStamp: const Duration(milliseconds: 30),
+        );
+        await tester.pump();
+        final departure = tester.widget<ReaderPageCurl>(curl).outgoing;
+        await first.up(timeStamp: const Duration(milliseconds: 200));
+        await tester.pump(const Duration(milliseconds: 10));
+        expect(departure.isDisposed, isFalse);
+        expect(pages, isEmpty);
+
+        final second = await tester.createGesture();
+        await second.down(center, timeStamp: const Duration(milliseconds: 210));
+        if (waitForSettle) {
+          // The second finger went down during the previous animation, but
+          // it has not moved far enough to own paging yet.
+          await tester.pumpAndSettle();
+          expect(pages, [1]);
+        }
+        await second.moveBy(
+          const Offset(-255, 0),
+          timeStamp: const Duration(milliseconds: 370),
+        );
+        await tester.pump();
+        expect(pages, expected.take(expected.length - 1));
+        final nextDeparture = tester.widget<ReaderPageCurl>(curl).outgoing;
+        expect(nextDeparture.sourcePages, [expected.last - 1]);
+        if (expected.length == 1) {
+          expect(nextDeparture, same(departure));
+          expect(departure.isDisposed, isFalse);
+        } else {
+          expect(departure.isDisposed, isTrue);
+        }
+        await second.up(timeStamp: const Duration(milliseconds: 410));
+        await tester.pumpAndSettle();
+        expect(pages, expected);
+        expect(departure.isDisposed, isTrue);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
   }
 
@@ -1228,17 +1412,15 @@ Future<void> _mount(
       ),
     ),
   );
-  await tester.runAsync(() async {
-    final context = tester.element(find.byType(ComicReaderScreen));
-    for (final bytes in document.bytes) {
-      for (final width in [
-        readerPageDecodeWidth(1280),
-        if (preferences.doublePage) readerPageDecodeWidth(1280) ~/ 2,
-      ]) {
-        await precacheImage(readerImageProvider(bytes, width: width), context);
-      }
-    }
-  });
+  await tester.runAsync(
+    () => prepareReaderFixtureImages(
+      document.bytes,
+      const Size(1280, 900),
+      pairs: preferences.doublePage,
+      split: preferences.splitWide,
+      rotations: rotations.isNotEmpty,
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

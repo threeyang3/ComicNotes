@@ -151,6 +151,44 @@ void main() {
   );
 
   test(
+    'landscape iPad fits a portrait page to the physical viewport',
+    () async {
+      final bytes = img.encodePng(img.Image(width: 1200, height: 1800));
+      final recipe = readerViewportDecode(
+        const Size(1080, 810),
+        devicePixelRatio: 2,
+        fit: BoxFit.contain,
+      );
+      final provider = readerViewportImageProvider(bytes, recipe);
+      final info = await _decode(provider);
+      try {
+        expect([info.image.width, info.image.height], [1066, 1600]);
+        expect(info.image.width * info.image.height, lessThan(1080 * 1620));
+      } finally {
+        info.dispose();
+      }
+      final rotated = await _decode(
+        readerViewportImageProvider(
+          bytes,
+          readerViewportDecode(
+            const Size(720, 500),
+            devicePixelRatio: 2,
+            fit: BoxFit.fitWidth,
+            rotated: true,
+            cropWidth: .75,
+          ),
+        ),
+      );
+      try {
+        // The full source is at native resolution once its 90° crop fits.
+        expect([rotated.image.width, rotated.image.height], [1200, 1800]);
+      } finally {
+        rotated.dispose();
+      }
+    },
+  );
+
+  test(
     'large square scans are bounded without stretching small images',
     () async {
       final bytes = img.encodePng(img.Image(width: 4096, height: 4096));

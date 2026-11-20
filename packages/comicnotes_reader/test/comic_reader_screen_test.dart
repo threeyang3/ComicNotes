@@ -12,7 +12,27 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'reader_fixture_images.dart';
+
 void main() {
+  setUp(() async {
+    final images = [_TestDocument._png, _TestDocument._portraitPng];
+    await prepareReaderFixtureImages(
+      images,
+      const Size(800, 600),
+      pixelRatio: 3,
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+    await prepareReaderFixtureImages(
+      images,
+      const Size(1280, 900),
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+  });
   for (final (kind, label) in [
     (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
     (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
@@ -3454,7 +3474,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3473,7 +3493,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3833,6 +3853,72 @@ void main() {
     },
   );
 
+  for (final effect in ['none', 'curl']) {
+    testWidgets(
+      'direct drag pauses reading until cancellation or commit ($effect)',
+      (tester) async {
+        await _setViewport(tester);
+        final paused = <bool>[];
+        final changed = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TurnColourDocument(),
+              preferences: ReaderPreferences(
+                direction: 'leftToRight',
+                turnEffect: effect,
+              ),
+              onReadingPausedChanged: paused.add,
+              onPageFrameReady: (_) {},
+              onPageChanged: changed.add,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+        expect(paused.lastOrNull, isFalse);
+        paused.clear();
+        final start = tester.getCenter(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        Future<TestGesture> beginDrag() async {
+          final drag = await tester.startGesture(start);
+          await drag.moveBy(const Offset(-260, 0));
+          return drag;
+        }
+
+        final cancelled = await beginDrag();
+        expect(paused, [true], reason: 'pause at input, before the next frame');
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          find.byKey(const ValueKey('reader-page-curl')),
+          effect == 'curl' ? findsOneWidget : findsNothing,
+        );
+        await cancelled.cancel();
+        await tester.pumpAndSettle();
+        expect(paused, [true, false]);
+        expect(changed, isEmpty);
+
+        final returning = await beginDrag();
+        await tester.pump(const Duration(milliseconds: 16));
+        await returning.cancel();
+        final takeover = await beginDrag();
+        expect(paused, [true, false, true]);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(paused, [true, false, true]);
+        await takeover.up();
+        await tester.pumpAndSettle();
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+        expect(changed, [1]);
+        expect(paused, [true, false, true, false]);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'large excursion then return to origin cancels instead of using stale distance',
     (tester) async {
@@ -3926,16 +4012,6 @@ void main() {
           ),
           onPageChanged: changed.add,
         ),
-      ),
-    );
-    final context = tester.element(find.byType(ComicReaderScreen));
-    await tester.runAsync(
-      () => precacheImage(
-        readerImageProvider(
-          _TestDocument._png,
-          width: readerPageDecodeWidth(1280),
-        ),
-        context,
       ),
     );
     await tester.pumpAndSettle();
