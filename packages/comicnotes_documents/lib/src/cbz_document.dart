@@ -1,5 +1,8 @@
+import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -12,6 +15,9 @@ import 'package:xml/xml.dart';
 
 import 'comic_document.dart';
 
+part 'zip_entry_reader.dart';
+part 'zip_work_limit.dart';
+
 /// A CBZ reader backed by the ZIP central directory.
 ///
 /// Only directory metadata is retained while the document is open. Compressed
@@ -19,7 +25,11 @@ import 'comic_document.dart';
 /// archives from occupying memory merely because they are displayed in the
 /// library.
 class CbzDocument
-    implements ComicDocument, ComicPresentation, ComicInfoDocument {
+    implements
+        ComicDocument,
+        ComicPresentation,
+        ComicInfoDocument,
+        CancellableComicPageReads {
   CbzDocument._({
     required RandomAccessDataSource source,
     required this.id,
@@ -58,7 +68,13 @@ class CbzDocument
   final List<_ZipEntry> _pageEntries;
   final List<ComicPage> _pages;
   bool _closed = false;
+  Future<void>? _closing;
+  final _readLifetime = CancellationController();
   final Map<int, Future<Uint8List>> _pendingPages = {};
+  final Set<Future<Uint8List>> _cancellablePages = {};
+
+  @override
+  CancellableComicPageRead get cancellablePageRead => _readPageCancellable;
 
   static Future<CbzDocument> open(
     String path, {
@@ -91,43 +107,10 @@ class CbzDocument
     String? expectedFingerprint,
   }) async {
     try {
-      final entries = await _readEntries(source);
-      final occurrences = <String, int>{};
-      for (final entry in entries) {
-        final occurrence = occurrences.update(
-          entry.name,
-          (value) => value + 1,
-          ifAbsent: () => 0,
-        );
-        entry.locator = SourcePageLocator(
-          entryName: entry.name,
-          entryOccurrence: occurrence,
-          archiveOrder: entry.archiveOrder,
-          uncompressedSize: entry.uncompressedSize,
-          crc32: entry.crc32,
-        );
-      }
-      final pages =
-          entries
-              .where((entry) => !entry.isDirectory && !entry.isSymbolicLink)
-              .where(
-                (entry) => _imageExtensions.contains(
-                  p.extension(entry.name).toLowerCase(),
-                ),
-              )
-              .toList()
-            ..sort((a, b) {
-              final compared = _naturalCompare(a.name, b.name);
-              return compared == 0
-                  ? a.archiveOrder.compareTo(b.archiveOrder)
-                  : compared;
-            });
-      if (pages.isEmpty) {
-        throw const ComicDocumentException(
-          'The CBZ archive contains no comic pages',
-        );
-      }
-      final actualFingerprint = _fingerprint(pages);
+      final (pages, infoEntry, actualFingerprint) = await _readDirectory(
+        source,
+        _prepareCbzDirectory,
+      );
       if (expectedFingerprint != null &&
           expectedFingerprint != actualFingerprint) {
         throw ComicDocumentFingerprintMismatch(
@@ -147,7 +130,7 @@ class CbzDocument
         final key = _pageMatchSignature(page.locator, duplicateOccurrence).key;
         pageIds.add(persisted[key] ?? PageId(generateUuidV4()));
       }
-      final comicInfo = await _readComicInfo(source, entries, pages.length);
+      final comicInfo = await _readComicInfo(source, infoEntry, pages.length);
       return CbzDocument._(
         source: source,
         id: id,
@@ -167,27 +150,57 @@ class CbzDocument
     }
   }
 
+  static (List<_ZipEntry>, _ZipEntry?, String) _prepareCbzDirectory(
+    List<_ZipEntry> entries,
+  ) {
+    final occurrences = <String, int>{};
+    final pages = <_ZipEntry>[];
+    _ZipEntry? comicInfo;
+    var infoCount = 0;
+    for (final entry in entries) {
+      final occurrence = occurrences.update(
+        entry.name,
+        (value) => value + 1,
+        ifAbsent: () => 0,
+      );
+      if (entry.isDirectory || entry.isSymbolicLink) continue;
+      if (entry.name.toLowerCase() == 'comicinfo.xml' &&
+          entry.uncompressedSize <= 1024 * 1024) {
+        comicInfo = entry;
+        infoCount++;
+      }
+      if (!_imageExtensions.contains(p.extension(entry.name).toLowerCase())) {
+        continue;
+      }
+      entry.setLocator(occurrence);
+      pages.add(entry);
+    }
+    if (pages.isEmpty) {
+      throw const ComicDocumentException(
+        'The CBZ archive contains no comic pages',
+      );
+    }
+    pages.sort((a, b) {
+      final compared = _naturalCompare(a.name, b.name);
+      return compared == 0
+          ? a.archiveOrder.compareTo(b.archiveOrder)
+          : compared;
+    });
+    return (pages, infoCount == 1 ? comicInfo : null, _fingerprint(pages));
+  }
+
   // ComicInfo is independent of the page identities and fingerprint.
   static Future<({int coverIndex, bool rightToLeft, ComicInfo? metadata})>
   _readComicInfo(
     RandomAccessDataSource source,
-    List<_ZipEntry> entries,
+    _ZipEntry? entry,
     int count,
   ) async {
     const fallback = (coverIndex: 0, rightToLeft: false, metadata: null);
-    final candidates = entries
-        .where(
-          (entry) =>
-              !entry.isDirectory &&
-              !entry.isSymbolicLink &&
-              entry.name.toLowerCase() == 'comicinfo.xml' &&
-              entry.uncompressedSize <= 1024 * 1024,
-        )
-        .toList();
-    if (candidates.length != 1) return fallback;
+    if (entry == null) return fallback;
     try {
       final xml = XmlDocument.parse(
-        utf8.decode(await _readZipEntry(source, candidates.single)),
+        utf8.decode(await _readZipEntry(source, entry)),
       );
       final root = xml.rootElement;
       if (root.name.local != 'ComicInfo') return fallback;
@@ -328,11 +341,7 @@ class CbzDocument
 
   @override
   Future<Uint8List> readPage(int index) async {
-    if (index < 0 || index >= _pageEntries.length) {
-      throw RangeError.index(index, _pages, null, 'Page index out of range');
-    }
-    if (_closed)
-      throw const ComicDocumentException('The CBZ document is closed');
+    _requirePage(index);
     // Sources serialize their own seek/read operations when necessary. Keeping
     // a document-wide queue makes foreground reads wait behind speculation.
     return _pendingPages.putIfAbsent(
@@ -343,146 +352,52 @@ class CbzDocument
     );
   }
 
-  Future<Uint8List> _readPage(int index) async {
-    return _readZipEntry(_source, _pageEntries[index]);
+  void _requirePage(int index) {
+    if (index < 0 || index >= _pageEntries.length) {
+      throw RangeError.index(index, _pages, null, 'Page index out of range');
+    }
+    if (_closed)
+      throw const ComicDocumentException('The CBZ document is closed');
   }
 
-  static Future<Uint8List> _readZipEntry(
-    RandomAccessDataSource source,
-    _ZipEntry entry,
+  Future<Uint8List> _readPageCancellable(
+    int index,
+    CancellationToken cancellation,
   ) async {
+    _requirePage(index);
+    if (_pendingPages[index] case final shared?) {
+      return cancellation.wait(shared);
+    }
+    final read = _readZipEntry(
+      _source,
+      _pageEntries[index],
+      closing: _readLifetime.token,
+      cancellation: cancellation,
+    );
+    _cancellablePages.add(read);
     try {
-      if ((entry.flags & 1) != 0) {
-        throw const ComicDocumentException(
-          'Encrypted CBZ entries are unsupported',
-        );
-      }
-      final Uint8List? prefix;
-      if (source is CachedRandomAccessDataSource) {
-        // The central filename length is only a hint. The actual local header
-        // decides the payload offset, and local extra fields may differ.
-        final hint = 30 + entry.nameByteLength + entry.compressedSize;
-        // Coalesce the header and up to 2 MiB of known entry data. Typical
-        // high-resolution pages can fit here without a second network read.
-        final batchBlocks = math.min(
-          _maxEntryPrefixRead ~/ source.blockSize,
-          source.maxCachedBytes ~/ source.blockSize,
-        );
-        final batchLength =
-            batchBlocks * source.blockSize -
-            entry.localHeaderOffset % source.blockSize;
-        prefix = await source.readCancellable(
-          entry.localHeaderOffset,
-          math.min(hint, math.max(30, batchLength)),
-          maxBlocksPerBatch: math.max(1, batchBlocks),
-        );
-      } else {
-        prefix = null;
-      }
-      final localHeader =
-          prefix ?? await _readExact(source, entry.localHeaderOffset, 30);
-      if (localHeader.length < 30) {
-        throw const ComicDocumentException('Unexpected end of CBZ file');
-      }
-      if (_u32(localHeader, 0) != _localFileHeaderSignature) {
-        throw const ComicDocumentException('Invalid CBZ local file header');
-      }
-      final nameLength = _u16(localHeader, 26);
-      final extraLength = _u16(localHeader, 28);
-      final compressed = await _readEntryPayload(
-        source,
-        entry,
-        30 + nameLength + extraLength,
-        prefix,
-      );
-      final bytes = switch (entry.compressionMethod) {
-        // The payload is already an owned range buffer. JPEG/PNG pages are
-        // commonly stored without ZIP compression; do not copy them again.
-        0 => compressed,
-        8 => _inflateZipEntry(compressed, entry.uncompressedSize),
-        _ => throw ComicDocumentException(
-          'Unsupported ZIP compression method ${entry.compressionMethod}',
-        ),
-      };
-      if (bytes.isEmpty) {
-        throw ComicDocumentException('Page ${entry.name} is empty');
-      }
-      if (entry.uncompressedSize <= _maxPageSize &&
-          bytes.length != entry.uncompressedSize) {
-        throw ComicDocumentException('Page ${entry.name} has an invalid size');
-      }
-      if (getCrc32(bytes) != entry.crc32) {
-        throw ComicDocumentException(
-          'Page ${entry.name} failed CRC validation',
-        );
-      }
-      return bytes;
-    } on SourceException {
-      rethrow;
-    } on ComicDocumentException {
-      rethrow;
-    } catch (error) {
-      throw ComicDocumentException('Could not read page ${entry.name}: $error');
+      return await read;
+    } finally {
+      _cancellablePages.remove(read);
     }
   }
 
-  static Uint8List _inflateZipEntry(Uint8List compressed, int size) {
-    // Decode into one bounded destination using the platform zlib. Checking
-    // every output chunk preserves the ZIP-size limit without growing an
-    // intermediate output stream or copying its completed page buffer.
-    final output = _ZipInflateOutput(size);
-    ZLibDecoder(raw: true).startChunkedConversion(output)
-      ..add(compressed)
-      ..close();
-    return output.bytes;
-  }
-
-  static Future<Uint8List> _readEntryPayload(
-    RandomAccessDataSource source,
-    _ZipEntry entry,
-    int payloadOffset,
-    Uint8List? prefix,
-  ) async {
-    if (prefix == null || payloadOffset >= prefix.length) {
-      return _readExact(
-        source,
-        entry.localHeaderOffset + payloadOffset,
-        entry.compressedSize,
-      );
-    }
-    final end = payloadOffset + entry.compressedSize;
-    if (end <= prefix.length) {
-      return Uint8List.sublistView(prefix, payloadOffset, end);
-    }
-
-    final available = prefix.length - payloadOffset;
-    final result = Uint8List(entry.compressedSize)
-      ..setRange(0, available, prefix, payloadOffset);
-    var written = available;
-    while (written < entry.compressedSize) {
-      // Do not retain an entire large suffix beside the assembled page. Each
-      // temporary buffer remains at most one existing default cache batch.
-      final count = math.min(
-        _maxEntrySuffixRead,
-        entry.compressedSize - written,
-      );
-      final suffix = await _readExact(
-        source,
-        entry.localHeaderOffset + payloadOffset + written,
-        count,
-      );
-      result.setRange(written, written + count, suffix);
-      written += count;
-    }
-    return result;
+  Future<Uint8List> _readPage(int index) async {
+    return _readZipEntry(
+      _source,
+      _pageEntries[index],
+      closing: _readLifetime.token,
+    );
   }
 
   @override
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _finishClose();
+
+  Future<void> _finishClose() async {
     _closed = true;
+    _readLifetime.cancel();
     await Future.wait(
-      _pendingPages.values.toList().map((future) async {
+      [..._pendingPages.values, ..._cancellablePages].map((future) async {
         try {
           await future;
         } catch (_) {
@@ -511,9 +426,16 @@ class CbzDocument
   static const _maxPageSize = 256 * 1024 * 1024;
   static const _maxEntryPrefixRead = 2 * 1024 * 1024;
   static const _maxEntrySuffixRead = 1024 * 1024;
+  static const _largeEntrySize = 4 * 1024 * 1024;
+  static const _largeDirectorySize = 512 * 1024;
+  // Keep two typical pages eligible while serializing entries whose expanded
+  // buffers would each approach the reader's entire page-cache budget.
+  static final _zipBuffers = _ZipWorkLimit(64 * 1024 * 1024);
+  static final _zipWorkers = _ZipWorkLimit(2);
 
-  static Future<List<_ZipEntry>> _readEntries(
+  static Future<T> _readDirectory<T>(
     RandomAccessDataSource source,
+    T Function(List<_ZipEntry>) prepare,
   ) async {
     final length = await source.length();
     if (length < 22) throw const ComicDocumentException('Invalid CBZ archive');
@@ -561,13 +483,51 @@ class CbzDocument
       directorySize = _u64(header, 40);
       directoryOffset = _u64(header, 48);
     }
-    if (entryCount > _maxEntries ||
+    if (entryCount < 0 ||
+        entryCount > _maxEntries ||
+        directorySize < 0 ||
         directorySize > _maxDirectorySize ||
+        directoryOffset < 0 ||
         directoryOffset > length ||
         directorySize > length - directoryOffset) {
       throw const ComicDocumentException('CBZ central directory is too large');
     }
-    final directory = await readDirectoryRange(directoryOffset, directorySize);
+    final release = await _zipBuffers.acquire(
+      2 * directorySize + entryCount * 96 + tail.length,
+    );
+    try {
+      final directory = await readDirectoryRange(
+        directoryOffset,
+        directorySize,
+      );
+      if (directorySize < _largeDirectorySize) {
+        return prepare(_parseDirectory(directory, entryCount));
+      }
+      final finish = await _zipWorkers.acquire(1);
+      try {
+        return await _parseDirectoryOnWorker(
+          TransferableTypedData.fromList([directory]),
+          entryCount,
+          prepare,
+        );
+      } finally {
+        finish();
+      }
+    } finally {
+      release();
+    }
+  }
+
+  static Future<T> _parseDirectoryOnWorker<T>(
+    TransferableTypedData input,
+    int count,
+    T Function(List<_ZipEntry>) prepare,
+  ) => Isolate.run(
+    () => prepare(_parseDirectory(input.materialize().asUint8List(), count)),
+    debugName: 'ZIP central directory',
+  );
+
+  static List<_ZipEntry> _parseDirectory(Uint8List directory, int entryCount) {
     final entries = <_ZipEntry>[];
     var offset = 0;
     for (var i = 0; i < entryCount; i++) {
@@ -588,16 +548,20 @@ class CbzDocument
       final end = dataStart + nameLength + extraLength + commentLength;
       if (end > directory.length)
         throw const ComicDocumentException('Invalid CBZ entry');
-      final nameBytes = directory.sublist(dataStart, dataStart + nameLength);
-      final extra = directory.sublist(
+      final nameBytes = Uint8List.sublistView(
+        directory,
+        dataStart,
         dataStart + nameLength,
-        dataStart + nameLength + extraLength,
       );
       if (compressedSize == 0xffffffff ||
           uncompressedSize == 0xffffffff ||
           localHeaderOffset == 0xffffffff) {
         final zip64 = _readZip64Extra(
-          extra,
+          Uint8List.sublistView(
+            directory,
+            dataStart + nameLength,
+            dataStart + nameLength + extraLength,
+          ),
           needUncompressed: uncompressedSize == 0xffffffff,
           needCompressed: compressedSize == 0xffffffff,
           needOffset: localHeaderOffset == 0xffffffff,
@@ -608,7 +572,11 @@ class CbzDocument
         if (localHeaderOffset == 0xffffffff)
           localHeaderOffset = zip64.localHeaderOffset;
       }
-      if (compressedSize > _maxPageSize || uncompressedSize > _maxPageSize) {
+      if (compressedSize < 0 ||
+          compressedSize > _maxPageSize ||
+          uncompressedSize < 0 ||
+          uncompressedSize > _maxPageSize ||
+          localHeaderOffset < 0) {
         throw const ComicDocumentException('CBZ entry is too large');
       }
       entries.add(
@@ -734,12 +702,27 @@ class CbzDocument
   static Future<Uint8List> _readExact(
     RandomAccessDataSource source,
     int offset,
-    int length,
-  ) async {
+    int length, {
+    CancellationToken? cancellation,
+  }) async {
     if (length < 0) throw const ComicDocumentException('Invalid ZIP length');
     if (offset < 0) throw const ComicDocumentException('Invalid ZIP offset');
     if (length == 0) return Uint8List(0);
-    final first = await source.read(offset, length);
+    Future<Uint8List> read(int offset, int length) async {
+      cancellation?.throwIfCancelled();
+      final bytes =
+          source is CancellableRandomAccessDataSource && cancellation != null
+          ? await source.readCancellable(
+              offset,
+              length,
+              cancellation: cancellation,
+            )
+          : await source.read(offset, length);
+      cancellation?.throwIfCancelled();
+      return bytes;
+    }
+
+    final first = await read(offset, length);
     if (first.length == length) return first;
     if (first.isEmpty || first.length > length) {
       throw const ComicDocumentException('Unexpected CBZ range length');
@@ -748,7 +731,7 @@ class CbzDocument
     result.setRange(0, first.length, first);
     var cursor = first.length;
     while (cursor < length) {
-      final chunk = await source.read(offset + cursor, length - cursor);
+      final chunk = await read(offset + cursor, length - cursor);
       if (chunk.isEmpty || chunk.length > length - cursor)
         throw const ComicDocumentException('Unexpected end of CBZ file');
       result.setRange(cursor, cursor + chunk.length, chunk);
@@ -837,29 +820,6 @@ class CbzDocument
   ];
 }
 
-class _ZipInflateOutput extends ByteConversionSink {
-  _ZipInflateOutput(int size) : bytes = Uint8List(size);
-
-  final Uint8List bytes;
-  int _written = 0;
-
-  @override
-  void add(List<int> chunk) {
-    if (chunk.length > bytes.length - _written) {
-      throw const ComicDocumentException('ZIP page exceeds its declared size');
-    }
-    bytes.setRange(_written, _written + chunk.length, chunk);
-    _written += chunk.length;
-  }
-
-  @override
-  void close() {
-    if (_written != bytes.length) {
-      throw const ComicDocumentException('ZIP page has an invalid size');
-    }
-  }
-}
-
 class _ZipEntry {
   _ZipEntry({
     required this.name,
@@ -886,6 +846,16 @@ class _ZipEntry {
   final int crc32;
   late SourcePageLocator locator;
 
+  void setLocator(int occurrence) {
+    locator = SourcePageLocator(
+      entryName: name,
+      entryOccurrence: occurrence,
+      archiveOrder: archiveOrder,
+      uncompressedSize: uncompressedSize,
+      crc32: crc32,
+    );
+  }
+
   bool get isDirectory =>
       name.endsWith('/') || (externalAttributes & 0x10) != 0;
 
@@ -911,31 +881,32 @@ class ZipResourceArchive {
   final RandomAccessDataSource _source;
   final Map<String, _ZipEntry> _entries;
   final Map<String, Future<Uint8List>> _pending = {};
+  final Set<Future<Uint8List>> _cancellableResources = {};
+  final _readLifetime = CancellationController();
   bool _closed = false;
+  Future<void>? _closing;
 
   static Future<ZipResourceArchive> open(RandomAccessDataSource source) async {
     try {
-      final entries = await CbzDocument._readEntries(source);
-      final map = <String, _ZipEntry>{};
-      for (final entry in entries) {
-        if (entry.isDirectory || entry.isSymbolicLink) continue;
-        if (map.containsKey(entry.name)) {
-          throw const ComicDocumentException('EPUB 包含重复资源路径。');
-        }
-        entry.locator = SourcePageLocator(
-          entryName: entry.name,
-          entryOccurrence: 0,
-          archiveOrder: entry.archiveOrder,
-          uncompressedSize: entry.uncompressedSize,
-          crc32: entry.crc32,
-        );
-        map[entry.name] = entry;
-      }
+      final map = await CbzDocument._readDirectory(source, _prepareDirectory);
       return ZipResourceArchive._(source, map);
     } catch (_) {
       await source.close();
       rethrow;
     }
+  }
+
+  static Map<String, _ZipEntry> _prepareDirectory(List<_ZipEntry> entries) {
+    final map = <String, _ZipEntry>{};
+    for (final entry in entries) {
+      if (entry.isDirectory || entry.isSymbolicLink) continue;
+      if (map.containsKey(entry.name)) {
+        throw const ComicDocumentException('EPUB 包含重复资源路径。');
+      }
+      entry.setLocator(0);
+      map[entry.name] = entry;
+    }
+    return map;
   }
 
   SourcePageLocator locator(String path) {
@@ -1011,25 +982,45 @@ class ZipResourceArchive {
     await warmRun();
   }
 
-  Future<Uint8List> read(String path, {int maxBytes = 256 * 1024 * 1024}) {
+  Future<Uint8List> read(
+    String path, {
+    int maxBytes = 256 * 1024 * 1024,
+    CancellationToken? cancellation,
+  }) {
     if (_closed) throw StateError('Archive is closed');
     final entry = _entries[path];
     if (entry == null || entry.uncompressedSize > maxBytes) {
       throw ComicDocumentException('EPUB 资源缺失或过大：$path');
     }
+    if (cancellation != null) {
+      if (_pending[path] case final shared?) {
+        return cancellation.wait(shared);
+      }
+      final read = _readZipEntry(
+        _source,
+        entry,
+        closing: _readLifetime.token,
+        cancellation: cancellation,
+      );
+      _cancellableResources.add(read);
+      return read.whenComplete(() => _cancellableResources.remove(read));
+    }
     return _pending.putIfAbsent(
       path,
-      () => CbzDocument._readZipEntry(_source, entry).whenComplete(() {
-        _pending.remove(path);
-      }),
+      () => _readZipEntry(_source, entry, closing: _readLifetime.token)
+          .whenComplete(() {
+            _pending.remove(path);
+          }),
     );
   }
 
-  Future<void> close() async {
-    if (_closed) return;
+  Future<void> close() => _closing ??= _finishClose();
+
+  Future<void> _finishClose() async {
     _closed = true;
+    _readLifetime.cancel();
     await Future.wait(
-      _pending.values.toList().map((future) async {
+      [..._pending.values, ..._cancellableResources].map((future) async {
         try {
           await future;
         } catch (_) {}

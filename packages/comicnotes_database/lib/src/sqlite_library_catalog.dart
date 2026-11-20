@@ -60,6 +60,22 @@ class SqliteLibraryCatalog
   LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
       LibraryBrowseObserver(_database, onChanged);
 
+  LibraryBrowseObserver observeSeriesChanges(
+    SeriesId series,
+    void Function() onChanged,
+  ) {
+    final row = _database.select(
+      'SELECT rowid, revision FROM series_browse_revisions WHERE series_id=?',
+      [series.value],
+    ).firstOrNull;
+    return LibraryBrowseObserver(
+      _database,
+      onChanged,
+      seriesRowId: row?['rowid'] as int?,
+      seriesStamp: row?['revision'] as int?,
+    );
+  }
+
   late final _sourceMetadataActor = 'file-metadata-${generateUuidV4()}';
   late final organization = SqliteLibraryOrganization(_database);
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);

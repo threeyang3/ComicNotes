@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
@@ -18,6 +17,7 @@ import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _first = EpubReaderLocation(
@@ -43,6 +43,72 @@ Map<String, Object?> _webKitLocation(EpubReaderLocation location) => {
 };
 
 void main() {
+  testWidgets(
+    'closing waits for the location request and retains a newer native event',
+    (tester) async {
+      final document = _TextDocument();
+      final store = EpubReaderStateStore();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final reply = Completer<Map<String, Object?>>();
+      var requested = false, closed = false;
+      MethodChannel? channel;
+      messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+        call,
+      ) async {
+        if (call.method == 'create') {
+          final id = (call.arguments as Map)['id'];
+          final native = channel = MethodChannel('comicnotes/epub-view/$id');
+          messenger.setMockMethodCallHandler(native, (request) async {
+            if (request.method == 'command' &&
+                (request.arguments as Map)['name'] == 'location') {
+              requested = true;
+              return reply.future;
+            }
+            return null;
+          });
+        }
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+        if (channel case final native?) {
+          messenger.setMockMethodCallHandler(native, null);
+        }
+      });
+      late NativeEpubView surface;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: EpubReaderScreen(
+            document: document,
+            title: '关闭时保存',
+            stateStore: store,
+            onReturnHome: () => closed = true,
+            surfaceBuilder: (view) => surface = view,
+          ),
+        ),
+      );
+      await tester.pump();
+      surface.onReady!();
+      surface.onLocation!(_webKitLocation(_first));
+      await tester.pump();
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      expect(requested, isTrue);
+      expect(closed, isFalse);
+      surface.onLocation!(_webKitLocation(_second));
+      reply.complete(_webKitLocation(_first));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(
+        store.locationFor(document.id.value, document.fingerprint),
+        _second,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets('text selection creates an anchored excerpt and editable note', (
     tester,
   ) async {

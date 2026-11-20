@@ -76,6 +76,7 @@ final class ReadingDataVersion {
   bool get deleted => value == null;
   late final String contentKey = _canonical(value);
   late final String revisionKey = _canonical(clock);
+  late final int storedBytes = utf8.encode(jsonEncode(toJson())).length + 1;
   late final String key = sha256
       .convert(utf8.encode(_canonical(toJson())))
       .toString();
@@ -139,11 +140,15 @@ final class ReadingDataVersions {
           entry.key: List<ReadingDataVersion>.unmodifiable(entry.value),
       });
 
+  ReadingDataVersions._incremental(this.deviceId, this._rows, this._knownUsage);
+
   static const maximumRecords = 20000;
   static const maximumVersionsPerRecord = 16;
   static const maximumBytes = 32 * 1024 * 1024;
   final String deviceId;
   final Map<String, List<ReadingDataVersion>> _rows;
+  ({int count, int bytes})? _knownUsage;
+  ({int count, int bytes}) get _usage => _knownUsage ??= _measure(_rows.values);
 
   Iterable<ReadingDataVersion> get versions sync* {
     for (final key in _rows.keys.toList()..sort()) {
@@ -301,6 +306,48 @@ final class ReadingDataVersions {
     return changed ? _checked(next) : this;
   }
 
+  /// A location edit cannot change bookmarks or their deletion markers.
+  /// Charge the new revision against the same bounds as a full commit.
+  ReadingDataVersions recordLocation(
+    ReadingDataIdentity identity,
+    Map<String, Object?> value,
+    DateTime now, {
+    ReadingDataIdentity? evicted,
+  }) {
+    final key = identity.key;
+    final prior = _rows[key] ?? const <ReadingDataVersion>[];
+    final replacement = _edit(identity, prior, value, now);
+    final next = {..._rows};
+    final removed = evicted == null ? null : next.remove(evicted.key);
+    final deducted = _measure([prior, ?removed]);
+    final usage = _usage;
+    final count = usage.count - deducted.count + 1;
+    final bytes = usage.bytes - deducted.bytes + replacement.storedBytes;
+    _requireBudget(count, bytes);
+    next[key] = List.unmodifiable([replacement]);
+    return ReadingDataVersions._incremental(deviceId, Map.unmodifiable(next), (
+      count: count,
+      bytes: bytes,
+    ));
+  }
+
+  /// Compose previously committed position changes with their EPUB snapshot.
+  /// The saved clock is reused without manufacturing another edit on startup.
+  ReadingDataVersions restoreLocations(
+    Map<String, ReadingDataVersion?> changes,
+  ) {
+    final next = {..._rows};
+    for (final entry in changes.entries) {
+      final row = entry.value;
+      if (row == null) {
+        next.remove(entry.key);
+      } else {
+        next[entry.key] = [row];
+      }
+    }
+    return _checked(next);
+  }
+
   ReadingDataVersions merge(Iterable<ReadingDataVersion> incoming) {
     final next = {
       for (final entry in _rows.entries) entry.key: [...entry.value],
@@ -385,22 +432,33 @@ final class ReadingDataVersions {
     );
   }
 
-  ReadingDataVersions _checked(Map<String, List<ReadingDataVersion>> rows) {
+  static ({int count, int bytes}) _measure(
+    Iterable<List<ReadingDataVersion>> groups,
+  ) {
     var count = 0;
     var bytes = 0;
-    for (final entries in rows.values) {
+    for (final entries in groups) {
       if (entries.length > maximumVersionsPerRecord) {
         throw const FormatException('阅读资料冲突版本过多，请先处理已有冲突。');
       }
       for (final row in entries) {
         count++;
-        bytes += utf8.encode(jsonEncode(row.toJson())).length + 1;
-        if (count > maximumRecords || bytes > maximumBytes) {
-          throw const FormatException('阅读资料同步记录超过上限，未删除已有内容。');
-        }
+        bytes += row.storedBytes;
       }
     }
-    return ReadingDataVersions._(deviceId, rows);
+    return (count: count, bytes: bytes);
+  }
+
+  static void _requireBudget(int count, int bytes) {
+    if (count > maximumRecords || bytes > maximumBytes) {
+      throw const FormatException('阅读资料同步记录超过上限，未删除已有内容。');
+    }
+  }
+
+  ReadingDataVersions _checked(Map<String, List<ReadingDataVersion>> rows) {
+    final usage = _measure(rows.values);
+    _requireBudget(usage.count, usage.bytes);
+    return ReadingDataVersions._(deviceId, rows).._knownUsage = usage;
   }
 }
 

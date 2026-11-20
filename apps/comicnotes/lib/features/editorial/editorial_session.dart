@@ -55,7 +55,7 @@ class EditorialSession {
       throw StateError('打开的文件与书库版本不一致，未进入编辑。');
     }
     initialEntry = entry;
-    if (readable) {
+    if (readable && !document.hasDeferredComicInfo) {
       catalog.saveChapterCache(
         document.id,
         DocumentChapterCacheEntry(

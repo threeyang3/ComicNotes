@@ -511,6 +511,60 @@ void main() {
   );
 
   test(
+    'full backup restores SQLite EPUB position changes and rotates the writer',
+    () async {
+      final file = File('${data.path}/reader-preferences.json');
+      final preferences = ReaderPreferencesStore(
+        file: file,
+        database: database,
+      );
+      const first = EpubReaderLocation(href: 'first.xhtml', spineIndex: 0);
+      const saved = EpubReaderLocation(
+        href: 'second.xhtml',
+        spineIndex: 1,
+        page: 3,
+        pageCount: 8,
+      );
+      const later = EpubReaderLocation(href: 'third.xhtml', spineIndex: 2);
+      preferences.epub.saveLocation('novel', 'version', first);
+      final bookmark = preferences.epub.addBookmark(
+        'novel',
+        'version',
+        location: first,
+      );
+      preferences.epub.saveLocation('novel', 'version', saved);
+      final originalWriter =
+          (preferences.epub.toJson()['readingSync'] as Map)['deviceId'];
+      final originalClocks = preferences.epub.syncVersions
+          .map((row) => row.key)
+          .toList();
+      final archive = await service.create(destination.path);
+      preferences.epub.saveLocation('novel', 'version', later);
+      final published = preferences.epub.syncVersions.toList();
+      await service.prepareRestore(archive);
+      expect(preferences.epub.locationFor('novel', 'version'), later);
+      preferences.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = ReaderPreferencesStore(file: file, database: database);
+      addTearDown(restored.dispose);
+      expect(restored.epub.locationFor('novel', 'version'), saved);
+      expect(
+        restored.epub.bookmarksFor('novel', 'version').single.id,
+        bookmark.id,
+      );
+      expect(restored.epub.syncVersions.map((row) => row.key), originalClocks);
+      expect(
+        (restored.epub.toJson()['readingSync'] as Map)['deviceId'],
+        isNot(originalWriter),
+      );
+      restored.epub.saveLocation('novel', 'version', first);
+      expect(() => restored.epub.mergeSyncVersions(published), returnsNormally);
+    },
+  );
+
+  test(
     'full backup restores optional novel editions, notes and disabled state',
     () async {
       final file = File('${data.path}/${LightNovelStore.fileName}');

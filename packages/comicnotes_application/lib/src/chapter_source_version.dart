@@ -45,29 +45,49 @@ Future<String?> chapterSourceVersionForReplica(
   final archive =
       comicStat ?? await source.stat(locator, cancellation: cancellation);
   if (archive.kind != SourceEntryKind.file) throw _missingComic;
-  final stamp = _remoteFileStamp(archive);
-  if (stamp == null) return null;
+  if (_remoteFileStamp(archive) == null) return null;
 
   final sibling = await _sibling(source, locator, cancellation);
-  List<Object?>? companion;
+  SourceStat? companion;
   SourceLocator? readableSibling;
   if (sibling != null) {
     final metadata = await _statSibling(source, sibling, cancellation);
     if (metadata?.kind == SourceEntryKind.file) {
-      companion = _remoteFileStamp(metadata!);
-      if (companion == null) return null;
+      if (_remoteFileStamp(metadata!) == null) return null;
+      companion = metadata;
       readableSibling = sibling;
     }
   }
   cancellation?.throwIfCancelled();
   onRemoteCompanionLocated?.call(readableSibling);
+  return remoteChapterSourceVersion(
+    source.id,
+    locator,
+    format,
+    archive,
+    companion,
+  );
+}
+
+/// Records the identity of a verified archive and its discovered companion.
+String? remoteChapterSourceVersion(
+  SourceId source,
+  SourceLocator locator,
+  DocumentFormat format,
+  SourceStat archive,
+  SourceStat? companion,
+) {
+  final stamp = _remoteFileStamp(archive);
+  if (stamp == null) return null;
+  final companionStamp = companion == null ? null : _remoteFileStamp(companion);
+  if (companion != null && companionStamp == null) return null;
   return jsonEncode([
     1,
-    source.id.value,
+    source.value,
     locator.value,
     format.name,
     stamp,
-    companion,
+    companionStamp,
   ]);
 }
 

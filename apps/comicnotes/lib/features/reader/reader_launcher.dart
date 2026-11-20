@@ -1408,6 +1408,7 @@ class ReaderLauncher {
               ? (page, turns) async {
                   try {
                     if (!isCurrentVolume()) return null;
+                    await opened.loadComicInfo();
                     final localPath = await editorialLocalPath(entry);
                     if (!context.mounted || !isCurrentVolume()) return null;
                     final result = await showEditorialDialog(

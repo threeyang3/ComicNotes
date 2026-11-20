@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/reviews/personal_review_store.dart';
@@ -6,6 +7,7 @@ import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart'
 import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -150,6 +152,69 @@ void main() {
     },
   );
 
+  test('export cache follows committed privacy scope and normal edits', () {
+    a.save(_target, '保存的原文');
+    final first = a.sync.encodePublication();
+    expect(a.sync.encodePublication(), same(first));
+    expect(a.sync.hasRecords, isTrue);
+
+    a.db.execute('BEGIN');
+    a.db.execute(
+      "INSERT INTO catalog_local_objects(kind,id) VALUES('series','original-series')",
+    );
+    expect(a.sync.hasRecords, isFalse);
+    expect(a.sync.encode(), isNot(contains('保存的原文')));
+    a.db.execute('ROLLBACK');
+    expect(a.sync.hasRecords, isTrue);
+    expect(a.sync.encode(), contains('保存的原文'));
+    a.db.execute(
+      "INSERT INTO catalog_local_objects(kind,id) VALUES('series','original-series')",
+    );
+    expect(a.sync.hasRecords, isFalse);
+    expect(a.sync.encode(), isNot(contains('保存的原文')));
+    a.db.execute('DELETE FROM catalog_local_objects');
+    expect(a.sync.hasRecords, isTrue);
+    a.save(_target, '更新后的原文');
+    expect(a.sync.encode(), contains('更新后的原文'));
+  });
+
+  test(
+    'validated read cache is reused only for exact bytes and current validators',
+    () async {
+      a.save(_target, '首次发布');
+      final publication = a.sync.encodePublication();
+      final token = CancellationController().token;
+      Future<Never> noChunks(String digest) async => throw StateError(digest);
+      final first = await b.sync.decodePublication(
+        publication.manifest,
+        readChunk: noChunks,
+        cancellation: token,
+      );
+      final second = await b.sync.decodePublication(
+        Uint8List.fromList(publication.manifest),
+        readChunk: noChunks,
+        cancellation: token,
+      );
+      expect(second, same(first));
+      expect(second.versions.clear, throwsUnsupportedError);
+
+      var validations = 0;
+      b.journal.registerKind(
+        'personal-review',
+        validate: (_, _) => validations++,
+        project: (_, _) {},
+      );
+      final after = await b.sync.decodePublication(
+        publication.manifest,
+        readChunk: noChunks,
+        cancellation: token,
+      );
+      expect(after, isNot(same(first)));
+      expect(validations, 1);
+      expect(b.journal.allVersions(), isEmpty);
+    },
+  );
+
   test(
     'future envelopes, noncanonical timestamps and oversized UTF-8 files reject without writes',
     () {
@@ -168,17 +233,61 @@ void main() {
     },
   );
 
-  test('wire overflow never truncates local personal records', () {
-    a.journal.registerKind(
-      'vocabulary',
-      validate: (_, _) {},
-      project: (_, _) {},
-    );
-    for (var i = 0; i < 26; i++) {
-      a.journal.write('vocabulary', 'word-$i', {'human': '日' * 110000});
-    }
-    final before = a.journal.allVersions().map((row) => row.key).toList();
-    expect(() => a.sync.encode(), throwsFormatException);
-    expect(a.journal.allVersions().map((row) => row.key), before);
-  });
+  test(
+    'chunked wire preserves all records, verifies every chunk and keeps tombstones',
+    () async {
+      a.journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+      b.journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+      for (var i = 0; i < 26; i++) {
+        a.journal.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+      }
+      a.journal.write('vocabulary', 'removed-word', null);
+      final before = a.journal.allVersions().map((row) => row.key).toList();
+      expect(() => a.sync.encode(), throwsFormatException);
+      final package = a.sync.encodePublication();
+      final head = jsonDecode(utf8.decode(package.manifest)) as Map;
+      expect(head['version'], 2);
+      expect(head['records'], before.length);
+      expect(package.chunks.length, greaterThan(1));
+      expect(
+        package.chunks.values.every((bytes) => bytes.length <= 4 * 1024 * 1024),
+        isTrue,
+      );
+      final token = CancellationController().token;
+      Future<VerifiedPersonalDataSnapshot> read(
+        Future<Uint8List?> Function(String) chunks,
+      ) => b.sync.decodePublication(
+        package.manifest,
+        readChunk: chunks,
+        cancellation: token,
+      );
+      final last = package.chunks.keys.last;
+      await expectLater(
+        read((digest) async => digest == last ? null : package.chunks[digest]),
+        throwsFormatException,
+      );
+      await expectLater(
+        read((digest) async {
+          final bytes = package.chunks[digest]!;
+          return digest == last ? (Uint8List.fromList(bytes)..[1] = 0) : bytes;
+        }),
+        throwsFormatException,
+      );
+      expect(b.journal.allVersions(), isEmpty);
+      final incoming = await read((digest) async => package.chunks[digest]);
+      expect(b.sync.merge(incoming.versions), isTrue);
+      expect(b.sync.merge(incoming.versions), isFalse);
+      expect(b.journal.allVersions().map((row) => row.key), before);
+      expect(b.journal.selected('vocabulary', 'removed-word')!.deleted, isTrue);
+      expect(a.journal.allVersions().map((row) => row.key), before);
+    },
+  );
 }

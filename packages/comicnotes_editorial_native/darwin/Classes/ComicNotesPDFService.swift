@@ -19,7 +19,7 @@ private final class ManjianPDFRangeReader {
   let originalSize: Int64
   private var tail = Data()
   private var appendedTable = Data()
-  var failed = false // accessed only on the serial PDF queue
+  var failed = false // accessed only on this document's serialized lane
 
   init(_ channel: FlutterMethodChannel, _ source: String, size: Int64) {
     self.channel = channel; self.source = source; self.originalSize = size
@@ -102,11 +102,16 @@ private final class ManjianPDFRangeResponse {
   var bytes: Data?
 }
 
-// Keep PDFKit access serialized, including closing a document while a page renders.
+// PDFKit access is serialized per document, including release while rendering.
 final class ComicNotesPDFService {
-  private let queue = DispatchQueue(label: "comicnotes.pdf")
-  private var documents: [String: PDFDocument] = [:]
-  private var streamed: [String: (CGPDFDocument, ManjianPDFRangeReader)] = [:]
+  private enum Document {
+    case local(PDFDocument)
+    case streamed(CGPDFDocument, ManjianPDFRangeReader)
+  }
+
+  private let queue = ComicNotesPDFWorkQueue()
+  private let lock = NSLock()
+  private var documents: [String: Document] = [:]
   private let channel: FlutterMethodChannel
   private init(channel: FlutterMethodChannel) { self.channel = channel }
 
@@ -117,12 +122,44 @@ final class ComicNotesPDFService {
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    queue.async {
+    let args = call.arguments as? [String: Any] ?? [:]
+    func reply(_ value: Any) {
+      DispatchQueue.main.async { result(value) }
+    }
+    let lane = args["handle"] as? String
+    if call.method == "cancelPending", let lane {
+      queue.cancelWaiting(lane: lane) { reply(true) }
+      return
+    }
+    let streaming: Bool
+    if call.method == "openRemote" {
+      streaming = true
+    } else if call.method == "render", let lane, case .streamed = lookup(lane) {
+      streaming = true
+    } else {
+      streaming = false
+    }
+    let discard: (() -> Void)? = call.method == "render" ? {
+      reply(FlutterError(code: "cancelled", message: "PDF 页面请求已取消。", details: nil))
+    } : nil
+    queue.submit(lane: lane ?? UUID().uuidString, streaming: streaming, discard: discard) {
       let value: Any = autoreleasepool {
         self.execute(call)
       }
-      DispatchQueue.main.async { result(value) }
+      reply(value)
     }
+  }
+
+  private func lookup(_ handle: String) -> Document? {
+    lock.lock()
+    defer { lock.unlock() }
+    return documents[handle]
+  }
+
+  private func set(_ document: Document?, handle: String) {
+    lock.lock()
+    documents[handle] = document
+    lock.unlock()
   }
 
   private func execute(_ call: FlutterMethodCall) -> Any {
@@ -142,7 +179,7 @@ final class ComicNotesPDFService {
         return FlutterError(code: "invalid_pdf", message: "PDF 已加密、为空或读取失败。", details: nil)
       }
       let handle = UUID().uuidString
-      streamed[handle] = (document, reader)
+      set(.streamed(document, reader), handle: handle)
       return ["handle": handle, "pageCount": document.numberOfPages]
     }
     if call.method == "open" {
@@ -157,7 +194,7 @@ final class ComicNotesPDFService {
         return FlutterError(code: "empty_pdf", message: "PDF 没有可阅读页面。", details: nil)
       }
       let handle = UUID().uuidString
-      documents[handle] = document
+      set(.local(document), handle: handle)
       return ["handle": handle, "pageCount": document.pageCount,
               "chapters": ManjianPDFOutline.chapters(in: document)]
     }
@@ -165,11 +202,11 @@ final class ComicNotesPDFService {
       return FlutterError(code: "invalid_handle", message: "PDF 未打开。", details: nil)
     }
     if call.method == "close" {
-      documents.removeValue(forKey: handle)
-      streamed.removeValue(forKey: handle)
+      set(nil, handle: handle)
       return true
     }
-    if call.method == "render", let (document, reader) = streamed[handle] {
+    let opened = lookup(handle)
+    if call.method == "render", case .streamed(let document, let reader) = opened {
       guard !reader.failed, let index = args["index"] as? Int,
         index >= 0, index < document.numberOfPages,
         let page = document.page(at: index + 1) else {
@@ -206,7 +243,7 @@ final class ComicNotesPDFService {
       }
       return FlutterStandardTypedData(bytes: png)
     }
-    guard call.method == "render", let document = documents[handle],
+    guard call.method == "render", case .local(let document) = opened,
       let index = args["index"] as? Int, index >= 0, index < document.pageCount,
       let page = document.page(at: index) else {
       return FlutterError(code: "invalid_page", message: "PDF 页面不可用。", details: nil)

@@ -403,6 +403,7 @@ class LibraryBackup {
           throw StateError('恢复快照无法独立保存');
         }
         SqlitePersonalDataStore.rotateWriterForRestore(db);
+        rotateStoredEpubReaderWriter(db);
       } finally {
         db.dispose();
       }

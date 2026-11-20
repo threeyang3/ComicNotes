@@ -31,6 +31,7 @@ import 'reader_page_slide.dart';
 import 'reader_preferences.dart';
 import 'reader_preview_cache.dart';
 import 'reader_share_image.dart';
+import 'reader_session_exit.dart';
 import 'reader_shortcuts.dart';
 import 'reader_slider.dart';
 import 'reader_translation.dart';
@@ -280,6 +281,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _pageDetailRefreshPending = false;
   late final ReaderPageCache _pageCache = ReaderPageCache(
     readPage: widget.document.readPage,
+    readPageCancellable: widget.document.cancellablePageRead,
     pageCount: widget.document.pageCount,
     onEvicted: _readerImages.evict,
   );
@@ -482,7 +484,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Annotation? _draft;
   bool _savingCapture = false;
   bool _allowClose = false;
-  bool _leavingReader = false;
+  final _exit = ReaderSessionExit();
+  bool get _leavingReader => _exit.leaving;
   bool _continuousLastImageReady = false;
   bool get _volumeBusy => widget.volumeLoadingLabel != null;
   bool get _canChangeVolume =>
@@ -816,12 +819,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<void> _closeReader({VoidCallback? onClose}) async {
     if (_savingCapture || _leavingReader) return;
     final route = ModalRoute.of(context);
-    if (_volumeBusy) widget.onCancelVolume?.call();
-    if (_draft != null &&
-        !(await widget.confirmDiscardAnnotation?.call() ?? false)) {
-      return;
-    }
-    if (!mounted || route?.isCurrent == false) return;
+    final prepared = await _exit.prepare(
+      cancelVolume: () {
+        if (_volumeBusy) widget.onCancelVolume?.call();
+      },
+      confirmDiscard: _draft == null
+          ? null
+          : () async => await widget.confirmDiscardAnnotation?.call() ?? false,
+      stillCurrent: () =>
+          mounted && route?.isCurrent != false && !_savingCapture,
+    );
+    if (!prepared || !mounted) return;
     _pauseReadAheadForExit();
     if (_canCancelOpening) widget.onCancelOpening?.call();
     setState(() => _allowClose = true);
@@ -836,7 +844,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _pauseReadAheadForExit() {
-    _leavingReader = true;
+    _exit.markLeaving();
     _stopPageTurn();
     _updateReadAheadPause();
   }
@@ -1166,6 +1174,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _nativeEditorialDestination = 'editDocument';
   static const _annotationActionPrefix = 'annotation:';
   bool _editorialOpen = false;
+  bool _navigatorOpening = false;
 
   void _cancelTranslationSelection() {
     setState(() {
@@ -1494,6 +1503,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   Future<void> _openNavigator() async {
+    if (_navigatorOpening || _leavingReader || _volumeBusy) return;
+    final document = widget.document;
+    if (document.hasDeferredComicInfo) {
+      _navigatorOpening = true;
+      try {
+        await document.loadComicInfo();
+      } on SourceException {
+        // A revoked source must not open navigation for the old session.
+        return;
+      } finally {
+        _navigatorOpening = false;
+      }
+    }
+    if (!mounted ||
+        _leavingReader ||
+        _volumeBusy ||
+        !identical(widget.document, document)) {
+      return;
+    }
+    await _showNavigator();
+  }
+
+  Future<void> _showNavigator() async {
     final annotations =
         widget.navigatorAnnotations?.call() ?? _currentNavigatorAnnotations();
     final visiblePages = _pagesFor(_page).map(_pageIdAt).toSet();
@@ -4157,7 +4189,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _sourceHighlightTimer?.cancel();
     _cancelControlsHide();
     _clearRecentControlTap();
-    _leavingReader = true;
+    _exit.markLeaving();
     if (_canCancelOpening) widget.onCancelOpening?.call();
     _clearPageDetail();
     _releasePageTurn();
@@ -4173,7 +4205,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     // Source cleanup can fail synchronously or asynchronously. Keep it from
     // interrupting the widget tree's disposal, but retain the original error.
     unawaited(
-      Future<void>.sync(widget.document.close).catchError((
+      _exit.release(widget.document.close).catchError((
         Object error,
         StackTrace stack,
       ) {

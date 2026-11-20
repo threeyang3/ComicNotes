@@ -155,7 +155,11 @@ List<ComicChapter> _chapters(Object? chapters, List<ComicPage> pages) {
 }
 
 class _MangaTagDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument, EpubResourceDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument,
+        CancellableComicPageReads {
   _MangaTagDocument(this._inner, this.embeddedComicInfo);
 
   final ComicDocument _inner;
@@ -176,6 +180,9 @@ class _MangaTagDocument extends ComicDocument
   List<DocumentPage> get documentPages => _inner.documentPages;
   @override
   Future<Uint8List> readPage(int index) => _inner.readPage(index);
+  @override
+  CancellableComicPageRead? get cancellablePageRead =>
+      _inner.cancellablePageRead;
   @override
   bool get rightToLeft => _inner.prefersRightToLeft;
   @override

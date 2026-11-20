@@ -8,6 +8,8 @@ class SessionDocument
         ComicDocument,
         ComicPresentation,
         ComicInfoDocument,
+        DeferredComicInfoDocument,
+        CancellableComicPageReads,
         EpubResourceDocument {
   SessionDocument(this.inner, this.session);
   final ComicDocument inner;
@@ -19,6 +21,19 @@ class SessionDocument
       session.protect(() => inner.readEpubResource(path));
   @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
+  @override
+  Future<ComicInfo?> loadComicInfo() => session.protect(inner.loadComicInfo);
+  @override
+  bool get hasDeferredComicInfo => inner.hasDeferredComicInfo;
+  @override
+  CancellableComicPageRead? get cancellablePageRead {
+    final read = inner.cancellablePageRead;
+    return read == null
+        ? null
+        : (index, cancellation) =>
+              session.protect(() => read(index, cancellation));
+  }
+
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override

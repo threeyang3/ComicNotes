@@ -104,7 +104,8 @@ final class PersistentRangeCache {
 
   Future<void> _loadIndex() async {
     try {
-      await budget?.trim();
+      final shared = await budget?.filesIn(directory);
+      if (budget != null && shared == null) return;
       final type = await FileSystemEntity.type(
         directory.path,
         followLinks: false,
@@ -114,26 +115,18 @@ final class PersistentRangeCache {
       } else if (type != FileSystemEntityType.directory) {
         return;
       }
-      final found = <_DiskBlock>[];
-      await for (final entry in directory.list(followLinks: false)) {
-        if (entry is! File) continue;
-        final name = p.basename(entry.path);
-        if (name.startsWith('.part-')) {
-          await _removeIndexedFile(entry);
+      for (final (:file, :bytes, :touched)
+          in shared ?? await _readLocalIndex()) {
+        final name = p.basename(file.path);
+        final isBlock = _blockName.hasMatch(name);
+        if (name.startsWith('.part-') ||
+            (isBlock && (bytes <= 32 || bytes > maxBytes))) {
+          await _removeIndexedFile(file);
           continue;
         }
-        if (!_blockName.hasMatch(name)) continue;
-        final stat = await entry.stat();
-        if (stat.size <= 32 || stat.size > maxBytes) {
-          await _removeIndexedFile(entry);
-          continue;
-        }
-        found.add(_DiskBlock(name, stat.size, stat.modified));
-      }
-      found.sort((a, b) => a.touched.compareTo(b.touched));
-      for (final entry in found) {
-        _entries[entry.name] = entry;
-        _bytes += entry.size;
+        if (!isBlock) continue;
+        _entries[name] = _DiskBlock(name, bytes, touched);
+        _bytes += bytes;
       }
       await _evict(0, 0);
       _ready = true;
@@ -142,6 +135,20 @@ final class PersistentRangeCache {
       _entries.clear();
       _bytes = 0;
     }
+  }
+
+  Future<List<({File file, int bytes, DateTime touched})>>
+  _readLocalIndex() async {
+    final found = <({File file, int bytes, DateTime touched})>[];
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File) continue;
+      final name = p.basename(entry.path);
+      if (!name.startsWith('.part-') && !_blockName.hasMatch(name)) continue;
+      final stat = await entry.stat();
+      if (stat.type != FileSystemEntityType.file) continue;
+      found.add((file: entry, bytes: stat.size, touched: stat.modified));
+    }
+    return found..sort((a, b) => a.touched.compareTo(b.touched));
   }
 
   Future<Uint8List?> _read(String key, int block, int? expectedLength) async {
@@ -154,6 +161,16 @@ final class PersistentRangeCache {
     void Function()? release;
     var discard = false;
     try {
+      if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        _forget(name, entry);
+        return null;
+      }
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        discard = true;
+        return null;
+      }
       if (budget case final budget?) {
         release = await budget.protect(file);
         if (release == null) {
@@ -165,7 +182,15 @@ final class PersistentRangeCache {
         discard = true;
         return null;
       }
-      final bytes = await file.readAsBytes();
+      // A changed file must not turn a small indexed block into an
+      // unbounded allocation before its length and digest have been checked.
+      final input = await file.open();
+      final Uint8List bytes;
+      try {
+        bytes = await input.read(entry.size + 1);
+      } finally {
+        await input.close();
+      }
       if (bytes.length != entry.size) {
         discard = true;
         return null;
@@ -244,6 +269,12 @@ final class PersistentRangeCache {
       if (budget case final budget?) {
         reservation = await budget.reserve(directory, size);
         if (reservation == null) return;
+      } else if (await FileSystemEntity.type(
+            directory.path,
+            followLinks: false,
+          ) !=
+          FileSystemEntityType.directory) {
+        return;
       }
       final output = await temporary.open(mode: FileMode.write);
       try {
@@ -258,7 +289,10 @@ final class PersistentRangeCache {
     } on FileSystemException {
       // Cache persistence is best effort. Incomplete files never become hits.
     } finally {
-      await _removeFile(temporary);
+      if (await FileSystemEntity.type(directory.path, followLinks: false) ==
+          FileSystemEntityType.directory) {
+        await _removeFile(temporary);
+      }
       await reservation?.finish(published: published, staging: temporary);
     }
   }
@@ -279,8 +313,14 @@ final class PersistentRangeCache {
     }
   }
 
-  Future<bool> _removeIndexedFile(File file) =>
-      budget?.remove(file) ?? _removeFile(file);
+  Future<bool> _removeIndexedFile(File file) async {
+    if (budget case final budget?) return budget.remove(file);
+    if (await FileSystemEntity.type(directory.path, followLinks: false) !=
+        FileSystemEntityType.directory) {
+      return false;
+    }
+    return _removeFile(file);
+  }
 
   static Future<bool> _removeFile(File file) async {
     try {

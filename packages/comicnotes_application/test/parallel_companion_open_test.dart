@@ -10,6 +10,46 @@ import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  for (final scenario in ['complete', 'replace', 'close', 'detach']) {
+    test(
+      'reader request does not wait for companion discovery ($scenario)',
+      () async {
+        final source = _Remote(DocumentFormat.cbz)..gateCompanion = true;
+        final factory = _Factory();
+        final opener = _useCase(source, factory, DocumentFormat.cbz);
+        final opening = opener.openForReading(_id);
+        await factory.started.future;
+        factory.release.complete();
+        final document = await opening.timeout(const Duration(seconds: 2));
+        addTearDown(document.close);
+        await source.companionStarted.future;
+
+        expect(await document.readPage(0), [1, 2, 3]);
+        expect(source.companionFinished.isCompleted, isFalse);
+        expect(document.embeddedComicInfo?.writer, isNull);
+        switch (scenario) {
+          case 'close':
+            await document.close();
+          case 'detach':
+            opener.sources.unregister(source.id);
+          case 'replace':
+            source.archiveRevision = 'other';
+            source.releaseCompanion.complete();
+          default:
+            source.releaseCompanion.complete();
+        }
+        final info = await document.loadComicInfo().timeout(
+          const Duration(seconds: 2),
+        );
+        await source.companionFinished.future;
+        expect(info?.writer, scenario == 'complete' ? '侧车作者' : null);
+        if (scenario == 'close' || scenario == 'detach') {
+          expect(source.companionToken?.isCancelled, isTrue);
+        }
+      },
+    );
+  }
+
   for (final format in [DocumentFormat.cbz, DocumentFormat.epub]) {
     test(
       '$format companion lookup overlaps parsing but is not discarded',
@@ -169,8 +209,10 @@ class _Remote implements StorageSource, SiblingStorageSource {
   int lookups = 0;
   CancellationToken? companionToken;
   bool gateArchive = false, failArchive = false, gateCompanion = false;
+  String archiveRevision = 'original';
   final archiveStarted = Completer<void>();
   final releaseArchive = Completer<void>();
+  final companionStarted = Completer<void>();
   final releaseCompanion = Completer<void>();
   final companionFinished = Completer<void>();
   @override
@@ -188,7 +230,16 @@ class _Remote implements StorageSource, SiblingStorageSource {
   Future<SourceStat> stat(
     SourceLocator locator, {
     CancellationToken? cancellation,
-  }) => inner.stat(locator, cancellation: cancellation);
+  }) async {
+    final metadata = await inner.stat(locator, cancellation: cancellation);
+    return SourceStat(
+      locator: locator,
+      kind: metadata.kind,
+      size: metadata.size,
+      revision: locator == _locator ? archiveRevision : 'companion',
+    );
+  }
+
   @override
   Future<RandomAccessDataSource> openRandomAccess(
     SourceLocator locator, {
@@ -216,6 +267,7 @@ class _Remote implements StorageSource, SiblingStorageSource {
   }) async {
     lookups++;
     companionToken = cancellation;
+    companionStarted.complete();
     try {
       if (gateCompanion) await cancellation!.wait(releaseCompanion.future);
       return await inner.siblingWithSuffix(

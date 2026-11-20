@@ -19,6 +19,7 @@ class RemotePreparationController extends ChangeNotifier {
     required this.importer,
     required this.openRaw,
     this.openRawCancellable,
+    this.openReadyForReading,
     this.readMangaTagMetadata,
     this.openPreview,
     this.usage,
@@ -37,6 +38,11 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken? cancellation,
   })?
   openRawCancellable;
+  final Future<ComicDocument> Function(
+    DocumentId, {
+    CancellationToken? cancellation,
+  })?
+  openReadyForReading;
   final Future<ComicDocument?> Function(
     DocumentId, {
     CancellationToken? cancellation,
@@ -58,8 +64,11 @@ class RemotePreparationController extends ChangeNotifier {
   Future<ComicDocument> Function(DocumentId, CancellationToken?)?
   openCatalogDocument;
   late final StreamSubscription<void> _subscription;
-  final Map<DocumentId, ({DocumentReplicaId source, Future<void> done})>
-  _inFlight = {};
+  final _inFlight =
+      <
+        DocumentId,
+        ({DocumentReplicaId source, Future<void> ready, Future<void> done})
+      >{};
   final _lifetime = CancellationController();
   bool _disposed = false, _running = false;
   bool _windowHidden = false;
@@ -160,6 +169,7 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken? cancellation,
     DocumentReplica? sourceReplica,
     bool forReading = false,
+    bool deferCompanion = false,
   }) async {
     cancellation?.throwIfCancelled();
     final format = _entry(id)?.document.format;
@@ -167,7 +177,8 @@ class RemotePreparationController extends ChangeNotifier {
     if (_inFlight[id] case final pending?) {
       // Only the initiating operation controls a shared inspection.
       try {
-        await (cancellation?.wait(pending.done) ?? pending.done);
+        final joined = deferCompanion ? pending.ready : pending.done;
+        await (cancellation?.wait(joined) ?? joined);
         return null;
       } catch (_) {
         cancellation?.throwIfCancelled();
@@ -182,6 +193,8 @@ class RemotePreparationController extends ChangeNotifier {
     final replica = sourceReplica ?? entry.replica;
     if (replica == null) throw const OfflineException('sourceUnavailable');
     final operation = CancellationController();
+    final contentReady = Completer<void>();
+    contentReady.future.ignore();
     final stopOnCancel = cancellation?.onCancel(operation.cancel);
     final stopOnDispose = _lifetime.token.onCancel(operation.cancel);
     final pending = _inspect(
@@ -190,12 +203,26 @@ class RemotePreparationController extends ChangeNotifier {
       operation.token,
       forDownload: sourceReplica != null,
       forReading: forReading,
+      deferCompanion: deferCompanion,
+      onContentReady: contentReady.complete,
     );
     // Other callers may join the preparation, but the initiating reader alone
     // owns its open document. Joiners open their own handle after the commit.
-    final done = pending.then<void>((_) {});
+    final done = pending.then<void>(
+      (_) {
+        if (!contentReady.isCompleted) contentReady.complete();
+      },
+      onError: (Object error, StackTrace stack) {
+        if (!contentReady.isCompleted) contentReady.completeError(error, stack);
+        Error.throwWithStackTrace(error, stack);
+      },
+    );
     done.ignore();
-    _inFlight[id] = (source: replica.id, done: done);
+    _inFlight[id] = (
+      source: replica.id,
+      ready: contentReady.future,
+      done: done,
+    );
     _changed();
     var handedOff = false;
     try {
@@ -224,6 +251,8 @@ class RemotePreparationController extends ChangeNotifier {
     CancellationToken cancellation, {
     required bool forDownload,
     required bool forReading,
+    required bool deferCompanion,
+    required VoidCallback onContentReady,
   }) async {
     final id = entry.document.id;
     try {
@@ -259,7 +288,10 @@ class RemotePreparationController extends ChangeNotifier {
               bytes,
               expectedGeneration: coverGeneration!,
             );
-      if (forReading) {
+      final prepareReadableBody =
+          openReadyForReading != null &&
+          (!forDownload || replica.id == entry.replica?.id);
+      if (forReading || prepareReadableBody) {
         final prepared = await importer.prepareForReading(
           binding: SourceBinding(registry, source),
           entry: sourceEntry,
@@ -268,8 +300,22 @@ class RemotePreparationController extends ChangeNotifier {
           cancellation: cancellation,
           onCoverPrepared: onCoverPrepared,
           usage: usage,
+          deferCompanion: forReading ? deferCompanion : prepareReadableBody,
         );
-        return prepared.document;
+        onContentReady();
+        if (forReading) return prepared.document;
+        // Background remains bounded by its existing single preparation
+        // lane. A foreground join already has a verified catalog entry.
+        try {
+          await prepared.document.loadComicInfo();
+        } on SourceException {
+          // Optional metadata cannot turn a committed entry into a failure.
+        } finally {
+          try {
+            await prepared.document.close();
+          } catch (_) {}
+        }
+        return null;
       }
       await importer.execute(
         binding: SourceBinding(registry, source),
@@ -431,6 +477,7 @@ class RemotePreparationController extends ChangeNotifier {
     DocumentId id, {
     CancellationToken? cancellation,
     bool readMobiByPage = false,
+    bool deferCompanion = false,
   }) async {
     void check() {
       _lifetime.token.throwIfCancelled();
@@ -488,15 +535,19 @@ class RemotePreparationController extends ChangeNotifier {
       }
       check();
       if (document == null) {
+        final readReady = deferCompanion || readMobiByPage;
         document = await _prepare(
           id,
           cancellation: cancellation,
           forReading: true,
+          deferCompanion: readReady,
         );
         check();
         if (document == null) {
           final cancellable = openRawCancellable;
-          document = cancellation != null && cancellable != null
+          document = readReady && openReadyForReading != null
+              ? await openReadyForReading!(id, cancellation: cancellation)
+              : cancellation != null && cancellable != null
               ? await cancellable(id, cancellation: cancellation)
               : await openRaw(id);
         }

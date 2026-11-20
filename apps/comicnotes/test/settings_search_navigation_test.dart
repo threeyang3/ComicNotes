@@ -203,78 +203,81 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
-      final root = Directory.systemTemp.createTempSync(
-        'manjian-search-bookmark-',
-      );
-      addTearDown(() => root.deleteSync(recursive: true));
-      final file = '${root.path}/test.cbz';
-      File(file).writeAsBytesSync(remoteArchive(count: 3));
       const id = DocumentId('bookmark-comic');
       const seriesId = SeriesId('bookmark-series');
-      final original = (await tester.runAsync(
-        () => CbzDocument.open(file, id: id),
-      ))!;
-      addTearDown(original.close);
-      final savedPage = original.pageAt(2);
-      final catalog = MemoryLibraryCatalog([
-        LibraryEntry(
-          series: Series(id: seriesId, title: '查阅原作'),
-          publication: const Publication(
-            id: PublicationId('bookmark-volume'),
-            seriesId: seriesId,
-            title: '第 1 卷',
+      // Parse the same real CBZ bytes without mixing file-handle I/O into this
+      // fake-clock navigation test. File drain/close has its own tests.
+      final archive = RemoteFixture(remoteArchive(count: 3));
+      final original = await CbzDocument.openSource(
+        await archive.openRandomAccess(candidate.locator),
+        id: id,
+      );
+      try {
+        final savedPage = original.pageAt(2);
+        final catalog = MemoryLibraryCatalog([
+          LibraryEntry(
+            series: Series(id: seriesId, title: '查阅原作'),
+            publication: const Publication(
+              id: PublicationId('bookmark-volume'),
+              seriesId: seriesId,
+              title: '第 1 卷',
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 3,
+            ),
           ),
-          document: Document(id: id, format: DocumentFormat.cbz, pageCount: 3),
-        ),
-      ]);
-      final note = Annotation(
-        id: 'search-bookmark',
-        documentId: id,
-        pageId: savedPage.id,
-        pageIndex: savedPage.index,
-        kind: AnnotationKind.bookmark,
-        body: '',
-        title: '仅用于定位的书签',
-        createdAt: DateTime.utc(2026),
-        updatedAt: DateTime.utc(2026),
-      );
-      await tester.pumpWidget(
-        ComicNotesApp(
-          catalog: catalog,
-          annotationStore: MemoryAnnotationStore([note]),
-          openDocument: (_) async => original,
-        ),
-      );
-      await tester.pumpAndSettle();
-      await _searchShortcut(tester);
-      await tester.enterText(
-        find.byKey(const ValueKey('global-search-field')),
-        '仅用于定位',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('search-note-search-bookmark')),
-      );
-      final reader = find.byType(ComicReaderScreen);
-      for (var i = 0; i < 100 && reader.evaluate().isEmpty; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        ]);
+        final note = Annotation(
+          id: 'search-bookmark',
+          documentId: id,
+          pageId: savedPage.id,
+          pageIndex: savedPage.index,
+          kind: AnnotationKind.bookmark,
+          body: '',
+          title: '仅用于定位的书签',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
         );
-        await tester.pump(const Duration(milliseconds: 20));
+        await tester.pumpWidget(
+          ComicNotesApp(
+            catalog: catalog,
+            annotationStore: MemoryAnnotationStore([note]),
+            openDocument: (_) async => original,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _searchShortcut(tester);
+        await tester.enterText(
+          find.byKey(const ValueKey('global-search-field')),
+          '仅用于定位',
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('search-note-search-bookmark')),
+        );
+        final reader = find.byType(ComicReaderScreen);
+        for (var i = 0; i < 100 && reader.evaluate().isEmpty; i++) {
+          await tester.pump(const Duration(milliseconds: 20));
+        }
+        expect(
+          reader,
+          findsOneWidget,
+          reason: tester
+              .widgetList<Text>(find.byType(Text))
+              .map((text) => text.data)
+              .whereType<String>()
+              .join('\n'),
+        );
+        expect(tester.widget<ComicReaderScreen>(reader).initialPage, 2);
+        expect(find.byType(NoteComposer), findsNothing);
+        expect(catalog.browseDocument(id)!.progress, isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await original.close();
       }
-      expect(
-        reader,
-        findsOneWidget,
-        reason: tester
-            .widgetList<Text>(find.byType(Text))
-            .map((text) => text.data)
-            .whereType<String>()
-            .join('\n'),
-      );
-      expect(tester.widget<ComicReaderScreen>(reader).initialPage, 2);
-      expect(find.byType(NoteComposer), findsNothing);
-      expect(catalog.browseDocument(id)!.progress, isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
+      expect(archive.closes, 1);
     },
   );
 

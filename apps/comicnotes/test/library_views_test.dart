@@ -60,6 +60,23 @@ void main() {
         ),
       ),
     );
+    // A complete related file lets the fixture also exercise document writes
+    // made by background metadata preparation.
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: const SeriesId('unrelated-detail'), title: '后台作品'),
+        publication: const Publication(
+          id: PublicationId('unrelated-volume'),
+          seriesId: SeriesId('unrelated-detail'),
+          title: '第一卷',
+        ),
+        document: Document(
+          id: const DocumentId('unrelated-file'),
+          format: DocumentFormat.cbz,
+          pageCount: 5,
+        ),
+      ),
+    );
     await tester.pumpWidget(
       ComicNotesApp(
         catalog: catalog,
@@ -74,10 +91,26 @@ void main() {
     expect(initial, 1);
 
     for (final layout in SeriesVolumeCaptionLayout.values) {
+      db.execute('UPDATE documents SET title=? WHERE id=?', [
+        '后台更新 ${layout.name}',
+        'unrelated-file',
+      ]);
       preparations.schedule();
       preferences.setSeriesVolumeCaptionLayout(layout);
       await tester.pumpAndSettle();
     }
+    expect(catalog.summaryQueries, initial);
+
+    db.execute('BEGIN');
+    db.execute('UPDATE series SET title=? WHERE id=?', [
+      '回滚名称',
+      series.id.value,
+    ]);
+    preparations.schedule();
+    await tester.pumpAndSettle();
+    db.execute('ROLLBACK');
+    await tester.pumpAndSettle();
+    expect(find.text('回滚名称'), findsNothing);
     expect(catalog.summaryQueries, initial);
 
     db.execute('BEGIN');

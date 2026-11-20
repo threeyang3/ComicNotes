@@ -154,6 +154,13 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       cache,
       extension: 'pdf',
       expectedFingerprint: expectedFingerprint,
+      copyPdf: (file, size) => VerifiedRemotePdfCopy.write(
+        file,
+        source,
+        size: size,
+        expectedFingerprint: expectedFingerprint,
+      ),
+      openPdfCopy: (copy) => copy.open(id: id, pageMap: pageMap),
       open: (file) async => PdfComicDocument.open(
         await LocalFileDataSource.open(file.path),
         id: id,
@@ -169,6 +176,8 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     required String extension,
     required String? expectedFingerprint,
     required Future<ComicDocument> Function(File) open,
+    Future<VerifiedRemotePdfCopy> Function(File, int)? copyPdf,
+    Future<ComicDocument> Function(VerifiedRemotePdfCopy)? openPdfCopy,
   }) async {
     void Function()? releaseActivity, releaseFile;
     Directory? staging;
@@ -214,32 +223,42 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           final file = stagedFile = File(
             p.join(staging.path, 'document.$extension'),
           );
-          await _copyRemote(source, file, size);
-          if (extension == 'pdf') {
-            final received = (await sha256.bind(file.openRead()).first)
-                .toString();
-            if (expectedFingerprint != '$prefix$received') {
-              throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
-            }
-          }
-          final checked = await open(file);
+          final verifiedPdf = await copyPdf?.call(file, size);
+          if (verifiedPdf == null) await _copyRemote(source, file, size);
           if (!cacheable) {
-            document = checked;
+            document = verifiedPdf == null
+                ? await open(file)
+                : await openPdfCopy!(verifiedPdf);
             keepStaging = true;
           } else {
-            final fingerprint = checked.fingerprint.substring(prefix.length);
-            await checked.close();
+            final String fingerprint;
+            if (verifiedPdf != null) {
+              fingerprint = hash!;
+            } else {
+              final checked = await open(file);
+              fingerprint = checked.fingerprint.substring(prefix.length);
+              await checked.close();
+            }
             final target = File(p.join(cache.path, '$fingerprint.$extension'));
             releaseFile = await budget?.protect(target);
             if (releaseFile == null &&
                 (budget != null || !await target.exists())) {
-              await file.rename(target.path);
+              if (verifiedPdf == null) {
+                await file.rename(target.path);
+              } else {
+                await verifiedPdf.publish(target.path);
+              }
               releaseFile = await reservation?.finish(
                 published: target,
                 holdPublished: true,
               );
+              document = verifiedPdf == null
+                  ? await open(target)
+                  : await openPdfCopy!(verifiedPdf);
+            } else {
+              // A contender's cached file has no proof from this transfer.
+              document = await open(target);
             }
-            document = await open(target);
           }
         }
       } finally {

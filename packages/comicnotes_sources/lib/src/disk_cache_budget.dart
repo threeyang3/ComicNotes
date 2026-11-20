@@ -34,6 +34,21 @@ final class DiskCacheBudget {
     if (await _initialize()) await _evict();
   });
 
+  /// Reuse recovered metadata for a cache with its own entry limit.
+  /// Results are in eviction order and omit files removed by the shared budget.
+  Future<List<({File file, int bytes, DateTime touched})>?> filesIn(
+    Directory directory,
+  ) => _serialize(() async {
+    final path = _path(directory);
+    if (!await _initialize() || !await _safeParent(path)) return null;
+    await _evict();
+    return [
+      for (final MapEntry(key: file, :value) in _entries.entries)
+        if (p.dirname(file) == path)
+          (file: File(file), bytes: value.bytes, touched: value.touched),
+    ];
+  });
+
   Future<void Function()?> protect(File file) => _serialize(() async {
     if (!await _initialize()) return null;
     final path = _path(file);
@@ -43,6 +58,12 @@ final class DiskCacheBudget {
     final now = DateTime.now();
     entry.touched = now;
     if (now.difference(entry.persisted) > const Duration(minutes: 1)) {
+      if (!await _safeParent(p.dirname(path)) ||
+          await FileSystemEntity.type(path, followLinks: false) !=
+              FileSystemEntityType.file) {
+        _forget(path);
+        return null;
+      }
       entry.persisted = now;
       try {
         await file.setLastModified(now);

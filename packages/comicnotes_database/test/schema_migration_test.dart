@@ -65,7 +65,7 @@ void main() {
 
     migrateComicNotesDatabase(db);
 
-    expect(db.userVersion, 41);
+    expect(db.userVersion, comicNotesSchemaVersion);
     expect(store.allVersions().map((value) => value.key), versions);
     expect(store.hasPendingReadingTime, isFalse);
     expect(db.select('PRAGMA foreign_key_check'), isEmpty);

@@ -148,6 +148,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
 
 import 'series_detail_screen.dart';
+import 'series_detail_snapshot.dart';
 import 'library_browse_controls.dart';
 import 'library_series_views.dart';
 import 'series_volume_sort.dart';
@@ -3073,37 +3074,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     unawaited(backgroundLoaded);
     final catalog = _catalog;
-    final seriesId = summary.series.id;
-    final catalogChanges = ValueNotifier(0);
-    final observer = catalog is SqliteLibraryCatalog
-        ? catalog.observeBrowseChanges(() => catalogChanges.value++)
-        : null;
-    SeriesSummary? cachedSummary;
-    int? cachedRevision;
-
-    SeriesSummary readFullSummary() {
-      if (observer?.transactionActive == true) {
-        observer!.requestNotificationAfterTransaction();
-        return cachedSummary ?? summary;
-      }
-      final revision = observer?.entriesRevision;
-      if (revision != null && cachedRevision == revision) return cachedSummary!;
-      final summaries = catalog is SqliteLibraryCatalog
-          ? summarizeSeries(catalog.summariesForSeries(seriesId))
-          : catalog.seriesSummaries;
-      final current =
-          summaries
-              .where((series) => series.series.id == seriesId)
-              .firstOrNull ??
-          SeriesSummary(
-            series: catalog.findSeries(seriesId) ?? summary.series,
-            publications: const [],
-            documents: const [],
-          );
-      cachedSummary = current;
-      cachedRevision = revision;
-      return current;
-    }
+    final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
 
     _cancelReaderOpening();
     final route = PageRouteBuilder<_SeriesReadingTarget>(
@@ -3116,21 +3087,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             widget.sources?.discovery,
             _storageRevision,
             _appPreferences,
-            catalogChanges,
+            snapshot,
           ]),
           builder: (context, _) {
-            final fullSummary = readFullSummary();
-            final storage = LibraryStorage(
-              fullSummary.documents,
-              offline: widget.offline,
-            );
-            if (catalog is SqliteLibraryCatalog) {
-              storage.remote.addAll(
-                catalog.documentsWithRemoteReferences(
-                  storage.imported.difference(storage.remote),
-                ),
-              );
-            }
+            final (summary: fullSummary, :storage) = snapshot.read();
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
@@ -3594,8 +3554,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       selected = await Navigator.of(context).push(route);
     } finally {
-      observer?.dispose();
-      catalogChanges.dispose();
+      snapshot.dispose();
       backgroundClosed = true;
       backgroundSelection.dispose();
       unawaited(backgrounds?.dispose());
