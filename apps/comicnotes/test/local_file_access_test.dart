@@ -42,6 +42,7 @@ void main() {
         events.add('open:${selection.lease}');
         if (selection.lease == 'cold') await first.future;
         events.add('done:${selection.lease}');
+        return null;
       });
       await started;
       // Registration must finish while the cold file's reader is still open,

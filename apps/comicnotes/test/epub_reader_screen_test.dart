@@ -806,6 +806,66 @@ void main() {
     expect(disposals, 1);
   });
 
+  testWidgets('temporary text EPUB can turn pages without saving a resume', (
+    tester,
+  ) async {
+    final source = _GatedZipSource(_textEpub());
+    final catalog = MemoryLibraryCatalog();
+    final preferences = ReaderPreferencesStore()..rememberLastRead('saved');
+    addTearDown(preferences.dispose);
+    final launcher = ReaderLauncher(
+      catalog: catalog,
+      annotationStore: MemoryAnnotationStore(),
+      openDocument: (_) async => throw StateError('Unexpected library read'),
+      preferences: preferences,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => launcher.openTemporaryLocal(
+                context,
+                '/external/临时小说.epub',
+                openSource: () async => source,
+              ),
+              child: const Text('打开文字 EPUB'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开文字 EPUB'));
+    final screen = find.byType(EpubReaderScreen);
+    for (var frame = 0; frame < 120 && screen.evaluate().isEmpty; frame++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    final reader = tester.widget<EpubReaderScreen>(screen);
+    final surface = tester.widget<NativeEpubView>(find.byType(NativeEpubView));
+    expect(reader.lookupOnly, isFalse);
+    expect(reader.stateStore, isNull);
+    expect(reader.onContinueReading, isNull);
+    expect(reader.lightNovels, isNull);
+    surface.onReady!();
+    surface.onLocation!(_second.toJson());
+    await tester.pumpAndSettle();
+    expect(
+      preferences.epub.locationFor(
+        reader.document.id.value,
+        reader.document.fingerprint,
+      ),
+      isNull,
+    );
+    expect(preferences.lastReadDocumentId, 'saved');
+    expect(catalog.entries, isEmpty);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(source.closes, 1);
+  });
+
   testWidgets('launcher routes remote text EPUB without decoding image pages', (
     tester,
   ) async {

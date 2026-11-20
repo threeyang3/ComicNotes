@@ -16,6 +16,157 @@ import 'package:path/path.dart' as p;
 import '../sources/source_errors.dart';
 import 'import_title.dart';
 import 'local_comic_import.dart';
+import 'volume_display_name.dart';
+
+enum LocalOpenMode { readOnly, importAndRead }
+
+Future<LocalOpenMode?> chooseLocalOpenMode(
+  BuildContext context, {
+  required String path,
+}) => showDialog<LocalOpenMode>(
+  context: context,
+  builder: (context) => CNDialog(
+    key: const ValueKey('local-open-mode'),
+    title: const Text('打开本地漫画'),
+    maxWidth: 460,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(p.basename(path), maxLines: 2, overflow: TextOverflow.ellipsis),
+        const SizedBox(height: 10),
+        Text(
+          '仅打开阅读会开启临时会话，不加入书库或记录阅读历史。加入书库后可保留进度和笔记。',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('取消'),
+      ),
+      TextButton(
+        onPressed: () => Navigator.pop(context, LocalOpenMode.readOnly),
+        child: const Text('仅打开阅读'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context, LocalOpenMode.importAndRead),
+        child: const Text('加入书库并阅读'),
+      ),
+    ],
+  ),
+);
+
+Future<LocalDuplicateDecision?> reviewLocalDuplicate(
+  BuildContext context,
+  LocalDuplicateReview review, {
+  required bool readAfterImport,
+}) {
+  final exact = review.matches
+      .where((match) => match.kind == LocalDuplicateKind.identical)
+      .toList();
+  final matches = exact.isEmpty ? review.matches : exact;
+  var selected = matches.first;
+  return showDialog<LocalDuplicateDecision>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, update) {
+        final entry = selected.entry;
+        final reuse =
+            selected.canOpenExisting &&
+            selected.kind != LocalDuplicateKind.sameSeries;
+        final importInto =
+            selected.kind != LocalDuplicateKind.identical ||
+            !selected.canOpenExisting;
+        return CNDialog(
+          title: Text(exact.isEmpty ? '可能重复或属于已有系列' : '书库中已有相同文件'),
+          maxWidth: 600,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                p.basename(review.path),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '识别为 ${ImportTitle.displayName(review.title.series, review.title.publication, review.title.number)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              for (final match in matches)
+                ListTile(
+                  dense: true,
+                  selected: identical(match, selected),
+                  leading: Icon(
+                    identical(match, selected)
+                        ? CupertinoIcons.check_mark_circled_solid
+                        : CupertinoIcons.circle,
+                  ),
+                  title: Text(
+                    volumeDisplayName(
+                      match.entry,
+                      includeSeries: true,
+                      includeVolumeTitle: true,
+                    ),
+                  ),
+                  subtitle: Text(
+                    [
+                      _duplicateReason(match.kind),
+                      ?match.entry.edition,
+                      ?match.entry.document.originalFilename,
+                    ].join(' · '),
+                  ),
+                  onTap: () => update(() => selected = match),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            if (exact.isEmpty)
+              TextButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  const LocalDuplicateDecision.importAsNew(),
+                ),
+                child: const Text('按识别结果导入'),
+              ),
+            if (reuse)
+              (importInto ? TextButton.new : FilledButton.new)(
+                onPressed: () => Navigator.pop(
+                  context,
+                  LocalDuplicateDecision.openExisting(entry.document.id),
+                ),
+                child: Text(readAfterImport ? '阅读书库文件' : '使用书库文件'),
+              ),
+            if (importInto)
+              FilledButton(
+                onPressed: () => Navigator.pop(
+                  context,
+                  LocalDuplicateDecision.importInto(entry.series.id),
+                ),
+                child: const Text('加入此系列'),
+              ),
+          ],
+        );
+      },
+    ),
+  );
+}
+
+String _duplicateReason(LocalDuplicateKind kind) => switch (kind) {
+  LocalDuplicateKind.identical => '文件相同',
+  LocalDuplicateKind.samePages => '页面内容相同',
+  LocalDuplicateKind.sameVolume => '同系列、同卷号',
+  LocalDuplicateKind.sameFilename => '文件名相同',
+  LocalDuplicateKind.sameSeries => '系列名称匹配',
+};
 
 Future<LocalImportMode?> chooseLocalImportMode(
   BuildContext context, {

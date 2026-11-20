@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 
 import '../../platform/ipad_original_files.dart';
 import '../covers/cover_cache.dart';
+import '../discovery/series_metadata.dart' show SeriesMetadata;
 import '../documents/document_capabilities.dart';
 import '../documents/local_document_factory.dart';
 import '../editorial/editorial_session.dart'
@@ -19,7 +20,10 @@ import 'edition_tags.dart'
     show editionDirectoriesForFilePath, editionWithDirectoryHints;
 import 'epub_import_title.dart';
 import 'import_title.dart';
+import 'local_import_series.dart';
+import 'publication_names.dart' show originalVolumeFilename;
 import 'series_chapter_loader.dart' show chapterCacheEntry;
+import 'volume_display_name.dart' show volumeNumber;
 
 const localComicExtensions = {'cbz', 'epub', 'pdf', 'mobi'};
 
@@ -148,6 +152,55 @@ class LocalComicImportResult {
   final bool existing;
 }
 
+enum LocalDuplicateKind {
+  identical,
+  samePages,
+  sameVolume,
+  sameFilename,
+  sameSeries,
+}
+
+class LocalDuplicateMatch {
+  const LocalDuplicateMatch({
+    required this.entry,
+    required this.kind,
+    required this.canOpenExisting,
+  });
+
+  final LibraryEntry entry;
+  final LocalDuplicateKind kind;
+  final bool canOpenExisting;
+}
+
+class LocalDuplicateReview {
+  const LocalDuplicateReview({
+    required this.path,
+    required this.title,
+    required this.matches,
+  });
+
+  final String path;
+  final ImportTitle title;
+  final List<LocalDuplicateMatch> matches;
+}
+
+class LocalDuplicateDecision {
+  const LocalDuplicateDecision.openExisting(DocumentId id)
+    : documentId = id,
+      seriesId = null;
+
+  const LocalDuplicateDecision.importInto(SeriesId id)
+    : documentId = null,
+      seriesId = id;
+
+  const LocalDuplicateDecision.importAsNew()
+    : documentId = null,
+      seriesId = null;
+
+  final DocumentId? documentId;
+  final SeriesId? seriesId;
+}
+
 typedef _ContentIdentity = (DocumentFormat, String, int);
 
 /// A batch owns one importer, one path index, and at most one open document.
@@ -166,7 +219,13 @@ class LocalComicImporter {
     this.replicaStore,
     this.originalFiles = const IPadOriginalFiles(),
     this.temporarySources = false,
-  }) {
+    SeriesMetadata? Function(SeriesId)? seriesMetadata,
+    Future<List<SeriesMetadata>> Function(String)? lookupSeriesMetadata,
+  }) : _series = LocalImportSeries(
+         seriesMetadata: seriesMetadata,
+         lookupSeriesMetadata: lookupSeriesMetadata,
+       ) {
+    final seenSeries = <SeriesId>{};
     for (final entry in catalog.browseEntries) {
       for (final path in entry.originLocations) {
         if (p.isAbsolute(path)) {
@@ -179,7 +238,7 @@ class LocalComicImporter {
         knownPaths[normalizedLocalComicPath(replica.location)] =
             entry.document.id;
       }
-      _series[_seriesNameKey(entry.series.title)] = entry.series;
+      if (seenSeries.add(entry.series.id)) _series.remember(entry.series);
       if (temporarySources) _indexContent(entry.document);
     }
   }
@@ -199,11 +258,13 @@ class LocalComicImporter {
   final bool temporarySources;
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
-  final _series = <String, Series>{};
+  final LocalImportSeries _series;
   final _content = <_ContentIdentity, Set<DocumentId>>{};
 
-  bool isKnownSeries(String title) =>
-      _series.containsKey(_seriesNameKey(title));
+  bool isKnownSeries(String title) => _series.isKnown(title);
+
+  Series? _findSeries(SeriesId? id) =>
+      id == null ? null : catalog.findSeries(id);
 
   ImportTitle titleForPath(String path) => temporarySources
       ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
@@ -282,6 +343,108 @@ class LocalComicImporter {
         .add(document.id);
   }
 
+  Iterable<DocumentReplica> _localReplicas(LibraryEntry entry) =>
+      (replicaStore?.replicasForDocument(entry.document.id) ?? [?entry.replica])
+          .where(
+            (replica) =>
+                replica.sourceId == const SourceId('local') &&
+                replica.availability == DocumentAvailability.available,
+          );
+
+  Future<List<LocalDuplicateMatch>> _duplicateMatches({
+    required String origin,
+    required String incoming,
+    required _ContentIdentity identity,
+    required Set<SeriesId> series,
+    required ImportTitle title,
+    required DocumentId? known,
+    CancellationToken? cancellation,
+  }) async {
+    final (format, fingerprint, pageCount) = identity;
+    final filename = p.basename(origin).toLowerCase();
+    final distinctiveFilename = ImportTitle.hasSeriesName(filename);
+    final matches = <LocalDuplicateMatch>[];
+    final ambiguousSeries = <SeriesId, LibraryEntry>{};
+    final representedSeries = <SeriesId>{};
+    final comparison = _LocalArchiveComparison(
+      incoming: incoming,
+      originals: originalFiles,
+      cancellation: cancellation,
+    );
+    for (final entry in catalog.browseEntries) {
+      cancellation?.throwIfCancelled();
+      final document = entry.document;
+      final sameSeries = series.contains(entry.series.id);
+      final samePages =
+          document.format == format &&
+          document.fingerprint == fingerprint &&
+          document.pageCount == pageCount;
+      final matchingFilename =
+          originalVolumeFilename(entry)?.toLowerCase() == filename;
+      final sameFilename =
+          document.id == known ||
+          (matchingFilename && (sameSeries || distinctiveFilename));
+      final sameVolume =
+          sameSeries &&
+          switch ((title.number, volumeNumber(entry))) {
+            (final int incomingNumber, final int existingNumber) =>
+              incomingNumber == existingNumber,
+            (null, null) =>
+              title.publication.trim().toLowerCase() ==
+                  entry.publication.title.trim().toLowerCase(),
+            _ => false,
+          };
+      final possibleLegacyCopy =
+          matchingFilename && document.fingerprint == null;
+      if (!samePages && !sameFilename && !sameVolume && !possibleLegacyCopy) {
+        if (sameSeries && series.length > 1) {
+          ambiguousSeries.putIfAbsent(entry.series.id, () => entry);
+        }
+        continue;
+      }
+      var identical =
+          samePages && fingerprint.startsWith('${format.name}-sha256:');
+      if (!identical &&
+          document.format == format &&
+          (samePages || possibleLegacyCopy)) {
+        for (final replica in _localReplicas(entry)) {
+          if (await comparison.matches(replica.locator)) {
+            identical = true;
+            break;
+          }
+        }
+      }
+      if (!identical && !samePages && !sameVolume && !sameFilename) continue;
+      matches.add(
+        LocalDuplicateMatch(
+          entry: entry,
+          kind: identical
+              ? LocalDuplicateKind.identical
+              : samePages
+              ? LocalDuplicateKind.samePages
+              : sameVolume
+              ? LocalDuplicateKind.sameVolume
+              : LocalDuplicateKind.sameFilename,
+          canOpenExisting: await isReadable(document.id),
+        ),
+      );
+      representedSeries.add(entry.series.id);
+    }
+    for (final entry in ambiguousSeries.values) {
+      if (representedSeries.add(entry.series.id)) {
+        matches.add(
+          LocalDuplicateMatch(
+            entry: entry,
+            kind: LocalDuplicateKind.sameSeries,
+            canOpenExisting: false,
+          ),
+        );
+      }
+    }
+    matches.sort((a, b) => a.kind.index.compareTo(b.kind.index));
+    return matches;
+  }
+
   Future<LibraryEntry?> _identicalManagedCopy(
     _ContentIdentity identity,
     String importedPath,
@@ -289,36 +452,19 @@ class LocalComicImporter {
   ) async {
     final candidates = _content[identity];
     if (candidates == null) return null;
-    final source = File(importedPath);
-    final length = await source.length();
-    Digest? digest;
+    final comparison = _LocalArchiveComparison(
+      incoming: importedPath,
+      originals: originalFiles,
+      cancellation: cancellation,
+    );
     for (final id in candidates) {
       final entry = catalog.browseDocument(id);
       if (entry == null || entry.isSyncedOnly) continue;
-      final replicas =
-          replicaStore?.replicasForDocument(id) ?? [?entry.replica];
-      for (final replica in replicas) {
-        cancellation?.throwIfCancelled();
-        if (replica.sourceId != const SourceId('local') ||
-            replica.kind != DocumentReplicaKind.managedLocal ||
-            replica.availability != DocumentAvailability.available) {
-          continue;
-        }
-        final existing = File(replica.location);
-        try {
-          if (await existing.length() != length) continue;
-        } on FileSystemException {
-          continue;
-        }
+      for (final replica in _localReplicas(entry)) {
         // Page fingerprints can match archives with different embedded metadata.
-        digest ??= await sha256.bind(source.openRead()).first;
-        cancellation?.throwIfCancelled();
-        try {
-          if (await sha256.bind(existing.openRead()).first == digest) {
-            return entry;
-          }
-        } on FileSystemException {
-          // An unreadable managed file cannot substitute for the received one.
+        if (replica.kind == DocumentReplicaKind.managedLocal &&
+            await comparison.matches(replica.locator)) {
+          return entry;
         }
       }
     }
@@ -371,16 +517,25 @@ class LocalComicImporter {
     CancellationToken? cancellation,
     LocalImportMode mode = LocalImportMode.copy,
     String? selectionLease,
+    Future<LocalDuplicateDecision?> Function(LocalDuplicateReview)?
+    reviewDuplicate,
   }) async {
     cancellation?.throwIfCancelled();
     final origin = normalizedLocalComicPath(selectedPath);
     final known = knownPaths[origin];
     if (reattachTo == null && known != null) {
       final existing = catalog.browseDocument(known);
-      if (existing != null && await isReadable(known, mode: mode)) {
-        return LocalComicImportResult(existing, existing: true);
+      if (reviewDuplicate == null || temporarySources) {
+        if (existing != null && await isReadable(known, mode: mode)) {
+          return LocalComicImportResult(existing, existing: true);
+        }
+        reattachTo = known;
+      } else if (existing != null &&
+          !await isReadable(known, mode: mode) &&
+          await isReadable(known)) {
+        // Changing how an imported file is stored keeps its library identity.
+        reattachTo = known;
       }
-      reattachTo = known;
     }
     final format = LocalDocumentFactory.formatForPath(origin);
     capabilities.requireSupported(format);
@@ -483,36 +638,58 @@ class LocalComicImporter {
                 ) ??
                 filenameGuess
           : filenameGuess;
-      final seriesTitle = manualSeries
-          ? hint.series
-          : info?.series?.trim().isNotEmpty == true
+      final embeddedTitle = info?.title;
+      final embedded =
+          !reflowableEpub &&
+              !manualSeries &&
+              embeddedTitle != null &&
+              ImportTitle.hasSeriesName(embeddedTitle)
+          ? ImportTitle.parse(embeddedTitle, isKnownSeries: isKnownSeries)
+          : null;
+      final sourceSeries =
+          !manualSeries && (info?.series?.trim().isNotEmpty ?? false)
           ? info!.series!.trim()
-          : guessed.series;
-      final exactKey = _seriesNameKey(seriesTitle);
-      final indexedComicSeries = _series[exactKey];
-      final oldSeries = resolveEpubSeries != null
-          ? resolveEpubSeries(seriesTitle)
-          : indexedComicSeries == null
-          ? null
-          : catalog.findSeries(indexedComicSeries.id);
-      final matchedTitleVariant =
-          resolveEpubSeries != null &&
-          oldSeries != null &&
-          _seriesNameKey(oldSeries.title) != exactKey;
-      final series =
-          oldSeries ??
-          Series(
-            id: SeriesId(generateUuidV4()),
-            title: seriesTitle,
-            author: author,
-            originalTitle: info?.originalTitle,
-          );
+          : null;
+      final seriesTitle = manualSeries
+          ? filenameGuess.series
+          : sourceSeries ??
+                (embedded?.number == null ? null : embedded?.series) ??
+                guessed.series;
       final embeddedNumber = int.tryParse(info?.number ?? '');
       final number = manualTitles
-          ? hint.number
+          ? filenameGuess.number
           : embeddedNumber != null && embeddedNumber >= 0
           ? embeddedNumber
-          : guessed.number;
+          : embedded?.number ?? guessed.number;
+      final Set<SeriesId> seriesMatches;
+      if (reattachTo != null) {
+        seriesMatches = {};
+      } else if (resolveEpubSeries != null) {
+        // Text EPUB retains the unique same-author match from the library.
+        seriesMatches = {?resolveEpubSeries(seriesTitle)?.id};
+      } else {
+        final candidates = await _series.match(
+          info: info,
+          embeddedTitle: embedded,
+          filename: guessed,
+          manual: manualSeries,
+        );
+        seriesMatches = {...candidates};
+        final incomingAuthor = _authorCredits(author);
+        if (!manualSeries && incomingAuthor.isNotEmpty) {
+          seriesMatches.removeWhere((id) {
+            final existingAuthor = _authorCredits(
+              catalog.findSeries(id)?.author,
+            );
+            return existingAuthor.isNotEmpty &&
+                !_sameAuthorCredits(incomingAuthor, existingAuthor);
+          });
+        }
+      }
+      cancellation?.throwIfCancelled();
+      var series = reattachTo == null
+          ? _findSeries(seriesMatches.singleOrNull)
+          : catalog.browseDocument(reattachTo)?.series;
       final sourceEdition = info?.edition?.trim();
       final hasSourceEdition =
           sourceEdition != null &&
@@ -524,54 +701,191 @@ class LocalComicImporter {
           : hasSourceEdition || hasSourcePublisher
           ? guessed.withEdition(null).publication
           : guessed.publication;
-      final title = manualTitles
-          ? ImportTitle.publicationTitle(
-              hint.publication,
-              series: seriesTitle,
-              number: number,
-              fallback: fallback,
-            )
-          : sourceVolumeTitle(
-              info,
-              series: seriesTitle,
-              guessed: guessed,
-              number: number,
-              fallback: fallback,
-            );
       final now = DateTime.now().toUtc();
-      final edition = editionWithDirectoryHints(
-        hasSourceEdition ? sourceEdition : null,
-        directories: temporarySources
-            ? const []
-            : editionDirectoriesForFilePath(origin),
-        fileName: fileName,
-        publisher: info?.publisher,
-        translator: info?.translator,
-      );
+      final edition =
+          editionWithDirectoryHints(
+            hasSourceEdition ? sourceEdition : null,
+            directories: temporarySources
+                ? const []
+                : editionDirectoriesForFilePath(origin),
+            fileName: fileName,
+            publisher: info?.publisher,
+            translator: info?.translator,
+          ) ??
+          (!hasSourceEdition && !hasSourcePublisher ? guessed.edition : null) ??
+          _editionFromLanguage(info?.languageIso, format);
+      String volumeTitle(Series? target) {
+        if (manualTitles) {
+          return ImportTitle.publicationTitle(
+            filenameGuess.publication,
+            series: seriesTitle,
+            number: number,
+            fallback: fallback,
+          );
+        }
+        if (reflowableEpub) {
+          return sourceVolumeTitle(
+            info,
+            series: seriesTitle,
+            guessed: guessed,
+            number: number,
+            fallback: fallback,
+          );
+        }
+        final targetNames = target == null
+            ? const <String>[]
+            : _series.namesFor(target.id);
+        final names = {
+          ?sourceSeries,
+          ...targetNames,
+          seriesTitle,
+          guessed.series,
+        }.toList()..sort((a, b) => b.length.compareTo(a.length));
+        final input = info?.title ?? fallback;
+        final resolvedFallback =
+            number == null &&
+                target != null &&
+                targetNames.any(
+                  (name) =>
+                      name.trim().toLowerCase() == input.trim().toLowerCase() ||
+                      name.trim().toLowerCase() ==
+                          fallback.trim().toLowerCase(),
+                )
+            ? target.title
+            : fallback;
+        final bareTitle = ImportTitle.publicationTitle(
+          input,
+          series: '',
+          number: number,
+          fallback: resolvedFallback,
+        );
+        final prefix = names
+            .where(
+              (name) =>
+                  ImportTitle.publicationTitle(
+                    input,
+                    series: name,
+                    number: number,
+                    fallback: resolvedFallback,
+                  ) !=
+                  bareTitle,
+            )
+            .firstOrNull;
+        return sourceVolumeTitle(
+          info,
+          series: prefix ?? seriesTitle,
+          guessed: guessed,
+          number: number,
+          fallback: resolvedFallback,
+        );
+      }
+
+      var reviewed = false;
+      if (reviewDuplicate != null && reattachTo == null && !temporarySources) {
+        final identity = (format, fingerprint, pageCount);
+        final title = ImportTitle(
+          series?.title ?? seriesTitle,
+          volumeTitle(series),
+          number,
+          edition,
+        );
+        final matches = await _duplicateMatches(
+          origin: origin,
+          incoming: imported.replicaLocation,
+          identity: identity,
+          series: seriesMatches,
+          title: title,
+          known: known,
+          cancellation: cancellation,
+        );
+        if (matches.isNotEmpty) {
+          final decision = await reviewDuplicate(
+            LocalDuplicateReview(
+              path: origin,
+              title: title,
+              matches: List.unmodifiable(matches),
+            ),
+          );
+          cancellation?.throwIfCancelled();
+          if (decision == null) {
+            throw const SourceException(
+              kind: SourceErrorKind.cancelled,
+              message: 'Operation cancelled',
+              retryable: false,
+            );
+          }
+          reviewed = true;
+          if (decision.documentId case final documentId?) {
+            if (!matches.any(
+              (match) =>
+                  match.entry.document.id == documentId &&
+                  match.canOpenExisting,
+            )) {
+              throw StateError('Selected duplicate cannot be opened');
+            }
+            final existing = catalog.browseDocument(documentId);
+            if (existing == null || !await isReadable(documentId)) {
+              throw const ComicDocumentException('书库文件已不可读，请重新选择导入。');
+            }
+            return LocalComicImportResult(existing, existing: true);
+          }
+          if (decision.seriesId case final seriesId?) {
+            if (!matches.any((match) => match.entry.series.id == seriesId)) {
+              throw StateError('Selected series was not offered for review');
+            }
+            series = _findSeries(seriesId);
+            if (series == null) {
+              throw const ComicDocumentException('书库系列已不存在，请重新导入。');
+            }
+            if (catalog is SqliteLibraryCatalog) {
+              final restorable = matches.where((match) {
+                final document = match.entry.document;
+                return match.entry.series.id == seriesId &&
+                    !match.canOpenExisting &&
+                    (match.kind == LocalDuplicateKind.identical ||
+                        document.id == known) &&
+                    (
+                          document.format,
+                          document.fingerprint,
+                          document.pageCount,
+                        ) ==
+                        identity;
+              }).singleOrNull;
+              reattachTo = restorable?.entry.document.id;
+            }
+          }
+        }
+      }
+      final resolvedSeries =
+          series ??
+          Series(
+            id: SeriesId(generateUuidV4()),
+            title: seriesTitle,
+            author: author,
+            originalTitle: info?.originalTitle,
+          );
+      final matchedTitleVariant =
+          resolveEpubSeries != null &&
+          _seriesNameKey(resolvedSeries.title) != _seriesNameKey(seriesTitle);
       final existingPublication =
           reflowableEpub && !manualTitles && number != null
-          ? _existingTextPublication(series.id, number)
+          ? _existingTextPublication(resolvedSeries.id, number)
           : null;
       final entry = LibraryEntry(
-        series: series,
+        series: resolvedSeries,
         publication:
             existingPublication ??
             Publication(
               id: PublicationId(generateUuidV4()),
-              seriesId: series.id,
-              title: title,
+              seriesId: resolvedSeries.id,
+              title: volumeTitle(resolvedSeries),
               number: number,
               sortOrder: number ?? 0,
               hasDisplayTitle: overrideTitles,
               releaseDate: info?.releaseDate,
             ),
         originLocations: temporarySources ? const [] : [origin],
-        edition:
-            edition ??
-            (!hasSourceEdition && !hasSourcePublisher
-                ? guessed.edition
-                : null) ??
-            _editionFromLanguage(info?.languageIso, format),
+        edition: edition,
         editionPublisher: info?.publisher,
         document: Document(
           id: id,
@@ -598,7 +912,12 @@ class LocalComicImporter {
       DocumentId? attached;
       if (catalog case final SqliteLibraryCatalog database) {
         database.commitOrganizationChanges(() {
-          attached = database.attachSyncedLocalFile(entry, target: reattachTo);
+          if (!reviewed || reattachTo != null) {
+            attached = database.attachSyncedLocalFile(
+              entry,
+              target: reattachTo,
+            );
+          }
           if (reattachTo != null && attached == null) {
             throw const ComicDocumentException('所选文件与书库记录的版本不一致，请选择同一版本的原文件。');
           }
@@ -614,6 +933,7 @@ class LocalComicImporter {
                   matchedTitleVariant ||
                   existingPublication?.hasDisplayTitle == true,
               keepNumber: overrideTitles,
+              sourceTitle: attached == null ? entry.publication.title : null,
             );
           }
         });
@@ -627,7 +947,7 @@ class LocalComicImporter {
       knownPaths[origin] = actualId;
       if (!temporarySources) importedOrigins[actualId.value] = origin;
       final actual = catalog.browseDocument(actualId) ?? entry;
-      _series[_seriesNameKey(actual.series.title)] = actual.series;
+      _series.remember(actual.series);
       if (temporarySources) _indexContent(actual.document);
       try {
         if (chapterVersion != null) {
@@ -699,6 +1019,47 @@ class LocalComicImporter {
       if (temporarySources && (committed || duplicate)) {
         await _discardStagedFile(origin);
       }
+    }
+  }
+}
+
+class _LocalArchiveComparison {
+  _LocalArchiveComparison({
+    required String incoming,
+    required IPadOriginalFiles originals,
+    required this.cancellation,
+  }) : _incoming = SourceLocator(incoming),
+       _source = IPadReferencedLocalSource(originals: originals);
+
+  final SourceLocator _incoming;
+  final IPadReferencedLocalSource _source;
+  final CancellationToken? cancellation;
+  Future<int>? _incomingSize;
+  Future<Digest>? _incomingDigest;
+
+  Future<bool> matches(SourceLocator existing) async {
+    try {
+      return await _source.withFilePath(existing, (path) async {
+        final file = File(path);
+        final size = await (_incomingSize ??= _source.withFilePath(
+          _incoming,
+          (incoming) => File(incoming).length(),
+          cancellation: cancellation,
+        ));
+        if (await file.length() != size) return false;
+        final digest = await (_incomingDigest ??= _source.withFilePath(
+          _incoming,
+          (incoming) => sha256.bind(File(incoming).openRead()).first,
+          cancellation: cancellation,
+        ));
+        cancellation?.throwIfCancelled();
+        return await sha256.bind(file.openRead()).first == digest;
+      }, cancellation: cancellation);
+    } on FileSystemException {
+      return false;
+    } on SourceException catch (error) {
+      if (error.kind == SourceErrorKind.cancelled) rethrow;
+      return false;
     }
   }
 }

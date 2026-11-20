@@ -73,6 +73,11 @@
                 <menuItem title="文件" id="mjn-file">
                     <menu key="submenu" title="文件" id="mjn-file-menu">
                         <items>
+                            <menuItem title="打开本地漫画…" id="mjn-open">
+                                <connections>
+                                    <action selector="openComic:" target="Voe-Tx-rLC" id="mjn-open-action" />
+                                </connections>
+                            </menuItem>
                             <menuItem title="导入漫画…" keyEquivalent="o" id="mjn-import">
                                 <connections>
                                     <action selector="importComic:" target="Voe-Tx-rLC" id="mjn-import-action" />
