@@ -1198,7 +1198,7 @@ class NutstoreSyncController extends ChangeNotifier {
       },
     );
     token.throwIfCancelled();
-    if (!identical(data, _personalData)) return false;
+    if (!identical(data, _personalData) || !data.available) return false;
     if (data.merge(incoming.versions)) notesRevision++;
     if (!publish) return !incomplete;
     if (canPublish && (data.hasRecords || ownText != null)) {

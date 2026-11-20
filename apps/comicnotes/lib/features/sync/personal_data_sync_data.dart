@@ -47,10 +47,18 @@ final class PersonalDataSyncData {
   PersonalDataSyncData(
     this.store, {
     int Function()? untrackedCorrections,
-    this.unavailableReason,
-  }) : _untrackedCorrections = untrackedCorrections;
+    String? unavailableReason,
+    String? Function()? readingCheckpointMessage,
+  }) : _untrackedCorrections = untrackedCorrections,
+       _unavailableReason = unavailableReason,
+       _readingCheckpointMessage = readingCheckpointMessage;
   final SqlitePersonalDataStore store;
-  final String? unavailableReason;
+  final String? _unavailableReason;
+  final String? Function()? _readingCheckpointMessage;
+  String? get unavailableReason =>
+      _unavailableReason ??
+      _readingCheckpointMessage?.call() ??
+      (store.hasPendingReadingTime ? '等待补记阅读统计的同步记录，个人资料同步已暂停。' : null);
   bool get available => unavailableReason == null;
   final int Function()? _untrackedCorrections;
   int get untrackedCorrections =>
@@ -62,7 +70,9 @@ final class PersonalDataSyncData {
   bool get hasRecords => available && store.exportVersions().isNotEmpty;
 
   List<List<PersonalDataVersion>> get conflicts {
-    if (!available) return const [];
+    // Runtime recovery keeps the journal attached. Resolving a conflict
+    // locally may free space without removing existing deletion records.
+    if (_unavailableReason != null) return const [];
     if (_conflictRevision != store.revision) {
       _conflicts = store.conflicts();
       _conflictRevision = store.revision;
@@ -114,7 +124,7 @@ final class PersonalDataSyncData {
   }
 
   void resolve(PersonalDataVersion selected, {required String expectedToken}) {
-    _requireAvailable();
+    if (_unavailableReason case final reason?) throw StateError(reason);
     store.resolve(
       selected.kind,
       selected.id,

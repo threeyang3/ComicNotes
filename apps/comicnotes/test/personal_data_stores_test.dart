@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:comicnotes/app/personal_data_stores.dart';
+import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/reading_stats/reading_activity_scope.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes/features/reviews/personal_review.dart';
 import 'package:comicnotes/features/reviews/personal_review_store.dart';
@@ -66,11 +68,13 @@ class _Opened {
     Database db, {
     int maximumBytes = SqlitePersonalDataStore.maximumBytes,
     int maximumVersions = SqlitePersonalDataStore.maximumRecords,
+    File? readingRecoveryFile,
   }) : stores = PersonalDataStores.open(
          db,
          maximumStoredBytes: maximumBytes,
          maximumStoredVersions: maximumVersions,
          now: () => _now,
+         readingRecoveryFile: readingRecoveryFile,
        ) {
     addTearDown(close);
   }
@@ -102,7 +106,221 @@ void _expectPaused(PersonalDataStores stores) {
   expect(() => stores.journal.merge(const []), throwsStateError);
 }
 
+ReadingActivityTracker _tracker(
+  ReadingStatisticsStore store,
+  Duration Function() clock, {
+  String id = 'runtime-session',
+}) => ReadingActivityTracker(
+  store: store,
+  target: _session(1).target,
+  sessionId: id,
+  wallClock: () => _now.add(clock()),
+  monotonicClock: clock,
+)..markFrameReady();
+
 void main() {
+  test(
+    'exact runtime capacity saves locally and replays after restart or backup without losing tombstones',
+    () async {
+      final temporary = await Directory.systemTemp.createTemp(
+        'reading-capacity-',
+      );
+      addTearDown(() => temporary.delete(recursive: true));
+      final directory = await Directory('${temporary.path}/library').create();
+      final path = '${directory.path}/comicnotes.sqlite';
+      final db = sqlite3.open(path);
+      final opened = _Opened(db, maximumVersions: 1);
+      final stores = opened.stores;
+      final vocabulary = stores.catalog.vocabulary.add(term: 'ページ');
+      final version = stores.journal.allVersions().single;
+      var elapsed = Duration.zero;
+      final tracker = _tracker(stores.readingStatistics, () => elapsed);
+      elapsed = const Duration(seconds: 30);
+      tracker.checkpoint();
+      elapsed = const Duration(seconds: 45);
+      tracker.dispose();
+
+      expect(tracker.lastWriteError, isNull);
+      expect(stores.readingStatistics.totalMilliseconds(), 45000);
+      expect(
+        stores.readingStatistics.checkpointStatus,
+        ReadingCheckpointStatus.waitingForSync,
+      );
+      expect(stores.journal.allVersions().single.key, version.key);
+      expect(stores.journal.hasPendingReadingTime, isTrue);
+      expect(stores.journal.capacityPaused, isFalse);
+      expect(stores.syncData.available, isFalse);
+      expect(stores.syncData.encode, throwsStateError);
+      expect(() => stores.syncData.merge([version]), throwsStateError);
+      expect(stores.journal.exportVersions, throwsStateError);
+      expect(() => stores.journal.merge([version]), throwsStateError);
+
+      stores.catalog.vocabulary.delete(vocabulary.id);
+      final tombstone = stores.journal.allVersions().single;
+      expect(tombstone.deleted, isTrue);
+      final backups = await Directory('${temporary.path}/backups').create();
+      final backup = await LibraryBackup(directory.path).create(backups.path);
+      await opened.close();
+
+      final full = _Opened(sqlite3.open(path), maximumVersions: 1);
+      expect(full.stores.syncData.available, isFalse);
+      expect(full.stores.journal.capacityPaused, isFalse);
+      expect(full.stores.readingStatistics.totalMilliseconds(), 45000);
+      full.stores.readingStatistics.retryCheckpoints();
+      expect(full.stores.journal.hasPendingReadingTime, isTrue);
+      await full.close();
+
+      for (final restoredPath in [path, '$backup/comicnotes.sqlite']) {
+        final recovered = _Opened(
+          sqlite3.open(restoredPath),
+          maximumVersions: 2,
+        );
+        final stores = recovered.stores;
+        expect(stores.syncData.available, isTrue);
+        expect(stores.journal.hasPendingReadingTime, isFalse);
+        stores.readingStatistics.retryCheckpoints();
+        expect(stores.readingStatistics.totalMilliseconds(), 45000);
+        expect(stores.journal.allVersions(), hasLength(2));
+        final published = stores.journal
+            .allVersions(kind: ReadingStatisticsStore.syncKind)
+            .single;
+        expect(published.value?['elapsedMilliseconds'], 45000);
+        expect(
+          stores.journal.allVersions(kind: 'vocabulary').single.key,
+          tombstone.key,
+        );
+        stores.syncData.merge([version]);
+        expect(stores.catalog.vocabulary.get(vocabulary.id), isNull);
+        await recovered.close();
+      }
+    },
+  );
+
+  test(
+    'deleting a pending local session does not resurrect it on retry',
+    () async {
+      final db = sqlite3.openInMemory();
+      final stores = _Opened(db, maximumVersions: 1).stores;
+      stores.catalog.vocabulary.add(term: '既存');
+      stores.readingStatistics.save(_session(2));
+      expect(stores.journal.hasPendingReadingTime, isTrue);
+
+      db.execute('DELETE FROM reading_time_sessions WHERE session_id=?', [
+        _session(2).id,
+      ]);
+      stores.readingStatistics.retryCheckpoints();
+
+      expect(stores.readingStatistics.totalMilliseconds(), 0);
+      expect(stores.journal.hasPendingReadingTime, isFalse);
+      expect(
+        stores.journal.allVersions(kind: ReadingStatisticsStore.syncKind),
+        isEmpty,
+      );
+      expect(stores.syncData.available, isTrue);
+    },
+  );
+
+  test(
+    'resolving a local conflict can free a slot even while transport is paused',
+    () {
+      final stores = _Opened(sqlite3.openInMemory(), maximumVersions: 2).stores;
+      stores.personalReviews.save(
+        _target,
+        rating: 7,
+        comment: '本机评价',
+        expectedRevision: 0,
+      );
+      final local = stores.journal.allVersions().single;
+      final peer = PersonalDataVersion(
+        kind: local.kind,
+        id: local.id,
+        clock: {generateUuidV4(): 1},
+        updatedAt: local.updatedAt,
+        value: {...local.value!, 'comment': '另一个设备的评价'},
+      );
+      expect(stores.syncData.merge([peer]), isTrue);
+      stores.readingStatistics.save(_session(3));
+      expect(stores.syncData.available, isFalse);
+      final conflict = stores.syncData.conflicts.single;
+      expect(conflict, hasLength(2));
+      stores.syncData.resolve(
+        conflict.singleWhere((choice) => choice.key == local.key),
+        expectedToken: stores.journal.token(local.kind, local.id),
+      );
+      expect(stores.syncData.available, isFalse);
+
+      stores.readingStatistics.retryCheckpoints();
+
+      expect(stores.syncData.available, isTrue);
+      expect(stores.syncData.conflicts, isEmpty);
+      expect(stores.personalReviews.get(_target)!.comment, '本机评价');
+      expect(stores.readingStatistics.totalMilliseconds(), 3 * 60 * 1000);
+      expect(stores.journal.allVersions(), hasLength(2));
+    },
+  );
+
+  for (final removed in [false, true]) {
+    test(
+      'database write failure stages a cumulative checkpoint (removed=$removed)',
+      () async {
+        final temporary = await Directory.systemTemp.createTemp(
+          'reading-checkpoint-restart-',
+        );
+        addTearDown(() => temporary.delete(recursive: true));
+        final path = '${temporary.path}/comicnotes.sqlite';
+        final recovery = File('${temporary.path}/reading-time-recovery.json');
+        final db = sqlite3.open(path);
+        final opened = _Opened(db, readingRecoveryFile: recovery);
+        final stats = opened.stores.readingStatistics;
+        var elapsed = Duration.zero;
+        final tracker = _tracker(stats, () => elapsed);
+        elapsed = const Duration(seconds: 12);
+        tracker.checkpoint();
+        db.execute('''
+        CREATE TEMP TRIGGER reject_reading_checkpoint
+        BEFORE INSERT ON reading_time_sessions
+        BEGIN SELECT RAISE(ABORT, 'synthetic persistent write failure'); END
+      ''');
+        elapsed = const Duration(seconds: 30);
+        tracker.dispose();
+        expect(tracker.lastWriteError, isA<SqliteException>());
+        expect(
+          stats.checkpointStatus,
+          ReadingCheckpointStatus.waitingForDatabase,
+        );
+        expect(opened.stores.syncData.available, isFalse);
+        expect(stats.totalMilliseconds(), 12000);
+        expect(await recovery.exists(), isTrue);
+        if (removed) {
+          db.execute('DELETE FROM reading_time_sessions WHERE session_id=?', [
+            tracker.sessionId,
+          ]);
+        }
+        await opened.close();
+
+        final restarted = _Opened(
+          sqlite3.open(path),
+          readingRecoveryFile: recovery,
+        ).stores;
+        expect(restarted.syncData.available, isTrue);
+        expect(
+          restarted.readingStatistics.checkpointStatus,
+          ReadingCheckpointStatus.saved,
+        );
+        expect(
+          restarted.readingStatistics.totalMilliseconds(),
+          removed ? 0 : 30000,
+        );
+        expect(await recovery.exists(), isFalse);
+        restarted.readingStatistics.retryCheckpoints();
+        expect(
+          restarted.readingStatistics.totalMilliseconds(),
+          removed ? 0 : 30000,
+        );
+      },
+    );
+  }
+
   for (final byteBudget in [false, true]) {
     test(
       'first backfill capacity pause preserves local deletions across restart ($byteBudget)',

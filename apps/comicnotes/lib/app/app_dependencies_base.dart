@@ -190,7 +190,12 @@ Future<AppDependencies> openAppDependencies({
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
   unawaited(cacheBudget.trim());
-  final personalStores = PersonalDataStores.open(database);
+  final personalStores = PersonalDataStores.open(
+    database,
+    readingRecoveryFile: File(
+      p.join(directory.path, 'reading-time-recovery.json'),
+    ),
+  );
   final catalog = personalStores.catalog;
   final readingStatistics = personalStores.readingStatistics;
   final personalReviews = personalStores.personalReviews;

@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+part 'reading_checkpoint_recovery.dart';
 
 class ReadingActivityTarget {
   const ReadingActivityTarget({
@@ -128,18 +132,63 @@ String formatReadingTime(int milliseconds) {
   return '${minutes ~/ 60} 小时${remaining == 0 ? '' : ' $remaining 分钟'}';
 }
 
+enum ReadingCheckpointStatus {
+  saved(null),
+  waitingForSync('阅读时长已保存在本机。个人资料同步容量不足，恢复容量后可补记同步记录。'),
+  waitingForDatabase('阅读时长已暂存在本机。资料库目前无法写入，可稍后重试保存。'),
+  unsaved('部分阅读时长尚未保存。请检查本机存储后重试。');
+
+  const ReadingCheckpointStatus(this.message);
+  final String? message;
+}
+
 /// Local personal history, independent of the library's file lifetime. The
 /// database migration creates its table; previews can use the in-memory form.
 class ReadingStatisticsStore extends ChangeNotifier {
   ReadingStatisticsStore([this.database, this.personalData]) {
     _registerPersonalData();
+    _waitingForSync = personalData?.hasPendingReadingTime ?? false;
   }
   final Database? database;
   final SqlitePersonalDataStore? personalData;
   final _memory = <(String, String), ReadingTimeSession>{};
   StreamSubscription<PersonalDataChange>? _personalDataChanges;
   bool _notificationPending = false, _disposed = false;
+  bool _waitingForSync = false;
+  final _recovery = _ReadingCheckpointRecovery();
   static const syncKind = 'reading-time';
+
+  ReadingCheckpointStatus get checkpointStatus => _recovery.hasUnsaved
+      ? ReadingCheckpointStatus.unsaved
+      : _recovery.pending.isNotEmpty
+      ? ReadingCheckpointStatus.waitingForDatabase
+      : _waitingForSync
+      ? ReadingCheckpointStatus.waitingForSync
+      : ReadingCheckpointStatus.saved;
+
+  /// The optional staging file covers database failures. Normal checkpoints and
+  /// capacity-delayed sync records are kept in the library database.
+  void openCheckpointRecovery({required File file, required String writerId}) {
+    _recovery.open(file, writerId);
+  }
+
+  void retainFailedCheckpoint(
+    ReadingTimeSession session, {
+    required bool previouslySaved,
+  }) {
+    final before = checkpointStatus;
+    _recovery.retain(session, previouslySaved: previouslySaved);
+    _notifyRecovery(before);
+  }
+
+  void _notifyRecovery(ReadingCheckpointStatus before) {
+    final after = checkpointStatus;
+    if (_disposed || before == after) return;
+    personalData?.readingTimeRecoveryChanged(
+      retrySync: after == ReadingCheckpointStatus.saved,
+    );
+    _notify();
+  }
 
   void _registerPersonalData() {
     final data = personalData;
@@ -226,6 +275,7 @@ class ReadingStatisticsStore extends ChangeNotifier {
     }
     if (previous != null &&
         previous.elapsedMilliseconds >= session.elapsedMilliseconds) {
+      _forgetRecoveredCheckpoint(session);
       return;
     }
     final db = database;
@@ -246,22 +296,117 @@ class ReadingStatisticsStore extends ChangeNotifier {
         _persistSession(session);
         if (personalData case final data?) {
           final saved = _session(session.id, session.localDay)!;
-          data.write(
-            syncKind,
-            _timeSyncId(saved),
-            _timeSyncValue(saved),
-            updatedAt: saved.updatedAt,
-          );
+          _writeSyncCheckpoint(data, saved);
         }
       }
 
       if (personalData case final data?) {
-        data.transaction(persist);
+        final before = checkpointStatus;
+        try {
+          data.transaction(persist);
+          if (_waitingForSync) _waitingForSync = data.hasPendingReadingTime;
+        } on PersonalDataCapacityException {
+          // The failed transaction rolled back both writes. Save the local
+          // projection and outbox key in a new atomic transaction, leaving the
+          // existing journal and its tombstones untouched.
+          data.transaction(() {
+            _persistSession(session);
+            db.execute(
+              'INSERT OR IGNORE INTO reading_time_pending_sync VALUES (?,?)',
+              [session.id, session.localDay],
+            );
+          });
+          _waitingForSync = true;
+          _notify();
+        }
+        _notifyRecovery(before);
       } else {
         persist();
       }
     }
     if (personalData == null) _notify();
+    _forgetRecoveredCheckpoint(session);
+  }
+
+  void _writeSyncCheckpoint(
+    SqlitePersonalDataStore data,
+    ReadingTimeSession session,
+  ) {
+    data.write(
+      syncKind,
+      _timeSyncId(session),
+      _timeSyncValue(session),
+      updatedAt: session.updatedAt,
+    );
+    if (_waitingForSync) {
+      data.database.execute(
+        'DELETE FROM reading_time_pending_sync WHERE session_id=? AND local_day=?',
+        [session.id, session.localDay],
+      );
+    }
+  }
+
+  void _forgetRecoveredCheckpoint(ReadingTimeSession session) {
+    final before = checkpointStatus;
+    _recovery.clearThrough(session);
+    _notifyRecovery(before);
+  }
+
+  void retryCheckpoints() {
+    final before = checkpointStatus;
+    _recovery.reloadIfFailed();
+    for (final pending in _recovery.pending.values.toList()) {
+      final session = pending.session;
+      try {
+        if (_session(session.id, session.localDay) == null &&
+            (pending.previouslySaved ||
+                personalData
+                        ?.versions(syncKind, _timeSyncId(session))
+                        .isNotEmpty ==
+                    true)) {
+          // An already saved checkpoint was removed. The recovery file must
+          // never recreate it, even if its cleanup was interrupted.
+          _recovery.clearThrough(session);
+        } else {
+          save(session);
+        }
+      } catch (_) {
+        // Keep the application-owned checkpoint for a later retry.
+      }
+    }
+
+    if (personalData case final data? when _waitingForSync) {
+      try {
+        while (true) {
+          final rows = data.database.select('''
+            SELECT pending.session_id AS pending_session_id,
+                   pending.local_day AS pending_local_day, saved.*
+            FROM reading_time_pending_sync pending
+            LEFT JOIN reading_time_sessions saved USING (session_id, local_day)
+            ORDER BY pending.session_id, pending.local_day LIMIT 1
+          ''');
+          if (rows.isEmpty) break;
+          final row = rows.single;
+          data.transaction(() {
+            if (row['session_id'] == null) {
+              // Also handle records deleted on connections with foreign keys
+              // disabled. There is no local session left to publish.
+              data.database.execute(
+                'DELETE FROM reading_time_pending_sync WHERE session_id=? AND local_day=?',
+                [row['pending_session_id'], row['pending_local_day']],
+              );
+            } else {
+              _writeSyncCheckpoint(data, _readSession(row));
+            }
+          });
+        }
+        _waitingForSync = false;
+      } catch (_) {
+        // The outbox and (for capacity failures) its transport pause stand
+        // until the write can complete. Already committed rows need no retry.
+      }
+    }
+    _notifyRecovery(before);
   }
 
   void _persistSession(ReadingTimeSession session) {

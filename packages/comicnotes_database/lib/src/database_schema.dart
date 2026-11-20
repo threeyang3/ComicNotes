@@ -2,7 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
 
-const comicNotesSchemaVersion = 40;
+const comicNotesSchemaVersion = 41;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -281,6 +281,18 @@ void migrateComicNotesDatabase(Database database) {
           ))''',
         );
       }
+    });
+    version = 40;
+  }
+  if (version == 40) {
+    _migrate(database, 41, () {
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_time_pending_sync (
+        session_id TEXT NOT NULL,
+        local_day TEXT NOT NULL,
+        PRIMARY KEY(session_id, local_day),
+        FOREIGN KEY(session_id, local_day)
+          REFERENCES reading_time_sessions(session_id, local_day) ON DELETE CASCADE
+      )''');
     });
   }
 }

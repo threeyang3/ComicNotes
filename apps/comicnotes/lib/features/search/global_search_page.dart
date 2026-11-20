@@ -2,16 +2,17 @@ import 'dart:async';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
-
-import '../library/edition_tags.dart';
 import 'package:flutter/services.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import '../library/edition_tags.dart';
 import '../library/publication_names.dart';
 import '../notes/note_editor.dart' show noteTitle;
 import 'global_search_controller.dart';
@@ -161,11 +162,16 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   );
   Timer? _debounce;
   Map<DocumentId, LibraryEntry> _entries = {};
+  LibraryBrowseObserver? _catalogObserver;
+  int? _entriesRevision;
+  Map<String, String> _validDocuments = const {};
+  bool _identitiesDirty = true;
+  bool _routeCurrent = true, _reloadOnReturn = false;
   List<LibraryEntry> _books = [];
   List<Annotation> _notes = [];
   int _noteCount = 0;
   ContentSearchResults _contentResults = const ContentSearchResults(0, []);
-  ContentSearchCoverage _coverage = const ContentSearchCoverage();
+  ContentSearchCoverage? _coverage;
   String? _contentError;
   bool _searching = false;
   String? _error;
@@ -178,7 +184,15 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     widget.controller.addListener(_changed);
     widget.contentSearch?.addListener(_contentChanged);
     _scroll.addListener(_rememberPosition);
-    _load();
+    _observeCatalog();
+    _reload();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeCurrent = ModalRoute.isCurrentOf(context) != false;
+    if (_routeCurrent && _reloadOnReturn && _opening == null) _load();
   }
 
   @override
@@ -191,15 +205,84 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     if (oldWidget.contentSearch != widget.contentSearch) {
       oldWidget.contentSearch?.removeListener(_contentChanged);
       widget.contentSearch?.addListener(_contentChanged);
+      _coverage = null;
     }
-    _load();
+    if (oldWidget.catalog != widget.catalog) {
+      _entries = {};
+      _entriesRevision = null;
+      _identitiesDirty = true;
+      _observeCatalog();
+    }
+    _reload();
+  }
+
+  void _observeCatalog() {
+    _catalogObserver?.dispose();
+    final catalog = widget.catalog;
+    _catalogObserver = catalog is SqliteLibraryCatalog
+        ? catalog.observeBrowseChanges(_catalogChanged)
+        : null;
+  }
+
+  void _catalogChanged() {
+    if (!mounted || _entriesRevision == _catalogObserver?.entriesRevision) {
+      return;
+    }
+    _reload();
+  }
+
+  void _refreshEntries() {
+    final observer = _catalogObserver;
+    if (observer?.transactionActive == true) {
+      // An open transaction may be rolled back. Keep the last committed view.
+      observer!.requestNotificationAfterTransaction();
+      return;
+    }
+    if (observer != null && _entriesRevision == observer.entriesRevision) {
+      return;
+    }
+    _entries = {
+      for (final entry in widget.catalog.browseEntries)
+        entry.document.id: entry,
+    };
+    _entriesRevision = observer?.entriesRevision;
+    _identitiesDirty = true;
+  }
+
+  Map<String, String> _contentIdentities() {
+    if (_identitiesDirty) {
+      final current = {
+        for (final entry in _entries.values)
+          if (entry.document.fingerprint case final fingerprint?
+              when fingerprint.isNotEmpty)
+            entry.document.id.value: fingerprint,
+      };
+      if (!mapEquals(_validDocuments, current)) {
+        _validDocuments = current;
+        _coverage = null;
+      }
+      _identitiesDirty = false;
+    }
+    return _validDocuments;
   }
 
   void _contentChanged() {
+    _coverage = null;
     // A reader route can collect a chapter while this search remains beneath
     // it. Returning through _open refreshes once, rather than searching per OCR.
-    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
-    _load();
+    if (!mounted) return;
+    if (widget.controller.scope == GlobalSearchScope.content ||
+        widget.controller.scope == GlobalSearchScope.all) {
+      _reload();
+    }
+  }
+
+  void _reload() {
+    if (_routeCurrent) {
+      _load();
+    } else {
+      _reloadOnReturn = true;
+    }
   }
 
   void _rememberPosition() => widget.controller.scrollOffset = _scroll.offset;
@@ -217,61 +300,63 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
 
   void _load() {
     _debounce?.cancel();
+    _reloadOnReturn = false;
     final query = widget.controller.query;
+    final scope = widget.controller.scope;
+    final onlyContent = scope == GlobalSearchScope.content;
+    final index = widget.contentSearch;
+    final searchBooks =
+        query.isNotEmpty &&
+        (scope == GlobalSearchScope.all || scope == GlobalSearchScope.library);
+    final searchNotes =
+        query.isNotEmpty &&
+        (scope == GlobalSearchScope.all || scope == GlobalSearchScope.notes);
+    final searchContent =
+        index != null &&
+        (onlyContent || (scope == GlobalSearchScope.all && query.isNotEmpty));
     try {
-      final entries = {
-        for (final entry in widget.catalog.browseEntries)
-          entry.document.id: entry,
-      };
-      final books = searchLibraryEntries(
-        entries.values,
-        query,
-        tagsBySeries: widget.tagsBySeries,
-      );
-      // Only titles describing the source are OR-ed into the note query.
-      // An author-only book match must not turn every note into a text match.
-      final sourceMatches = entries.values
-          .where(
-            (entry) => [
-              entry.series.title,
-              entry.publication.title,
-            ].any((title) => title.toLowerCase().contains(query.toLowerCase())),
-          )
-          .map((entry) => entry.document.id)
-          .toSet();
-      AnnotationQuery noteQuery({int offset = 0}) => AnnotationQuery(
-        text: query,
-        sourceMatchDocumentIds: sourceMatches,
-        offset: offset,
-        limit: _pageSize,
-      );
-      final noteCount = query.isEmpty ? 0 : widget.store.count(noteQuery());
-      final lastPage = noteCount == 0 ? 0 : (noteCount - 1) ~/ _pageSize;
-      final page = widget.controller.notePage.clamp(0, lastPage);
-      final notes =
-          query.isEmpty ||
-              widget.controller.scope == GlobalSearchScope.library ||
-              widget.controller.scope == GlobalSearchScope.content ||
-              noteCount == 0
-          ? <Annotation>[]
-          : widget.store.query(noteQuery(offset: page * _pageSize));
+      if (searchBooks || searchNotes || searchContent) _refreshEntries();
+      final books = searchBooks
+          ? searchLibraryEntries(
+              _entries.values,
+              query,
+              tagsBySeries: widget.tagsBySeries,
+            )
+          : const <LibraryEntry>[];
+      var notes = const <Annotation>[];
+      var noteCount = 0;
+      if (searchNotes) {
+        // Only source titles participate in matching notes, independently of
+        // which books match their author, tags, or original filename.
+        final normalized = query.toLowerCase();
+        final sourceMatches = {
+          for (final entry in _entries.values)
+            if (entry.series.title.toLowerCase().contains(normalized) ||
+                entry.publication.title.toLowerCase().contains(normalized))
+              entry.document.id,
+        };
+        AnnotationQuery noteQuery({int offset = 0}) => AnnotationQuery(
+          text: query,
+          sourceMatchDocumentIds: sourceMatches,
+          offset: offset,
+          limit: _pageSize,
+        );
+        noteCount = widget.store.count(noteQuery());
+        if (noteCount > 0) {
+          final lastPage = (noteCount - 1) ~/ _pageSize;
+          final page = widget.controller.notePage.clamp(0, lastPage);
+          notes = widget.store.query(noteQuery(offset: page * _pageSize));
+        }
+      }
       var content = const ContentSearchResults(0, <ContentSearchHit>[]);
-      var coverage = const ContentSearchCoverage();
       String? contentError;
-      final index = widget.contentSearch;
-      if (index != null) {
+      if (searchContent) {
         try {
-          final identities = <String, String>{
-            for (final entry in entries.values)
-              if (entry.document.fingerprint case final fingerprint?
-                  when fingerprint.isNotEmpty)
-                entry.document.id.value: fingerprint,
-          };
-          coverage = index.coverage(identities);
+          final identities = _contentIdentities();
+          if (onlyContent) _coverage ??= index.coverage(identities);
           if (query.length > 1000) {
             contentError = '正文搜索请使用 1000 字以内的关键词。';
-          } else if (widget.controller.scope == GlobalSearchScope.all ||
-              widget.controller.scope == GlobalSearchScope.content) {
+          } else if (query.isNotEmpty) {
             content = index.search(
               query,
               validDocuments: identities,
@@ -292,12 +377,10 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         }
       }
       setState(() {
-        _entries = entries;
         _books = books;
         _notes = notes;
         _noteCount = noteCount;
         _contentResults = content;
-        _coverage = coverage;
         _contentError = contentError;
         _loadedQuery = query;
         _searching = false;
@@ -319,6 +402,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _debounce?.cancel();
     widget.controller.removeListener(_changed);
     widget.contentSearch?.removeListener(_contentChanged);
+    _catalogObserver?.dispose();
     _scroll
       ..removeListener(_rememberPosition)
       ..dispose();
@@ -339,7 +423,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     } finally {
       if (mounted) {
         setState(() => _opening = null);
-        if (opened) _load();
+        if (opened || _reloadOnReturn) _reload();
       }
     }
   }
@@ -521,6 +605,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   Widget _contentControls() {
     final index = widget.contentSearch;
     if (index == null) return _groupEmpty('本机正文索引暂不可用。');
+    final coverage = _coverage ?? const ContentSearchCoverage();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -541,7 +626,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: Text(
-            '当前馆藏已收录 ${_coverage.documents} 个文件 · ${_coverage.epubChapters} 章正文 · ${_coverage.ocrPages} 页识别文字。\n'
+            '当前馆藏已收录 ${coverage.documents} 个文件 · ${coverage.epubChapters} 章正文 · ${coverage.ocrPages} 页识别文字。\n'
             '这里只搜索已收录内容，不会扫描整本书或自动识别其他页面。OCR 仅包含已识别区域，结果可能有误。\n'
             '最多保留 2000 个章节或页面、8 MiB 正文；超出时移除较早收录的内容。'
             '${index.usesTrigram ? '' : '\n本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。'}',

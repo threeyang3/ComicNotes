@@ -53,8 +53,18 @@ class LocalImportCandidate {
   final DocumentId? existing;
   bool selected = true;
   bool manuallyEdited = false;
+  bool seriesManuallyEdited = false;
   String get name => p.basename(path);
+
+  void applyTitleEdit(ImportTitle value) {
+    seriesManuallyEdited |=
+        _seriesNameKey(title.series) != _seriesNameKey(value.series);
+    title = value;
+    manuallyEdited = true;
+  }
 }
+
+String _seriesNameKey(String title) => title.trim().toLowerCase();
 
 class LocalFolderScan {
   final files = <LocalImportCandidate>[];
@@ -169,7 +179,7 @@ class LocalComicImporter {
         knownPaths[normalizedLocalComicPath(replica.location)] =
             entry.document.id;
       }
-      _rememberSeries(entry);
+      _series[_seriesNameKey(entry.series.title)] = entry.series;
       if (temporarySources) _indexContent(entry.document);
     }
   }
@@ -190,40 +200,44 @@ class LocalComicImporter {
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
-  final _epubSeries = <String, Set<SeriesId>>{};
   final _content = <_ContentIdentity, Set<DocumentId>>{};
 
   bool isKnownSeries(String title) =>
-      _series.containsKey(title.trim().toLowerCase());
+      _series.containsKey(_seriesNameKey(title));
 
   ImportTitle titleForPath(String path) => temporarySources
       ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
       : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
 
-  void _rememberSeries(LibraryEntry entry) {
-    _series[entry.series.title.trim().toLowerCase()] = entry.series;
-    if (entry.document.isReflowableEpub) {
-      _epubSeries
-          .putIfAbsent(epubSeriesMatchKey(entry.series.title), () => {})
-          .add(entry.series.id);
+  Iterable<Series> _epubImportCandidates({required bool manualSeries}) {
+    if (catalog case final SqliteLibraryCatalog database) {
+      return manualSeries
+          ? database.readSeriesMetadata()
+          : database.reflowableEpubSeries();
     }
+    return catalog.browseEntries
+        .where((entry) => manualSeries || entry.document.isReflowableEpub)
+        .map((entry) => entry.series);
   }
 
-  Series? _equivalentEpubSeries(String title, String? author) {
+  Series? Function(String) _epubSeriesResolver(
+    String? author, {
+    required bool manualSeries,
+  }) {
     final authorCredits = _authorCredits(author);
-    if (authorCredits.isEmpty) return null;
-    final key = epubSeriesMatchKey(title);
-    final candidates = [
-      for (final id in _epubSeries[key] ?? const <SeriesId>{})
-        if (catalog.findSeries(id) case final candidate?)
-          if (_sameAuthorCredits(
-                authorCredits,
-                _authorCredits(candidate.author),
-              ) &&
-              epubSeriesMatchKey(candidate.title) == key)
-            candidate,
-    ];
-    return candidates.length == 1 ? candidates.single : null;
+    if (!manualSeries && authorCredits.isEmpty) return (_) => null;
+    // Read immediately before importing so edits, moves and other imports
+    // made while this batch awaited I/O are reflected in the candidates.
+    final titleKey = manualSeries ? _seriesNameKey : epubSeriesMatchKey;
+    final byTitle = <String, Map<SeriesId, Series>>{};
+    for (final series in _epubImportCandidates(manualSeries: manualSeries)) {
+      if (manualSeries ||
+          _sameAuthorCredits(authorCredits, _authorCredits(series.author))) {
+        byTitle.putIfAbsent(titleKey(series.title), () => {})[series.id] =
+            series;
+      }
+    }
+    return (title) => byTitle[titleKey(title)]?.values.singleOrNull;
   }
 
   List<String> _authorCredits(String? author) => (author ?? '')
@@ -240,6 +254,9 @@ class LocalComicImporter {
           : right.every(left.contains));
 
   Publication? _existingTextPublication(SeriesId seriesId, int number) {
+    if (catalog case final SqliteLibraryCatalog database) {
+      return database.findReflowableEpubVolume(seriesId, number);
+    }
     final candidates = <PublicationId, Publication>{};
     for (final entry in catalog.browseEntries) {
       if (entry.series.id == seriesId &&
@@ -344,10 +361,12 @@ class LocalComicImporter {
     return false;
   }
 
+  /// [overrideSeries] is false when the import form edited only volume fields.
   Future<LocalComicImportResult> importFile(
     String selectedPath, {
     ImportTitle? hint,
     bool overrideTitles = false,
+    bool overrideSeries = true,
     DocumentId? reattachTo,
     CancellationToken? cancellation,
     LocalImportMode mode = LocalImportMode.copy,
@@ -450,38 +469,46 @@ class LocalComicImporter {
       }
       final filenameGuess = hint ?? titleForPath(origin);
       final manualTitles = overrideTitles && hint != null;
+      final manualSeries = manualTitles && (!reflowableEpub || overrideSeries);
+      final author = info?.writer ?? info?.penciller;
+      final resolveEpubSeries = reflowableEpub
+          ? _epubSeriesResolver(author, manualSeries: manualSeries)
+          : null;
       final fileName = p.basename(origin);
-      final guessed = reflowableEpub && !manualTitles
+      final guessed = resolveEpubSeries != null && !manualSeries
           ? epubMetadataImportTitle(
                   info,
                   fallback: filenameGuess,
-                  isKnownSeries: (title) =>
-                      _equivalentEpubSeries(title, info?.writer) != null,
+                  isKnownSeries: (title) => resolveEpubSeries(title) != null,
                 ) ??
                 filenameGuess
           : filenameGuess;
-      final seriesTitle = overrideTitles && hint != null
+      final seriesTitle = manualSeries
           ? hint.series
           : info?.series?.trim().isNotEmpty == true
           ? info!.series!.trim()
           : guessed.series;
-      final seriesKey = seriesTitle.toLowerCase();
-      final exactSeries = _series[seriesKey];
-      final equivalentSeries =
-          exactSeries == null && reflowableEpub && !manualTitles
-          ? _equivalentEpubSeries(seriesTitle, info?.writer)
-          : null;
-      final oldSeries = exactSeries ?? equivalentSeries;
+      final exactKey = _seriesNameKey(seriesTitle);
+      final indexedComicSeries = _series[exactKey];
+      final oldSeries = resolveEpubSeries != null
+          ? resolveEpubSeries(seriesTitle)
+          : indexedComicSeries == null
+          ? null
+          : catalog.findSeries(indexedComicSeries.id);
+      final matchedTitleVariant =
+          resolveEpubSeries != null &&
+          oldSeries != null &&
+          _seriesNameKey(oldSeries.title) != exactKey;
       final series =
-          (oldSeries == null ? null : catalog.findSeries(oldSeries.id)) ??
+          oldSeries ??
           Series(
             id: SeriesId(generateUuidV4()),
             title: seriesTitle,
-            author: info?.writer ?? info?.penciller,
+            author: author,
             originalTitle: info?.originalTitle,
           );
       final embeddedNumber = int.tryParse(info?.number ?? '');
-      final number = overrideTitles && hint != null
+      final number = manualTitles
           ? hint.number
           : embeddedNumber != null && embeddedNumber >= 0
           ? embeddedNumber
@@ -497,7 +524,7 @@ class LocalComicImporter {
           : hasSourceEdition || hasSourcePublisher
           ? guessed.withEdition(null).publication
           : guessed.publication;
-      final title = overrideTitles && hint != null
+      final title = manualTitles
           ? ImportTitle.publicationTitle(
               hint.publication,
               series: seriesTitle,
@@ -584,7 +611,7 @@ class LocalComicImporter {
               info,
               keepTitle:
                   overrideTitles ||
-                  equivalentSeries != null ||
+                  matchedTitleVariant ||
                   existingPublication?.hasDisplayTitle == true,
               keepNumber: overrideTitles,
             );
@@ -600,7 +627,7 @@ class LocalComicImporter {
       knownPaths[origin] = actualId;
       if (!temporarySources) importedOrigins[actualId.value] = origin;
       final actual = catalog.browseDocument(actualId) ?? entry;
-      _rememberSeries(actual);
+      _series[_seriesNameKey(actual.series.title)] = actual.series;
       if (temporarySources) _indexContent(actual.document);
       try {
         if (chapterVersion != null) {

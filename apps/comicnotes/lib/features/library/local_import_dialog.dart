@@ -171,7 +171,8 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         existing: exists ? known : null,
       )
       ..selected = previous?.selected ?? true
-      ..manuallyEdited = previous?.manuallyEdited ?? false;
+      ..manuallyEdited = previous?.manuallyEdited ?? false
+      ..seriesManuallyEdited = previous?.seriesManuallyEdited ?? false;
   }
 
   Future<void> _selectMode(LocalImportMode mode) async {
@@ -301,6 +302,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           item.path,
           hint: item.title,
           overrideTitles: item.manuallyEdited,
+          overrideSeries: item.seriesManuallyEdited,
           mode: _mode,
           selectionLease: widget.referenceLease,
         );
@@ -371,13 +373,14 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
         return;
       }
       setState(() {
-        item.title = ImportTitle(
-          values['series'] as String,
-          values['title'] as String,
-          number,
-          item.title.edition,
+        item.applyTitleEdit(
+          ImportTitle(
+            values['series'] as String,
+            values['title'] as String,
+            number,
+            item.title.edition,
+          ),
         );
-        item.manuallyEdited = true;
       });
       return;
     }
@@ -388,10 +391,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       builder: (_) => _ImportTitleDialog(item.title),
     );
     if (edited != null && mounted) {
-      setState(() {
-        item.title = edited;
-        item.manuallyEdited = true;
-      });
+      setState(() => item.applyTitleEdit(edited));
     }
   }
 

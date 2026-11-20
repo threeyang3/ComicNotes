@@ -3072,6 +3072,39 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
     );
     unawaited(backgroundLoaded);
+    final catalog = _catalog;
+    final seriesId = summary.series.id;
+    final catalogChanges = ValueNotifier(0);
+    final observer = catalog is SqliteLibraryCatalog
+        ? catalog.observeBrowseChanges(() => catalogChanges.value++)
+        : null;
+    SeriesSummary? cachedSummary;
+    int? cachedRevision;
+
+    SeriesSummary readFullSummary() {
+      if (observer?.transactionActive == true) {
+        observer!.requestNotificationAfterTransaction();
+        return cachedSummary ?? summary;
+      }
+      final revision = observer?.entriesRevision;
+      if (revision != null && cachedRevision == revision) return cachedSummary!;
+      final summaries = catalog is SqliteLibraryCatalog
+          ? summarizeSeries(catalog.summariesForSeries(seriesId))
+          : catalog.seriesSummaries;
+      final current =
+          summaries
+              .where((series) => series.series.id == seriesId)
+              .firstOrNull ??
+          SeriesSummary(
+            series: catalog.findSeries(seriesId) ?? summary.series,
+            publications: const [],
+            documents: const [],
+          );
+      cachedSummary = current;
+      cachedRevision = revision;
+      return current;
+    }
+
     _cancelReaderOpening();
     final route = PageRouteBuilder<_SeriesReadingTarget>(
       transitionDuration: Duration.zero,
@@ -3083,22 +3116,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             widget.sources?.discovery,
             _storageRevision,
             _appPreferences,
+            catalogChanges,
           ]),
           builder: (context, _) {
-            final catalog = _catalog;
-            final summaries = catalog is SqliteLibraryCatalog
-                ? summarizeSeries(catalog.summariesForSeries(summary.series.id))
-                : catalog.seriesSummaries;
-            final fullSummary =
-                summaries
-                    .where((series) => series.series.id == summary.series.id)
-                    .firstOrNull ??
-                SeriesSummary(
-                  series:
-                      catalog.findSeries(summary.series.id) ?? summary.series,
-                  publications: const [],
-                  documents: const [],
-                );
+            final fullSummary = readFullSummary();
             final storage = LibraryStorage(
               fullSummary.documents,
               offline: widget.offline,
@@ -3573,6 +3594,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       selected = await Navigator.of(context).push(route);
     } finally {
+      observer?.dispose();
+      catalogChanges.dispose();
       backgroundClosed = true;
       backgroundSelection.dispose();
       unawaited(backgrounds?.dispose());

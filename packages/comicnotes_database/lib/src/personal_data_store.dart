@@ -190,6 +190,17 @@ final class SqlitePersonalDataStore {
   CatalogLocalScope? _transactionScope;
   int get revision => _revision;
 
+  /// A locally saved checkpoint must reach the causal journal before older
+  /// personal snapshots may be exchanged again.
+  bool get hasPendingReadingTime => database
+      .select('SELECT 1 FROM reading_time_pending_sync LIMIT 1')
+      .isNotEmpty;
+
+  void readingTimeRecoveryChanged({required bool retrySync}) {
+    _checkOpen();
+    _changes.add(PersonalDataChange({'reading-time'}, local: retrySync));
+  }
+
   /// An existing journal cannot resume publishing after untracked local edits.
   /// Only a deliberate reconciliation may clear this durable pause marker.
   bool get capacityPaused {
@@ -319,6 +330,7 @@ final class SqlitePersonalDataStore {
   /// OPDS/catalog items remain local, including their later deletion markers.
   /// Re-check live scope so catalog records registered after an edit are safe.
   List<PersonalDataVersion> exportVersions() {
+    _requireExchangeAvailable();
     final scope = CatalogLocalScope(database);
     final local = {
       for (final row in database.select(
@@ -431,7 +443,7 @@ final class SqlitePersonalDataStore {
   /// Each remote record and its materialized view use the same SQLite commit.
   /// Unknown kinds, invalid values, overflow and projection failures roll back.
   bool merge(Iterable<PersonalDataVersion> incoming) => transaction(() {
-    _requireAvailable();
+    _requireExchangeAvailable();
     final grouped = <String, List<PersonalDataVersion>>{};
     var incomingCount = 0;
     var incomingBytes = 0;
@@ -623,6 +635,13 @@ final class SqlitePersonalDataStore {
   void _requireAvailable() {
     _checkOpen();
     if (_capacityUnavailable) throw StateError('个人资料同步已暂停，本机修改尚未核对。');
+  }
+
+  void _requireExchangeAvailable() {
+    _requireAvailable();
+    if (hasPendingReadingTime) {
+      throw StateError('阅读统计已保存在本机，等待补记个人资料同步记录。');
+    }
   }
 
   static PersonalDataVersion _read(Row row) {

@@ -206,6 +206,196 @@ void main() {
     },
   );
 
+  test(
+    'text EPUBs with identical series and volume names separate different authors',
+    () async {
+      final workspace = await _workspace();
+      final catalog = _CountingBrowseCatalog();
+      addTearDown(catalog.close);
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(workspace.path, 'managed'),
+      );
+      Future<LibraryEntry> import(String file, String author) async {
+        final source = await _epub(
+          p.join(workspace.path, 'source', '$file.epub'),
+          title: '同名作品 第1卷',
+          author: author,
+          body: '正文 $file',
+        );
+        return (await importer.importFile(source.path)).entry;
+      }
+
+      final first = await import('first', '作者甲');
+      final second = await import('second', '作者乙');
+      final otherEdition = await import('edition', '作者甲');
+      final unsigned = await import('unsigned', '');
+
+      expect(first.series.author, '作者甲');
+      expect(second.series.author, '作者乙');
+      expect(second.series.id, isNot(first.series.id));
+      expect(second.publication.id, isNot(first.publication.id));
+      expect(otherEdition.series.id, first.series.id);
+      expect(otherEdition.publication.id, first.publication.id);
+      expect(otherEdition.document.id, isNot(first.document.id));
+      expect(
+        unsigned.series.id,
+        isNot(anyOf(first.series.id, second.series.id)),
+      );
+      // Initial path indexing is the only full browse in this import batch.
+      expect(catalog.browseCalls, 1);
+      expect(catalog.browseEntries, hasLength(4));
+    },
+  );
+
+  for (final reverseBrowse in [false, true]) {
+    test(
+      'ambiguous identical series are not chosen (reverse: $reverseBrowse)',
+      () async {
+        final workspace = await _workspace();
+        final catalog = _CountingBrowseCatalog(reverseBrowse: reverseBrowse);
+        addTearDown(catalog.close);
+        final firstPath = await _epub(
+          p.join(workspace.path, 'older.epub'),
+          title: '第一套 第1卷',
+        );
+        final secondPath = await _epub(
+          p.join(workspace.path, 'newer.epub'),
+          title: '第二套 第1卷',
+          body: '另一套正文',
+        );
+        LocalComicImporter importer() => LocalComicImporter(
+          catalog: catalog,
+          directory: p.join(workspace.path, 'managed'),
+        );
+        final entries = {
+          'older': (await importer().importFile(firstPath.path)).entry,
+          'newer': (await importer().importFile(secondPath.path)).entry,
+        };
+        for (final entry in entries.values) {
+          final series = entry.series;
+          catalog.saveSeries(
+            Series(
+              id: series.id,
+              title: '同名作品',
+              author: series.author,
+              createdAt: series.createdAt,
+            ),
+          );
+        }
+
+        final incoming = await _epub(
+          p.join(workspace.path, 'incoming.epub'),
+          title: '同名作品 第1卷',
+          body: '第三套正文',
+        );
+        final imported = (await importer().importFile(incoming.path)).entry;
+        expect(imported.series.title, '同名作品');
+        expect(imported.publication.number, 1);
+        expect({
+          ...entries.values.map((entry) => entry.series.id),
+          imported.series.id,
+        }, hasLength(3));
+        expect(catalog.browseEntries, hasLength(3));
+      },
+    );
+  }
+
+  test('manual EPUB series names use a unique exact match', () async {
+    final workspace = await _workspace();
+    final catalog = _catalog();
+    final importer = LocalComicImporter(
+      catalog: catalog,
+      directory: p.join(workspace.path, 'managed'),
+    );
+    Future<LibraryEntry> import(
+      String filename,
+      String series, {
+      ImportTitle? hint,
+    }) async {
+      final file = await _epub(
+        p.join(workspace.path, filename),
+        title: '$series 第1卷',
+        author: hint == null ? '作者甲' : '作者乙',
+        body: '正文 $filename',
+      );
+      final result = await importer.importFile(
+        file.path,
+        hint: hint,
+        overrideTitles: hint != null,
+      );
+      return result.entry;
+    }
+
+    final original = await import('original.epub', '目标系列');
+    final explicit = await import(
+      'another.epub',
+      '原始系列',
+      hint: const ImportTitle('目标系列', '自定卷名', 2),
+    );
+    expect(explicit.series.id, original.series.id);
+    expect(explicit.publication.title, '自定卷名');
+    expect(explicit.publication.number, 2);
+    final other = await import('other.epub', '另一个系列');
+    catalog.saveSeries(
+      Series(
+        id: other.series.id,
+        title: original.series.title,
+        author: other.series.author,
+        createdAt: other.series.createdAt,
+      ),
+    );
+    final ambiguous = await import(
+      'ambiguous.epub',
+      '原始系列',
+      hint: const ImportTitle('目标系列', '另一自定卷名', 3),
+    );
+    expect(
+      ambiguous.series.id,
+      isNot(anyOf(original.series.id, other.series.id)),
+    );
+    expect(ambiguous.series.title, '目标系列');
+    expect(ambiguous.publication.title, '另一自定卷名');
+  });
+
+  test(
+    'editing only volume fields does not manually assign an EPUB series',
+    () async {
+      final workspace = await _workspace();
+      final catalog = _catalog();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(workspace.path, 'managed'),
+      );
+      final firstPath = await _epub(
+        p.join(workspace.path, 'first.epub'),
+        title: '同名系列 第1卷',
+        author: '作者甲',
+      );
+      final original = (await importer.importFile(firstPath.path)).entry;
+      final secondPath = await _epub(
+        p.join(workspace.path, 'second.epub'),
+        title: '同名系列 第1卷',
+        author: '作者乙',
+        body: '另一套正文',
+      );
+      final candidate = LocalImportCandidate(
+        path: secondPath.path,
+        title: const ImportTitle('同名系列', '第1卷', 1),
+      )..applyTitleEdit(const ImportTitle('同名系列', '自定义卷名', 3));
+      final imported = (await importer.importFile(
+        candidate.path,
+        hint: candidate.title,
+        overrideTitles: candidate.manuallyEdited,
+        overrideSeries: candidate.seriesManuallyEdited,
+      )).entry;
+      expect(imported.series.id, isNot(original.series.id));
+      expect(imported.series.author, '作者乙');
+      expect(imported.publication.title, '自定义卷名');
+      expect(imported.publication.number, 3);
+    },
+  );
+
   for (final temporarySources in [false, true]) {
     test(
       'text EPUB ${temporarySources ? 'receive' : 'copy'} groups volumes and editions without sharing file identity',
@@ -427,6 +617,21 @@ SqliteLibraryCatalog _catalog() {
   final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
   addTearDown(catalog.close);
   return catalog;
+}
+
+class _CountingBrowseCatalog extends SqliteLibraryCatalog {
+  _CountingBrowseCatalog({this.reverseBrowse = false})
+    : super(sqlite3.openInMemory());
+
+  final bool reverseBrowse;
+  int browseCalls = 0;
+
+  @override
+  List<LibraryEntry> get summaryEntries {
+    browseCalls++;
+    final entries = super.summaryEntries;
+    return reverseBrowse ? entries.reversed.toList() : entries;
+  }
 }
 
 Future<File> _epub(
