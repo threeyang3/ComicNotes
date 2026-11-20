@@ -2,7 +2,7 @@
 
 [说明目录](../README.md) · [书库与阅读](library-and-reading.md) · [数据与同步](data-and-sync.md)
 
-文字 EPUB 使用独立的文字阅读界面；图片漫画 EPUB 继续使用漫画阅读器。此功能为新增源码能力，需要安装包含本次变更的构建。macOS／iPadOS 的原生编译、真机触控与包体积仍需按[验收记录](../validation/epub-reflow-20261118.md)核对，已有测试包不自动获得此功能。
+macOS Beta 8 和 iPad Beta 3 支持可重排文字 EPUB。文字书籍使用独立的阅读界面，图片漫画 EPUB 使用漫画阅读器。 [私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) · [文字 EPUB 验收记录](../validation/epub-reflow-20261118.md)
 
 ## 打开与调整正文
 
