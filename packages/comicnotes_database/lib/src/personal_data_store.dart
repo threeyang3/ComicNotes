@@ -188,6 +188,7 @@ final class SqlitePersonalDataStore {
   static const maximumRecords = 50000;
   static const maximumVersionsPerRecord = 16;
   static const maximumBytes = 32 * 1024 * 1024;
+  static const _maximumIndexedBudgetIdentities = 64;
   final Database database;
   final int maximumStoredBytes, maximumStoredVersions;
   final DateTime Function() _now;
@@ -200,7 +201,7 @@ final class SqlitePersonalDataStore {
   int _depth = 0, _savepoint = 0, _revision = 0;
   CatalogLocalScope? _transactionScope;
   _JournalBudget? _committedBudget;
-  _JournalSize _budgetDelta = (records: 0, bytes: 0);
+  final _journalBefore = <({String kind, String id}), _JournalSize>{};
   int _journalUpdates = 0, _budgetWrites = 0;
   int get revision => _revision;
   int _exportRevision = 0, _validationRevision = 0, _observedUpdates = 0;
@@ -312,12 +313,10 @@ final class SqlitePersonalDataStore {
     final ownsTransaction = outer && database.autocommit;
     if (outer) {
       _transactionScope = CatalogLocalScope(database);
-      _budgetDelta = (records: 0, bytes: 0);
       _budgetWrites = 0;
     }
     final kindsBefore = {..._pendingKinds};
     final localBefore = _pendingLocal;
-    final budgetBefore = _budgetDelta;
     final savepoint = 'personal_data_${++_savepoint}';
     database.execute('SAVEPOINT $savepoint');
     _depth++;
@@ -336,13 +335,13 @@ final class SqlitePersonalDataStore {
         ..clear()
         ..addAll(kindsBefore);
       _pendingLocal = localBefore;
-      _budgetDelta = budgetBefore;
-      // SQLite's update hook and total_changes include rolled-back writes.
-      // Keep their observed count even though the size delta was undone.
       rethrow;
     } finally {
       _depth--;
-      if (outer) _transactionScope = null;
+      if (outer) {
+        _transactionScope = null;
+        _journalBefore.clear();
+      }
     }
     if (outer && _pendingKinds.isNotEmpty) {
       final event = PersonalDataChange(_pendingKinds, local: _pendingLocal);
@@ -677,6 +676,12 @@ final class SqlitePersonalDataStore {
       throw const PersonalDataCapacityException('个人资料冲突版本过多，请先核对已有版本。');
     }
     final previous = _versionRows(kind, id);
+    if (_journalBefore.length <= _maximumIndexedBudgetIdentities) {
+      _journalBefore.putIfAbsent((
+        kind: kind,
+        id: id,
+      ), () => (records: previous.length, bytes: _journalBytes(previous)));
+    }
     if (_isLocalOnly(kind, id, [...previous.map(_read), ...rows])) {
       database.execute(
         'INSERT OR IGNORE INTO personal_data_local_only(kind,record_id) VALUES(?,?)',
@@ -706,13 +711,6 @@ final class SqlitePersonalDataStore {
       if (database.updatedRows != 1) _committedBudget = null;
     }
     _budgetWrites += previous.length + rows.length;
-    _budgetDelta = (
-      records: _budgetDelta.records + rows.length - previous.length,
-      bytes:
-          _budgetDelta.bytes +
-          rows.fold<int>(0, (sum, row) => sum + row.byteCount) -
-          previous.fold<int>(0, (sum, row) => sum + (row['byte_count'] as int)),
-    );
     _pendingKinds.add(kind);
     _pendingLocal |= local;
   }
@@ -738,19 +736,17 @@ final class SqlitePersonalDataStore {
     final dataVersion = revision[0] as int;
     final unobserved = (revision[1] as int) - _observedUpdates;
     final previous = _committedBudget;
-    // Only apply our deltas when another connection or an untracked local
-    // write cannot have changed the committed baseline. A caller's external
-    // transaction can still roll back after our savepoint has been released.
+    // Reuse the committed size only when another connection or an untracked
+    // local write cannot have changed it. An external transaction can still
+    // roll back after our savepoint has been released.
     final size =
         ownsTransaction &&
             previous != null &&
             previous.dataVersion == dataVersion &&
             previous.journalUpdates + _budgetWrites == _journalUpdates &&
-            previous.unobserved == unobserved
-        ? (
-            records: previous.size.records + _budgetDelta.records,
-            bytes: previous.size.bytes + _budgetDelta.bytes,
-          )
+            previous.unobserved == unobserved &&
+            _journalBefore.length <= _maximumIndexedBudgetIdentities
+        ? _journalSizeAfterTrackedWrites(previous.size)
         : _readJournalSize();
     _validateBudget(size);
     return (
@@ -760,6 +756,27 @@ final class SqlitePersonalDataStore {
       unobserved: unobserved,
     );
   }
+
+  _JournalSize _journalSizeAfterTrackedWrites(_JournalSize baseline) {
+    var records = baseline.records;
+    var bytes = baseline.bytes;
+    // Update hooks and total_changes still count edits rolled back by a
+    // savepoint. Compare the first and final rows for each touched identity
+    // using the (kind, record_id) prefix of the journal's primary key.
+    for (final MapEntry(key: identity, value: before)
+        in _journalBefore.entries) {
+      final after = database.select(
+        'SELECT byte_count FROM personal_data_versions WHERE kind=? AND record_id=?',
+        [identity.kind, identity.id],
+      );
+      records += after.length - before.records;
+      bytes += _journalBytes(after) - before.bytes;
+    }
+    return (records: records, bytes: bytes);
+  }
+
+  static int _journalBytes(ResultSet rows) =>
+      rows.fold(0, (sum, row) => sum + (row['byte_count'] as int));
 
   _JournalSize _readJournalSize() {
     final row = database

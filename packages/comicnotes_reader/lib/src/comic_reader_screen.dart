@@ -891,6 +891,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _readingPaused =>
       _readerInteractionBlocked ||
       _pageTiming != null ||
+      _interactivePageTurn ||
       _pageTurnFrame != null;
 
   void _reportReadingPause() {
@@ -3690,6 +3691,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _slidingPageTurn = false;
       _pageReveal.value = 0;
     });
+    _publishReadingPause();
     _updateReadAheadPause();
     return true;
   }
@@ -3898,6 +3900,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _pageTurnWaitTimer = null;
     _pageTurnAwaitingPages.clear();
     final outgoing = _pageTurnFrame;
+    final wasTurning = _interactivePageTurn || outgoing != null;
     _pageTurnFrame = null;
     _slidingPageTurn = false;
     _interactivePageTurn = false;
@@ -3909,7 +3912,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _interactivePreviewHalf = null;
     outgoing?.dispose();
     if (resumeReadAhead) _updateReadAheadPause();
-    if (outgoing != null && mounted && !_leavingReader) _reportReadingPause();
+    // A new gesture can take over during the same pointer event. Report
+    // the settled state after the frame so there is no brief resume.
+    if (wasTurning && mounted && !_leavingReader) _reportReadingPause();
   }
 
   void _pageRevealStatusChanged(AnimationStatus status) {
