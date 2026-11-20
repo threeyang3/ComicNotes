@@ -460,17 +460,57 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
   final language = fields(
     'language',
   ).map(value).whereType<String>().firstOrNull;
+  final series = metadata == null ? null : _epubSeries(metadata);
   if (writer.isEmpty &&
       publisher == null &&
       language == null &&
+      series == null &&
       chapters.isEmpty) {
     return null;
   }
   return ComicInfo(
+    series: series?.title,
+    number: series?.number,
     writer: writer.isEmpty ? null : writer,
     publisher: publisher,
     languageIso: language,
     chapters: chapters,
+  );
+}
+
+({String title, String? number})? _epubSeries(XmlElement metadata) {
+  final collections = <({String target, String title})>[];
+  final types = <String, Set<String>>{};
+  final positions = <String, Set<String>>{};
+  for (final meta in metadata.findElements(
+    'meta',
+    namespace: 'http://www.idpf.org/2007/opf',
+  )) {
+    final text = meta.innerText.trim();
+    if (text.isEmpty) continue;
+    final refines = meta.getAttribute('refines');
+    switch (meta.getAttribute('property')) {
+      case 'belongs-to-collection':
+        final id = meta.getAttribute('id');
+        if (id != null && id.isNotEmpty && refines == null) {
+          collections.add((target: '#$id', title: text));
+        }
+      case 'collection-type':
+        if (refines != null) (types[refines] ??= {}).add(text);
+      case 'group-position':
+        if (refines != null) (positions[refines] ??= {}).add(text);
+    }
+  }
+  final series = collections.where((collection) {
+    final labels = types[collection.target];
+    return labels != null && labels.length == 1 && labels.single == 'series';
+  }).toList();
+  if (series.length != 1) return null;
+  final book = series.single;
+  final indexes = positions[book.target];
+  return (
+    title: book.title,
+    number: indexes != null && indexes.length == 1 ? indexes.single : null,
   );
 }
 

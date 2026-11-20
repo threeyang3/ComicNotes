@@ -211,6 +211,8 @@ final class EpubTextDocument extends ComicDocument
       epubPublication: publication,
       embeddedComicInfo: ComicInfo(
         title: title,
+        series: embedded?.series,
+        number: embedded?.number,
         writer: embedded?.writer,
         publisher: embedded?.publisher,
         languageIso: language,
@@ -332,6 +334,32 @@ const _epubAllowedMediaTypes = {
   'image/webp',
 };
 
+String _stylesheetAliasKey(
+  XmlElement element,
+  String href,
+  List<String> properties,
+) {
+  // Keep the raw MIME and other item attributes consistent for OPF readers.
+  final attributes =
+      element.attributes
+          .where(
+            (attribute) => !const {
+              'id',
+              'href',
+              'properties',
+            }.contains(attribute.name.qualified),
+          )
+          .toList()
+        ..sort((a, b) => a.name.qualified.compareTo(b.name.qualified));
+  return jsonEncode([
+    Uri.parse(href).fragment,
+    properties.where((property) => property.isNotEmpty).toSet().toList()
+      ..sort(),
+    for (final attribute in attributes)
+      [attribute.name.qualified, attribute.value],
+  ]);
+}
+
 typedef _TextEpubSpine = ({String id, bool linear});
 
 final class _TextEpubPackage {
@@ -378,28 +406,32 @@ final class _TextEpubPackage {
     );
     final xml = await _textEpubXml(archive, path);
     final manifest = <String, _Item>{};
-    final paths = <String>{};
+    final stylesheetAliases = <String, String?>{};
     final manifestElement = EpubComicDocument._elements(xml, 'manifest').single;
     for (final element in manifestElement.childElements.where(
       (e) => e.name.local == 'item',
     )) {
       final id = element.getAttribute('id') ?? '';
-      final resource = EpubComicDocument._resolve(
-        path,
-        element.getAttribute('href') ?? '',
-      );
+      final href = element.getAttribute('href') ?? '';
+      final resource = EpubComicDocument._resolve(path, href);
       _checkEpubResourcePath(resource);
-      if (id.isEmpty ||
-          manifest.containsKey(id) ||
-          !paths.add(resource) ||
-          manifest.length >= 50000) {
+      if (id.isEmpty || manifest.containsKey(id) || manifest.length >= 50000) {
         throw const ComicDocumentException('EPUB 资源目录无效或过大。');
       }
-      manifest[id] = _Item(
+      final item = _Item(
         resource,
         _epubMediaType(element.getAttribute('media-type') ?? ''),
         (element.getAttribute('properties') ?? '').split(RegExp(r'\s+')),
       );
+      final alias = item.type == 'text/css'
+          ? _stylesheetAliasKey(element, href, item.properties)
+          : null;
+      if (stylesheetAliases.containsKey(resource) &&
+          (alias == null || stylesheetAliases[resource] != alias)) {
+        throw const ComicDocumentException('EPUB 资源目录无效或过大。');
+      }
+      stylesheetAliases[resource] = alias;
+      manifest[id] = item;
     }
     final spineElement = EpubComicDocument._elements(xml, 'spine').single;
     final spine = <_TextEpubSpine>[];

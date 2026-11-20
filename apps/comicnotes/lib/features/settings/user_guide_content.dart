@@ -138,8 +138,16 @@ const userGuideTopics = <GuideTopic>[
   (
     title: '文字 EPUB 与轻小说',
     summary: '调整重排、保留准确书签、建立译本资料和文字笔记。',
-    keywords: 'EPUB XHTML 排版 字体 字号 纸色 重排 书签 插图 脚注 CFI 文字笔记 轻小说 译本',
+    keywords:
+        'EPUB XHTML Calibre MOBI AZW3 排版 字体 字号 纸色 重排 书签 插图 脚注 CFI 文字笔记 轻小说 译本',
     sections: [
+      (
+        title: '从 Calibre 导入',
+        paragraphs: [
+          '选书时使用可重排 EPUB 文件。文字 MOBI 和 AZW3 目前无法直接阅读。',
+          '导入会读取 EPUB 内嵌的系列名和卷号。卷号紧贴书名时，可先导入系列名明确的一卷，再导入其余卷册。',
+        ],
+      ),
       (
         title: '阅读与排版',
         paragraphs: [

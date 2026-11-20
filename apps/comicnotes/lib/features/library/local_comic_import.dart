@@ -169,7 +169,7 @@ class LocalComicImporter {
         knownPaths[normalizedLocalComicPath(replica.location)] =
             entry.document.id;
       }
-      _series[entry.series.title.trim().toLowerCase()] = entry.series;
+      _rememberSeries(entry);
       if (temporarySources) _indexContent(entry.document);
     }
   }
@@ -190,6 +190,7 @@ class LocalComicImporter {
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
+  final _epubSeries = <String, Set<SeriesId>>{};
   final _content = <_ContentIdentity, Set<DocumentId>>{};
 
   bool isKnownSeries(String title) =>
@@ -198,6 +199,45 @@ class LocalComicImporter {
   ImportTitle titleForPath(String path) => temporarySources
       ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
       : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
+
+  void _rememberSeries(LibraryEntry entry) {
+    _series[entry.series.title.trim().toLowerCase()] = entry.series;
+    if (entry.document.isReflowableEpub) {
+      _epubSeries
+          .putIfAbsent(epubSeriesMatchKey(entry.series.title), () => {})
+          .add(entry.series.id);
+    }
+  }
+
+  Series? _equivalentEpubSeries(String title, String? author) {
+    final authorCredits = _authorCredits(author);
+    if (authorCredits.isEmpty) return null;
+    final key = epubSeriesMatchKey(title);
+    final candidates = [
+      for (final id in _epubSeries[key] ?? const <SeriesId>{})
+        if (catalog.findSeries(id) case final candidate?)
+          if (_sameAuthorCredits(
+                authorCredits,
+                _authorCredits(candidate.author),
+              ) &&
+              epubSeriesMatchKey(candidate.title) == key)
+            candidate,
+    ];
+    return candidates.length == 1 ? candidates.single : null;
+  }
+
+  List<String> _authorCredits(String? author) => (author ?? '')
+      .split('、')
+      .map((name) => name.trim().toLowerCase())
+      .where((name) => name.isNotEmpty)
+      .toList();
+
+  bool _sameAuthorCredits(List<String> left, List<String> right) =>
+      right.isNotEmpty &&
+      left.first == right.first &&
+      (left.length <= right.length
+          ? left.every(right.contains)
+          : right.every(left.contains));
 
   Publication? _existingTextPublication(SeriesId seriesId, int number) {
     final candidates = <PublicationId, Publication>{};
@@ -410,11 +450,13 @@ class LocalComicImporter {
       }
       final filenameGuess = hint ?? titleForPath(origin);
       final manualTitles = overrideTitles && hint != null;
+      final fileName = p.basename(origin);
       final guessed = reflowableEpub && !manualTitles
           ? epubMetadataImportTitle(
                   info,
                   fallback: filenameGuess,
-                  isKnownSeries: isKnownSeries,
+                  isKnownSeries: (title) =>
+                      _equivalentEpubSeries(title, info?.writer) != null,
                 ) ??
                 filenameGuess
           : filenameGuess;
@@ -424,7 +466,12 @@ class LocalComicImporter {
           ? info!.series!.trim()
           : guessed.series;
       final seriesKey = seriesTitle.toLowerCase();
-      final oldSeries = _series[seriesKey];
+      final exactSeries = _series[seriesKey];
+      final equivalentSeries =
+          exactSeries == null && reflowableEpub && !manualTitles
+          ? _equivalentEpubSeries(seriesTitle, info?.writer)
+          : null;
+      final oldSeries = exactSeries ?? equivalentSeries;
       final series =
           (oldSeries == null ? null : catalog.findSeries(oldSeries.id)) ??
           Series(
@@ -465,7 +512,6 @@ class LocalComicImporter {
               fallback: fallback,
             );
       final now = DateTime.now().toUtc();
-      final fileName = p.basename(origin);
       final edition = editionWithDirectoryHints(
         hasSourceEdition ? sourceEdition : null,
         directories: temporarySources
@@ -538,6 +584,7 @@ class LocalComicImporter {
               info,
               keepTitle:
                   overrideTitles ||
+                  equivalentSeries != null ||
                   existingPublication?.hasDisplayTitle == true,
               keepNumber: overrideTitles,
             );
@@ -553,7 +600,7 @@ class LocalComicImporter {
       knownPaths[origin] = actualId;
       if (!temporarySources) importedOrigins[actualId.value] = origin;
       final actual = catalog.browseDocument(actualId) ?? entry;
-      _series[actual.series.title.trim().toLowerCase()] = actual.series;
+      _rememberSeries(actual);
       if (temporarySources) _indexContent(actual.document);
       try {
         if (chapterVersion != null) {

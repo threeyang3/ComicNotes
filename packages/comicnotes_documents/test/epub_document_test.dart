@@ -39,6 +39,8 @@ void main() {
       expect(document.embeddedComicInfo?.writer, '漫画家');
       expect(document.embeddedComicInfo?.publisher, '出版社');
       expect(document.embeddedComicInfo?.languageIso, 'zh-Hant-TW');
+      expect(document.embeddedComicInfo?.series, '検証シリーズ');
+      expect(document.embeddedComicInfo?.number, '01');
       expect(await document.readPage(0), [20, 21]);
       expect(await document.readPage(1), [10, 11]);
       expect(await document.coverBytes(), [99, 98]);
@@ -195,7 +197,14 @@ Map<String, List<int>> _files({
   <metadata><identifier id="uid">fixture</identifier><meta property="rendition:layout">pre-paginated</meta>
   <dc:creator id="translator">译者</dc:creator><meta refines="#translator" property="role">trl</meta>
   <dc:creator id="author">漫画家</dc:creator><meta refines="#author" property="role">aut</meta>
-  <dc:publisher>出版社</dc:publisher><dc:language>zh-Hant-TW</dc:language></metadata>
+  <dc:publisher>出版社</dc:publisher><dc:language>zh-Hant-TW</dc:language>
+  <meta property="group-position" refines="#series">01</meta>
+  <meta property="belongs-to-collection" id="anthology">选集</meta>
+  <meta property="collection-type" refines="#anthology">set</meta>
+  <meta property="group-position" refines="#anthology">4</meta>
+  <meta property="belongs-to-collection" id="series">検証シリーズ</meta>
+  <meta property="collection-type" refines="#series">series</meta>
+  </metadata>
   <manifest>
   <item id="one" href="pages/one.xhtml" media-type="application/xhtml+xml"/>
   <item id="two" href="pages/two.xhtml" media-type="application/xhtml+xml"/>

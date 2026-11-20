@@ -35,6 +35,13 @@ const _second = EpubReaderLocation(
   pageCount: 12,
 );
 
+Map<String, Object?> _webKitLocation(EpubReaderLocation location) => {
+  ...location.toJson(),
+  'spineIndex': location.spineIndex.toDouble(),
+  'page': location.page.toDouble(),
+  'pageCount': location.pageCount.toDouble(),
+};
+
 void main() {
   testWidgets('text selection creates an anchored excerpt and editable note', (
     tester,
@@ -278,7 +285,7 @@ void main() {
       expect(progress, isEmpty);
       surface.onReady!();
       surface.onReady!();
-      surface.onLocation!(_second.toJson());
+      surface.onLocation!(_webKitLocation(_second));
       await tester.pump(const Duration(milliseconds: 300));
       expect(progress, isEmpty);
       await tester.pump(const Duration(milliseconds: 60));
@@ -444,10 +451,15 @@ void main() {
   );
 
   testWidgets(
-    'text bookmarks can be added, renamed and removed in the reader',
+    'text bookmarks persist WebKit positions and can be renamed and removed',
     (tester) async {
       final document = _TextDocument();
-      final store = EpubReaderStateStore();
+      final directory = Directory.systemTemp.createTempSync('epub-bookmarks-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/reader-preferences.json');
+      final preferences = ReaderPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      final store = preferences.epub;
       late NativeEpubView surface;
       await _mount(
         tester,
@@ -456,8 +468,9 @@ void main() {
         capture: (view) => surface = view,
       );
       surface.onReady!();
-      surface.onLocation!(_second.toJson());
+      surface.onLocation!(_webKitLocation(_second));
       await tester.pump();
+      expect(find.textContaining('本章 4 / 12'), findsOneWidget);
       await tester.tap(find.byTooltip('书签'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('添加当前位置'));
@@ -468,6 +481,20 @@ void main() {
             .single
             .location,
         _second,
+      );
+      final reopened = ReaderPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      expect(
+        reopened.epub.locationFor(document.id.value, document.fingerprint),
+        _second,
+      );
+      expect(
+        reopened.epub
+            .bookmarksFor(document.id.value, document.fingerprint)
+            .single
+            .location
+            .displayTarget,
+        _second.cfi,
       );
       await tester.tap(find.byTooltip('书签操作'));
       await tester.pumpAndSettle();

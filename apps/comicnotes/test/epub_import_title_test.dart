@@ -87,6 +87,125 @@ void main() {
     );
   });
 
+  test(
+    'joined volume numbers need a known series or corroborating evidence',
+    () {
+      const fallback = ImportTitle('不相干的文件', '不相干的文件', null);
+      const info = ComicInfo(title: '合成小说12', writer: '合成作者');
+      final knownSeries = epubMetadataImportTitle(
+        info,
+        fallback: fallback,
+        isKnownSeries: (name) => name == '合成小说',
+      );
+      expect(knownSeries?.series, '合成小说');
+      expect(knownSeries?.number, 12);
+      expect(
+        epubMetadataImportTitle(
+          info,
+          fallback: fallback,
+          isKnownSeries: (_) => true,
+        )?.number,
+        isNull,
+      );
+      expect(
+        epubMetadataImportTitle(
+          info,
+          fallback: const ImportTitle('合成小说', '第 12 卷', 12),
+        )?.number,
+        12,
+      );
+      expect(
+        epubMetadataImportTitle(
+          const ComicInfo(title: '旅店2077', writer: '合成作者'),
+          fallback: fallback,
+        )?.number,
+        isNull,
+      );
+      expect(
+        epubMetadataImportTitle(
+          const ComicInfo(title: 'Catch22', writer: 'Joseph Heller'),
+          fallback: fallback,
+        )?.number,
+        isNull,
+      );
+      final unrelatedExtra = epubMetadataImportTitle(
+        const ComicInfo(title: '合成小说 短篇'),
+        fallback: fallback,
+      );
+      expect(unrelatedExtra?.series, '合成小说 短篇');
+      expect(unrelatedExtra?.number, isNull);
+    },
+  );
+
+  test(
+    'text EPUBs group title variants with matching authors and keep a short story independent',
+    () async {
+      final workspace = await _workspace();
+      final catalog = _catalog();
+      Future<LibraryEntry> import(
+        String filename,
+        String title, {
+        String author = '三河ごーすと',
+        List<String> additionalAuthors = const [],
+        String? opfSeries,
+        String? opfPosition,
+      }) async {
+        final file = await _epub(
+          p.join(workspace.path, 'source', filename),
+          title: title,
+          body: '试读正文 $filename',
+          author: author,
+          additionalAuthors: additionalAuthors,
+          opfSeries: opfSeries,
+          opfPosition: opfPosition,
+        );
+        final importer = LocalComicImporter(
+          catalog: catalog,
+          directory: p.join(workspace.path, 'managed'),
+        );
+        return (await importer.importFile(file.path)).entry;
+      }
+
+      final first = await import(
+        '義妹生活 - 三河ごーすと.epub',
+        '義妹生活',
+        additionalAuthors: const ['Hiten'],
+        opfSeries: '義妹生活',
+        opfPosition: '1',
+      );
+      expect(first.series.title, '義妹生活');
+      expect(first.series.author, '三河ごーすと、Hiten');
+      expect(first.publication.number, 1);
+      expect(first.publication.title, '第 1 卷');
+      expect(first.document.title, '義妹生活');
+
+      final last = await import('義妹生活12 - 三河ごーすと.epub', '义妹生活12');
+      expect(last.series.id, first.series.id);
+      expect(last.series.title, '義妹生活');
+      expect(last.publication.number, 12);
+      expect(last.publication.title, '第 12 卷');
+
+      final extra = await import('義妹生活 短篇 - 三河ごーすと.epub', '义妹生活 短篇');
+      expect(extra.series.id, last.series.id);
+      expect(extra.publication.number, isNull);
+      expect(extra.publication.title, '短篇');
+      expect({
+        first.publication.id,
+        extra.publication.id,
+        last.publication.id,
+      }, hasLength(3));
+
+      final other = await import(
+        '义妹生活 03 - 另一作者.epub',
+        '义妹生活 03',
+        author: '另一作者',
+      );
+      expect(other.series.id, isNot(last.series.id));
+      expect(other.series.title, '义妹生活');
+      expect(other.publication.number, 3);
+    },
+  );
+
   for (final temporarySources in [false, true]) {
     test(
       'text EPUB ${temporarySources ? 'receive' : 'copy'} groups volumes and editions without sharing file identity',
@@ -315,17 +434,26 @@ Future<File> _epub(
   required String title,
   String body = '合成正文',
   String language = 'zh-CN',
+  String author = '合成作者',
+  List<String> additionalAuthors = const [],
+  String? opfSeries,
+  String? opfPosition,
   bool imageComic = false,
 }) async {
   String xml(String value) =>
       const HtmlEscape(HtmlEscapeMode.element).convert(value);
+  final authors = [
+    author,
+    ...additionalAuthors,
+  ].map((name) => '<dc:creator>${xml(name)}</dc:creator>').join();
   final files = {
     'mimetype': 'application/epub+zip',
     'META-INF/container.xml':
         '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
     'book.opf':
-        '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="2.0">
-    <metadata><dc:title>${xml(title)}</dc:title><dc:creator>合成作者</dc:creator><dc:language>$language</dc:language></metadata>
+        '''<package xmlns="http://www.idpf.org/2007/opf" xmlns:dc="http://purl.org/dc/elements/1.1/" version="${opfSeries == null ? '2.0' : '3.0'}">
+    <metadata><dc:title>${xml(title)}</dc:title>$authors<dc:language>$language</dc:language>
+    ${opfSeries == null ? '' : '<meta property="belongs-to-collection" id="series">${xml(opfSeries)}</meta><meta refines="#series" property="collection-type">series</meta><meta refines="#series" property="group-position">${xml(opfPosition ?? '')}</meta>'}</metadata>
     <manifest><item id="text" href="text.xhtml" media-type="application/xhtml+xml"/><item id="image" href="image.png" media-type="image/png"/></manifest>
     <spine><itemref idref="text"/></spine></package>''',
     'text.xhtml':

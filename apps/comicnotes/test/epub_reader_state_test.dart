@@ -105,6 +105,59 @@ void main() {
     );
   });
 
+  test('native integral doubles keep EPUB progress and the same CFI', () {
+    final native = {
+      ...second.toJson(),
+      'spineIndex': 1.0,
+      'page': 8.0,
+      'pageCount': 11.0,
+    };
+    final location = EpubReaderLocation.tryFromJson(native)!;
+    expect(location, second);
+    expect(location.displayTarget, second.cfi);
+    for (final key in ['spineIndex', 'page', 'pageCount']) {
+      expect(location.toJson()[key], isA<int>());
+    }
+
+    for (final invalid in [
+      -1.0,
+      100000.0,
+      1.25,
+      double.nan,
+      double.infinity,
+      double.negativeInfinity,
+      '1',
+    ]) {
+      expect(
+        EpubReaderLocation.tryFromJson({...native, 'spineIndex': invalid}),
+        isNull,
+      );
+    }
+
+    for (final invalid in [2.5, double.infinity, double.nan, '4']) {
+      final invalidPage = EpubReaderLocation.tryFromJson({
+        ...native,
+        'page': invalid,
+      })!;
+      expect(invalidPage.page, 1);
+      expect(invalidPage.pageCount, 11);
+      final invalidTotal = EpubReaderLocation.tryFromJson({
+        ...native,
+        'pageCount': invalid,
+      })!;
+      expect(invalidTotal.page, 1);
+      expect(invalidTotal.pageCount, 1);
+    }
+
+    final bounded = EpubReaderLocation.tryFromJson({
+      ...native,
+      'page': 1000002.0,
+      'pageCount': 1000001.0,
+    })!;
+    expect(bounded.page, 1000000);
+    expect(bounded.pageCount, 1000000);
+  });
+
   test('semantic anchor survives page count and typography changes', () {
     final saved = <String>[];
     final store = EpubReaderStateStore(
