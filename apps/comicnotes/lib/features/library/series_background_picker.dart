@@ -7,6 +7,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../../platform/artwork_file_picker.dart';
 import '../../platform/series_web_link.dart';
 import '../covers/cover_crop_dialog.dart';
 import 'series_artwork_catalog.dart';
@@ -70,20 +71,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   ),
 );
 
-Future<XFile?> _pickImage() => openFile(
-  confirmButtonText: '预览背景',
-  acceptedTypeGroups: const [
-    XTypeGroup(
-      label: '图片',
-      uniformTypeIdentifiers: [
-        'public.png',
-        'public.jpeg',
-        'org.webmproject.webp',
-      ],
-      extensions: ['png', 'jpg', 'jpeg', 'webp'],
-    ),
-  ],
-);
+Future<XFile?> _pickImage() => pickArtworkFile('预览背景');
 
 class _SeriesBackgroundDialog extends StatefulWidget {
   const _SeriesBackgroundDialog({

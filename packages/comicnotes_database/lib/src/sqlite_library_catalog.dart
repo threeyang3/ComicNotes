@@ -2847,6 +2847,12 @@ class SqliteLibraryCatalog
     return changed;
   }
 
+  /// Remember additional locations for a copy already verified by the importer.
+  void rememberImportLocations(DocumentId id, Iterable<String> locations) =>
+      commitOrganizationChanges(() {
+        if (_recordOrigins(id, locations)) organizationDidChange();
+      });
+
   /// Attach a locally selected, verified edition to an existing record. Use
   /// [target] when relinking a specific book, including a detached local import.
   DocumentId? attachSyncedLocalFile(

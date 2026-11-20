@@ -41,10 +41,10 @@ final class AndroidPdfService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Map<String, OpenedPdf> documents = new HashMap<>(); // PDF worker only
-    private final Map<String, AtomicLong> lanes = new HashMap<>(); // main thread only
+    private final Map<String, PdfLane> lanes = new HashMap<>(); // main thread only
     private HandlerThread rangeThread; // PDF worker only, created on the first streamed PDF
     private volatile boolean closed;
-    private volatile CompletableFuture<byte[]> pendingRead;
+    private volatile RangeRead pendingRead;
 
     AndroidPdfService(Context context, BinaryMessenger messenger) {
         this.context = context;
@@ -59,7 +59,7 @@ final class AndroidPdfService {
             return;
         }
         String handle = call.argument("handle");
-        AtomicLong lane = lanes.get(handle);
+        PdfLane lane = lanes.get(handle);
         switch (call.method) {
             case "render":
                 if (lane == null) {
@@ -67,9 +67,9 @@ final class AndroidPdfService {
                     return;
                 }
                 Number index = call.argument("index");
-                long generation = lane.get();
+                long generation = lane.generation.get();
                 worker.execute(() -> {
-                    if (closed || lane.get() != generation) {
+                    if (closed || lane.generation.get() != generation) {
                         fail(result, "cancelled", "PDF 页面请求已取消。");
                         return;
                     }
@@ -84,20 +84,26 @@ final class AndroidPdfService {
                         byte[] bytes = render(document.renderer, index.intValue());
                         document.requireReadable();
                         main.post(() -> {
-                            if (lane.get() == generation) result.success(bytes);
+                            if (lane.generation.get() == generation) result.success(bytes);
                             else result.error("cancelled", "PDF 页面请求已取消。", null);
                         });
                     } catch (IOException | RuntimeException exception) {
-                        fail(result, "render_failed", "无法渲染 PDF 页面，请检查文件或网络后重试。");
+                        main.post(() -> {
+                            if (lane.generation.get() == generation) {
+                                result.error("render_failed", "无法渲染 PDF 页面，请检查文件或网络后重新打开。", null);
+                            } else {
+                                result.error("cancelled", "PDF 页面请求已取消。", null);
+                            }
+                        });
                     }
                 });
                 return;
             case "cancelPending":
-                if (lane != null) lane.incrementAndGet();
+                if (lane != null) lane.cancel();
                 result.success(null);
                 return;
             case "close":
-                if (lane != null) lane.incrementAndGet();
+                if (lane != null) lane.cancel();
                 lanes.remove(handle);
                 worker.execute(() -> {
                     try {
@@ -141,11 +147,12 @@ final class AndroidPdfService {
             OpenedPdf document = new OpenedPdf(renderer, ranges);
             document.requireReadable();
             String handle = UUID.randomUUID().toString();
+            PdfLane lane = new PdfLane(ranges);
             documents.put(handle, document);
             renderer = null;
             main.post(() -> {
                 if (closed) return; // The queued service teardown releases this handle.
-                lanes.put(handle, new AtomicLong());
+                lanes.put(handle, lane);
                 Map<String, Object> metadata = new HashMap<>();
                 metadata.put("handle", handle);
                 metadata.put("pageCount", pageCount);
@@ -199,16 +206,17 @@ final class AndroidPdfService {
                 ranges, new Handler(rangeThread.getLooper()));
     }
 
-    private byte[] readRange(String source, long offset, int count) throws ErrnoException {
-        CompletableFuture<byte[]> response = new CompletableFuture<>();
-        pendingRead = response;
+    private byte[] readRange(PdfRangeSource ranges, long offset, int count) throws ErrnoException {
+        RangeRead read = new RangeRead(ranges);
+        CompletableFuture<byte[]> response = read.response;
+        pendingRead = read;
         main.post(() -> {
-            if (closed || response.isDone()) {
+            if (closed || ranges.cancelled || response.isDone()) {
                 response.complete(null);
                 return;
             }
             Map<String, Object> arguments = new HashMap<>();
-            arguments.put("source", source);
+            arguments.put("source", ranges.source);
             arguments.put("offset", offset);
             arguments.put("count", count);
             channel.invokeMethod("readRange", arguments, new MethodChannel.Result() {
@@ -244,9 +252,9 @@ final class AndroidPdfService {
     void close() {
         closed = true;
         channel.setMethodCallHandler(null);
-        CompletableFuture<byte[]> read = pendingRead;
-        if (read != null) read.complete(null);
-        for (AtomicLong lane : lanes.values()) lane.incrementAndGet();
+        RangeRead read = pendingRead;
+        if (read != null) read.response.complete(null);
+        for (PdfLane lane : lanes.values()) lane.cancel();
         lanes.clear();
         worker.execute(() -> {
             for (OpenedPdf document : documents.values()) document.renderer.close();
@@ -260,6 +268,7 @@ final class AndroidPdfService {
         private final String source;
         private final long size;
         private volatile boolean failed;
+        private volatile boolean cancelled;
 
         PdfRangeSource(String source, long size) {
             this.source = source;
@@ -271,13 +280,13 @@ final class AndroidPdfService {
 
         @Override
         public int onRead(long offset, int requested, byte[] target) throws ErrnoException {
-            if (closed || failed || offset < 0 || requested < 0) {
+            if (closed || cancelled || failed || offset < 0 || requested < 0) {
                 throw new ErrnoException("readRange", OsConstants.EIO);
             }
             if (offset >= size || requested == 0) return 0;
             int count = (int) Math.min(requested, size - offset);
             try {
-                byte[] bytes = readRange(source, offset, count);
+                byte[] bytes = readRange(this, offset, count);
                 System.arraycopy(bytes, 0, target, 0, count);
                 return count;
             } catch (ErrnoException exception) {
@@ -288,6 +297,33 @@ final class AndroidPdfService {
 
         @Override
         public void onRelease() { }
+
+        void cancel() {
+            // PdfRenderer may hold a process-wide native lock while awaiting
+            // this callback. Stop waiting without waiting for Dart's transport.
+            cancelled = true;
+            RangeRead read = pendingRead;
+            if (read != null && read.source == this) read.response.complete(null);
+        }
+    }
+
+    private static final class RangeRead {
+        final PdfRangeSource source;
+        final CompletableFuture<byte[]> response = new CompletableFuture<>();
+
+        RangeRead(PdfRangeSource source) { this.source = source; }
+    }
+
+    private static final class PdfLane {
+        final AtomicLong generation = new AtomicLong();
+        final PdfRangeSource ranges;
+
+        PdfLane(PdfRangeSource ranges) { this.ranges = ranges; }
+
+        void cancel() {
+            generation.incrementAndGet();
+            if (ranges != null) ranges.cancel();
+        }
     }
 
     private static final class OpenedPdf {

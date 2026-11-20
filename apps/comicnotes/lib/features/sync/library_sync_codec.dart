@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import '../../platform/local_file_access.dart';
 import 'sync_timestamp.dart';
 
 List<Map<String, Object?>> encodeLibraryEntries(
@@ -212,7 +213,9 @@ List<String> _displayLocations(Iterable<String> locations) =>
     locations.where(_isDisplayLocation).toSet().toList()..sort();
 
 bool _isDisplayLocation(String value) {
-  if (value.contains('\u0000')) return false;
+  if (value.contains('\u0000') || LocalFileAccess.isAndroidSelection(value)) {
+    return false;
+  }
   if ((value.startsWith('/') && !value.startsWith('//')) ||
       _windowsPath.hasMatch(value) ||
       _driveLocator.hasMatch(value) ||

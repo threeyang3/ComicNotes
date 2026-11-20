@@ -164,7 +164,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     LocalImportCandidate? previous,
     LocalImportMode? mode,
   }) async {
-    final known = widget.importer.knownPaths[normalizedLocalComicPath(path)];
+    final known = await widget.importer.findKnownDocument(path);
     final exists = known != null && await _isReadable(known, mode: mode);
     return LocalImportCandidate(
         path: path,
@@ -252,6 +252,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       final result = await scanLocalComicFolder(
         widget.folder!,
         knownPaths: widget.importer.knownPaths,
+        findKnownDocument: widget.importer.findKnownDocument,
         isKnownSeries: widget.importer.isKnownSeries,
         recursive: _recursive,
         isReadable: _isReadable,

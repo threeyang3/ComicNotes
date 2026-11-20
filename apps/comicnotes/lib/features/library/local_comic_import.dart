@@ -79,6 +79,7 @@ class LocalFolderScan {
 Future<LocalFolderScan> scanLocalComicFolder(
   String root, {
   required Map<String, DocumentId> knownPaths,
+  Future<DocumentId?> Function(String)? findKnownDocument,
   bool Function(String)? isKnownSeries,
   Future<bool> Function(DocumentId)? isReadable,
   Future<List<FileSystemEntity>> Function(String)? listDirectory,
@@ -110,7 +111,7 @@ Future<LocalFolderScan> scanLocalComicFolder(
           if (recursive) pending.add(item.path);
         } else if (item is File && isLocalComicPath(item.path)) {
           final path = normalizedLocalComicPath(item.path);
-          final known = knownPaths[path];
+          final known = knownPaths[path] ?? await findKnownDocument?.call(path);
           final existing =
               known != null && (isReadable == null || await isReadable(known))
               ? known
@@ -162,6 +163,7 @@ class LocalComicImporter {
     this.importCopy,
     this.copyFile,
     this.readSidecar,
+    this.androidDocumentIdentity,
     this.listDirectory,
     this.onMetadata,
     this.onImported,
@@ -171,8 +173,15 @@ class LocalComicImporter {
   }) {
     for (final entry in catalog.browseEntries) {
       for (final path in entry.originLocations) {
+        if (entry.isSyncedOnly && LocalFileAccess.isAndroidSelection(path)) {
+          continue;
+        }
         if (p.isAbsolute(path)) {
           knownPaths[normalizedLocalComicPath(path)] = entry.document.id;
+        }
+        if (!entry.isSyncedOnly &&
+            LocalFileAccess.isAndroidDocumentIdentity(path)) {
+          _androidClaims.putIfAbsent(path, () => {}).add(entry.document.id);
         }
       }
       final replica = entry.replica;
@@ -182,7 +191,15 @@ class LocalComicImporter {
             entry.document.id;
       }
       _series[_seriesNameKey(entry.series.title)] = entry.series;
-      if (temporarySources) _indexContent(entry.document);
+      final androidImport =
+          androidDocumentIdentity != null &&
+          !entry.isSyncedOnly &&
+          entry.originLocations.any(
+            (location) =>
+                LocalFileAccess.isAndroidSelection(location) ||
+                LocalFileAccess.isAndroidDocumentIdentity(location),
+          );
+      if (temporarySources || androidImport) _indexContent(entry.document);
     }
   }
 
@@ -194,6 +211,7 @@ class LocalComicImporter {
   importCopy;
   final Future<void> Function(String, String)? copyFile;
   final Future<String?> Function(String)? readSidecar;
+  final Future<String?> Function(String)? androidDocumentIdentity;
   final Future<List<FileSystemEntity>> Function(String)? listDirectory;
   final void Function(DocumentId, String, ComicInfo?)? onMetadata;
   final void Function(LibraryEntry, String)? onImported;
@@ -204,6 +222,30 @@ class LocalComicImporter {
   final importedOrigins = <String, String>{};
   final _series = <String, Series>{};
   final _content = <_ContentIdentity, Set<DocumentId>>{};
+  final _androidClaims = <String, Set<DocumentId>>{};
+
+  DocumentId? _knownAndroidDocument(String? identity) {
+    final claims = _androidClaims[identity];
+    return claims?.length == 1 ? claims!.single : null;
+  }
+
+  Future<DocumentId?> findKnownDocument(String path) async {
+    final origin = normalizedLocalComicPath(path);
+    return knownPaths[origin] ??
+        _knownAndroidDocument(await androidDocumentIdentity?.call(origin));
+  }
+
+  void _rememberAndroidSelection(
+    DocumentId id,
+    String origin,
+    String identity,
+  ) {
+    if (catalog case final SqliteLibraryCatalog database) {
+      database.rememberImportLocations(id, [origin, identity]);
+    }
+    knownPaths[origin] = id;
+    _androidClaims.putIfAbsent(identity, () => {}).add(id);
+  }
 
   bool isKnownSeries(String title) =>
       _series.containsKey(_seriesNameKey(title));
@@ -288,13 +330,15 @@ class LocalComicImporter {
   Future<LibraryEntry?> _identicalManagedCopy(
     _ContentIdentity identity,
     String importedPath,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    bool requireUnique = false,
+  }) async {
     final candidates = _content[identity];
     if (candidates == null) return null;
     final source = File(importedPath);
     final length = await source.length();
     Digest? digest;
+    LibraryEntry? match;
     for (final id in candidates) {
       final entry = catalog.browseDocument(id);
       if (entry == null || entry.isSyncedOnly) continue;
@@ -318,14 +362,17 @@ class LocalComicImporter {
         cancellation?.throwIfCancelled();
         try {
           if (await sha256.bind(existing.openRead()).first == digest) {
-            return entry;
+            if (!requireUnique) return entry;
+            if (match != null) return null;
+            match = entry;
+            break;
           }
         } on FileSystemException {
           // An unreadable managed file cannot substitute for the received one.
         }
       }
     }
-    return null;
+    return match;
   }
 
   Future<void> _discardStagedFile(String path) async {
@@ -377,10 +424,15 @@ class LocalComicImporter {
   }) async {
     cancellation?.throwIfCancelled();
     final origin = normalizedLocalComicPath(selectedPath);
-    final known = knownPaths[origin];
+    final androidIdentity = await androidDocumentIdentity?.call(origin);
+    cancellation?.throwIfCancelled();
+    final known = knownPaths[origin] ?? _knownAndroidDocument(androidIdentity);
     if (reattachTo == null && known != null) {
       final existing = catalog.browseDocument(known);
       if (existing != null && await isReadable(known, mode: mode)) {
+        if (androidIdentity != null) {
+          _rememberAndroidSelection(known, origin, androidIdentity);
+        }
         return LocalComicImportResult(existing, existing: true);
       }
       reattachTo = known;
@@ -458,16 +510,24 @@ class LocalComicImporter {
         await document.close();
       }
       cancellation?.throwIfCancelled();
-      if (temporarySources && reattachTo == null) {
+      if (reattachTo == null && (temporarySources || androidIdentity != null)) {
         final existing = await _identicalManagedCopy(
           (format, fingerprint, pageCount),
           imported.replicaLocation,
           cancellation,
+          requireUnique: androidIdentity != null,
         );
         cancellation?.throwIfCancelled();
         if (existing != null) {
           duplicate = true;
           knownPaths[origin] = existing.document.id;
+          if (androidIdentity != null) {
+            _rememberAndroidSelection(
+              existing.document.id,
+              origin,
+              androidIdentity,
+            );
+          }
           return LocalComicImportResult(existing, existing: true);
         }
       }
@@ -569,7 +629,9 @@ class LocalComicImporter {
               hasDisplayTitle: overrideTitles,
               releaseDate: info?.releaseDate,
             ),
-        originLocations: temporarySources ? const [] : [origin],
+        originLocations: temporarySources
+            ? const []
+            : [origin, ?androidIdentity],
         edition:
             edition ??
             (!hasSourceEdition && !hasSourcePublisher
@@ -629,10 +691,15 @@ class LocalComicImporter {
       committed = true;
       final actualId = attached ?? id;
       knownPaths[origin] = actualId;
+      if (androidIdentity != null) {
+        _androidClaims.putIfAbsent(androidIdentity, () => {}).add(actualId);
+      }
       if (!temporarySources) importedOrigins[actualId.value] = origin;
       final actual = catalog.browseDocument(actualId) ?? entry;
       _series[_seriesNameKey(actual.series.title)] = actual.series;
-      if (temporarySources) _indexContent(actual.document);
+      if (temporarySources || androidIdentity != null) {
+        _indexContent(actual.document);
+      }
       try {
         if (chapterVersion != null) {
           onMetadata?.call(actualId, chapterVersion!, info);

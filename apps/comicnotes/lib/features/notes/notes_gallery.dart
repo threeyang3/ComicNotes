@@ -168,6 +168,7 @@ class NotesGalleryState extends State<NotesGallery> {
   DocumentId? _reference;
   PageId? _referencePage;
   bool _exporting = false, _cancelExport = false;
+  bool _publishingAndroidExport = false;
   bool _selectionMode = false;
   AnnotationId? _selectionAnchor;
   bool _selectingDetail = false;
@@ -3205,10 +3206,16 @@ class NotesGalleryState extends State<NotesGallery> {
                     height: 12,
                     child: CircularProgressIndicator(strokeWidth: 1.5),
                   ),
-                  TextButton(
-                    onPressed: () => setState(() => _cancelExport = true),
-                    child: const Text('取消导出'),
-                  ),
+                  if (_publishingAndroidExport)
+                    const Padding(
+                      padding: EdgeInsetsDirectional.only(start: 8),
+                      child: Text('正在保存…'),
+                    )
+                  else
+                    TextButton(
+                      onPressed: () => setState(() => _cancelExport = true),
+                      child: const Text('取消导出'),
+                    ),
                 ],
               ),
             ),
@@ -3523,10 +3530,14 @@ class NotesGalleryState extends State<NotesGallery> {
           directory = result.directory;
           path = directory;
         }
-        if (useFiles &&
-            (isCancelled() ||
-                !await mobileFileTransfer.exportDirectory(directory))) {
-          throw const AnnotationExportCancelled();
+        if (useFiles) {
+          if (isCancelled()) throw const AnnotationExportCancelled();
+          if (usesAndroidDocuments) {
+            setState(() => _publishingAndroidExport = true);
+          }
+          if (!await mobileFileTransfer.exportDirectory(directory)) {
+            throw const AnnotationExportCancelled();
+          }
         }
       } finally {
         if (stage != null) await stage.delete(recursive: true);
@@ -3545,7 +3556,12 @@ class NotesGalleryState extends State<NotesGallery> {
         _message('导出未完成。请确认来源可读取及目标文件夹可写，然后重试。', kind: CNNoticeKind.error);
       }
     } finally {
-      if (mounted) setState(() => _exporting = false);
+      if (mounted) {
+        setState(() {
+          _exporting = false;
+          _publishingAndroidExport = false;
+        });
+      }
     }
   }
 

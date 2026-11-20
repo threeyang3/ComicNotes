@@ -49,6 +49,9 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
 }) => showDialog<LibraryFileLocationAction>(
   context: context,
   builder: (context) {
+    final origins = entry.originLocations.where(
+      (location) => !LocalFileAccess.isAndroidDocumentIdentity(location),
+    );
     final device = switch (Theme.of(context).platform) {
       TargetPlatform.iOS => '这台 iPad',
       TargetPlatform.android when CNTheme.usesTouchLayout(context) => '此设备',
@@ -75,10 +78,10 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
               const SizedBox(height: 8),
               Text('更新「$reconnectAccount」的授权后可继续阅读。'),
             ],
-            if (entry.originLocations.isNotEmpty) ...[
+            if (origins.isNotEmpty) ...[
               const SizedBox(height: 16),
               Text('原始位置', style: Theme.of(context).textTheme.titleSmall),
-              for (final location in entry.originLocations)
+              for (final location in origins)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
                   child: SelectableText(

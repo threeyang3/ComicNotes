@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -5,8 +6,8 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,6 +46,64 @@ void main() {
     await remote.close();
     expect(source.closed, isTrue);
   });
+
+  testWidgets(
+    'leaving a stalled PDF unblocks local rendering before its range returns',
+    (tester) async {
+      expect(Platform.isAndroid, isTrue);
+      const timeout = Duration(seconds: 10);
+      final temp = await Directory.systemTemp.createTemp(
+        'manjian-android-pdf.',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final bytes = _samplePdf();
+      final file = await File('${temp.path}/sample.pdf').writeAsBytes(bytes);
+      final source = _PdfRanges(bytes);
+      final remote = await PdfComicDocument.openRemote(
+        source,
+        id: const DocumentId('android-stalled-pdf'),
+      );
+      addTearDown(remote.close);
+
+      final rangeEntered = Completer<void>();
+      final releaseRange = Completer<void>();
+      source.beforeRead = () async {
+        if (!rangeEntered.isCompleted) rangeEntered.complete();
+        await releaseRange.future;
+      };
+      final discarded = expectLater(
+        remote.readPage(1),
+        throwsA(
+          isA<ComicDocumentException>().having(
+            (error) => error.message,
+            'message',
+            contains('已取消'),
+          ),
+        ),
+      );
+      late final PdfComicDocument local;
+      late final Future<void> closing;
+      try {
+        await rangeEntered.future.timeout(timeout);
+        closing = remote.close();
+        final opening = PdfComicDocument.open(
+          await LocalFileDataSource.open(file.path),
+          id: const DocumentId('android-pdf-after-stall'),
+        );
+        addTearDown(() async => (await opening).close());
+        local = await opening.timeout(timeout);
+        _expectRedPage(await local.readPage(1).timeout(timeout));
+        expect(releaseRange.isCompleted, isFalse);
+      } finally {
+        releaseRange.complete();
+      }
+      await discarded;
+      await closing;
+      expect(source.closed, isTrue);
+      final white = im.decodePng(await local.readPage(0))!.getPixel(1, 1);
+      expect([white.r, white.g, white.b], [255, 255, 255]);
+    },
+  );
 
   testWidgets('Android recognizes a rotated Japanese page crop on device', (
     tester,
@@ -187,6 +246,10 @@ Uint8List _samplePdf() {
   }
   const stream = '1 0 0 rg 0 0 300 400 re f\n';
   addObject('<< /Length ${stream.length} >>\nstream\n${stream}endstream');
+  // Keep page content away from both ranges prefetched when opening a PDF.
+  for (var i = 0; i < 1024; i++) {
+    pdf.write(padding);
+  }
   final xref = pdf.length;
   pdf.write('xref\n0 ${offsets.length}\n0000000000 65535 f \n');
   for (final offset in offsets.skip(1)) {
@@ -203,6 +266,7 @@ class _PdfRanges implements RandomAccessDataSource {
   final Uint8List bytes;
   int transferred = 0;
   bool closed = false;
+  Future<void> Function()? beforeRead;
 
   @override
   String get identifier => 'android-smoke-range-fixture';
@@ -216,6 +280,7 @@ class _PdfRanges implements RandomAccessDataSource {
   @override
   Future<Uint8List> read(int offset, int maxLength) async {
     if (closed) throw StateError('PDF fixture closed');
+    await beforeRead?.call();
     final end = min(bytes.length, offset + maxLength);
     transferred += end - offset;
     return Uint8List.sublistView(bytes, offset, end);

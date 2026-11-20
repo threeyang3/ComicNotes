@@ -3774,6 +3774,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         readSidecar: Platform.isAndroid
             ? _localFiles.readMangaTagSidecar
             : null,
+        androidDocumentIdentity: Platform.isAndroid && !temporarySources
+            ? _localFiles.androidDocumentIdentity
+            : null,
         listDirectory: _localFiles.listDirectory,
         onMetadata: _bookMetadata.remember,
         temporarySources: temporarySources,

@@ -36,11 +36,17 @@ class LocalFileAccess {
   Future<void> _queue = Future<void>.value();
 
   static const _androidPickerPrefix = '/__manjian_android_saf__/';
+  static final _androidIdentity = RegExp(
+    r'^android-saf-document:[a-f0-9]{64}$',
+  );
 
   /// An internal name preserves import identity and folder hints for a SAF
   /// selection. It is never a readable source outside its active selection.
   static bool isAndroidSelection(String path) =>
       path.startsWith(_androidPickerPrefix);
+
+  static bool isAndroidDocumentIdentity(String value) =>
+      _androidIdentity.hasMatch(value);
 
   static String displayLocation(String path) {
     if (!isAndroidSelection(path)) return path;
@@ -97,6 +103,17 @@ class LocalFileAccess {
     } on MissingPluginException {
       await File(source).copy(target);
     }
+  }
+
+  Future<String?> androidDocumentIdentity(String path) async {
+    if (!isAndroidSelection(path)) return null;
+    final identity = await channel.invokeMethod<String>(
+      'documentIdentity',
+      path,
+    );
+    return identity != null && isAndroidDocumentIdentity(identity)
+        ? identity
+        : null;
   }
 
   Future<Uint8List?> readSmallFile(String path, int limit) async {

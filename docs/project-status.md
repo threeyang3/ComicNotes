@@ -13,6 +13,7 @@
 - Android 15 平板模拟器用合成资料核验了系统文件与文件夹导入、CBZ 翻页、整页笔记、重启后续读、PNG 保存和完整备份恢复。
 - [Android 文档集成测试](../apps/comicnotes/integration_test/android_document_smoke_test.dart)在模拟器通过本地 PDF、分段 PDF、离线日语选区 OCR 和文字 EPUB 章节与位置恢复。
 - ARM64 本地签名包核对了安装、冷启动、文字 EPUB 正文、漫画日语 OCR、语言包下载及生成日译中译文。Apple 原生构建、Android 实机及真实网盘账号的验收仍待补充。
+- 复核增加了远程 PDF 阻塞时退出并立即打开本地 PDF 的模拟器回归。Android 导入优先使用系统文件身份，遇到不同文件提供者则核对完整文件内容。封面与背景入口在 Android 端限制读取大小，笔记导出按实际传输阶段提供取消或保存状态。
 
 ## 2026-11-19 开发范围
 

@@ -107,6 +107,17 @@ class MainActivity : FlutterActivity() {
             ) { chosen ->
                 background(reply) { documents.selectFiles(uris(chosen)) }
             }
+            "pickArtwork" -> choose(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/png", "image/jpeg", "image/webp"))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                },
+                reply,
+            ) { chosen ->
+                background(reply) { chosen?.data?.let(documents::readArtwork) }
+            }
             "pickFolder" -> choose(treeIntent(write = false), reply) { chosen ->
                 background(reply) { chosen?.data?.let(documents::selectTree) }
             }
@@ -123,6 +134,11 @@ class MainActivity : FlutterActivity() {
                     documents.copy(source!!, target ?: throw IOException("Missing target"))
                     null
                 }
+            }
+            "documentIdentity" -> {
+                val path = call.arguments as? String
+                if (!AndroidDocuments.isAlias(path)) reply.notImplemented()
+                else background(reply) { documents.documentIdentity(path!!) }
             }
             "readFile", "readMangaTagSidecar" -> {
                 val path = call.argument<String>("path")
@@ -354,6 +370,8 @@ class MainActivity : FlutterActivity() {
                 runOnUiThread { reply.success(result) }
             } catch (error: AndroidCredentialException) {
                 runOnUiThread { reply.error(error.code, null, null) }
+            } catch (_: AndroidArtworkTooLargeException) {
+                runOnUiThread { reply.error("image_too_large", null, null) }
             } catch (_: Exception) {
                 runOnUiThread { reply.error("file_access_failed", null, null) }
             }

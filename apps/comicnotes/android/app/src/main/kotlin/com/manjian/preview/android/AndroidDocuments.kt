@@ -13,6 +13,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.UUID
 
+internal class AndroidArtworkTooLargeException : IOException()
+
 /** SAF grants live for one operation. The library stores its validated private copy. */
 internal class AndroidDocuments(context: Context) {
     private val resolver = context.contentResolver
@@ -47,6 +49,16 @@ internal class AndroidDocuments(context: Context) {
 
     fun release(lease: String) {
         leases.remove(lease)
+    }
+
+    fun documentIdentity(path: String): String? {
+        val (_, entry) = requireEntry(path)
+        if (entry.directory) return null
+        val uri = entry.uri
+        val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+        val identity = if (documentId == null) "uri\u0000$uri"
+            else "document\u0000${uri.authority}\u0000$documentId"
+        return "android-saf-document:${digest(identity)}"
     }
 
     fun list(path: String): List<Map<String, Any>> {
@@ -98,7 +110,21 @@ internal class AndroidDocuments(context: Context) {
             entries["$parent/$name"] ?: return null
         } else original
         if (item.directory) throw IOException("Expected a file")
-        val stream = resolver.openInputStream(item.uri) ?: throw IOException("Cannot open document")
+        return readBoundedBytes(item.uri, limit)
+    }
+
+    fun readArtwork(uri: Uri): ByteArray {
+        if (uri.scheme != "content") throw IOException("Expected a document URI")
+        resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst() && !cursor.isNull(0) && cursor.getLong(0) > MAX_ARTWORK_BYTES) {
+                throw AndroidArtworkTooLargeException()
+            }
+        }
+        return readBoundedBytes(uri, MAX_ARTWORK_BYTES) ?: throw AndroidArtworkTooLargeException()
+    }
+
+    private fun readBoundedBytes(uri: Uri, limit: Int): ByteArray? {
+        val stream = resolver.openInputStream(uri) ?: throw IOException("Cannot open document")
         return stream.use { input ->
             val bytes = ByteArrayOutputStream()
             val buffer = ByteArray(16 * 1024)
@@ -319,6 +345,7 @@ internal class AndroidDocuments(context: Context) {
 
     companion object {
         private const val ALIAS_ROOT = "/__manjian_android_saf__"
+        private const val MAX_ARTWORK_BYTES = 40 * 1024 * 1024
 
         fun isAlias(path: String?) = path?.startsWith("$ALIAS_ROOT/") == true
 
