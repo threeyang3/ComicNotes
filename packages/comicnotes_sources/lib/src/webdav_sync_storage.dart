@@ -71,6 +71,10 @@ final class WebDavSyncStorage {
   final WebDavStorageSource _source;
   final PersistentRangeCache? _basesCache;
   final List<String> _directory;
+
+  /// An opaque identity for this source session and sync directory.
+  final personalDataVerificationScope = Object();
+
   List<String> get _images => [..._directory, 'images'];
   List<String> get _bases => [..._directory, 'bases'];
   List<String> get _personalDataChunks => [

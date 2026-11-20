@@ -157,6 +157,9 @@ class PreparedVolumeDocument extends ComicDocument
   @override
   Future<ComicInfo?> loadComicInfo() => _inner.loadComicInfo();
   @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) =>
+      _inner.loadComicInfoResult(retry: retry);
+  @override
   bool get hasDeferredComicInfo => _inner.hasDeferredComicInfo;
   @override
   bool get rightToLeft => _inner.prefersRightToLeft;

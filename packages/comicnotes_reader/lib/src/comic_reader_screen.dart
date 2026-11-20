@@ -74,6 +74,11 @@ class ReaderFullscreenSession {
 }
 
 typedef ReaderAnnotationDestination = ({int page, Annotation annotation});
+typedef _NavigatorChapters = ({
+  List<ComicChapter> entries,
+  String? status,
+  bool canRetry,
+});
 
 class ComicReaderScreen extends StatefulWidget {
   const ComicReaderScreen({
@@ -1515,19 +1520,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   static const _chaptersLoading = '正在加载章节目录…';
   static const _chaptersUnavailable = '暂时无法加载章节目录';
-
-  Future<List<ComicChapter>?> _loadNavigatorChapters(
-    ComicDocument document,
-  ) async {
-    try {
-      await document.loadComicInfo();
-      return _navigatorDocumentIsCurrent(document)
-          ? _navigatorChapters(document)
-          : null;
-    } on SourceException {
-      return null;
-    }
-  }
+  static const _retryChaptersAction = 'retryChapters';
 
   Future<void> _openNavigator() async {
     if (_navigatorOpening || _leavingReader || _volumeBusy) return;
@@ -1536,48 +1529,73 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         widget.navigatorAnnotations?.call() ?? _currentNavigatorAnnotations();
     final page = _page;
     final visiblePages = _pagesFor(page).map(_pageIdAt).toSet();
-    final chapters = _navigatorChapters(document);
-    final deferredChapters = document.hasDeferredComicInfo
-        ? _loadNavigatorChapters(document)
-        : null;
-    final canEditDocument = widget.onEditDocument != null;
-    Widget navigator(List<ComicChapter> entries, {String? chaptersStatus}) =>
-        ReaderNavigator(
-          document: document,
-          page: page,
-          annotations: annotations,
-          visiblePages: visiblePages,
-          chapters: entries,
-          chaptersStatus: chaptersStatus,
-          canEditDocument: canEditDocument,
+    final deferred = document.hasDeferredComicInfo;
+    final chapters = ValueNotifier<_NavigatorChapters>((
+      entries: _navigatorChapters(document),
+      status: deferred ? _chaptersLoading : null,
+      canRetry: false,
+    ));
+    var navigatorOpen = true;
+    Future<void> loadChapters({bool retry = false}) async {
+      if (!navigatorOpen || !_navigatorDocumentIsCurrent(document)) return;
+      if (retry) {
+        if (!chapters.value.canRetry) return;
+        chapters.value = (
+          entries: chapters.value.entries,
+          status: _chaptersLoading,
+          canRetry: false,
         );
+      }
+      ComicInfoLoadStatus outcome;
+      try {
+        outcome = (await document.loadComicInfoResult(retry: retry)).status;
+      } on SourceException catch (error) {
+        outcome = error.kind == SourceErrorKind.cancelled
+            ? ComicInfoLoadStatus.cancelled
+            : ComicInfoLoadStatus.failed;
+      }
+      if (!navigatorOpen || !_navigatorDocumentIsCurrent(document)) return;
+      final entries = _navigatorChapters(document);
+      chapters.value = (
+        entries: entries,
+        status: switch (outcome) {
+          ComicInfoLoadStatus.failed => _chaptersUnavailable,
+          ComicInfoLoadStatus.cancelled when entries.isEmpty =>
+            _chaptersUnavailable,
+          _ => null,
+        },
+        canRetry: outcome == ComicInfoLoadStatus.failed,
+      );
+    }
+
+    Future<void> retryChapters() => loadChapters(retry: true);
+    final canEditDocument = widget.onEditDocument != null;
 
     final Object? target;
     _navigatorOpening = true;
     try {
-      target = CNNativeForms.available
-          ? await _nativeNavigator(
-              annotations,
-              visiblePages,
-              chapters,
-              deferredChapters,
-            )
-          : await _showReaderDialog<Object>((_) {
-              if (deferredChapters == null) return navigator(chapters);
-              return FutureBuilder<List<ComicChapter>?>(
-                future: deferredChapters,
-                builder: (_, snapshot) => navigator(
-                  snapshot.data ?? chapters,
-                  chaptersStatus:
-                      snapshot.connectionState != ConnectionState.done
-                      ? _chaptersLoading
-                      : snapshot.data == null
-                      ? _chaptersUnavailable
-                      : null,
+      final selection = CNNativeForms.available
+          ? _nativeNavigator(annotations, visiblePages, chapters, retryChapters)
+          : _showReaderDialog<Object>(
+              (_) => ValueListenableBuilder(
+                valueListenable: chapters,
+                builder: (context, state, _) => ReaderNavigator(
+                  document: document,
+                  page: page,
+                  annotations: annotations,
+                  visiblePages: visiblePages,
+                  chapters: state.entries,
+                  chaptersStatus: state.status,
+                  onRetryChapters: state.canRetry ? retryChapters : null,
+                  canEditDocument: canEditDocument,
                 ),
-              );
-            });
+              ),
+            );
+      if (deferred) unawaited(loadChapters());
+      target = await selection;
     } finally {
+      navigatorOpen = false;
+      chapters.dispose();
       _navigatorOpening = false;
     }
     if (!_navigatorDocumentIsCurrent(document)) return;
@@ -1965,14 +1983,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<Object?> _nativeNavigator(
     List<ReaderNavigatorAnnotation> annotations,
     Set<PageId> visiblePages,
-    List<ComicChapter> chapters,
-    Future<List<ComicChapter>?>? deferredChapters,
+    ValueNotifier<_NavigatorChapters> chapters,
+    Future<void> Function() retryChapters,
   ) async {
-    final document = widget.document;
-    List<Map<String, Object?>> chapterRows(List<ComicChapter> entries) => [
-      for (final chapter in entries)
-        {'title': chapter.title, 'page': chapter.pageIndex},
-    ];
+    Map<String, Object?> chapterFields({bool updating = false}) => {
+      'chapters': [
+        for (final chapter in chapters.value.entries)
+          {'title': chapter.title, 'page': chapter.pageIndex},
+      ],
+      if (updating || chapters.value.status != null)
+        'chaptersStatus': chapters.value.status,
+      if (updating || chapters.value.canRetry)
+        'retryChaptersAction': chapters.value.canRetry
+            ? _retryChaptersAction
+            : null,
+    };
     final notes = <Map<String, Object?>>[];
     final bookmarks = <Map<String, Object?>>[];
     final rowById = <AnnotationId, Map<String, Object?>>{};
@@ -2003,8 +2028,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           'type': 'navigator',
           'currentPage': _page,
           'pageCount': widget.document.pageCount,
-          'chapters': chapterRows(chapters),
-          if (deferredChapters != null) 'chaptersStatus': _chaptersLoading,
+          ...chapterFields(),
           'notes': notes,
           'bookmarks': bookmarks,
           'initialNoteScope': scopes.initialScope.index,
@@ -2023,24 +2047,25 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             'editorialAction': _nativeEditorialDestination,
         },
       ],
-      onAction: (_, _) async {},
+      onAction: (id, _) async {
+        if (id == _retryChaptersAction) await retryChapters();
+      },
     );
-    final selection = _showNativePanel(panel);
-    if (deferredChapters != null) {
+    void updateChapters() {
       unawaited(
-        deferredChapters.then((loaded) async {
-          if (!_navigatorDocumentIsCurrent(document)) return;
-          await panel.update([
-            {
-              ...panel.items.single,
-              'chapters': chapterRows(loaded ?? chapters),
-              'chaptersStatus': loaded == null ? _chaptersUnavailable : null,
-            },
-          ]);
-        }),
+        panel.update([
+          {...panel.items.single, ...chapterFields(updating: true)},
+        ]),
       );
     }
-    final result = await selection;
+
+    chapters.addListener(updateChapters);
+    final String? result;
+    try {
+      result = await _showNativePanel(panel);
+    } finally {
+      chapters.removeListener(updateChapters);
+    }
     if (result == null) return null;
     if (result == _nativeEditorialDestination) {
       return ReaderNavigatorAction.editDocument;

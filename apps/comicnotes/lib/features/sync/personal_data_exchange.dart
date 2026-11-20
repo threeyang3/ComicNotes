@@ -67,6 +67,7 @@ final class PersonalDataExchange {
           }
           final verified = await data.decodePublication(
             bytes,
+            storageScope: storage.personalDataVerificationScope,
             readChunk: (digest) =>
                 storage.readPersonalDataChunk(digest, cancellation: token),
             device: name,
@@ -115,7 +116,7 @@ final class PersonalDataExchange {
         }
       }
 
-      var referenced = ownHead?.objectReferences ?? const <String>{};
+      var referenced = ownHead?.objectReferences;
       if (publish && canPublish && (ownHead != null || data.hasRecords)) {
         final outgoing = data.encodePublication().forDevice(
           ownName,
@@ -141,7 +142,9 @@ final class PersonalDataExchange {
           referenced = outgoing.references;
         }
       }
-      if (publish && issue == null && stillCurrent() && data.available) {
+      // V3 paths are scoped to the owner. A corrupt peer head cannot refer to
+      // our objects, but our own head must be verified or just committed.
+      if (publish && referenced != null && stillCurrent() && data.available) {
         try {
           await storage.collectPersonalDataObjects(
             ownName,

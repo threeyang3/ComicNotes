@@ -49,9 +49,11 @@ final class _Device {
 
 void main() {
   late _Device a, b;
+  late Object storageScope;
   setUp(() {
     a = _Device();
     b = _Device();
+    storageScope = Object();
   });
   tearDown(() async {
     await a.close();
@@ -192,11 +194,13 @@ void main() {
       Future<Never> noChunks(String digest) async => throw StateError(digest);
       final first = await b.sync.decodePublication(
         publication.manifest,
+        storageScope: storageScope,
         readChunk: noChunks,
         cancellation: token,
       );
       final second = await b.sync.decodePublication(
         Uint8List.fromList(publication.manifest),
+        storageScope: storageScope,
         readChunk: noChunks,
         cancellation: token,
       );
@@ -211,6 +215,7 @@ void main() {
       );
       final after = await b.sync.decodePublication(
         publication.manifest,
+        storageScope: storageScope,
         readChunk: noChunks,
         cancellation: token,
       );
@@ -271,9 +276,11 @@ void main() {
       );
       final token = CancellationController().token;
       Future<VerifiedPersonalDataSnapshot> read(
-        Future<Uint8List?> Function(String) chunks,
-      ) => b.sync.decodePublication(
+        Future<Uint8List?> Function(String) chunks, {
+        Object? scope,
+      }) => b.sync.decodePublication(
         package.manifest,
+        storageScope: scope ?? storageScope,
         readChunk: (_) async => null,
         device: _owner,
         readObject: chunks,
@@ -293,9 +300,30 @@ void main() {
       );
       expect(b.journal.allVersions(), isEmpty);
       final incoming = await read((digest) async => package.objects[digest]);
+      final restoredScope = Object();
+      final restoredReads = <String>[];
+      await expectLater(
+        read((id) async {
+          restoredReads.add(id);
+          return null;
+        }, scope: restoredScope),
+        throwsFormatException,
+      );
+      expect(restoredReads, hasLength(1));
+      final restored = await read(
+        (id) async => package.objects[id],
+        scope: restoredScope,
+      );
+      expect(restored, isNot(same(incoming)));
+      expect(restored.versions, same(incoming.versions));
+      expect(
+        await read((id) async => fail('Already verified $id')),
+        same(incoming),
+      );
       await expectLater(
         b.sync.decodePublication(
           package.manifest,
+          storageScope: storageScope,
           readChunk: (_) async => null,
           device: _other,
           readObject: (id) async => package.objects[id],
@@ -337,6 +365,7 @@ void main() {
         var verifiedObjects = 0;
         final result = await b.sync.decodePublication(
           head.manifest,
+          storageScope: storageScope,
           readChunk: (_) async => null,
           device: owner,
           readObject: (id) async {
@@ -366,6 +395,7 @@ void main() {
         expect(
           await b.sync.decodePublication(
             head.manifest,
+            storageScope: storageScope,
             readChunk: (_) async => null,
             device: owner,
             readObject: (id) async => fail('Already verified $id for $owner'),
@@ -392,18 +422,24 @@ void main() {
       '{"chunks":[{"bytes":${chunk.length},"records":1,"sha256":"$digest"}],'
       '"format":"manjian-personal-data","records":1,"version":2}',
     );
-    final verified = await b.sync.decodePublication(
+    Future<VerifiedPersonalDataSnapshot> read(
+      Object scope,
+      Future<Uint8List?> Function(String) readChunk,
+    ) => b.sync.decodePublication(
       head,
-      readChunk: (id) async {
-        expect(id, digest);
-        return chunk;
-      },
+      storageScope: scope,
+      readChunk: readChunk,
       device: _owner,
       cancellation: CancellationController().token,
     );
+    final verified = await read(storageScope, (id) async {
+      expect(id, digest);
+      return chunk;
+    });
     expect(verified.versions.single.deleted, isTrue);
     expect(verified.versions.single.id, 'removed-word');
     expect(verified.objectReferences, isEmpty);
+    await expectLater(read(Object(), (_) async => null), throwsFormatException);
   });
 
   test('repeated duration edits upload one small object each', () async {
@@ -443,6 +479,7 @@ void main() {
       objects.addAll(result.objects);
       return b.sync.decodePublication(
         result.manifest,
+        storageScope: storageScope,
         readChunk: (_) async => null,
         device: _owner,
         readObject: (id) async => objects[id],

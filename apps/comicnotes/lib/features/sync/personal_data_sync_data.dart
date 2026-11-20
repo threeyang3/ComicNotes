@@ -90,11 +90,13 @@ final class PersonalDataSyncData {
   Object? _publishedRevision;
   PersonalDataPublication? _publication;
   int? _decodedRevision;
-  final _decoded = <String, VerifiedPersonalDataSnapshot>{};
+  final _decoded =
+      <({Object storageScope, String digest}), VerifiedPersonalDataSnapshot>{};
   static const _decodedBudget = SqlitePersonalDataStore.maximumBytes;
 
   Future<VerifiedPersonalDataSnapshot> decodePublication(
     Uint8List manifest, {
+    required Object storageScope,
     required Future<Uint8List?> Function(String) readChunk,
     required CancellationToken cancellation,
     String? device,
@@ -111,13 +113,14 @@ final class PersonalDataSyncData {
       _decodedRevision = validators;
     }
     final digest = sha256.convert(manifest).toString();
-    final cached = _decoded[digest];
+    final cacheKey = (storageScope: storageScope, digest: digest);
+    final cached = _decoded[cacheKey];
     if (cached != null) {
       if (cached._pointer?.device case final owner? when owner != device) {
         throw const FormatException('个人资料分块设备不符。');
       }
-      _decoded.remove(digest);
-      _decoded[digest] = cached;
+      _decoded.remove(cacheKey);
+      _decoded[cacheKey] = cached;
       return cached;
     }
     final raw = _decodeJson(manifest);
@@ -160,8 +163,8 @@ final class PersonalDataSyncData {
     }
     // Validate the full new payload before using or caching any prefix.
     _validateVersions(rows);
-    // Verify the specific head's objects before sharing its immutable rows
-    // with already-verified mirrors. Each head keeps its own path proof.
+    // Verify the head's objects in this target before sharing immutable rows
+    // with already-verified mirrors in any target.
     final contentDigest = head?.contentDigest ?? digest;
     final shared = _decoded.values
         .where((item) => item.contentDigest == contentDigest)
@@ -175,8 +178,8 @@ final class PersonalDataSyncData {
       pointer: head,
     );
     if (bytes <= _decodedBudget && store.validationRevision == validators) {
-      _decoded.remove(digest);
-      _decoded[digest] = snapshot;
+      _decoded.remove(cacheKey);
+      _decoded[cacheKey] = snapshot;
       while (_decoded.length > 12 || _decodedSize() > _decodedBudget) {
         _decoded.remove(_decoded.keys.first);
       }

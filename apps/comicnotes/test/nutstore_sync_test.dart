@@ -269,7 +269,7 @@ void main() {
   for (final incremental in [false, true]) {
     test(
       'failed chunks preserve the head and retry publishes a bare V3 pointer '
-      '(incremental=$incremental)',
+      'verified in each folder (incremental=$incremental)',
       () async {
         final directory = incremental ? _incrementalDirectory : _directory;
         final temp = await Directory.systemTemp.createTemp('personal-chunks-');
@@ -312,6 +312,7 @@ void main() {
           incremental: incremental,
         );
         final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+        final deviceId = a.target!.deviceId;
         final oldManifest = dav.files['$directory$ownName']!;
         for (var i = 0; i < 26; i++) {
           sender.write('vocabulary', 'word-$i', {'human': '日' * 110000});
@@ -371,9 +372,128 @@ void main() {
         expect(b.message, contains('超过同步容量'));
         expect(receiver.allVersions(), isEmpty);
         expect(sender.selected('vocabulary', 'old')!.deleted, isTrue);
+
+        // A restore may copy the head ahead of its objects. Choosing the
+        // folder keeps the device ID but must verify the new object paths.
+        const restoredRoot = '/dav/Restored/';
+        final restoredDirectory = directory.replaceFirst(
+          '/dav/Sync/',
+          restoredRoot,
+        );
+        dav
+          ..folders.add(restoredRoot)
+          ..directories.addAll([restoredRoot, restoredDirectory])
+          ..files['$restoredDirectory$ownName'] = headBytes;
+        final restoredTarget = SourceLocator('webdav:/Restored/');
+        await a.chooseFolder(
+          const SourceId('personal-chunks-a'),
+          restoredTarget,
+          incremental: incremental,
+        );
+        expect(a.target!.deviceId, deviceId);
+        expect(a.message, contains('无法识别或校验失败'));
+        expect(a.lastSuccessfulSyncAt, isNull);
+        expect(nutstoreSettingsStatus(a).text, '同步需查看');
+        expect(dav.files['$restoredDirectory$ownName'], headBytes);
+        expect(
+          dav.transfers.any(
+            (transfer) =>
+                transfer.method == 'GET' &&
+                transfer.path.startsWith(
+                  '${restoredDirectory}personal-data-objects/',
+                ),
+          ),
+          isTrue,
+        );
+
+        final restoredObjects = objectDirectory.replaceFirst(
+          directory,
+          restoredDirectory,
+        );
+        dav.directories.addAll([
+          '${restoredDirectory}personal-data-objects/',
+          restoredObjects,
+        ]);
+        for (final chunk in descriptors) {
+          final id = chunk['object'] as String;
+          final shard = id[0];
+          dav.directories.add('$restoredObjects$shard/');
+          dav.files['$restoredObjects$shard/$id.json'] =
+              dav.files['$objectDirectory$shard/$id.json']!;
+        }
+        await a.syncNow();
+        expect(a.message, isNull);
+        expect(a.lastSuccessfulSyncAt, isNotNull);
+        expect(nutstoreSettingsStatus(a).text, '已就绪');
+        expect(dav.files['$restoredDirectory$ownName'], headBytes);
       },
     );
   }
+
+  test(
+    'maintenance requires a valid own head while a broken peer warns',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('personal-gc-owner-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      const device = SourceId('personal-gc');
+      final controller = _device(
+        temp,
+        dav.endpoint,
+        device.value,
+        onOpened: (db, controller) {
+          final journal = SqlitePersonalDataStore(db);
+          journal.registerKind(
+            'vocabulary',
+            validate: (_, _) {},
+            project: (_, _) {},
+          );
+          journal.write('vocabulary', 'removed-word', null);
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          controller.setPollingPaused(true);
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            await journal.dispose();
+          });
+        },
+      );
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, isNull);
+      final deviceId = controller.target!.deviceId;
+      final ownName = 'manjian-personal-data-$deviceId.json';
+      final ownFile = '$_directory$ownName';
+      final original = dav.files[ownFile]!;
+      final bytes = utf8.encode('[{}]');
+      final id =
+          '00000000-0000-4000-8000-000000000123-${sha256.convert(bytes)}';
+      final storage =
+          (controller.registry.require(device) as WebDavStorageSource)
+              .syncStorage(_target);
+      await storage.writePersonalDataObjects(ownName, {id: bytes});
+      final ownObjects = '${_directory}personal-data-objects/$deviceId/';
+      final orphan = '${id[0]}/$id.json';
+      dav.files['${ownObjects}unreferenced.json'] = utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'objects': {orphan: DateTime.utc(2020).millisecondsSinceEpoch},
+        }),
+      );
+
+      // A freshly selected target forces a new maintenance pass.
+      dav.files[ownFile] = utf8.encode('{bad');
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, contains('无法识别或校验失败'));
+      expect(dav.files['$ownObjects$orphan'], bytes);
+
+      dav.files[ownFile] = original;
+      dav.files['${_directory}manjian-personal-data-00000000-0000-4000-8000-000000000456.json'] =
+          utf8.encode('{bad');
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, contains('无法识别或校验失败'));
+      expect(dav.files['$ownObjects$orphan'], isNull);
+      expect(dav.files[ownFile], original);
+    },
+  );
 
   test(
     'personal reading checkpoints batch separately from manual edits',
@@ -3781,6 +3901,7 @@ final class _DavFixture {
   _DavFixture(this.server);
   final HttpServer server;
   final directories = {'/dav/Sync/'};
+  final folders = {'/dav/Sync/'};
   final files = <String, List<int>>{};
   int moves = 0;
   String? failPutOnce;
@@ -3791,6 +3912,12 @@ final class _DavFixture {
   final transfers = <({String method, String path, int bytes})>[];
 
   String _etag(List<int> bytes) => '"${sha256.convert(bytes)}"';
+
+  bool _isSyncPath(String path) => folders.any(
+    (folder) =>
+        path.startsWith('${folder}Manjian Sync/') ||
+        path.startsWith('${folder}Manjian Sync Incremental/'),
+  );
 
   Uri get endpoint => Uri.parse('http://127.0.0.1:${server.port}/dav/');
 
@@ -3812,13 +3939,7 @@ final class _DavFixture {
       await response.close();
       return;
     }
-    expect(
-      path,
-      anyOf(
-        startsWith(_directory),
-        startsWith('/dav/Sync/Manjian Sync Incremental/'),
-      ),
-    );
+    expect(_isSyncPath(path), isTrue, reason: path);
     if (path == forbiddenPath) {
       transfers.add((method: request.method, path: path, bytes: 0));
       response.statusCode = HttpStatus.forbidden;
@@ -3930,13 +4051,7 @@ final class _DavFixture {
           response.statusCode = HttpStatus.serviceUnavailable;
           break;
         }
-        expect(
-          target,
-          anyOf(
-            startsWith(_directory),
-            startsWith('/dav/Sync/Manjian Sync Incremental/'),
-          ),
-        );
+        expect(_isSyncPath(target), isTrue, reason: target);
         if (files.containsKey(target)) {
           response.statusCode = HttpStatus.conflict;
           break;

@@ -66,6 +66,9 @@ class LeasedDocument
   @override
   Future<ComicInfo?> loadComicInfo() => inner.loadComicInfo();
   @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) =>
+      inner.loadComicInfoResult(retry: retry);
+  @override
   bool get hasDeferredComicInfo => inner.hasDeferredComicInfo;
   @override
   CancellableComicPageRead? get cancellablePageRead =>

@@ -108,7 +108,11 @@ abstract final class EpubDocument {
 /// Chapter resources stay in the original archive. No extraction, whole-book
 /// byte buffer, global pagination pass or duplicate remote download is needed.
 final class EpubTextDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument, EpubResourceDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument,
+        ComicReadShutdown {
   EpubTextDocument._({
     required ZipResourceArchive archive,
     required _TextEpubPackage package,
@@ -275,6 +279,9 @@ final class EpubTextDocument extends ComicDocument
           : mediaType,
     );
   }
+
+  @override
+  void stopPendingReads() => _archive.stopPendingReads();
 
   @override
   Future<void> close() => _archive.close();

@@ -21,8 +21,9 @@ final class DeferredRemoteCompanion extends LeasedDocument {
     CancellationToken? cancellation,
     SourceStat? verifiedStat,
     void Function(ComicInfo, String? sourceVersion)? onMetadata,
-  }) : super(document, _noop) {
-    bool active() =>
+  }) : _bodyStat = verifiedStat,
+       super(document, _noop) {
+    _active = () =>
         registry.contains(source.id) &&
         identical(registry.require(source.id), source) &&
         isCurrent();
@@ -32,22 +33,19 @@ final class DeferredRemoteCompanion extends LeasedDocument {
           .onCancel(_lifetime.cancel);
     }
     _registryChanges = registry.changes.listen((_) {
-      if (!active()) _lifetime.cancel();
+      if (!_active()) _lifetime.cancel();
     });
-    _metadata = _read(
-      source,
-      locator,
-      format,
-      archive,
-      verifiedStat,
-      active,
-      onMetadata,
-    );
+    _readCompanion = () => _read(source, locator, format, archive, onMetadata);
+    unawaited(loadComicInfoResult());
   }
 
   static void _noop() {}
   final _lifetime = CancellationController();
-  late final Future<ComicInfo?> _metadata;
+  late final bool Function() _active;
+  late final Future<ComicInfoLoadStatus> Function() _readCompanion;
+  Future<ComicInfoLoadResult>? _pending;
+  ComicInfoLoadResult? _last;
+  SourceStat? _bodyStat;
   StreamSubscription<void>? _registryChanges;
   void Function()? _stopCaller, _stopSession;
   ComicInfo? _companionInfo;
@@ -56,108 +54,162 @@ final class DeferredRemoteCompanion extends LeasedDocument {
   ComicInfo? get embeddedComicInfo => _companionInfo ?? super.embeddedComicInfo;
 
   @override
-  Future<ComicInfo?> loadComicInfo() => _metadata;
+  Future<ComicInfo?> loadComicInfo() async =>
+      (await loadComicInfoResult()).info;
+
+  @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) {
+    if (_lifetime.token.isCancelled) {
+      return Future.value(_result(ComicInfoLoadStatus.cancelled));
+    }
+    if (_pending case final pending?) return pending;
+    if (_last case final last?
+        when !retry || last.status != ComicInfoLoadStatus.failed) {
+      return Future.value(last);
+    }
+    return _pending = _attempt().then((result) {
+      _pending = null;
+      if (result.status != ComicInfoLoadStatus.failed) _detach();
+      return _last = result;
+    });
+  }
 
   @override
   bool get hasDeferredComicInfo => true;
 
-  Future<ComicInfo?> _read(
+  ComicInfoLoadResult _result(ComicInfoLoadStatus status) =>
+      (info: embeddedComicInfo, status: status);
+
+  Future<ComicInfoLoadResult> _attempt() async {
+    final ComicInfoLoadStatus status;
+    try {
+      if (!_active()) return _result(ComicInfoLoadStatus.cancelled);
+      final outcome = await _readCompanion();
+      status = _lifetime.token.isCancelled || !_active()
+          ? ComicInfoLoadStatus.cancelled
+          : outcome;
+    } catch (error) {
+      // A transient failure leaves the verified archive and embedded metadata
+      // usable. Only a manual retry starts another companion lookup.
+      return _result(
+        _lifetime.token.isCancelled ||
+                (error is SourceException &&
+                    error.kind == SourceErrorKind.cancelled)
+            ? ComicInfoLoadStatus.cancelled
+            : ComicInfoLoadStatus.failed,
+      );
+    }
+    return _result(status);
+  }
+
+  Future<ComicInfoLoadStatus> _read(
     StorageSource source,
     SourceLocator locator,
     DocumentFormat format,
     RandomAccessDataSource? archive,
-    SourceStat? verifiedStat,
-    bool Function() active,
     void Function(ComicInfo, String? sourceVersion)? onMetadata,
   ) async {
     final token = _lifetime.token;
-    try {
-      token.throwIfCancelled();
-      if (source is! SiblingStorageSource || !active())
-        return embeddedComicInfo;
-      // Bind the sidecar to the same archive revision the reader opened.
-      // The two probes run after handoff, outside the first-page path.
-      final size =
-          verifiedStat?.size ??
-          (archive == null ? null : await token.wait(archive.length()));
-      final revision =
-          verifiedStat?.revision ??
-          (archive is VersionedRandomAccessDataSource
-              ? await token.wait(archive.contentRevision())
-              : null);
-      SourceStat? before;
-      if (source.capabilities.stat) {
+    token.throwIfCancelled();
+    if (source is! SiblingStorageSource) return ComicInfoLoadStatus.absent;
+    // Bind every attempt to the archive revision seen at handoff or at the
+    // first successful stat. These probes never read the archive body.
+    final expected = _bodyStat;
+    final size =
+        expected?.size ??
+        (archive == null ? null : await token.wait(archive.length()));
+    final revision =
+        expected?.revision ??
+        (archive is VersionedRandomAccessDataSource
+            ? await token.wait(archive.contentRevision())
+            : null);
+    SourceStat? before;
+    if (source.capabilities.stat) {
+      try {
         before = await source.stat(locator, cancellation: token);
-        if (before.kind != SourceEntryKind.file ||
-            (size != null && before.size != null && before.size != size) ||
-            (revision != null && before.revision != revision) ||
-            (verifiedStat != null && !_sameStat(verifiedStat, before))) {
-          return embeddedComicInfo;
+      } on SourceException catch (error) {
+        if (error.kind == SourceErrorKind.notFound) {
+          return ComicInfoLoadStatus.cancelled;
         }
+        rethrow;
       }
-      final siblings = source as SiblingStorageSource;
-      final companion = await siblings.siblingWithSuffix(
+      if (before.kind != SourceEntryKind.file ||
+          (size != null && before.size != null && before.size != size) ||
+          (revision != null && before.revision != revision) ||
+          (expected != null && !_sameStat(expected, before))) {
+        return ComicInfoLoadStatus.cancelled;
+      }
+      _bodyStat ??= before;
+    }
+    final siblings = source as SiblingStorageSource;
+    final companion = await siblings.siblingWithSuffix(
+      locator,
+      mangaTagSidecarSuffix,
+      cancellation: token,
+    );
+    if (companion == null) return ComicInfoLoadStatus.absent;
+    SourceStat? companionStat;
+    if (before != null) {
+      try {
+        companionStat = await source.stat(companion, cancellation: token);
+      } on SourceException catch (error) {
+        if (error.kind == SourceErrorKind.notFound) {
+          return ComicInfoLoadStatus.absent;
+        }
+        rethrow;
+      }
+      if (companionStat.kind != SourceEntryKind.file) {
+        return ComicInfoLoadStatus.absent;
+      }
+    }
+    final json = await readRemoteMangaTagSidecar(
+      source,
+      locator,
+      cancellation: token,
+      requireRead: true,
+      locatedCompanion: (locator: companion),
+    );
+    if (json == null) return ComicInfoLoadStatus.failed;
+    if (before != null) {
+      final after = await Future.wait([
+        source.stat(locator, cancellation: token),
+        source.stat(companion, cancellation: token),
+      ]);
+      if (!_sameStat(before, after[0]) ||
+          !_sameStat(companionStat!, after[1])) {
+        return ComicInfoLoadStatus.cancelled;
+      }
+    }
+    final info = parseMangaTagSidecar(json, inner, format: format.name);
+    if (info == null) return ComicInfoLoadStatus.failed;
+    final version = before == null
+        ? null
+        : remoteChapterSourceVersion(
+            source.id,
+            locator,
+            format,
+            before,
+            companionStat,
+          );
+    if (version != null && onMetadata != null) {
+      // Recheck the association before persisting. The original locator may
+      // still point to a valid file after the sibling name is replaced.
+      final current = await siblings.siblingWithSuffix(
         locator,
         mangaTagSidecarSuffix,
         cancellation: token,
       );
-      if (companion == null) return embeddedComicInfo;
-      final companionStat = source.capabilities.stat
-          ? await source.stat(companion, cancellation: token)
-          : null;
-      if (companionStat != null && companionStat.kind != SourceEntryKind.file) {
-        return embeddedComicInfo;
-      }
-      final json = await readRemoteMangaTagSidecar(
-        source,
-        locator,
-        cancellation: token,
-        requireRead: true,
-        locatedCompanion: (locator: companion),
-      );
-      if (json == null) return embeddedComicInfo;
-      if (before != null) {
-        final after = await Future.wait([
-          source.stat(locator, cancellation: token),
-          source.stat(companion, cancellation: token),
-        ]);
-        if (!_sameStat(before, after[0]) ||
-            !_sameStat(companionStat!, after[1])) {
-          return embeddedComicInfo;
-        }
-      }
-      final info = parseMangaTagSidecar(json, inner, format: format.name);
-      if (info == null) return embeddedComicInfo;
-      final version = before == null
-          ? null
-          : remoteChapterSourceVersion(
-              source.id,
-              locator,
-              format,
-              before,
-              companionStat,
-            );
-      if (version != null && onMetadata != null) {
-        // Recheck the association before persisting. The original locator
-        // may still point to a valid file after the sibling name is replaced.
-        final current = await siblings.siblingWithSuffix(
-          locator,
-          mangaTagSidecarSuffix,
-          cancellation: token,
-        );
-        if (current != companion) return embeddedComicInfo;
-      }
-      token.throwIfCancelled();
-      if (!active()) return embeddedComicInfo;
-      _companionInfo = info;
+      if (current != companion) return ComicInfoLoadStatus.cancelled;
+    }
+    token.throwIfCancelled();
+    if (!_active()) return ComicInfoLoadStatus.cancelled;
+    _companionInfo = info;
+    try {
       onMetadata?.call(info, version);
     } catch (_) {
-      // An optional companion failure cannot invalidate opened reading pages.
-      // Nothing from a failed probe is written to the library or TOC cache.
-    } finally {
-      _detach();
+      // Metadata is already usable even if the library cache write failed.
     }
-    return embeddedComicInfo;
+    return ComicInfoLoadStatus.loaded;
   }
 
   static bool _sameStat(SourceStat a, SourceStat b) =>
