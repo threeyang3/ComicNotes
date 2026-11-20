@@ -1,4 +1,5 @@
 import 'package:comicnotes_application/comicnotes_application.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
@@ -24,14 +25,25 @@ final class SeriesDetailSnapshot extends ChangeNotifier {
   SeriesSummary? _summary;
   LibraryStorage? _storage;
   int? _revision;
+  int? _shelvesRevision;
+  List<Shelf> _shelves = const [];
+  Set<ShelfId> _seriesShelves = const {};
 
-  ({SeriesSummary summary, LibraryStorage storage}) read() {
+  ({
+    SeriesSummary summary,
+    LibraryStorage storage,
+    List<Shelf> shelves,
+    Set<ShelfId> seriesShelves,
+  })
+  read() {
     final observer = _observer;
     if (observer?.transactionActive == true) {
       observer!.requestNotificationAfterTransaction();
       return (
         summary: _summary ?? _initial,
         storage: _storage ?? LibraryStorage(_initial.documents),
+        shelves: _shelves,
+        seriesShelves: _seriesShelves,
       );
     }
     final revision = observer?.entriesRevision;
@@ -39,6 +51,12 @@ final class SeriesDetailSnapshot extends ChangeNotifier {
       _summary = _readSummary();
       _storage = null;
       _revision = revision;
+    }
+    final shelvesRevision = observer?.shelvesRevision;
+    if (shelvesRevision == null || _shelvesRevision != shelvesRevision) {
+      _shelves = _catalog.shelves;
+      _seriesShelves = _catalog.shelfIdsForSeries(_initial.series.id);
+      _shelvesRevision = shelvesRevision;
     }
     final summary = _summary!;
     final offline = _offline;
@@ -48,20 +66,23 @@ final class SeriesDetailSnapshot extends ChangeNotifier {
             (offline.store is SqliteOfflineStore &&
                 offline.replicas is SqliteDocumentStore &&
                 _usesCatalogDatabase(observer, offline)));
-    final cached = _storage;
-    if (canCacheStorage && cached != null) {
-      return (summary: summary, storage: cached);
+    if (!canCacheStorage || _storage == null) {
+      final storage = LibraryStorage(summary.documents, offline: offline);
+      if (_catalog case final SqliteLibraryCatalog catalog) {
+        storage.remote.addAll(
+          catalog.documentsWithRemoteReferences(
+            storage.imported.difference(storage.remote),
+          ),
+        );
+      }
+      _storage = storage;
     }
-    final storage = LibraryStorage(summary.documents, offline: offline);
-    if (_catalog case final SqliteLibraryCatalog catalog) {
-      storage.remote.addAll(
-        catalog.documentsWithRemoteReferences(
-          storage.imported.difference(storage.remote),
-        ),
-      );
-    }
-    _storage = storage;
-    return (summary: summary, storage: storage);
+    return (
+      summary: summary,
+      storage: _storage!,
+      shelves: _shelves,
+      seriesShelves: _seriesShelves,
+    );
   }
 
   bool _usesCatalogDatabase(

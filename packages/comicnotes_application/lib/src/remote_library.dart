@@ -603,6 +603,7 @@ final class _PreparedRemoteDocument extends ComicDocument
         ComicPresentation,
         ComicInfoDocument,
         EpubResourceDocument,
+        ComicReadShutdown,
         CancellableComicPageReads {
   _PreparedRemoteDocument(this.inner, this._firstPage);
 
@@ -666,6 +667,9 @@ final class _PreparedRemoteDocument extends ComicDocument
     _checkOpen();
     return inner.coverBytes();
   }
+
+  @override
+  void stopPendingReads() => inner.stopPendingReads();
 
   @override
   Future<void> close() => _closing ??= _close();

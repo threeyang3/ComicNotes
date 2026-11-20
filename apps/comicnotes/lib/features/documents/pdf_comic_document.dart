@@ -66,7 +66,8 @@ final class VerifiedRemotePdfCopy {
   }
 }
 
-class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
+class PdfComicDocument extends ComicDocument
+    implements ComicInfoDocument, ComicReadShutdown {
   PdfComicDocument._(
     this._source,
     this._handle,
@@ -91,6 +92,7 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   final Map<int, Future<Uint8List>> _pending = {};
   int _cachedBytes = 0;
   bool _closed = false;
+  Future<void>? _cancelPending;
   Future<void>? _closing;
 
   static final Map<String, RandomAccessDataSource> _remoteSources = {};
@@ -380,24 +382,42 @@ class PdfComicDocument extends ComicDocument implements ComicInfoDocument {
   }
 
   @override
-  Future<void> close() => _closing ??= _close();
-
-  Future<void> _close() async {
-    // Every owner awaits the same drain, native release and source close.
-    // Returning early to a second caller can release its usage/cache lease
-    // while the first caller still has a render using the native handle.
+  void stopPendingReads() {
+    if (_closed) return;
     _closed = true;
     _cache.clear();
     _cachedBytes = 0;
     if (_pending.isNotEmpty) {
-      try {
-        await _channel.invokeMethod<void>('cancelPending', {'handle': _handle});
-      } on MissingPluginException {
-        // Older runners still drain all renders before closing.
-      } on PlatformException {
-        // Cancellation is optional; the native handle still needs releasing.
-      }
+      final cancelPending = _cancelPending = _cancelPendingRenders();
+      cancelPending.ignore();
     }
+  }
+
+  Future<void> _cancelPendingRenders() async {
+    try {
+      await _channel.invokeMethod<void>('cancelPending', {'handle': _handle});
+    } on MissingPluginException {
+      // Older runners still drain all renders before closing.
+    } on PlatformException {
+      // Cancellation is optional; the native handle still needs releasing.
+    }
+  }
+
+  @override
+  Future<void> close() => _closing ??= _close();
+
+  Future<void> _close() async {
+    // Every owner awaits the same drain, native release and source close.
+    stopPendingReads();
+    final cancelPending = _cancelPending;
+    try {
+      if (cancelPending != null) await cancelPending;
+    } finally {
+      await _drainAndRelease();
+    }
+  }
+
+  Future<void> _drainAndRelease() async {
     await Future.wait(
       _pending.values.toList().map((future) async {
         try {

@@ -29,6 +29,7 @@ class CbzDocument
         ComicDocument,
         ComicPresentation,
         ComicInfoDocument,
+        ComicReadShutdown,
         CancellableComicPageReads {
   CbzDocument._({
     required RandomAccessDataSource source,
@@ -391,11 +392,16 @@ class CbzDocument
   }
 
   @override
+  void stopPendingReads() {
+    _closed = true;
+    _readLifetime.cancel();
+  }
+
+  @override
   Future<void> close() => _closing ??= _finishClose();
 
   Future<void> _finishClose() async {
-    _closed = true;
-    _readLifetime.cancel();
+    stopPendingReads();
     await Future.wait(
       [..._pendingPages.values, ..._cancellablePages].map((future) async {
         try {
@@ -1016,9 +1022,13 @@ class ZipResourceArchive {
 
   Future<void> close() => _closing ??= _finishClose();
 
-  Future<void> _finishClose() async {
+  void stopPendingReads() {
     _closed = true;
     _readLifetime.cancel();
+  }
+
+  Future<void> _finishClose() async {
+    stopPendingReads();
     await Future.wait(
       [..._pending.values, ..._cancellableResources].map((future) async {
         try {

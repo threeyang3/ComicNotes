@@ -16,6 +16,22 @@ abstract class ComicDocument {
   FutureOr<void> close();
 }
 
+/// Optional first phase of close. Cancel queued reads and keep resources
+/// available to running reads until [ComicDocument.close] drains them.
+abstract interface class ComicReadShutdown {
+  /// Safe to call again. [ComicDocument.close] still owns drain and release.
+  void stopPendingReads();
+}
+
+extension ComicReadShutdownAccess on ComicDocument {
+  void stopPendingReads() {
+    final document = this;
+    if (document is ComicReadShutdown) {
+      (document as ComicReadShutdown).stopPendingReads();
+    }
+  }
+}
+
 typedef CancellableComicPageRead =
     Future<Uint8List> Function(int page, CancellationToken cancellation);
 

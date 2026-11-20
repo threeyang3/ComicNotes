@@ -8,9 +8,14 @@ import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+const _owner =
+    'manjian-personal-data-00000000-0000-4000-8000-000000000123.json';
+const _other =
+    'manjian-personal-data-00000000-0000-4000-8000-000000000456.json';
 final _time = DateTime.utc(2026, 11, 19);
 final _target = ReviewTarget.series(const SeriesId('original-series'));
 
@@ -182,7 +187,7 @@ void main() {
     'validated read cache is reused only for exact bytes and current validators',
     () async {
       a.save(_target, '首次发布');
-      final publication = a.sync.encodePublication();
+      final publication = a.sync.encodePublication().forDevice(_owner);
       final token = CancellationController().token;
       Future<Never> noChunks(String digest) async => throw StateError(digest);
       final first = await b.sync.decodePublication(
@@ -252,13 +257,16 @@ void main() {
       a.journal.write('vocabulary', 'removed-word', null);
       final before = a.journal.allVersions().map((row) => row.key).toList();
       expect(() => a.sync.encode(), throwsFormatException);
-      final package = a.sync.encodePublication();
+      final package = a.sync.encodePublication().forDevice(_owner);
       final head = jsonDecode(utf8.decode(package.manifest)) as Map;
-      expect(head['version'], 2);
+      expect(head['version'], 3);
+      expect(head['device'], _owner);
       expect(head['records'], before.length);
-      expect(package.chunks.length, greaterThan(1));
+      expect(package.objects.length, greaterThan(1));
       expect(
-        package.chunks.values.every((bytes) => bytes.length <= 4 * 1024 * 1024),
+        package.objects.values.every(
+          (bytes) => bytes.length <= 4 * 1024 * 1024,
+        ),
         isTrue,
       );
       final token = CancellationController().token;
@@ -266,23 +274,35 @@ void main() {
         Future<Uint8List?> Function(String) chunks,
       ) => b.sync.decodePublication(
         package.manifest,
-        readChunk: chunks,
+        readChunk: (_) async => null,
+        device: _owner,
+        readObject: chunks,
         cancellation: token,
       );
-      final last = package.chunks.keys.last;
+      final last = package.objects.keys.last;
       await expectLater(
-        read((digest) async => digest == last ? null : package.chunks[digest]),
+        read((digest) async => digest == last ? null : package.objects[digest]),
         throwsFormatException,
       );
       await expectLater(
         read((digest) async {
-          final bytes = package.chunks[digest]!;
+          final bytes = package.objects[digest]!;
           return digest == last ? (Uint8List.fromList(bytes)..[1] = 0) : bytes;
         }),
         throwsFormatException,
       );
       expect(b.journal.allVersions(), isEmpty);
-      final incoming = await read((digest) async => package.chunks[digest]);
+      final incoming = await read((digest) async => package.objects[digest]);
+      await expectLater(
+        b.sync.decodePublication(
+          package.manifest,
+          readChunk: (_) async => null,
+          device: _other,
+          readObject: (id) async => package.objects[id],
+          cancellation: token,
+        ),
+        throwsFormatException,
+      );
       expect(b.sync.merge(incoming.versions), isTrue);
       expect(b.sync.merge(incoming.versions), isFalse);
       expect(b.journal.allVersions().map((row) => row.key), before);
@@ -290,4 +310,173 @@ void main() {
       expect(a.journal.allVersions().map((row) => row.key), before);
     },
   );
+
+  test(
+    'independent verified heads share rows without sharing path proofs',
+    () async {
+      for (final device in [a, b]) {
+        device.journal.registerKind(
+          'vocabulary',
+          validate: (_, _) {},
+          project: (_, _) {},
+        );
+      }
+      for (var i = 0; i < 26; i++) {
+        a.journal.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+      }
+      final payload = a.sync.encodePublication();
+      final prepared = {
+        for (var i = 0; i < 4; i++)
+          'manjian-personal-data-00000000-0000-4000-8000-00000000012$i.json':
+              payload.forDevice(
+                'manjian-personal-data-00000000-0000-4000-8000-00000000012$i.json',
+              ),
+      };
+      final verified = <String, VerifiedPersonalDataSnapshot>{};
+      for (final MapEntry(key: owner, value: head) in prepared.entries) {
+        var verifiedObjects = 0;
+        final result = await b.sync.decodePublication(
+          head.manifest,
+          readChunk: (_) async => null,
+          device: owner,
+          readObject: (id) async {
+            verifiedObjects++;
+            return head.objects[id];
+          },
+          cancellation: CancellationController().token,
+        );
+        expect(verifiedObjects, head.objects.length);
+        if (verified.isNotEmpty) {
+          expect(result.versions, same(verified.values.first.versions));
+          expect(
+            result.objectReferences,
+            isNot(verified.values.first.objectReferences),
+          );
+        }
+        verified[owner] = result;
+      }
+      expect(
+        verified.values.fold<int>(
+          0,
+          (bytes, snapshot) => bytes + snapshot.bytes,
+        ),
+        greaterThan(SqlitePersonalDataStore.maximumBytes),
+      );
+      for (final MapEntry(key: owner, value: head) in prepared.entries) {
+        expect(
+          await b.sync.decodePublication(
+            head.manifest,
+            readChunk: (_) async => null,
+            device: owner,
+            readObject: (id) async => fail('Already verified $id for $owner'),
+            cancellation: CancellationController().token,
+          ),
+          same(verified[owner]),
+        );
+      }
+    },
+  );
+
+  test('reads the legacy shared V2 chunk format', () async {
+    b.journal.registerKind(
+      'vocabulary',
+      validate: (_, _) {},
+      project: (_, _) {},
+    );
+    final chunk = utf8.encode(
+      '[{"clock":{"00000000-0000-4000-8000-000000000123":1},"id":"removed-word",'
+      '"kind":"vocabulary","updatedAt":"2026-11-19T00:00:00.000Z","value":null}]',
+    );
+    final digest = sha256.convert(chunk).toString();
+    final head = utf8.encode(
+      '{"chunks":[{"bytes":${chunk.length},"records":1,"sha256":"$digest"}],'
+      '"format":"manjian-personal-data","records":1,"version":2}',
+    );
+    final verified = await b.sync.decodePublication(
+      head,
+      readChunk: (id) async {
+        expect(id, digest);
+        return chunk;
+      },
+      device: _owner,
+      cancellation: CancellationController().token,
+    );
+    expect(verified.versions.single.deleted, isTrue);
+    expect(verified.versions.single.id, 'removed-word');
+    expect(verified.objectReferences, isEmpty);
+  });
+
+  test('repeated duration edits upload one small object each', () async {
+    for (final device in [a, b]) {
+      device.journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+    }
+    for (var i = 0; i < 26; i++) {
+      a.journal.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+    }
+    void save(int i, int milliseconds) {
+      a.statistics.save(
+        ReadingTimeSession(
+          id: 'session-$i',
+          localDay: '2026-11-19',
+          target: const ReadingActivityTarget(
+            documentId: 'volume-1',
+            publicationId: 'publication-1',
+            seriesId: 'series-1',
+            documentTitle: '第一卷',
+            seriesTitle: '测试系列',
+          ),
+          startedAt: _time,
+          updatedAt: _time.add(Duration(milliseconds: milliseconds)),
+          elapsedMilliseconds: milliseconds,
+        ),
+      );
+    }
+
+    final objects = <String, Uint8List>{};
+    Future<VerifiedPersonalDataSnapshot> verify(
+      PreparedPersonalDataPublication result,
+    ) {
+      objects.addAll(result.objects);
+      return b.sync.decodePublication(
+        result.manifest,
+        readChunk: (_) async => null,
+        device: _owner,
+        readObject: (id) async => objects[id],
+        cancellation: CancellationController().token,
+      );
+    }
+
+    for (var i = 0; i < 96; i++) {
+      save(i, 1000);
+    }
+    final base = a.sync.encodePublication();
+    final initial = base.forDevice(_owner);
+    var previous = await verify(initial);
+    var uploaded = 0;
+    const edits = 12;
+    for (var i = 1; i <= edits; i++) {
+      save(0, 1000 + i * 1000);
+      final next = a.sync.encodePublication().forDevice(
+        _owner,
+        previous: previous,
+      );
+      expect(next.objects, hasLength(1));
+      expect(next.references, hasLength(initial.references.length));
+      uploaded += next.objects.values.single.length;
+      expect(next.objects.values.single.length, lessThan(8 * 1024));
+      previous = await verify(next);
+    }
+    expect(uploaded, lessThan(edits * 8 * 1024));
+    expect(objects, hasLength(initial.objects.length + edits));
+
+    // If a retired digest returns, its old object name stays retired.
+    final reverted = base.forDevice(_owner, previous: previous);
+    expect(reverted.objects, hasLength(1));
+    expect(reverted.objects.keys.single, isNot(isIn(initial.references)));
+    expect((await verify(reverted)).versions.length, 122);
+  });
 }

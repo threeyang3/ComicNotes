@@ -191,7 +191,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final void Function(LibraryEntry?, SeriesSummary)? onShowReadingChapters;
   final VoidCallback? onContinue;
   final List<Shelf> shelves;
-  final List<ShelfId> seriesShelves;
+  final Set<ShelfId> seriesShelves;
   final ValueChanged<ShelfId> onToggleShelf;
   final VoidCallback onCreateShelf;
   final bool fullSeries, repairingCovers;
@@ -1912,7 +1912,6 @@ class SeriesDetailScreen extends StatelessWidget {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
     final touch = Theme.of(context).platform == TargetPlatform.iOS;
-    final selectedShelves = seriesShelves.toSet();
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
       tooltip: '收藏到书架',
@@ -1934,7 +1933,7 @@ class SeriesDetailScreen extends StatelessWidget {
         for (final shelf in shelves)
           CNCheckedMenuItem(
             value: () => onToggleShelf(shelf.id),
-            checked: selectedShelves.contains(shelf.id),
+            checked: seriesShelves.contains(shelf.id),
             child: Text(shelf.title, overflow: TextOverflow.ellipsis),
           ),
         if (shelves.isNotEmpty) const PopupMenuDivider(height: 8),

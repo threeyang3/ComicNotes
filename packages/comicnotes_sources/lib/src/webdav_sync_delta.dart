@@ -147,8 +147,7 @@ const _invalidDelta = FormatException('Invalid incremental sync manifest');
 
 typedef _DeltaHead = ({String base, String digest, List<Object?> operations});
 
-_DeltaHead _decodeDeltaHead(Uint8List bytes) {
-  final value = jsonDecode(utf8.decode(bytes));
+_DeltaHead _decodeDeltaHead(Object? value) {
   if (value
       case final Map<String, Object?> map &&
           {

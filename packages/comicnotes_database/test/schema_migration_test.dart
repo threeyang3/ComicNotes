@@ -9,6 +9,61 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v43 indexes existing series memberships without rewriting shelves', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    const id = SeriesId('shelved');
+    const volume = PublicationId('volume');
+    const file = DocumentId('file');
+    final shelf = Shelf(id: const ShelfId('shelf'), title: 'Favorites');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: id, title: 'Series'),
+        publication: const Publication(
+          id: volume,
+          seriesId: id,
+          title: 'Volume',
+        ),
+        document: Document(id: file, format: DocumentFormat.cbz, pageCount: 1),
+      ),
+    );
+    catalog.saveShelf(shelf, initialSeries: id);
+    final fileOnly = Shelf(id: const ShelfId('file-only'), title: 'File only');
+    catalog.saveShelf(fileOnly);
+    catalog.setDocumentOnShelf(fileOnly.id, file, true);
+    catalog.setShelfExclusion(shelf.id, file, true);
+    for (final table in ['shelves', 'shelf_series']) {
+      for (final operation in ['insert', 'delete', 'update']) {
+        db.execute('DROP TRIGGER shelf_browse_${operation}_$table');
+      }
+    }
+    db.execute('DROP TABLE shelf_browse_revision');
+    db.execute('DROP INDEX shelf_series_by_series');
+    db.userVersion = 42;
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(catalog.shelfIdsForSeries(id), {shelf.id});
+    expect(catalog.shelfIdsForSeries(const SeriesId('absent')), isEmpty);
+    expect(catalog.shelves.map((shelf) => shelf.title), [
+      'Favorites',
+      'File only',
+    ]);
+    expect(catalog.documentsOnShelf(fileOnly.id), {file});
+    expect(catalog.excludedFromShelf(shelf.id), {file});
+    final plan = db.select(
+      'EXPLAIN QUERY PLAN SELECT shelf_id FROM shelf_series WHERE series_id=?',
+      [id.value],
+    );
+    expect(
+      plan.map((row) => row['detail']).join(),
+      contains('shelf_series_by_series'),
+    );
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   test('upgrading v39 retains personal rows and adds the recovery schema', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

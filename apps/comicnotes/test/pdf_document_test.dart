@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/features/documents/local_document_factory.dart';
+import 'package:comicnotes/features/reader/reader_volume_preparation.dart';
 import 'package:comicnotes/platform/ipad_original_files.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -504,6 +506,86 @@ void main() {
       expect(document.close(), same(first));
     },
   );
+
+  test('wrapped PDF close cancels queued rendering before draining', () async {
+    final activeRender = Completer<Uint8List>();
+    final queuedRender = Completer<Uint8List>();
+    final nativeClose = Completer<void>();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          switch (call.method) {
+            case 'openRemote':
+              return {'handle': 'pdf-test', 'pageCount': 6};
+            case 'render':
+              return await (call.arguments['index'] == 0
+                      ? activeRender
+                      : queuedRender)
+                  .future;
+            case 'cancelPending':
+              queuedRender.completeError(PlatformException(code: 'cancelled'));
+              return true;
+            case 'close':
+              await nativeClose.future;
+              return null;
+            default:
+              throw StateError(call.method);
+          }
+        });
+    final source = _VersionedFile(
+      await LocalFileDataSource.open(input.path),
+      'version-1',
+    );
+    final document = await PdfComicDocument.openRemote(
+      source,
+      id: const DocumentId('wrapped-pdf'),
+    );
+    var leasesReleased = 0;
+    final prepared = PreparedVolumeDocument.warming(
+      LeasedDocument(
+        SessionDocument(document, SourceSession()),
+        () => leasesReleased++,
+      ),
+      page: 0,
+      preferences: const ReaderPreferences(doublePage: true, coverAlone: false),
+    );
+    final active = expectLater(prepared.readPage(0), throwsStateError);
+    final queued = expectLater(
+      prepared.readPage(1),
+      throwsA(isA<ComicDocumentException>()),
+    );
+    final closing = prepared.close();
+    final again = prepared.close();
+    try {
+      await Future<void>.delayed(Duration.zero);
+      expect(again, same(closing));
+      expect(calls.map((call) => call.method), [
+        'openRemote',
+        'render',
+        'render',
+        'cancelPending',
+      ]);
+      await queued;
+      expect(source.closed, isFalse);
+      expect(leasesReleased, 0);
+      expect(() => document.readPage(2), throwsStateError);
+      activeRender.complete(Uint8List.fromList([1, 2, 3]));
+      await active;
+      await Future<void>.delayed(Duration.zero);
+      expect(calls.where((c) => c.method == 'close'), hasLength(1));
+      expect(source.closed, isFalse);
+      expect(leasesReleased, 0);
+    } finally {
+      if (!activeRender.isCompleted) activeRender.complete(Uint8List(0));
+      if (!queuedRender.isCompleted) {
+        queuedRender.completeError(PlatformException(code: 'cancelled'));
+      }
+      nativeClose.complete();
+      await Future.wait([active, queued, closing, again]);
+    }
+    expect(source.closed, isTrue);
+    expect(leasesReleased, 1);
+  });
 
   test(
     'concurrent PDF close callers share failure after source cleanup',

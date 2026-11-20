@@ -64,6 +64,10 @@ final class WebDavSyncStorage {
   );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
+  static bool isPersonalDataObjectId(String id) =>
+      _personalObjectId.hasMatch(id);
+  final _lastPersonalObjectCollection = <String, DateTime>{};
+
   final WebDavStorageSource _source;
   final PersistentRangeCache? _basesCache;
   final List<String> _directory;
@@ -220,20 +224,35 @@ final class WebDavSyncStorage {
       cancellation?.throwIfCancelled();
       throw responseLimitExceeded;
     }
-    return _readManifest(checked, cancellation);
+    return _readManifest(checked, cancellation, allowChunkedPersonalData: true);
   }
 
   Future<void> writePersonalDataManifest(
     String name,
     Uint8List bytes, {
     bool replaceExisting = false,
+    bool chunked = false,
     CancellationToken? cancellation,
-  }) => _writeManifest(
-    _checkManifest(name, _personalDataManifestName),
-    bytes,
-    replaceExisting: replaceExisting,
-    cancellation: cancellation,
-  );
+  }) {
+    final checked = _checkManifest(name, _personalDataManifestName);
+    // A V3 pointer is already small. Writing it directly avoids creating
+    // another immutable base whenever a cumulative delta gets too large.
+    if (chunked) {
+      _heads.remove(checked);
+      return _writeManifestPayload(
+        checked,
+        bytes,
+        replaceExisting: replaceExisting,
+        cancellation: cancellation,
+      );
+    }
+    return _writeManifest(
+      checked,
+      bytes,
+      replaceExisting: replaceExisting,
+      cancellation: cancellation,
+    );
+  }
 
   Future<Uint8List?> readPersonalDataChunk(
     String digest, {
@@ -526,13 +545,21 @@ final class WebDavSyncStorage {
 
   Future<Uint8List?> _readManifest(
     String name,
-    CancellationToken? cancellation,
-  ) async {
+    CancellationToken? cancellation, {
+    bool allowChunkedPersonalData = false,
+  }) async {
     final payload = await _readManifestPayload(name, cancellation);
     if (!incremental) return payload;
     _heads.remove(name);
     if (payload == null) return null;
-    final head = _decodeDeltaHead(payload);
+    final decoded = jsonDecode(utf8.decode(payload));
+    if (decoded case {
+      'format': 'manjian-personal-data',
+      'version': 3,
+    } when allowChunkedPersonalData) {
+      return payload;
+    }
+    final head = _decodeDeltaHead(decoded);
     final base = await _readBase(head.base, cancellation);
     final bytes = head.operations.isEmpty
         ? base
@@ -652,7 +679,7 @@ final class WebDavSyncStorage {
   }) async {
     _source.session.check();
     cancellation?.throwIfCancelled();
-    final key = directory == null ? name : '${directory.last}/$name';
+    final key = directory == null ? name : '${directory.join('/')}/$name';
     final cached = _manifests[key];
     // Consume the listing evidence once. Reads outside a fresh sync round
     // always revalidate with the server.

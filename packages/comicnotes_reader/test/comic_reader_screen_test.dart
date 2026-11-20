@@ -1640,6 +1640,117 @@ void main() {
   );
 
   testWidgets(
+    'pages and notes are usable while a deferred chapter directory loads',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _DeferredChapterDocument();
+      final positions = <int>[];
+      final note = Annotation(
+        id: 'deferred-bookmark',
+        documentId: document.id,
+        pageId: document.pageAt(1).id,
+        kind: AnnotationKind.bookmark,
+        body: '尚未加载目录时可用的书签',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            annotations: [note],
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reads = document.readPages.length;
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsOneWidget);
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      expect(find.text(note.body), findsOneWidget);
+      expect(document.readPages, hasLength(reads));
+      await tester.tap(find.text('页面'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '2');
+      await tester.tap(find.text('跳转'));
+      await tester.pumpAndSettle();
+      expect(positions, [1]);
+      expect(document.metadata.isCompleted, isFalse);
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsOneWidget);
+      document.metadata.complete(
+        const ComicInfo(chapters: [ComicChapter(title: '远端章节', pageIndex: 3)]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsNothing);
+      await tester.tap(find.text('远端章节'));
+      await tester.pumpAndSettle();
+      expect(positions, [1, 3]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'macOS shows and updates one native navigator for deferred chapters',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final selection = Completer<String>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'show' ? await selection.future : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final document = _DeferredChapterDocument();
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Map navigatorItem(MethodCall call) =>
+          (call.arguments['items'] as List).single as Map;
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pump();
+      expect(calls.single.method, 'show');
+      final initial = navigatorItem(calls.single);
+      expect(initial['pageCount'], 4);
+      expect(initial['noteScopes'], hasLength(3));
+      expect(initial['chapters'], isEmpty);
+      expect(initial['chaptersStatus'], '正在加载章节目录…');
+
+      document.metadata.complete(
+        const ComicInfo(chapters: [ComicChapter(title: '远端章节', pageIndex: 2)]),
+      );
+      await tester.pump();
+      expect(calls.map((call) => call.method), ['show', 'update']);
+      final updated = navigatorItem(calls.last);
+      expect(updated['chapters'], [
+        {'title': '远端章节', 'page': 2},
+      ]);
+      expect(updated['chaptersStatus'], isNull);
+      selection.complete('2');
+      await tester.pumpAndSettle();
+      expect(positions, [2]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'macOS chapter navigator sends metadata and jumps to the native selection',
     (tester) async {
       await _setViewport(tester);
@@ -3881,6 +3992,23 @@ class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
       ComicChapter(title: '第二话', pageIndex: 2),
     ],
   );
+}
+
+class _DeferredChapterDocument extends _TestDocument
+    implements ComicInfoDocument, DeferredComicInfoDocument {
+  _DeferredChapterDocument() : super(4);
+
+  final metadata = Completer<ComicInfo>();
+
+  @override
+  ComicInfo? embeddedComicInfo;
+
+  @override
+  bool get hasDeferredComicInfo => true;
+
+  @override
+  Future<ComicInfo?> loadComicInfo() async =>
+      embeddedComicInfo = await metadata.future;
 }
 
 class _DelayedDocument extends _TestDocument {

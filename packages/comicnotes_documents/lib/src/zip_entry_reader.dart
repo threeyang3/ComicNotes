@@ -29,6 +29,7 @@ Future<Uint8List> _readZipEntry(
       closing: closing,
     );
     cancellation?.throwIfCancelled();
+    closing?.throwIfCancelled();
     final Uint8List? prefix;
     if (source is CachedRandomAccessDataSource) {
       // The central filename length is only a hint. The actual local header
@@ -84,9 +85,11 @@ Future<Uint8List> _readZipEntry(
     final finish = await CbzDocument._zipWorkers.acquire(
       1,
       cancellation: cancellation,
+      closing: closing,
     );
     try {
       cancellation?.throwIfCancelled();
+      closing?.throwIfCancelled();
       final bytes = await _decodeOnWorker(
         TransferableTypedData.fromList([compressed]),
         entry,

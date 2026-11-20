@@ -17,6 +17,7 @@ import 'storage_source.dart';
 
 part 'folder_sync_access.dart';
 part 'webdav_sync_storage.dart';
+part 'webdav_personal_data_objects.dart';
 part 'webdav_sync_delta.dart';
 
 /// WebDAV over HTTPS. General manga access is read-only. Locators are relative

@@ -3090,7 +3090,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             snapshot,
           ]),
           builder: (context, _) {
-            final (summary: fullSummary, :storage) = snapshot.read();
+            final (summary: fullSummary, :storage, :shelves, :seriesShelves) =
+                snapshot.read();
             final currentSummary = fullSeries
                 ? fullSummary
                 : _seriesForView(fullSummary, storage);
@@ -3511,20 +3512,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onContinue: currentSummary.lastRead == null
                   ? null
                   : () => open(currentSummary.lastRead!),
-              shelves: _catalog.shelves,
-              seriesShelves: [
-                for (final shelf in _catalog.shelves)
-                  if (_catalog
-                      .seriesOnShelf(shelf.id)
-                      .any((series) => series.id == summary.series.id))
-                    shelf.id,
-              ],
+              shelves: shelves,
+              seriesShelves: seriesShelves,
               onToggleShelf: (shelfId) {
                 final seriesId = summary.series.id;
                 try {
-                  final included = _catalog
-                      .seriesOnShelf(shelfId)
-                      .any((series) => series.id == seriesId);
+                  final included = catalog
+                      .shelfIdsForSeries(seriesId)
+                      .contains(shelfId);
                   _catalog.updateShelfMembership(
                     shelfId,
                     series: [seriesId],

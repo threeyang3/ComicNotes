@@ -144,6 +144,114 @@ void main() {
     });
   }
 
+  test(
+    'reclaims only expired unreferenced objects from a complete owner listing',
+    () async {
+      final temp = await Directory.systemTemp.createTemp(
+        'manjian-sync-objects.',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final access = _LocalFolder(temp);
+      final source = WebDavStorageSource.forFolderSync(
+        id: const SourceId('collector'),
+        folder: access,
+      );
+      addTearDown(source.dispose);
+      WebDavSyncStorage open() => source.syncStorage(WebDavStorageSource.root);
+      final storage = open();
+      await storage.ensureDirectories();
+
+      const ownerId = '10000000-0101-4040-8080-111111111111';
+      const owner = 'manjian-personal-data-$ownerId.json';
+      const peer =
+          'manjian-personal-data-10000000-0101-4040-8080-222222222222.json';
+      final active = utf8.encode('[{"active":true}]');
+      final retired = utf8.encode('[{"retired":true}]');
+      final abandoned = utf8.encode('[{"abandoned":true}]');
+      final retiredDigest = sha256.convert(retired).toString();
+      final activeId =
+          '00000000-0000-4000-8000-000000000001-${sha256.convert(active)}';
+      final retiredId = 'a0000000-0000-4000-8000-000000000002-$retiredDigest';
+      final abandonedId =
+          'b0000000-0000-4000-8000-000000000003-${sha256.convert(abandoned)}';
+      await storage.writePersonalDataObjects(owner, {
+        activeId: active,
+        retiredId: retired,
+        abandonedId: abandoned,
+      });
+      // Identical object names can be used by independent device directories.
+      await storage.writePersonalDataObjects(peer, {retiredId: retired});
+      await storage.writePersonalDataChunks({retiredDigest: retired});
+
+      final before = DateTime.utc(2026, 1, 1);
+      await storage.collectPersonalDataObjects(owner, {
+        activeId,
+        retiredId,
+      }, now: before);
+      expect(await storage.readPersonalDataObject(owner, retiredId), retired);
+      final retiredAt = before.add(const Duration(days: 30));
+      final directory = p.join(
+        WebDavSyncStorage.compatibleDirectoryName,
+        'personal-data-objects',
+        ownerId,
+      );
+      final staged = File(
+        p.join(
+          temp.path,
+          directory,
+          'b',
+          'manjian-pending-d0000000-0000-4000-8000-000000000004.json',
+        ),
+      );
+      await staged.writeAsBytes(retired);
+      final userFile = File(
+        p.join(temp.path, directory, 'b', 'user-data.json'),
+      );
+      await userFile.writeAsBytes(retired);
+
+      await storage.collectPersonalDataObjects(owner, {
+        activeId,
+      }, now: retiredAt);
+      // Old readers retain the full grace period despite the object's age.
+      expect(await storage.readPersonalDataObject(owner, retiredId), retired);
+      expect(await storage.readPersonalDataObject(owner, abandonedId), isNull);
+      final restarted = open();
+      await restarted.collectPersonalDataObjects(owner, {
+        activeId,
+      }, now: retiredAt.add(const Duration(days: 6)));
+      expect(await restarted.readPersonalDataObject(owner, retiredId), retired);
+      expect(await staged.exists(), isTrue);
+
+      access.failListing = p.join(directory, 'b');
+      await expectLater(
+        restarted.collectPersonalDataObjects(owner, {
+          activeId,
+        }, now: retiredAt.add(const Duration(days: 7))),
+        throwsA(isA<SourceException>()),
+      );
+      expect(await restarted.readPersonalDataObject(owner, retiredId), retired);
+      expect(await staged.exists(), isTrue);
+
+      access.failListing = null;
+      access.cappedListing = p.join(directory, 'b');
+      await restarted.collectPersonalDataObjects(owner, {
+        activeId,
+      }, now: retiredAt.add(const Duration(days: 8)));
+      expect(await restarted.readPersonalDataObject(owner, retiredId), isNull);
+      expect(await staged.exists(), isTrue);
+
+      access.cappedListing = null;
+      await restarted.collectPersonalDataObjects(owner, {
+        activeId,
+      }, now: retiredAt.add(const Duration(days: 9)));
+      expect(await staged.exists(), isFalse);
+      expect(await userFile.exists(), isTrue);
+      expect(await restarted.readPersonalDataObject(owner, activeId), active);
+      expect(await restarted.readPersonalDataObject(peer, retiredId), retired);
+      expect(await restarted.readPersonalDataChunk(retiredDigest), retired);
+    },
+  );
+
   test('keeps access failures distinct from a missing manifest', () async {
     final folder = await Directory.systemTemp.createTemp(
       'manjian-sync-folder.',
@@ -188,15 +296,22 @@ WebDavStorageSource _source(Directory folder, String id) =>
     );
 
 final class _LocalFolder implements SyncFolderAccess {
-  const _LocalFolder(this.root, {this.failRead = false});
+  _LocalFolder(this.root, {this.failRead = false});
 
   final Directory root;
   final bool failRead;
+  String? failListing;
+  String? cappedListing;
 
   String _path(List<String> segments) => p.joinAll([root.path, ...segments]);
 
   @override
   Future<List<SyncFolderEntry>?> list(List<String> path) async {
+    final name = path.isEmpty ? '' : p.joinAll(path);
+    if (name == failListing) {
+      throw const FileSystemException('Folder listing unavailable');
+    }
+    if (name == cappedListing) throw WebDavStorageSource.directoryLimit;
     final directory = Directory(_path(path));
     if (!await directory.exists()) return null;
     return [
