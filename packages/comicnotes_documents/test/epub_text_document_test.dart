@@ -370,6 +370,99 @@ void main() {
     );
   });
 
+  test('EPUB 2 keeps distinct IDs for one stylesheet resource', () async {
+    final files = legacyNovelFiles();
+    files['OEBPS/content.opf'] = utf8.encode(
+      utf8
+          .decode(files['OEBPS/content.opf']!)
+          .replaceFirst(
+            '<item id="css" href="Styles/book.css" media-type="text/css"/>',
+            '<item id="main-css" href="css/main.css" media-type="text/css"/>'
+                '<item id="css" href="css/main.css" media-type="text/css"/>',
+          ),
+    );
+    files['OEBPS/css/main.css'] = files.remove('OEBPS/Styles/book.css')!;
+    files['OEBPS/Text/chapter.xhtml'] = utf8.encode(
+      utf8
+          .decode(files['OEBPS/Text/chapter.xhtml']!)
+          .replaceFirst('../Styles/book.css', '../css/main.css'),
+    );
+
+    final document = await open(files);
+    expect(document, isA<EpubTextDocument>());
+    expect(document.epubPublication!.spine, hasLength(3));
+    final package = await document.readEpubResource('OEBPS/content.opf');
+    final items = XmlDocument.parse(
+      utf8.decode(package.bytes),
+    ).findAllElements('item');
+    expect(
+      items
+          .where((item) => item.getAttribute('href') == 'css/main.css')
+          .map((item) => item.getAttribute('id')),
+      ['main-css', 'css'],
+    );
+    final stylesheet = await document.readEpubResource('OEBPS/css/main.css');
+    expect(stylesheet.mediaType, 'text/css');
+    expect(stylesheet.bytes, files['OEBPS/css/main.css']);
+    expect(
+      utf8.decode(
+        (await document.readEpubResource('OEBPS/Text/chapter.xhtml')).bytes,
+      ),
+      contains('href="../css/main.css"'),
+    );
+  });
+
+  final invalidManifestItems = {
+    'duplicate ID':
+        '<item id="css" href="Styles/book.css" media-type="text/css"/>',
+    'conflicting MIME':
+        '<item id="alias" href="./Styles/book.css" media-type="application/xhtml+xml"/>',
+    'conflicting properties':
+        '<item id="alias" href="Styles/book.css" media-type="text/css" properties="nav"/>',
+    'conflicting fallback':
+        '<item id="alias" href="Styles/book.css" media-type="text/css" fallback="chapter"/>',
+    'non-stylesheet aliases':
+        '<item id="alias" href="Text/chapter.xhtml" media-type="application/xhtml+xml"/>',
+    'stylesheet path outside the archive':
+        '<item id="alias" href="../../OEBPS/Styles/book.css" media-type="text/css"/>',
+  };
+  for (final entry in invalidManifestItems.entries) {
+    test('rejects manifest item with ${entry.key}', () async {
+      final files = legacyNovelFiles();
+      files['OEBPS/content.opf'] = utf8.encode(
+        utf8
+            .decode(files['OEBPS/content.opf']!)
+            .replaceFirst('</manifest>', '${entry.value}</manifest>'),
+      );
+      await expectLater(open(files), throwsA(isA<ComicDocumentException>()));
+    });
+  }
+
+  test('EPUB manifest limit counts stylesheet aliases', () async {
+    final files = legacyNovelFiles();
+    final aliases = StringBuffer();
+    for (var index = 0; index < 50000; index++) {
+      aliases.write(
+        '<item id="css$index" href="Styles/book.css" media-type="text/css"/>',
+      );
+    }
+    files['OEBPS/content.opf'] = utf8.encode(
+      utf8
+          .decode(files['OEBPS/content.opf']!)
+          .replaceFirst('</manifest>', '$aliases</manifest>'),
+    );
+    await expectLater(
+      open(files),
+      throwsA(
+        isA<ComicDocumentException>().having(
+          (error) => error.message,
+          'message',
+          'EPUB 资源目录无效或过大。',
+        ),
+      ),
+    );
+  });
+
   test('custom XML entities are rejected rather than resolved', () async {
     final files = textEpubFiles();
     files['OPS/text.xhtml'] = utf8.encode(

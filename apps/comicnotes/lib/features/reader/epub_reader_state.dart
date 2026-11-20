@@ -101,10 +101,10 @@ class EpubReaderLocation {
   static EpubReaderLocation? tryFromJson(Object? value) {
     if (value is! Map) return null;
     final href = value['href'];
-    final spine = value['spineIndex'];
+    final spine = _integralNumber(value['spineIndex']);
     if (href is! String ||
         !_validHref(href) ||
-        spine is! int ||
+        spine == null ||
         spine < 0 ||
         spine >= 100000) {
       return null;
@@ -715,8 +715,17 @@ double _boundedNumber(Object? value, double fallback, double min, double max) =>
     ? value.toDouble().clamp(min, max)
     : fallback;
 
+// WKWebView may encode a JavaScript integer as a Dart double.
+int? _integralNumber(Object? value) => switch (value) {
+  int integer => integer,
+  double decimal
+      when decimal.isFinite && decimal == decimal.truncateToDouble() =>
+    decimal.toInt(),
+  _ => null,
+};
+
 int _boundedInteger(Object? value, int fallback, int min, int max) =>
-    value is int ? value.clamp(min, max) : fallback;
+    (_integralNumber(value) ?? fallback).clamp(min, max);
 
 String _choice(Object? value, Set<String> allowed, String fallback) =>
     value is String && allowed.contains(value) ? value : fallback;

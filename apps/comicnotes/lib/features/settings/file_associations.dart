@@ -6,7 +6,7 @@ const _title = '漫画文件的默认打开方式';
 const _help = '选择需要交给漫笺打开的格式。系统可能会要求确认；其他格式保持原来的打开方式。';
 const _formats = [
   ('cbz', 'CBZ 漫画'),
-  ('epub', 'EPUB（漫笺用于图片漫画）'),
+  ('epub', 'EPUB（图片漫画与可重排文字）'),
   ('mobi', 'MOBI 6 图片漫画'),
   ('pdf', 'PDF'),
 ];
