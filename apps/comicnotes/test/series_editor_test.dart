@@ -10,6 +10,7 @@ import 'package:comicnotes/features/library/series_volume_groups.dart';
 import 'package:comicnotes/features/discovery/comic_discovery.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/moegirl_publication_client.dart';
+import 'package:comicnotes/features/discovery/publication_search_candidate.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_client.dart';
 import 'package:comicnotes/features/discovery/wikipedia_publication_service.dart';
 import 'package:comicnotes/features/offline/download_queue.dart';
@@ -1936,7 +1937,7 @@ class _DetailFixture {
           : WikipediaPublicationService(
               db,
               client: wikipedia,
-              moegirlClient: moegirl,
+              moegirlClient: moegirl ?? _MoegirlFixture(),
               now: () => DateTime(2026, 1, 1),
             ),
     );
@@ -1978,6 +1979,12 @@ class _WikipediaFixture extends WikipediaPublicationClient {
   bool unsupported = false;
 
   @override
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) async => [];
+
+  @override
   Future<WikipediaPage> fetch({
     String? link,
     int? pageId,
@@ -2006,6 +2013,12 @@ class _MoegirlFixture extends MoegirlPublicationClient {
   var revision = 1;
   var volumes = 1;
   var requests = 0;
+
+  @override
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) async => [];
 
   @override
   Future<WikipediaPage> fetch({

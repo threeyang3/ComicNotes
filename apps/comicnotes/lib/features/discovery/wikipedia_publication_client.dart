@@ -4,6 +4,11 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:html/parser.dart' as html;
+
+import 'publication_search_candidate.dart';
+
+export 'publication_search_candidate.dart' show PublicationSource;
 
 const _wikiHost = 'zh.wikipedia.org';
 const _linkError = WikipediaPublicationException('请输入中文维基百科的条目链接。');
@@ -16,15 +21,6 @@ class WikipediaPublicationException implements Exception {
 
   @override
   String toString() => message;
-}
-
-enum PublicationSource {
-  wikipedia('中文维基百科'),
-  moegirl('萌娘百科');
-
-  const PublicationSource(this.label);
-
-  final String label;
 }
 
 class WikipediaPageIdentity {
@@ -68,8 +64,11 @@ class WikipediaPublicationClient {
   final HttpClient Function() _createHttpClient;
   final DateTime Function() _now;
   final _pending = <(Uri, CancellationToken?), Future<WikipediaPage>>{};
+  final _pendingSearches =
+      <(Uri, CancellationToken?), Future<List<PublicationSearchCandidate>>>{};
   Future<void> _queue = Future.value();
   DateTime? _retryAfter;
+  static const _searchLimit = 8;
 
   /// Converts a pasted article link into an HTTPS original, without a request.
   static Uri articleUri(String link) => _articleUri(_articleTitle(link));
@@ -92,13 +91,42 @@ class WikipediaPublicationClient {
       'format': 'json',
       'formatversion': '2',
     });
+    return _request(uri, cancellation, _pending, _parsePage);
+  }
+
+  Future<List<PublicationSearchCandidate>> search(
+    String query, {
+    CancellationToken? cancellation,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final title = query.trim();
+    if (title.isEmpty) return const [];
+    final uri = Uri.https(_wikiHost, '/w/api.php', {
+      'action': 'query',
+      'list': 'search',
+      'srsearch': title,
+      'srnamespace': '0',
+      'srprop': 'snippet',
+      'srlimit': '$_searchLimit',
+      'format': 'json',
+      'formatversion': '2',
+    });
+    return _request(uri, cancellation, _pendingSearches, _parseSearch);
+  }
+
+  Future<T> _request<T>(
+    Uri uri,
+    CancellationToken? cancellation,
+    Map<(Uri, CancellationToken?), Future<T>> requests,
+    T Function(Object?) decode,
+  ) {
     // Different tokens represent independently cancellable user actions.
     final key = (uri, cancellation);
-    final pending = _pending.putIfAbsent(key, () {
+    final pending = requests.putIfAbsent(key, () {
       final request = _queue
-          .then((_) => _fetch(uri, cancellation))
+          .then((_) => _fetch(uri, cancellation, decode))
           .whenComplete(() {
-            _pending.remove(key);
+            requests.remove(key);
           });
       _queue = request.then<void>((_) {}, onError: (Object _, StackTrace _) {});
       return request;
@@ -106,7 +134,11 @@ class WikipediaPublicationClient {
     return cancellation == null ? pending : cancellation.wait(pending);
   }
 
-  Future<WikipediaPage> _fetch(Uri uri, CancellationToken? cancellation) async {
+  Future<T> _fetch<T>(
+    Uri uri,
+    CancellationToken? cancellation,
+    T Function(Object?) decode,
+  ) async {
     cancellation?.throwIfCancelled();
     if (_retryAfter case final retryAfter? when _now().isBefore(retryAfter)) {
       throw const WikipediaPublicationException('维基百科请求受限，请稍后重试。');
@@ -115,9 +147,10 @@ class WikipediaPublicationClient {
       ..connectionTimeout = const Duration(seconds: 15);
     try {
       final request = _read(client, uri).timeout(const Duration(seconds: 20));
-      return await (cancellation == null
+      final decoded = await (cancellation == null
           ? request
           : cancellation.wait(request));
+      return decode(decoded);
     } on TimeoutException {
       throw const WikipediaPublicationException('维基百科请求超时，请检查网络后重试。');
     } on SocketException {
@@ -131,7 +164,7 @@ class WikipediaPublicationClient {
     }
   }
 
-  Future<WikipediaPage> _read(HttpClient client, Uri uri) async {
+  Future<Object?> _read(HttpClient client, Uri uri) async {
     final request = await client.getUrl(uri);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
@@ -175,6 +208,10 @@ class WikipediaPublicationClient {
       throw const WikipediaPublicationException('维基百科找不到这个条目，请核对链接。');
     }
     if (decoded is Map && decoded.containsKey('error')) throw _responseError;
+    return decoded;
+  }
+
+  static WikipediaPage _parsePage(Object? decoded) {
     if (decoded
         case {
           'parse': {
@@ -197,6 +234,36 @@ class WikipediaPublicationClient {
     throw _responseError;
   }
 
+  static List<PublicationSearchCandidate> _parseSearch(Object? decoded) {
+    if (decoded case {'query': {'search': final List<Object?> matches}}) {
+      final candidates = <PublicationSearchCandidate>[];
+      final seen = <int>{};
+      for (final match in matches) {
+        if (candidates.length >= _searchLimit) break;
+        if (match case {
+          'ns': 0,
+          'pageid': final int pageId,
+          'title': final String title,
+        } when pageId > 0 && _validTitle(title) && seen.add(pageId)) {
+          final description = switch (match) {
+            {'snippet': final String snippet} => _plainSnippet(snippet),
+            _ => null,
+          };
+          candidates.add(
+            PublicationSearchCandidate(
+              source: PublicationSource.wikipedia,
+              title: title,
+              uri: _articleUri(title),
+              description: description,
+            ),
+          );
+        }
+      }
+      return List.unmodifiable(candidates);
+    }
+    throw _responseError;
+  }
+
   Never _limit(String? value) {
     final now = _now();
     final seconds = value == null ? null : int.tryParse(value);
@@ -213,6 +280,15 @@ class WikipediaPublicationClient {
     _retryAfter = retryAfter;
     throw const WikipediaPublicationException('维基百科请求受限，请稍后重试。');
   }
+}
+
+String? _plainSnippet(String snippet) {
+  final fragment = html.parseFragment(snippet);
+  for (final element in fragment.querySelectorAll('script, style, template')) {
+    element.remove();
+  }
+  final text = fragment.text?.replaceAll(RegExp(r'\s+'), ' ').trim();
+  return text?.isNotEmpty == true ? text : null;
 }
 
 const _articlePaths = {

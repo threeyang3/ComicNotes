@@ -75,9 +75,9 @@ class _IPadOpenFiles extends StatelessWidget {
     content: const SizedBox(
       width: 460,
       child: Text(
-        '在“文件”中长按 CBZ、图片 EPUB 或 MOBI，选择“共享 → 漫笺预览”；'
-        '也可以使用漫笺顶栏的“＋”导入文件或文件夹。'
-        '导入后，原件和应用内的可读副本各自保留。',
+        '在「文件」中长按 CBZ、PDF、EPUB 或 MOBI，选择「共享 → 漫笺」。'
+        '也可以在漫笺的「＋」菜单导入文件或文件夹。'
+        '导入时可选择复制到漫笺，或在文件提供器允许时保留原文件引用。',
       ),
     ),
     actions: [

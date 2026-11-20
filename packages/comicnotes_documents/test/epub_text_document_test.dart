@@ -86,6 +86,41 @@ void main() {
   );
 
   test(
+    'text EPUB uses its main title and legacy Calibre series fields',
+    () async {
+      final files = textEpubFiles();
+      const opf = 'OPS/book.opf';
+      final bibliographicFields = utf8.decode(files[opf]!).replaceFirst(
+        '</metadata>',
+        '''
+      <dc:title id="main">主书名</dc:title>
+      <meta property="title-type" refines="#main">main</meta>
+      <meta name="calibre:series" content="系列名"/>
+      <meta name="calibre:series_index" content="4.0"/>
+      </metadata>''',
+      );
+      files[opf] = utf8.encode(bibliographicFields);
+      final document = await open(files);
+      expect(document.epubPublication?.title, '主书名');
+      expect(document.embeddedComicInfo?.title, '主书名');
+      expect(document.embeddedComicInfo?.series, '系列名');
+      expect(document.embeddedComicInfo?.number, '4');
+
+      files[opf] = utf8.encode(
+        bibliographicFields.replaceFirst('</metadata>', '''
+      <meta property="belongs-to-collection" id="a">系列 A</meta>
+      <meta property="collection-type" refines="#a">series</meta>
+      <meta property="belongs-to-collection" id="b">系列 B</meta>
+      <meta property="collection-type" refines="#b">series</meta>
+      </metadata>'''),
+      );
+      final ambiguous = await open(files);
+      expect(ambiguous.embeddedComicInfo?.series, isNull);
+      expect(ambiguous.embeddedComicInfo?.number, isNull);
+    },
+  );
+
+  test(
     'an image-only linear spine does not discard its text appendix',
     () async {
       final files = imageEpubFiles();
