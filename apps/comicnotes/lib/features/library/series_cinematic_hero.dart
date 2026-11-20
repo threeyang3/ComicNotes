@@ -133,6 +133,7 @@ class SeriesCinematicHero extends StatelessWidget {
     this.coverRefresh = 0,
     this.onManageCover,
     this.cachedOnly = false,
+    this.trailingInset = 0,
   });
 
   final SeriesSummary summary;
@@ -141,6 +142,7 @@ class SeriesCinematicHero extends StatelessWidget {
   final Widget? synopsis;
   final int coverRefresh;
   final VoidCallback? onManageCover;
+  final double trailingInset;
 
   /// By default this replaces the existing detail cover's foreground request.
   /// A caller that already owns a cover loader may opt into cache-only display.
@@ -156,8 +158,8 @@ class SeriesCinematicHero extends StatelessWidget {
             ? constraints.maxWidth
             : MediaQuery.sizeOf(context).width;
         final inset = SeriesWorkspaceLayout.horizontalInset(width);
-        final available = math.max(0.0, width - inset * 2);
-        final artworkWidth = _cinematicArtworkWidth(width);
+        final available = math.max(0.0, width - inset * 2 - trailingInset);
+        final artworkWidth = math.min(available, _cinematicArtworkWidth(width));
         final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;
         final minimumControlHeight = onManageCover == null
             ? 0.0
@@ -289,7 +291,12 @@ class SeriesCinematicHero extends StatelessWidget {
                 ],
               );
         return Padding(
-          padding: EdgeInsets.fromLTRB(inset, CNSpace.lg, inset, CNSpace.lg),
+          padding: EdgeInsetsDirectional.fromSTEB(
+            inset,
+            CNSpace.lg,
+            inset + trailingInset,
+            CNSpace.lg,
+          ),
           child: content,
         );
       },

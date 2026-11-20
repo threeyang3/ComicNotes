@@ -367,6 +367,105 @@ void main() {
     (ThemeMode.dark, 'dark'),
   ]) {
     testWidgets(
+      'iPad reading navigation shares the sidebar and artwork ($label)',
+      (tester) async {
+        tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+        addTearDown(tester.view.resetPadding);
+        final fixture = await _mount(
+          tester,
+          theme,
+          withCustomBackground: true,
+          viewport: const Size(1180, 820),
+        );
+        await _tap(tester, find.text('媒体库'));
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('media-poster-preview-0')),
+        );
+        await _settleCovers(tester);
+
+        final workspace = find.byType(SeriesWorkspaceShell);
+        final back = find.byTooltip(
+          MaterialLocalizations.of(tester.element(workspace)).backButtonTooltip,
+        );
+        final menu = find.byTooltip('更多操作');
+        final backdrop = find.byType(SeriesReadingBackdrop);
+        final sidebar = find.byKey(const ValueKey('series-workspace-sidebar'));
+        final tabs = find.byKey(const ValueKey('series-workspace-tabs'));
+
+        void checkReading(Finder navigation, double top) {
+          expect(tester.getRect(backdrop).top, top);
+          expect(
+            find.descendant(of: navigation, matching: back).hitTestable(),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: backdrop, matching: menu).hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.getSize(back), const Size.square(44));
+          expect(tester.getSize(menu), const Size.square(44));
+          expect(
+            tester.getRect(menu).left,
+            greaterThanOrEqualTo(tester.getRect(find.text(_mainTitle)).right),
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        checkReading(sidebar, 24);
+        await _capture(
+          tester,
+          fixture.boundary,
+          'ipad-reading-wide-$label.png',
+        );
+        await _tap(tester, find.byTooltip('展开作品侧栏'));
+        checkReading(sidebar, 24);
+
+        tester.view.physicalSize = const Size(768, 1024);
+        await tester.pumpAndSettle();
+        await _settleCovers(tester);
+        expect(tester.getRect(tabs).top, 24);
+        checkReading(tabs, tester.getRect(tabs).bottom);
+        await _capture(
+          tester,
+          fixture.boundary,
+          'ipad-reading-portrait-$label.png',
+        );
+        tester.view.physicalSize = const Size(390, 870);
+        tester.platformDispatcher.textScaleFactorTestValue = 2;
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await tester.pumpAndSettle();
+        checkReading(tabs, tester.getRect(tabs).bottom);
+
+        final menuPosition = tester.getTopLeft(menu);
+        final readingScroll = find.byKey(
+          const PageStorageKey('series-reading-scroll'),
+        );
+        await tester.drag(readingScroll, const Offset(0, -320));
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<CustomScrollView>(readingScroll).controller!.offset,
+          greaterThan(0),
+        );
+        expect(tester.getTopLeft(menu), menuPosition);
+        await _tap(tester, menu);
+        expect(find.text('经典详情').hitTestable(), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('series-workspace-page-metadata')),
+        );
+        expect(find.byType(SeriesWorkspaceMetadata), findsOneWidget);
+        expect(menu.hitTestable(), findsOneWidget);
+        await _tap(tester, back);
+        expect(find.byType(MediaLibraryScreen), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+    );
+
+    testWidgets(
       'the original home remains a separate destination from the media library ($label)',
       (tester) async {
         final fixture = await _mount(

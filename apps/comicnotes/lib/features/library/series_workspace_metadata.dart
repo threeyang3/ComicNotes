@@ -33,6 +33,7 @@ class SeriesWorkspaceMetadata extends StatefulWidget {
     this.onManageCover,
     this.onManageBackground,
     this.sourceActions,
+    this.headingTrailing,
     this.coverRefresh = 0,
   });
 
@@ -46,6 +47,7 @@ class SeriesWorkspaceMetadata extends StatefulWidget {
   final VoidCallback? onManageCover;
   final VoidCallback? onManageBackground;
   final Widget? sourceActions;
+  final Widget? headingTrailing;
   final int coverRefresh;
 
   @override
@@ -235,6 +237,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                       children: [
                         SeriesWorkspaceHeading(
                           title: '作品资料',
+                          trailing: widget.headingTrailing,
                           action: FilledButton.tonalIcon(
                             key: const ValueKey('series-metadata-edit'),
                             onPressed: widget.onEdit,
