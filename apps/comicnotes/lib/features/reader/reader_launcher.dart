@@ -1344,10 +1344,7 @@ class ReaderLauncher {
       }
       return NoteCapturePromptHost(
         key: volume.capturePromptKey,
-        onInputFocusChanged: (focused) {
-          volume.namingInputFocused = focused;
-          activity?.setReaderPaused(volume.readerPaused || focused);
-        },
+        onInputFocusChanged: activity?.setReaderPaused,
         child: ComicReaderScreen(
           key: ValueKey(entry.document.id),
           document: opened,
@@ -1503,10 +1500,7 @@ class ReaderLauncher {
           onChooseVolume: onChoose,
           showVolumeEnd: true,
           onReturnHome: onReturnHome,
-          onReadingPausedChanged: (paused) {
-            volume.readerPaused = paused;
-            activity?.setReaderPaused(paused || volume.namingInputFocused);
-          },
+          onReadingPausedChanged: activity?.setComicReaderPaused,
           volumeLoadingLabel: loadingLabel,
           onCancelVolume: onCancel,
           title: preview != null && CNCompactWindowToolbar.available
@@ -1926,7 +1920,6 @@ class _ReaderVolume {
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};
-  bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;

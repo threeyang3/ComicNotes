@@ -188,6 +188,81 @@ void main() {
     expect(store.totalMilliseconds(), 30000);
   });
 
+  testWidgets(
+    'comic pauses defer writes until checkpoint, background or disposal',
+    (tester) async {
+      final db = sqlite3.openInMemory();
+      addTearDown(db.dispose);
+      final journal = SqlitePersonalDataStore(db);
+      addTearDown(journal.dispose);
+      final store = ReadingStatisticsStore(db, journal);
+      addTearDown(store.dispose);
+      final clock = _Clock(DateTime(2026, 11, 9, 12));
+      final updates = db.updatesSync.where(
+        (update) => update.tableName == 'reading_time_sessions',
+      );
+      var checkpoints = 0;
+      final subscription = updates.listen((_) => checkpoints++);
+      addTearDown(subscription.cancel);
+      late ReadingActivityTracker tracker;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReadingActivityScope(
+            store: store,
+            target: _target,
+            trackerFactory: (changed) =>
+                tracker = _tracker(store, clock, changed: changed),
+            builder: (_, _) => const SizedBox.shrink(),
+          ),
+        ),
+      );
+      Future<void> step(int seconds) async {
+        final duration = Duration(seconds: seconds);
+        clock.advance(duration);
+        await tester.pump(duration);
+      }
+
+      tracker.markFrameReady();
+      for (var i = 0; i < 9; i++) {
+        await step(2);
+        tracker.setComicReaderPaused(true);
+        expect(tracker.isCounting, isFalse);
+        expect(checkpoints, 0);
+        await step(1);
+        tracker.setComicReaderPaused(false);
+        expect(tracker.isCounting, isTrue);
+      }
+      expect(store.totalMilliseconds(), 0);
+      await step(1);
+      tracker.setComicReaderPaused(true);
+      await step(2);
+      // The original deadline still lands while the reader is paused.
+      expect(checkpoints, 1);
+      expect(store.totalMilliseconds(), 19000);
+
+      tracker.setComicReaderPaused(false);
+      await step(4);
+      tracker.setComicReaderPaused(true);
+      expect(checkpoints, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      expect(checkpoints, 2);
+      expect(store.totalMilliseconds(), 23000);
+      await step(30);
+      expect(checkpoints, 2);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await step(2);
+      tracker.setComicReaderPaused(false);
+      await step(3);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(checkpoints, 3);
+      expect(store.totalMilliseconds(), 26000);
+      final version = journal
+          .allVersions(kind: ReadingStatisticsStore.syncKind)
+          .single;
+      expect(version.value!['elapsedMilliseconds'], 26000);
+    },
+  );
+
   test(
     'idle time stops at five minutes and deliberate activity resumes it',
     () {

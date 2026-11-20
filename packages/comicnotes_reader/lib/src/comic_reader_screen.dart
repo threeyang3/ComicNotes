@@ -405,8 +405,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _pointersDown.clear();
       _clearPageTap();
       _clearRecentControlTap();
-      _lastPageTapAt = null;
-      _lastPageTapPosition = null;
+      _lastMousePageTapAt = null;
+      _lastMousePageTapPosition = null;
       _cancelReturnHomeGesture(immediately: true);
     }
     if (!_applicationActive && mounted) setState(_stopPageTurn);
@@ -440,7 +440,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _pageTurnReverse = false;
   bool _slidingPageTurn = false;
   bool _interactivePageTurn = false;
-  bool _interactivePageTurnCompleting = false;
+  // While interacting, null means the finger still owns the preview.
+  // Freeze the release decision and its destination before easing starts.
+  ({bool commit, bool forward, ({int page, int half})? destination})?
+  _interactiveTurnCompletion;
+  bool get _interactivePageTurnCompleting => _interactiveTurnCompletion != null;
   bool _rawPageTurnActive = false;
   int _interactiveTurnGeneration = 0;
   bool? _interactiveTurnForward;
@@ -456,8 +460,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   VelocityTracker? _rawPageTurnVelocity;
   int? _interactivePreviewPage, _interactivePreviewHalf;
   Duration? _pageTapStartedAt;
-  Duration? _lastPageTapAt;
-  Offset? _lastPageTapPosition;
+  Duration? _lastMousePageTapAt;
+  Offset? _lastMousePageTapPosition;
   bool _pageTapMoved = false;
   _ReaderControlTap? _recentControlTap;
   Timer? _doubleTapTimer;
@@ -2997,7 +3001,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _updateRawPageTurn(PointerMoveEvent event) {
     if (event.pointer != _rawPageTurnPointer) return;
     final start = _rawPageTurnStart;
-    if (start == null || _interactivePageTurnCompleting) return;
+    if (start == null) return;
     _rawPageTurnVelocity?.addPosition(event.timeStamp, event.position);
     final delta = event.localPosition - start;
     // Once owned, EVERY move updates the turn, including a retreat to origin.
@@ -3006,11 +3010,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return;
     }
     if (delta.distance <= _tapMovementTolerance(event.kind)) return;
-    if (!ReaderDragTurn.followsAxis(delta, _turnAxis) ||
-        !_beginInteractiveTurn(start)) {
-      _rawPageTurnPointer = null;
-      _rawPageTurnStart = null;
-      _rawPageTurnVelocity = null;
+    final axis = _turnAxis;
+    if (!ReaderDragTurn.followsAxis(delta, axis)) {
+      // A short diagonal can resolve into either gesture. Give up paging
+      // only when movement clearly favours the other axis.
+      if (ReaderDragTurn.followsAxis(delta, flipAxis(axis))) {
+        _clearRawPageTurnCandidate();
+      }
+      return;
+    }
+    if (!_beginInteractiveTurn(start)) {
+      _clearRawPageTurnCandidate();
       return;
     }
     _pageTapMoved = true;
@@ -3022,21 +3032,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (event.pointer != _rawPageTurnPointer) return;
     _rawPageTurnVelocity?.addPosition(event.timeStamp, event.position);
     final velocity = _rawPageTurnVelocity?.getVelocity() ?? Velocity.zero;
-    _rawPageTurnPointer = null;
-    _rawPageTurnStart = null;
-    _rawPageTurnVelocity = null;
+    _clearRawPageTurnCandidate();
     if (!_rawPageTurnActive) return;
     _rawPageTurnActive = false;
     _endInteractiveTurnWithVelocity(velocity);
   }
 
   void _cancelRawPageTurn() {
-    _rawPageTurnPointer = null;
-    _rawPageTurnStart = null;
-    _rawPageTurnVelocity = null;
+    _clearRawPageTurnCandidate();
     if (!_interactivePageTurn || _interactivePageTurnCompleting) return;
     _rawPageTurnActive = false;
     unawaited(_finishInteractiveTurn(commit: false));
+  }
+
+  void _clearRawPageTurnCandidate() {
+    _rawPageTurnPointer = null;
+    _rawPageTurnStart = null;
+    _rawPageTurnVelocity = null;
   }
 
   Widget _viewport(Widget child) => LayoutBuilder(
@@ -3116,9 +3128,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 maxScale: 4,
                 panEnabled: !_annotationMode && _isZoomed,
                 scaleEnabled: !_annotationMode,
-                onInteractionUpdate: (_) {
-                  if (_pageTurnFrame != null && !_rawPageTurnActive)
+                onInteractionUpdate: (details) {
+                  if (_pageTurnFrame != null &&
+                      !_rawPageTurnActive &&
+                      (_isZoomed || details.pointerCount > 1)) {
                     _stopPageTurn();
+                  }
                   _forgetAnchor();
                   _scheduleRestore();
                 },
@@ -3157,6 +3172,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     bool recordProgress = true,
     bool animate = false,
     bool fromScroll = false,
+    bool preserveDragCandidate = false,
   }) {
     if (page < 0 || page >= widget.document.pageCount || page == _page) return;
     _translationGeneration++;
@@ -3177,6 +3193,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _stopPageTurn(
         resumeReadAhead: false,
         settlePosition: !(animate && slide && !slideFrame),
+        preserveDragCandidate: preserveDragCandidate,
       );
       if (animate &&
           !alreadyTurning &&
@@ -3248,6 +3265,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _nextReadingStep() {
     if (_volumeBusy || _leavingReader) return;
+    _settleInteractiveTurn();
+    if (_showingVolumeEnd) return;
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 0) {
       _forgetAnchor();
       _startSplitTurn(1);
@@ -3263,6 +3282,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _previousReadingStep() {
     if (_volumeBusy || _leavingReader) return;
+    _settleInteractiveTurn();
+    if (_showingVolumeEnd) return;
     if (_splitWidePages && _currentPageIsWide && _splitHalf == 1) {
       _forgetAnchor();
       _startSplitTurn(-1);
@@ -3332,7 +3353,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         box.getTransformTo(viewport),
         geometry.destination,
       ).intersect(Offset.zero & viewport.size);
-      if (visible.isEmpty) return null;
+      // A jump between pointers may leave an offscreen box attached until
+      // the next layout. Its transform cannot be recorded as a turn frame.
+      if (!visible.isFinite || visible.isEmpty) return null;
       paperBounds = paperBounds?.expandToInclude(visible) ?? visible;
       decodedPixels += image.width * image.height;
       // Clones share the texture, but retaining an unusually large old spread
@@ -3451,24 +3474,38 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _canStartInteractiveTurn =>
       _canCapture &&
       !_annotationMode &&
-      !_interactivePageTurnCompleting &&
+      !_showingVolumeEnd &&
       !_isZoomed &&
       _layout != ReaderLayout.continuous &&
       (!_atFirstStep || !_atLastStep || _hasVolumeEnd);
 
   bool _beginInteractiveTurn(Offset localPosition) {
     if (!_canStartInteractiveTurn || !_isDragStart(localPosition)) return false;
+    // A new aligned drag can start as soon as the previous finger is up.
+    // Apply that release decision before choosing this drag's origin.
+    // A returning drag still owns the current page's drawing. Reuse it
+    // while the PageView lays that page out again.
+    final returning = _interactiveTurnCompletion?.commit == false
+        ? _pageTurnFrame
+        : null;
+    if (returning != null) _pageTurnFrame = null;
+    _settleInteractiveTurn();
+    if (!_canStartInteractiveTurn) {
+      returning?.dispose();
+      return false;
+    }
     if (_pageTurnFrame != null || _animatedPosition != null) {
       _stopPageTurn(preserveDragCandidate: true);
     }
     // Freeze the DEPARTING render before moving the PageView underneath it.
-    final outgoing = _effectiveTurnEffect == ReaderTurnEffect.none
-        ? null
-        : _captureTurnFrame();
+    final outgoing =
+        returning ??
+        (_effectiveTurnEffect == ReaderTurnEffect.none
+            ? null
+            : _captureTurnFrame());
     _interactiveTurnGeneration++;
     setState(() {
       _interactivePageTurn = true;
-      _interactivePageTurnCompleting = false;
       _interactiveTurnForward = null;
       _interactiveTurnDistance = 0;
       _interactivePreviewPage = null;
@@ -3571,10 +3608,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Future<void> _finishInteractiveTurn({required bool commit}) async {
     if (!_interactivePageTurn || _interactivePageTurnCompleting) return;
     final generation = ++_interactiveTurnGeneration;
-    _interactivePageTurnCompleting = true;
     final forward = _interactiveTurnForward;
-    final destination = forward == null ? null : _dragDestination(forward);
     final completing = commit && forward != null;
+    _interactiveTurnCompletion = (
+      commit: completing,
+      forward: forward == true,
+      destination: forward == null ? null : _dragDestination(forward),
+    );
     try {
       if (_effectiveTurnEffect != ReaderTurnEffect.none &&
           _pageTurnFrame != null) {
@@ -3594,13 +3634,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return; // A new turn/route/zoom has already invalidated this completion.
     }
     if (!mounted || generation != _interactiveTurnGeneration) return;
-    if (!completing || destination == null) {
+    _settleInteractiveTurn();
+  }
+
+  void _settleInteractiveTurn() {
+    final completion = _interactiveTurnCompletion;
+    if (completion == null) return;
+    final (:commit, :forward, :destination) = completion;
+    _interactiveTurnGeneration++;
+    _pageReveal.stop();
+    if (!commit || destination == null) {
       setState(() {
         _restoreDragViewport();
         _pageReveal.value = 1;
         _releasePageTurn();
       });
-      if (completing && forward == true && _atLastStep) {
+      if (commit && forward && _atLastStep) {
         unawaited(_showVolumeCompletion());
       }
       return;
@@ -3609,6 +3658,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       // Split halves share a PageView position; do not skip to the next page.
       _forgetAnchor();
       setState(() {
+        _pageReveal.value = 1;
         _releasePageTurn();
         _splitHalf = destination.half;
       });
@@ -3618,7 +3668,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _setPage(
       destination.page,
       initialSplitHalf: destination.half,
-      animate: false,
+      // The next finger may already be down and waiting for direction.
+      preserveDragCandidate: true,
     );
   }
 
@@ -3639,7 +3690,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ReaderTurnEffect.curl => ReaderPageCurl(
         key: const ValueKey('reader-page-curl'),
         outgoing: frame,
-        progress: _pageRevealProgress,
+        progress: _pageReveal,
         axis: horizontal ? Axis.horizontal : Axis.vertical,
         reverse: _pageTurnReverse,
         paperColor: Theme.of(context).brightness == Brightness.dark
@@ -3649,7 +3700,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ReaderTurnEffect.slide => _InteractivePageFramePreview(
         key: const ValueKey('reader-drag-page-slide'),
         frame: frame,
-        progress: _pageRevealProgress,
+        progress: _pageReveal,
         axis: horizontal ? Axis.horizontal : Axis.vertical,
         reverse: _pageTurnReverse,
         fade: false,
@@ -3657,7 +3708,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ReaderTurnEffect.fade => _InteractivePageFramePreview(
         key: const ValueKey('reader-drag-page-fade'),
         frame: frame,
-        progress: _pageRevealProgress,
+        progress: _pageReveal,
         axis: horizontal ? Axis.horizontal : Axis.vertical,
         reverse: _pageTurnReverse,
         fade: true,
@@ -3674,7 +3725,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _pageTurnFrame = null;
     _slidingPageTurn = false;
     _interactivePageTurn = false;
-    _interactivePageTurnCompleting = false;
+    _interactiveTurnCompletion = null;
     _rawPageTurnActive = false;
     _interactiveTurnForward = null;
     _interactiveTurnDistance = 0;
@@ -3702,9 +3753,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }) {
     final wasAnimating = _animatedPosition != null;
     if (!preserveDragCandidate) {
-      _rawPageTurnPointer = null;
-      _rawPageTurnStart = null;
-      _rawPageTurnVelocity = null;
+      _clearRawPageTurnCandidate();
       _pageTapMoved = true;
       _clearRecentControlTap();
     }
@@ -3965,19 +4014,22 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (_focusMode) _revealControlsFromTap();
       return;
     }
-    final timestamp = event.timeStamp;
-    if (_lastPageTapAt case final previous?
-        when timestamp - previous < kDoubleTapTimeout &&
-            _lastPageTapPosition != null &&
-            (started - _lastPageTapPosition!).distance <= kDoubleTapSlop) {
-      return;
+    if (event.kind == PointerDeviceKind.mouse) {
+      final timestamp = event.timeStamp;
+      if (_lastMousePageTapAt case final previous?
+          when timestamp - previous < kDoubleTapTimeout &&
+              _lastMousePageTapPosition != null &&
+              (started - _lastMousePageTapPosition!).distance <=
+                  kDoubleTapSlop) {
+        return;
+      }
+      _lastMousePageTapAt = timestamp;
+      _lastMousePageTapPosition = started;
     }
     final nextSide = _direction == ComicReadingDirection.rightToLeft;
     final tappedForNext = nextSide
         ? started.dx < _viewportSize.width / 3
         : started.dx > _viewportSize.width * 2 / 3;
-    _lastPageTapAt = timestamp;
-    _lastPageTapPosition = started;
     tappedForNext ? _nextReadingStep() : _previousReadingStep();
   }
 
