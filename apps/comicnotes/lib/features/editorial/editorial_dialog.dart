@@ -8,6 +8,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../platform/mobile_file_transfer.dart';
 import '../companions/companion_dialog.dart';
 import '../folders/folder_settings_scope.dart';
 import '../translation/translation_settings.dart';
@@ -1369,12 +1370,19 @@ class _EditorialDialogState extends State<EditorialDialog> {
               )
             : session.exportJSON();
         if (!mounted || _exportCancelled) return;
-        output = await session.native.exportJSON(
-          text,
-          name: format == 'mangatag'
-              ? 'comic.mangatag.json'
-              : 'comic-editorial.json',
-        );
+        final name = format == 'mangatag'
+            ? 'comic.mangatag.json'
+            : 'comic-editorial.json';
+        if (usesAndroidDocuments) {
+          if (utf8.encode(text).length > 4 * 1024 * 1024) {
+            throw const FormatException('JSON 超过 4 MiB，请减少单次导出范围。');
+          }
+          output = await const MethodChannel(
+            'comicnotes/android-files',
+          ).invokeMethod<String>('exportText', {'name': name, 'text': text});
+        } else {
+          output = await session.native.exportJSON(text, name: name);
+        }
       }
       if (mounted) {
         setState(

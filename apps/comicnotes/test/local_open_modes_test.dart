@@ -47,6 +47,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'Android read-only selection removes its staged copy on exit',
+    (tester) async {
+      final fixture = await _mount(tester, androidSelection: true);
+      await tester.tap(find.byTooltip('导入漫画'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开本地漫画…'));
+      await _tapWhenReady(tester, '仅打开阅读');
+      await _waitFor(tester, () => _reader(tester) != null);
+      expect(fixture.copies, [_androidAlias]);
+      expect(
+        fixture.cache.listSync(recursive: true).whereType<File>(),
+        hasLength(1),
+      );
+      expect(fixture.released, isEmpty);
+      expect(fixture.catalog.browseEntries, isEmpty);
+      expect(fixture.preferences.lastReadDocumentId, 'previous');
+
+      await tester.pageBack();
+      await _waitFor(tester, () => fixture.released.contains('picker'));
+      expect(fixture.cache.listSync(), isEmpty);
+      expect(fixture.managed.existsSync(), isFalse);
+      expect(fixture.catalog.browseEntries, isEmpty);
+      expect(fixture.preferences.lastReadDocumentId, 'previous');
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
   testWidgets('import and read reuses a byte-identical renamed file', (
     tester,
   ) async {
@@ -99,8 +128,13 @@ void main() {
 }
 
 const _channel = MethodChannel('comicnotes/file-access');
+const _pathProvider = MethodChannel('plugins.flutter.io/path_provider');
+const _androidAlias = '/__manjian_android_saf__/provider/風之谷 第1卷.cbz';
 
-Future<_Fixture> _mount(WidgetTester tester) async {
+Future<_Fixture> _mount(
+  WidgetTester tester, {
+  bool androidSelection = false,
+}) async {
   tester.view.physicalSize = const Size(1200, 920);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -126,18 +160,34 @@ Future<_Fixture> _mount(WidgetTester tester) async {
     );
   });
   final messenger = tester.binding.defaultBinaryMessenger;
+  if (androidSelection) {
+    fixture.cache.createSync();
+    messenger.setMockMethodCallHandler(_pathProvider, (call) async {
+      expect(call.method, 'getTemporaryDirectory');
+      return fixture.cache.path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(_pathProvider, null));
+  }
   messenger.setMockMethodCallHandler(_channel, (call) async {
     switch (call.method) {
       case 'ready':
         return [];
       case 'pickComicToRead':
-        return fixture.selection(fixture.original, 'picker');
+        return androidSelection
+            ? {
+                'paths': [_androidAlias],
+                'lease': 'picker',
+              }
+            : fixture.selection(fixture.original, 'picker');
       case 'release':
         fixture.released.add(call.arguments as String);
       case 'copyFile':
         final source = call.arguments['source'] as String;
         fixture.copies.add(source);
-        await File(source).copy(call.arguments['target'] as String);
+        final original = source == _androidAlias
+            ? fixture.original
+            : File(source);
+        await original.copy(call.arguments['target'] as String);
     }
     return null;
   });
@@ -151,6 +201,7 @@ Future<_Fixture> _mount(WidgetTester tester) async {
       catalog: fixture.catalog,
       documentsDirectory: fixture.managed.path,
       readerPreferences: fixture.preferences,
+      androidTablet: androidSelection,
     ),
   );
   await tester.pumpAndSettle();
@@ -162,11 +213,12 @@ class _Fixture {
     : original = File(p.join(root.path, '風之谷 第1卷.cbz')),
       renamed = File(p.join(root.path, '另一份漫画.cbz')),
       variant = File(p.join(root.path, '風の谷 1.cbz')),
+      cache = Directory(p.join(root.path, 'cache')),
       managed = Directory(p.join(root.path, 'managed'));
 
   final WidgetTester tester;
   final File original, renamed, variant;
-  final Directory managed;
+  final Directory cache, managed;
   final catalog = MemoryLibraryCatalog();
   final preferences = ReaderPreferencesStore()
     ..rememberLastRead('previous')

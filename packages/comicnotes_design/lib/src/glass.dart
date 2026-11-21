@@ -286,8 +286,7 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => Size.fromHeight(compact ? 56 : 74);
   @override
   Widget build(BuildContext context) {
-    final touch =
-        splitSurface && Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = splitSurface && CNTheme.usesTouchLayout(context);
     final leading = CNGlass(
       radius: 20,
       background: leadingBackground && !splitSurface,

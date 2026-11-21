@@ -101,7 +101,7 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final controlSize = touch ? 44.0 : 32.0;
     final rtl = Directionality.of(context) == TextDirection.rtl;
     final leftAvailable = rtl ? _canForward : _canBack;

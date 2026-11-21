@@ -180,7 +180,7 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final iconStyle = Theme.of(context).platform == TargetPlatform.iOS
+    final iconStyle = CNTheme.usesTouchLayout(context)
         ? seriesVolumeTouchStyle(context)
         : CNCompactWindowToolbar.buttonStyle(context);
     return Column(

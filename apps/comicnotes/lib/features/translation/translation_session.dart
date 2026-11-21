@@ -191,7 +191,8 @@ class ReaderTranslationSession extends ChangeNotifier {
       engineVersion:
           '${capabilities.revision}:${Platform.operatingSystemVersion}',
       settingsVersion:
-          'vision-${capabilities.configurationVersion}'
+          '${capabilities.engine == 'apple-vision' ? 'vision' : capabilities.engine}'
+          '-${capabilities.configurationVersion}'
           '-${capabilities.maximumEdge}-${capabilities.maximumRegionEdge}'
           '-turns${request.quarterTurns}-columns1',
     );
@@ -228,7 +229,8 @@ class ReaderTranslationSession extends ChangeNotifier {
         timing: 'ocr',
       );
       _check(generation);
-      if (result.revision != capabilities.revision ||
+      if (result.engine != capabilities.engine ||
+          result.revision != capabilities.revision ||
           result.configurationVersion != capabilities.configurationVersion) {
         throw const FormatException('文字识别配置已改变，请重试。');
       }
@@ -401,7 +403,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   Future<void> prepareApple() => _run((generation) async {
     if (config.provider != ReadingTranslationProvider.apple) return;
     stage = ReaderTranslationStage.preparing;
-    message = '请在系统提示中准备日文和中文语言资源。';
+    message = '正在准备日文和中文语言资源。';
     _notify();
     await _wait(apple.prepare(), generation);
     if (config.provider == ReadingTranslationProvider.apple) {

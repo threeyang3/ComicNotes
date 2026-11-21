@@ -282,7 +282,7 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(_error ?? '当前设备没有可用的 Apple Vision 文字识别。章节和资料仍可在其他标签中编辑。'),
+          child: Text(_error ?? '当前设备没有可用的本机文字识别。章节和资料仍可在其他标签中编辑。'),
         ),
       );
     }

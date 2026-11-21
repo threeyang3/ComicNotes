@@ -446,7 +446,12 @@ class _EmptyHome extends StatelessWidget {
             style: _text(palette.textPrimary, 20, FontWeight.w600),
           ),
           const SizedBox(height: 8),
-          Text('从左上角的「导入漫画」开始。', style: _text(palette.textSecondary, 13)),
+          Text(
+            CNTheme.usesTouchLayout(context)
+                ? '从顶部的「导入漫画」开始。'
+                : '从左上角的「导入漫画」开始。',
+            style: _text(palette.textSecondary, 13),
+          ),
         ],
       ),
     );

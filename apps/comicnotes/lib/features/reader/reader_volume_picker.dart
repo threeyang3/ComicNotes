@@ -121,7 +121,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                           Flexible(
                             child: _EditionFilterLabel(
                               selected,
-                              compact: mac || platform == TargetPlatform.iOS,
+                              compact: mac || CNTheme.usesTouchLayout(context),
                             ),
                           ),
                           const SizedBox(width: 6),

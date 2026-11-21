@@ -268,12 +268,12 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
           child: Builder(
             builder: (context) {
               final tabs = DefaultTabController.of(context);
-              final apple =
+              final integratedHeading =
                   Theme.of(context).platform == TargetPlatform.macOS ||
-                  Theme.of(context).platform == TargetPlatform.iOS;
+                  CNTheme.usesTouchLayout(context);
               return Column(
                 children: [
-                  if (apple)
+                  if (integratedHeading)
                     AnimatedBuilder(
                       animation: tabs,
                       builder: (context, _) => CNSegmentedButton<int>(

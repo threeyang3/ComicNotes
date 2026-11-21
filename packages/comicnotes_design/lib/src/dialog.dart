@@ -80,7 +80,7 @@ class CNDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final mac = theme.platform == TargetPlatform.macOS;
-    if (!mac && theme.platform != TargetPlatform.iOS) {
+    if (!mac && !CNTheme.usesTouchLayout(context)) {
       return AlertDialog(
         constraints: constraints ?? BoxConstraints(maxWidth: maxWidth),
         insetPadding: insetPadding,
@@ -360,7 +360,7 @@ class CNDialogAction extends StatelessWidget {
     }
     return TextButton(
       onPressed: onPressed,
-      autofocus: platform == TargetPlatform.iOS && autofocus,
+      autofocus: CNTheme.usesTouchLayout(context) && autofocus,
       child: child,
     );
   }

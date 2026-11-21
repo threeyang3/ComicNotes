@@ -90,8 +90,12 @@ class _Access extends LocalFileAccess {
   final Future<void> Function() onRelease;
   int releases = 0;
   @override
-  Future<LocalFileSelection?> pick({bool folder = false}) async {
+  Future<LocalFileSelection?> pick({
+    bool folder = false,
+    bool forReading = false,
+  }) async {
     expect(folder, isTrue);
+    expect(forReading, isFalse);
     return selection;
   }
 

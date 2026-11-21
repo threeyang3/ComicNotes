@@ -106,7 +106,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     if (!_active && !widget.documents.any(_canSelect)) return null;
     final palette = CNPalette.of(context);
     final label = _active ? '退出多选' : '多选';
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return IconButton(
       tooltip: label,
       isSelected: _active,

@@ -355,7 +355,7 @@ class SeriesDetailScreen extends StatelessWidget {
 
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesMacLibraryChrome(context);
-    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final iPad = CNTheme.usesTouchLayout(context);
     final iPadWorkspace = iPad && cinematic;
     final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
     final adaptiveGalleryCaption =
@@ -1543,7 +1543,7 @@ class SeriesDetailScreen extends StatelessWidget {
   }) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     void selectGroup(int index) =>
         onVolumeGroupChanged(groups[index].entries.first.document.id);
     final showChapters = onShowChapters;
@@ -1952,7 +1952,7 @@ class SeriesDetailScreen extends StatelessWidget {
   Widget _shelfMenu(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
     final mac = usesMacLibraryChrome(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
       tooltip: '收藏到书架',
@@ -2045,7 +2045,7 @@ class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
 
   @override
   Widget build(BuildContext context) {
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return RawScrollbar(
       key: const ValueKey('series-detail-scrollbar'),
       controller: _controller,

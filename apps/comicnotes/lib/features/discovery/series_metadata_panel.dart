@@ -464,7 +464,7 @@ class SeriesPublicationStatus extends StatelessWidget {
       if (service == null) return const SizedBox.shrink();
       final reference = service.reference(seriesId);
       final count = reference?.range?.japaneseVolumeCount;
-      final touch = Theme.of(context).platform == TargetPlatform.iOS;
+      final touch = CNTheme.usesTouchLayout(context);
       if (count == null &&
           (!touch ||
               (reference == null &&
