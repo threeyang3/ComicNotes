@@ -82,6 +82,26 @@ Future<File> _comic(String path, {String? metadata, int pageWidth = 8}) =>
       ),
     );
 
+Future<File> _pdf(String path) {
+  const channel = MethodChannel('comicnotes/pdf');
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final page = image.encodePng(image.Image(width: 8, height: 16));
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    return switch (call.method) {
+      'open' => {'handle': 'import-test-pdf', 'pageCount': 2},
+      'render' => page,
+      'close' => null,
+      _ => throw StateError(call.method),
+    };
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  return _file(
+    path,
+    ascii.encode('%PDF-1.7\n% synthetic PDF bridge fixture\n%%EOF'),
+  );
+}
+
 Future<List<String>> _managedFiles(String directory) async =>
     !await Directory(directory).exists()
           ? []
@@ -152,6 +172,309 @@ class _OriginalFileGrants {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'named CBZ and PDF editions share a publication and keep progress',
+    () async {
+      final root = await _workspace();
+      final database = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(database);
+      addTearDown(catalog.close);
+
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+        lookupSeriesMetadata: (title) async =>
+            throw StateError('Unexpected online lookup for $title'),
+      );
+      final main = await _comic(
+        p.join(root.path, '海岸 第1卷.cbz'),
+        metadata: '<ComicInfo><Writer>原作作者</Writer></ComicInfo>',
+      );
+      final series = (await importer.importFile(main.path)).entry.series.id;
+      final source = await _comic(
+        p.join(root.path, '海岸手稿 [台版].cbz'),
+        metadata:
+            '<ComicInfo><Series>海岸</Series><Title>海岸手稿</Title>'
+            '<Format>Art Book</Format><Number>7</Number>'
+            '<Writer>画集作者</Writer>'
+            '<LanguageISO>zh-TW</LanguageISO></ComicInfo>',
+      );
+      await File('${source.path}.mangatag.json').writeAsString(
+        jsonEncode({
+          'version': 1,
+          'format': 'cbz',
+          'sha256': sha256.convert(await source.readAsBytes()).toString(),
+          'metadata': {'original_title': '画集原名'},
+        }),
+      );
+      final pdf = await _pdf(p.join(root.path, '海岸手稿.pdf'));
+      final alternate = await _comic(
+        p.join(root.path, '海岸手稿 [日版].cbz'),
+        metadata: '<ComicInfo><LanguageISO>ja</LanguageISO></ComicInfo>',
+        pageWidth: 12,
+      );
+      expect(
+        importer.publicationTypeForPath(source.path),
+        PublicationType.artbook,
+      );
+      final preview = importer.titleForPath(source.path);
+      expect(preview.series, '海岸');
+      expect(preview.publication, '海岸手稿');
+      expect(preview.number, isNull);
+
+      final first = (await importer.importFile(source.path)).entry;
+      expect(first.series.id, series);
+      expect(first.publication.number, isNull);
+      expect(catalog.findSeries(series)?.author, '原作作者');
+      expect(catalog.findSeries(series)?.originalTitle, isNull);
+      database.execute('UPDATE publications SET sort_order=? WHERE id=?', [
+        17,
+        first.publication.id.value,
+      ]);
+      final second = (await importer.importFile(
+        pdf.path,
+        reviewDuplicate: (review) async {
+          expect(review.publicationType, PublicationType.artbook);
+          expect(
+            review.matches.single.kind,
+            LocalDuplicateKind.samePublication,
+          );
+          return LocalDuplicateDecision.importInto(series);
+        },
+      )).entry;
+      final third = (await importer.importFile(alternate.path)).entry;
+      expect({
+        first.document.id,
+        second.document.id,
+        third.document.id,
+      }, hasLength(3));
+      expect({
+        first.document.fingerprint,
+        second.document.fingerprint,
+        third.document.fingerprint,
+      }, hasLength(3));
+      expect(second.document.format, DocumentFormat.pdf);
+      for (final entry in [first, second, third]) {
+        expect(entry.publication.id, first.publication.id);
+        expect(entry.publication.type, PublicationType.artbook);
+        expect(entry.publication.title, '海岸手稿');
+      }
+      expect(second.publication.sortOrder, 17);
+      expect(third.publication.sortOrder, 17);
+      expect(first.document.originalFilename, '海岸手稿 [台版].cbz');
+      expect(first.edition, '台版');
+      expect(third.edition, '日版');
+      expect(
+        catalog
+            .editorialContent(third.document.id)
+            ?.metadata[EditorialField.language],
+        'ja',
+      );
+      catalog.updateProgress(
+        DocumentProgress(
+          documentId: first.document.id,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026, 11, 21),
+        ),
+      );
+      expect(catalog.browseDocument(first.document.id)?.progress?.pageIndex, 1);
+      expect(catalog.browseDocument(second.document.id)?.progress, isNull);
+      expect(catalog.browseDocument(third.document.id)?.progress, isNull);
+      expect(
+        catalog.browseDocument(first.document.id)?.publication.number,
+        isNull,
+      );
+    },
+  );
+
+  test('PDF joins a manually reclassified numbered artbook', () async {
+    final root = await _workspace();
+    final catalog = _catalog();
+    final importer = LocalComicImporter(
+      catalog: catalog,
+      directory: p.join(root.path, 'managed'),
+    );
+    final original = await _comic(p.join(root.path, '星图 第3卷.cbz'));
+    final first = (await importer.importFile(original.path)).entry;
+    expect(first.publication.number, 3);
+    catalog.savePublicationTitles(
+      {
+        first.publication.id: (
+          title: '星图画集',
+          expectedTitle: first.publication.title,
+        ),
+      },
+      types: {
+        first.publication.id: (
+          type: PublicationType.artbook,
+          expectedType: PublicationType.volume,
+        ),
+      },
+      useAsDisplayTitles: true,
+    );
+
+    final pdf = await _pdf(p.join(root.path, '星图画集.pdf'));
+    final result = await importer.importFile(
+      pdf.path,
+      reviewDuplicate: (review) async {
+        expect(review.matches.single.kind, LocalDuplicateKind.samePublication);
+        return LocalDuplicateDecision.importInto(first.series.id);
+      },
+    );
+    expect(result.existing, isFalse);
+    expect(result.entry.document.id, isNot(first.document.id));
+    expect(result.entry.publication.id, first.publication.id);
+    expect(result.entry.publication.type, PublicationType.artbook);
+    expect(result.entry.publication.number, 3);
+    expect(result.entry.publication.sortOrder, first.publication.sortOrder);
+    expect(result.entry.publication.title, '星图画集');
+  });
+
+  test(
+    'artbook and material cues preserve the full named publication',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+      );
+      final main = await _comic(p.join(root.path, '明日 第01卷.cbz'));
+      final series = (await importer.importFile(main.path)).entry.series.id;
+      final materials = await _comic(
+        p.join(root.path, '明日 冬日题材设定集 02.cbz'),
+        metadata: '<ComicInfo><Number>2</Number></ComicInfo>',
+      );
+      final explicit = await _comic(
+        p.join(root.path, '远方 第03卷.cbz'),
+        metadata:
+            '<ComicInfo><Type>Artbook</Type><Number>3</Number></ComicInfo>',
+      );
+      await File('${explicit.path}.mangatag.json').writeAsString(
+        jsonEncode({
+          'version': 1,
+          'format': 'cbz',
+          'sha256': sha256.convert(await explicit.readAsBytes()).toString(),
+          'metadata': {'description': '远方资料'},
+        }),
+      );
+      final ordinary = await _comic(
+        p.join(root.path, '明日画集 第04卷.cbz'),
+        metadata:
+            '<ComicInfo><Format>Artbook</Format><Number>4</Number></ComicInfo>',
+      );
+      final anthology = await _comic(p.join(root.path, '漫画短篇作品集 第05卷.cbz'));
+      final scan = await scanLocalComicFolder(
+        root.path,
+        knownPaths: importer.knownPaths,
+        isKnownSeries: importer.isKnownSeries,
+        recursive: false,
+      );
+      final row = scan.files.singleWhere((item) => item.path == materials.path);
+      expect(row.inferredPublicationType, PublicationType.other);
+      expect(row.title.series, '明日');
+      expect(row.title.number, isNull);
+      final guide = (await importer.importFile(materials.path)).entry;
+      expect(guide.series.id, series);
+      expect(guide.publication.type, PublicationType.other);
+      expect(guide.publication.title, '明日 冬日题材设定集 02');
+      expect(guide.publication.number, isNull);
+      final collection = (await importer.importFile(explicit.path)).entry;
+      expect(collection.publication.type, PublicationType.artbook);
+      expect(collection.publication.title, '远方 第03卷');
+      expect(collection.publication.number, isNull);
+      final overridden = (await importer.importFile(
+        ordinary.path,
+        publicationType: PublicationType.volume,
+      )).entry;
+      expect(overridden.publication.type, PublicationType.volume);
+      expect(overridden.publication.number, 4);
+      expect(
+        importer.publicationTypeForPath(anthology.path),
+        PublicationType.volume,
+      );
+      final anthologyResult = (await importer.importFile(anthology.path)).entry;
+      expect(anthologyResult.publication.type, PublicationType.volume);
+      expect(anthologyResult.publication.number, 5);
+    },
+  );
+
+  test(
+    'same-name same-format books and distinct series stay independent',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: p.join(root.path, 'managed'),
+      );
+      final firstSeries = (await importer.importFile(
+        (await _comic(p.join(root.path, '灯塔 第1卷.cbz'))).path,
+      )).entry.series.id;
+      final secondSeries = (await importer.importFile(
+        (await _comic(p.join(root.path, '港口 第1卷.cbz'))).path,
+      )).entry.series.id;
+      const filename = '夜色画集.cbz';
+      final a = (await importer.importFile(
+        (await _comic(
+          p.join(root.path, '灯塔', 'a', filename),
+          pageWidth: 8,
+        )).path,
+      )).entry;
+      final b = (await importer.importFile(
+        (await _comic(
+          p.join(root.path, '灯塔', 'b', filename),
+          pageWidth: 9,
+        )).path,
+      )).entry;
+      final c = (await importer.importFile(
+        (await _comic(p.join(root.path, '港口', filename), pageWidth: 10)).path,
+      )).entry;
+      expect(a.series.id, firstSeries);
+      expect(b.series.id, firstSeries);
+      expect(c.series.id, secondSeries);
+      expect({
+        a.publication.id,
+        b.publication.id,
+        c.publication.id,
+      }, hasLength(3));
+    },
+  );
+
+  test(
+    'reattaching synced artbook content preserves its stored type',
+    () async {
+      final root = await _workspace();
+      final sourceCatalog = _catalog();
+      final peerCatalog = _catalog();
+      final source = await _comic(
+        p.join(root.path, '制作资料.cbz'),
+        metadata:
+            '<ComicInfo><Number>7</Number><Format>Artbook</Format></ComicInfo>',
+      );
+      final first = (await LocalComicImporter(
+        catalog: sourceCatalog,
+        directory: p.join(root.path, 'owned'),
+      ).importFile(source.path, publicationType: PublicationType.other)).entry;
+      peerCatalog.mergeLibraryEntries(sourceCatalog.exportLibraryEntries());
+      expect(
+        peerCatalog.browseDocument(first.document.id)?.isSyncedOnly,
+        isTrue,
+      );
+
+      final restored = (await LocalComicImporter(
+        catalog: peerCatalog,
+        directory: p.join(root.path, 'peer'),
+      ).importFile(source.path)).entry;
+      expect(restored.document.id, first.document.id);
+      expect(restored.publication.id, first.publication.id);
+      expect(restored.publication.type, PublicationType.other);
+      expect(restored.publication.number, isNull);
+      expect(restored.replica?.availability, DocumentAvailability.available);
+      expect(peerCatalog.browseEntries, hasLength(1));
+    },
+  );
 
   test(
     'Android file and folder aliases share a durable provider identity',

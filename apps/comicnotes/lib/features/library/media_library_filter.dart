@@ -2,6 +2,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show CommunityTagVisibility;
+import 'publication_section.dart';
 import 'series_cover.dart';
 
 enum MediaLibraryCategory {
@@ -81,12 +82,16 @@ class MediaLibraryItem {
     this.searchText,
   ) {
     var latestAdded = summary.documents.first.document.createdAt;
-    final progressPublications = <PublicationId>{};
-    final manuallyReadPublications = <PublicationId>{};
     for (final entry in summary.documents) {
       if (entry.document.createdAt.isAfter(latestAdded)) {
         latestAdded = entry.document.createdAt;
       }
+    }
+    addedAt = latestAdded;
+
+    final progressPublications = <PublicationId>{};
+    final manuallyReadPublications = <PublicationId>{};
+    for (final entry in _reading.documents) {
       if (entry.progress != null) {
         progressPublications.add(entry.publication.id);
       }
@@ -94,8 +99,7 @@ class MediaLibraryItem {
         manuallyReadPublications.add(entry.publication.id);
       }
     }
-    addedAt = latestAdded;
-    final publications = summary.publications;
+    final publications = _reading.publications;
     var readCount = 0;
     var hasStarted = false;
     var progressUnits = 0.0;
@@ -130,6 +134,7 @@ class MediaLibraryItem {
   }
 
   final SeriesSummary summary;
+  late final SeriesSummary _reading = primarySeriesReadingScope(summary);
   final Set<String> tags;
   final DateTime? publicationDate;
   final double? communityRating, personalRating;
@@ -142,8 +147,8 @@ class MediaLibraryItem {
       ? summary.series.coverUri
       : coverEntry.publication.coverUri;
   late final LibraryEntry readingEntry =
-      summary.lastRead ?? firstSeriesEntry(summary);
-  DateTime? get readAt => summary.lastRead?.progress?.updatedAt;
+      _reading.lastRead ?? firstSeriesEntry(_reading);
+  DateTime? get readAt => _reading.lastRead?.progress?.updatedAt;
   int? get year => publicationDate?.year;
 
   bool usesPersonalRating(bool preferPersonal) =>

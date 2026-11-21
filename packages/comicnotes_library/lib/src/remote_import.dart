@@ -13,7 +13,10 @@ class RemoteImport {
     this.seriesId,
     this.newSeriesTitle,
     this.newSeriesId,
+    this.publicationId,
+    this.publicationType = PublicationType.volume,
     this.volumeNumber,
+    this.sortOrder,
     this.manualTitle = false,
     this.edition,
     this.editionIsManual = false,
@@ -28,32 +31,53 @@ class RemoteImport {
   final SeriesId? seriesId;
   final String? newSeriesTitle;
   final SeriesId? newSeriesId;
+  final PublicationId? publicationId;
+  final PublicationType publicationType;
   final int? volumeNumber;
+  final int? sortOrder;
   final bool manualTitle;
   final String? edition;
   final bool editionIsManual;
   final bool notifyNewSeries;
   final void Function(RemoteImportResult)? onRegistered;
 
-  LibraryEntry entry(Series series) => LibraryEntry(
-    series: series,
-    publication: Publication(
-      id: PublicationId(generateUuidV4()),
+  LibraryEntry entry(Series series, {Publication? existingPublication}) {
+    final publication = Publication(
+      id: publicationId ?? PublicationId(generateUuidV4()),
       seriesId: series.id,
       title: title.trim(),
+      type: publicationType,
       number: volumeNumber,
-      sortOrder: volumeNumber ?? 0,
+      sortOrder: sortOrder ?? volumeNumber ?? 0,
       hasDisplayTitle: manualTitle,
-    ),
-    document: document,
-    replica: replica,
-    documentPages: pages,
-    edition: normalizeDocumentEdition(edition),
-    editionIsManual: editionIsManual,
-  );
+    );
+    if (existingPublication != null &&
+        (existingPublication.id != publication.id ||
+            existingPublication.seriesId != publication.seriesId ||
+            existingPublication.title != publication.title ||
+            existingPublication.type != publication.type ||
+            existingPublication.number != publication.number ||
+            existingPublication.sortOrder != publication.sortOrder)) {
+      throw const RemoteImportException('publication_group_conflict');
+    }
+    return LibraryEntry(
+      series: series,
+      publication: existingPublication ?? publication,
+      document: document,
+      replica: replica,
+      documentPages: pages,
+      edition: normalizeDocumentEdition(edition),
+      editionIsManual: editionIsManual,
+    );
+  }
+
   void validate() {
     if (title.trim().isEmpty ||
-        (volumeNumber != null && volumeNumber! < 0) ||
+        (volumeNumber != null &&
+            (volumeNumber! < 0 ||
+                (publicationType != PublicationType.volume &&
+                    publicationType != PublicationType.chapter))) ||
+        (sortOrder != null && sortOrder! < 0) ||
         (seriesId == null && (newSeriesTitle?.trim().isEmpty ?? true)) ||
         document.pageCount != pages.length ||
         (deferred

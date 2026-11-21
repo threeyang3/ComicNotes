@@ -83,7 +83,7 @@ void main() {
       );
       expect(
         destinations.map((e) => e.label),
-        containsAll(['全部', '欲读清单', '已下载', '本地导入']),
+        containsAll(['全部', '画集', '欲读清单', '已下载', '本地导入']),
       );
       expect(destinations.map((e) => e.label), isNot(contains('最近阅读')));
       expect(destinations.map((e) => e.label), isNot(contains('正在阅读')));

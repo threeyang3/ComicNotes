@@ -4,6 +4,33 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('regular reading never steps through artbooks or reference books', () {
+    final first = _entry('one', number: 1);
+    final next = _entry('two', number: 2, order: 4);
+    final artbook = _entry(
+      'artbook',
+      title: '海风原画第 2 册',
+      number: 2,
+      order: 2,
+      type: PublicationType.artbook,
+    );
+    final reference = _entry(
+      'reference',
+      order: 3,
+      type: PublicationType.fanbook,
+    );
+    final books = [first, next, artbook, reference];
+
+    final story = ReaderVolumeSequence(books, first);
+    expect(story.next!.candidates, [next]);
+    expect(story.volumes.expand((volume) => volume.candidates), [first, next]);
+    final companion = ReaderVolumeSequence(books, artbook);
+    expect(companion.volumes.single.candidates, [artbook]);
+    expect(companion.next, isNull);
+    expect(companion.previous, isNull);
+    expect(readerVolumeTitle(artbook), '海风原画第 2 册');
+  });
+
   test('confirmed volume order ignores display order and identifies gaps', () {
     final first = _entry('one', number: 1);
     final second = _entry('two', number: 2);

@@ -84,6 +84,7 @@ ComicInfo? _parseMangaTag(
     title: titleField(embedded?.title, field('title')),
     series: titleField(embedded?.series, field('series')),
     number: titleField(embedded?.number, field('volume') ?? field('issue')),
+    publicationFormat: embedded?.publicationFormat,
     writer: embedded?.writer ?? field('author'),
     penciller: embedded?.penciller ?? field('artist'),
     translator: embedded?.translator ?? field('translator'),

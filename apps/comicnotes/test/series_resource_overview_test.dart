@@ -243,6 +243,11 @@ void main() {
       expect(taiwan.completedFileCount, 1);
       expect(japanese.completedVolumes, isEmpty);
       expect(japanese.completedFileCount, 1);
+      final primary = overview.primaryReadingEditions.single;
+      expect(primary.edition, '台版');
+      expect(primary.entries, [completed, latest]);
+      expect(primary.completedFileCount, 1);
+      expect(primary.lastRead, latest);
     },
   );
 }

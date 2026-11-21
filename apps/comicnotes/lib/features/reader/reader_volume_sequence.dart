@@ -4,6 +4,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import '../library/edition_tags.dart' show editionIdentityLabel;
 import '../library/import_title.dart' show ImportTitle;
 import '../library/publication_names.dart' show publicationFullName;
+import '../library/publication_section.dart';
 import '../library/volume_display_name.dart'
     show confirmedVolumeNumber, volumeNumber;
 
@@ -17,7 +18,10 @@ class ReaderVolumeSequence {
     // numbers in the same series still offer versions of that reading slot.
     final byVolume = <(int?, PublicationId?), List<LibraryEntry>>{};
     for (final entry in [...entries, current]) {
-      if (entry.series.id != current.series.id) continue;
+      if (entry.series.id != current.series.id ||
+          !_sharesReadingSequence(current, entry)) {
+        continue;
+      }
       byVolume.putIfAbsent(_volumeKey(entry), () => []).add(entry);
     }
     final currentKey = _volumeKey(current);
@@ -102,8 +106,21 @@ class ReaderVolumeSequence {
   /// These titles have no unique position relative to the current volume.
   final List<ReaderVolumeTarget> unordered;
 
-  /// All titles in the current series, including all files of the open volume.
+  /// Titles in the current reading sequence, with all files of each title.
   final List<ReaderVolumeTarget> volumes;
+}
+
+bool _sharesReadingSequence(LibraryEntry current, LibraryEntry entry) {
+  final section = PublicationSection.forType(current.publication.type);
+  final other = PublicationSection.forType(entry.publication.type);
+  if (section == other) return true;
+  // Keep an SP in the main reading order when it was explicitly positioned.
+  return (section == PublicationSection.main &&
+          other == PublicationSection.special &&
+          entry.publication.sortOrder != 0) ||
+      (section == PublicationSection.special &&
+          current.publication.sortOrder != 0 &&
+          other == PublicationSection.main);
 }
 
 class ReaderVolumeTarget {

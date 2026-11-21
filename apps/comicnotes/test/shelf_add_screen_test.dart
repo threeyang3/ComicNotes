@@ -119,6 +119,56 @@ void main() {
     },
   );
 
+  testWidgets('adds only selected artbooks across series', (tester) async {
+    _largeView(tester);
+    final alpha = _series('a', 'Alpha', PublicationStatus.ongoing);
+    final beta = _series('b', 'Beta', PublicationStatus.completed);
+    final catalog = MemoryLibraryCatalog([
+      _book(alpha, 'a-main'),
+      _book(alpha, 'a-art', type: PublicationType.artbook),
+      _book(beta, 'b-main'),
+      _book(beta, 'b-art', type: PublicationType.artbook),
+      _book(beta, 'b-reference', type: PublicationType.fanbook),
+    ]);
+    final shelf = Shelf(id: const ShelfId('artbooks'), title: '画集收藏');
+    catalog.saveShelf(shelf);
+    await tester.pumpWidget(_host(catalog, shelf));
+    await tester.tap(find.text('添加'));
+    await tester.pumpAndSettle();
+    const section = 'shelf-add-section-filter';
+    expect(find.byKey(const ValueKey(section)), findsNothing);
+    await tester.tap(find.text('单本'));
+    await tester.pumpAndSettle();
+    expect(_rowKeys(tester), hasLength(5));
+
+    await _choose(tester, section, '画集');
+    expect(_rowKeys(tester), [
+      'shelf-add-row:book:a-art',
+      'shelf-add-row:book:b-art',
+    ]);
+    await _choose(tester, section, '全部类别');
+    expect(_rowKeys(tester), hasLength(5));
+    await _choose(tester, section, '画集');
+    await tester.tap(find.text('选择当前结果'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('shelf-add-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(catalog.seriesOnShelf(shelf.id), isEmpty);
+    expect(catalog.documentsOnShelf(shelf.id), {
+      const DocumentId('a-art'),
+      const DocumentId('b-art'),
+    });
+    expect(
+      {
+        for (final entry in catalog.entriesOnShelf(shelf.id))
+          entry.document.id: entry.series.id,
+      },
+      {const DocumentId('a-art'): alpha.id, const DocumentId('b-art'): beta.id},
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'narrow picker scrolls filters and lazy rows while confirm stays above keyboard',
     (tester) async {
@@ -285,12 +335,14 @@ LibraryEntry _book(
   String id, {
   int number = 1,
   bool read = false,
+  PublicationType type = PublicationType.volume,
 }) => LibraryEntry(
   series: series,
   publication: Publication(
     id: PublicationId(id),
     seriesId: series.id,
     title: '第 $number 卷',
+    type: type,
     number: number,
   ),
   document: Document(

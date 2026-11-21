@@ -3,6 +3,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'publication_names.dart';
+import 'publication_section.dart';
 import 'volume_display_name.dart';
 
 Future<bool> editPublicationTitle(
@@ -48,6 +49,10 @@ class _PublicationNameEditorState extends State<_PublicationNameEditor> {
   );
   late final _filename = originalVolumeFilename(widget.entry);
   late final _generated = volumeNameFromFilename(widget.entry);
+  late final _initialSection = PublicationSection.forType(
+    widget.entry.publication.type,
+  );
+  late PublicationSection _section = _initialSection;
   String? _error;
 
   @override
@@ -64,6 +69,7 @@ class _PublicationNameEditorState extends State<_PublicationNameEditor> {
     final fullTitle = _fullTitle.text.trim();
     final titleChanged = title != _initialTitle;
     final fullTitleChanged = fullTitle != (publication.fullTitle ?? '');
+    final typeChanged = _section != _initialSection;
     try {
       widget.catalog.savePublicationTitles(
         {
@@ -77,13 +83,20 @@ class _PublicationNameEditorState extends State<_PublicationNameEditor> {
               expectedTitle: publication.fullTitle,
             ),
         },
+        types: {
+          if (typeChanged)
+            publication.id: (
+              type: _section.publicationType,
+              expectedType: publication.type,
+            ),
+        },
         useAsDisplayTitles: true,
       );
-      Navigator.pop(context, titleChanged || fullTitleChanged);
+      Navigator.pop(context, titleChanged || fullTitleChanged || typeChanged);
     } on StateError catch (error) {
       setState(() => _error = error.message);
     } catch (_) {
-      setState(() => _error = '卷名未能保存，请重试。');
+      setState(() => _error = '卷册资料未能保存，请重试。');
     }
   }
 
@@ -104,6 +117,20 @@ class _PublicationNameEditorState extends State<_PublicationNameEditor> {
                 Text(notice),
                 const SizedBox(height: 12),
               ],
+              Text('内容类型', style: secondary),
+              const SizedBox(height: 6),
+              CNSegmentedButton<PublicationSection>(
+                segments: [
+                  for (final section in PublicationSection.values)
+                    ButtonSegment(value: section, label: Text(section.label)),
+                ],
+                selected: {_section},
+                onSelectionChanged: (selected) => setState(() {
+                  _section = selected.single;
+                  _error = null;
+                }),
+              ),
+              const SizedBox(height: 12),
               TextFormField(
                 key: const ValueKey('publication-title-field'),
                 controller: _title,

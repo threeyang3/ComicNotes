@@ -1,6 +1,7 @@
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'publication_status.dart';
+import 'publication_section.dart';
 import 'author_filter.dart';
 
 enum LibraryReadingFilter {
@@ -46,6 +47,7 @@ List<LibraryEntry> filterLibraryEntries(
     '已下载' => downloaded.contains(entry.document.id),
     '本地导入' => imported.contains(entry.document.id),
     '欲读清单' => wantToRead.contains(entry.series.id),
+    '画集' => PublicationSection.artbook.includes(entry),
     _ =>
       !filter.startsWith('tag:') ||
           (tagsBySeries[entry.series.id.value]?.contains(filter.substring(4)) ??

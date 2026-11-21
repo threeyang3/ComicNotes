@@ -39,6 +39,9 @@ class LibrarySidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final denseSections =
+        !CNTheme.usesTouchLayout(context) &&
+        MediaQuery.sizeOf(context).height <= 640;
     Widget item(
       String label,
       IconData icon,
@@ -74,6 +77,7 @@ class LibrarySidebar extends StatelessWidget {
                     CNSidebarSection(
                       title: '书库',
                       compact: iconsOnly,
+                      dense: denseSections,
                       children: [
                         item(
                           '媒体库',
@@ -94,6 +98,12 @@ class LibrarySidebar extends StatelessWidget {
                             selected == '轻小说',
                             () => onSelected('轻小说'),
                           ),
+                        item(
+                          '画集',
+                          CupertinoIcons.photo_on_rectangle,
+                          selected == '画集',
+                          () => onSelected('画集'),
+                        ),
                         item(
                           '欲读清单',
                           CupertinoIcons.bookmark,
@@ -123,6 +133,7 @@ class LibrarySidebar extends StatelessWidget {
                     CNSidebarSection(
                       title: '工作区',
                       compact: iconsOnly,
+                      dense: denseSections,
                       children: [
                         item(
                           '阅读统计',
@@ -148,6 +159,7 @@ class LibrarySidebar extends StatelessWidget {
                     CNSidebarSection(
                       title: '我的书架',
                       compact: iconsOnly,
+                      dense: denseSections,
                       children: [
                         for (final shelf in shelves) _shelfItem(context, shelf),
                         item('新建书架', CupertinoIcons.plus, false, onCreateShelf),

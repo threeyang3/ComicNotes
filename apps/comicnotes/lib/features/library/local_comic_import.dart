@@ -18,9 +18,13 @@ import '../documents/local_document_factory.dart';
 import '../editorial/editorial_session.dart'
     show fillComicSourceMetadata, sourceVolumeTitle;
 import 'edition_tags.dart'
-    show editionDirectoriesForFilePath, editionWithDirectoryHints;
+    show
+        editionDirectoriesForFilePath,
+        editionDirectorySeriesName,
+        editionWithDirectoryHints;
 import 'epub_import_title.dart';
 import 'import_title.dart';
+import 'local_import_publication.dart';
 import 'local_import_series.dart';
 import 'publication_names.dart' show originalVolumeFilename;
 import 'series_chapter_loader.dart' show chapterCacheEntry;
@@ -29,6 +33,9 @@ import 'volume_display_name.dart' show volumeNumber;
 const localComicExtensions = {'cbz', 'epub', 'pdf', 'mobi'};
 
 enum LocalImportMode { copy, reference }
+
+bool localImportTypeUsesNumber(PublicationType type) =>
+    type == PublicationType.volume || type == PublicationType.chapter;
 
 bool isLocalComicPath(String path) {
   final extension = p.extension(path).toLowerCase();
@@ -60,6 +67,10 @@ class LocalImportCandidate {
   bool manuallyEdited = false;
   bool seriesManuallyEdited = false;
   String get name => p.basename(path);
+  PublicationType? publicationType;
+  late final PublicationType inferredPublicationType = _publicationTypeForPath(
+    path,
+  );
 
   void applyTitleEdit(ImportTitle value) {
     seriesManuallyEdited |=
@@ -70,6 +81,38 @@ class LocalImportCandidate {
 }
 
 String _seriesNameKey(String title) => title.trim().toLowerCase();
+
+PublicationType _publicationTypeForPath(String path) =>
+    namedImportPublicationType(namedImportPublicationTitle(p.basename(path))) ??
+    PublicationType.volume;
+
+ImportTitle _localImportTitle(
+  String path, {
+  bool Function(String)? isKnownSeries,
+  PublicationType? publicationType,
+  bool temporary = false,
+}) {
+  final file = p.basename(path);
+  final guessed = temporary
+      ? ImportTitle.forScan(file, '', isKnownSeries: isKnownSeries)
+      : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
+  if (localImportTypeUsesNumber(
+    publicationType ?? _publicationTypeForPath(path),
+  )) {
+    return guessed;
+  }
+  final title = namedImportPublicationTitle(file);
+  final known = isKnownSeries;
+  final series = known == null
+      ? null
+      : namedImportSeriesPrefix(title, known) ??
+            (temporary
+                ? null
+                : editionDirectoriesForFilePath(
+                    path,
+                  ).map(editionDirectorySeriesName).where(known).firstOrNull);
+  return ImportTitle(series ?? guessed.series, title, null, guessed.edition);
+}
 
 class LocalFolderScan {
   final files = <LocalImportCandidate>[];
@@ -123,10 +166,7 @@ Future<LocalFolderScan> scanLocalComicFolder(
           result.files.add(
             LocalImportCandidate(
               path: path,
-              title: ImportTitle.forLocalPath(
-                path,
-                isKnownSeries: isKnownSeries,
-              ),
+              title: _localImportTitle(path, isKnownSeries: isKnownSeries),
               existing: existing,
             ),
           );
@@ -157,6 +197,7 @@ class LocalComicImportResult {
 enum LocalDuplicateKind {
   identical,
   samePages,
+  samePublication,
   sameVolume,
   sameFilename,
   sameSeries,
@@ -179,11 +220,13 @@ class LocalDuplicateReview {
     required this.path,
     required this.title,
     required this.matches,
+    this.publicationType = PublicationType.volume,
   });
 
   final String path;
   final ImportTitle title;
   final List<LocalDuplicateMatch> matches;
+  final PublicationType publicationType;
 }
 
 class LocalDuplicateDecision {
@@ -311,9 +354,16 @@ class LocalComicImporter {
   Series? _findSeries(SeriesId? id) =>
       id == null ? null : catalog.findSeries(id);
 
-  ImportTitle titleForPath(String path) => temporarySources
-      ? ImportTitle.forScan(p.basename(path), '', isKnownSeries: isKnownSeries)
-      : ImportTitle.forLocalPath(path, isKnownSeries: isKnownSeries);
+  PublicationType publicationTypeForPath(String path) =>
+      _publicationTypeForPath(path);
+
+  ImportTitle titleForPath(String path, {PublicationType? publicationType}) =>
+      _localImportTitle(
+        path,
+        isKnownSeries: isKnownSeries,
+        publicationType: publicationType,
+        temporary: temporarySources,
+      );
 
   Iterable<Series> _epubImportCandidates({required bool manualSeries}) {
     if (catalog case final SqliteLibraryCatalog database) {
@@ -376,6 +426,46 @@ class LocalComicImporter {
     return candidates.length == 1 ? candidates.values.single : null;
   }
 
+  Publication? _existingNamedPublication(
+    SeriesId seriesId,
+    PublicationType type,
+    String title,
+    DocumentFormat format,
+    String? edition,
+  ) {
+    final currentCatalog = catalog;
+    final entries = currentCatalog is SqliteLibraryCatalog
+        ? currentCatalog.summariesForSeries(seriesId)
+        : currentCatalog.browseEntries.where(
+            (entry) => entry.series.id == seriesId,
+          );
+    final key = namedImportPublicationKey(title);
+    // A manual type change preserves the previous number and sort order.
+    final matches = entries.where(
+      (entry) =>
+          entry.publication.type == type &&
+          namedImportPublicationKey(entry.publication.title) == key,
+    );
+    final candidates = {
+      for (final entry in matches) entry.publication.id: entry.publication,
+    };
+    if (candidates.length != 1) return null;
+    // A new format or an explicitly different edition can represent the same
+    // named publication. Two independent same-format copies with the same or
+    // missing edition evidence may be different books that share a title.
+    final editionKey = _seriesNameKey(edition ?? '');
+    if (matches.any((entry) {
+      if (entry.document.format != format) return false;
+      final existingEdition = _seriesNameKey(entry.edition ?? '');
+      return editionKey.isEmpty ||
+          existingEdition.isEmpty ||
+          editionKey == existingEdition;
+    })) {
+      return null;
+    }
+    return candidates.values.single;
+  }
+
   void _indexContent(Document document) {
     final fingerprint = document.fingerprint;
     if (fingerprint == null) return;
@@ -402,6 +492,7 @@ class LocalComicImporter {
     required _ContentIdentity identity,
     required Set<SeriesId> series,
     required ImportTitle title,
+    required PublicationType publicationType,
     required DocumentId? known,
     CancellationToken? cancellation,
   }) async {
@@ -431,6 +522,8 @@ class LocalComicImporter {
           (matchingFilename && (sameSeries || distinctiveFilename));
       final sameVolume =
           sameSeries &&
+          localImportTypeUsesNumber(publicationType) &&
+          publicationType == entry.publication.type &&
           switch ((title.number, volumeNumber(entry))) {
             (final int incomingNumber, final int existingNumber) =>
               incomingNumber == existingNumber,
@@ -439,9 +532,19 @@ class LocalComicImporter {
                   entry.publication.title.trim().toLowerCase(),
             _ => false,
           };
+      final samePublication =
+          sameSeries &&
+          !localImportTypeUsesNumber(publicationType) &&
+          entry.publication.type == publicationType &&
+          namedImportPublicationKey(title.publication) ==
+              namedImportPublicationKey(entry.publication.title);
       final possibleLegacyCopy =
           matchingFilename && document.fingerprint == null;
-      if (!samePages && !sameFilename && !sameVolume && !possibleLegacyCopy) {
+      if (!samePages &&
+          !sameFilename &&
+          !sameVolume &&
+          !samePublication &&
+          !possibleLegacyCopy) {
         if (sameSeries && series.length > 1) {
           ambiguousSeries.putIfAbsent(entry.series.id, () => entry);
         }
@@ -459,7 +562,13 @@ class LocalComicImporter {
           }
         }
       }
-      if (!identical && !samePages && !sameVolume && !sameFilename) continue;
+      if (!identical &&
+          !samePages &&
+          !sameVolume &&
+          !samePublication &&
+          !sameFilename) {
+        continue;
+      }
       matches.add(
         LocalDuplicateMatch(
           entry: entry,
@@ -467,6 +576,8 @@ class LocalComicImporter {
               ? LocalDuplicateKind.identical
               : samePages
               ? LocalDuplicateKind.samePages
+              : samePublication
+              ? LocalDuplicateKind.samePublication
               : sameVolume
               ? LocalDuplicateKind.sameVolume
               : LocalDuplicateKind.sameFilename,
@@ -561,6 +672,7 @@ class LocalComicImporter {
   Future<LocalComicImportResult> importFile(
     String selectedPath, {
     ImportTitle? hint,
+    PublicationType? publicationType,
     bool overrideTitles = false,
     bool overrideSeries = true,
     DocumentId? reattachTo,
@@ -688,14 +800,27 @@ class LocalComicImporter {
           return LocalComicImportResult(existing, existing: true);
         }
       }
-      final filenameGuess = hint ?? titleForPath(origin);
+      final fileName = p.basename(origin);
+      final embeddedTitle = info?.title;
+      final namedTitle = namedImportPublicationTitle(fileName);
+      final type =
+          publicationType ??
+          explicitImportPublicationType(info?.publicationFormat) ??
+          namedImportPublicationType(embeddedTitle) ??
+          namedImportPublicationType(namedTitle) ??
+          PublicationType.volume;
+      final numbered = localImportTypeUsesNumber(type);
       final manualTitles = overrideTitles && hint != null;
-      final manualSeries = manualTitles && (!reflowableEpub || overrideSeries);
+      final manualSeries =
+          manualTitles && ((numbered && !reflowableEpub) || overrideSeries);
+      final pathGuess = titleForPath(origin, publicationType: type);
+      final filenameGuess = manualTitles || numbered
+          ? hint ?? pathGuess
+          : pathGuess;
       final author = info?.writer ?? info?.penciller;
-      final resolveEpubSeries = reflowableEpub
+      final resolveEpubSeries = reflowableEpub && numbered
           ? _epubSeriesResolver(author, manualSeries: manualSeries)
           : null;
-      final fileName = p.basename(origin);
       final guessed = resolveEpubSeries != null && !manualSeries
           ? epubMetadataImportTitle(
                   info,
@@ -704,9 +829,9 @@ class LocalComicImporter {
                 ) ??
                 filenameGuess
           : filenameGuess;
-      final embeddedTitle = info?.title;
       final embedded =
-          !reflowableEpub &&
+          numbered &&
+              !reflowableEpub &&
               !manualSeries &&
               embeddedTitle != null &&
               ImportTitle.hasSeriesName(embeddedTitle)
@@ -720,9 +845,16 @@ class LocalComicImporter {
           ? filenameGuess.series
           : sourceSeries ??
                 (embedded?.number == null ? null : embedded?.series) ??
-                guessed.series;
+                (numbered ||
+                        embeddedTitle == null ||
+                        isKnownSeries(pathGuess.series)
+                    ? null
+                    : namedImportSeriesPrefix(embeddedTitle, isKnownSeries)) ??
+                (numbered ? guessed.series : pathGuess.series);
       final embeddedNumber = int.tryParse(info?.number ?? '');
-      final number = manualTitles
+      final number = !numbered
+          ? null
+          : manualTitles
           ? filenameGuess.number
           : embeddedNumber != null && embeddedNumber >= 0
           ? embeddedNumber
@@ -734,15 +866,25 @@ class LocalComicImporter {
         // Text EPUB retains the unique same-author match from the library.
         seriesMatches = {?resolveEpubSeries(seriesTitle)?.id};
       } else {
-        final candidates = await _series.match(
-          info: info,
-          embeddedTitle: embedded,
-          filename: guessed,
-          manual: manualSeries,
-        );
+        final candidates = numbered
+            ? await _series.match(
+                info: info,
+                embeddedTitle: embedded,
+                filename: guessed,
+                manual: manualSeries,
+              )
+            : _series.namedPublicationMatches(
+                seriesTitle,
+                manual: manualSeries,
+              );
         seriesMatches = {...candidates};
         final incomingAuthor = _authorCredits(author);
-        if (!manualSeries && incomingAuthor.isNotEmpty) {
+        final compareCreators =
+            numbered ||
+            (sourceSeries == null &&
+                namedImportPublicationKey(seriesTitle) ==
+                    namedImportPublicationKey(namedTitle));
+        if (!manualSeries && compareCreators && incomingAuthor.isNotEmpty) {
           seriesMatches.removeWhere((id) {
             final existingAuthor = _authorCredits(
               catalog.findSeries(id)?.author,
@@ -781,6 +923,17 @@ class LocalComicImporter {
           (!hasSourceEdition && !hasSourcePublisher ? guessed.edition : null) ??
           _editionFromLanguage(info?.languageIso, format);
       String volumeTitle(Series? target) {
+        if (!numbered) {
+          if (manualTitles && filenameGuess.publication.trim().isNotEmpty) {
+            return filenameGuess.publication.trim();
+          }
+          final source = namedImportPublicationTitle(embeddedTitle ?? '');
+          return source.isNotEmpty &&
+                  namedImportPublicationKey(source) !=
+                      namedImportPublicationKey(seriesTitle)
+              ? source
+              : namedTitle;
+        }
         if (manualTitles) {
           return ImportTitle.publicationTitle(
             filenameGuess.publication,
@@ -861,6 +1014,7 @@ class LocalComicImporter {
           identity: identity,
           series: seriesMatches,
           title: title,
+          publicationType: type,
           known: known,
           cancellation: cancellation,
         );
@@ -870,6 +1024,7 @@ class LocalComicImporter {
               path: origin,
               title: title,
               matches: List.unmodifiable(matches),
+              publicationType: type,
             ),
           );
           cancellation?.throwIfCancelled();
@@ -922,19 +1077,31 @@ class LocalComicImporter {
           }
         }
       }
+      final standaloneMetadata = numbered || !manualSeries;
       final resolvedSeries =
           series ??
           Series(
             id: SeriesId(generateUuidV4()),
             title: seriesTitle,
-            author: author,
-            originalTitle: info?.originalTitle,
+            author: standaloneMetadata ? author : null,
+            originalTitle: standaloneMetadata ? info?.originalTitle : null,
           );
       final matchedTitleVariant =
           resolveEpubSeries != null &&
           _seriesNameKey(resolvedSeries.title) != _seriesNameKey(seriesTitle);
-      final existingPublication =
-          reflowableEpub && !manualTitles && number != null
+      final title = volumeTitle(resolvedSeries);
+      final existingPublication = !numbered && series != null
+          ? _existingNamedPublication(
+              resolvedSeries.id,
+              type,
+              title,
+              format,
+              edition,
+            )
+          : type == PublicationType.volume &&
+                reflowableEpub &&
+                !manualTitles &&
+                number != null
           ? _existingTextPublication(resolvedSeries.id, number)
           : null;
       final entry = LibraryEntry(
@@ -944,7 +1111,8 @@ class LocalComicImporter {
             Publication(
               id: PublicationId(generateUuidV4()),
               seriesId: resolvedSeries.id,
-              title: volumeTitle(resolvedSeries),
+              title: title,
+              type: type,
               number: number,
               sortOrder: number ?? 0,
               hasDisplayTitle: overrideTitles,
@@ -991,6 +1159,11 @@ class LocalComicImporter {
           }
           if (attached == null) database.add(entry);
           if (info != null) {
+            final stored = attached == null
+                ? entry.publication
+                : database.summaryForDocument(attached!)?.publication;
+            final named =
+                stored != null && !localImportTypeUsesNumber(stored.type);
             fillComicSourceMetadata(
               database,
               attached ?? id,
@@ -998,9 +1171,11 @@ class LocalComicImporter {
               info,
               keepTitle:
                   overrideTitles ||
+                  named ||
                   matchedTitleVariant ||
                   existingPublication?.hasDisplayTitle == true,
-              keepNumber: overrideTitles,
+              keepNumber: overrideTitles || named,
+              keepSeriesMetadata: named,
               sourceTitle: attached == null ? entry.publication.title : null,
             );
           }

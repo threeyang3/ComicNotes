@@ -23,8 +23,12 @@ int compareSeriesVolumes(
 ) {
   final aTitle = a.document.title ?? a.publication.title;
   final bTitle = b.document.title ?? b.publication.title;
-  final aNumber = sort.byNumber ? seriesVolumeSortNumber(a) : volumeNumber(a);
-  final bNumber = sort.byNumber ? seriesVolumeSortNumber(b) : volumeNumber(b);
+  final aNumber = sort.byNumber
+      ? seriesVolumeSortNumber(a)
+      : a.publication.number ?? volumeNumber(a);
+  final bNumber = sort.byNumber
+      ? seriesVolumeSortNumber(b)
+      : b.publication.number ?? volumeNumber(b);
   final numberOrder = aNumber == null
       ? (bNumber == null ? 0 : 1)
       : bNumber == null

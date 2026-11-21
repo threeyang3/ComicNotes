@@ -7,6 +7,7 @@ import 'publication_status.dart';
 import 'author_filter.dart';
 import 'author_filter_button.dart';
 import 'edition_tags.dart';
+import 'publication_section.dart';
 import 'shelf_filter.dart';
 import 'volume_display_name.dart';
 
@@ -50,6 +51,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
   late var _publication = widget.publicationFilter;
   late var _reading = widget.readingFilter;
   late var _author = widget.authorFilter;
+  PublicationSection? _sectionFilter;
   var _sort = _ShelfAddSort.title;
   var _query = '';
   final _seriesSelection = <SeriesId>{};
@@ -97,10 +99,12 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
 
   List<_ShelfChoice> _visibleRows() {
     final query = _query.trim().toLowerCase();
+    final section = _singleBooks ? _sectionFilter : null;
     final rows = (_singleBooks ? _bookRows : _seriesRows).where((row) {
       if (!_author.includes(row.series) ||
           !_publication.includes(row.series) ||
-          !row.entries.any(_reading.includes)) {
+          !row.entries.any(_reading.includes) ||
+          (section != null && !section.includes(row.entries.single))) {
         return false;
       }
       return query.isEmpty ||
@@ -226,6 +230,35 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                               ? null
                               : (value) => setState(() => _author = value),
                         ),
+                        if (_singleBooks)
+                          SizedBox(
+                            width: 134,
+                            child:
+                                CNDropdownButtonFormField<PublicationSection>(
+                                  key: const ValueKey(
+                                    'shelf-add-section-filter',
+                                  ),
+                                  initialValue: _sectionFilter,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: '卷册分类',
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem(child: Text('全部类别')),
+                                    for (final value
+                                        in PublicationSection.values)
+                                      DropdownMenuItem(
+                                        value: value,
+                                        child: Text(value.label),
+                                      ),
+                                  ],
+                                  onChanged: _busy
+                                      ? null
+                                      : (value) => setState(
+                                          () => _sectionFilter = value,
+                                        ),
+                                ),
+                          ),
                         SizedBox(
                           width: 170,
                           child:

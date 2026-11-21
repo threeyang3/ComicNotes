@@ -11,6 +11,7 @@ void main() {
     int? number,
     String? edition, {
     String? copyOf,
+    PublicationType type = PublicationType.volume,
   }) => LibraryEntry(
     series: series,
     publication: Publication(
@@ -18,6 +19,7 @@ void main() {
       seriesId: series.id,
       title: number == null ? '未编号作品' : '第 $number 卷',
       number: number,
+      type: type,
     ),
     document: Document(
       id: DocumentId(id),
@@ -95,4 +97,28 @@ void main() {
       2,
     );
   });
+
+  test(
+    'ordinary volume counts exclude SP, artbooks and reference material',
+    () {
+      final extra = [
+        entry('sp', 1, '台版', type: PublicationType.special),
+        entry('art', 1, '台版', type: PublicationType.artbook),
+        entry('guide', 2, '台版', type: PublicationType.fanbook),
+        entry('index', 3, '台版', type: PublicationType.other),
+      ];
+      final mixed = summarizeSeries([
+        entry('one', 1, '台版'),
+        entry('two', 2, '台版'),
+        ...extra,
+      ]).single;
+      final onlyExtras = summarizeSeries(extra).single;
+      for (final mode in SeriesVolumeCountMode.values) {
+        expect(seriesVolumeCount(mixed, mode), 2);
+        expect(seriesCollectionCountLabel(mixed, mode), '2 卷');
+        expect(seriesVolumeCount(onlyExtras, mode), 0);
+        expect(seriesCollectionCountLabel(onlyExtras, mode), '4 册');
+      }
+    },
+  );
 }

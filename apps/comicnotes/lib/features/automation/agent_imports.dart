@@ -41,6 +41,11 @@ extension _AgentImports on AgentLibraryService {
     final defaults = args['defaults'] == null
         ? const <String, Object?>{}
         : _object(args['defaults']);
+    if (defaults.containsKey('publicationGroup')) {
+      throw _invalid(
+        'publicationGroup must be specified on each explicit file.',
+      );
+    }
     final directory = _text(args, 'directory', max: 4096);
     final filesProvided = args.containsKey('files');
     if ((directory != null) == filesProvided) {
@@ -111,23 +116,24 @@ extension _AgentImports on AgentLibraryService {
     final items = <_Json>[];
     final listings = <String, List<SourceEntry>>{};
     for (final (index, file) in files.indexed) {
+      final position = <String, Object?>{'index': index};
       try {
+        final group = _text(file, 'publicationGroup', max: 128)?.trim();
+        if (group != null) position['publicationGroup'] = group;
         final evidence = baidu
             ? await _verifyFile(binding, file, cancellation, listings)
             : await _verifyCloudFile(binding, file, cancellation);
         final locator = _importLocator(evidence);
         if (!seen.add(locator.value)) {
           items.add({
-            'index': index,
+            ...position,
             'state': 'skipped',
             'code': 'duplicate_in_plan',
             'source': evidence,
           });
           continue;
         }
-        final existing = baidu
-            ? _findAccountDocument(account, evidence['fsid'] as String)
-            : catalog.findRemoteSummary(account.id, locator);
+        final existing = _findImportDocument(account, evidence);
         final organization = _importOrganization(
           {...defaults, ...file},
           evidence,
@@ -138,7 +144,7 @@ extension _AgentImports on AgentLibraryService {
             ? _importCandidates(organization)
             : const <_Json>[];
         items.add({
-          'index': index,
+          ...position,
           'state': 'ready',
           'source': evidence,
           'organization': organization,
@@ -147,28 +153,25 @@ extension _AgentImports on AgentLibraryService {
         });
       } on AgentToolException catch (error) {
         items.add({
-          'index': index,
+          ...position,
           'state': 'blocked',
           'code': error.code,
           'message': error.message,
         });
       } on SourceException catch (error) {
         items.add({
-          'index': index,
+          ...position,
           'state': 'blocked',
           'code': error.kind.name,
           'retryable': error.retryable,
         });
       } on RemoteImportException catch (error) {
-        items.add({'index': index, 'state': 'blocked', 'code': error.code});
+        items.add({...position, 'state': 'blocked', 'code': error.code});
       } on ArgumentError {
-        items.add({
-          'index': index,
-          'state': 'blocked',
-          'code': 'invalid_locator',
-        });
+        items.add({...position, 'state': 'blocked', 'code': 'invalid_locator'});
       }
     }
+    _freezePublicationGroups(items);
     final payload = <String, Object?>{
       'sourceId': sourceId,
       'accountId': accountId,
@@ -183,10 +186,75 @@ extension _AgentImports on AgentLibraryService {
     return {'planId': planId, 'libraryId': _libraryId, ...payload};
   }
 
+  void _freezePublicationGroups(List<_Json> items) {
+    final groups = <String, List<_Json>>{};
+    final locations = <String, int>{};
+    for (final item in items) {
+      if (item['publicationGroup'] case final String group) {
+        groups.putIfAbsent(group, () => []).add(item);
+      }
+      if (item['source'] case final _Json source) {
+        locations.update(
+          _importLocator(source).value,
+          (count) => count + 1,
+          ifAbsent: () => 1,
+        );
+      }
+    }
+    for (final members in groups.values) {
+      final shape = _publicationGroupShape(members.first);
+      if (members.length < 2 ||
+          shape == null ||
+          members.any(
+            (member) =>
+                _publicationGroupShape(member) != shape ||
+                locations[_importLocator(_object(member['source'])).value] != 1,
+          )) {
+        for (final item in members) {
+          if (item['state'] != 'ready') continue;
+          item.addAll({
+            'state': 'blocked',
+            'code': 'publication_group_conflict',
+            'message':
+                'Group at least two distinct, unregistered files with the same explicit title, series, type, volume number and sort order.',
+          });
+        }
+        continue;
+      }
+      final id = generateUuidV4();
+      for (final item in members) {
+        _object(item['organization'])['publicationId'] = id;
+      }
+    }
+  }
+
+  (Object?, Object?, Object?, Object?, Object?, Object?)?
+  _publicationGroupShape(_Json item) {
+    if (item['state'] != 'ready' || item['existingDocumentId'] != null) {
+      return null;
+    }
+    final organization = _object(item['organization']);
+    if (organization['manualTitle'] != true) return null;
+    return (
+      organization['seriesId'],
+      organization['newSeriesId'],
+      organization['title'],
+      organization['publicationType'] ?? PublicationType.volume.name,
+      organization['volumeNumber'],
+      organization['sortOrder'] ?? organization['volumeNumber'] ?? 0,
+    );
+  }
+
   SourceLocator _importLocator(_Json evidence) => switch (evidence['fsid']) {
     final String fsid => BaiduLocator.file(fsid),
     _ => SourceLocator(evidence['locator'] as String),
   };
+
+  LibraryEntry? _findImportDocument(SourceAccount account, _Json evidence) =>
+      switch (evidence['fsid']) {
+        final String fsid => _findAccountDocument(account, fsid),
+        _ => catalog.findRemoteSummary(account.id, _importLocator(evidence)),
+      };
 
   Future<_Json> _verifyCloudFile(
     SourceBinding binding,
@@ -363,6 +431,14 @@ extension _AgentImports on AgentLibraryService {
     if (selected != null && catalog.findSeries(SeriesId(selected)) == null) {
       throw _missing('series');
     }
+    final type = _enumArg(input, 'publicationType', PublicationType.values);
+    final volumeNumber = _integer(input, 'volumeNumber', min: 0, max: 1000000);
+    if (type != null &&
+        !localImportTypeUsesNumber(type) &&
+        volumeNumber != null) {
+      throw _invalid('volumeNumber is only allowed for volume and chapter.');
+    }
+    final sortOrder = _integer(input, 'sortOrder', min: 0, max: 1000000);
     final shelves = {
       if (input.containsKey('shelfIds'))
         for (final item in _array(input, 'shelfIds', max: 50))
@@ -381,7 +457,9 @@ extension _AgentImports on AgentLibraryService {
       'newSeriesId': newTitle == null
           ? null
           : newSeries.putIfAbsent(newTitle, generateUuidV4),
-      'volumeNumber': _integer(input, 'volumeNumber', min: 0, max: 1000000),
+      if (type != null) 'publicationType': type.name,
+      'volumeNumber': volumeNumber,
+      'sortOrder': ?sortOrder,
       if (input.containsKey('title')) 'manualTitle': true,
       if (input.containsKey('edition'))
         'edition': _text(input, 'edition', max: 200),
@@ -394,14 +472,17 @@ extension _AgentImports on AgentLibraryService {
         (organization['newSeriesTitle'] ?? organization['title']) as String;
     final target = organization['seriesId'] as String?;
     final number = organization['volumeNumber'] as int?;
+    final type = organization['publicationType'] as String?;
     final rows = target == null
         ? catalog.searchSummaries(title, 12, 0)
         : catalog
               .summariesForSeries(SeriesId(target))
               .where(
-                (entry) => number == null
-                    ? entry.publication.title == organization['title']
-                    : entry.publication.number == number,
+                (entry) =>
+                    (type == null || entry.publication.type.name == type) &&
+                    (number == null
+                        ? entry.publication.title == organization['title']
+                        : entry.publication.number == number),
               )
               .take(12);
     return [for (final entry in rows) _describe(entry)];
@@ -584,6 +665,7 @@ extension _AgentImports on AgentLibraryService {
     _Json plan,
     CancellationController controller,
   ) async {
+    final groupConflicts = <String, bool>{};
     try {
       for (final raw in plan['items'] as List) {
         if (controller.token.isCancelled) break;
@@ -595,7 +677,14 @@ extension _AgentImports on AgentLibraryService {
         ).single;
         if (row['state'] != 'pending') continue;
         try {
-          await _registerItem(id, index, plan, item, controller.token);
+          await _registerItem(
+            id,
+            index,
+            plan,
+            item,
+            controller.token,
+            groupConflicts,
+          );
         } on AgentToolException catch (error) {
           _itemFailed(
             id,
@@ -644,6 +733,7 @@ extension _AgentImports on AgentLibraryService {
     _Json plan,
     _Json item,
     CancellationToken cancellation,
+    Map<String, bool> groupConflicts,
   ) async {
     final sourceId = plan['sourceId'] as String;
     final accountId = plan['accountId'] as String;
@@ -672,9 +762,18 @@ extension _AgentImports on AgentLibraryService {
     binding.check(cancellation);
     final organization = _object(item['organization']);
     final locator = _importLocator(evidence);
-    final existing = fsid == null
-        ? catalog.findRemoteSummary(account.id, locator)
-        : _findAccountDocument(account, fsid);
+    final existing = _findImportDocument(account, evidence);
+    final publicationId = organization['publicationId'] as String?;
+    if (publicationId != null &&
+        (groupConflicts.putIfAbsent(
+              publicationId,
+              () => _groupHasExternalRegistration(plan, account, publicationId),
+            ) ||
+            (existing != null &&
+                existing.publication.id.value != publicationId))) {
+      groupConflicts[publicationId] = true;
+      throw const RemoteImportException('publication_group_conflict');
+    }
     if (item['existingDocumentId'] != null &&
         item['existingDocumentId'] != existing?.document.id.value) {
       throw _stale('The matched document changed after preview.');
@@ -727,7 +826,14 @@ extension _AgentImports on AgentLibraryService {
       ),
       title: organization['title'] as String,
       originalTitle: evidence['name'] as String,
+      publicationId: publicationId == null
+          ? null
+          : PublicationId(publicationId),
+      publicationType:
+          _enumArg(organization, 'publicationType', PublicationType.values) ??
+          PublicationType.volume,
       volumeNumber: organization['volumeNumber'] as int?,
+      sortOrder: organization['sortOrder'] as int?,
       manualTitle: organization['manualTitle'] == true,
       seriesId: series == null ? null : SeriesId(series),
       newSeriesTitle: organization['newSeriesTitle'] as String?,
@@ -771,6 +877,31 @@ extension _AgentImports on AgentLibraryService {
       registration.entry.document.id,
       plan['download'] == true,
     );
+  }
+
+  bool _groupHasExternalRegistration(
+    _Json plan,
+    SourceAccount account,
+    String publicationId,
+  ) {
+    for (final raw in plan['items'] as List) {
+      final item = _object(raw);
+      if (item['state'] != 'ready' ||
+          _object(item['organization'])['publicationId'] != publicationId) {
+        continue;
+      }
+      try {
+        final existing = _findImportDocument(account, _object(item['source']));
+        if (existing != null &&
+            existing.publication.id.value != publicationId) {
+          return true;
+        }
+      } on RemoteImportException {
+        // Ambiguous source identity cannot be joined to a publication group.
+        return true;
+      }
+    }
+    return false;
   }
 
   void _checkExistingVersion(

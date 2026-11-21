@@ -17,6 +17,7 @@ import '../sources/source_errors.dart';
 import 'import_title.dart';
 import '../../platform/local_file_access.dart';
 import 'local_comic_import.dart';
+import 'publication_section.dart';
 import 'volume_display_name.dart';
 
 enum LocalOpenMode { readOnly, importAndRead }
@@ -76,7 +77,8 @@ Future<LocalDuplicateDecision?> reviewLocalDuplicate(
         final entry = selected.entry;
         final reuse =
             selected.canOpenExisting &&
-            selected.kind != LocalDuplicateKind.sameSeries;
+            selected.kind != LocalDuplicateKind.sameSeries &&
+            selected.kind != LocalDuplicateKind.samePublication;
         final importInto =
             selected.kind != LocalDuplicateKind.identical ||
             !selected.canOpenExisting;
@@ -165,6 +167,7 @@ String _duplicateReason(LocalDuplicateKind kind) => switch (kind) {
   LocalDuplicateKind.identical => '文件相同',
   LocalDuplicateKind.samePages => '页面内容相同',
   LocalDuplicateKind.sameVolume => '同系列、同卷号',
+  LocalDuplicateKind.samePublication => '同一册，可加入另一格式或版别',
   LocalDuplicateKind.sameFilename => '文件名相同',
   LocalDuplicateKind.sameSeries => '系列名称匹配',
 };
@@ -253,6 +256,7 @@ Future<void> showLocalImportDialog(
   VoidCallback? onChanged,
   ValueChanged<LocalComicImportResult>? onImported,
   bool includeExisting = false,
+  PublicationType? initialPublicationType,
   Future<void> Function(String)? onFolderSettings,
 }) => showDialog<void>(
   context: context,
@@ -265,6 +269,7 @@ Future<void> showLocalImportDialog(
     onChanged: onChanged,
     onImported: onImported,
     includeExisting: includeExisting,
+    initialPublicationType: initialPublicationType,
     onFolderSettings: onFolderSettings,
   ),
 );
@@ -278,6 +283,7 @@ class _LocalImportDialog extends StatefulWidget {
     this.onChanged,
     this.onImported,
     this.includeExisting = false,
+    this.initialPublicationType,
     this.onFolderSettings,
   });
   final LocalComicImporter importer;
@@ -287,6 +293,7 @@ class _LocalImportDialog extends StatefulWidget {
   final VoidCallback? onChanged;
   final ValueChanged<LocalComicImportResult>? onImported;
   final bool includeExisting;
+  final PublicationType? initialPublicationType;
   final Future<void> Function(String)? onFolderSettings;
   @override
   State<_LocalImportDialog> createState() => _LocalImportDialogState();
@@ -317,11 +324,17 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
   }) async {
     final known = await widget.importer.findKnownDocument(path);
     final exists = known != null && await _isReadable(known, mode: mode);
+    final type = previous == null
+        ? widget.initialPublicationType
+        : previous.publicationType;
     return LocalImportCandidate(
         path: path,
-        title: previous?.title ?? widget.importer.titleForPath(path),
+        title:
+            previous?.title ??
+            widget.importer.titleForPath(path, publicationType: type),
         existing: exists ? known : null,
       )
+      ..publicationType = type
       ..selected = previous?.selected ?? true
       ..manuallyEdited = previous?.manuallyEdited ?? false
       ..seriesManuallyEdited = previous?.seriesManuallyEdited ?? false;
@@ -420,6 +433,11 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       );
       if (!mounted) return;
       setState(() {
+        if (widget.initialPublicationType case final type?) {
+          for (final item in result.files) {
+            _setPublicationType(item, type);
+          }
+        }
         _items = result.files;
         _issues = result.issues;
         _status =
@@ -456,6 +474,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           hint: item.title,
           overrideTitles: item.manuallyEdited,
           overrideSeries: item.seriesManuallyEdited,
+          publicationType: item.publicationType,
           mode: _mode,
           selectionLease: widget.referenceLease,
         );
@@ -545,6 +564,16 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     );
     if (edited != null && mounted) {
       setState(() => item.applyTitleEdit(edited));
+    }
+  }
+
+  void _setPublicationType(LocalImportCandidate item, PublicationType? type) {
+    item.publicationType = type;
+    if (!item.manuallyEdited) {
+      item.title = widget.importer.titleForPath(
+        item.path,
+        publicationType: type,
+      );
     }
   }
 
@@ -690,12 +719,55 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      trailing: IconButton(
-                        tooltip: '调整导入名称',
-                        icon: const Icon(CupertinoIcons.pencil),
-                        onPressed: busy || done || item.existing != null
-                            ? null
-                            : () => _edit(item),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (item.existing == null && !done)
+                            CNPopupMenuButton<String>(
+                              tooltip: '内容类型',
+                              enabled: !busy,
+                              initialValue:
+                                  item.publicationType?.name ?? 'auto',
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: 'auto',
+                                  child: Text('自动识别'),
+                                ),
+                                for (final section in PublicationSection.values)
+                                  PopupMenuItem(
+                                    value: section.publicationType.name,
+                                    child: Text(section.label),
+                                  ),
+                              ],
+                              onSelected: (value) => setState(
+                                () => _setPublicationType(
+                                  item,
+                                  value == 'auto'
+                                      ? null
+                                      : PublicationType.values.byName(value),
+                                ),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                                child: Text(
+                                  PublicationSection.forType(
+                                    item.publicationType ??
+                                        item.inferredPublicationType,
+                                  ).label,
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            tooltip: '调整导入名称',
+                            icon: const Icon(CupertinoIcons.pencil),
+                            onPressed: busy || done || item.existing != null
+                                ? null
+                                : () => _edit(item),
+                          ),
+                        ],
                       ),
                     );
                   },

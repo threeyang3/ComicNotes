@@ -152,7 +152,9 @@ HTTP 成功响应为 `{"result":{...}}`，失败响应为 `{"error":{"code":"...
 
 阅读时间结果含 `libraryId`、`seriesId`（全库时为 `null`）、`asOf`、`localDay`、`utcOffsetMinutes`、`weekStartsOn: "monday"`、`unit: "milliseconds"`，以及整数 `today`、`week`、`month`、`year`、`total`。前四项按应用本地日历汇总到当日，本周从周一开始；`total` 为累计有效阅读时间。结果读取已落库的检查点，不会为查询额外计时。无记录时返回 0，指定系列也可读取漫画移除后保留的时间。两个接口提供了错误的 `libraryId` 时均返回 `library_mismatch`。
 
-每个百度文件至少传 `fsid`（正十进制字符串，须在有符号 64 位范围内）或 `path`（网盘账号内绝对路径）。可提供 `name`、`size`（正整数字节）、`revision`、`modifiedAt`（ISO 8601）辅助核验。实际采用的 `source` 证据包含核实后的 ID、路径、文件名、大小、格式、版本和修改时间。版本使用百度提供的摘要，或退回到明确的修改时间证据。文件建议与可选的 `defaults` 可提供 `title`、`seriesId` 或 `newSeriesTitle`、`volumeNumber`（0–1,000,000 的整数）、`edition`、`shelfIds`（最多 50 项）。预览会把核实的来源和拟应用的整理结果分开返回。
+每个百度文件至少传 `fsid`（正十进制字符串，须在有符号 64 位范围内）或 `path`（网盘账号内绝对路径）。可提供 `name`、`size`（正整数字节）、`revision`、`modifiedAt`（ISO 8601）辅助核验。实际采用的 `source` 证据包含核实后的 ID、路径、文件名、大小、格式、版本和修改时间。版本使用百度提供的摘要，或退回到明确的修改时间证据。文件建议与可选的 `defaults` 可提供 `title`、`seriesId` 或 `newSeriesTitle`、`publicationType`、`volumeNumber`、`sortOrder`、`edition`、`shelfIds`（最多 50 项）。省略 `publicationType` 时登记为 `volume`。只有 `volume`、`chapter` 可指定 `volumeNumber`。卷号和排序支持 0–1,000,000 的整数。排序默认沿用卷号，无卷号时默认为 0。预览会把核实的来源和拟应用的整理结果分开返回。
+
+同一册的不同格式或版别可在一个显式文件计划中逐项设置相同的 `publicationGroup`。同组至少有两个不同且尚未登记的来源文件，须明确提供同一个 `title`，并采用相同系列、类型、卷号和排序。各文件可以指定不同的 `edition`。预览为整组冻结一个出版物 ID，提交后每个文件仍有独立的文档 ID。已登记的文件需要保留原有书库身份。单个文件提交失败时可检查该项的结果，应用会保留已成功的登记。
 
 整理 patch 的 `kind` 决定目标及字段。省略表示保持原值，明确的 `null` 只用于允许清空的字段。
 

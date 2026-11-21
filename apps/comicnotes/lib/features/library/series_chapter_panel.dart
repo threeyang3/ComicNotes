@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../reader/reader_volume_sequence.dart';
 import '../sources/source_errors.dart';
 import 'edition_tags.dart';
+import 'publication_section.dart';
 import 'series_chapter_loader.dart';
 import 'series_cover.dart' show firstSeriesEntry;
 import 'volume_display_name.dart';
@@ -29,14 +30,18 @@ Future<SeriesChapterSelection?> showSeriesChapters(
   SeriesSummary? initialEditionScope,
   LibraryEntry? initialVolume,
 }) {
-  final preferred = initialEditionScope ?? summary;
+  final preferred = primarySeriesReadingScope(initialEditionScope ?? summary);
   final current =
       initialVolume ?? preferred.lastRead ?? firstSeriesEntry(preferred);
+  final section = PublicationSection.forType(current.publication.type);
   return showDialog<SeriesChapterSelection>(
     context: context,
     builder: (_) => _SeriesChapterPanel(
       title: summary.series.title,
-      volumes: ReaderVolumeSequence(summary.documents, current).volumes,
+      volumes: ReaderVolumeSequence(
+        summary.documents.where(section.includes),
+        current,
+      ).volumes,
       current: current,
       showAll: initialVolume == null,
       loader: loader,

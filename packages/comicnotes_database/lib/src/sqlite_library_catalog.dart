@@ -693,7 +693,10 @@ class SqliteLibraryCatalog
             id: data.newSeriesId ?? SeriesId(generateUuidV4()),
             title: data.newSeriesTitle!.trim(),
           );
-      final entry = data.entry(series);
+      final publication = data.publicationId == null
+          ? null
+          : _publicationForRemoteImport(data.publicationId!);
+      final entry = data.entry(series, existingPublication: publication);
       _writeEntry(entry, existingSeries: known != null);
       if (entry.edition != null || entry.editionIsManual) {
         _writeDocumentEdition(
@@ -713,6 +716,25 @@ class SqliteLibraryCatalog
       organizationDidChange();
       return result;
     }, notify: false);
+  }
+
+  Publication? _publicationForRemoteImport(PublicationId id) {
+    final row = _database.select('SELECT * FROM publications WHERE id=?', [
+      id.value,
+    ]).firstOrNull;
+    if (row == null) return null;
+    return Publication(
+      id: id,
+      seriesId: SeriesId(row['series_id'] as String),
+      title: row['title'] as String,
+      fullTitle: row['full_title'] as String?,
+      hasDisplayTitle: row['custom_display_title'] == 1,
+      type: PublicationType.values.byName(row['type'] as String),
+      number: row['number'] as int?,
+      sortOrder: row['sort_order'] as int,
+      releaseDate: _dateOrNull(row['release_date'] as String?),
+      coverUri: _uriOrNull(row['cover_uri'] as String?),
+    );
   }
 
   @override
@@ -1341,9 +1363,10 @@ class SqliteLibraryCatalog
   void savePublicationTitles(
     Map<PublicationId, PublicationTitleChange> changes, {
     Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    Map<PublicationId, PublicationTypeChange> types = const {},
     bool useAsDisplayTitles = false,
   }) {
-    if (changes.isEmpty && fullTitles.isEmpty) return;
+    if (changes.isEmpty && fullTitles.isEmpty && types.isEmpty) return;
     final titles = {
       for (final entry in changes.entries) entry.key: entry.value.title.trim(),
     };
@@ -1376,6 +1399,19 @@ class SqliteLibraryCatalog
         );
         if (_database.updatedRows == 0) {
           throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
+        }
+      }
+      for (final entry in types.entries) {
+        _database.execute(
+          'UPDATE publications SET type=? WHERE id=? AND type=?',
+          [
+            entry.value.type.name,
+            entry.key.value,
+            entry.value.expectedType.name,
+          ],
+        );
+        if (_database.updatedRows == 0) {
+          throw StateError('内容类型已变化或卷册已移除，请重新打开后再保存。');
         }
       }
     });
