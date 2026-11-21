@@ -34,6 +34,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'comic_discovery_test.dart' show MetadataFixture;
 import 'remote_fixture.dart' show RemoteFixture;
 
+import 'fixtures/library_navigation.dart';
+
 LibraryEntry entry() => LibraryEntry(
   series: Series(id: const SeriesId('series'), title: '旧系列'),
   publication: const Publication(
@@ -147,7 +149,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
@@ -181,7 +183,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     final title = find.text('我内心的糟糕念头');
     await tester.ensureVisible(title);
@@ -312,7 +314,7 @@ void main() {
               ),
             ),
           );
-          await tester.tap(find.text('全部').first);
+          await tapLibrarySidebar(tester, '漫画');
           await tester.pumpAndSettle();
           await tester.tap(find.text('我内心的糟糕念头'));
           await tester.pumpAndSettle();
@@ -713,7 +715,7 @@ void main() {
       });
       final before = identity();
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();
@@ -820,7 +822,7 @@ void main() {
       ...chapters(other, 23),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
@@ -1027,7 +1029,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: fixture.sources),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
@@ -1118,7 +1120,7 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();
@@ -1220,7 +1222,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
@@ -1280,7 +1282,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('我内心的糟糕念头'));
       await tester.pumpAndSettle();
@@ -1471,7 +1473,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
-      await tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
+      await tester.pumpAndSettle();
       await tap(find.text('我内心的糟糕念头'));
     }
 
@@ -1546,7 +1549,7 @@ void main() {
         ),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('旧系列'));
       await tester.pumpAndSettle();
@@ -1643,7 +1646,7 @@ void main() {
     (tester) async {
       final catalog = MemoryLibraryCatalog([entry()]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('旧系列'));
       await tester.pumpAndSettle();
@@ -1696,7 +1699,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(
         find.byWidgetPredicate(
@@ -1748,7 +1751,7 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: fixture.catalog, sources: fixture.sources),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('我内心的糟糕念头'));
     await tester.pumpAndSettle();

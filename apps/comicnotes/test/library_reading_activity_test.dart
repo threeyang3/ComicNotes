@@ -9,6 +9,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'library exposes statistics and independent series and volume reviews',
@@ -46,7 +48,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('阅读统计').first);
+      await tapLibraryDestination(tester, '阅读统计');
       await tester.pumpAndSettle();
       expect(find.byType(ReadingStatisticsPage), findsOneWidget);
       expect(find.text('今日'), findsOneWidget);
@@ -57,7 +59,7 @@ void main() {
         find.descendant(of: timeSummary, matching: find.text('累计')),
         findsOneWidget,
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);
       await tester.pumpAndSettle();

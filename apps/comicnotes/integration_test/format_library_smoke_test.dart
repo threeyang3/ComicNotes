@@ -15,6 +15,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'support/acceptance_workspace.dart';
 
+import '../test/fixtures/library_navigation.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   const phase = String.fromEnvironment('MANJIAN_LIBRARY_PHASE');
@@ -62,7 +64,7 @@ void main() {
         ),
       );
       await tester.pump();
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       final names = ['kaoru-141', 'kaoru-150-152', 'kaoru-vol01'];
       final extensions = ['pdf', 'epub', 'mobi'];

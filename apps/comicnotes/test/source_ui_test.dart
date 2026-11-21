@@ -15,8 +15,10 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:sqlite3/sqlite3.dart';
-import 'remote_fixture.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
+
+import 'fixtures/library_navigation.dart';
+import 'remote_fixture.dart';
 
 Future<void> pumpReal(WidgetTester tester) async {
   // Finish genuine image-engine work, not a fake-clock spinner wait.
@@ -131,7 +133,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
-      await tester.tap(find.text('网盘来源'));
+      await tapLibraryDestination(tester, '网盘来源');
       await tester.pumpAndSettle();
       expect(find.text('正在恢复来源，请稍候…'), findsOneWidget);
       restoring = false;
@@ -548,7 +550,7 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
-      await tester.tap(find.text('网盘来源'));
+      await tapLibraryDestination(tester, '网盘来源');
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
       await tester.pumpAndSettle();
@@ -617,9 +619,9 @@ void main() {
         openDocument: open,
       );
       await tester.pumpWidget(app());
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('网盘来源'));
+      await tapLibraryDestination(tester, '网盘来源');
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
       await tester.pumpAndSettle();
@@ -703,7 +705,7 @@ void main() {
       registry = SourceRegistry([SessionStorageSource(remote, session)]);
       sources = controller();
       await tester.pumpWidget(app());
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       // Real SQLite returns different LibraryEntry instances on every query.
       expect(find.text('Remote Series'), findsOneWidget);
@@ -766,7 +768,7 @@ void main() {
         cancellation: CancellationController().token,
       );
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       expect(find.text('One Series'), findsOneWidget);
       expect(find.text('共 2 卷'), findsOneWidget);

@@ -5,6 +5,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('library section visibility defaults on and persists independently', () {
+    final directory = Directory.systemTemp.createTempSync('library-sections-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/app-preferences.json')
+      ..writeAsStringSync('{"theme":"dark"}');
+    final preferences = AppPreferencesStore(file: file);
+    addTearDown(preferences.dispose);
+    expect(preferences.value.showArtbookSection, isTrue);
+    expect(preferences.value.showLightNovelSection, isTrue);
+
+    preferences.setShowArtbookSection(false);
+    expect(preferences.value.showArtbookSection, isFalse);
+    expect(preferences.value.showLightNovelSection, isTrue);
+    preferences.setShowLightNovelSection(false);
+    preferences.setVisibleLibraryColumns(singleBooks: false, columns: {});
+    final hidden = AppPreferencesStore(file: file);
+    addTearDown(hidden.dispose);
+    expect(hidden.value.showArtbookSection, isFalse);
+    expect(hidden.value.showLightNovelSection, isFalse);
+
+    hidden.setShowArtbookSection(true);
+    final restored = AppPreferencesStore(file: file);
+    addTearDown(restored.dispose);
+    expect(restored.value.showArtbookSection, isTrue);
+    expect(restored.value.showLightNovelSection, isFalse);
+  });
+
   test('app presentation preferences survive restart', () {
     final directory = Directory.systemTemp.createTempSync('app-preferences-');
     addTearDown(() => directory.deleteSync(recursive: true));
@@ -21,6 +48,9 @@ void main() {
     expect(preferences.value.hiddenMediaLibraryCardFields, isEmpty);
     preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
     preferences.toggleMediaLibraryCardField(MediaLibraryCardField.rating);
+    preferences.toggleMediaLibraryCardField(
+      MediaLibraryCardField.wantToReadBookmark,
+    );
     preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
     preferences.setHomeLayout(HomeLayout.readingFocus);
     preferences.setSeriesDetailStyle(SeriesDetailStyle.cinematic);
@@ -34,6 +64,7 @@ void main() {
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
     preferences.setSidebarCollapsed(true);
     preferences.setSidebarIconsOnly(true);
+    preferences.setSidebarShelvesExpanded(false);
     preferences.setReaderControlsAutoHideSeconds(10);
     preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
     preferences.setNoteGalleryCardWidth(220);
@@ -80,6 +111,7 @@ void main() {
     expect(reopened.value.mediaLibraryCoverWidth, 128);
     expect(reopened.value.hiddenMediaLibraryCardFields, {
       MediaLibraryCardField.rating,
+      MediaLibraryCardField.wantToReadBookmark,
     });
     expect(reopened.value.homeLayout, HomeLayout.readingFocus);
     expect(reopened.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
@@ -106,6 +138,7 @@ void main() {
     );
     expect(reopened.value.sidebarCollapsed, isTrue);
     expect(reopened.value.sidebarIconsOnly, isTrue);
+    expect(reopened.value.sidebarShelvesExpanded, isFalse);
     expect(reopened.value.readerControlsAutoHideSeconds, 10);
     expect(
       reopened.value.seriesReadingStatusSource,
@@ -201,6 +234,7 @@ void main() {
       '{"liquidGlass":"true"}',
       '{"libraryListView":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
+      '{"sidebarShelvesExpanded":"false"}',
       '{"seriesReadingStatusSource":"unknown"}',
       '{"communityTagLimit":"unknown"}',
       '{"noteGalleryLayout":"unknown","noteGalleryCardWidth":-1}',
@@ -237,6 +271,7 @@ void main() {
       );
       expect(preferences.value.sidebarCollapsed, isFalse);
       expect(preferences.value.sidebarIconsOnly, isFalse);
+      expect(preferences.value.sidebarShelvesExpanded, isTrue);
       expect(preferences.value.readerControlsAutoHideSeconds, 3);
       expect(
         preferences.value.seriesReadingStatusSource,

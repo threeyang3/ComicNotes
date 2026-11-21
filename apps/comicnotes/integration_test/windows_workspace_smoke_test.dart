@@ -22,6 +22,8 @@ import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../test/fixtures/library_navigation.dart';
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
@@ -148,25 +150,33 @@ void main() {
     final sidebar = find.byType(LibrarySidebar);
     for (final (section, heading) in const [
       ('主页', '主页'),
+      ('漫画', '漫画'),
+      ('画集', '画集'),
+      ('轻小说', '轻小说'),
       ('媒体库', '媒体库'),
-      ('全部', '全部'),
       ('欲读清单', '欲读清单'),
-      ('已下载', '已下载'),
-      ('本地导入', '本地导入'),
+      ('已下载', '文件'),
+      ('本地导入', '文件'),
       ('题材标签', '题材标签'),
       ('阅读统计', '阅读统计'),
       ('笔记', '笔记工作区'),
       ('网盘来源', '网盘来源'),
       ('设置', '设置'),
     ]) {
-      final row = find.descendant(of: sidebar, matching: find.text(section));
-      _expectWindowsFont(tester, row);
-      await tester.ensureVisible(row);
-      await tester.tap(row);
+      if (librarySidebarItem(section).evaluate().isNotEmpty) {
+        _expectWindowsFont(
+          tester,
+          find.descendant(of: sidebar, matching: find.text(section)),
+        );
+      }
+      await tapLibraryDestination(tester, section);
       await tester.pumpAndSettle();
       final title = find.byKey(const ValueKey('library-window-title'));
       expect(tester.widget<Text>(title).data, heading);
       _expectWindowsFont(tester, title);
+      if (heading == '文件') {
+        _expectWindowsFont(tester, find.text(section));
+      }
       if (section == '笔记') {
         _expectWindowsFont(tester, find.text(noteTitle).first);
       }

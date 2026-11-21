@@ -330,6 +330,7 @@ class CNPosterCard extends StatefulWidget {
     this.subtitle,
     this.metadata,
     this.alignMetadata = false,
+    this.titleMaxLines = 2,
     this.showTitle = true,
     this.revealTitleOnCover = false,
     this.cover,
@@ -343,6 +344,7 @@ class CNPosterCard extends StatefulWidget {
     this.placeholderSeed,
   });
   final bool alignMetadata;
+  final int titleMaxLines;
   final bool showTitle;
   final bool revealTitleOnCover;
   final String title;
@@ -403,7 +405,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
                           ),
                           child: Text(
                             widget.title,
-                            maxLines: 2,
+                            maxLines: widget.titleMaxLines,
                             overflow: TextOverflow.ellipsis,
                             style: titleStyle.copyWith(color: Colors.white),
                           ),
@@ -450,6 +452,12 @@ class _CNPosterCardState extends State<CNPosterCard> {
       fontWeight: FontWeight.w500,
       color: CNPalette.of(context).textPrimary,
     );
+    final title = Text(
+      card.title,
+      maxLines: card.titleMaxLines,
+      overflow: TextOverflow.ellipsis,
+      style: titleStyle,
+    );
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -466,14 +474,17 @@ class _CNPosterCardState extends State<CNPosterCard> {
           const SizedBox(height: 9),
           SizedBox(
             height: card.alignMetadata
-                ? MediaQuery.textScalerOf(context).scale(12) * 1.35 * 2
+                ? MediaQuery.textScalerOf(context).scale(12) *
+                      1.35 *
+                      card.titleMaxLines
                 : null,
-            child: Text(
-              card.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: titleStyle,
-            ),
+            child: card.titleMaxLines == 1
+                ? Tooltip(
+                    message: card.title,
+                    excludeFromSemantics: true,
+                    child: title,
+                  )
+                : title,
           ),
         ],
         if (card.metadata case final metadata?) ...[

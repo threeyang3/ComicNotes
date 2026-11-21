@@ -15,6 +15,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
 import 'offline_lifecycle_test.dart' show driveWork;
 import 'offline_replica_test.dart'
     show OfflineFixture, queueForFixture, queuedState;
@@ -60,7 +61,7 @@ void main() {
     expect(fixture.catalog.entries, hasLength(1));
     expect(fixture.identity(), before);
     expect(fixture.remote.opens, remoteOpens);
-    await _goShelf(tester, '全部');
+    await _goShelf(tester, '漫画');
     expect(_visibleFiles(tester), [fixture.entry.document.id]);
     await tester.longPress(find.byType(CNPosterCard));
     await tester.pumpAndSettle();
@@ -129,7 +130,7 @@ void main() {
       expect(find.byType(SingleBookView), findsNothing);
       expect(fixture.identity(), before);
       expect(fixture.remote.opens, remoteOpens);
-      await _goShelf(tester, '全部');
+      await _goShelf(tester, '漫画');
       expect(_visibleFiles(tester), [fixture.entry.document.id]);
       expect(
         SqliteAnnotationStore(
@@ -260,7 +261,7 @@ void main() {
     final queue = queueForFixture(fixture);
     addTearDown(queue.dispose);
     await _mount(tester, fixture, downloadQueue: queue);
-    await _goShelf(tester, '全部');
+    await _goShelf(tester, '漫画');
     await tester.tap(find.byType(CNPosterCard));
     await tester.pumpAndSettle();
 
@@ -355,11 +356,11 @@ Future<void> _mount(
 }
 
 Future<void> _goShelf(WidgetTester tester, String label) async {
-  final item = find.byWidgetPredicate(
-    (widget) => widget is CNSidebarItem && widget.label == label,
-  );
-  await tester.ensureVisible(item);
-  await tester.tap(item);
+  if (label == '漫画') {
+    await tapLibraryManagement(tester);
+  } else {
+    await tapLibraryDestination(tester, label);
+  }
   await tester.pumpAndSettle();
 }
 

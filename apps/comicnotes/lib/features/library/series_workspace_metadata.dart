@@ -94,12 +94,13 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                         child: const Text('查看作者作品'),
                       ),
               ),
-              _MetadataField(
-                label: '连载状态',
-                value: series.publicationStatus == PublicationStatus.unknown
-                    ? null
-                    : series.publicationStatus.label,
-              ),
+              if (widget.summary.hasPublicationStatus)
+                _MetadataField(
+                  label: '连载状态',
+                  value: series.publicationStatus == PublicationStatus.unknown
+                      ? null
+                      : series.publicationStatus.label,
+                ),
               _MetadataField(
                 label: '简介',
                 value: series.description,
@@ -180,24 +181,27 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                         seriesId: series.id.value,
                         appPreferences: widget.appPreferences,
                       ),
-                      const SizedBox(height: 12),
-                      SeriesPublicationReferenceDetails(
-                        model: model,
-                        seriesId: series.id.value,
-                      ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          key: const ValueKey('series-metadata-publication'),
-                          onPressed: () => showSeriesPublicationReferenceDialog(
-                            context,
-                            model: model,
-                            seriesId: series.id.value,
-                          ),
-                          icon: const Icon(CupertinoIcons.book, size: 17),
-                          label: const Text('出版参考'),
+                      if (widget.summary.hasPublicationStatus) ...[
+                        const SizedBox(height: 12),
+                        SeriesPublicationReferenceDetails(
+                          model: model,
+                          seriesId: series.id.value,
                         ),
-                      ),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            key: const ValueKey('series-metadata-publication'),
+                            onPressed: () =>
+                                showSeriesPublicationReferenceDialog(
+                                  context,
+                                  model: model,
+                                  seriesId: series.id.value,
+                                ),
+                            icon: const Icon(CupertinoIcons.book, size: 17),
+                            label: const Text('出版参考'),
+                          ),
+                        ),
+                      ],
                     ] else
                       ?widget.relatedLinks,
                     if (widget.sourceActions case final actions?) ...[

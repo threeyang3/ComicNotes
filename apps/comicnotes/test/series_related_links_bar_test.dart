@@ -17,6 +17,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 const _series = SeriesId('c3-series');
 const _firstUrl = 'https://example.invalid/work/%2f?edition=TW%2fHK#part-2';
 const _secondUrl = 'https://example.invalid/work/2?edition=deluxe#volume';
@@ -107,7 +109,7 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: catalog, buildSeriesRelatedLinks: bar),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('切换到列表视图'));
     await tester.pumpAndSettle();
@@ -196,7 +198,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('书签测试系列').first);
     await tester.pumpAndSettle();

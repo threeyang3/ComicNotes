@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('library and detail menus copy stable links without reading', (
     tester,
@@ -69,7 +71,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     final card = find.byType(CNPosterCard);
     expect(card, findsOneWidget);
@@ -163,7 +165,7 @@ void main() {
         ),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(ValueKey(series.id.value)));
       await tester.pumpAndSettle();

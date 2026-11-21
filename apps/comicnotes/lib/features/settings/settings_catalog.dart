@@ -102,6 +102,26 @@ class SettingsSection {
 
 final settingsSections = <SettingsSection>[
   SettingsSection(
+    'librarySections',
+    SettingsCategory.general,
+    '书库分区显示',
+    [
+      SettingsItem(
+        'showArtbookSection',
+        '显示画集分区',
+        'photo.on.rectangle',
+        SettingsControl.toggle,
+      ),
+      SettingsItem(
+        'showLightNovelSection',
+        '显示轻小说分区',
+        'book.fill',
+        SettingsControl.toggle,
+      ),
+    ],
+    description: '关闭后会隐藏侧栏分区入口，以及主页、媒体库和欲读清单中的同类作品。书籍、笔记和进度会保留，可随时在这里重新显示。',
+  ),
+  SettingsSection(
     'optionalModules',
     SettingsCategory.general,
     '可选模块',
@@ -111,7 +131,7 @@ final settingsSections = <SettingsSection>[
         '轻小说模块',
         'text.book.closed',
         SettingsControl.action,
-        detail: '启用系列与卷册书架、译本信息、文字摘录和段落笔记。',
+        detail: '配置轻小说的卷册管理、译本信息、文字摘录和段落笔记。',
         button: '管理模块…',
       ),
     ],
@@ -151,7 +171,7 @@ final settingsSections = <SettingsSection>[
         '液态玻璃',
         'rectangle.on.rectangle',
         SettingsControl.toggle,
-        detail: '为支持的工具栏和阅读控件使用系统液态玻璃。',
+        detail: '在支持的系统上，为漫画阅读留白和界面控件使用液态玻璃。',
       ),
       SettingsItem(
         'startupPage',
@@ -720,6 +740,8 @@ class SettingsMutations {
       'skin' => preferences.skin.name,
       'liquidGlass' => preferences.liquidGlass,
       'sidebarIconsOnly' => preferences.sidebarIconsOnly,
+      'showArtbookSection' => preferences.showArtbookSection,
+      'showLightNovelSection' => preferences.showLightNovelSection,
       'readerControlsAutoHideSeconds' =>
         preferences.readerControlsAutoHideSeconds,
       'volumeReadingStyle' => preferences.volumeReadingStyle.name,
@@ -807,6 +829,10 @@ class SettingsMutations {
         app.setLiquidGlass(normalized as bool);
       case 'sidebarIconsOnly':
         app.setSidebarIconsOnly(normalized as bool);
+      case 'showArtbookSection':
+        app.setShowArtbookSection(normalized as bool);
+      case 'showLightNovelSection':
+        app.setShowLightNovelSection(normalized as bool);
       case 'readerControlsAutoHideSeconds':
         app.setReaderControlsAutoHideSeconds(int.parse(normalized as String));
       case 'volumeReadingStyle':

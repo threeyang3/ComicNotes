@@ -18,6 +18,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   test('volume labels only append distinct titles for the same volume', () {
     const seriesId = SeriesId('test-series');
@@ -115,7 +117,7 @@ void main() {
           selectCbzPath: () async => source.path,
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
 
       await _chooseLocalFileImport(tester);
@@ -265,7 +267,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await _chooseLocalFileImport(tester);
       await _pumpUntil(

@@ -87,7 +87,23 @@ Future<LibraryFilterSelection?> showLibraryFilters(
   required List<LibraryFilterColumn> columns,
   required List<LibraryTableFilter> filters,
   LibraryListColumn? initialColumn,
+  bool showPublicationStatus = true,
 }) {
+  if (!showPublicationStatus) {
+    initialQuick = (
+      reading: initialQuick.reading,
+      publication: LibraryPublicationFilter.all,
+      author: initialQuick.author,
+    );
+    columns = [
+      for (final field in columns)
+        if (field.column != LibraryListColumn.publicationStatus) field,
+    ];
+    filters = [
+      for (final filter in filters)
+        if (filter.column != LibraryListColumn.publicationStatus) filter,
+    ];
+  }
   var quick = initialQuick;
   LibraryTableFilter draft(LibraryListColumn column) => LibraryTableFilter._(
     column,
@@ -118,6 +134,7 @@ Future<LibraryFilterSelection?> showLibraryFilters(
               _QuickFilterPresets(
                 filters: quick,
                 authors: authors,
+                showPublicationStatus: showPublicationStatus,
                 onChanged: (value) => refresh(() => quick = value),
               ),
               if (columns.isNotEmpty) ...[
@@ -206,11 +223,13 @@ class _QuickFilterPresets extends StatelessWidget {
   const _QuickFilterPresets({
     required this.filters,
     required this.authors,
+    required this.showPublicationStatus,
     required this.onChanged,
   });
 
   final LibraryQuickFilters filters;
   final List<LibraryAuthorOption> authors;
+  final bool showPublicationStatus;
   final ValueChanged<LibraryQuickFilters> onChanged;
 
   @override
@@ -268,19 +287,20 @@ class _QuickFilterPresets extends StatelessWidget {
               )),
             ),
         ]),
-        row('连载状态', [
-          for (final value in LibraryPublicationFilter.values)
-            _PresetChip(
-              key: ValueKey('publication-preset-${value.name}'),
-              label: value.label,
-              selected: filters.publication == value,
-              onPressed: () => onChanged((
-                reading: filters.reading,
-                publication: value,
-                author: filters.author,
-              )),
-            ),
-        ]),
+        if (showPublicationStatus)
+          row('连载状态', [
+            for (final value in LibraryPublicationFilter.values)
+              _PresetChip(
+                key: ValueKey('publication-preset-${value.name}'),
+                label: value.label,
+                selected: filters.publication == value,
+                onPressed: () => onChanged((
+                  reading: filters.reading,
+                  publication: value,
+                  author: filters.author,
+                )),
+              ),
+          ]),
         row('作者', [
           _PresetChip(
             key: const ValueKey('author-preset-all'),

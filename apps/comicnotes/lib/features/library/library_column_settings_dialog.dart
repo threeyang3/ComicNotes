@@ -17,18 +17,26 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
   required Set<String>? initialColumns,
   required Map<String, LibraryColumnStyle> initialStyles,
   required List<String> initialOrder,
+  bool showPublicationStatus = true,
 }) {
-  final defaults = singleBooks
+  final allColumns = singleBooks
       ? LibraryListColumn.singleBook
       : LibraryListColumn.series;
-  final columns = LibraryListColumn.ordered(defaults, initialOrder);
+  final defaults = [
+    for (final column in allColumns)
+      if (showPublicationStatus ||
+          column != LibraryListColumn.publicationStatus)
+        column,
+  ];
+  final initialSlots = LibraryListColumn.ordered(allColumns, initialOrder);
+  final columns = initialSlots.where(defaults.contains).toList();
   String columnLabel(LibraryListColumn column) =>
       singleBooks ? column.label : column.seriesLabel;
   final titleLabel = singleBooks ? '书名' : '作品';
   final selected =
       initialColumns?.toSet() ??
       {
-        for (final column in columns)
+        for (final column in allColumns)
           if (column.showAutomatically) column.name,
       };
   final styles = Map<String, LibraryColumnStyle>.of(initialStyles);
@@ -64,11 +72,18 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
           ),
         );
 
-        void apply({required bool auto}) => Navigator.pop(context, (
-          columns: auto ? null : selected,
-          styles: styles,
-          order: [for (final column in columns) column.name],
-        ));
+        void apply({required bool auto}) {
+          // Preserve the slot of the comic column while editing artbook columns.
+          var index = 0;
+          Navigator.pop(context, (
+            columns: auto ? null : selected,
+            styles: styles,
+            order: [
+              for (final slot in initialSlots)
+                defaults.contains(slot) ? columns[index++].name : slot.name,
+            ],
+          ));
+        }
 
         final palette = CNPalette.of(context);
         final enabled = automatic
@@ -79,7 +94,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
           selected
             ..clear()
             ..addAll(
-              defaults
+              allColumns
                   .where((column) => column.showAutomatically)
                   .map((column) => column.name),
             );

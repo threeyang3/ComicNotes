@@ -21,6 +21,7 @@ import 'series_resource_overview_panel.dart';
 import 'series_volume_actions.dart';
 import 'series_volume_groups.dart';
 import 'publication_section.dart';
+import 'publication_status.dart';
 import 'series_volume_editions.dart';
 import 'series_reading_editions.dart';
 import 'series_volume_selection.dart';
@@ -322,16 +323,18 @@ class SeriesDetailScreen extends StatelessWidget {
           showCoverActions,
         ).item(menuContext),
       if (discovery case final model?) ...[
-        LibraryMenuCommand(
-          '出版参考…',
-          CupertinoIcons.book,
-          () => showSeriesPublicationReferenceDialog(
-            context,
-            model: model,
-            seriesId: summary.series.id.value,
-          ),
-        ).item(menuContext),
-        const PopupMenuDivider(),
+        if (summary.hasPublicationStatus) ...[
+          LibraryMenuCommand(
+            '出版参考…',
+            CupertinoIcons.book,
+            () => showSeriesPublicationReferenceDialog(
+              context,
+              model: model,
+              seriesId: summary.series.id.value,
+            ),
+          ).item(menuContext),
+          const PopupMenuDivider(),
+        ],
         for (final action in SeriesMetadataAction.available(
           model,
           summary.series.id.value,
@@ -615,6 +618,14 @@ class SeriesDetailScreen extends StatelessWidget {
       final documents = [...?sections[section]]
         ..sort((a, b) => compareSeriesVolumes(sort, a, b));
       final showSections = sections.length > 1;
+      final sectionSelector = showSections
+          ? _publicationSectionSelector(
+              context,
+              sections: sections.keys,
+              selected: section!,
+              onSelected: selectSection,
+            )
+          : null;
       final showReadingEditions =
           readingHome &&
           (section == null || section == PublicationSection.main);
@@ -746,6 +757,7 @@ class SeriesDetailScreen extends StatelessWidget {
                     readingHome: readingHome,
                     section: section,
                     showSections: showSections,
+                    publicationSections: readingHome ? sectionSelector : null,
                     showReadingEditions: showReadingEditions,
                     readingEditions: readingEditions,
                     readingEdition: readingEdition,
@@ -755,13 +767,14 @@ class SeriesDetailScreen extends StatelessWidget {
                         : () => onSelected(SeriesWorkspacePage.resources),
                   ),
                 ),
-                if (showSections)
+                if (!readingHome && sectionSelector != null)
                   SliverToBoxAdapter(
-                    child: _publicationSectionSelector(
-                      context,
-                      sections: sections.keys,
-                      selected: section!,
-                      onSelected: selectSection,
+                    child: Padding(
+                      padding: const EdgeInsets.only(
+                        top: CNSpace.xs,
+                        bottom: CNSpace.md,
+                      ),
+                      child: sectionSelector,
                     ),
                   ),
                 if (documents.isEmpty)
@@ -1337,37 +1350,34 @@ class SeriesDetailScreen extends StatelessWidget {
     required ValueChanged<PublicationSection> onSelected,
   }) {
     final touch = CNTheme.usesTouchLayout(context);
-    return Padding(
-      padding: const EdgeInsets.only(top: CNSpace.xs, bottom: CNSpace.md),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        primary: false,
-        child: CNSegmentedButton<PublicationSection>(
-          key: const ValueKey('series-publication-sections'),
-          selected: {selected},
-          showSelectedIcon: false,
-          onSelectionChanged: (values) => onSelected(values.single),
-          segments: [
-            for (final section in PublicationSection.values)
-              if (sections.contains(section))
-                ButtonSegment(
-                  value: section,
-                  label: ConstrainedBox(
-                    key: ValueKey('series-publication-section-${section.name}'),
-                    constraints: BoxConstraints(
-                      minWidth: touch ? 32 : 24,
-                      minHeight: touch ? 34 : 22,
-                    ),
-                    child: Align(
-                      alignment: Alignment.center,
-                      widthFactor: 1,
-                      heightFactor: 1,
-                      child: Text(section.label, maxLines: 1),
-                    ),
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      primary: false,
+      child: CNSegmentedButton<PublicationSection>(
+        key: const ValueKey('series-publication-sections'),
+        selected: {selected},
+        showSelectedIcon: false,
+        onSelectionChanged: (values) => onSelected(values.single),
+        segments: [
+          for (final section in PublicationSection.values)
+            if (sections.contains(section))
+              ButtonSegment(
+                value: section,
+                label: ConstrainedBox(
+                  key: ValueKey('series-publication-section-${section.name}'),
+                  constraints: BoxConstraints(
+                    minWidth: touch ? 32 : 24,
+                    minHeight: touch ? 34 : 22,
+                  ),
+                  child: Align(
+                    alignment: Alignment.center,
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text(section.label, maxLines: 1),
                   ),
                 ),
-          ],
-        ),
+              ),
+        ],
       ),
     );
   }
@@ -1684,6 +1694,7 @@ class SeriesDetailScreen extends StatelessWidget {
     required PublicationSection? section,
     required bool showSections,
     required bool showReadingEditions,
+    Widget? publicationSections,
     List<SeriesReadingEdition> readingEditions = const [],
     SeriesReadingEdition? readingEdition,
     String? preferredReadingEdition,
@@ -1725,7 +1736,6 @@ class SeriesDetailScreen extends StatelessWidget {
     );
 
     if (readingHome) {
-      final range = [if (groups.length > 1) groups[activeGroup].label];
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Column(
@@ -1733,28 +1743,53 @@ class SeriesDetailScreen extends StatelessWidget {
           children: [
             Row(
               children: [
-                heading,
-                const SizedBox(width: 8),
-                if (showReadingEditions)
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: SeriesReadingEditionMenu(
-                        editions: readingEditions,
-                        selected: readingEdition,
-                        preferredKey: preferredReadingEdition,
-                        onChanged: (key) => _saveDisplaySetting(
-                          context,
-                          () => appPreferences.setSeriesReadingEdition(
-                            summary.series.id.value,
-                            key,
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      heading,
+                      ?publicationSections,
+                      if (showReadingEditions)
+                        SeriesReadingEditionMenu(
+                          editions: readingEditions,
+                          selected: readingEdition,
+                          preferredKey: preferredReadingEdition,
+                          onChanged: (key) => _saveDisplaySetting(
+                            context,
+                            () => appPreferences.setSeriesReadingEdition(
+                              summary.series.id.value,
+                              key,
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  )
-                else
-                  const Spacer(),
+                      if (groups.length > 1)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 4,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                groups[activeGroup].label,
+                                key: const ValueKey(
+                                  'series-cinematic-page-range',
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: CNTypography.caption.copyWith(
+                                  color: palette.textSecondary,
+                                ),
+                              ),
+                            ),
+                            if (showSections ||
+                                section != PublicationSection.main)
+                              groupMenu(),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
                 if (onManageResources != null)
                   TextButton(
                     onPressed: onManageResources,
@@ -1767,23 +1802,6 @@ class SeriesDetailScreen extends StatelessWidget {
                   ),
               ],
             ),
-            if (range.isNotEmpty)
-              Wrap(
-                spacing: 10,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    range.join(' · '),
-                    key: const ValueKey('series-cinematic-page-range'),
-                    style: CNTypography.caption.copyWith(
-                      color: palette.textSecondary,
-                    ),
-                  ),
-                  if (showSections || section != PublicationSection.main)
-                    groupMenu(),
-                ],
-              ),
             if (showReadingEditions &&
                 preferredReadingEdition != null &&
                 readingEdition?.key != preferredReadingEdition)

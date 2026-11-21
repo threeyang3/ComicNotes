@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
+import 'package:comicnotes/features/library/library_columns.dart';
 import 'package:comicnotes/features/library/library_table.dart';
 import 'package:comicnotes/features/library/publication_status.dart';
 import 'package:comicnotes/features/library/series_editor.dart';
@@ -14,6 +15,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
+
+import 'fixtures/library_navigation.dart';
 
 void main() {
   test('online publication status updates until the user changes it', () {
@@ -83,7 +86,7 @@ void main() {
       app.setShowPublicationStatusOnCovers(false);
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       expect(find.byType(PublicationStatusBadge), findsNothing);
       await tester.tap(find.byTooltip('切换到单本'));
@@ -191,6 +194,131 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
+  testWidgets(
+    'the artbook section hides legacy serialization status across views and edits',
+    (tester) async {
+      _setViewSize(tester);
+      final artbook = Series(
+        id: const SeriesId('album'),
+        title: '潮声画集',
+        publicationStatus: PublicationStatus.completed,
+      );
+      final mixed = Series(
+        id: const SeriesId('mixed'),
+        title: '山海来信',
+        publicationStatus: PublicationStatus.ongoing,
+      );
+      final catalog = MemoryLibraryCatalog([
+        _entry(artbook, 'album', type: PublicationType.artbook, title: '潮声画集'),
+        _entry(mixed, 'main'),
+        _entry(mixed, 'art', type: PublicationType.artbook, title: '山海画稿'),
+      ]);
+      final app = AppPreferencesStore()
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(app.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: app),
+      );
+      await tester.pumpAndSettle();
+
+      await tapLibrarySidebar(tester, '画集');
+      await tester.pumpAndSettle();
+      expect(find.byType(CNPosterCard), findsNWidgets(2));
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('media-toggle-filters')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('media-filter-popover')),
+        findsOneWidget,
+      );
+      expect(find.text('连载'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('media-toggle-filters')));
+      await tester.pumpAndSettle();
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
+      expect(find.byType(CNPosterCard), findsNWidgets(2));
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) => widget is CNPosterCard && widget.title == '山海画稿',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      await tester.tap(
+        find.byKey(const ValueKey('series-workspace-page-metadata')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('本机资料'), findsOneWidget);
+      expect(find.text('连载状态'), findsNothing);
+      await tester.tap(find.text('编辑资料'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('series-publication-status')),
+        findsNothing,
+      );
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        catalog.findSeries(mixed.id)?.publicationStatus,
+        PublicationStatus.ongoing,
+      );
+
+      Navigator.of(tester.element(find.text('本机资料'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换到列表视图'));
+      await tester.pumpAndSettle();
+      final seriesTable = tester.widget<LibraryTable<SeriesSummary>>(
+        find.byType(LibraryTable<SeriesSummary>),
+      );
+      expect(
+        seriesTable.columns.map((column) => column.column),
+        isNot(contains(LibraryListColumn.publicationStatus)),
+      );
+      await tester.tap(find.byTooltip('栏目'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('library-column-visible-publicationStatus')),
+        findsNothing,
+      );
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('切换到单本'));
+      await tester.pumpAndSettle();
+      final bookTable = tester.widget<LibraryTable<LibraryEntry>>(
+        find.byType(LibraryTable<LibraryEntry>),
+      );
+      expect(
+        bookTable.columns.map((column) => column.column),
+        isNot(contains(LibraryListColumn.publicationStatus)),
+      );
+      await tester.tap(find.byKey(const ValueKey('library-table-filters')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('publication-preset-all')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('reading-preset-all')), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+
+      await tapLibraryManagement(tester);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('library-table-filters')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('publication-preset-ongoing')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   for (final singleBooks in [false, true]) {
     testWidgets(
       '${singleBooks ? 'single-book' : 'series'} view combines publication and reading filters',
@@ -214,7 +342,7 @@ void main() {
           _entry(unknown, 'unknown-read', read: true),
         ]);
         await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-        await tester.tap(find.text('全部').first);
+        await tapLibraryManagement(tester);
         await tester.pumpAndSettle();
         if (singleBooks) {
           await tester.tap(find.byTooltip('切换到单本'));
@@ -266,12 +394,15 @@ LibraryEntry _entry(
   String id, {
   int number = 1,
   bool read = false,
+  PublicationType type = PublicationType.volume,
+  String? title,
 }) => LibraryEntry(
   series: series,
   publication: Publication(
     id: PublicationId(id),
     seriesId: series.id,
-    title: '第 $number 卷',
+    title: title ?? '第 $number 卷',
+    type: type,
     number: number,
   ),
   document: Document(

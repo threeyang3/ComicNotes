@@ -1,9 +1,12 @@
 import 'package:comicnotes/features/covers/comic_cover.dart';
+import 'package:comicnotes/features/library/media_library_filter.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
+import 'package:comicnotes/features/library/media_library_view_state.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -43,13 +46,19 @@ Widget _app(
   AppPreferences preferences = const AppPreferences(),
   ValueChanged<LibraryEntry>? onRead,
   ValueChanged<SeriesSummary>? onDetails,
+  ValueChanged<SeriesSummary>? onToggleWantToRead,
   Set<SeriesId> wanted = const {},
   bool dark = false,
   double scale = 1,
+  TargetPlatform platform = TargetPlatform.macOS,
+  String title = '媒体库',
+  Widget? emptyState,
+  List<Widget> extraActions = const [],
+  bool showWantedCategory = true,
+  MediaLibraryViewState? viewState,
+  MediaLibraryLayoutBuilder? desktopLayout,
 }) => MaterialApp(
-  theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
-    platform: TargetPlatform.macOS,
-  ),
+  theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(platform: platform),
   home: MediaQuery(
     data: MediaQueryData(textScaler: TextScaler.linear(scale)),
     child: Scaffold(
@@ -57,6 +66,10 @@ Widget _app(
         key: const ValueKey('media-library'),
         series: series,
         wantToRead: wanted,
+        title: title,
+        emptyState: emptyState,
+        extraActions: extraActions,
+        showWantedCategory: showWantedCategory,
         metadataFor: metadataFor,
         personalRatingFor: personalRatingFor,
         personalTagsFor: personalTagsFor,
@@ -64,7 +77,9 @@ Widget _app(
         preferences: preferences,
         onRead: onRead,
         onShowSeries: onDetails ?? (_) {},
-        onToggleWantToRead: (_) {},
+        onToggleWantToRead: onToggleWantToRead,
+        viewState: viewState,
+        desktopLayout: desktopLayout,
       ),
     ),
   ),
@@ -80,6 +95,179 @@ void _size(WidgetTester tester, Size size) {
 Finder _key(String key) => find.byKey(ValueKey(key));
 
 void main() {
+  testWidgets('scoped empty state is reserved for an empty collection', (
+    tester,
+  ) async {
+    _size(tester, const Size(850, 650));
+    final view = MediaLibraryViewState(
+      filter: const MediaLibraryFilter(category: MediaLibraryCategory.wanted),
+    );
+    var actionsPressed = 0;
+    Future<void> mount(
+      List<SeriesSummary> series, {
+      MediaLibraryLayoutBuilder? desktop,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          series,
+          title: '欲读清单',
+          emptyState: const Text('尚未收藏'),
+          extraActions: [
+            TextButton(
+              onPressed: () => actionsPressed++,
+              child: const Text('更多选择'),
+            ),
+          ],
+          showWantedCategory: false,
+          viewState: view,
+          desktopLayout: desktop,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final scope = summarizeSeries([_entry('A')]);
+    await mount(scope);
+    expect(find.text('欲读清单'), findsOneWidget);
+    expect(_key('media-category-wanted'), findsNothing);
+    expect(_key('media-poster-A'), findsOneWidget);
+    await tester.tap(find.text('更多选择'));
+    expect(actionsPressed, 1);
+
+    await tester.enterText(_key('media-search'), '另一部作品');
+    await tester.pumpAndSettle();
+    expect(find.text('没有符合条件的作品'), findsOneWidget);
+    expect(find.text('尚未收藏'), findsNothing);
+
+    await mount(
+      [],
+      desktop: (content, actions, _) => Column(
+        children: [
+          actions,
+          Expanded(child: content),
+        ],
+      ),
+    );
+    expect(find.text('尚未收藏'), findsOneWidget);
+    expect(find.text('没有符合条件的作品'), findsNothing);
+    await tester.tap(find.text('更多选择'));
+    expect(actionsPressed, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    testWidgets('posters can be bookmarked directly on $platform', (
+      tester,
+    ) async {
+      _size(tester, const Size(340, 640));
+      final scope = summarizeSeries([_entry('A')]);
+      final id = scope.single.series.id;
+      var toggles = 0, details = 0, reads = 0;
+      Future<void> mount({
+        required bool wanted,
+        bool showBookmark = true,
+        bool interactive = true,
+      }) async {
+        await tester.pumpWidget(
+          _app(
+            scope,
+            platform: platform,
+            wanted: {if (wanted) id},
+            preferences: AppPreferences(
+              hiddenMediaLibraryCardFields: {
+                if (!showBookmark) MediaLibraryCardField.wantToReadBookmark,
+              },
+            ),
+            onDetails: (_) => details++,
+            onRead: (_) => reads++,
+            onToggleWantToRead: interactive
+                ? (selected) {
+                    expect(selected.series.id, id);
+                    toggles++;
+                  }
+                : null,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final bookmark = _key('media-wanted-A');
+      await mount(wanted: false);
+      final cover = find.byType(ComicCover);
+      final button = tester.widget<IconButton>(bookmark);
+      expect(button.tooltip, '加入欲读清单');
+      expect((button.icon as Icon).size, 14);
+      expect(
+        button.style?.backgroundColor?.resolve({}) ?? Colors.transparent,
+        Colors.transparent,
+      );
+      final coverBounds = tester.getRect(cover);
+      final bookmarkBounds = tester.getRect(bookmark);
+      expect(bookmarkBounds.top - coverBounds.top, inInclusiveRange(0, 12));
+      expect(coverBounds.right - bookmarkBounds.right, inInclusiveRange(0, 12));
+      final glyph = tester.getRect(
+        find.descendant(
+          of: bookmark,
+          matching: find.byIcon(CupertinoIcons.bookmark),
+        ),
+      );
+      expect(glyph.top - coverBounds.top, closeTo(8, .5));
+      expect(coverBounds.right - glyph.right, closeTo(8, .5));
+      expect(
+        tester.getSize(bookmark).shortestSide,
+        greaterThanOrEqualTo(platform == TargetPlatform.iOS ? 44 : 32),
+      );
+      await tester.tap(bookmark);
+      await tester.pumpAndSettle();
+      expect(toggles, 1);
+      expect(details, 0);
+      expect(reads, 0);
+
+      await mount(wanted: true);
+      expect(tester.widget<IconButton>(bookmark).tooltip, '移出欲读清单');
+      expect(tester.widget<IconButton>(bookmark).isSelected, isTrue);
+      await tester.tap(bookmark);
+      expect(toggles, 2);
+      expect(details, 0);
+      final read = _key('media-read-A');
+      await tester.ensureVisible(read);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(read).shortestSide,
+        greaterThanOrEqualTo(platform == TargetPlatform.iOS ? 44 : 28),
+      );
+      await tester.tap(read.hitTestable());
+      expect(reads, 1);
+
+      await mount(wanted: true, showBookmark: false);
+      expect(bookmark, findsNothing);
+      await tester.ensureVisible(cover);
+      await tester.pumpAndSettle();
+      if (platform == TargetPlatform.macOS) {
+        await tester.tap(
+          cover,
+          buttons: kSecondaryMouseButton,
+          kind: PointerDeviceKind.mouse,
+        );
+      } else {
+        await tester.longPress(cover);
+      }
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移出欲读清单'));
+      await tester.pumpAndSettle();
+      expect(toggles, 3);
+      expect(details, 0);
+      expect(reads, 1);
+
+      final savedMark = find.byIcon(CupertinoIcons.bookmark_fill);
+      await mount(wanted: true, interactive: false);
+      expect(savedMark, findsOneWidget);
+      await mount(wanted: true, interactive: false, showBookmark: false);
+      expect(savedMark, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'fresh summary lists and local filters reuse metadata until its revision changes',
     (tester) async {

@@ -43,7 +43,7 @@ void main() {
       final accountKey = fixture.accountKey;
       Future<void> tap(String label) => _tap(tester, label);
 
-      await tap('全部');
+      await tap('漫画');
       await tap('已移动的漫画');
       await tap('继续阅读');
       expect(find.text('找不到百度网盘原文件'), findsOneWidget);
@@ -142,7 +142,7 @@ void main() {
       };
       await fixture.mount(tester);
 
-      await _tap(tester, '全部');
+      await _tap(tester, '漫画');
       await _tap(tester, '已移动的漫画');
       await _tap(tester, '继续阅读');
 
@@ -195,7 +195,7 @@ void main() {
     final savedProgress = fixture.progressRows();
     await fixture.mount(tester);
 
-    await _tap(tester, '全部');
+    await _tap(tester, '漫画');
     await _tap(tester, '已移动的漫画');
     final volume = find.text('第 1 卷').hitTestable().first;
     final gesture = await tester.startGesture(

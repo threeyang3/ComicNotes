@@ -37,6 +37,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 // These are actual application captures, with an isolated in-memory library.
 // To export them, set MANJIAN_UI_CAPTURE_DIR to a caller-owned temporary folder.
 // Normal test runs create no screenshots or checked-in golden files.
@@ -66,14 +68,15 @@ void main() {
         CNCompactWindowToolbar.available = true;
         addTearDown(() => CNCompactWindowToolbar.available = nativeControls);
         final fixture = await _mount(tester, theme);
+        await _tap(tester, librarySectionManagement);
         final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
         final title = find.byKey(const ValueKey('library-window-title'));
         final search = find.byKey(const ValueKey('library-search-button'));
         final browse = find.byKey(const ValueKey('library-browse-controls'));
-        expect(tester.widget<Text>(title).data, '全部');
+        expect(tester.widget<Text>(title).data, '漫画');
         expect(
           tester.getCenter(search).dx,
-          lessThan(tester.getRect(browse).left),
+          greaterThan(tester.getRect(browse).right),
         );
         await _capture(tester, fixture.boundary, 'all-books-$label.png');
 
@@ -86,6 +89,7 @@ void main() {
           isTrue,
         );
         expect(search.hitTestable(), findsOneWidget);
+        expect(libraryDestination('媒体库').hitTestable(), findsOneWidget);
         expect(find.byTooltip('书库选项').hitTestable(), findsOneWidget);
         await _tap(tester, search);
         expect(
@@ -102,7 +106,8 @@ void main() {
       '$label workspace renders four real pages without opening documents',
       (tester) async {
         final fixture = await _mount(tester, theme);
-        await _tap(tester, find.text('媒体库'));
+        await tapLibraryDestination(tester, '媒体库');
+        await tester.pumpAndSettle();
         await _tap(
           tester,
           find.byKey(const ValueKey('media-poster-preview-0')),
@@ -159,7 +164,8 @@ void main() {
         final originalCover = fixture.catalog
             .findSeries(const SeriesId('preview-0'))!
             .coverUri;
-        await _tap(tester, find.text('媒体库'));
+        await tapLibraryDestination(tester, '媒体库');
+        await tester.pumpAndSettle();
         Future<void> openSeries() async {
           await _tap(
             tester,
@@ -324,7 +330,8 @@ void main() {
       '$label workspace keeps all four pages reachable and within the window',
       (tester) async {
         final fixture = await _mount(tester, theme);
-        await _tap(tester, find.text('媒体库'));
+        await tapLibraryDestination(tester, '媒体库');
+        await tester.pumpAndSettle();
         await _tap(
           tester,
           find.byKey(const ValueKey('media-poster-preview-0')),
@@ -377,7 +384,8 @@ void main() {
           withCustomBackground: true,
           viewport: const Size(1180, 820),
         );
-        await _tap(tester, find.text('媒体库'));
+        await tapLibraryDestination(tester, '媒体库');
+        await tester.pumpAndSettle();
         await _tap(
           tester,
           find.byKey(const ValueKey('media-poster-preview-0')),
@@ -495,7 +503,8 @@ void main() {
         }
         await _capture(tester, fixture.boundary, 'home-$label.png');
 
-        await _tap(tester, find.text('媒体库'));
+        await tapLibraryDestination(tester, '媒体库');
+        await tester.pumpAndSettle();
         expect(find.byType(MediaLibraryScreen), findsOneWidget);
         expect(find.byType(LibraryHome), findsNothing);
         await _tap(tester, find.text('主页'));
@@ -513,7 +522,8 @@ void main() {
     'media library card fields toggle independently from the toolbar',
     (tester) async {
       await _mount(tester, ThemeMode.light);
-      await _tap(tester, find.text('媒体库'));
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
       final display = find.byTooltip('卡片显示');
       final sizes = find.byTooltip('媒体库封面尺寸');
       final actions = find.byKey(const ValueKey('library-window-actions'));
@@ -529,12 +539,27 @@ void main() {
       final details = within(find.text('馆藏 10 卷 · 2026'));
       final title = within(find.text(_mainTitle));
       final progress = within(find.byType(CNProgressBar));
-      final progressText = within(find.textContaining('阅读中 ·'));
+      final progressText = within(find.textContaining('阅读中'));
+      final read = within(find.byKey(const ValueKey('media-read-preview-0')));
+      final bookmark = within(
+        find.byKey(const ValueKey('media-wanted-preview-0')),
+      );
       final rating = within(find.text('9.2'));
       final originalHeight = tester.getSize(tile).height;
       for (final field in [title, details, rating, progress, progressText]) {
         expect(field, findsOneWidget);
       }
+      expect(tester.widget<Text>(title).maxLines, 1);
+      expect(
+        tester.getTopLeft(progressText).dy - tester.getBottomLeft(progress).dy,
+        inInclusiveRange(0.0, 4.0),
+      );
+      expect(
+        tester.getRect(read).left,
+        greaterThanOrEqualTo(tester.getRect(progressText).right),
+      );
+      expect(tester.getSize(read), const Size.square(32));
+      expect(read.hitTestable(), findsOneWidget);
 
       final menu = find.byWidgetPredicate(
         (widget) => widget is PopupMenuButton<MediaLibraryCardField>,
@@ -567,16 +592,13 @@ void main() {
       await toggle(MediaLibraryCardField.readingProgress);
       expect(progress, findsNothing);
       expect(progressText, findsNothing);
+      expect(bookmark.hitTestable(), findsOneWidget);
+      await toggle(MediaLibraryCardField.wantToReadBookmark);
+      expect(bookmark, findsNothing);
       expect(items().map((item) => item.checked), everyElement(isFalse));
       expect(tester.getSize(tile).height, lessThan(originalHeight));
-      expect(
-        tester
-            .widget<IconButton>(
-              within(find.byKey(const ValueKey('media-read-preview-0'))),
-            )
-            .onPressed,
-        isNotNull,
-      );
+      expect(tester.widget<IconButton>(read).onPressed, isNotNull);
+      expect(read.hitTestable(), findsOneWidget);
       final card = within(find.byType(CNPosterCard));
       expect(tester.widget<CNPosterCard>(card).semanticLabel, _mainTitle);
       await _tap(tester, card);
@@ -590,7 +612,8 @@ void main() {
     'light media library renders real filters and poster cards',
     (tester) async {
       final fixture = await _mount(tester, ThemeMode.light);
-      await _tap(tester, find.text('媒体库'));
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
       expect(find.text('12 部作品'), findsOneWidget);
 
@@ -682,7 +705,11 @@ void main() {
       expect(tester.widget<Text>(count).data, '12 部作品');
       expect(tester.widget<TextButton>(clear).onPressed, isNull);
       await _tap(tester, tag);
-      await _tap(tester, search);
+      final inputPoint =
+          tester.getRect(search).centerLeft + const Offset(48, 0);
+      expect(tester.getRect(popover).contains(inputPoint), isFalse);
+      await tester.tapAt(inputPoint);
+      await tester.pumpAndSettle();
       expect(popover, findsNothing);
       expect(tester.testTextInput.isVisible, isTrue);
       expect(tester.widget<Text>(count).data, '5 部作品');

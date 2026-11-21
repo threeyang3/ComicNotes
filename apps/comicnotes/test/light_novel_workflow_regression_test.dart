@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'failed note writes retain the editor draft and retry without losing notes',
@@ -136,7 +138,7 @@ void main() {
       );
       _unmountOnTearDown(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('轻小说').first);
+      await tapLibraryManagement(tester, '轻小说');
       await tester.pumpAndSettle();
       expect(find.text('把轻小说加入书架'), findsOneWidget);
       await tester.runAsync(() => tester.tap(find.text('导入 EPUB')));
@@ -156,6 +158,13 @@ void main() {
       expect(reused.document.fingerprint, first.entry.document.fingerprint);
       expect(reused.replica!.location, originalLocation);
       expect(store.seriesIds, {first.entry.series.id});
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(ValueKey('media-poster-${reused.series.id.value}')),
+        findsOneWidget,
+      );
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
       expect(find.text('1 卷 · 1 个版本'), findsOneWidget);
       expect(find.text('把轻小说加入书架'), findsNothing);
       expect(_epubCopies(managed), hasLength(1));

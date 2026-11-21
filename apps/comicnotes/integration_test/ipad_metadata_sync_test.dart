@@ -87,7 +87,7 @@ void main() {
       await tester.tap(drawer);
       await tester.pumpAndSettle();
     }
-    await tester.tap(find.widgetWithText(CNSidebarItem, '全部').hitTestable());
+    await tester.tap(find.widgetWithText(CNSidebarItem, '漫画').hitTestable());
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(CNPosterCard, metadataTitle));
     await tester.pumpAndSettle();

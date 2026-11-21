@@ -12,7 +12,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart'
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart'
-    show ReaderPreferences;
+    show ReaderLineEnhancement, ReaderPreferences;
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:crypto/crypto.dart';

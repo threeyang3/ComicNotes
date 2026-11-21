@@ -33,6 +33,125 @@ void main() {
       fitModes: true,
     );
   });
+
+  for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
+    testWidgets(
+      'reader canvas keeps one passive glass backdrop on $platform',
+      (tester) async {
+        await _setViewport(tester);
+        final enabled = ValueNotifier(true);
+        final allowed = CNNativeGlass.systemAllowsGlass;
+        final originalAvailable = CNNativeGlass.available;
+        final originalAllowed = allowed.value;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        const window = MethodChannel('comicnotes/reader-window');
+        final backdropRequests = <Map<Object?, Object?>>[];
+        messenger.setMockMethodCallHandler(window, (call) async {
+          expect(call.method, 'setReaderBackdrop');
+          backdropRequests.add(call.arguments as Map<Object?, Object?>);
+          return null;
+        });
+        messenger.setMockMethodCallHandler(
+          SystemChannels.platform_views,
+          (_) async => null,
+        );
+        CNNativeGlass.available = true;
+        allowed.value = true;
+        addTearDown(() {
+          enabled.dispose();
+          allowed.value = originalAllowed;
+          CNNativeGlass.available = originalAvailable;
+          messenger.setMockMethodCallHandler(window, null);
+          messenger.setMockMethodCallHandler(
+            SystemChannels.platform_views,
+            null,
+          );
+        });
+
+        final document = _TestDocument(4, portrait: true);
+        final changes = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.light(),
+            home: ValueListenableBuilder(
+              valueListenable: enabled,
+              builder: (_, value, child) =>
+                  CNLiquidGlassScope(enabled: value, child: child!),
+              child: ComicReaderScreen(
+                document: document,
+                preferences: const ReaderPreferences(direction: 'leftToRight'),
+                onPageChanged: changes.add,
+              ),
+            ),
+          ),
+        );
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+
+        final canvas = find.byKey(const ValueKey('reader-canvas-glass'));
+        final backdrop = _readerCanvasMaterial();
+        final reader = find.byType(PageView);
+        final bounds = tester.getRect(reader);
+        expect(backdrop, findsOneWidget);
+        expect(tester.getRect(backdrop), bounds);
+        final element = tester.element(backdrop);
+        await tester.tapAt(
+          Offset(bounds.left + bounds.width * .76, bounds.center.dy),
+          kind: platform == TargetPlatform.macOS
+              ? PointerDeviceKind.mouse
+              : PointerDeviceKind.touch,
+        );
+        await tester.pumpAndSettle();
+        expect(changes.last, 1);
+        expect(tester.element(backdrop), same(element));
+
+        allowed.value = false;
+        await tester.pumpAndSettle();
+        expect(backdrop, findsNothing);
+        expect(tester.getRect(reader), bounds);
+        final canvasWidget = tester.widget(canvas);
+        expect(switch (canvasWidget) {
+          ColoredBox(:final color) => color,
+          CNLiquidGlass(:final fallbackDecoration) => fallbackDecoration?.color,
+          _ => null,
+        }, const Color(0xffe9e9e7));
+        await tester.tapAt(
+          Offset(bounds.left + bounds.width * .94, bounds.center.dy),
+          kind: platform == TargetPlatform.macOS
+              ? PointerDeviceKind.mouse
+              : PointerDeviceKind.touch,
+        );
+        await tester.pumpAndSettle();
+        expect(changes.last, 2);
+
+        enabled.value = false;
+        allowed.value = true;
+        await tester.pumpAndSettle();
+        expect(backdrop, findsNothing);
+        enabled.value = true;
+        await tester.pumpAndSettle();
+        expect(backdrop, findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        if (platform == TargetPlatform.macOS) {
+          expect(backdropRequests.map((request) => request['active']), [
+            true,
+            false,
+            true,
+            false,
+          ]);
+          expect(
+            backdropRequests.map((request) => request['owner']).toSet(),
+            hasLength(1),
+          );
+        } else {
+          expect(backdropRequests, isEmpty);
+        }
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
+
   for (final (kind, label) in [
     (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
     (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
@@ -916,6 +1035,111 @@ void main() {
     );
   }
 
+  for (final rtl in [false, true]) {
+    testWidgets(
+      'Mac trackpad uses complete native motion without a second turn ($rtl)',
+      (tester) async {
+        await _setViewport(tester);
+        const channel = MethodChannel('comicnotes/reader-gestures');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(
+          channel,
+          (call) async => call.arguments,
+        );
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        Future<void> send(Map<String, Object> event) async {
+          // ignore: deprecated_member_use
+          await messenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('gesture', event),
+            ),
+            (_) {},
+          );
+        }
+
+        final pages = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TestDocument(6, portrait: true),
+              preferences: ReaderPreferences(
+                direction: rtl ? 'rightToLeft' : 'leftToRight',
+                turnEffect: 'none',
+              ),
+              onPageChanged: pages.add,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final viewport = tester.getRect(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        final forward = rtl ? 112.0 : -112.0;
+        var pointer = 20;
+        Future<void> swipe({
+          required double engineDistance,
+          Offset? start,
+          bool cancel = false,
+          bool trackpad = true,
+        }) async {
+          final origin = start ?? viewport.center;
+          pointer++;
+          tester.binding.handlePointerEvent(
+            PointerPanZoomStartEvent(pointer: pointer, position: origin),
+          );
+          await send({
+            'phase': 'began',
+            'x': origin.dx,
+            'y': origin.dy,
+            'trackpad': trackpad,
+          });
+          tester.binding.handlePointerEvent(
+            PointerPanZoomUpdateEvent(
+              pointer: pointer,
+              position: origin,
+              pan: Offset(engineDistance, 0),
+              panDelta: Offset(engineDistance, 0),
+            ),
+          );
+          await send({'phase': 'changed', 'dx': forward, 'dy': 0.0});
+          await send({'phase': cancel ? 'cancelled' : 'ended'});
+          tester.binding.handlePointerEvent(
+            PointerPanZoomEndEvent(pointer: pointer, position: origin),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // A precise mouse can page with no trackpad contact. Flutter only
+        // exposes movement from AppKit's changed phase.
+        await swipe(engineDistance: forward.sign * 12, trackpad: false);
+        expect(pages, [1]);
+        await swipe(engineDistance: forward);
+        expect(pages, [1, 2]);
+        await swipe(engineDistance: forward, cancel: true);
+        await swipe(
+          engineDistance: forward,
+          start: Offset(viewport.right + 5, viewport.center.dy),
+        );
+        expect(pages, [1, 2]);
+
+        await tester.tap(find.byTooltip('阅读'));
+        await tester.pumpAndSettle();
+        await swipe(engineDistance: forward);
+        expect(pages, [1, 2]);
+        await tester.tap(find.text('完成'));
+        await tester.pumpAndSettle();
+        await swipe(engineDistance: forward);
+        expect(pages, [1, 2, 3]);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
   for (final layout in ReaderLayout.values) {
     testWidgets(
       'Mac trackpad tracks progress and returns home on release ($layout)',
@@ -991,6 +1215,12 @@ void main() {
         final viewport = find.byKey(const ValueKey('reader-trackpad'));
         final ring = find.byKey(const ValueKey('reader-return-progress'));
         final originalPosition = tester.getTopLeft(viewport);
+
+        await send({...start, 'trackpad': false});
+        await send(move(130));
+        expect(ring, findsNothing);
+        await send(end);
+        expect(returned, 0);
 
         await send(move(130));
         await send(end);
@@ -2211,7 +2441,7 @@ void main() {
       );
       final dimmer = tester.widget<Slider>(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byKey(const ValueKey('reader-picture-panel')),
           matching: find.byType(Slider),
         ),
       );
@@ -2422,6 +2652,73 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
     expect(controls, findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets(
+    'a click within the middle of a spread hides reader controls',
+    (tester) async {
+      await _setViewport(tester);
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(6, portrait: true),
+            preferences: const ReaderPreferences(
+              doublePage: true,
+              coverAlone: false,
+            ),
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final controls = find.byTooltip('阅读');
+      expect(controls, findsOneWidget);
+      await tester.tapAt(
+        viewport.center + Offset(viewport.width / 10, 0),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      expect(controls, findsNothing);
+      expect(positions, isEmpty);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'a middle click hides controls revealed only by edge hover',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: _TestDocument(4))),
+      );
+      await tester.pumpAndSettle();
+      final viewport = tester.getRect(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final controls = find.byTooltip('阅读');
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pump();
+      expect(controls, findsNothing);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: viewport.center);
+      await mouse.moveTo(Offset(viewport.center.dx, viewport.top + 5));
+      await tester.pump();
+      expect(controls, findsOneWidget);
+      await mouse.moveTo(viewport.center);
+      await tester.pump();
+      expect(controls, findsOneWidget);
+      await mouse.down(viewport.center);
+      await mouse.up();
+      await tester.pump();
+      expect(controls, findsNothing);
+      await mouse.removePointer();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   for (final layout in [ReaderLayout.horizontal, ReaderLayout.continuous]) {
     testWidgets('a click on the page reveals hidden controls in $layout', (
@@ -2697,7 +2994,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS reader lends its glass backdrop to the active share menu and preview',
+    'macOS reader yields canvas and chrome glass to the active menu or preview',
     (tester) async {
       await _setViewport(tester);
       final toolbarAvailable = CNCompactWindowToolbar.available;
@@ -2735,12 +3032,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      final canvas = _readerCanvasMaterial();
       final material = find.byWidgetPredicate(
         (widget) =>
             widget is AppKitView &&
             widget.viewType == 'comicnotes/glass-backdrop',
       );
       final share = find.byTooltip('分享');
+      expect(canvas, findsOneWidget);
       expect(material, findsOneWidget);
       expect(
         tester.getRect(material).contains(tester.getCenter(share)),
@@ -2750,6 +3049,7 @@ void main() {
       await tester.tap(share);
       await tester.pumpAndSettle();
       final shareImage = find.text('分享图片…');
+      expect(canvas, findsNothing);
       expect(material, findsOneWidget);
       expect(
         tester.getRect(material).contains(tester.getCenter(shareImage)),
@@ -2761,14 +3061,19 @@ void main() {
       await tester.pumpAndSettle();
       final view = find.text('整页预览…');
       await tester.ensureVisible(view);
+      expect(canvas, findsOneWidget);
       expect(material, findsOneWidget);
-      expect(tester.getRect(material).contains(tester.getCenter(view)), isTrue);
+      expect(
+        tester.getRect(material).contains(tester.getCenter(share)),
+        isTrue,
+      );
       await tester.tap(view);
       // The preview awaits an asynchronously decoded image.
       await tester.pump();
       await _decodeVisibleImages(tester);
       await tester.pumpAndSettle();
       final close = find.byTooltip('关闭整页预览');
+      expect(canvas, findsNothing);
       expect(material, findsOneWidget);
       expect(
         tester.getRect(material).contains(tester.getCenter(close)),
@@ -2786,6 +3091,7 @@ void main() {
       expect(material, findsNothing);
       enabled.value = true;
       await tester.pumpAndSettle();
+      expect(canvas, findsOneWidget);
       expect(material, findsOneWidget);
       expect(
         tester.getRect(material).contains(tester.getCenter(share)),
@@ -2798,7 +3104,7 @@ void main() {
   );
 
   testWidgets(
-    'macOS fullscreen hides the glass backdrop with the reader controls',
+    'macOS fullscreen keeps canvas glass while hiding reader controls glass',
     (tester) async {
       await _setViewport(tester);
       CNCompactWindowToolbar.available = true;
@@ -2813,6 +3119,7 @@ void main() {
         (_) async => null,
       );
       messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setReaderBackdrop') return null;
         methods.add(call.method);
         return call.method == 'enterFullscreen' ? entered : true;
       });
@@ -2834,12 +3141,14 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byType(CNCompactWindowToolbar), findsOneWidget);
+      final canvasMaterial = _readerCanvasMaterial();
       final material = find.byWidgetPredicate(
         (widget) =>
             widget is AppKitView &&
             widget.viewType == 'comicnotes/glass-backdrop',
       );
       final slider = find.byType(CNPreviewSlider);
+      final initialCanvas = tester.element(canvasMaterial);
       expect(material, findsOneWidget);
       expect(
         tester.getRect(material).contains(tester.getCenter(slider)),
@@ -2850,6 +3159,7 @@ void main() {
       expect(find.byType(AppBar), findsNothing);
       expect(find.byTooltip('下一页'), findsNothing);
       expect(material, findsNothing);
+      expect(tester.element(canvasMaterial), same(initialCanvas));
       final canvas = find.byKey(const ValueKey('reader-trackpad'));
       final bounds = tester.getRect(canvas);
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -2863,6 +3173,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(CNCompactWindowToolbar), findsNothing);
       expect(material, findsNothing);
+      expect(tester.element(canvasMaterial), same(initialCanvas));
       await mouse.removePointer();
       await tester.tapAt(bounds.center);
       await tester.pump(kDoubleTapTimeout);
@@ -4096,6 +4407,20 @@ Future<void> _captureAction(WidgetTester tester, String label) async {
   await tester.tap(find.text(label));
   await tester.pumpAndSettle();
 }
+
+bool _isReaderCanvasMaterial(Widget widget) => switch (widget) {
+  ColoredBox(:final color, :final key) =>
+    key == const ValueKey('reader-canvas-glass') && color.a < 1,
+  UiKitView(:final creationParams) =>
+    creationParams is Map && creationParams['radius'] == 0,
+  _ => false,
+};
+
+Finder _readerCanvasMaterial() => find.descendant(
+  of: find.byKey(const ValueKey('reader-canvas-glass')),
+  matching: find.byWidgetPredicate(_isReaderCanvasMaterial),
+  matchRoot: true,
+);
 
 Future<void> _setViewport(WidgetTester tester) async {
   tester.view.physicalSize = const Size(1280, 900);

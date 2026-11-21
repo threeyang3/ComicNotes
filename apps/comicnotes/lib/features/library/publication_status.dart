@@ -1,6 +1,16 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+
+extension LibraryEntryPublicationStatus on LibraryEntry {
+  bool get hasPublicationStatus => publication.type != PublicationType.artbook;
+}
+
+extension SeriesSummaryPublicationStatus on SeriesSummary {
+  bool get hasPublicationStatus =>
+      documents.isEmpty || documents.any((entry) => entry.hasPublicationStatus);
+}
 
 extension PublicationStatusLabel on PublicationStatus {
   String get label => switch (this) {

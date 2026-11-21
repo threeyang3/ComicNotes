@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -32,7 +34,7 @@ void main() {
   });
 
   testWidgets(
-    'reading aid does not add primary controls or start work on open',
+    'the translation entry remains available before enabling the aid',
     (tester) async {
       _viewport(tester);
       final document = _TranslationDocument(1);
@@ -61,8 +63,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(toolbarLabels(), originalToolbar);
-      expect(find.byTooltip('翻译'), findsNothing);
+      final enabledToolbar = toolbarLabels();
+      expect(enabledToolbar.where((label) => label != '翻译'), originalToolbar);
+      expect(find.byTooltip('翻译'), findsOneWidget);
+      expect(_quickTools, findsNothing);
       expect(find.text('日文阅读辅助…'), findsNothing);
       await _openTools(tester);
       expect(find.text('框选翻译'), findsOneWidget);
@@ -72,13 +76,15 @@ void main() {
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       expect(requests, isEmpty);
-      expect(toolbarLabels(), originalToolbar);
+      expect(toolbarLabels(), enabledToolbar);
       expect(document.reads, [0]);
-      await _select(tester, '开启翻译辅助');
+      await _openToolsFromReadingSettings(tester);
+      await tester.tap(find.text('开启翻译辅助'));
+      await tester.pumpAndSettle();
       expect(_quickTools, findsOneWidget);
       expect(requests, isEmpty);
       expect(document.reads, [0]);
-      expect(toolbarLabels(), originalToolbar);
+      expect(toolbarLabels(), enabledToolbar);
       expect(tester.widget<TextButton>(_quick('reopen')).onPressed, isNull);
       expect(
         tester.widget<AnnotationCanvas>(find.byType(AnnotationCanvas)).enabled,
@@ -88,6 +94,66 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final platform in [
+    TargetPlatform.macOS,
+    TargetPlatform.windows,
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  ]) {
+    testWidgets(
+      'translation is reachable in a narrow $platform toolbar',
+      (tester) async {
+        _viewport(tester);
+        final previousCompact = CNCompactWindowToolbar.available;
+        CNCompactWindowToolbar.available = platform == TargetPlatform.macOS;
+        addTearDown(() => CNCompactWindowToolbar.available = previousCompact);
+        final document = _TranslationDocument(1);
+        final requests = <ReaderTranslationRequest>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.light(
+              androidTablet: platform == TargetPlatform.android,
+            ),
+            home: ComicReaderScreen(
+              title: '窗边的旧书',
+              document: document,
+              onTranslate: (request) async => requests.add(request),
+            ),
+          ),
+        );
+        await _settle(tester);
+        tester.view.physicalSize = Size(
+          platform == TargetPlatform.macOS ? 420 : 340,
+          700,
+        );
+        await tester.pumpAndSettle();
+
+        final translationAction = find.bySemanticsLabel('翻译');
+        expect(translationAction, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(translationAction)
+              .getSemanticsData()
+              .hasAction(SemanticsAction.tap),
+          isTrue,
+        );
+        expect(find.byTooltip('翻译').hitTestable(), findsOneWidget);
+        expect(_quickTools, findsNothing);
+        await _openTools(tester);
+        expect(requests, isEmpty);
+        await tester.tap(find.text('翻译当前页（原始整页）'));
+        await tester.pumpAndSettle();
+        expect(requests.single.wholePage, isTrue);
+        expect(requests.single.pageIndex, 0);
+        expect(document.reads, [0]);
+        expect(find.byTooltip('翻译').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+      variant: TargetPlatformVariant.only(platform),
+    );
+  }
 
   testWidgets(
     'explicit page request reuses bytes and reveals a transient box',
@@ -109,8 +175,8 @@ void main() {
       );
       await _settle(tester);
       expect(request, isNull);
-      expect(find.byTooltip('翻译'), findsNothing);
-      expect(find.byIcon(Icons.translate), findsNothing);
+      expect(find.byTooltip('翻译'), findsOneWidget);
+      expect(find.byIcon(Icons.translate), findsOneWidget);
       expect(find.text('日文阅读辅助…'), findsNothing);
       await _select(tester, '翻译当前页（原始整页）');
       final captured = request!;
@@ -594,6 +660,7 @@ void main() {
         await tester.pumpWidget(app(current, available: replaceDocument));
         await tester.pumpAndSettle();
         expect(_quickTools, findsNothing);
+        expect(find.byTooltip('翻译'), findsNWidgets(replaceDocument ? 1 : 0));
         expect(
           tester
               .widget<AnnotationCanvas>(find.byType(AnnotationCanvas))
@@ -603,6 +670,7 @@ void main() {
         await tester.pumpWidget(app(current, available: true));
         await tester.pumpAndSettle();
         expect(_quickTools, findsNothing);
+        expect(find.byTooltip('翻译'), findsOneWidget);
         await tester.pumpWidget(const SizedBox());
         expect(tester.takeException(), isNull);
       },
@@ -747,6 +815,11 @@ Future<void> _select(WidgetTester tester, String label) async {
 }
 
 Future<void> _openTools(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('翻译'));
+  await tester.pumpAndSettle();
+}
+
+Future<void> _openToolsFromReadingSettings(WidgetTester tester) async {
   await tester.tap(find.byTooltip('阅读'));
   await tester.pumpAndSettle();
   final entry = find.text('日文阅读辅助…');

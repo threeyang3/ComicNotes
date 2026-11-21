@@ -207,7 +207,10 @@ class _PublicationTile extends StatelessWidget {
                 centerLandscapeInFrame: true,
               ),
               summary.series.publicationStatus,
-              showStatus: showPublicationStatusOnCovers && !artbooks,
+              showStatus:
+                  showPublicationStatusOnCovers &&
+                  !artbooks &&
+                  summary.hasPublicationStatus,
             ),
             batchSelected,
           ),
@@ -388,11 +391,14 @@ class LibrarySeriesList extends StatelessWidget {
     filters: tableFilters,
     onFilterColumn: onFilterColumn,
     columns: [
-      LibraryTableColumn(
-        column: LibraryListColumn.publicationStatus,
-        width: 82,
-        value: (summary) => summary.series.publicationStatus.label,
-      ),
+      if (!artbooks && series.any((summary) => summary.hasPublicationStatus))
+        LibraryTableColumn(
+          column: LibraryListColumn.publicationStatus,
+          width: 82,
+          value: (summary) => summary.hasPublicationStatus
+              ? summary.series.publicationStatus.label
+              : '—',
+        ),
       LibraryTableColumn<SeriesSummary>.links(
         (summary) =>
             buildLinkCell?.call(summary.series.id) ?? const SizedBox.shrink(),
@@ -527,7 +533,8 @@ class LibrarySeriesList extends StatelessWidget {
             artbooks ? '册数' : '馆藏',
             seriesCollectionCountLabel(summary, volumeCountMode),
           ),
-          ('连载状态', info.publicationStatus.label),
+          if (!artbooks && summary.hasPublicationStatus)
+            ('连载状态', info.publicationStatus.label),
           if (_latestSeriesReading(summary) case final recent?) ...[
             ('最近读到', '${recent.volume} · ${recent.position}'),
             if (recent.editionEntry case final entry?)

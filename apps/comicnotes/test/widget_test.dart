@@ -17,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'notes gallery searches, previews and opens the stable annotated page',
@@ -66,9 +68,9 @@ void main() {
           openDocument: (id) async => _TestDocument('gallery', id: id),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
-      await tester.tap(find.text('笔记'));
+      await tapLibraryDestination(tester, '笔记');
       await tester.pumpAndSettle();
       expect(find.text('笔记工作区'), findsOneWidget);
       expect(find.text(note.body), findsOneWidget);
@@ -289,7 +291,7 @@ void main() {
           openDocument: (id) async => _TestDocument('synthetic', id: id),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       for (var i = 0; i < 2; i++) {
         await _chooseLocalFileImport(tester);
@@ -333,7 +335,7 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       final sidebar = find.byType(CNSidebar);
       expect(Theme.of(tester.element(sidebar)).brightness, Brightness.light);
@@ -354,7 +356,7 @@ void main() {
 
   testWidgets('shows an empty library before the first import', (tester) async {
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     expect(find.text('把喜欢的漫画放进书库'), findsOneWidget);
   });
@@ -438,7 +440,7 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
 
     expect(find.text('Shared Series'), findsOneWidget);
@@ -519,7 +521,7 @@ void main() {
         ),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('Shelf Series'));
     await tester.pumpAndSettle();
@@ -550,7 +552,7 @@ void main() {
     expect(find.text('重命名书架'), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Favorites'));
+    await tester.tap(find.widgetWithText(CNSidebarItem, 'Favorites'));
     await tester.pumpAndSettle();
     expect(find.text('Shelf Series'), findsOneWidget);
 
@@ -564,9 +566,7 @@ void main() {
     final favorites = find.widgetWithText(CNSidebarItem, 'Favorites');
     expect(tester.widget<CNSidebarItem>(favorites).icon, CupertinoIcons.star);
     expect(
-      tester
-          .widget<CNSidebarItem>(find.widgetWithText(CNSidebarItem, '笔记'))
-          .icon,
+      tester.widget<CNSidebarItem>(librarySidebarItem('笔记')).icon,
       CupertinoIcons.doc_text,
     );
     await tester.tap(find.byTooltip('管理书架'));
@@ -581,7 +581,7 @@ void main() {
   ) async {
     final catalog = MemoryLibraryCatalog();
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
 
     await tester.tap(find.byTooltip('导入漫画'));
@@ -595,6 +595,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(catalog.entries.single.series.title, 'Blue Period');
+    await tester.tap(librarySectionManagement);
+    await tester.pumpAndSettle();
     expect(find.text('共 1 卷'), findsOneWidget);
     expect(find.text('系列未读'), findsOneWidget);
     await tester.tap(find.text('Blue Period').first);
@@ -663,7 +665,7 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Legacy Series'));
@@ -716,7 +718,7 @@ void main() {
             _TestDocument('synthetic', id: id),
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
 
     await _chooseLocalFileImport(tester);
@@ -732,6 +734,8 @@ void main() {
     final entry = catalog.entries.single;
     expect(entry.document.pageCount, 2);
     expect(entry.replica?.location, isNot(cbzPath));
+    await tester.tap(librarySectionManagement);
+    await tester.pumpAndSettle();
     expect(find.text('共 1 卷'), findsOneWidget);
     expect(find.text('系列未读'), findsOneWidget);
 
@@ -825,7 +829,7 @@ void main() {
               _TestDocument('synthetic', id: id, width: 800, height: 1000),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
 
       await _chooseLocalFileImport(tester);

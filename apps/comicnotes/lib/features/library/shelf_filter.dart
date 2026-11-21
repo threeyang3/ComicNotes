@@ -34,9 +34,12 @@ List<LibraryEntry> filterLibraryEntries(
   LibraryPublicationFilter publication = LibraryPublicationFilter.all,
   LibraryAuthorFilter author = const LibraryAuthorFilter.all(),
 }) => entries.where((entry) {
-  if (!reading.includes(entry) ||
-      !publication.includes(entry.series) ||
-      !author.includes(entry.series)) {
+  if (!reading.includes(entry) || !author.includes(entry.series)) {
+    return false;
+  }
+  if (filter != '画集' &&
+      publication != LibraryPublicationFilter.all &&
+      (!entry.hasPublicationStatus || !publication.includes(entry.series))) {
     return false;
   }
   return switch (filter) {

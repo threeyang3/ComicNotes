@@ -16,6 +16,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('reading home defaults to Taiwan and starts its exact file', (
     tester,
@@ -118,7 +120,7 @@ void main() {
         ];
         final opened = <DocumentId>[];
         final catalog = MemoryLibraryCatalog(entries);
-        await _open(tester, catalog, opened, style: style);
+        await _open(tester, catalog, opened, style: style, allMedia: true);
         expect(_row('tw-1'), findsOneWidget);
         expect(_row('tw-2'), findsOneWidget);
         expect(_row('art-1'), findsNothing);
@@ -570,6 +572,7 @@ Future<AppPreferencesStore> _open(
   MemoryLibraryCatalog catalog,
   List<DocumentId> opened, {
   SeriesDetailStyle style = SeriesDetailStyle.cinematic,
+  bool allMedia = false,
 }) async {
   _viewport(tester, const Size(1200, 1000));
   final preferences = AppPreferencesStore()
@@ -587,6 +590,7 @@ Future<AppPreferencesStore> _open(
     ),
   );
   await tester.pumpAndSettle();
+  if (allMedia) await _tap(tester, libraryDestination('媒体库'));
   await _enterSeries(tester);
   return preferences;
 }

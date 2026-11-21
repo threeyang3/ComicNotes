@@ -22,6 +22,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   for (final stage in ['opening document', 'rendering first page']) {
     testWidgets('cancel quietly while $stage and release the document', (
@@ -315,7 +317,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('本地导入'));
+      await tapLibraryDestination(tester, '本地导入');
       await tester.pumpAndSettle();
       pending.complete(link);
       await tester.pumpAndSettle();
@@ -526,7 +528,7 @@ void main() {
         ComicNotesApp(catalog: fixture.catalog, annotationStore: store),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('笔记'));
+      await tapLibraryDestination(tester, '笔记');
       await tester.pumpAndSettle();
       await tester.tap(find.text(note.body));
       await tester.pumpAndSettle();

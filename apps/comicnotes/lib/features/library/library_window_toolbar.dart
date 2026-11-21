@@ -30,14 +30,10 @@ class _LibraryPageHeadingState extends State<LibraryPageHeading> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       const headingSpace = 124.0;
-      final toolWidth = LibraryPageTools._widthForIconActions(
-        widget.actions.length,
-      );
+      final toolbar = widget.buildTools(widget.actions);
+      final toolWidth = toolbar is LibraryPageTools ? toolbar._idealWidth : 0.0;
       // Keep open popup menus attached when the toolbar moves to a new row.
-      final tools = KeyedSubtree(
-        key: _toolsKey,
-        child: widget.buildTools(widget.actions),
-      );
+      final tools = KeyedSubtree(key: _toolsKey, child: toolbar);
       if (constraints.maxWidth >= headingSpace + toolWidth) {
         return Row(
           spacing: 16,
@@ -79,6 +75,8 @@ class LibraryPageTools extends StatelessWidget {
     required this.actions,
     this.onReceiveFromComputer,
     this.search,
+    this.destinations,
+    this.importTooltip = '导入漫画',
   });
 
   final bool collapsed;
@@ -86,13 +84,19 @@ class LibraryPageTools extends StatelessWidget {
   final VoidCallback? onSources, onReceiveFromComputer, onSearch, onOpenLocal;
   final List<Widget> actions;
   final Widget? search;
+  final LibraryToolbarDestinations? destinations;
+  final String importTooltip;
 
   static const _buttonExtent = 44.0;
   static const _padding = EdgeInsets.symmetric(horizontal: 3, vertical: 2);
 
-  /// Width of the shell controls and the given number of icon actions.
-  static double _widthForIconActions(int count) =>
-      _padding.horizontal + (3 + count) * _buttonExtent;
+  double get _idealWidth =>
+      _padding.horizontal +
+      (2 +
+              (onSearch == null ? 0 : 1) +
+              (destinations?.count ?? 0) +
+              actions.length) *
+          _buttonExtent;
 
   static ButtonStyle buttonStyle(BuildContext context) => IconButton.styleFrom(
     foregroundColor: CNPalette.of(context).textSecondary,
@@ -117,6 +121,7 @@ class LibraryPageTools extends StatelessWidget {
         iconSize: 22,
       ),
       _importMenu(
+        tooltip: importTooltip,
         onImport: onImport,
         onOpenLocal: onOpenLocal,
         onImportFolder: onImportFolder,
@@ -128,6 +133,7 @@ class LibraryPageTools extends StatelessWidget {
         position: PopupMenuPosition.under,
       ),
     ];
+    final secondary = [...actions, ...?destinations?.buttons(context)];
     const radius = 17.0;
     return Align(
       alignment: AlignmentDirectional.centerStart,
@@ -154,12 +160,12 @@ class LibraryPageTools extends StatelessWidget {
                         icon: const Icon(CupertinoIcons.search, size: 21),
                       ),
                     ...controls,
-                    ...actions,
+                    ...secondary,
                   ],
                 )
               : LayoutBuilder(
                   builder: (context, bounds) {
-                    final inline = bounds.maxWidth >= 500;
+                    final inline = bounds.maxWidth >= 196 + _idealWidth;
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -175,10 +181,10 @@ class LibraryPageTools extends StatelessWidget {
                               ),
                             ),
                             ...controls,
-                            if (inline) ...actions,
+                            if (inline) ...secondary,
                           ],
                         ),
-                        if (!inline && actions.isNotEmpty)
+                        if (!inline && secondary.isNotEmpty)
                           Padding(
                             padding: const EdgeInsetsDirectional.fromSTEB(
                               7,
@@ -186,7 +192,7 @@ class LibraryPageTools extends StatelessWidget {
                               3,
                               5,
                             ),
-                            child: Wrap(children: actions),
+                            child: Wrap(children: secondary),
                           ),
                       ],
                     );
@@ -216,7 +222,51 @@ Widget _sidebarButton({
   icon: Icon(CupertinoIcons.sidebar_left, size: iconSize),
 );
 
+class LibraryToolbarDestinations {
+  const LibraryToolbarDestinations({
+    required this.selected,
+    required this.onSelected,
+    required this.showSources,
+  });
+
+  final String selected;
+  final ValueChanged<String> onSelected;
+  final bool showSources;
+
+  int get count => showSources ? 4 : 3;
+
+  List<Widget> buttons(BuildContext context) {
+    final touch = CNTheme.usesTouchLayout(context);
+    final current = selected.startsWith('tag:') ? '题材标签' : selected;
+    Widget item(String label, IconData icon) {
+      final active = current == label;
+      return IconButton(
+        key: ValueKey('library-destination-$label'),
+        tooltip: label,
+        isSelected: active,
+        onPressed: () => onSelected(label),
+        style: touch
+            ? LibraryPageTools.buttonStyle(context).copyWith(
+                backgroundColor: WidgetStatePropertyAll(
+                  active ? CNPalette.of(context).selected : null,
+                ),
+              )
+            : LibraryWindowToolbar.buttonStyle(context, active: active),
+        icon: Icon(icon, size: touch ? 21 : 16),
+      );
+    }
+
+    return [
+      item('媒体库', CupertinoIcons.square_grid_3x2),
+      item('题材标签', CupertinoIcons.tag),
+      item('阅读统计', CupertinoIcons.chart_bar),
+      if (showSources) item('网盘来源', CupertinoIcons.cloud),
+    ];
+  }
+}
+
 Widget _importMenu({
+  required String tooltip,
   required VoidCallback onImport,
   VoidCallback? onOpenLocal,
   required VoidCallback onImportFolder,
@@ -228,7 +278,7 @@ Widget _importMenu({
   PopupMenuPosition? position,
 }) => CNPopupMenuButton<String>(
   key: const ValueKey('library-import-menu'),
-  tooltip: '导入漫画',
+  tooltip: tooltip,
   style: style,
   icon: Icon(CupertinoIcons.plus, size: iconSize),
   position: position,
@@ -280,6 +330,8 @@ class LibraryWindowToolbar extends StatelessWidget
     this.search,
     this.actions,
     this.trailing,
+    this.destinations,
+    this.importTooltip = '导入漫画',
   });
   final String title;
   final String? countLabel;
@@ -288,6 +340,8 @@ class LibraryWindowToolbar extends StatelessWidget
   final VoidCallback? onSources, onOpenLocal;
   final VoidCallback? onSearch;
   final Widget? search, actions, trailing;
+  final LibraryToolbarDestinations? destinations;
+  final String importTooltip;
 
   @override
   Size get preferredSize =>
@@ -329,30 +383,40 @@ class LibraryWindowToolbar extends StatelessWidget
             ),
             child: child,
           );
-    final rightControls =
-        onSearch == null && actions == null && trailing == null
+    final searchAction = onSearch == null
         ? null
-        : actionGroup(
+        : IconButton(
+            key: const ValueKey('library-search-button'),
+            tooltip: '搜索',
+            onPressed: onSearch,
+            style: style,
+            icon: const Icon(CupertinoIcons.search, size: 16),
+          );
+    final rightControls = Row(
+      key: const ValueKey('library-window-actions'),
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
+      children: [
+        if (actions != null)
+          actionGroup(
+            Padding(padding: const EdgeInsets.all(2), child: actions!),
+          ),
+        if (destinations != null || searchAction != null || trailing != null)
+          actionGroup(
             Padding(
               padding: const EdgeInsets.all(2),
               child: Row(
-                key: const ValueKey('library-window-actions'),
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (onSearch != null)
-                    IconButton(
-                      key: const ValueKey('library-search-button'),
-                      tooltip: '搜索',
-                      onPressed: onSearch,
-                      style: style,
-                      icon: const Icon(CupertinoIcons.search, size: 16),
-                    ),
-                  ?actions,
+                  ?searchAction,
+                  ...?destinations?.buttons(context),
                   ?trailing,
                 ],
               ),
             ),
-          );
+          ),
+      ],
+    );
     return Padding(
       key: const ValueKey('library-window-toolbar'),
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),
@@ -380,6 +444,7 @@ class LibraryWindowToolbar extends StatelessWidget
                         iconSize: 16,
                       ),
                       _importMenu(
+                        tooltip: importTooltip,
                         onImport: onImport,
                         onOpenLocal: onOpenLocal,
                         onImportFolder: onImportFolder,
@@ -398,43 +463,41 @@ class LibraryWindowToolbar extends StatelessWidget
               Expanded(
                 child: MediaQuery.withClampedTextScaling(
                   maxScaleFactor: 1.3,
-                  child: Row(
-                    spacing: 8,
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Flexible(
-                        flex: 2,
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            title,
-                            key: const ValueKey('library-window-title'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w700,
-                                  color: palette.textPrimary,
-                                ),
+                  child: LayoutBuilder(
+                    builder: (context, titleBounds) => Row(
+                      spacing: 8,
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Flexible(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              title,
+                              key: const ValueKey('library-window-title'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium
+                                  ?.copyWith(
+                                    fontSize: 19,
+                                    fontWeight: FontWeight.w700,
+                                    color: palette.textPrimary,
+                                  ),
+                            ),
                           ),
                         ),
-                      ),
-                      if (countLabel case final count?)
-                        Flexible(
-                          child: Text(
-                            count,
+                        if (titleBounds.maxWidth >= 144 && countLabel != null)
+                          Text(
+                            countLabel!,
                             key: const ValueKey('library-window-count'),
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: 12,
                               color: palette.textSecondary,
                             ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -449,23 +512,21 @@ class LibraryWindowToolbar extends StatelessWidget
                     ),
                   ),
                 ),
-              if (search != null && trailing != null)
-                trailing!
-              else if (rightControls != null)
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth:
-                        (bounds.maxWidth -
-                                (CNCompactWindowToolbar.available ? 65 : 0) -
-                                125)
-                            .clamp(0, bounds.maxWidth)
-                            .toDouble(),
-                  ),
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: rightControls,
-                  ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth:
+                      (bounds.maxWidth -
+                              (CNCompactWindowToolbar.available ? 65 : 0) -
+                              (search == null ? 144 : 252))
+                          .clamp(0, bounds.maxWidth)
+                          .toDouble(),
                 ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  reverse: true,
+                  child: rightControls,
+                ),
+              ),
             ],
           ),
         ),

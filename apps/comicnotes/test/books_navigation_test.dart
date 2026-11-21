@@ -1,5 +1,6 @@
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/shelf_filter.dart';
 import 'package:comicnotes/features/library/single_book_view.dart';
@@ -7,10 +8,12 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
 import 'shelf_contents_test.dart' show book;
 
 void main() {
@@ -59,7 +62,7 @@ void main() {
   );
 
   testWidgets(
-    'home is default; library has no duplicate reading destinations',
+    'home is default and primary navigation keeps the three media sections',
     (tester) async {
       _viewport(tester);
       tester.view.physicalSize = const Size(800, 600);
@@ -70,8 +73,9 @@ void main() {
       final destinations = tester.widgetList<CNSidebarItem>(
         find.byType(CNSidebarItem),
       );
-      expect(destinations.first.label, '主页');
-      expect(destinations.map((item) => item.label), isNot(contains('搜索')));
+      final labels = destinations.map((item) => item.label);
+      expect(labels.take(4), ['主页', '漫画', '画集', '轻小说']);
+      expect(labels.skip(4), unorderedEquals(['欲读清单', '文件', '笔记', '设置']));
       expect(destinations.where((e) => e.selected).single.label, '主页');
       final railScroll = find.descendant(
         of: find.byType(CNSidebar),
@@ -81,27 +85,82 @@ void main() {
         tester.state<ScrollableState>(railScroll).position.maxScrollExtent,
         0,
       );
-      expect(
-        destinations.map((e) => e.label),
-        containsAll(['全部', '画集', '欲读清单', '已下载', '本地导入']),
-      );
-      expect(destinations.map((e) => e.label), isNot(contains('最近阅读')));
-      expect(destinations.map((e) => e.label), isNot(contains('正在阅读')));
-      expect(destinations.map((e) => e.label), isNot(contains('已读完')));
-      expect(destinations.map((e) => e.label), isNot(contains('未读')));
-      final library = tester.widget<CNSidebarSection>(
-        find.byWidgetPredicate((w) => w is CNSidebarSection && w.title == '书库'),
-      );
-      expect(
-        library.children.whereType<CNSidebarItem>().take(2).map((e) => e.label),
-        ['媒体库', '全部'],
-      );
-      await _section(tester, '全部');
+      for (final label in ['媒体库', '题材标签', '阅读统计']) {
+        expect(libraryDestination(label).hitTestable(), findsOneWidget);
+      }
+      expect(libraryDestination('网盘来源'), findsNothing);
+      await _section(tester, '漫画');
       expect(find.byType(LibraryHome), findsNothing);
-      expect(
-        find.byKey(const ValueKey('library-table-filters')),
-        findsOneWidget,
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      final filter = find.byKey(const ValueKey('library-table-filters'));
+      expect(filter, findsNothing);
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
+      expect(filter.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('the file page remembers the last selected tab', (tester) async {
+    _viewport(tester);
+    await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+    await tester.pumpAndSettle();
+    final downloaded = find.byKey(const ValueKey('library-files-downloaded'));
+    final imported = find.byKey(const ValueKey('library-files-imported'));
+    await _section(tester, '文件');
+    expect(downloaded.hitTestable(), findsOneWidget);
+    expect(imported.hitTestable(), findsOneWidget);
+    expect(find.text('还没有已下载的漫画'), findsOneWidget);
+    await tester.tap(imported);
+    await tester.pumpAndSettle();
+    expect(find.text('还没有本地导入的漫画'), findsOneWidget);
+    await _section(tester, '主页');
+    await _section(tester, '文件');
+    expect(find.text('还没有本地导入的漫画'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'collapsing shelves preserves the selected shelf and its actions',
+    (tester) async {
+      _viewport(tester);
+      final catalog = MemoryLibraryCatalog();
+      catalog.saveShelf(Shelf(id: const ShelfId('weekend'), title: '周末阅读'));
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+      await _section(tester, '周末阅读');
+      final title = find.byKey(const ValueKey('library-window-title'));
+      final toggle = find.byKey(const ValueKey('library-shelves-toggle'));
+      final create = find.text('新建书架');
+      final shelf = find.widgetWithText(CNSidebarItem, '周末阅读');
+      expect(tester.widget<CNSidebarItem>(shelf).selected, isTrue);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(shelf, findsNothing);
+      expect(tester.widget<Text>(title).data, '周末阅读');
+      expect(create, findsNothing);
+      await tester.tap(
+        toggle,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
       );
+      await tester.pumpAndSettle();
+      expect(create.hitTestable(), findsOneWidget);
+      expect(shelf, findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('收起侧栏'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开侧栏'));
+      await tester.pumpAndSettle();
+      expect(shelf, findsNothing);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CNSidebarItem>(shelf).selected, isTrue);
+      expect(find.byTooltip('管理书架'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -121,20 +180,14 @@ void main() {
       for (final section in ['阅读统计', '设置']) {
         final before = catalog.entryReads;
         await _section(tester, section);
-        expect(
-          tester
-              .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
-              .where((item) => item.selected)
-              .single
-              .label,
-          section,
-        );
+        final title = find.byKey(const ValueKey('library-window-title'));
+        expect(tester.widget<Text>(title).data, section);
         readsBySection[section] = catalog.entryReads - before;
       }
       expect(readsBySection, {'阅读统计': 0, '设置': 0});
 
       final beforeLibrary = catalog.entryReads;
-      await _section(tester, '全部');
+      await _section(tester, '漫画');
       expect(catalog.entryReads, greaterThan(beforeLibrary));
       expect(find.byType(CNPosterCard), findsWidgets);
     },
@@ -187,7 +240,10 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.byType(CNSidebarSection), findsWidgets);
+    expect(
+      find.byKey(const ValueKey('library-shelves-toggle')).hitTestable(),
+      findsOneWidget,
+    );
     await _section(tester, 'Favorite');
     expect(home, findsNothing);
     expect(tester.takeException(), isNull);
@@ -250,7 +306,7 @@ void main() {
       expect(glass, findsOneWidget);
       expect(tester.getRect(glass), backgroundBounds);
       expect(solid, findsNothing);
-      await _section(tester, '全部');
+      await _section(tester, '漫画');
       expect(find.byType(LibraryHome), findsNothing);
       expect(glass, findsOneWidget);
 
@@ -352,9 +408,10 @@ void main() {
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await _section(tester, '欲读清单');
-      expect(find.text('挑选下一部想读的作品'), findsOneWidget);
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      expect(find.byType(CNPosterCard), findsNothing);
       expect(catalog.wantToReadSeriesIds, isEmpty);
-      await _section(tester, '全部');
+      await _section(tester, '漫画');
       await tester.longPress(find.byType(CNPosterCard).first);
       await tester.pumpAndSettle();
       await tester.tap(find.text('加入欲读清单'));
@@ -370,6 +427,8 @@ void main() {
       await _section(tester, '欲读清单');
       expect(catalog.wantToReadSeriesIds, {selected});
       expect(find.byType(CNPosterCard), findsOneWidget);
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();
       final files = tester
@@ -404,7 +463,8 @@ void main() {
       book('c', series: 'next'),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await _section(tester, '全部');
+    await tapLibraryManagement(tester);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('library-table-filters')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('reading-preset-completed')));
@@ -415,7 +475,7 @@ void main() {
     expect(find.text('Series done'), findsOneWidget);
     expect(catalog.entries, hasLength(3));
     await _section(tester, '主页');
-    await _section(tester, '全部');
+    await _section(tester, '漫画');
     expect(find.byType(CNPosterCard), findsNWidgets(3));
     expect(tester.takeException(), isNull);
   });
@@ -494,9 +554,7 @@ void _viewport(WidgetTester tester) {
 }
 
 Future<void> _section(WidgetTester tester, String label) async {
-  await tester.tap(
-    find.byWidgetPredicate((w) => w is CNSidebarItem && w.label == label),
-  );
+  await tapLibraryDestination(tester, label);
   await tester.pumpAndSettle();
 }
 

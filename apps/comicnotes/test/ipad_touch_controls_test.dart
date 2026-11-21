@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   const iPad = TargetPlatformVariant({TargetPlatform.iOS});
   const tablets = TargetPlatformVariant({
@@ -65,7 +67,7 @@ void main() {
         expect(tester.getTopLeft(control).dy, greaterThanOrEqualTo(24));
       }
 
-      await tester.tap(sidebar('全部'));
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       final heading = find.byKey(const ValueKey('library-heading'));
       final filter = button('library-table-filters');
@@ -103,7 +105,22 @@ void main() {
       expect(inTools(find.byTooltip('书库选项')).hitTestable(), findsOneWidget);
       await tester.tap(drawer);
       await tester.pumpAndSettle();
-      await tester.tap(sidebar('笔记'));
+      for (final label in ['漫画', '画集', '轻小说']) {
+        expect(sidebar(label).hitTestable(), findsOneWidget);
+      }
+      expect(sidebar('笔记').hitTestable(), findsOneWidget);
+      final shelves = find.byKey(const ValueKey('library-shelves-toggle'));
+      expect(shelves.hitTestable(), findsOneWidget);
+      await tester.tap(shelves);
+      await tester.pumpAndSettle();
+      final createShelf = find.text('新建书架');
+      expect(createShelf, findsNothing);
+      await tester.longPress(shelves);
+      await tester.pumpAndSettle();
+      expect(createShelf.hitTestable(), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tapLibraryDestination(tester, '笔记');
       await tester.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
       expect(find.text('笔记工作区'), findsOneWidget);

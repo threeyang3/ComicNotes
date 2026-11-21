@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -26,6 +29,7 @@ class LightNovelLibraryPage extends StatefulWidget {
     this.onOpenVocabulary,
     this.covers,
     this.pageTools,
+    this.showHeading = true,
   });
 
   final LibraryCatalog catalog;
@@ -37,6 +41,7 @@ class LightNovelLibraryPage extends StatefulWidget {
   final VoidCallback? onOpenVocabulary;
   final CoverCache? covers;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
 
   @override
   State<LightNovelLibraryPage> createState() => _LightNovelLibraryPageState();
@@ -48,7 +53,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
   String _query = '';
 
   List<LibraryEntry> get _epubs => widget.catalog.browseEntries
-      .where((entry) => entry.document.format == DocumentFormat.epub)
+      .where(
+        (entry) =>
+            entry.document.format == DocumentFormat.epub &&
+            entry.publication.type != PublicationType.artbook,
+      )
       .toList();
 
   Future<void> _manageSeries() async {
@@ -145,63 +154,44 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
         ),
       );
     }
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-        maxCrossAxisExtent: 224,
-        mainAxisExtent: 310,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-      ),
-      itemCount: series.length,
-      itemBuilder: (context, index) {
-        final summary = series[index];
-        final cover = summary.lastRead ?? summary.publications.first;
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          margin: EdgeInsets.zero,
-          child: InkWell(
-            onTap: () => setState(() {
-              _selected = summary.series.id;
-              _query = '';
-            }),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: ComicCover(
-                      document: cover.document,
-                      title: summary.series.title,
-                      cache: widget.covers,
-                      seriesCover: summary.series.coverUri,
-                      centerInFrame: true,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        summary.series.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        '${lightNovelVolumeGroups(summary.documents).length} 卷 · ${summary.documentCount} 个版本',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final inset = bounds.maxWidth < 520 ? 18.0 : 32.0;
+        const gap = 22.0;
+        final available = math.max(0.0, bounds.maxWidth - inset * 2);
+        final columns = math.max(1, ((available + gap) / (190 + gap)).ceil());
+        final width = (available - gap * (columns - 1)) / columns;
+        final caption = MediaQuery.textScalerOf(context).scale(46) + 18;
+        return GridView.builder(
+          padding: EdgeInsets.fromLTRB(inset, 16, inset, 24),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: width / CNLayout.posterAspectRatio + caption,
+            crossAxisSpacing: gap,
+            mainAxisSpacing: 22,
           ),
+          itemCount: series.length,
+          itemBuilder: (context, index) {
+            final summary = series[index];
+            final cover = summary.lastRead ?? summary.publications.first;
+            return CNPosterCard(
+              title: summary.series.title,
+              alignMetadata: true,
+              subtitle:
+                  '${lightNovelVolumeGroups(summary.documents).length} 卷 · ${summary.documentCount} 个版本',
+              cover: ComicCover(
+                document: cover.document,
+                title: summary.series.title,
+                cache: widget.covers,
+                seriesCover: summary.series.coverUri,
+                centerInFrame: true,
+              ),
+              onTap: () => setState(() {
+                _selected = summary.series.id;
+                _query = '';
+              }),
+            );
+          },
         );
       },
     );
@@ -335,11 +325,40 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
     listenable: widget.store,
     builder: (context, _) {
       if (!widget.store.enabled) {
-        return Center(
-          child: FilledButton(
-            onPressed: widget.onManageModule,
-            child: const Text('启用轻小说模块'),
-          ),
+        final tools = widget.pageTools;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (tools != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+                child: LibraryPageHeading(
+                  heading: Text(
+                    '轻小说',
+                    style: Theme.of(context).textTheme.headlineSmall,
+                  ),
+                  buildTools: tools,
+                ),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: CNEmptyState(
+                  icon: Icon(
+                    CupertinoIcons.book_fill,
+                    size: 38,
+                    color: CNPalette.of(context).accent,
+                  ),
+                  title: '开启轻小说书架',
+                  description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
+                  primaryAction: FilledButton(
+                    onPressed: widget.onManageModule,
+                    child: const Text('启用轻小说模块'),
+                  ),
+                ),
+              ),
+            ),
+          ],
         );
       }
       final all = summarizeSeries(
@@ -401,23 +420,29 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (widget.showHeading || series != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: widget.pageTools == null
+                  ? Row(
+                      children: [
+                        Expanded(child: heading),
+                        ...actions,
+                      ],
+                    )
+                  : LibraryPageHeading(
+                      heading: heading,
+                      buildTools: widget.pageTools!,
+                      actions: actions,
+                    ),
+            ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: widget.pageTools == null
-                ? Row(
-                    children: [
-                      Expanded(child: heading),
-                      ...actions,
-                    ],
-                  )
-                : LibraryPageHeading(
-                    heading: heading,
-                    buildTools: widget.pageTools!,
-                    actions: actions,
-                  ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              widget.showHeading || series != null ? 4 : 16,
+              20,
+              12,
+            ),
             child: Wrap(
               spacing: 12,
               runSpacing: 10,
@@ -458,6 +483,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     onChanged: (value) => setState(() => _query = value),
                   ),
                 ),
+                if (!widget.showHeading && series == null) ...actions,
               ],
             ),
           ),

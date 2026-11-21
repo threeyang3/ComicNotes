@@ -22,6 +22,8 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fixtures/library_navigation.dart';
 import 'package:image/image.dart' as img;
 
 const _seriesId = SeriesId('cinematic-library-series');
@@ -32,6 +34,7 @@ LibraryEntry _entry(
   String edition = '台版',
   bool read = false,
   String? displayTitle,
+  PublicationType type = PublicationType.volume,
 }) {
   final id = DocumentId('$edition-$number');
   return LibraryEntry(
@@ -48,6 +51,7 @@ LibraryEntry _entry(
       hasDisplayTitle: displayTitle != null,
       number: number,
       sortOrder: number,
+      type: type,
     ),
     document: Document(
       id: id,
@@ -142,7 +146,8 @@ void main() {
       expect(tester.widget<LibraryHome>(home).layout, HomeLayout.readingFocus);
       expect(tester.widget<LibraryHome>(home).coverWidth, 128);
 
-      await _tap(tester, sidebar('媒体库'));
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
       expect(home, findsNothing);
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
       final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
@@ -197,8 +202,10 @@ void main() {
         );
       }
 
-      await _tap(tester, sidebar('全部'));
+      await _tap(tester, sidebar('漫画'));
       expect(home, findsNothing);
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      await _tap(tester, librarySectionManagement);
       expect(find.byType(MediaLibraryScreen), findsNothing);
       expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 200);
       expect(preferences.value.homeLayout, HomeLayout.readingFocus);
@@ -419,6 +426,66 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
+  );
+
+  testWidgets(
+    'reading home aligns publication sections and range with the volume title',
+    (tester) async {
+      _viewport(tester, const Size(1200, 1000));
+      final catalog = MemoryLibraryCatalog([
+        for (var i = 1; i <= 12; i++) _entry(i),
+        _entry(3, edition: '日版'),
+        _entry(30, displayTitle: '人物资料', type: PublicationType.fanbook),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.widgetWithText(CNPosterCard, _title));
+
+      final heading = find.byKey(const ValueKey('series-volume-list-heading'));
+      final main = find.byKey(
+        const ValueKey('series-publication-section-main'),
+      );
+      final reference = find.byKey(
+        const ValueKey('series-publication-section-reference'),
+      );
+      final edition = find.byKey(const ValueKey('series-reading-edition-menu'));
+      final range = find.byKey(const ValueKey('series-cinematic-page-range'));
+      final menu = find.byKey(const ValueKey('series-group-menu'));
+      final all = find.widgetWithText(TextButton, '全部卷册');
+      final row = [heading, main, reference, edition, range, menu, all];
+      final headingCenter = tester.getCenter(heading);
+      for (var index = 1; index < row.length; index++) {
+        expect(tester.getCenter(row[index]).dy, closeTo(headingCenter.dy, 1));
+        expect(
+          tester.getTopLeft(row[index]).dx,
+          greaterThanOrEqualTo(tester.getTopRight(row[index - 1]).dx),
+        );
+      }
+
+      expect(tester.widget<Text>(range).data, '第 1–10 卷');
+      await _tap(tester, menu);
+      await _tap(tester, find.text('第 11–12 卷'));
+      expect(tester.widget<Text>(range).data, '第 11–12 卷');
+      expect(_volume('台版-11'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
+
+      tester.view.physicalSize = const Size(420, 920);
+      await tester.pumpAndSettle();
+      await _tap(tester, menu);
+      await _tap(tester, find.text('第 1–10 卷'));
+      expect(tester.widget<Text>(range).data, '第 1–10 卷');
+      await _tap(tester, reference);
+      expect(find.text('人物资料'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
@@ -709,7 +776,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await _tap(tester, find.text('媒体库'));
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
       expect(find.byType(MediaLibraryScreen), findsOneWidget);
       expect(opened, isEmpty);
       await _tap(

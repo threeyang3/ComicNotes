@@ -16,20 +16,24 @@ import 'media_library_filter.dart';
 import 'media_library_filter_panel.dart';
 import 'media_library_view_state.dart';
 import 'library_macos_chrome.dart';
-import 'publication_status.dart';
+import 'publication_status.dart' show publicationStatusCover;
 import 'series_volume_count.dart';
 
 typedef MediaLibraryLayoutBuilder =
     Widget Function(Widget content, Widget actions, int resultCount);
 
-/// A second way to browse the existing collection. The caller continues to own
-/// reading, collection membership and the surrounding application navigation.
+/// Browses the works supplied by a library section. The caller owns reading,
+/// collection membership and the surrounding application navigation.
 class MediaLibraryScreen extends StatefulWidget {
   const MediaLibraryScreen({
     super.key,
     required this.series,
     required this.wantToRead,
     required this.onShowSeries,
+    this.title = '媒体库',
+    this.emptyState,
+    this.extraActions = const [],
+    this.showWantedCategory = true,
     this.onRead,
     this.onToggleWantToRead,
     this.metadataFor,
@@ -50,6 +54,10 @@ class MediaLibraryScreen extends StatefulWidget {
 
   final List<SeriesSummary> series;
   final Set<SeriesId> wantToRead;
+  final String title;
+  final Widget? emptyState;
+  final List<Widget> extraActions;
+  final bool showWantedCategory;
   final ValueChanged<SeriesSummary> onShowSeries;
   final ValueChanged<LibraryEntry>? onRead;
   final ValueChanged<SeriesSummary>? onToggleWantToRead;
@@ -73,6 +81,8 @@ class MediaLibraryScreen extends StatefulWidget {
 }
 
 class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
+  static const _progressTrackHeight = 3.0;
+  static const _progressStatusGap = 3.0;
   final _localViewState = MediaLibraryViewState();
   MediaLibraryViewState get _viewState => widget.viewState ?? _localViewState;
   late final _search = TextEditingController(text: _viewState.filter.query);
@@ -94,7 +104,15 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   final _ratings = <int, num?>{};
   final _personalTags = <int, List<String>?>{};
   final _volumeCounts = <SeriesId, String>{};
-  MediaLibraryFilter get _filter => _viewState.filter;
+  MediaLibraryFilter get _filter {
+    final filter = _viewState.filter;
+    if (!widget.showWantedCategory &&
+        filter.category == MediaLibraryCategory.wanted) {
+      return filter.copyWith(category: MediaLibraryCategory.all);
+    }
+    return filter;
+  }
+
   set _filter(MediaLibraryFilter value) => _viewState.filter = value;
   late MediaLibraryIndex _index;
   late List<MediaLibraryItem> _visible;
@@ -261,7 +279,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           final grid = _grid(constraints.maxWidth, inset, context);
           final showHeading = desktopLayout == null && widget.showHeading;
           final title = Text(
-            '媒体库',
+            widget.title,
             key: const ValueKey('media-library-title'),
             style: Theme.of(context).textTheme.headlineMedium?.copyWith(
               fontSize: 28,
@@ -312,6 +330,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           expanded: expanded,
                           preferPersonalRating: _preferPersonal,
                           showInlineControls: desktopLayout == null,
+                          showWantedCategory: widget.showWantedCategory,
                           onChanged: _change,
                           onToggleExpanded: () =>
                               setState(() => _expanded = !expanded),
@@ -363,7 +382,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                               SliverGridDelegateWithFixedCrossAxisCount(
                                 crossAxisCount: grid.columns,
                                 crossAxisSpacing: grid.gap,
-                                mainAxisSpacing: 24,
+                                mainAxisSpacing: 18,
                                 mainAxisExtent: grid.height,
                               ),
                           delegate: SliverChildBuilderDelegate(
@@ -420,6 +439,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         tooltip: '卡片显示',
         icon: const Icon(CupertinoIcons.eye, size: 19),
         style: style,
+        elevation: 3,
+        shadowColor: const Color(0x40000000),
+        position: PopupMenuPosition.under,
         onSelected: onToggle,
         itemBuilder: (_) => [
           for (final field in MediaLibraryCardField.values)
@@ -430,6 +452,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             ),
         ],
       ),
+    ...widget.extraActions,
   ];
 
   ({int columns, double gap, double height}) _grid(
@@ -448,39 +471,55 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       ((available + gap) / (preferred + gap)).round(),
     );
     final width = (available - gap * (columns - 1)) / columns;
-    final textScale = MediaQuery.textScalerOf(context);
-    final showDetails =
+    final titleHeight = _shows(MediaLibraryCardField.title)
+        ? 9 + MediaQuery.textScalerOf(context).scale(12) * 1.35
+        : 0.0;
+    final detailsHeight =
         _shows(MediaLibraryCardField.year) ||
-        _shows(MediaLibraryCardField.volumeCount) ||
-        _shows(MediaLibraryCardField.rating);
-    final showProgress = _shows(MediaLibraryCardField.readingProgress);
+            _shows(MediaLibraryCardField.volumeCount) ||
+            _shows(MediaLibraryCardField.rating)
+        ? CNSpace.xxs +
+              _lineHeight(context, Theme.of(context).textTheme.labelMedium) +
+              2
+        : 0.0;
+    final footerHeight = _readingFooterHeight(context);
     return (
       columns: columns,
       gap: gap,
       height:
           width / CNLayout.posterAspectRatio +
-          (_shows(MediaLibraryCardField.title)
-              ? 9 + textScale.scale(12) * 1.35 * 2
-              : 0) +
-          (showDetails
-              ? CNSpace.xxs + math.max(22.0, textScale.scale(12) * 1.5)
-              : 0) +
-          (showProgress ? CNSpace.xs + 3 : 0) +
-          (showProgress || widget.onRead != null
-              ? CNSpace.xxs + _readingFooterHeight(context)
-              : 0) +
-          6,
+          titleHeight +
+          detailsHeight +
+          (footerHeight > 0 ? CNSpace.xxs + footerHeight : 0),
     );
   }
 
-  double _readingFooterHeight(BuildContext context) => math.max(
-    CNTheme.usesTouchLayout(context) ? 44.0 : 32.0,
-    MediaQuery.textScalerOf(context).scale(11) * 1.5,
-  );
+  double _lineHeight(BuildContext context, TextStyle? style) =>
+      (MediaQuery.textScalerOf(context).scale(style?.fontSize ?? 11) *
+              (style?.height ?? 1.5))
+          .ceilToDouble();
+
+  double _readingButtonSize(BuildContext context) =>
+      CNTheme.usesTouchLayout(context) ? 44 : 32;
+
+  double _readingFooterHeight(BuildContext context) {
+    final statusHeight = _shows(MediaLibraryCardField.readingProgress)
+        ? _lineHeight(context, Theme.of(context).textTheme.labelSmall) +
+              _progressTrackHeight +
+              _progressStatusGap +
+              1
+        : 0.0;
+    return math.max(
+      statusHeight,
+      widget.onRead == null ? 0.0 : _readingButtonSize(context),
+    );
+  }
 
   Widget _poster(MediaLibraryItem item) {
     final summary = item.summary;
     final wanted = widget.wantToRead.contains(summary.series.id);
+    final toggleWanted = widget.onToggleWantToRead;
+    final wantedLabel = wanted ? '移出欲读清单' : '加入欲读清单';
     final rating = _shows(MediaLibraryCardField.rating)
         ? item.rating(preferPersonal: _preferPersonal)
         : null;
@@ -499,12 +538,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final canRead = !widget.opening && widget.onRead != null;
     final resume = item.readingEntry.hasResumePosition;
     final progress = item.progress;
+    final readButtonSize = Size.square(_readingButtonSize(context));
     final progressLabel = item.completed
         ? '馆藏已读完'
         : item.started
         ? progress == null
               ? '阅读中 · 页数未知'
-              : '阅读中 · ${(progress * 100).round()}%'
+              : '阅读中 ${(progress * 100).round()}%'
         : '未读';
     void read() => widget.onRead?.call(item.readingEntry);
     Future<void> showMenu(Offset point) async {
@@ -520,11 +560,11 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               CupertinoIcons.info_circle,
               () => widget.onShowSeries(summary),
             ).item(context),
-            if (widget.onToggleWantToRead != null)
+            if (toggleWanted != null)
               LibraryMenuCommand(
-                wanted ? '移出欲读清单' : '加入欲读清单',
+                wantedLabel,
                 wanted ? CupertinoIcons.bookmark_fill : CupertinoIcons.bookmark,
-                () => widget.onToggleWantToRead!(summary),
+                () => toggleWanted(summary),
               ).item(context),
             const PopupMenuDivider(),
             for (final command in seriesResourceLinkCommands(
@@ -543,88 +583,81 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: CNPosterCard(
-              title: summary.series.title,
-              alignMetadata: true,
-              showTitle: _shows(MediaLibraryCardField.title),
-              subtitle: details.isEmpty ? null : details.join(' · '),
-              trailing: rating == null
-                  ? null
-                  : Tooltip(
-                      message:
-                          '${item.usesPersonalRating(_preferPersonal) ? '我的评分' : '评分'} ${rating.toStringAsFixed(1)}',
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            CupertinoIcons.star_fill,
-                            size: 11,
-                            color: CNPalette.of(context).dark
-                                ? const Color(0xFFF1C46D)
-                                : const Color(0xFF996700),
-                          ),
-                          const SizedBox(width: 3),
-                          Text(
-                            rating.toStringAsFixed(1),
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-              cover: Stack(
-                fit: StackFit.expand,
-                children: [
-                  publicationStatusCover(
-                    ComicCover(
-                      document: item.coverEntry.document,
-                      title: summary.series.title,
-                      seriesCover: item.artworkUri,
-                      applyFolderCover: summary.series.coverUri == null,
-                      cache: widget.covers,
-                      centerLandscapeInFrame: true,
-                      fit: BoxFit.cover,
-                    ),
-                    summary.series.publicationStatus,
-                    showStatus:
-                        widget.preferences.showPublicationStatusOnCovers,
-                  ),
-                  if (wanted)
-                    const Positioned(
-                      left: 8,
-                      bottom: 10,
-                      child: Tooltip(
-                        message: '欲读清单',
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: Color(0xC0202024),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Padding(
-                            padding: EdgeInsets.all(7),
-                            child: Icon(
-                              CupertinoIcons.bookmark_fill,
-                              size: 14,
-                              color: Colors.white,
-                            ),
-                          ),
+          CNPosterCard(
+            title: item.title,
+            titleMaxLines: 1,
+            alignMetadata: true,
+            showTitle: _shows(MediaLibraryCardField.title),
+            subtitle: details.isEmpty ? null : details.join(' · '),
+            trailing: rating == null
+                ? null
+                : Tooltip(
+                    message:
+                        '${item.usesPersonalRating(_preferPersonal) ? '我的评分' : '评分'} ${rating.toStringAsFixed(1)}',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          CupertinoIcons.star_fill,
+                          size: 11,
+                          color: CNPalette.of(context).dark
+                              ? const Color(0xFFF1C46D)
+                              : const Color(0xFF996700),
                         ),
-                      ),
+                        const SizedBox(width: 3),
+                        Text(
+                          rating.toStringAsFixed(1),
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
                     ),
-                ],
-              ),
-              progress: showProgress ? progress : null,
-              progressSemanticLabel: '系列阅读进度',
-              semanticLabel: [
-                summary.series.title,
-                ...details,
-                if (showProgress) progressLabel,
-              ].join('，'),
-              onTap: () => widget.onShowSeries(summary),
+                  ),
+            cover: Stack(
+              fit: StackFit.expand,
+              children: [
+                publicationStatusCover(
+                  ComicCover(
+                    document: item.coverEntry.document,
+                    title: item.title,
+                    seriesCover: item.artworkUri,
+                    applyFolderCover:
+                        !item.hasPublicationStatus ||
+                        summary.series.coverUri == null,
+                    cache: widget.covers,
+                    centerLandscapeInFrame: true,
+                    fit: BoxFit.cover,
+                  ),
+                  summary.series.publicationStatus,
+                  showStatus:
+                      widget.preferences.showPublicationStatusOnCovers &&
+                      item.hasPublicationStatus,
+                ),
+                if (_shows(MediaLibraryCardField.wantToReadBookmark) &&
+                    (wanted || toggleWanted != null))
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: _MediaCoverBookmark(
+                      seriesId: summary.series.id,
+                      wanted: wanted,
+                      label: wantedLabel,
+                      onPressed: toggleWanted == null
+                          ? null
+                          : () => toggleWanted(summary),
+                    ),
+                  ),
+              ],
             ),
+            semanticLabel: [
+              item.title,
+              ...details,
+              if (showProgress) progressLabel,
+            ].join('，'),
+            onTap: () => widget.onShowSeries(summary),
           ),
           if (showProgress || widget.onRead != null) ...[
             const SizedBox(height: CNSpace.xxs),
@@ -635,31 +668,44 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                 children: [
                   if (showProgress)
                     Expanded(
-                      child: Tooltip(
-                        message: progressLabel,
-                        child: Text(
-                          progressLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (progress != null) ...[
+                            CNProgressBar(
+                              value: progress,
+                              height: _progressTrackHeight,
+                              semanticLabel: '系列阅读进度',
+                            ),
+                            const SizedBox(height: _progressStatusGap),
+                          ],
+                          Tooltip(
+                            message: progressLabel,
+                            child: Text(
+                              progressLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                  if (showProgress && widget.onRead != null)
+                    const SizedBox(width: 6),
                   if (widget.onRead != null)
                     IconButton(
                       key: ValueKey('media-read-${summary.series.id.value}'),
                       tooltip: resume ? '继续阅读' : '打开阅读',
                       onPressed: canRead ? read : null,
                       style: usesDesktopLibraryChrome(context)
-                          ? macLibraryIconStyle(
-                              context,
-                              size: const Size.square(32),
-                            )
+                          ? macLibraryIconStyle(context, size: readButtonSize)
                           : IconButton.styleFrom(
-                              minimumSize: Size.square(
-                                CNTheme.usesTouchLayout(context) ? 44 : 32,
-                              ),
+                              fixedSize: readButtonSize,
+                              minimumSize: readButtonSize,
                               padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.standard,
                               foregroundColor: CNPalette.of(
                                 context,
                               ).textSecondary,
@@ -676,37 +722,100 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     );
   }
 
-  Widget _empty(BuildContext context) => Padding(
-    padding: const EdgeInsets.all(28),
-    child: Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          CupertinoIcons.square_grid_2x2,
-          size: 38,
-          color: CNPalette.of(context).textTertiary,
-        ),
-        const SizedBox(height: 14),
-        Text(
-          _index.length == 0 ? '媒体库还没有作品' : '没有符合条件的作品',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-          textAlign: TextAlign.center,
-        ),
-        const SizedBox(height: 8),
-        Text(
-          _index.length == 0 ? '导入漫画后，就能在这里浏览自己的馆藏。' : '试试其他题材或年份，也可以清除筛选。',
-          style: TextStyle(color: CNPalette.of(context).textSecondary),
-          textAlign: TextAlign.center,
-        ),
-        if (_filter.conditionCount > 0)
-          Padding(
-            padding: const EdgeInsets.only(top: 14),
-            child: TextButton(onPressed: _clear, child: const Text('显示全部作品')),
+  Widget _empty(BuildContext context) {
+    final scopeEmpty = _index.length == 0;
+    if (widget.emptyState case final emptyState? when scopeEmpty) {
+      return emptyState;
+    }
+    return Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            CupertinoIcons.square_grid_2x2,
+            size: 38,
+            color: CNPalette.of(context).textTertiary,
           ),
-      ],
-    ),
-  );
+          const SizedBox(height: 14),
+          Text(
+            scopeEmpty ? '${widget.title}还没有作品' : '没有符合条件的作品',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 8),
+          Text(
+            scopeEmpty ? '导入文件后，就能在这里浏览自己的馆藏。' : '调整搜索或筛选条件，再试一次。',
+            style: TextStyle(color: CNPalette.of(context).textSecondary),
+            textAlign: TextAlign.center,
+          ),
+          if (_filter.conditionCount > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: TextButton(onPressed: _clear, child: const Text('显示全部作品')),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MediaCoverBookmark extends StatelessWidget {
+  const _MediaCoverBookmark({
+    required this.seriesId,
+    required this.wanted,
+    required this.label,
+    required this.onPressed,
+  });
+
+  final SeriesId seriesId;
+  final bool wanted;
+  final String label;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    const inset = EdgeInsets.only(top: 8, right: 8);
+    Icon mark(IconData icon) => Icon(
+      icon,
+      size: 14,
+      color: Colors.white,
+      shadows: const [Shadow(color: Colors.black87, blurRadius: 3)],
+    );
+    if (onPressed == null) {
+      return Padding(
+        padding: inset,
+        child: Tooltip(
+          message: '欲读清单',
+          child: mark(CupertinoIcons.bookmark_fill),
+        ),
+      );
+    }
+    final size = Size.square(CNTheme.usesTouchLayout(context) ? 44 : 32);
+    return Semantics(
+      container: true,
+      child: IconButton(
+        key: ValueKey('media-wanted-${seriesId.value}'),
+        tooltip: label,
+        isSelected: wanted,
+        onPressed: onPressed,
+        icon: mark(CupertinoIcons.bookmark),
+        selectedIcon: mark(CupertinoIcons.bookmark_fill),
+        style: IconButton.styleFrom(
+          fixedSize: size,
+          minimumSize: size,
+          alignment: Alignment.topRight,
+          padding: inset,
+          visualDensity: VisualDensity.standard,
+          backgroundColor: Colors.transparent,
+          overlayColor: Colors.transparent,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
+        ).copyWith(side: macLibraryFocusSide(context)),
+      ),
+    );
+  }
 }
 
 class MediaLibraryCoverMenu extends StatelessWidget {

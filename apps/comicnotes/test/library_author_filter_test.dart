@@ -16,6 +16,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   test(
     'author matching keeps credit lines intact and composes with status',
@@ -177,7 +179,7 @@ void main() {
         _entry(c, 'c-unread'),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       if (singleBooks) {
         await tester.tap(find.byTooltip('切换到单本'));
@@ -247,7 +249,7 @@ void main() {
           ),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       final grid = find.byType(GridView);
       final filter = find.byKey(const ValueKey('library-table-filters'));
@@ -333,7 +335,7 @@ void main() {
         _entry(malformed, 'malformed-cover'),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('library-table-filters')));
       await tester.pumpAndSettle();
@@ -366,7 +368,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('作品甲').first);
       await tester.pumpAndSettle();
@@ -499,9 +501,23 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('打开导航'));
       await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(CNSidebarItem, '全部'));
+      await tester.tap(find.widgetWithText(CNSidebarItem, '漫画'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(a.title).hitTestable());
+      final poster = find.byKey(ValueKey('media-poster-${a.id.value}'));
+      await tester.scrollUntilVisible(
+        poster.hitTestable(),
+        140,
+        scrollable: find.descendant(
+          of: find.byKey(const ValueKey('media-library-scroll')),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Scrollable &&
+                widget.axisDirection == AxisDirection.down,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(poster.hitTestable());
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('series-author-link')));
       await tester.pumpAndSettle();
