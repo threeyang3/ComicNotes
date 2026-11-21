@@ -4,15 +4,18 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/foundation.dart';
+import 'package:sqlite3/sqlite3.dart';
 import '../folders/folder_settings.dart';
+import 'epub_reader_state.dart';
 
 /// Small local preference file, separate from library data and credentials.
 class ReaderPreferencesStore extends ChangeNotifier {
-  ReaderPreferencesStore({this.file}) {
+  ReaderPreferencesStore({this.file, Database? database}) {
     if (file?.existsSync() ?? false) {
       try {
         final json =
             jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
+        _embeddedEpub = json['epub'];
         final lastRead = json['lastReadDocumentId'];
         if (lastRead is String && lastRead.isNotEmpty) {
           _lastReadDocumentId = lastRead;
@@ -109,8 +112,17 @@ class ReaderPreferencesStore extends ChangeNotifier {
         /* Ignore incompatible preference data. */
       }
     }
+    epub = EpubReaderStateStore(
+      json: _embeddedEpub,
+      database: database,
+      onPersist: database == null
+          ? (snapshot) => _persist(_defaults, _series, epubSnapshot: snapshot)
+          : null,
+    );
   }
   final File? file;
+  Object? _embeddedEpub;
+  late final EpubReaderStateStore epub;
   static const _stockDefaults = ReaderPreferences();
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
@@ -338,6 +350,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
     Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
     Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
     Map<String, FolderLocation>? documentFolders,
+    Map<String, Object?>? epubSnapshot,
   }) {
     if (file == null) return;
     file!.parent.createSync(recursive: true);
@@ -346,6 +359,8 @@ class ReaderPreferencesStore extends ChangeNotifier {
       temporary.writeAsStringSync(
         jsonEncode({
           'version': 3,
+          if (!epub.hasDatabaseSnapshot)
+            'epub': epubSnapshot ?? _embeddedEpub ?? epub.toJson(),
           'hasCustomDefaults': defaults != null,
           'defaults': {
             ...(defaults ?? _stockDefaults).toJson(),
@@ -398,6 +413,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
         flush: true,
       );
       temporary.renameSync(file!.path);
+      if (epubSnapshot != null) _embeddedEpub = epubSnapshot;
     } finally {
       if (temporary.existsSync()) temporary.deleteSync();
     }

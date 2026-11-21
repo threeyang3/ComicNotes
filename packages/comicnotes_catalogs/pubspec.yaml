@@ -1,0 +1,22 @@
+name: comicnotes_catalogs
+description: On-demand OPDS catalog discovery and bounded authenticated reading.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.8.0 <4.0.0'
+
+dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+  comicnotes_sources:
+    path: ../comicnotes_sources
+  comicnotes_documents:
+    path: ../comicnotes_documents
+  crypto: ^3.0.6
+  xml: ^6.6.1
+  html: ^0.15.6
+
+dev_dependencies:
+  archive: ^4.0.7
+  test: ^1.29.0

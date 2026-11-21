@@ -1,5 +1,8 @@
 import 'package:comicnotes_database/comicnotes_database.dart'
-    show comicNotesSchemaVersion, migrateComicNotesDatabase;
+    show
+        comicNotesSchemaVersion,
+        migrateComicNotesDatabase,
+        SqlitePersonalDataStore;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -9,7 +12,10 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import '../notes/note_publication_store.dart';
 import '../notes/saved_note_views.dart';
+import '../light_novel/light_novel_store.dart';
 import '../automation/agent_credential_store.dart';
+import '../library/series_background_selection.dart';
+import '../reader/epub_reader_state.dart';
 
 /// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
 class LibraryBackup {
@@ -23,12 +29,18 @@ class LibraryBackup {
   static const _databaseFile = 'comicnotes.sqlite';
   static const _syncSettings = 'nutstore-sync.json';
   static const _agentFlag = 'agent-enabled';
+  static const _backgrounds = 'series_backgrounds';
   static const _settings = [_syncSettings, _agentFlag];
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
+  static final _backgroundAsset = SeriesBackgroundManifest.assetName;
   static const _files = [
     _databaseFile,
     'reader-preferences.json',
     'app-preferences.json',
+    // Comic and EPUB readers share these provider/model/prompt preferences.
+    // API credentials stay in Keychain and are never part of this file.
+    'translation-settings.json',
+    LightNovelStore.fileName,
     SavedNoteViews.fileName,
     NotePublicationStore.fileName,
     'sidebar-width.txt',
@@ -39,6 +51,7 @@ class LibraryBackup {
     'organization-covers',
     'metadata-covers',
   ];
+  static const _v3Folders = [..._v2Folders, _backgrounds];
 
   Future<String> create(String destination) async {
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||
@@ -78,14 +91,23 @@ class LibraryBackup {
       }
       for (final name in [
         ..._files.skip(1),
-        ..._v2Folders.where((name) => name != 'metadata-covers'),
+        ..._v3Folders.where(
+          (name) => name != 'metadata-covers' && name != _backgrounds,
+        ),
       ]) {
         final path = p.join(dataDirectory, name);
         if (await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.notFound) {
-          await _copy(path, p.join(stage.path, name));
+          await _copy(
+            path,
+            p.join(stage.path, name),
+            // Unpublished downloads and their checkpoints are disposable.
+            // Keep completed objects; older backups retain their restore path.
+            excludedSubtree: name == 'offline' ? p.join(path, 'staging') : null,
+          );
         }
       }
+      await _copySeriesBackgrounds(stage.path);
       await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
       final hashes = await _hashes(stage.path);
@@ -110,6 +132,82 @@ class LibraryBackup {
       }
     }
   }
+
+  Future<void> _copySeriesBackgrounds(String stage) async {
+    final root = Directory(p.join(dataDirectory, _backgrounds));
+    final type = await FileSystemEntity.type(root.path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) return;
+    if (type != FileSystemEntityType.directory) {
+      throw StateError('作品背景目录不能包含链接');
+    }
+    await for (final series in root.list(followLinks: false)) {
+      final key = p.basename(series.path);
+      if (!_sha256.hasMatch(key)) continue;
+      if (series is! Directory) {
+        throw StateError('作品背景目录格式无效');
+      }
+      final manifest = File(p.join(series.path, 'background.json'));
+      final manifestType = await FileSystemEntity.type(
+        manifest.path,
+        followLinks: false,
+      );
+      if (manifestType == FileSystemEntityType.notFound) continue;
+      if (manifestType != FileSystemEntityType.file) {
+        throw StateError('作品背景设置不能包含链接');
+      }
+      if (await manifest.length() > SeriesBackgroundManifest.maxBytes) continue;
+      late final List<int> selectionBytes;
+      Object? value;
+      try {
+        selectionBytes = await manifest.readAsBytes();
+        if (selectionBytes.length > SeriesBackgroundManifest.maxBytes) continue;
+        value = jsonDecode(utf8.decode(selectionBytes));
+      } on FormatException {
+        // A corrupt optional manifest includes invalid UTF-8, not just invalid
+        // JSON. Match the reader's automatic fallback without losing the rest
+        // of an otherwise healthy library snapshot.
+        continue;
+      }
+      // Invalid optional artwork uses the normal cover in the app. Do not
+      // let a missing background stop an otherwise complete library backup.
+      final background = SeriesBackgroundManifest.fromJson(value);
+      if (background == null) continue;
+      final name = background.asset;
+      // Copy only the committed selection. Pending writes and unused previous
+      // images are excluded, without recursively scanning each series folder.
+      final target = p.join(stage, _backgrounds, key);
+      if (name != null) {
+        final asset = File(p.join(series.path, name));
+        final assetType = await FileSystemEntity.type(
+          asset.path,
+          followLinks: false,
+        );
+        if (assetType == FileSystemEntityType.notFound) continue;
+        if (assetType != FileSystemEntityType.file) {
+          throw StateError('作品背景图片不能包含链接');
+        }
+        await _copy(asset.path, p.join(target, name));
+      }
+      final copiedManifest = File(p.join(target, 'background.json'));
+      final currentBytes = await manifest.readAsBytes();
+      if (currentBytes.length != selectionBytes.length ||
+          currentBytes.indexed.any(
+            (entry) => entry.$2 != selectionBytes[entry.$1],
+          )) {
+        throw StateError('作品背景在备份时变化，请稍后重试');
+      }
+      // Persist only validated appearance and public attribution. Unknown
+      // fields and malformed source URLs must not enter a portable snapshot.
+      await copiedManifest.parent.create(recursive: true);
+      await copiedManifest.writeAsString(
+        jsonEncode(background.toJson()),
+        flush: true,
+      );
+    }
+  }
+
+  static bool _isBackgroundFile(String name) =>
+      name == 'background.json' || _backgroundAsset.hasMatch(name);
 
   Future<void> _copyAutomationSettings(String stage) async {
     for (final name in _settings) {
@@ -218,7 +316,7 @@ class LibraryBackup {
       int v when v == 2 => _readFiles(json['files'], _v2Folders),
       int v when v == _version => _readFiles(
         json['files'],
-        _v2Folders,
+        _v3Folders,
         includeSettings: true,
       ),
       _ => throw const FormatException('不支持的资料库备份版本'),
@@ -261,7 +359,12 @@ class LibraryBackup {
           p.normalize(name) != name ||
           !(_files.contains(name) ||
               (includeSettings && _settings.contains(name)) ||
-              (parts.length > 1 && folders.contains(parts.first)))) {
+              (parts.length > 1 &&
+                  folders.contains(parts.first) &&
+                  (parts.first != _backgrounds ||
+                      (parts.length == 3 &&
+                          _sha256.hasMatch(parts[1]) &&
+                          _isBackgroundFile(parts.last)))))) {
         throw FormatException('备份包含不支持的路径: $name');
       }
       final digest = entry.value;
@@ -288,11 +391,44 @@ class LibraryBackup {
       }
       await _verifyHashes(stage.path, files);
       await _validateStagedSnapshot(stage.path);
+      // An older backup may contain counters already published by this Mac.
+      // Rotate only the restored writer incarnation, retaining every observed
+      // clock and content. The original backup and current library stay intact.
+      final stagedFiles = {...files};
+      final stagedDatabase = File(p.join(stage.path, 'comicnotes.sqlite'));
+      final db = sqlite3.open(stagedDatabase.path);
+      try {
+        if (db.select('PRAGMA journal_mode=DELETE').single.values.single !=
+            'delete') {
+          throw StateError('恢复快照无法独立保存');
+        }
+        SqlitePersonalDataStore.rotateWriterForRestore(db);
+        rotateStoredEpubReaderWriter(db);
+      } finally {
+        db.dispose();
+      }
+      stagedFiles['comicnotes.sqlite'] =
+          (await sha256.bind(stagedDatabase.openRead()).first).toString();
+      for (final name in [
+        'reader-preferences.json',
+        LightNovelStore.fileName,
+      ]) {
+        if (!stagedFiles.containsKey(name)) continue;
+        final file = File(p.join(stage.path, name));
+        if (await _rotateReadingWriter(
+          file,
+          lightNovel: name == LightNovelStore.fileName,
+        )) {
+          stagedFiles[name] = (await sha256.bind(file.openRead()).first)
+              .toString();
+        }
+      }
+      await _verifyHashes(stage.path, stagedFiles);
       final request = {
         'version': _version,
         'id': id,
         'dataDirectory': dataDirectory,
-        'files': files,
+        'files': stagedFiles,
       };
       final temp = File('$_request.tmp');
       await temp.writeAsString(jsonEncode(request), flush: true);
@@ -301,6 +437,40 @@ class LibraryBackup {
     } finally {
       if (!ready && await stage.exists()) await stage.delete(recursive: true);
     }
+  }
+
+  static Future<bool> _rotateReadingWriter(
+    File file, {
+    required bool lightNovel,
+  }) async {
+    Object? value;
+    try {
+      value = jsonDecode(await file.readAsString());
+    } on FormatException {
+      return false;
+    } // Retain an unreadable optional file verbatim.
+    if (value is! Map<String, dynamic>) return false;
+    final owner = lightNovel ? value : value['epub'];
+    if (owner is! Map<String, dynamic> || owner['readingSync'] == null) {
+      return false;
+    }
+    // Validate reference digests before changing even this private staging copy.
+    if (lightNovel) {
+      final store = LightNovelStore(json: value);
+      try {
+        if (store.loadError case final error?) throw FormatException(error);
+      } finally {
+        store.dispose();
+      }
+    } else {
+      final store = EpubReaderStateStore(json: owner);
+      if (store.syncError case final error?) throw FormatException(error);
+    }
+    final sync = Map<String, Object?>.from(owner['readingSync'] as Map);
+    sync['deviceId'] = generateUuidV4();
+    owner['readingSync'] = sync;
+    await file.writeAsString(jsonEncode(value), flush: true);
+    return true;
   }
 
   Future<void> cancelRestore() async {
@@ -370,7 +540,7 @@ class LibraryBackup {
       int v when v == 2 => _readFiles(request['files'], _v2Folders),
       int v when v == _version => _readFiles(
         request['files'],
-        _v2Folders,
+        _v3Folders,
         includeSettings: true,
       ),
       _ => throw const FormatException('不支持的恢复请求版本'),
@@ -427,12 +597,21 @@ class LibraryBackup {
     }
   }
 
-  static Future<void> _copy(String source, String target) async {
+  static Future<void> _copy(
+    String source,
+    String target, {
+    String? excludedSubtree,
+  }) async {
+    if (source == excludedSubtree) return;
     final type = await FileSystemEntity.type(source, followLinks: false);
     if (type == FileSystemEntityType.directory) {
       await Directory(target).create(recursive: true);
       await for (final child in Directory(source).list(followLinks: false)) {
-        await _copy(child.path, p.join(target, p.basename(child.path)));
+        await _copy(
+          child.path,
+          p.join(target, p.basename(child.path)),
+          excludedSubtree: excludedSubtree,
+        );
       }
     } else if (type == FileSystemEntityType.file) {
       final before = await File(source).stat();

@@ -33,6 +33,30 @@ class WikipediaVolumeRecord {
   }
 }
 
+class WikipediaVolumeCountEvidence {
+  const WikipediaVolumeCountEvidence(this.count, this.field, this.value);
+
+  final int count;
+  final String field, value;
+
+  Map<String, dynamic> toJson() => {
+    'count': count,
+    'field': field,
+    'value': value,
+  };
+
+  static WikipediaVolumeCountEvidence? fromJson(Object? data) => switch (data) {
+    {
+      'count': final int count,
+      'field': final String field,
+      'value': final String value,
+    }
+        when count > 0 && field.isNotEmpty && value.isNotEmpty =>
+      WikipediaVolumeCountEvidence(count, field, value),
+    _ => null,
+  };
+}
+
 class WikipediaPublicationRange {
   WikipediaPublicationRange({
     required List<String> section,
@@ -49,6 +73,17 @@ class WikipediaPublicationRange {
          summary: _releasedSummary(records),
        );
 
+  WikipediaPublicationRange.fromInfobox(WikipediaVolumeCountEvidence evidence)
+    : this._(
+        section: const ['漫画信息框'],
+        headers: const ['日本原版普通单行本', '卷数'],
+        records: const [],
+        anchor: null,
+        japanesePublisher: null,
+        summary: (null, 0),
+        reportedCount: evidence,
+      );
+
   WikipediaPublicationRange._({
     required List<String> section,
     required List<String> headers,
@@ -56,6 +91,7 @@ class WikipediaPublicationRange {
     required this.anchor,
     required this.japanesePublisher,
     required (int?, int) summary,
+    this.reportedCount,
   }) : section = List.unmodifiable(section),
        headers = List.unmodifiable(headers),
        records = List.unmodifiable(records),
@@ -69,11 +105,15 @@ class WikipediaPublicationRange {
   final String? japanesePublisher;
   final int? highestReleasedVolume;
   final int releasedCount;
+  final WikipediaVolumeCountEvidence? reportedCount;
 
-  String get key => _rangeKey(section, headers, japanesePublisher);
+  String get key => reportedCount == null
+      ? _rangeKey(section, headers, japanesePublisher)
+      : 'manga-infobox-count';
   String get label => headers.join(' → ');
 
   bool get isJapaneseOriginal {
+    if (reportedCount != null) return true;
     if (headers.length < 2 ||
         _headerKey(headers.last) != '發售日期' ||
         !section.map(_sectionKey).any(_publicationSections.contains) ||
@@ -99,6 +139,7 @@ class WikipediaPublicationRange {
   /// A standard release count requires numbered rows starting at 1 and a
   /// consecutive run of releases before any unknown or scheduled records.
   int? get japaneseVolumeCount {
+    if (reportedCount case final evidence?) return evidence.count;
     if (!isJapaneseOriginal) return null;
     final ordered = records.toList()
       ..sort((a, b) => a.volume.compareTo(b.volume));
@@ -117,12 +158,17 @@ class WikipediaPublicationRange {
     'headers': headers,
     if (anchor != null) 'anchor': anchor,
     if (japanesePublisher != null) 'japanesePublisher': japanesePublisher,
+    if (reportedCount case final evidence?) 'reportedCount': evidence.toJson(),
     'highestReleasedVolume': highestReleasedVolume,
     'releasedCount': releasedCount,
     'records': [for (final record in records) record.toJson()],
   };
 
   factory WikipediaPublicationRange.fromJson(Map<String, dynamic> json) {
+    if (WikipediaVolumeCountEvidence.fromJson(json['reportedCount'])
+        case final evidence?) {
+      return WikipediaPublicationRange.fromInfobox(evidence);
+    }
     final records = [
       for (final record in json['records'] as List<dynamic>)
         WikipediaVolumeRecord.fromJson(record as Map<String, dynamic>),
@@ -362,7 +408,14 @@ class WikipediaPublicationParser {
       }
       return false;
     });
-    if (ranges.isEmpty && reasons.isEmpty) reasons.add('条目没有可识别的漫画出版表。');
+    if (!ranges.any((range) => range.japaneseVolumeCount != null)) {
+      if (_infoboxCount(document, currentDay) case final evidence?) {
+        ranges.add(WikipediaPublicationRange.fromInfobox(evidence));
+      }
+    }
+    if (ranges.isEmpty && reasons.isEmpty) {
+      reasons.add('条目没有可识别的漫画出版表或明确卷数。');
+    }
     return WikipediaPublicationParse(
       ranges: ranges,
       reasons: reasons.toList(),
@@ -384,9 +437,123 @@ final _otherMarket = RegExp(
   r'[臺台][灣湾版]|香港|港版|中[國国]|大[陸陆]|海外|中[文译譯]版|英[文語语]|[韓韩][文語语国國]|美[國国]|北美',
 );
 final _nonOrdinary = RegExp(
-  r'限定|特[裝装製制別别典]|附[錄录]|付録|[電电]子|Kindle|e-?book|digital|文[庫库]|完全版|[愛爱]藏|典藏|豪[華华]|新[裝装]|重印|再版|重版|合[訂订本卷巻]',
+  r'限定|特[裝装製制別别典]|附[錄录]|付録|[電电]子|Kindle|e-?book|digital|文[庫库]|完全版|[愛爱]藏|典藏|豪[華华]|新[裝装]|重印|再版|重版|再[編编]|[復复]刻|合[訂订本卷巻]',
   caseSensitive: false,
 );
+const _countFields = {'卷數', '卷数', '冊數', '册数', '單行本冊數', '单行本册数'};
+final _otherCountMarket = RegExp(
+  r'[馬马][來来][西西亚亞]|新加坡|泰[國国]|越南|印尼|菲律[賓宾]|法[國国语語文]|德[國国语語文]|俄[國国语語文]|意大利|加拿大|澳洲',
+);
+final _japanCountPrefix = RegExp(
+  r'^(?:日本(?:版|[國国]|地[區区])?|日版)(?:\s*[:：]\s*|\s+)',
+);
+final _japanCountSuffix = RegExp(r'\s*[（(](?:日本(?:版|[國国])?|日版)[）)]\s*$');
+final _countNumber = RegExp(
+  r'^(?:(?:普通版|通常版|[單单]行本)\s*[:：]?\s*)?(?:全|共|已(?:出版|[發发]行)|既刊)?\s*(\d{1,4})\s*[卷巻冊册]\s*(?:[（(]([^()（）]{1,80})[）)])?[。. ]*$',
+);
+final _countDate = RegExp(
+  r'^(?:(?:截至|截止(?:到)?|[於于])\s*)?(\d{4})年(?:\s*(\d{1,2})月(?:\s*(\d{1,2})日)?)?\s*(?:[現现]在|目前|出版|[發发]行)?$',
+);
+final _japaneseMangaIntro = RegExp(r'日本[^。！？]{0,120}(?:漫畫|漫画)');
+
+WikipediaVolumeCountEvidence? _infoboxCount(
+  DocumentFragment document,
+  DateTime today,
+) {
+  final fields = wikiMangaInfoboxFields(document, primaryWikipediaOnly: true);
+  if (fields == null) return null;
+  final rows = [
+    for (final (field, cell) in fields)
+      if (_countFields.contains(field))
+        for (final line in _valueLines(cell))
+          if (!_otherMarket.hasMatch(line) &&
+              !_otherCountMarket.hasMatch(line) &&
+              !_nonOrdinary.hasMatch(line) &&
+              !_nonComicHeading.hasMatch(line))
+            (field, line),
+  ];
+  final japanese = rows
+      .where((row) => _japaneseMarket.hasMatch(row.$2))
+      .toList();
+  final candidates = japanese.isNotEmpty ? japanese : rows;
+  if (japanese.isEmpty &&
+      (rows.length != 1 || !_hasJapaneseMangaContext(document, fields))) {
+    return null;
+  }
+  WikipediaVolumeCountEvidence? evidence;
+  for (final (field, line) in candidates) {
+    final text = _numberText(
+      line,
+    ).replaceFirst(_japanCountPrefix, '').replaceFirst(_japanCountSuffix, '');
+    final match = _countNumber.firstMatch(text);
+    final count = int.tryParse(match?[1] ?? '');
+    final date = match?[2];
+    if (line.length > 160 ||
+        count == null ||
+        count < 1 ||
+        date != null && !_reportedDatePassed(date, today) ||
+        evidence != null && count != evidence.count) {
+      return null;
+    }
+    evidence ??= WikipediaVolumeCountEvidence(count, field, line);
+  }
+  return evidence;
+}
+
+bool _hasJapaneseMangaContext(
+  DocumentFragment document,
+  List<(String, Element)> fields,
+) {
+  for (final (field, cell) in fields) {
+    if (const {'出版社', '出版商'}.contains(field) &&
+        _valueLines(cell).any(_japaneseMarket.hasMatch)) {
+      return true;
+    }
+  }
+  final introduction = document
+      .querySelectorAll('p,h2')
+      .where((element) => !_insideTable(element))
+      .takeWhile((element) => element.localName != 'h2')
+      .map(_text)
+      .where((paragraph) => paragraph.isNotEmpty)
+      .firstOrNull;
+  return introduction != null && _japaneseMangaIntro.hasMatch(introduction);
+}
+
+List<String> _valueLines(Element element) {
+  const breakMarker = '\u241e';
+  final copy = element.clone(true);
+  for (final hidden in copy.querySelectorAll(
+    '[style*="display:none"],[style*="display: none"]',
+  )) {
+    hidden.remove();
+  }
+  for (final item in copy.querySelectorAll('li,dd')) {
+    item.append(Text(breakMarker));
+  }
+  for (final br in copy.querySelectorAll('br')) {
+    br.replaceWith(Text(breakMarker));
+  }
+  return _text(copy, includeImages: true)
+      .split(breakMarker)
+      .map(_normalize)
+      .where((line) => line.isNotEmpty)
+      .toList();
+}
+
+bool _reportedDatePassed(String value, DateTime today) {
+  final date = _countDate.firstMatch(value.trim());
+  if (date == null) return false;
+  final year = int.parse(date[1]!);
+  final month = int.tryParse(date[2] ?? '') ?? 1;
+  final day = int.tryParse(date[3] ?? '') ?? 1;
+  final result = DateTime.utc(year, month, day);
+  return result.year == year &&
+      result.month == month &&
+      result.day == day &&
+      !result.isAfter(today);
+}
+
 final _ordinaryEdition = RegExp(r'日本版|日版|普通版|通常版|[紙纸](?:本|[質质])?版|出版');
 const _volumeLabels = {'卷數', '卷数', '卷號', '卷号', '冊數', '册数', '卷次', '卷', '巻'};
 const _originalComicHeadings = {

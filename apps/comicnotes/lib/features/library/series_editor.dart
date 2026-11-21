@@ -246,6 +246,28 @@ Future<bool> moveToSeries(
   LibraryEntry entry,
 ) async {
   final choices = catalog.seriesSummaries.map((s) => s.series).toList();
+  final counts = <String, int>{};
+  for (final series in choices) {
+    counts.update(series.title, (count) => count + 1, ifAbsent: () => 1);
+  }
+  final labels = <SeriesId, String>{};
+  final used = <String>{...counts.keys, '新建系列…'};
+  for (final series in choices) {
+    if (counts[series.title] == 1) {
+      labels[series.id] = series.title;
+      continue;
+    }
+    final author = series.author?.trim();
+    final base =
+        '${series.title} · ${author == null || author.isEmpty ? '作者未填写' : author}';
+    var label = base;
+    var suffix = 2;
+    while (!used.add(label)) {
+      label = '$base ($suffix)';
+      suffix++;
+    }
+    labels[series.id] = label;
+  }
   if (CNNativeForms.available) {
     final values = await const MethodChannel('comicnotes/series-editor')
         .invokeMapMethod<String, dynamic>('move', {
@@ -253,7 +275,7 @@ Future<bool> moveToSeries(
           'title': entry.publication.title,
           'series': [
             for (final series in choices)
-              {'id': series.id.value, 'title': series.title},
+              {'id': series.id.value, 'title': labels[series.id]!},
           ],
         });
     if (values == null || !context.mounted) return false;
@@ -290,7 +312,13 @@ Future<bool> moveToSeries(
                   decoration: const InputDecoration(labelText: '系列'),
                   items: [
                     for (final s in choices)
-                      DropdownMenuItem(value: s.id.value, child: Text(s.title)),
+                      DropdownMenuItem(
+                        value: s.id.value,
+                        child: Text(
+                          labels[s.id]!,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                     const DropdownMenuItem(value: '', child: Text('新建系列…')),
                   ],
                   onChanged: (value) => setState(() => selected = value!),

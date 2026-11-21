@@ -1,7 +1,7 @@
 import Foundation
 
 /// File URLs can arrive before an engine exists. Retain security-scoped access
-/// until Dart has copied the selected books or registered their bookmarks.
+/// until Dart finishes the import or closes the temporary reader.
 final class ManjianLocalFilesInbox {
   final class Selection {
     struct Item {

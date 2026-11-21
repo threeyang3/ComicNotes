@@ -2,9 +2,9 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
-> 功能基线为 2026-11-16 的 `main` 提交 `120c845f`（`0.1.0+7`）。私有测试包为 macOS Beta 6 与 iPad Beta 1，均来自更早的提交。安装、授权和设备支持范围以随包说明为准。
+> 本说明描述源码能力。代码基线、集成与验收进度统一见[当前开发状态](project-status.md)；安装、授权和设备支持范围以对应 Release 的提交及随包说明为准。历史截图与检查记录保留各自日期。
 
 ## 使用指南
 
@@ -13,10 +13,17 @@
 | 在 Mac 或 iPad 安装测试版，开始读第一本漫画 | [开始使用](guide/getting-started.md) |
 | 了解漫笺的重点与已实现能力 | [功能地图](guide/features.md) |
 | 整理系列、卷册、版本与封面，调整阅读方式 | [书库与阅读](guide/library-and-reading.md) |
+| 阅读文字 EPUB，调整排版并保存文字书签 | [EPUB 文字阅读与重排](guide/epub-reading.md) |
+| 搜索已经打开的章节和主动识别的页面文字 | [本机正文搜索](guide/content-search.md) |
+| 启用轻小说系列书架、区分译本、保存摘录与文字笔记 | [轻小说可选模块](guide/light-novel-module.md) |
+| 为漫画或 EPUB 日语正文翻译、查词、收藏生词及返回原文 | [日语阅读辅助](guide/japanese-translation.md) |
+| 在已加载章节和主动识别的页面原文中搜索，查看收录范围 | [正文搜索](guide/content-search.md) |
+| 使用完整封面与横向卷册详情，按本地题材与年份浏览馆藏 | [媒体库与沉浸详情](guide/media-library-and-cinematic-detail.md) |
 | 按版别浏览聚合目录、管理卷册元数据和章节 | [聚合目录与卷册元数据](guide/metadata-and-chapters.md) |
 | 收藏画面、整理笔记，导出到自己的资料库 | [画面笔记与导出](guide/notes-and-export.md) |
 | 在 Codex 查询系列、编辑笔记或批量整理资料 | [MCP 与 Agent 接入](manjian-agent.md) |
 | 连接网盘、整册下载、使用 iCloud Drive 或坚果云同步与备份 | [数据与同步](guide/data-and-sync.md) |
+| 浏览 OPDS 目录、保留外部收藏、按需阅读或明确加入馆藏 | [在线书库（OPDS）](guide/online-catalogs.md) |
 | 查格式、升级、来源失联和平台限制 | [常见问题](guide/faq.md) |
 
 ## 进一步了解
@@ -35,6 +42,11 @@
 ## 开发与维护
 
 - [开发说明](development.md)：源码运行、目录分工与必要验证。
+- [当前功能与开发状态](project-status.md)：统一区分实现、自动检查、主分支集成、实机验收和发行。
+- [2026-11-19 个人资料、正文索引与阅读版本](improvements-20261119-personal-data.md)：评价、阅读时间、生词与人工纠正的同步、冲突和恢复保护，按需本机正文检索，以及优先台版的阅读首页。
+- [2026-11-19 接续改进](improvements-20261119-followup.md)：阅读调度、断点接续、显示偏好、笔记选择与现有 iPad 文件流程。
+- [第三方许可与来源](third-party-notices.md)：随包声明、应用内查看入口及需要独立核对的素材范围。
+- [OPDS 外部书库决策](adr/0010-opds-external-catalogs.md)：目录、外部记录与馆藏边界，访问预算、schema 38、同步和回退限制。
 - [原生整理验证记录](validation/native-editorial-20261111.md)：本轮章节、资料、OCR 与 CBZ 副本的测试证据和平台限制。
 - [历史开发记录](development-status.md)：保留各阶段提交、测试和未完成事项；“当前／未推送”只对应记录当时。
 - [内部测试技术参考](manjian-internal-test.md)：原有详细手册与维护者操作，不是普通测试用户的安装入口。

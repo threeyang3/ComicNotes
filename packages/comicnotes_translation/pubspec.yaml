@@ -1,0 +1,17 @@
+name: comicnotes_translation
+description: On-demand text translation and persistent reading correction models.
+publish_to: 'none'
+version: 0.1.0
+resolution: workspace
+environment:
+  sdk: '>=3.11.1 <4.0.0'
+
+dependencies:
+  comicnotes_core:
+    path: ../comicnotes_core
+  comicnotes_annotations:
+    path: ../comicnotes_annotations
+  crypto: ^3.0.6
+
+dev_dependencies:
+  test: ^1.29.0

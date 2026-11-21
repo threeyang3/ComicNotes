@@ -31,7 +31,14 @@ class ReplicaUsage {
 }
 
 class LeasedDocument
-    implements ComicDocument, ComicPresentation, ComicInfoDocument {
+    implements
+        ComicDocument,
+        ComicPresentation,
+        ComicInfoDocument,
+        DeferredComicInfoDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads,
+        EpubResourceDocument {
   LeasedDocument(
     this.inner,
     this.release, {
@@ -50,7 +57,22 @@ class LeasedDocument
   final SourceLocator? replicaLocator;
   Future<void>? _closing;
   @override
+  EpubPublication? get epubPublication => inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      inner.readEpubResource(path);
+  @override
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
+  @override
+  Future<ComicInfo?> loadComicInfo() => inner.loadComicInfo();
+  @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) =>
+      inner.loadComicInfoResult(retry: retry);
+  @override
+  bool get hasDeferredComicInfo => inner.hasDeferredComicInfo;
+  @override
+  CancellableComicPageRead? get cancellablePageRead =>
+      inner.cancellablePageRead;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override
@@ -70,10 +92,16 @@ class LeasedDocument
   @override
   Future<Uint8List> readPage(int i) => inner.readPage(i);
   @override
+  void stopPendingReads() => inner.stopPendingReads();
+  @override
   Future<void> close() => _closing ??= _close();
   Future<void> _close() async {
     try {
-      await inner.close();
+      try {
+        stopPendingReads();
+      } finally {
+        await inner.close();
+      }
     } finally {
       release();
     }

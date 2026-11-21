@@ -14,6 +14,8 @@ import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
 import 'package:comicnotes/features/settings/settings_status.dart';
 import 'package:comicnotes/features/sync/icloud_drive_sync.dart';
+import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
+import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -65,70 +67,91 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'the native iCloud action attaches its sheet to the settings window',
-    (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-      try {
-        _viewport(tester, const Size(1120, 780));
-        const settings = MethodChannel('comicnotes/settings');
-        const panel = MethodChannel('comicnotes/panel');
-        const codec = StandardMethodCodec();
-        final messenger = tester.binding.defaultBinaryMessenger;
-        final calls = <MethodCall>[];
-        final sync = _ICloudPanelModel();
-        addTearDown(sync.dispose);
-        messenger.setMockMethodCallHandler(settings, (call) async {
-          calls.add(call);
-          return call.method == 'show' ? true : null;
-        });
-        messenger.setMockMethodCallHandler(panel, (call) async {
-          calls.add(call);
-          return null;
-        });
-        addTearDown(() {
-          messenger.setMockMethodCallHandler(settings, null);
-          messenger.setMockMethodCallHandler(panel, null);
-        });
-        await tester.pumpWidget(
-          ComicNotesApp(catalog: MemoryLibraryCatalog(), icloudDriveSync: sync),
-        );
-        await tester.pumpAndSettle();
-        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
-        await tester.sendKeyEvent(LogicalKeyboardKey.comma);
-        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-        await tester.pumpAndSettle();
-        final snapshot =
-            calls.singleWhere((call) => call.method == 'show').arguments as Map;
-        expect((snapshot['actions'] as Map)['icloudDriveSync'], isTrue);
-        expect(
-          (snapshot['actions'] as Map).containsKey('readingSync'),
-          isFalse,
-        );
+  testWidgets('native data and file actions attach their sheets to Settings', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    try {
+      _viewport(tester, const Size(1120, 780));
+      const settings = MethodChannel('comicnotes/settings');
+      const panel = MethodChannel('comicnotes/panel');
+      const codec = StandardMethodCodec();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final sync = _ICloudPanelModel();
+      final preferences = AppPreferencesStore();
+      final directory = Directory.systemTemp.createTempSync(
+        'settings-ownership-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final agent = AgentSettings(
+        handle: (_, _) async => const {},
+        flag: File('${directory.path}/agent-enabled'),
+        readToken: () async => null,
+        saveToken: (_) async {},
+      );
+      addTearDown(sync.dispose);
+      addTearDown(preferences.dispose);
+      messenger.setMockMethodCallHandler(settings, (call) async {
+        calls.add(call);
+        return call.method == 'show' ? true : null;
+      });
+      messenger.setMockMethodCallHandler(panel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(settings, null);
+        messenger.setMockMethodCallHandler(panel, null);
+      });
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          appPreferences: preferences,
+          documentsDirectory: '${directory.path}/documents',
+          localStorage: _StoragePanelFixture(preferences),
+          icloudDriveSync: sync,
+          agentSettings: agent,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.comma);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      final snapshot =
+          calls.singleWhere((call) => call.method == 'show').arguments as Map;
+      final actions = snapshot['actions'] as Map;
+      expect((snapshot['actions'] as Map).containsKey('readingSync'), isFalse);
 
+      for (final (id, title) in [
+        ('icloudDriveSync', 'iCloud Drive 同步'),
+        ('localStorage', '本机存储'),
+        ('backup', '备份与恢复'),
+        ('fileAssociations', '漫画文件的默认打开方式'),
+        ('agentSettings', 'Agent 接入'),
+      ]) {
+        expect(actions[id], isTrue);
         final reply = Completer<Object?>();
         // ignore: deprecated_member_use
         unawaited(
           messenger.handlePlatformMessage(
             settings.name,
-            codec.encodeMethodCall(
-              const MethodCall('action', {'id': 'icloudDriveSync'}),
-            ),
+            codec.encodeMethodCall(MethodCall('action', {'id': id})),
             (bytes) => reply.complete(codec.decodeEnvelope(bytes!)),
           ),
         );
         await tester.pumpAndSettle();
         expect(await reply.future, isNull);
-        final shows = calls.where((call) => call.method == 'show').toList();
-        expect(shows, hasLength(2));
-        expect(shows.last.arguments, containsPair('title', 'iCloud Drive 同步'));
-        expect(shows.last.arguments, containsPair('parentSettings', true));
-        await tester.pumpWidget(const SizedBox.shrink());
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
+        final sheet = calls.lastWhere((call) => call.method == 'show');
+        expect(sheet.arguments, containsPair('title', title));
+        expect(sheet.arguments, containsPair('parentSettings', true));
       }
-    },
-  );
+      await tester.pumpWidget(const SizedBox.shrink());
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
 
   testWidgets('storage settings can set and remove the automatic cache cap', (
     tester,
@@ -692,6 +715,10 @@ Future<void> _choose(WidgetTester tester, String id, String value) async {
 
 class _ICloudPanelModel extends ChangeNotifier
     implements ICloudDriveSyncController {
+  @override
+  EpubStudySyncData? get readingData => null;
+  @override
+  PersonalDataSyncData? get personalData => null;
   @override
   int get libraryRevision => 0;
   @override

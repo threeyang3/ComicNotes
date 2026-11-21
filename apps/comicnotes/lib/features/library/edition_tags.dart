@@ -622,6 +622,26 @@ typedef _EditionLabels = ({
 EditionIdentity editionIdentityForEntry(LibraryEntry entry) =>
     _editionIdentity(_entryEdition(entry, inferFromTitle: false));
 
+/// Edition choices use saved metadata only. Display tags elsewhere may infer
+/// old filename hints; those hints cannot decide a user's reading edition.
+({EditionIdentity identity, List<String> labels}) storedEditionMetadata(
+  LibraryEntry entry,
+) {
+  final classified = entry.editionIsManual && entry.edition == null
+      ? (visibleLabels: <String>[], publisher: null, translatorGroup: null)
+      : _classifyEdition(
+          buildEditionLabels(entry.edition),
+          metadataPublisher: entry.editionPublisher,
+          manual: entry.editionIsManual,
+        );
+  return (
+    identity: _editionIdentity(classified),
+    labels: List.unmodifiable(
+      classified.visibleLabels.map(canonicalEditionQualifier),
+    ),
+  );
+}
+
 EditionIdentity editionIdentityForSource(String? edition, {String? fileName}) =>
     _editionIdentity(
       _classifyEdition(

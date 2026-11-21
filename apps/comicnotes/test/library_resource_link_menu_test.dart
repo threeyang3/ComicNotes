@@ -87,11 +87,11 @@ void main() {
 
     await tester.tap(find.text(series.title).first);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('作品更多操作'));
+    await tester.tap(find.byTooltip('复制链接'));
     await tester.pumpAndSettle();
+    expect(find.text('编辑系列…'), findsNothing);
+    expect(find.text('出版参考…'), findsNothing);
     expectMenuIcons();
-    await tester.tap(find.text('复制链接…'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('复制 Markdown 链接'));
     await tester.pumpAndSettle();
     expect(
@@ -168,10 +168,10 @@ void main() {
       await tester.tap(find.byKey(ValueKey(series.id.value)));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byTooltip('作品更多操作'));
+      await tester.tap(find.byTooltip('复制链接'));
       await tester.pumpAndSettle();
       final copy = find.ancestor(
-        of: find.text('复制链接…'),
+        of: find.text('复制作品链接'),
         matching: find.byWidgetPredicate((widget) => widget is PopupMenuItem),
       );
       expect(copy, findsOneWidget);
@@ -180,8 +180,6 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(copy);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('复制作品链接'));
       await tester.pumpAndSettle();
       expect(copied, 'manjian://series?v=1&series=series-id');
       expect(catalog.entries.single.progress, isNull);

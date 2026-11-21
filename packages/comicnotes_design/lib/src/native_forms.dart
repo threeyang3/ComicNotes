@@ -18,6 +18,7 @@ abstract final class CNNativeForms {
     List<Map<String, Object?>> fields = const [],
     bool destructive = false,
     bool inlineTitle = false,
+    bool parentSettings = false,
   }) => CNModalActivity.during(
     () => const MethodChannel('comicnotes/forms')
         .invokeMapMethod<String, dynamic>('show', {
@@ -28,6 +29,7 @@ abstract final class CNNativeForms {
           'fields': fields,
           'destructive': destructive,
           'inlineTitle': inlineTitle,
+          if (parentSettings) 'parentSettings': true,
         }),
   );
 }
@@ -52,6 +54,7 @@ Future<T?> cnAlert<T>(
   required String title,
   String message = '',
   required List<CNAlertAction<T>> actions,
+  bool parentSettings = false,
 }) async {
   if (CNNativeForms.available) {
     try {
@@ -60,6 +63,7 @@ Future<T?> cnAlert<T>(
             const MethodChannel('comicnotes/forms').invokeMethod<int>('alert', {
               'title': title,
               'message': message,
+              if (parentSettings) 'parentSettings': true,
               'actions': [
                 for (var i = 0; i < actions.length; i++)
                   {
@@ -137,11 +141,13 @@ Future<bool> cnConfirm(
   required String message,
   required String confirm,
   bool destructive = false,
+  bool parentSettings = false,
 }) async =>
     await cnAlert<bool>(
       context,
       title: title,
       message: message,
+      parentSettings: parentSettings,
       actions: [
         const CNAlertAction(value: false, label: '取消', isCancel: true),
         CNAlertAction(

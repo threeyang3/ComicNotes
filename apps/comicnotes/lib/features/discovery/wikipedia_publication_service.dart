@@ -5,8 +5,10 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'moegirl_publication_client.dart';
 import 'moegirl_publication_link.dart';
+import 'publication_search_candidate.dart';
 import 'publication_status_adoption.dart';
 import 'serialization_status.dart';
+import 'series_metadata.dart' show matchName;
 import 'wikipedia_publication.dart';
 import 'wikipedia_publication_client.dart';
 
@@ -51,7 +53,7 @@ class WikipediaPublicationReference {
   }
 }
 
-/// Owns a single source-specific snapshot per series. Reads are entirely local.
+/// Stores a single confirmed publication reference per series.
 class WikipediaPublicationService {
   WikipediaPublicationService(
     this._database, {
@@ -131,6 +133,77 @@ class WikipediaPublicationService {
     );
   }
 
+  /// Publishes results as each source completes its search.
+  Future<PublicationSearchResult> searchCandidates(
+    Iterable<String> names, {
+    CancellationToken? cancellation,
+    void Function(PublicationSearchResult)? onProgress,
+  }) async {
+    cancellation?.throwIfCancelled();
+    final queries = <String, String>{};
+    for (final name in names) {
+      final trimmed = name.trim();
+      if (trimmed.isEmpty) continue;
+      queries.putIfAbsent(trimmed.toLowerCase(), () => trimmed);
+    }
+    if (queries.isEmpty) return const PublicationSearchResult(candidates: []);
+    final titleKeys = queries.values.map(matchName).toSet();
+    final unavailable = <PublicationSource>{};
+    final completed = <PublicationSource, List<PublicationSearchCandidate>>{};
+
+    Future<List<PublicationSearchCandidate>> search(
+      PublicationSource source,
+    ) async {
+      final find = switch (source) {
+        PublicationSource.wikipedia => _client.search,
+        PublicationSource.moegirl => _moegirlClient.search,
+      };
+      final articles = <Uri, PublicationSearchCandidate>{};
+      for (final query in queries.values) {
+        cancellation?.throwIfCancelled();
+        try {
+          final pending = find(query, cancellation: cancellation);
+          final matches = await (cancellation?.wait(pending) ?? pending);
+          for (final match in matches) {
+            articles.putIfAbsent(match.uri.removeFragment(), () => match);
+          }
+        } on WikipediaPublicationException {
+          cancellation?.throwIfCancelled();
+          unavailable.add(source);
+          break;
+        }
+      }
+      return articles.values.toList();
+    }
+
+    bool exact(PublicationSearchCandidate match) =>
+        titleKeys.contains(matchName(match.title));
+
+    PublicationSearchResult snapshot() {
+      final results = [
+        for (final source in PublicationSource.values) ...?completed[source],
+      ];
+      return PublicationSearchResult(
+        candidates: List.unmodifiable([
+          ...results.where(exact),
+          ...results.where((match) => !exact(match)),
+        ]),
+        unavailableSources: Set.unmodifiable(unavailable),
+      );
+    }
+
+    await Future.wait(
+      PublicationSource.values.map((source) async {
+        final matches = await search(source);
+        cancellation?.throwIfCancelled();
+        completed[source] = matches;
+        onProgress?.call(snapshot());
+      }),
+    );
+    cancellation?.throwIfCancelled();
+    return snapshot();
+  }
+
   Future<WikipediaPublicationPreview> preview(
     String link, {
     CancellationToken? cancellation,
@@ -176,7 +249,7 @@ class WikipediaPublicationService {
           _preserveSchedule(previous, page.identity, range),
     ];
     final result = WikipediaPublicationParse(
-      reasons: [if (ranges.isEmpty) '没有可确认的日本原版普通单行本出版列。', ...parsed.reasons],
+      reasons: [if (ranges.isEmpty) '没有找到可确认的日版普通单行本卷数。', ...parsed.reasons],
       ranges: ranges,
       serialization: parsed.serialization,
     );
@@ -238,22 +311,32 @@ class WikipediaPublicationService {
       final matches = preview.result.ranges.where(
         (range) => range.key == oldRange?.key,
       );
+      final infobox = preview.result.ranges
+          .where((range) => range.reportedCount != null)
+          .singleOrNull;
+      final oldCount = oldRange?.japaneseVolumeCount;
+      final addedInfobox = oldCount == null && infobox != null;
+      final range = addedInfobox
+          ? infobox
+          : matches.singleOrNull ??
+                (oldRange?.reportedCount != null
+                    ? preview.result.ranges
+                          .where((range) => range.japaneseVolumeCount != null)
+                          .singleOrNull
+                    : null);
       if (!preview.page.sameArticle(previous.page) ||
-          (oldRange == null
-              ? preview.result.ranges.isNotEmpty
-              : matches.length != 1)) {
+          (range == null &&
+              (oldRange != null || preview.result.ranges.isNotEmpty))) {
         throw const WikipediaPublicationException('出版范围已变化，请重新确认。已保留上次结果。');
       }
-      final range = matches.singleOrNull;
-      if (oldRange?.japaneseVolumeCount != null &&
-          range?.japaneseVolumeCount == null) {
+      final nextCount = range?.japaneseVolumeCount;
+      if (oldCount != null && nextCount == null) {
         throw const WikipediaPublicationException('目前无法确认已发行卷数，已保留上次结果。');
       }
       final candidate = _fromPreview(preview, range, previous.userLabel);
-      final oldCount = oldRange?.japaneseVolumeCount;
-      final nextCount = range?.japaneseVolumeCount;
       if ((oldCount != null && nextCount != null && nextCount < oldCount) ||
-          (preview.revision == previous.revision &&
+          (!addedInfobox &&
+              preview.revision == previous.revision &&
               !_sameRecords(oldRange, range))) {
         _persist(seriesId, {
           ..._storedData(seriesId),
@@ -323,7 +406,7 @@ class WikipediaPublicationService {
     userLabel: userLabel == null || userLabel.isEmpty ? null : userLabel,
     serialization: preview.result.serialization,
     unsupportedReason: range == null
-        ? preview.result.reasons.firstOrNull ?? '未找到标准漫画出版表。'
+        ? preview.result.reasons.firstOrNull ?? '未找到可确认的发行卷数。'
         : null,
   );
 
@@ -403,6 +486,11 @@ bool _sameRecords(
   WikipediaPublicationRange? right,
 ) {
   if (left == null || right == null) return left == right;
+  final a = left.reportedCount;
+  final b = right.reportedCount;
+  if (a?.count != b?.count || a?.field != b?.field || a?.value != b?.value) {
+    return false;
+  }
   if (left.records.length != right.records.length) return false;
   final records = {
     for (final row in left.records) row.volume: (row.date, row.status),
@@ -418,7 +506,8 @@ WikipediaPublicationRange _preserveSchedule(
   WikipediaPublicationRange current,
 ) {
   final oldRange = previous?.range;
-  if (oldRange == null ||
+  if (current.reportedCount != null ||
+      oldRange == null ||
       oldRange.key != current.key ||
       !previous!.page.sameArticle(page)) {
     return current;

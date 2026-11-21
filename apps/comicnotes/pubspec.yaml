@@ -1,7 +1,7 @@
 name: comicnotes
 description: "An independent comic library and annotation workspace."
 publish_to: 'none'
-version: 0.1.0+7
+version: 0.1.0+22
 resolution: workspace
 
 environment:
@@ -9,6 +9,10 @@ environment:
   flutter: '>=3.44.9'
 
 dependencies:
+  comicnotes_catalogs:
+    path: ../../packages/comicnotes_catalogs
+  comicnotes_translation:
+    path: ../../packages/comicnotes_translation
   comicnotes_ipad:
     path: ../../packages/comicnotes_ipad
   comicnotes_editorial_native:
@@ -65,6 +69,8 @@ flutter:
     enable-swift-package-manager: false
   uses-material-design: true
   assets:
+    - assets/cloud_providers/README.md
+    - assets/series_links/README.md
     - assets/cloud_providers/115.png
     - assets/cloud_providers/baidu.png
     - assets/cloud_providers/nutstore.png

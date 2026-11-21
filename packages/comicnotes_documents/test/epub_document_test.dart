@@ -39,6 +39,8 @@ void main() {
       expect(document.embeddedComicInfo?.writer, '漫画家');
       expect(document.embeddedComicInfo?.publisher, '出版社');
       expect(document.embeddedComicInfo?.languageIso, 'zh-Hant-TW');
+      expect(document.embeddedComicInfo?.series, '検証シリーズ');
+      expect(document.embeddedComicInfo?.number, '01');
       expect(await document.readPage(0), [20, 21]);
       expect(await document.readPage(1), [10, 11]);
       expect(await document.coverBytes(), [99, 98]);
@@ -81,6 +83,44 @@ void main() {
       );
     }
   });
+
+  test(
+    'EPUB keeps its main title and supports edited bibliographic fields',
+    () async {
+      final files = _files();
+      const opf = 'OPS/book.opf';
+      files[opf] = utf8.encode(
+        utf8
+            .decode(files[opf]!)
+            .replaceFirst('refines="#series">01', 'refines="#series">3.0')
+            .replaceFirst('</metadata>', '''
+      <dc:title>别名</dc:title>
+      <dc:title id="work">作品名 3</dc:title>
+      <meta property="title-type" refines="#work">main</meta>
+      <meta name="calibre:series" content="次要系列"/>
+      </metadata>'''),
+      );
+      final document = await _openFiles(temp, files, 'metadata');
+      addTearDown(document.close);
+      final info = document.embeddedComicInfo!;
+      expect(info.title, '作品名 3');
+      expect(info.series, '検証シリーズ');
+      expect(info.number, '3');
+
+      final edited = parseMangaTagSidecar(
+        jsonEncode({
+          'version': 1,
+          'format': 'epub',
+          'metadata': {'title': '人工卷名', 'series': '人工系列', 'volume': '4'},
+        }),
+        document,
+        format: 'epub',
+      )!;
+      expect(edited.title, '人工卷名');
+      expect(edited.series, '人工系列');
+      expect(edited.number, '4');
+    },
+  );
 
   test(
     'EPUB 3 updates XHTML and NCX and links to a later image block',
@@ -195,7 +235,14 @@ Map<String, List<int>> _files({
   <metadata><identifier id="uid">fixture</identifier><meta property="rendition:layout">pre-paginated</meta>
   <dc:creator id="translator">译者</dc:creator><meta refines="#translator" property="role">trl</meta>
   <dc:creator id="author">漫画家</dc:creator><meta refines="#author" property="role">aut</meta>
-  <dc:publisher>出版社</dc:publisher><dc:language>zh-Hant-TW</dc:language></metadata>
+  <dc:publisher>出版社</dc:publisher><dc:language>zh-Hant-TW</dc:language>
+  <meta property="group-position" refines="#series">01</meta>
+  <meta property="belongs-to-collection" id="anthology">选集</meta>
+  <meta property="collection-type" refines="#anthology">set</meta>
+  <meta property="group-position" refines="#anthology">4</meta>
+  <meta property="belongs-to-collection" id="series">検証シリーズ</meta>
+  <meta property="collection-type" refines="#series">series</meta>
+  </metadata>
   <manifest>
   <item id="one" href="pages/one.xhtml" media-type="application/xhtml+xml"/>
   <item id="two" href="pages/two.xhtml" media-type="application/xhtml+xml"/>

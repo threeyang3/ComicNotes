@@ -17,6 +17,15 @@ import 'package:comicnotes/features/notes/note_export_service.dart';
 import 'package:comicnotes/features/settings/sync_settings_status.dart';
 import 'package:comicnotes/features/sync/notes_sync_data.dart';
 import 'package:comicnotes/features/sync/nutstore_sync.dart';
+import 'package:comicnotes/features/sync/personal_data_sync_data.dart';
+import 'package:comicnotes/features/reviews/personal_review.dart';
+import 'package:comicnotes/features/reviews/personal_review_store.dart';
+import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes/features/sync/epub_study_sync_data.dart';
+import 'package:comicnotes/features/sync/reading_progress_sync.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reader/epub_reader_state.dart';
+import 'package:comicnotes/features/light_novel/light_novel_store.dart';
 import 'package:comicnotes/features/upload/baidu_import_upload.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -82,6 +91,638 @@ const _oldFile =
     '${_directory}manjian-progress-00000000-0000-4000-8000-000000000001.json';
 
 void main() {
+  for (final incremental in [false, true]) {
+    test(
+      'personal sidecar exchanges, deduplicates and preserves conflicts (incremental=$incremental)',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('personal-sidecar-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        final owners =
+            <
+              String,
+              ({
+                SqlitePersonalDataStore journal,
+                PersonalReviewStore reviews,
+                ReadingStatisticsStore statistics,
+              })
+            >{};
+        void attach(
+          String name,
+          Database db,
+          NutstoreSyncController controller,
+        ) {
+          final journal = SqlitePersonalDataStore(db);
+          final reviews = PersonalReviewStore(db, personalData: journal);
+          final statistics = ReadingStatisticsStore(db, journal);
+          SqliteVocabularyStore(db, personalData: journal);
+          SqliteTranslationStore(db, personalData: journal);
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          owners[name] = (
+            journal: journal,
+            reviews: reviews,
+            statistics: statistics,
+          );
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            reviews.dispose();
+            statistics.dispose();
+            await journal.dispose();
+          });
+        }
+
+        final a = _device(
+          temp,
+          dav.endpoint,
+          'personal-a',
+          onOpened: (db, controller) => attach('a', db, controller),
+        );
+        final b = _device(
+          temp,
+          dav.endpoint,
+          'personal-b',
+          onOpened: (db, controller) => attach('b', db, controller),
+        );
+        final legacy = _device(temp, dav.endpoint, 'old-personal-reader');
+        for (final controller in [a, b, legacy]) {
+          controller.setPollingPaused(true);
+        }
+        final reviewTarget = ReviewTarget.series(_series);
+        void save(String owner, String comment) {
+          final store = owners[owner]!.reviews;
+          store.save(
+            reviewTarget,
+            rating: 8,
+            comment: comment,
+            expectedRevision: store.get(reviewTarget)?.revision ?? 0,
+          );
+        }
+
+        save('a', '最初短评');
+        final started = DateTime.utc(2026, 11, 19);
+        owners['a']!.statistics.save(
+          ReadingTimeSession(
+            id: 'reading-session',
+            localDay: '2026-11-19',
+            target: const ReadingActivityTarget(
+              documentId: 'volume-1',
+              publicationId: 'publication-1',
+              seriesId: 'series-1',
+              documentTitle: '第一卷',
+              seriesTitle: '测试系列',
+            ),
+            startedAt: started,
+            updatedAt: started.add(const Duration(minutes: 1)),
+            elapsedMilliseconds: 60000,
+          ),
+        );
+        await a.chooseFolder(
+          const SourceId('personal-a'),
+          _target,
+          incremental: incremental,
+        );
+        await b.chooseFolder(
+          const SourceId('personal-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(a.message, isNull);
+        expect(b.message, isNull);
+        expect(owners['b']!.reviews.get(reviewTarget)!.comment, '最初短评');
+        expect(owners['b']!.statistics.summary().total, 60000);
+        await b.syncNow();
+        expect(owners['b']!.statistics.summary().total, 60000);
+        await legacy.chooseFolder(
+          const SourceId('old-personal-reader'),
+          _target,
+          incremental: incremental,
+        );
+        expect(legacy.message, isNull);
+        final source =
+            a.registry.require(const SourceId('personal-a'))
+                as WebDavStorageSource;
+        final storage = source.syncStorage(_target, incremental: incremental);
+        final names = await storage.listSyncManifests();
+        expect(names.personalData, hasLength(2));
+        final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+        final oldBytes = (await storage.readPersonalDataManifest(ownName))!;
+        final legacyManifest =
+            jsonDecode(
+                  utf8.decode(
+                    (await storage.readManifest(
+                      'manjian-progress-${a.target!.deviceId}.json',
+                    ))!,
+                  ),
+                )
+                as Map;
+        expect(legacyManifest.keys, isNot(contains('personalData')));
+        expect(utf8.decode(oldBytes), isNot(contains('credentialRef')));
+        // Offline edits must remain separate until an explicit choice.
+        save('a', '设备甲的修改');
+        save('b', '设备乙的修改');
+        await a.syncNow();
+        await b.syncNow();
+        await a.syncNow();
+        expect(a.personalData!.conflicts, hasLength(1));
+        final candidates = a.personalData!.conflicts.single;
+        expect(candidates.map((row) => row.value!['comment']).toSet(), {
+          '设备甲的修改',
+          '设备乙的修改',
+        });
+        final selected = candidates.firstWhere(
+          (row) => row.value!['comment'] == '设备乙的修改',
+        );
+        a.personalData!.resolve(
+          selected,
+          expectedToken: owners['a']!.journal.token(selected.kind, selected.id),
+        );
+        await a.syncNow();
+        await b.syncNow();
+        expect(b.personalData!.conflicts, isEmpty);
+        expect(owners['b']!.reviews.get(reviewTarget)!.comment, '设备乙的修改');
+        owners['b']!.reviews.clear(
+          reviewTarget,
+          expectedRevision: owners['b']!.reviews.get(reviewTarget)!.revision,
+        );
+        await b.syncNow();
+        await a.syncNow();
+        await storage.writePersonalDataManifest(
+          'manjian-personal-data-00000000-0000-4000-8000-000000000123.json',
+          oldBytes,
+        );
+        await a.syncNow();
+        expect(owners['a']!.reviews.get(reviewTarget)!.deleted, isTrue);
+        expect(owners['a']!.statistics.summary().total, 60000);
+        // Unreadable own files are never replaced by a partial local snapshot.
+        final directory = incremental ? _incrementalDirectory : _directory;
+        final damaged =
+            '{"format":"manjian-personal-data","version":99,"records":[]}';
+        dav.files['$directory$ownName'] = utf8.encode(damaged);
+        await a.syncNow();
+        expect(a.message, contains('无法识别或校验失败'));
+        expect(utf8.decode(dav.files['$directory$ownName']!), damaged);
+        expect(owners['a']!.reviews.get(reviewTarget)!.deleted, isTrue);
+      },
+    );
+  }
+
+  for (final incremental in [false, true]) {
+    test(
+      'failed chunks preserve the head and retry publishes a bare V3 pointer '
+      'verified in each folder (incremental=$incremental)',
+      () async {
+        final directory = incremental ? _incrementalDirectory : _directory;
+        final temp = await Directory.systemTemp.createTemp('personal-chunks-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        SqlitePersonalDataStore attach(
+          Database db,
+          NutstoreSyncController controller, {
+          int maximum = SqlitePersonalDataStore.maximumRecords,
+        }) {
+          final journal = SqlitePersonalDataStore(
+            db,
+            maximumStoredVersions: maximum,
+          );
+          journal.registerKind(
+            'vocabulary',
+            validate: (_, _) {},
+            project: (_, _) {},
+          );
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          controller.setPollingPaused(true);
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            await journal.dispose();
+          });
+          return journal;
+        }
+
+        late final SqlitePersonalDataStore sender;
+        final a = _device(
+          temp,
+          dav.endpoint,
+          'personal-chunks-a',
+          onOpened: (db, controller) => sender = attach(db, controller),
+        );
+        sender.write('vocabulary', 'old', null);
+        await a.chooseFolder(
+          const SourceId('personal-chunks-a'),
+          _target,
+          incremental: incremental,
+        );
+        final ownName = 'manjian-personal-data-${a.target!.deviceId}.json';
+        final deviceId = a.target!.deviceId;
+        final oldManifest = dav.files['$directory$ownName']!;
+        for (var i = 0; i < 26; i++) {
+          sender.write('vocabulary', 'word-$i', {'human': '日' * 110000});
+        }
+        final objectDirectory =
+            '${directory}personal-data-objects/${a.target!.deviceId}/';
+        var successfulObjectMoves = 0;
+        dav.failMoveWhen = (target) =>
+            target.startsWith(objectDirectory) && successfulObjectMoves++ == 1;
+        await a.syncNow();
+        expect(a.message, contains('可稍后重试'));
+        expect(dav.files['$directory$ownName'], oldManifest);
+        final interruptedObjects = dav.files.keys
+            .where((path) => path.startsWith(objectDirectory))
+            .toSet();
+        expect(interruptedObjects, hasLength(1));
+        expect(interruptedObjects.single, isNot(contains('manjian-pending-')));
+
+        await a.syncNow();
+        expect(a.message, isNull);
+        final headBytes = dav.files['$directory$ownName']!;
+        final head = jsonDecode(utf8.decode(headBytes)) as Map;
+        expect(
+          dav.files['${directory}bases/${sha256.convert(headBytes)}.json'],
+          isNull,
+        );
+        expect(head['version'], 3);
+        expect(head['device'], ownName);
+        final descriptors = head['chunks'] as List;
+        expect(descriptors, hasLength(3));
+        for (final chunk in descriptors) {
+          final id = chunk['object'] as String;
+          final path = '$objectDirectory${id[0]}/$id.json';
+          final bytes = dav.files[path]!;
+          expect(bytes.length, chunk['bytes']);
+          expect(sha256.convert(bytes).toString(), chunk['sha256']);
+          expect(interruptedObjects, isNot(contains(path)));
+        }
+        expect(dav.files[interruptedObjects.single], isNotNull);
+        await a.syncNow();
+        expect(a.message, isNull);
+        expect(dav.files['$directory$ownName'], headBytes);
+
+        late final SqlitePersonalDataStore receiver;
+        final b = _device(
+          temp,
+          dav.endpoint,
+          'personal-chunks-b',
+          onOpened: (db, controller) =>
+              receiver = attach(db, controller, maximum: 1),
+        );
+        await b.chooseFolder(
+          const SourceId('personal-chunks-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(b.message, contains('超过同步容量'));
+        expect(receiver.allVersions(), isEmpty);
+        expect(sender.selected('vocabulary', 'old')!.deleted, isTrue);
+
+        // A restore may copy the head ahead of its objects. Choosing the
+        // folder keeps the device ID but must verify the new object paths.
+        const restoredRoot = '/dav/Restored/';
+        final restoredDirectory = directory.replaceFirst(
+          '/dav/Sync/',
+          restoredRoot,
+        );
+        dav
+          ..folders.add(restoredRoot)
+          ..directories.addAll([restoredRoot, restoredDirectory])
+          ..files['$restoredDirectory$ownName'] = headBytes;
+        final restoredTarget = SourceLocator('webdav:/Restored/');
+        await a.chooseFolder(
+          const SourceId('personal-chunks-a'),
+          restoredTarget,
+          incremental: incremental,
+        );
+        expect(a.target!.deviceId, deviceId);
+        expect(a.message, contains('无法识别或校验失败'));
+        expect(a.lastSuccessfulSyncAt, isNull);
+        expect(nutstoreSettingsStatus(a).text, '同步需查看');
+        expect(dav.files['$restoredDirectory$ownName'], headBytes);
+        expect(
+          dav.transfers.any(
+            (transfer) =>
+                transfer.method == 'GET' &&
+                transfer.path.startsWith(
+                  '${restoredDirectory}personal-data-objects/',
+                ),
+          ),
+          isTrue,
+        );
+
+        final restoredObjects = objectDirectory.replaceFirst(
+          directory,
+          restoredDirectory,
+        );
+        dav.directories.addAll([
+          '${restoredDirectory}personal-data-objects/',
+          restoredObjects,
+        ]);
+        for (final chunk in descriptors) {
+          final id = chunk['object'] as String;
+          final shard = id[0];
+          dav.directories.add('$restoredObjects$shard/');
+          dav.files['$restoredObjects$shard/$id.json'] =
+              dav.files['$objectDirectory$shard/$id.json']!;
+        }
+        await a.syncNow();
+        expect(a.message, isNull);
+        expect(a.lastSuccessfulSyncAt, isNotNull);
+        expect(nutstoreSettingsStatus(a).text, '已就绪');
+        expect(dav.files['$restoredDirectory$ownName'], headBytes);
+      },
+    );
+  }
+
+  test(
+    'maintenance requires a valid own head while a broken peer warns',
+    () async {
+      final temp = await Directory.systemTemp.createTemp('personal-gc-owner-');
+      addTearDown(() => temp.delete(recursive: true));
+      final dav = await _DavFixture.start();
+      const device = SourceId('personal-gc');
+      final controller = _device(
+        temp,
+        dav.endpoint,
+        device.value,
+        onOpened: (db, controller) {
+          final journal = SqlitePersonalDataStore(db);
+          journal.registerKind(
+            'vocabulary',
+            validate: (_, _) {},
+            project: (_, _) {},
+          );
+          journal.write('vocabulary', 'removed-word', null);
+          controller.attachPersonalData(PersonalDataSyncData(journal));
+          controller.setPollingPaused(true);
+          addTearDown(() async {
+            controller.attachPersonalData(null);
+            await journal.dispose();
+          });
+        },
+      );
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, isNull);
+      final deviceId = controller.target!.deviceId;
+      final ownName = 'manjian-personal-data-$deviceId.json';
+      final ownFile = '$_directory$ownName';
+      final original = dav.files[ownFile]!;
+      final bytes = utf8.encode('[{}]');
+      final id =
+          '00000000-0000-4000-8000-000000000123-${sha256.convert(bytes)}';
+      final storage =
+          (controller.registry.require(device) as WebDavStorageSource)
+              .syncStorage(_target);
+      await storage.writePersonalDataObjects(ownName, {id: bytes});
+      final ownObjects = '${_directory}personal-data-objects/$deviceId/';
+      final orphan = '${id[0]}/$id.json';
+      dav.files['${ownObjects}unreferenced.json'] = utf8.encode(
+        jsonEncode({
+          'version': 1,
+          'objects': {orphan: DateTime.utc(2020).millisecondsSinceEpoch},
+        }),
+      );
+
+      // A freshly selected target forces a new maintenance pass.
+      dav.files[ownFile] = utf8.encode('{bad');
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, contains('无法识别或校验失败'));
+      expect(dav.files['$ownObjects$orphan'], bytes);
+
+      dav.files[ownFile] = original;
+      dav.files['${_directory}manjian-personal-data-00000000-0000-4000-8000-000000000456.json'] =
+          utf8.encode('{bad');
+      await controller.chooseFolder(device, _target);
+      expect(controller.message, contains('无法识别或校验失败'));
+      expect(dav.files['$ownObjects$orphan'], isNull);
+      expect(dav.files[ownFile], original);
+    },
+  );
+
+  test(
+    'personal reading checkpoints batch separately from manual edits',
+    () async {
+      final delays = <Duration>[];
+      await runZoned(
+        () async {
+          final temp = await Directory.systemTemp.createTemp('personal-batch-');
+          addTearDown(() => temp.delete(recursive: true));
+          final dav = await _DavFixture.start();
+          late final SqlitePersonalDataStore journal;
+          final controller = _device(
+            temp,
+            dav.endpoint,
+            'personal-batch',
+            onOpened: (db, sync) {
+              journal = SqlitePersonalDataStore(db);
+              for (final kind in ['reading-time', 'vocabulary']) {
+                journal.registerKind(
+                  kind,
+                  validate: (_, _) {},
+                  project: (_, _) {},
+                );
+              }
+              sync.attachPersonalData(PersonalDataSyncData(journal));
+              addTearDown(() async {
+                sync.attachPersonalData(null);
+                await journal.dispose();
+              });
+            },
+          );
+          controller.setPollingPaused(true);
+          await controller.chooseFolder(
+            const SourceId('personal-batch'),
+            _target,
+          );
+          final ownName =
+              'manjian-personal-data-${controller.target!.deviceId}.json';
+          delays.clear();
+          for (final milliseconds in [30000, 60000, 90000]) {
+            journal.write('reading-time', 'fixture-session', {
+              'elapsedMilliseconds': milliseconds,
+            });
+            await Future<void>.delayed(Duration.zero);
+          }
+          expect(
+            delays.where((delay) => delay == const Duration(minutes: 2)),
+            hasLength(1),
+          );
+          expect(delays, isNot(contains(const Duration(seconds: 8))));
+          expect(dav.files.containsKey('$_directory$ownName'), isFalse);
+          expect(
+            journal
+                .selected('reading-time', 'fixture-session')!
+                .value!['elapsedMilliseconds'],
+            90000,
+          );
+
+          journal.write('vocabulary', 'user-initiated', {'note': '明确编辑'});
+          await Future<void>.delayed(Duration.zero);
+          expect(delays, contains(const Duration(seconds: 8)));
+          await controller.syncNow();
+          final published = utf8.decode(dav.files['$_directory$ownName']!);
+          expect(published, contains('90000'));
+          expect(published, contains('明确编辑'));
+        },
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, delay, run) {
+            delays.add(delay);
+            return parent.createTimer(zone, delay, run);
+          },
+        ),
+      );
+    },
+  );
+
+  for (final incremental in [false, true]) {
+    test(
+      'EPUB reading sidecar integrates without changing legacy envelopes (incremental=$incremental)',
+      () async {
+        final temp = await Directory.systemTemp.createTemp('epub-sidecar-');
+        addTearDown(() => temp.delete(recursive: true));
+        final dav = await _DavFixture.start();
+        final a = _device(temp, dav.endpoint, 'epub-a');
+        final b = _device(temp, dav.endpoint, 'epub-b');
+        final old = _device(temp, dav.endpoint, 'legacy-reader');
+        for (final controller in [a, b, old]) {
+          controller.setPollingPaused(true);
+        }
+        EpubStudySyncData attach(
+          NutstoreSyncController controller,
+          String name,
+        ) {
+          final preferences = ReaderPreferencesStore(
+            file: File('${temp.path}/$name/reader-preferences.json'),
+          );
+          final notes = LightNovelStore(
+            file: File('${temp.path}/$name/light-novel.json'),
+          );
+          final data = EpubStudySyncData(
+            epub: preferences.epub,
+            lightNovels: notes,
+            catalog: controller.catalog,
+          );
+          controller.attachReadingData(data);
+          addTearDown(() {
+            controller.attachReadingData(null);
+            data.dispose();
+            preferences.dispose();
+            notes.dispose();
+          });
+          return data;
+        }
+
+        final readingA = attach(a, 'epub-a'), readingB = attach(b, 'epub-b');
+        final fingerprint = 'epub-text-v1:${'a' * 64}';
+        const location = EpubReaderLocation(
+          cfi: 'epubcfi(/6/2!/4/2/1:32)',
+          href: 'OPS/first.xhtml',
+          spineIndex: 0,
+          page: 4,
+          pageCount: 10,
+        );
+        readingA.epub.saveLocation('text-book', fingerprint, location);
+        final mark = readingA.epub.addBookmark(
+          'text-book',
+          fingerprint,
+          location: location,
+          title: '同步书签',
+        );
+        readingA.lightNovels.install();
+        final note = readingA.lightNovels.addNote(
+          seriesId: _series,
+          publicationId: _publication,
+          anchor: LightNovelTextAnchor(
+            documentId: const DocumentId('text-book'),
+            fingerprint: fingerprint,
+            cfi: location.cfi,
+            href: location.href,
+            quote: 'Fixture text',
+          ),
+          kind: LightNovelNoteKind.excerpt,
+          body: '同步文字批注',
+        );
+        await a.chooseFolder(
+          const SourceId('epub-a'),
+          _target,
+          incremental: incremental,
+        );
+        await b.chooseFolder(
+          const SourceId('epub-b'),
+          _target,
+          incremental: incremental,
+        );
+        expect(a.message, isNull);
+        expect(b.message, isNull);
+        expect(readingB.epub.locationFor('text-book', fingerprint), location);
+        expect(
+          readingB.epub.bookmarksFor('text-book', fingerprint).single.id,
+          mark.id,
+        );
+        expect(readingB.lightNovels.noteFor(note.id)!.body, '同步文字批注');
+        expect(readingB.lightNovels.installed, isFalse);
+
+        final source =
+            a.registry.require(const SourceId('epub-a')) as WebDavStorageSource;
+        final storage = source.syncStorage(_target, incremental: incremental);
+        final legacy =
+            jsonDecode(
+                  utf8.decode(
+                    (await storage.readManifest(
+                      'manjian-progress-${a.target!.deviceId}.json',
+                    ))!,
+                  ),
+                )
+                as Map;
+        expect(legacy.keys.toSet(), {
+          'version',
+          'organization',
+          'remoteReferences',
+          'notes',
+          'reading',
+          'accounts',
+        });
+        expect(decodeReadingSyncPayload(legacy['reading']).progress, isEmpty);
+        await old.chooseFolder(
+          const SourceId('legacy-reader'),
+          _target,
+          incremental: incremental,
+        );
+        expect(old.message, isNull);
+        final listed = await storage.listSyncManifests();
+        expect(listed.readingData, hasLength(2));
+        expect(listed.library, hasLength(3));
+
+        // Offline devices may leave identical full snapshots indefinitely.
+        // Multiple mirrors must coalesce, then remain stale after deletion.
+        for (var mirror = 0; mirror < 3; mirror++) {
+          await storage.writeReadingDataManifest(
+            'manjian-reading-data-00000000-0000-4000-8000-00000000001$mirror.json',
+            utf8.encode(readingA.encode()),
+          );
+        }
+
+        readingA.epub.removeBookmark('text-book', fingerprint, mark.id);
+        readingA.lightNovels.removeNote(note.id);
+        await a.syncNow();
+        await b.syncNow();
+        expect(readingB.epub.bookmarksFor('text-book', fingerprint), isEmpty);
+        expect(readingB.lightNovels.notes(), isEmpty);
+        expect(readingA.encode(), readingB.encode());
+
+        if (!incremental) {
+          final own =
+              '${_directory}manjian-reading-data-${a.target!.deviceId}.json';
+          final future = utf8.encode(
+            '{"format":"manjian-reading-data","version":99,"records":[]}',
+          );
+          dav.files[own] = future;
+          final before = a.lastSuccessfulSyncAt;
+          await a.syncNow();
+          expect(a.message, contains('部分 EPUB'));
+          expect(a.lastSuccessfulSyncAt, before);
+          expect(dav.files[own], future);
+        }
+      },
+    );
+  }
+
   test(
     'migrates two existing devices and downloads small edits after restart',
     () async {
@@ -3182,6 +3823,7 @@ NutstoreSyncController _device(
   bool inMemory = false,
   bool reopen = false,
   void Function()? onAccountsMerged,
+  void Function(Database database, NutstoreSyncController controller)? onOpened,
 }) {
   final path = '${temp.path}/$name';
   if (!reopen) Directory(path).createSync();
@@ -3235,6 +3877,7 @@ NutstoreSyncController _device(
       catalog.close();
     }
   });
+  onOpened?.call(database, controller);
   return controller;
 }
 
@@ -3258,15 +3901,23 @@ final class _DavFixture {
   _DavFixture(this.server);
   final HttpServer server;
   final directories = {'/dav/Sync/'};
+  final folders = {'/dav/Sync/'};
   final files = <String, List<int>>{};
   int moves = 0;
   String? failPutOnce;
   String? forbiddenPath;
   String? failMoveOnce;
+  bool Function(String)? failMoveWhen;
   bool listingTags = false, responseTags = false;
   final transfers = <({String method, String path, int bytes})>[];
 
   String _etag(List<int> bytes) => '"${sha256.convert(bytes)}"';
+
+  bool _isSyncPath(String path) => folders.any(
+    (folder) =>
+        path.startsWith('${folder}Manjian Sync/') ||
+        path.startsWith('${folder}Manjian Sync Incremental/'),
+  );
 
   Uri get endpoint => Uri.parse('http://127.0.0.1:${server.port}/dav/');
 
@@ -3288,13 +3939,7 @@ final class _DavFixture {
       await response.close();
       return;
     }
-    expect(
-      path,
-      anyOf(
-        startsWith(_directory),
-        startsWith('/dav/Sync/Manjian Sync Incremental/'),
-      ),
-    );
+    expect(_isSyncPath(path), isTrue, reason: path);
     if (path == forbiddenPath) {
       transfers.add((method: request.method, path: path, bytes: 0));
       response.statusCode = HttpStatus.forbidden;
@@ -3324,6 +3969,14 @@ final class _DavFixture {
         }
         final entries = [
           _row(path),
+          if (request.headers.value('Depth') == '1')
+            for (final directory in directories)
+              if (directory != path &&
+                  directory.startsWith(path) &&
+                  !directory
+                      .substring(path.length, directory.length - 1)
+                      .contains('/'))
+                _row(directory),
           if (request.headers.value('Depth') == '1')
             for (final file in files.entries)
               if (file.key.startsWith(path) &&
@@ -3392,18 +4045,13 @@ final class _DavFixture {
       case 'MOVE':
         final destination = Uri.parse(request.headers.value('Destination')!);
         final target = Uri.decodeComponent(destination.path);
-        if (target == failMoveOnce) {
+        if (target == failMoveOnce || (failMoveWhen?.call(target) ?? false)) {
           failMoveOnce = null;
+          failMoveWhen = null;
           response.statusCode = HttpStatus.serviceUnavailable;
           break;
         }
-        expect(
-          target,
-          anyOf(
-            startsWith(_directory),
-            startsWith('/dav/Sync/Manjian Sync Incremental/'),
-          ),
-        );
+        expect(_isSyncPath(target), isTrue, reason: target);
         if (files.containsKey(target)) {
           response.statusCode = HttpStatus.conflict;
           break;

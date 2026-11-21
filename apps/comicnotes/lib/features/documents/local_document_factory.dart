@@ -118,13 +118,31 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         expectedFingerprint: expectedFingerprint,
       );
     }
-    if (expectedFingerprint == null ||
+    if (source is IPadOriginalDataSource ||
+        expectedFingerprint == null ||
         expectedFingerprint.startsWith('pdf-range-v1:')) {
       return PdfComicDocument.openRemote(
         source,
         id: id,
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
+        fingerprintWholeFile: source is IPadOriginalDataSource,
+      );
+    }
+    if (id.value.startsWith('opds-')) {
+      // A first offline download can establish a whole-file PDF hash. If that
+      // local copy later disappears, verifying the same hash would copy the
+      // entire remote file below. Catalog readers require explicit download
+      // consent for that work, while older non-catalog PDFs keep this fallback.
+      try {
+        await source.close();
+      } catch (_) {
+        // Preserve the actionable download requirement after cleanup.
+      }
+      throw const SourceException(
+        kind: SourceErrorKind.rangeUnsupported,
+        message: '此在线 PDF 需要完整文件校验，请明确下载后阅读。',
+        retryable: false,
       );
     }
     final cache = Directory(
@@ -136,6 +154,13 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       cache,
       extension: 'pdf',
       expectedFingerprint: expectedFingerprint,
+      copyPdf: (file, size) => VerifiedRemotePdfCopy.write(
+        file,
+        source,
+        size: size,
+        expectedFingerprint: expectedFingerprint,
+      ),
+      openPdfCopy: (copy) => copy.open(id: id, pageMap: pageMap),
       open: (file) async => PdfComicDocument.open(
         await LocalFileDataSource.open(file.path),
         id: id,
@@ -151,6 +176,8 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     required String extension,
     required String? expectedFingerprint,
     required Future<ComicDocument> Function(File) open,
+    Future<VerifiedRemotePdfCopy> Function(File, int)? copyPdf,
+    Future<ComicDocument> Function(VerifiedRemotePdfCopy)? openPdfCopy,
   }) async {
     void Function()? releaseActivity, releaseFile;
     Directory? staging;
@@ -196,32 +223,42 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
           final file = stagedFile = File(
             p.join(staging.path, 'document.$extension'),
           );
-          await _copyRemote(source, file, size);
-          if (extension == 'pdf') {
-            final received = (await sha256.bind(file.openRead()).first)
-                .toString();
-            if (expectedFingerprint != '$prefix$received') {
-              throw const ComicDocumentException('PDF 内容已改变，请重新导入。');
-            }
-          }
-          final checked = await open(file);
+          final verifiedPdf = await copyPdf?.call(file, size);
+          if (verifiedPdf == null) await _copyRemote(source, file, size);
           if (!cacheable) {
-            document = checked;
+            document = verifiedPdf == null
+                ? await open(file)
+                : await openPdfCopy!(verifiedPdf);
             keepStaging = true;
           } else {
-            final fingerprint = checked.fingerprint.substring(prefix.length);
-            await checked.close();
+            final String fingerprint;
+            if (verifiedPdf != null) {
+              fingerprint = hash!;
+            } else {
+              final checked = await open(file);
+              fingerprint = checked.fingerprint.substring(prefix.length);
+              await checked.close();
+            }
             final target = File(p.join(cache.path, '$fingerprint.$extension'));
             releaseFile = await budget?.protect(target);
             if (releaseFile == null &&
                 (budget != null || !await target.exists())) {
-              await file.rename(target.path);
+              if (verifiedPdf == null) {
+                await file.rename(target.path);
+              } else {
+                await verifiedPdf.publish(target.path);
+              }
               releaseFile = await reservation?.finish(
                 published: target,
                 holdPublished: true,
               );
+              document = verifiedPdf == null
+                  ? await open(target)
+                  : await openPdfCopy!(verifiedPdf);
+            } else {
+              // A contender's cached file has no proof from this transfer.
+              document = await open(target);
             }
-            document = await open(target);
           }
         }
       } finally {
@@ -278,16 +315,26 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     }
   }
 
-  static DocumentFormat formatForPath(String path) =>
-      switch (p.extension(path).toLowerCase()) {
-        '.cbz' => DocumentFormat.cbz,
-        '.pdf' => DocumentFormat.pdf,
-        '.epub' => DocumentFormat.epub,
-        '.mobi' => DocumentFormat.mobi,
-        _ => throw const ComicDocumentException(
-          '目前可导入 CBZ、PDF、图片漫画 EPUB 和 MOBI 6 文件。',
-        ),
-      };
+  static DocumentFormat formatForPath(String path) => switch (p
+      .extension(path)
+      .toLowerCase()) {
+    '.cbz' => DocumentFormat.cbz,
+    '.pdf' => DocumentFormat.pdf,
+    '.epub' => DocumentFormat.epub,
+    '.mobi' => DocumentFormat.mobi,
+    _ => throw const ComicDocumentException('目前可导入 CBZ、PDF、EPUB 和 MOBI 6 文件。'),
+  };
+
+  static Future<void> _validateFirstContent(ComicDocument document) async {
+    final publication = document.epubPublication;
+    if (publication == null) {
+      await document.readPage(0);
+    } else {
+      await document.readEpubResource(
+        publication.spine.firstWhere((item) => item.linear).path,
+      );
+    }
+  }
 
   /// Validate an authorized original without creating an archive or sidecar.
   static Future<ImportedComicDocument> inspectOriginal({
@@ -302,7 +349,7 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       opened = await LocalDocumentFactory(
         capabilities: capabilities,
       ).inspect(id: id, format: format, source: source);
-      await opened.readPage(0);
+      await _validateFirstContent(opened);
       opened = await attachLocalMangaTagSidecar(
         opened,
         source.identifier,
@@ -348,8 +395,9 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
         format: format,
         source: source,
       );
-      // Validate the first rendered page before adding anything to the catalog.
-      await document.readPage(0).catchError((Object error) async {
+      // Text publications validate their first chapter, never decode XHTML as
+      // an image or extract every chapter before adding the book to the library.
+      await _validateFirstContent(document).catchError((Object error) async {
         await document.close();
         throw error;
       });

@@ -7,6 +7,7 @@ import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -22,8 +23,12 @@ void main() {
       tester,
     ) async {
       final fixture = await _mount(tester, ipad: ipad);
+      await _chooseImportAndRead(tester);
+      await _useExistingFile(tester);
       await _waitForReader(tester, fixture.first.document.id);
       await fixture.send(fixture.second, 'second-open');
+      await _chooseImportAndRead(tester);
+      await _useExistingFile(tester);
       await _waitForReader(tester, fixture.second.document.id);
       expect(fixture.released, ['first-open', 'second-open']);
       expect(find.byType(ComicReaderScreen), findsOneWidget);
@@ -32,6 +37,8 @@ void main() {
       // The old reader's completion must not clear its replacement's close
       // callback, otherwise a third request is stranded behind the new route.
       await fixture.send(fixture.first, 'third-open');
+      await _chooseImportAndRead(tester);
+      await _useExistingFile(tester);
       await _waitForReader(tester, fixture.first.document.id);
       expect(fixture.released, ['first-open', 'second-open', 'third-open']);
       expect(find.byType(ComicReaderScreen), findsOneWidget);
@@ -42,6 +49,8 @@ void main() {
       'cancelled external navigation preserves the draft (iPad: $ipad)',
       (tester) async {
         final fixture = await _mount(tester, ipad: ipad, resumeFirst: true);
+        await _chooseImportAndRead(tester);
+        await _useExistingFile(tester);
         await _waitForReader(tester, fixture.first.document.id);
         expect(_reader(tester).initialPage, 1);
         final page = fixture.deps.catalog
@@ -65,7 +74,19 @@ void main() {
           '尚未保存的草稿',
         );
 
+        await fixture.send(fixture.second, 'cancelled-mode');
+        await _waitFor(tester, () => _importAndRead.evaluate().isNotEmpty);
+        await tester.tap(
+          find.descendant(of: find.byType(CNDialog), matching: find.text('取消')),
+        );
+        await tester.pumpAndSettle();
+        expect(_reader(tester).document.id, fixture.first.document.id);
+        expect(find.text('尚未保存的草稿'), findsOneWidget);
+        expect(find.text('留在当前页'), findsNothing);
+        expect(fixture.released, ['first-open', 'cancelled-mode']);
+
         await fixture.send(fixture.second, 'cancelled-open');
+        await _chooseImportAndRead(tester);
         await _waitFor(tester, () => find.text('留在当前页').evaluate().isNotEmpty);
         await tester.tap(find.text('留在当前页'));
         await tester.pumpAndSettle();
@@ -82,14 +103,21 @@ void main() {
           fixture.deps.annotationStore.forDocument(fixture.first.document.id),
           isEmpty,
         );
-        expect(fixture.released, ['first-open', 'cancelled-open']);
+        expect(fixture.released, [
+          'first-open',
+          'cancelled-mode',
+          'cancelled-open',
+        ]);
 
         await fixture.send(fixture.second, 'accepted-open');
+        await _chooseImportAndRead(tester);
         await _waitFor(tester, () => find.text('放弃并继续').evaluate().isNotEmpty);
         await tester.tap(find.text('放弃并继续'));
+        await _useExistingFile(tester);
         await _waitForReader(tester, fixture.second.document.id);
         expect(fixture.released, [
           'first-open',
+          'cancelled-mode',
           'cancelled-open',
           'accepted-open',
         ]);
@@ -123,7 +151,7 @@ Future<_Fixture> _mount(
   ))!;
   deps.preparations.setWindowHidden(true);
   deps.nutstoreSync.setPollingPaused(true);
-  addTearDown(() {
+  addTearDown(() async {
     deps.sources.dispose();
     deps.downloadQueue.dispose();
     deps.preparations.dispose();
@@ -134,12 +162,13 @@ Future<_Fixture> _mount(
     deps.agentSettings.dispose();
     deps.readingStatistics.dispose();
     deps.personalReviews.dispose();
+    deps.contentSearch?.dispose();
+    await deps.personalData?.store.dispose();
     deps.database.dispose();
   });
   final entries = (await tester.runAsync(() async {
     final input = Directory(p.join(root.path, '原文件', '测试漫画'));
     await input.create(recursive: true);
-    final bytes = remoteArchive(count: 3);
     final importer = LocalComicImporter(
       catalog: deps.catalog,
       directory: deps.documentsDirectory,
@@ -147,7 +176,7 @@ Future<_Fixture> _mount(
     final result = <LibraryEntry>[];
     for (final number in [1, 2]) {
       final source = File(p.join(input.path, '第 $number 卷.cbz'));
-      await source.writeAsBytes(bytes);
+      await source.writeAsBytes(remoteArchive(count: number + 2));
       result.add((await importer.importFile(source.path)).entry);
     }
     return result;
@@ -174,6 +203,10 @@ Future<_Fixture> _mount(
         return [fixture.selection(fixture.first, 'first-open')];
       case 'release':
         fixture.released.add(call.arguments as String);
+      case 'copyFile':
+        await File(
+          call.arguments['source'] as String,
+        ).copy(call.arguments['target'] as String);
     }
     return null;
   });
@@ -227,6 +260,20 @@ class _Fixture {
 
 ComicReaderScreen _reader(WidgetTester tester) =>
     tester.widget<ComicReaderScreen>(find.byType(ComicReaderScreen));
+
+final _importAndRead = find.text('加入书库并阅读');
+
+Future<void> _chooseImportAndRead(WidgetTester tester) async {
+  await _waitFor(tester, () => _importAndRead.evaluate().isNotEmpty);
+  await tester.tap(_importAndRead);
+}
+
+Future<void> _useExistingFile(WidgetTester tester) async {
+  final useExisting = find.text('阅读书库文件');
+  await _waitFor(tester, () => useExisting.evaluate().isNotEmpty);
+  expect(find.text('书库中已有相同文件'), findsOneWidget);
+  await tester.tap(useExisting);
+}
 
 Future<void> _waitForReader(WidgetTester tester, DocumentId id) async {
   await _waitFor(

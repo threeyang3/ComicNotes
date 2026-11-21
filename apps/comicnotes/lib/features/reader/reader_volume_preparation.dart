@@ -36,7 +36,9 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   ComicDocument document, {
   required int page,
   required ReaderPreferences preferences,
-  required int decodeWidth,
+  required Size viewport,
+  required double devicePixelRatio,
+  Map<PageId, ReaderPageRotation> pageRotations = const {},
   required CancellationToken cancellation,
   List<int> standalonePages = const [],
 }) async {
@@ -47,11 +49,32 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
     preferences: preferences,
     standalonePages: standalonePages,
   );
-  final width = math.max(1, decodeWidth ~/ pages.length);
-  final prepared = await Future.wait(
-    pages.map((index) => _preparePage(document, index, width, cancellation)),
-    eagerError: false,
+  final continuous = preferences.layout == 'continuous';
+  final slot = Size(
+    continuous ? math.min(viewport.width, 1100) : viewport.width / pages.length,
+    viewport.height,
   );
+  final fit = continuous
+      ? BoxFit.fitWidth
+      : ReaderFit.values.byName(preferences.fit).boxFit;
+  final prepared = await Future.wait([
+    for (final index in pages)
+      _preparePage(
+        document,
+        index,
+        readerViewportDecode(
+          slot,
+          devicePixelRatio: devicePixelRatio,
+          fit: fit,
+          rotated:
+              pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
+              false,
+          splitWide:
+              !continuous && !preferences.doublePage && preferences.splitWide,
+        ),
+        cancellation,
+      ),
+  ], eagerError: false);
   cancellation.throwIfCancelled();
   return Map.fromEntries(prepared);
 }
@@ -59,7 +82,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
 Future<MapEntry<int, Uint8List>> _preparePage(
   ComicDocument document,
   int index,
-  int decodeWidth,
+  ReaderViewportDecode target,
   CancellationToken cancellation,
 ) async {
   cancellation.throwIfCancelled();
@@ -71,10 +94,10 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   } on ComicDocumentFingerprintMismatch {
     rethrow;
   } catch (_) {
-    throw const ComicDocumentException('无法读取目标页面。');
+    throw const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。');
   }
   cancellation.throwIfCancelled();
-  final provider = readerImageProvider(data, width: decodeWidth);
+  final provider = readerViewportImageProvider(data, target);
   final stream = provider.resolve(ImageConfiguration.empty);
   final decoded = Completer<void>();
   final listener = ImageStreamListener(
@@ -84,7 +107,9 @@ Future<MapEntry<int, Uint8List>> _preparePage(
     },
     onError: (_, _) {
       if (!decoded.isCompleted) {
-        decoded.completeError(const ComicDocumentException('无法显示目标页面。'));
+        decoded.completeError(
+          const ComicDocumentException('页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。'),
+        );
       }
     },
   );
@@ -99,10 +124,15 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   return MapEntry(index, data);
 }
 
-/// The reader consumes prepared bytes once. Concurrent requests for a warming
-/// page share its operation; close joins all reads before releasing the source.
+/// The reader consumes prepared bytes once. A warming read can be shared
+/// independently of any caller's cancellation token.
 class PreparedVolumeDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        DeferredComicInfoDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads {
   PreparedVolumeDocument(this._inner, Map<int, Uint8List> firstScreen) {
     for (final entry in firstScreen.entries) {
       _checkPage(entry.key);
@@ -130,6 +160,7 @@ class PreparedVolumeDocument extends ComicDocument
   final _firstScreen = <int, Future<Uint8List>>{};
   final _inFlight = <Object, Future<Uint8List>>{};
   static final _coverKey = Object();
+  bool _readsStopped = false;
   Future<void>? _closing;
 
   @override
@@ -147,6 +178,13 @@ class PreparedVolumeDocument extends ComicDocument
   @override
   ComicInfo? get embeddedComicInfo => _inner.embeddedComicInfo;
   @override
+  Future<ComicInfo?> loadComicInfo() => _inner.loadComicInfo();
+  @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) =>
+      _inner.loadComicInfoResult(retry: retry);
+  @override
+  bool get hasDeferredComicInfo => _inner.hasDeferredComicInfo;
+  @override
   bool get rightToLeft => _inner.prefersRightToLeft;
 
   void _checkPage(int index) {
@@ -156,7 +194,7 @@ class PreparedVolumeDocument extends ComicDocument
   }
 
   void _ensureOpen() {
-    if (_closing != null) throw StateError('Prepared document is closed');
+    if (_readsStopped) throw StateError('Prepared document is closed');
     // Prepared bytes are outside the normal reader/source wrappers. Even a
     // completed warm-up must respect a source session that was revoked later.
     var inner = _inner;
@@ -212,14 +250,43 @@ class PreparedVolumeDocument extends ComicDocument
   }
 
   @override
-  Future<Uint8List> readPage(int index) async {
+  CancellableComicPageRead? get cancellablePageRead =>
+      _inner.cancellablePageRead == null ? null : _readPage;
+
+  @override
+  Future<Uint8List> readPage(int index) => _readPage(index, null);
+
+  Future<Uint8List> _readPage(
+    int index,
+    CancellationToken? cancellation,
+  ) async {
     _ensureOpen();
     _checkPage(index);
+    cancellation?.throwIfCancelled();
     final prepared = _firstScreen.remove(index);
-    final bytes =
-        await (prepared ?? _startRead(index, () => _inner.readPage(index)));
+    // Ordinary cancellable reads belong to one caller. A retry must be able
+    // to start while the cancelled call still drains. Only a caller-independent
+    // read (such as warm-up) can be shared safely here.
+    final operation =
+        prepared ??
+        _inFlight[index] ??
+        _startRead(
+          cancellation == null ? index : Object(),
+          () => cancellation == null
+              ? _inner.readPage(index)
+              : _inner.cancellablePageRead!(index, cancellation),
+        );
+    final bytes = await (cancellation?.wait(operation) ?? operation);
     _ensureOpen();
     return bytes;
+  }
+
+  @override
+  void stopPendingReads() {
+    if (_readsStopped) return;
+    _readsStopped = true;
+    _firstScreen.clear();
+    _inner.stopPendingReads();
   }
 
   @override
@@ -227,20 +294,23 @@ class PreparedVolumeDocument extends ComicDocument
     final closing = _closing;
     if (closing != null) return closing;
     final completion = Completer<void>();
-    // Publish before awaiting: no new read can start; every caller joins close.
+    // Publish before stopping reads so every caller joins the same close.
     _closing = completion.future;
-    _firstScreen.clear();
     unawaited(_finishClose(completion));
     return completion.future;
   }
 
   Future<void> _finishClose(Completer<void> completion) async {
     try {
-      await Future.wait([
-        for (final read in _inFlight.values.toList(growable: false))
-          read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-      ]);
-      await _inner.close();
+      try {
+        stopPendingReads();
+      } finally {
+        await Future.wait([
+          for (final read in _inFlight.values.toList(growable: false))
+            read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
+        ]);
+        await _inner.close();
+      }
       completion.complete();
     } catch (error, stack) {
       completion.completeError(error, stack);

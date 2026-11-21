@@ -7,15 +7,23 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.dirname(here);
 const out = path.join(here, 'dist');
 const repoUrl = 'https://github.com/threeyang3/ComicNotes/blob/main/';
-const reviewedOn = '2026-11-16';
+const reviewedOn = '2026-11-19';
 const pages = [
   { slug: 'getting-started', title: '开始使用', summary: 'macOS 与 iPad 私有测试包、首次打开、导入第一本漫画、覆盖更新与反馈。' },
   { slug: 'library-and-reading', title: '书库与阅读', summary: '系列与卷册、从目录识别版别、主页布局、批量封面和卷名、在 iPad 直接读取原件。' },
+  { slug: 'media-library-and-cinematic-detail', title: '媒体库与作品详情', summary: '完整封面、四页作品工作区、背景选择与本地馆藏筛选。' },
+  { slug: 'epub-reading', title: '文字 EPUB 阅读', summary: '重排、字体、精确位置、文字书签、脚注与插图。' },
+  { slug: 'light-novel-module', title: '轻小说模块', summary: '可选工作区、译本、原文摘录与文字笔记。' },
+  { slug: 'japanese-translation', title: '日语阅读辅助', summary: '按需翻译、查词、正文出处与本机生词本。' },
+  { slug: 'content-search', title: '正文搜索', summary: '主动开启后收录已加载 EPUB 章节与识别原文，核对本机覆盖范围和原文件版本。' },
+  { slug: 'online-catalogs', title: '在线书库', summary: 'OPDS 浏览、外部收藏、按需阅读与明确加入馆藏。' },
   { slug: 'notes-and-export', title: '笔记与导出', summary: '画面摘录、点批注、整页笔记、笔记布局、连续回顾、Markdown、Obsidian、Eagle 和回源。' },
   { slug: 'data-and-sync', title: '数据与同步', summary: '网盘账号、离线下载、iCloud Drive 与坚果云同步、资料文件夹、完整备份及笔记恢复。' },
   { slug: 'metadata-and-chapters', title: '聚合目录与卷册元数据', summary: '浏览系列聚合目录、核对章节起始页、编辑并匹配卷册元数据。' },
   { slug: 'manjian-agent', source: 'docs/manjian-agent.md', title: '本机 MCP', summary: '让 Codex 连接漫笺，查询书库和笔记，预览导入，整理卷册与目录。' },
   { slug: 'features', title: '功能地图', summary: '产品重点、已实现能力、当前边界、平台差异与代码依据。' },
+  { slug: 'project-status', source: 'docs/project-status.md', title: '当前开发状态', summary: '分别查看源码能力、主分支集成、自动检查、实机验收与发行状态。' },
+  { slug: 'third-party-notices', source: 'docs/third-party-notices.md', title: '第三方许可与来源', summary: '应用内许可入口、已有声明及素材来源的边界。' },
   { slug: 'faq', title: '常见问题', summary: '格式支持、测试版本、iPad、更新丢库、原作失联、评分时长和反馈方法。' },
 ];
 const guideSource = page => page.source ?? `docs/guide/${page.slug}.md`;

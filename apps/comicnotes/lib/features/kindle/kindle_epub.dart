@@ -30,6 +30,11 @@ Future<int> writeKindleEpub({
   KindleImageRenderer render = renderKindleImage,
   void Function()? onOptimizing,
 }) async {
+  if (document.epubPublication != null) {
+    throw const KindleEpubException(
+      '文字 EPUB 不需要漫画图片转换，请使用原 EPUB 通过 Send to Kindle 传送。',
+    );
+  }
   final count = document.pageCount;
   if (count == 0) throw const KindleEpubException('这本漫画没有可转换的页面。');
   if (byteLimit <= 0 || byteLimit >= kindleAttachmentLimit) {

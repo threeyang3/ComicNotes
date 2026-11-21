@@ -15,6 +15,7 @@ Widget buildComicNotesWorkspace(
   readerPreferences: dependencies.readerPreferences,
   readingStatistics: dependencies.readingStatistics,
   personalReviews: dependencies.personalReviews,
+  contentSearch: dependencies.contentSearch,
   accounts: dependencies.accounts,
   cloudAccounts: dependencies.accounts.cloud,
   readingProgressSync: dependencies.readingProgressSync,
@@ -38,8 +39,11 @@ Widget buildComicNotesWorkspace(
         inTable: inTable,
       ),
   openDocument: (id) => dependencies.preparations.open(id),
-  openVolumeDocument: (id, cancellation) =>
-      dependencies.preparations.open(id, cancellation: cancellation),
+  openVolumeDocument: (id, cancellation) => dependencies.preparations.open(
+    id,
+    cancellation: cancellation,
+    deferCompanion: true,
+  ),
   chapterOpener: dependencies.openDocument,
   sources: dependencies.sources,
   preparations: dependencies.preparations,

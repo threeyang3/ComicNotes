@@ -428,7 +428,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('退出多选'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('批量整理卷册'));
+      await tester.tap(find.byTooltip('卷册管理'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('批量设置版本…'));
       await tester.pumpAndSettle();

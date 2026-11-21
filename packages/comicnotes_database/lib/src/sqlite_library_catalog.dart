@@ -14,11 +14,17 @@ import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema.dart';
+import 'personal_data_store.dart';
 import 'editorial_model.dart';
 import 'library_chapter_directory.dart';
 import 'library_remote_reference.dart';
 import 'library_remote_relocation.dart';
+import 'library_browse_observer.dart';
 import 'sqlite_library_organization.dart';
+import 'sqlite_translation_store.dart';
+import 'sqlite_vocabulary_store.dart';
+import 'sqlite_catalog_store.dart';
+import 'catalog_sync_scope.dart';
 
 part 'sqlite_editorial_catalog.dart';
 
@@ -38,15 +44,62 @@ class SqliteLibraryCatalog
         LibraryDocumentAliases,
         DocumentChapterCacheStore,
         LibraryRemarksStore {
-  SqliteLibraryCatalog(Database database) : _database = database {
+  SqliteLibraryCatalog(
+    Database database, {
+    SqlitePersonalDataStore? personalData,
+  }) : _database = database,
+       _personalData = personalData {
     migrateComicNotesDatabase(_database);
     _database.execute('PRAGMA foreign_keys = ON');
   }
 
   final Database _database;
+  final SqlitePersonalDataStore? _personalData;
+
+  /// Subscribe only while a collection view needs a reusable browse snapshot.
+  LibraryBrowseObserver observeBrowseChanges(void Function() onChanged) =>
+      LibraryBrowseObserver(_database, onChanged);
+
+  LibraryBrowseObserver observeSeriesChanges(
+    SeriesId series,
+    void Function() onChanged,
+  ) {
+    final row = _database
+        .select(
+          '''SELECT series.rowid AS series_rowid, series.revision AS series_revision,
+                shelf.revision AS shelf_revision
+           FROM shelf_browse_revision shelf
+           LEFT JOIN series_browse_revisions series ON series.series_id=?
+           WHERE shelf.singleton=1''',
+          [series.value],
+        )
+        .single;
+    return LibraryBrowseObserver(
+      _database,
+      onChanged,
+      seriesRowId: row['series_rowid'] as int?,
+      seriesStamp: row['series_revision'] as int?,
+      shelfStamp: row['shelf_revision'] as int,
+    );
+  }
+
   late final _sourceMetadataActor = 'file-metadata-${generateUuidV4()}';
   late final organization = SqliteLibraryOrganization(_database);
   late final remarkOrganization = SqliteLibraryOrganization.remarks(_database);
+
+  /// Created only when the reader explicitly opens its translation panel.
+  late final translations = SqliteTranslationStore(
+    _database,
+    personalData: _personalData,
+  );
+  late final vocabulary = SqliteVocabularyStore(
+    _database,
+    personalData: _personalData,
+  );
+  late final onlineCatalogs = SqliteCatalogStore(
+    _database,
+    onLibraryChanged: organizationDidChange,
+  );
   final _organizationChanges = StreamController<void>.broadcast(sync: true);
   Stream<void> get organizationChanges => _organizationChanges.stream;
   final _chapterDirectoryChanges = StreamController<void>.broadcast(sync: true);
@@ -176,6 +229,31 @@ class SqliteLibraryCatalog
       row['peer_document_id'] as String: row['document_id'] as String,
   };
 
+  /// Resolves only a previously verified alias for semantic EPUB reading data.
+  /// The caller retains its original sync identity; this proof is for local
+  /// presentation and edits, never for matching by title or fingerprint alone.
+  DocumentId? lookupReadingDataAlias(
+    DocumentId peerDocument,
+    String fingerprint,
+  ) {
+    if (!_readingDataFingerprint.hasMatch(fingerprint)) return null;
+    final match = _database
+        .select(
+          '''SELECT d.id FROM library_synced_aliases a
+      JOIN documents d ON d.id=a.document_id
+      WHERE a.peer_document_id=? AND d.format='epub' AND d.fingerprint=?
+        AND NOT EXISTS (SELECT 1 FROM documents WHERE id=a.peer_document_id)
+        AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources
+          WHERE document_id IN (a.peer_document_id,d.id))''',
+          [peerDocument.value, fingerprint],
+        )
+        .firstOrNull;
+    return match == null ? null : DocumentId(match['id'] as String);
+  }
+
+  static final _readingDataFingerprint = RegExp(r'^epub-text-v1:[a-f0-9]{64}$');
+
   @override
   DocumentId? lookupDocumentAlias(DocumentId peerDocument) {
     final match = _database
@@ -215,18 +293,65 @@ class SqliteLibraryCatalog
   List<LibraryEntry> get summaryEntries => _readEntries(loadPages: false);
 
   @override
-  LibraryEntry? summaryForDocument(DocumentId id) => _readEntries(
-    loadPages: false,
-    filters: ['d.id = ?'],
-    parameters: [id.value],
-    limit: 1,
-  ).firstOrNull;
+  LibraryEntry? summaryForDocument(DocumentId id) =>
+      _readEntries(
+        loadPages: false,
+        filters: ['d.id = ?'],
+        parameters: [id.value],
+        limit: 1,
+      ).firstOrNull ??
+      onlineCatalogs.readingEntry(id);
 
   List<LibraryEntry> summariesForSeries(SeriesId id) => _readEntries(
     loadPages: false,
     filters: ['s.id = ?'],
     parameters: [id.value],
   );
+
+  /// Keep this predicate aligned with Document.isReflowableEpub.
+  static const _hasReflowableEpub = '''
+    EXISTS (
+      SELECT 1 FROM publication_documents pd
+      JOIN documents d ON d.id=pd.document_id
+      WHERE pd.publication_id=p.id AND d.format='epub'
+        AND d.fingerprint GLOB 'epub-text-v1:*'
+    )
+  ''';
+
+  /// Current series with text editions, without reading document summaries.
+  List<Series> reflowableEpubSeries() => [
+    for (final row in _database.select('''
+      SELECT s.* FROM series s WHERE EXISTS (
+        SELECT 1 FROM publications p
+        WHERE p.series_id=s.id AND $_hasReflowableEpub
+      )
+    '''))
+      _seriesFromRow(row),
+  ];
+
+  /// A second publication with the same number makes the match ambiguous.
+  Publication? findReflowableEpubVolume(SeriesId id, int number) {
+    final rows = _database.select(
+      '''SELECT p.* FROM publications p
+        WHERE p.series_id=? AND p.number=? AND p.type='volume'
+          AND $_hasReflowableEpub
+        LIMIT 2''',
+      [id.value, number],
+    );
+    if (rows.length != 1) return null;
+    final row = rows.single;
+    return Publication(
+      id: PublicationId(row['id'] as String),
+      seriesId: id,
+      title: row['title'] as String,
+      number: number,
+      sortOrder: row['sort_order'] as int,
+      releaseDate: _dateOrNull(row['release_date'] as String?),
+      coverUri: _uriOrNull(row['cover_uri'] as String?),
+      fullTitle: row['full_title'] as String?,
+      hasDisplayTitle: row['custom_display_title'] == 1,
+    );
+  }
 
   List<LibraryEntry> searchSummaries(
     String query,
@@ -264,18 +389,29 @@ class SqliteLibraryCatalog
   Iterable<LibraryEntry> exportLibraryEntries({bool includeSynced = false}) =>
       _readEntries(forSync: true, includeSynced: includeSynced);
 
-  List<Series> readSeriesMetadata() => _database
-      .select('SELECT * FROM series ORDER BY id')
-      .map(_seriesFromRow)
-      .toList();
+  List<Series> readSeriesMetadata({bool includeCatalogOnly = true}) {
+    final excluded = includeCatalogOnly
+        ? const <String>{}
+        : CatalogLocalScope(_database).series;
+    return _database
+        .select('SELECT * FROM series ORDER BY id')
+        .where((row) => !excluded.contains(row['id']))
+        .map(_seriesFromRow)
+        .toList();
+  }
 
-  List<Publication> readPublicationsWithoutDocuments() => [
+  List<Publication> readPublicationsWithoutDocuments({
+    bool includeCatalogOnly = true,
+  }) => [
     for (final row in _database.select('''
       SELECT id, series_id, type, title, number, sort_order, release_date,
              full_title, custom_display_title
       FROM publications p WHERE NOT EXISTS (
         SELECT 1 FROM publication_documents WHERE publication_id=p.id
       )
+      ${includeCatalogOnly ? '' : '''AND NOT EXISTS (
+        SELECT 1 FROM catalog_local_objects o WHERE o.kind='publication' AND o.id=p.id
+      )'''}
       ORDER BY p.series_id,p.sort_order,p.id
     '''))
       Publication(
@@ -303,6 +439,8 @@ class SqliteLibraryCatalog
     final conditions = [
       ...filters,
       if (forSync && !includeSynced) 'synced.document_id IS NULL',
+      if (forSync)
+        'NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)',
     ];
     final rows = _database.select(
       '''
@@ -515,6 +653,13 @@ class SqliteLibraryCatalog
       parameters: [rows.single['document_id']],
       limit: 2,
     );
+    if (matches.isEmpty) {
+      final external = onlineCatalogs.readingEntry(
+        DocumentId(rows.single['document_id'] as String),
+        loadPages: loadPages,
+      );
+      if (external != null) return external;
+    }
     if (matches.length != 1) throw const RemoteImportException('ambiguous');
     return matches.single;
   }
@@ -789,7 +934,9 @@ class SqliteLibraryCatalog
   List<LibraryChapterDirectory> exportChapterDirectories() =>
       _withEditorialStates(
         _database
-            .select('$_currentSharedChapters ORDER BY c.document_id')
+            .select('''$_currentSharedChapters
+              AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
+              ORDER BY c.document_id''')
             .map(_readSharedChapterDirectory),
       );
 
@@ -801,6 +948,7 @@ class SqliteLibraryCatalog
           final id = DocumentId(
             aliases[directory.documentId.value] ?? directory.documentId.value,
           );
+          if (onlineCatalogs.isCatalogDocument(id)) continue;
           final identity = _chapterIdentity(id);
           if (!directory.valid ||
               identity == null ||
@@ -865,10 +1013,12 @@ class SqliteLibraryCatalog
               incoming[i].pageIndex == existing[i].pageIndex &&
               incoming[i].sourceName == existing[i].sourceName &&
               incoming[i].fingerprint == existing[i].fingerprint &&
-              jsonEncode(incoming[i].locator.toJson()) ==
-                  jsonEncode(existing[i].locator.toJson()),
+              _samePageLocator(incoming[i].locator, existing[i].locator),
         ))
       return;
+    if (existing.isNotEmpty && onlineCatalogs.isCatalogDocument(documentId)) {
+      throw StateError('在线内容的页面映射发生变化，已保留原进度和笔记。请确认新的内容版本。');
+    }
     _database.execute('BEGIN IMMEDIATE');
     try {
       _replaceDocumentPages(documentId, incoming);
@@ -878,6 +1028,13 @@ class SqliteLibraryCatalog
       _database.execute('ROLLBACK');
       rethrow;
     }
+  }
+
+  static bool _samePageLocator(SourcePageLocator a, SourcePageLocator b) {
+    // Requested image width is presentation, not a new logical page. Keep
+    // old anchors when reopening the same observation at another rendition.
+    if (!a.isArchive && !b.isArchive) return a.matchBaseKey == b.matchBaseKey;
+    return jsonEncode(a.toJson()) == jsonEncode(b.toJson());
   }
 
   void _replaceDocumentPages(
@@ -1056,6 +1213,15 @@ class SqliteLibraryCatalog
     ))
       _seriesFromRow(row),
   ];
+
+  @override
+  Set<ShelfId> shelfIdsForSeries(SeriesId seriesId) => {
+    for (final row in _database.select(
+      'SELECT shelf_id FROM shelf_series WHERE series_id=?',
+      [seriesId.value],
+    ))
+      ShelfId(row['shelf_id'] as String),
+  };
 
   static Series _seriesFromRow(Row row) => Series(
     id: SeriesId(row['id'] as String),
@@ -1269,13 +1435,17 @@ class SqliteLibraryCatalog
 
   Iterable<DocumentId> exportLibraryDeletions() => [
     for (final row in _database.select(
-      'SELECT document_id FROM library_deleted_documents ORDER BY document_id',
+      '''SELECT document_id FROM library_deleted_documents ld
+        WHERE NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=ld.document_id)
+        ORDER BY document_id''',
     ))
       DocumentId(row['document_id'] as String),
   ];
 
   void permanentlyDeleteLibraryDocument(DocumentId id) {
-    if (mergeLibraryDeletions([id]) > 0) organizationDidChange();
+    if (mergeLibraryDeletions([id], allowCatalogDocuments: true) > 0) {
+      organizationDidChange();
+    }
   }
 
   /// Publish a verified upload on the existing book. A queued upload can
@@ -1604,6 +1774,7 @@ class SqliteLibraryCatalog
     SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
     AND d.format=r.format AND d.fingerprint=r.fingerprint AND d.page_count=r.page_count
     WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+    AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
     AND (r.account_key GLOB 'quark:*') = ?
     ORDER BY r.updated_at_us,r.id
   ''',
@@ -1649,6 +1820,7 @@ class SqliteLibraryCatalog
         '''
         SELECT 1 FROM documents d WHERE d.id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
       ''',
         [
           documentId,
@@ -1961,6 +2133,7 @@ class SqliteLibraryCatalog
         AND r.id NOT LIKE 'quark-local-repair-%'
         AND r.id NOT LIKE 'baidu-upload-%'
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
       """)) {
       _recordRemoteReference(row, allowQuarkLocal: allowQuarkLocal);
     }
@@ -1971,6 +2144,7 @@ class SqliteLibraryCatalog
         LEFT JOIN source_accounts a ON r.provider='quark' AND a.provider=r.provider
           AND a.account_id=r.account_id AND a.auth_profile_id=?
         WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=r.document_id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=r.document_id)
         AND (r.provider NOT IN ('baidu','quark') OR (
           SELECT m.previous_file_id=r.file_id FROM library_remote_relocations m JOIN documents d
             ON d.id=m.document_id AND d.format=m.format AND d.fingerprint=m.fingerprint AND d.page_count=m.page_count
@@ -2071,10 +2245,13 @@ class SqliteLibraryCatalog
       // A verified move supersedes stale size/revision evidence as well as
       // old positive references from snapshots that predate the move.
       if (_referenceRelocation(reference, document) != null) continue;
-      if (_database.select(
-        'SELECT 1 FROM publication_documents WHERE document_id=?',
-        [document],
-      ).isEmpty)
+      if (_database
+          .select(
+            '''SELECT 1 FROM publication_documents pd WHERE pd.document_id=?
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=pd.document_id)''',
+            [document],
+          )
+          .isEmpty)
         continue;
       final prior = _database
           .select(
@@ -2194,10 +2371,16 @@ class SqliteLibraryCatalog
 
   /// Remove library membership and remember every known identity for this
   /// record. The document and its pages stay available for existing notes.
-  int mergeLibraryDeletions(Iterable<DocumentId> ids) {
+  int mergeLibraryDeletions(
+    Iterable<DocumentId> ids, {
+    bool allowCatalogDocuments = false,
+  }) {
     return commitOrganizationChanges(() {
       var changed = 0;
       for (final id in ids) {
+        if (!allowCatalogDocuments && onlineCatalogs.isCatalogDocument(id)) {
+          continue;
+        }
         if (_libraryRecordDeleted(id)) continue;
         final related = _database.select(
           '''WITH RECURSIVE related(id) AS (
@@ -2251,10 +2434,12 @@ class SqliteLibraryCatalog
           );
           // Free the provider's unique source/location for an explicit
           // reimport. Managed and original files are never touched here.
-          _database.execute(
-            "DELETE FROM document_replicas WHERE document_id=? AND kind='remote'",
-            [value],
-          );
+          if (!onlineCatalogs.isCatalogDocument(DocumentId(value))) {
+            _database.execute(
+              "DELETE FROM document_replicas WHERE document_id=? AND kind='remote'",
+              [value],
+            );
+          }
         }
       }
       return changed;
@@ -2291,7 +2476,9 @@ class SqliteLibraryCatalog
 
       for (final entry in incoming) {
         final document = entry.document;
-        if (document.pageCount < 0 || _libraryRecordDeleted(document.id))
+        if (document.pageCount < 0 ||
+            _libraryRecordDeleted(document.id) ||
+            onlineCatalogs.isCatalogDocument(document.id))
           continue;
         final references = portableReferences[document.id] ?? const [];
         final exact = _database
@@ -2386,6 +2573,7 @@ class SqliteLibraryCatalog
         JOIN documents d ON d.id=r.document_id
         WHERE provider=? AND account_id=? AND file_id=? AND size=? AND revision=?
           AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
         """,
         [key.provider, key.accountId, key.fileId, key.size, key.revision],
       )) {
@@ -2434,6 +2622,7 @@ class SqliteLibraryCatalog
   ) {
     final id = document.id.value;
     final local = aliases[id] ?? id;
+    if (onlineCatalogs.isCatalogDocument(DocumentId(local))) return false;
     final row = _database.select('SELECT * FROM documents WHERE id=?', [
       local,
     ]).firstOrNull;
@@ -2461,7 +2650,8 @@ class SqliteLibraryCatalog
     final alias = _database
         .select(
           '''SELECT d.id FROM library_synced_aliases a JOIN documents d ON d.id=a.document_id
-      WHERE a.peer_document_id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?''',
+      WHERE a.peer_document_id=? AND d.format=? AND d.fingerprint=? AND d.page_count=?
+      AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)''',
           [
             document.id.value,
             document.format.name,
@@ -2474,6 +2664,7 @@ class SqliteLibraryCatalog
     final candidates = _database.select(
       '''SELECT d.id FROM documents d WHERE format=? AND fingerprint=? AND page_count=?
       AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+      AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
       LIMIT 2''',
       [document.format.name, document.fingerprint, document.pageCount],
     );
@@ -2887,7 +3078,9 @@ class SqliteLibraryCatalog
   @override
   void updateProgress(DocumentProgress progress) {
     _writeProgress(progress);
-    onLocalProgressChanged?.call();
+    if (!onlineCatalogs.isCatalogDocument(progress.documentId)) {
+      onLocalProgressChanged?.call();
+    }
   }
 
   @override
@@ -2926,11 +3119,14 @@ class SqliteLibraryCatalog
       int pageCount,
     })
   >
-  readDocumentProgress() => [
+  readDocumentProgress({bool includeCatalogDocuments = true}) => [
     for (final row in _database.select('''
       SELECT rp.document_id, rp.page_id, rp.page_index, rp.updated_at,
              rp.completed, d.format, d.fingerprint, d.page_count
       FROM reading_progress rp JOIN documents d ON d.id=rp.document_id
+      ${includeCatalogDocuments ? '' : '''WHERE NOT EXISTS (
+        SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id
+      )'''}
       ORDER BY rp.document_id
     '''))
       (
@@ -3021,6 +3217,7 @@ class SqliteLibraryCatalog
       FROM documents d LEFT JOIN reading_progress rp ON rp.document_id=d.id
       WHERE d.page_count > 0 AND d.fingerprint IS NOT NULL
         AND EXISTS (SELECT 1 FROM publication_documents pd WHERE pd.document_id=d.id)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
     ''')) {
       final key = (
         format: row['format'] as String,

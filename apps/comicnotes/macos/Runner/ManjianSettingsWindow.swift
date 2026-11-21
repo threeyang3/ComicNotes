@@ -5,7 +5,7 @@ import FlutterMacOS
 /// or alter global UserDefaults; NSApp.appearance is owned by the app bridge.
 final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate, NSSearchFieldDelegate {
   private enum Category: String, CaseIterable {
-    case general, reading, accounts, data, shortcuts
+    case general, reading, accounts, data, shortcuts, help
     var title: String {
       switch self {
       case .general: return "通用"
@@ -13,6 +13,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .accounts: return "账号"
       case .data: return "数据"
       case .shortcuts: return "快捷键"
+      case .help: return "帮助"
       }
     }
     var symbol: String {
@@ -22,12 +23,15 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
       case .accounts: return "person.crop.circle"
       case .data: return "externaldrive"
       case .shortcuts: return "keyboard"
+      case .help: return "questionmark.circle"
       }
     }
     var identifier: NSToolbarItem.Identifier { .init("manjian.settings.\(rawValue)") }
   }
 
   private let channel: FlutterMethodChannel
+  private let showLibrary: () -> Void
+  private var presentingLibraryDialog = false
   private static let categoriesItem = NSToolbarItem.Identifier("manjian.settings.categories")
   private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 620),
     styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
@@ -54,8 +58,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
   var visibleWindow: NSWindow? { window.isVisible ? window : nil }
 
-  init(channel: FlutterMethodChannel) {
+  init(channel: FlutterMethodChannel, showLibrary: @escaping () -> Void) {
     self.channel = channel
+    self.showLibrary = showLibrary
     super.init()
     window.title = "漫笺设置"
     window.identifier = .init("manjian-settings-window")
@@ -122,6 +127,7 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
   func show(_ arguments: [String: Any]) {
     accept(arguments, opening: true)
+    if presentingLibraryDialog { return }
     if let name = arguments["initialCategory"] as? String, let next = Category(rawValue: name) {
       category = next
       updateCategorySelection()
@@ -130,6 +136,10 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     errorLabel.stringValue = ""
     render()
     if !hasShown { window.center(); hasShown = true }
+    showWindow()
+  }
+
+  private func showWindow() {
     if NSApp.isActive { window.makeKeyAndOrderFront(nil) }
     else { window.orderFront(nil) }
   }
@@ -176,10 +186,16 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     return true
   }
 
-  func close() { requestGeneration += 1; saving = false; window.close() }
+  func close() {
+    requestGeneration += 1
+    presentingLibraryDialog = false
+    saving = false
+    window.close()
+  }
   func windowWillClose(_ notification: Notification) {
     requestGeneration += 1
     saving = false
+    presentingLibraryDialog = false
   }
   func windowDidBecomeKey(_ notification: Notification) {
     let generation = requestGeneration
@@ -426,7 +442,9 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
     control.setContentCompressionResistancePriority(.required, for: .horizontal)
     control.target = self
     switch kind {
-    case "action": control.action = #selector(action(_:))
+    case "action":
+      control.action = item["opensLibraryDialog"] as? Bool == true
+        ? #selector(libraryAction(_:)) : #selector(action(_:))
     case "shortcut": control.action = #selector(recordShortcut(_:))
     default: control.action = #selector(change(_:))
     }
@@ -679,9 +697,30 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
 
   @objc private func action(_ sender: NSControl) {
     guard !saving, let id = sender.identifier?.rawValue else { return }
+    invokeAction(id)
+  }
+
+  @objc private func libraryAction(_ sender: NSControl) {
+    guard !saving, !presentingLibraryDialog, window.attachedSheet == nil,
+          let id = sender.identifier?.rawValue else { return }
+    presentingLibraryDialog = true
+    window.orderOut(nil)
+    showLibrary()
+    invokeAction(id, restoreWindow: true)
+  }
+
+  private func invokeAction(_ id: String, restoreWindow: Bool = false) {
+    let generation = requestGeneration
     channel.invokeMethod("action", arguments: ["id": id]) { [weak self] response in
+      guard let self, self.requestGeneration == generation else { return }
       if let error = response as? FlutterError {
-        self?.errorLabel.stringValue = error.message ?? "操作暂不可用。"
+        self.errorLabel.stringValue = error.message ?? "操作暂不可用。"
+      } else {
+        self.errorLabel.stringValue = ""
+      }
+      if restoreWindow {
+        self.presentingLibraryDialog = false
+        self.showWindow()
       }
     }
   }

@@ -1,12 +1,88 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show CancellationToken, SourceErrorKind, SourceException;
 import 'package:comicnotes_reader/src/reader_page_cache.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Future<void> flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test(
+    'the last consumer cancels a ZIP read, and a new consumer can retry',
+    () async {
+      final tokens = <CancellationToken>[];
+      final pending = Completer<Uint8List>();
+      addTearDown(() {
+        if (!pending.isCompleted) pending.complete(Uint8List(0));
+      });
+      final cache = ReaderPageCache(
+        pageCount: 2,
+        readPage: (_) => throw StateError('expected the cancellable API'),
+        readPageCancellable: (page, cancellation) {
+          tokens.add(cancellation);
+          return tokens.length == 1
+              ? cancellation.wait(pending.future)
+              : Future.value(Uint8List.fromList([page]));
+        },
+      );
+      addTearDown(cache.dispose);
+      final first = cache.request(1, priority: ReaderPagePriority.preview);
+      final second = cache.request(1);
+      first.dispose();
+      expect(tokens.single.isCancelled, isFalse);
+      final result = expectLater(
+        second.future,
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      second.dispose();
+      expect(tokens.single.isCancelled, isTrue);
+      final retry = cache.request(1);
+      expect(await retry.future, [1]);
+      retry.dispose();
+      await result;
+      expect(tokens, hasLength(2));
+      expect(cache.cachedPages, 1);
+    },
+  );
+
+  test('jumping to a new spread cancels irrelevant speculative work', () async {
+    final tokens = <int, CancellationToken>{};
+    final pending = Completer<Uint8List>();
+    addTearDown(() {
+      if (!pending.isCompleted) pending.complete(Uint8List(0));
+    });
+    final cache = ReaderPageCache(
+      pageCount: 40,
+      ahead: 1,
+      behind: 0,
+      readPage: (_) => throw StateError('expected the cancellable API'),
+      readPageCancellable: (page, cancellation) {
+        tokens[page] = cancellation;
+        return page == 1
+            ? cancellation.wait(pending.future)
+            : Future.value(Uint8List.fromList([page]));
+      },
+    );
+    addTearDown(cache.dispose);
+    cache.focus([0]);
+    await flush();
+    final speculative = tokens[1]!;
+    expect(speculative.isCancelled, isFalse);
+    cache.focus([30]);
+    await flush();
+    expect(speculative.isCancelled, isTrue);
+    expect(tokens.keys, [0, 1, 30, 31]);
+    expect(cache.cachedPages, 3);
+  });
+
   test(
     'memory pressure keeps the visible spread and stops read-ahead',
     () async {

@@ -8,6 +8,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'chapter_source_version.dart';
+import 'deferred_remote_companion.dart';
 import 'document_factory.dart';
 import 'remote_document_cache.dart';
 import 'remote_library.dart' show SourceBinding;
@@ -53,6 +54,19 @@ final class OpenDocumentUseCase {
     documentId,
     cancellation: cancellation,
     includeSidecar: includeSidecar,
+  )).$1;
+
+  /// Hands the reader its verified pages while a remote companion is loading.
+  /// Explicit metadata/TOC callers continue to use [execute] or the strict
+  /// snapshot methods below.
+  Future<ComicDocument> openForReading(
+    DocumentId id, {
+    CancellationToken? cancellation,
+  }) async => (await _execute(
+    id,
+    cancellation: cancellation,
+    includeSidecar: true,
+    deferCompanion: true,
   )).$1;
 
   /// Reads a same-name companion without requesting any remote comic bytes.
@@ -311,6 +325,7 @@ final class OpenDocumentUseCase {
     required CancellationToken? cancellation,
     required bool includeSidecar,
     bool chaptersOnly = false,
+    bool deferCompanion = false,
   }) async {
     cancellation?.throwIfCancelled();
     final document = _document(documentId);
@@ -361,6 +376,7 @@ final class OpenDocumentUseCase {
       final companion =
           includeSidecar &&
               !chaptersOnly &&
+              !deferCompanion &&
               replica.kind == DocumentReplicaKind.remote &&
               (document.format == DocumentFormat.cbz ||
                   document.format == DocumentFormat.epub)
@@ -458,6 +474,7 @@ final class OpenDocumentUseCase {
           cancellation,
           includeSidecar: includeSidecar,
           chaptersOnly: chaptersOnly,
+          deferCompanion: deferCompanion,
           chapterVersion: before,
           origins: origins,
           sidecar: companion?.future,
@@ -492,6 +509,7 @@ final class OpenDocumentUseCase {
     CancellationToken? cancellation, {
     required bool includeSidecar,
     required bool chaptersOnly,
+    required bool deferCompanion,
     required String? chapterVersion,
     required Iterable<String> origins,
     required Future<String?>? sidecar,
@@ -545,7 +563,8 @@ final class OpenDocumentUseCase {
               format: document.format.name,
             );
           }
-        } else if (replica.kind == DocumentReplicaKind.remote) {
+        } else if (replica.kind == DocumentReplicaKind.remote &&
+            !deferCompanion) {
           opened = await attachRemoteMangaTagSidecar(
             opened,
             storage,
@@ -583,11 +602,37 @@ final class OpenDocumentUseCase {
           );
         }
       }
-      if (session != null) {
-        session.check();
-        return SessionDocument(opened, session);
+      _checkSource(storage, cancellation);
+      if (includeSidecar &&
+          deferCompanion &&
+          replica.kind == DocumentReplicaKind.remote &&
+          storage is SiblingStorageSource) {
+        final materialized =
+            document.format == DocumentFormat.mobi ||
+            (document.format == DocumentFormat.pdf &&
+                document.fingerprint?.startsWith('pdf-sha256:') == true);
+        opened = DeferredRemoteCompanion(
+          opened,
+          registry: sources,
+          source: storage,
+          locator: replica.locator,
+          format: document.format,
+          archive: materialized ? null : raw,
+          cancellation: cancellation,
+          isCurrent: () =>
+              documents.documentById(document.id)?.fingerprint ==
+                  document.fingerprint &&
+              replicas
+                  .replicasForDocument(document.id)
+                  .any(
+                    (row) =>
+                        row.id == replica.id &&
+                        row.sourceId == replica.sourceId &&
+                        row.locator == replica.locator,
+                  ),
+        );
       }
-      return opened;
+      return session == null ? opened : SessionDocument(opened, session);
     } catch (_) {
       try {
         await opened?.close();

@@ -355,6 +355,10 @@ void main() {
 
   testWidgets('empty home points to the window import menu', (tester) async {
     await tester.pumpWidget(_app([]));
+    expect(
+      tester.getSize(find.byType(LibraryHome)),
+      tester.getSize(find.byType(Scaffold)),
+    );
     expect(find.text('开始你的书库'), findsOneWidget);
     expect(find.text('从左上角的「导入漫画」开始。'), findsOneWidget);
     expect(find.text('继续阅读'), findsNothing);

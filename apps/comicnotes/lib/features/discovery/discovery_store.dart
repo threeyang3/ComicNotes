@@ -247,6 +247,34 @@ class DiscoveryStore {
   );
   Map<String, dynamic>? metadata(String series) => metadataRecord(series)?.data;
 
+  /// Reads a local metadata snapshot for the requested series only.
+  ///
+  /// Missing series are absent from the result. Like [metadata], malformed
+  /// stored JSON is reported to the caller rather than silently discarded.
+  Map<String, Map<String, dynamic>> metadataForSeries(
+    Iterable<String> seriesIds,
+  ) {
+    final ids = seriesIds.toSet().toList(growable: false);
+    final result = <String, Map<String, dynamic>>{};
+    // Stay below SQLite's traditional 999-parameter limit on every platform.
+    const batchSize = 500;
+    for (var start = 0; start < ids.length; start += batchSize) {
+      final end = start + batchSize;
+      final batch = ids.sublist(start, end < ids.length ? end : ids.length);
+      final parameters = List.filled(batch.length, '?').join(',');
+      for (final row in db.select(
+        'SELECT series_id, data FROM series_metadata '
+        'WHERE series_id IN ($parameters)',
+        batch,
+      )) {
+        result[row['series_id'] as String] = Map<String, dynamic>.from(
+          jsonDecode(row['data'] as String) as Map,
+        );
+      }
+    }
+    return result;
+  }
+
   ({Map<String, dynamic> data, String recordedAt})? metadataRecord(
     String series,
   ) {

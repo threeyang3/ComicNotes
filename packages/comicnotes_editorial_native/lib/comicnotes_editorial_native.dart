@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+export 'src/native_translation.dart';
+export 'src/native_epub.dart';
+
 /// No platform initialization, image decode or worker is performed on creation.
 /// Every operation is explicitly requested by the reader/editor.
 class NativeEditorial {
@@ -330,6 +333,8 @@ final class NativeEditorialCapabilities {
     required this.revision,
     this.maximumInputBytes = NativeEditorial.maximumInputBytes,
     this.maximumEdge = 2400,
+    this.configurationVersion = 1,
+    this.maximumRegionEdge = 2400,
   });
   const NativeEditorialCapabilities.unavailable()
     : available = false,
@@ -339,11 +344,14 @@ final class NativeEditorialCapabilities {
       epubCopy = false,
       revision = 0,
       maximumInputBytes = NativeEditorial.maximumInputBytes,
-      maximumEdge = 2400;
+      maximumEdge = 2400,
+      configurationVersion = 1,
+      maximumRegionEdge = 2400;
 
   final bool available, cbzCopy, pdfCopy, epubCopy;
   final List<String> languages;
   final int revision, maximumInputBytes, maximumEdge;
+  final int configurationVersion, maximumRegionEdge;
 
   factory NativeEditorialCapabilities.fromMap(Map<String, Object?> value) {
     if (value['version'] != 1 ||
@@ -376,6 +384,12 @@ final class NativeEditorialCapabilities {
       maximumEdge: value['maximumEdge'] == null
           ? 2400
           : _integer(value['maximumEdge'], min: 1, max: 4096),
+      configurationVersion: value['configurationVersion'] == null
+          ? 1
+          : _integer(value['configurationVersion'], min: 1, max: 2),
+      maximumRegionEdge: value['maximumRegionEdge'] == null
+          ? 2400
+          : _integer(value['maximumRegionEdge'], min: 1, max: 4096),
     );
   }
 }
@@ -384,6 +398,7 @@ final class OcrResult {
   OcrResult({
     required this.requestId,
     required this.revision,
+    this.configurationVersion = 1,
     required this.quarterTurns,
     required this.pixelWidth,
     required this.pixelHeight,
@@ -396,6 +411,7 @@ final class OcrResult {
 
   final String requestId;
   final int revision, quarterTurns, pixelWidth, pixelHeight;
+  final int configurationVersion;
   final List<String> languages;
   final List<double> region;
   final List<OcrLine> lines;
@@ -412,12 +428,17 @@ final class OcrResult {
         rawLines.length > 4096) {
       throw const FormatException('不支持或损坏的 OCR 结果。');
     }
+    final configurationVersion = value['configurationVersion'] == null
+        ? 1
+        : _integer(value['configurationVersion'], min: 1, max: 2);
+    final maximumEdge = configurationVersion == 2 ? 4096 : 2400;
     return OcrResult(
       requestId: value['requestId'] as String,
       revision: _integer(value['revision'], min: 1),
+      configurationVersion: configurationVersion,
       quarterTurns: _integer(value['quarterTurns'], max: 3),
-      pixelWidth: _integer(value['pixelWidth'], min: 1, max: 2400),
-      pixelHeight: _integer(value['pixelHeight'], min: 1, max: 2400),
+      pixelWidth: _integer(value['pixelWidth'], min: 1, max: maximumEdge),
+      pixelHeight: _integer(value['pixelHeight'], min: 1, max: maximumEdge),
       languages: _strings(value['languages'], maximum: 1),
       region: _box(value['region']),
       lines: rawLines.map((line) => OcrLine.fromMap(_map(line))).toList(),

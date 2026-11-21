@@ -191,38 +191,62 @@ void main() {
     },
   );
 
-  test(
-    'cancelled opens release the native lease returned after cancellation',
-    () async {
-      final cancellation = CancellationController();
-      final calls = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        calls.add(call);
-        if (call.method == 'openOriginalReference') {
-          cancellation.cancel();
-          return {'path': '/not-opened', 'lease': 'cancelled-lease', 'size': 1};
-        }
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  for (final inPlace in [false, true]) {
+    test(
+      'a cancelled original open releases the lease (in-place: $inPlace)',
+      () async {
+        final cancellation = CancellationController();
+        final calls = <MethodCall>[];
+        final method = inPlace
+            ? 'openOriginalSelection'
+            : 'openOriginalReference';
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == method) {
+            cancellation.cancel();
+            return {
+              'path': '/not-opened',
+              'lease': 'cancelled-lease',
+              'size': 1,
+            };
+          }
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-      await expectLater(
-        storage.openRandomAccess(reference, cancellation: cancellation.token),
-        throwsA(
-          isA<SourceException>().having(
-            (error) => error.kind,
-            'kind',
-            SourceErrorKind.cancelled,
+        await expectLater(
+          inPlace
+              ? files.openSelection(
+                  '/volume.cbz',
+                  'picker-lease',
+                  cancellation: cancellation.token,
+                )
+              : storage.openRandomAccess(
+                  reference,
+                  cancellation: cancellation.token,
+                ),
+          throwsA(
+            isA<SourceException>().having(
+              (error) => error.kind,
+              'kind',
+              SourceErrorKind.cancelled,
+            ),
           ),
-        ),
-      );
-      expect(calls.map((call) => call.method), [
-        'openOriginalReference',
-        'closeOriginalReference',
-      ]);
-      expect(calls.last.arguments, 'cancelled-lease');
-    },
-  );
+        );
+        expect(calls.map((call) => call.method), [
+          method,
+          'closeOriginalReference',
+        ]);
+        expect(
+          calls.first.arguments,
+          inPlace
+              ? {'path': '/volume.cbz', 'lease': 'picker-lease'}
+              : reference.value,
+        );
+        expect(calls.last.arguments, 'cancelled-lease');
+      },
+    );
+  }
 
   test('an inaccessible original returns a retryable file error', () async {
     messenger.setMockMethodCallHandler(channel, (call) async {

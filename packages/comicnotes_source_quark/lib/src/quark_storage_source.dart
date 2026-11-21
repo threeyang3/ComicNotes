@@ -39,6 +39,7 @@ final class QuarkStorageSource
       _index.clear();
       _lastParents.clear();
       _metadataRequests.clear();
+      _directoryRequests.clear();
       _api.close();
     });
   }
@@ -54,6 +55,11 @@ final class QuarkStorageSource
     (fid, cancellation) =>
         _api._run(cancellation, (token) => _loadStat(fid, token)),
   );
+  late final _directoryRequests =
+      InFlightSourceRequests<String, List<_QuarkItem>>(
+        (parent, cancellation) =>
+            _api._run(cancellation, (token) => _loadDirectory(parent, token)),
+      );
 
   static const rangeUnsupported = SourceException(
     kind: SourceErrorKind.rangeUnsupported,
@@ -101,6 +107,13 @@ final class QuarkStorageSource
   });
 
   Future<List<_QuarkItem>> _list(
+    String parent,
+    CancellationToken cancellation,
+  ) => _directoryRequests.run(parent, cancellation);
+
+  // Do not retain a completed listing: a companion can change independently
+  // from the comic's digest, and knownFiles is not freshness evidence.
+  Future<List<_QuarkItem>> _loadDirectory(
     String parent,
     CancellationToken cancellation,
   ) async {

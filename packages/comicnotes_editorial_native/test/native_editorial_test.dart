@@ -71,7 +71,52 @@ void main() {
     expect(caps.languages, ['ja-JP', 'zh-Hans']);
     expect(caps.revision, 3);
     expect(caps.cbzCopy, isTrue);
+    expect(caps.configurationVersion, 1);
+    expect(caps.maximumRegionEdge, 2400);
   });
+
+  test(
+    'bounded detailed ROI requires its declared configuration version',
+    () async {
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...ocr(call),
+          'configurationVersion': 2,
+          'pixelWidth': 2731,
+          'pixelHeight': 4096,
+        },
+      );
+      final result = await native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        region: [0.2, 0.3, 0.2, 0.2],
+      );
+      expect(result.configurationVersion, 2);
+      expect(result.pixelHeight, 4096);
+
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {...ocr(call), 'pixelHeight': 4096},
+      );
+      await expectLater(
+        native.recognize(bytes: Uint8List(1), language: 'ja-JP'),
+        throwsFormatException,
+      );
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => {
+          ...ocr(call),
+          'configurationVersion': 2,
+          'pixelHeight': 4097,
+        },
+      );
+      await expectLater(
+        native.recognize(bytes: Uint8List(1), language: 'ja-JP'),
+        throwsFormatException,
+      );
+    },
+  );
 
   test(
     'OCR retains rotation, crop, text, confidence and display coordinates',
@@ -269,6 +314,61 @@ void main() {
     expect((await future).requestId, 'current');
     expect(cancelCalls, 0);
   });
+
+  test(
+    'immediate OCR cancellation stays owned by its request after a new task starts',
+    () async {
+      final firstReply = Completer<Object?>();
+      final secondReply = Completer<Object?>();
+      final secondStarted = Completer<MethodCall>();
+      MethodCall? firstCall;
+      final cancelled = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final id = (call.arguments as Map)['requestId'] as String;
+        if (call.method == 'cancel') {
+          cancelled.add(id);
+          return null;
+        }
+        if (id == 'first') {
+          firstCall = call;
+          return firstReply.future;
+        }
+        secondStarted.complete(call);
+        return secondReply.future;
+      });
+      final first = native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        requestId: 'first',
+      );
+      final rejected = expectLater(
+        first,
+        throwsA(
+          isA<PlatformException>().having(
+            (error) => error.code,
+            'code',
+            'cancelled',
+          ),
+        ),
+      );
+      // Intent is sent without waiting for the native worker to bind a request.
+      await native.cancel('first');
+      expect(cancelled, ['first']);
+      firstReply.complete(ocr(firstCall!));
+      await rejected;
+      final second = native.recognize(
+        bytes: Uint8List(1),
+        language: 'ja-JP',
+        requestId: 'second',
+      );
+      final secondCall = await secondStarted.future;
+      await native.cancel('first');
+      expect(cancelled, ['first']);
+      secondReply.complete(ocr(secondCall));
+      expect((await second).requestId, 'second');
+      expect(native.busy, isFalse);
+    },
+  );
 
   test(
     'staging distinguishes no chapter change from explicit chapter deletion',

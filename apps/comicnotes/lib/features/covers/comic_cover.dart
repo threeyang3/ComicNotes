@@ -22,6 +22,9 @@ class ComicCover extends StatefulWidget {
     this.centerInFrame = false,
     this.centerLandscapeInFrame = false,
     this.applyFolderCover = true,
+    this.showPlaceholder = true,
+    this.fit = BoxFit.contain,
+    this.alignment,
   });
   final Uri? seriesCover;
   final Document document;
@@ -33,6 +36,14 @@ class ComicCover extends StatefulWidget {
   final bool centerInFrame;
   final bool centerLandscapeInFrame;
   final bool applyFolderCover;
+
+  /// Decorative uses can stay transparent until real artwork is available.
+  /// The normal cover keeps its placeholder and preparation/error labels.
+  final bool showPlaceholder;
+
+  /// Visual placement only; source loading and bounded decoding are unchanged.
+  final BoxFit fit;
+  final Alignment? alignment;
   @override
   State<ComicCover> createState() => _ComicCoverState();
 }
@@ -137,11 +148,13 @@ class _ComicCoverState extends State<ComicCover> {
         ? FolderSettingsScope.maybeOf(context)?.coverFor(widget.document.id) ??
               FolderCoverPolicy.original
         : FolderCoverPolicy.original;
-    final poster = CNPosterPlaceholder(
-      title: widget.title,
-      seed: widget.document.id.value,
-      showTitle: false,
-    );
+    final poster = widget.showPlaceholder
+        ? CNPosterPlaceholder(
+            title: widget.title,
+            seed: widget.document.id.value,
+            showTitle: false,
+          )
+        : const SizedBox.expand();
     Widget withPosterRatio(Widget child) => widget.adaptiveHeight
         ? AspectRatio(aspectRatio: CNLayout.posterAspectRatio, child: child)
         : child;
@@ -239,7 +252,7 @@ class _ComicCoverState extends State<ComicCover> {
         return artwork;
       },
     );
-    final waiting = widget.document.needsPreparation
+    final waiting = widget.showPlaceholder && widget.document.needsPreparation
         ? withPosterRatio(
             Stack(
               fit: StackFit.expand,
@@ -273,10 +286,10 @@ class _ComicCoverState extends State<ComicCover> {
         if (artwork == null) return waiting;
         return image(
           artwork.file,
-          fit: BoxFit.contain,
-          alignment: artwork.preferred
-              ? Alignment.center
-              : Alignment.bottomCenter,
+          fit: widget.fit,
+          alignment:
+              widget.alignment ??
+              (artwork.preferred ? Alignment.center : Alignment.bottomCenter),
           semanticLabel: '${widget.title}封面',
           preferred: artwork.preferred,
         );

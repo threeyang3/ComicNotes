@@ -292,6 +292,7 @@ class SeriesMetadataPanel extends StatelessWidget {
     this.onBrowseAuthor,
     this.appPreferences,
     this.relatedLinks,
+    this.summaryOnly = false,
   });
   final ComicDiscovery model;
   final String seriesId, title;
@@ -299,6 +300,10 @@ class SeriesMetadataPanel extends StatelessWidget {
   final ValueChanged<String>? onBrowseAuthor;
   final AppPreferencesStore? appPreferences;
   final Widget? relatedLinks;
+
+  /// Reading-home summary uses saved data only and leaves matching, provenance
+  /// and diagnostics on the work's metadata page.
+  final bool summaryOnly;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -323,7 +328,10 @@ class SeriesMetadataPanel extends StatelessWidget {
                   SeriesRatingSource.personal);
       final score = usePersonal ? personal : community;
       final canChoose =
-          community != null && personal != null && appPreferences != null;
+          community != null &&
+          personal != null &&
+          appPreferences != null &&
+          !summaryOnly;
       final ratingValue = score?.toStringAsFixed(usePersonal ? 0 : 1);
       final rating = ratingValue == null
           ? null
@@ -334,8 +342,9 @@ class SeriesMetadataPanel extends StatelessWidget {
                 const SizedBox(width: 4),
                 Text(
                   ratingValue,
-                  semanticsLabel:
-                      '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
+                  semanticsLabel: summaryOnly
+                      ? '评分 $ratingValue'
+                      : '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
                   style: TextStyle(fontWeight: FontWeight.w600, color: gold),
                 ),
                 if (canChoose)
@@ -347,14 +356,23 @@ class SeriesMetadataPanel extends StatelessWidget {
               ],
             );
       final publisher = data == null ? null : SeriesMetadata(data).publisher;
+      final credits = SeriesCredits(
+        author: author,
+        publisher: publisher,
+        onBrowseAuthor: onBrowseAuthor,
+      );
+      if (summaryOnly) {
+        return Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [credits, ?rating],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SeriesCredits(
-            author: author,
-            publisher: publisher,
-            onBrowseAuthor: onBrowseAuthor,
-          ),
+          credits,
           Wrap(
             spacing: 6,
             runSpacing: 2,

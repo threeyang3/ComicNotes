@@ -13,6 +13,7 @@ class PausedSource implements RandomAccessDataSource {
   PausedSource(this.bytes);
   final Uint8List bytes;
   bool pauseNext = false, closed = false;
+  int reads = 0;
   final started = Completer<void>(), release = Completer<void>();
   @override
   String get identifier => 'synthetic-network';
@@ -22,6 +23,7 @@ class PausedSource implements RandomAccessDataSource {
   Future<int> length() async => bytes.length;
   @override
   Future<Uint8List> read(int offset, int maxLength) async {
+    reads++;
     if (pauseNext) {
       pauseNext = false;
       started.complete();
@@ -115,6 +117,98 @@ void main() {
         if (!source.release.isCompleted) source.release.complete();
         await archive.close();
       }
+    },
+  );
+
+  test('CBZ and EPUB share temporary ZIP byte reservations', () async {
+    final encoded = ZipEncoder().encodeBytes(
+      Archive()..addFile(ArchiveFile.bytes('huge.jpg', Uint8List(4096))),
+    );
+    final bytes = ByteData.sublistView(encoded);
+    final directory = bytes.getUint32(encoded.length - 6, Endian.little);
+    expect(bytes.getUint16(directory + 10, Endian.little), 8);
+    // Sparse fixture: force the reservation of a large expected output
+    // without needing a large compressed source or accepting its short data.
+    bytes.setUint32(directory + 24, 48 * 1024 * 1024, Endian.little);
+    final cbzSource = PausedSource(encoded);
+    final epubSource = PausedSource(encoded);
+    final cbz = await CbzDocument.openSource(
+      cbzSource,
+      id: const DocumentId('large-reservation'),
+    );
+    addTearDown(cbz.close);
+    final epub = await ZipResourceArchive.open(epubSource);
+    addTearDown(epub.close);
+    cbzSource.pauseNext = true;
+    addTearDown(() {
+      if (!cbzSource.release.isCompleted) cbzSource.release.complete();
+    });
+    final first = expectLater(
+      cbz.readPage(0),
+      throwsA(isA<ComicDocumentException>()),
+    );
+    await cbzSource.started.future;
+
+    final previousReads = epubSource.reads;
+    final queued = expectLater(
+      epub.read('huge.jpg'),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(epubSource.reads, previousReads);
+    await epub.close().timeout(const Duration(seconds: 2));
+    await queued;
+    expect(epubSource.reads, previousReads);
+    expect(epubSource.closed, isTrue);
+    cbzSource.release.complete();
+    await first;
+
+    // Both the queued cancellation and a worker error leave capacity reusable.
+    final reopened = await ZipResourceArchive.open(PausedSource(encoded));
+    addTearDown(reopened.close);
+    await expectLater(
+      reopened.read('huge.jpg').timeout(const Duration(seconds: 2)),
+      throwsA(isA<ComicDocumentException>()),
+    );
+  });
+
+  test(
+    'a cancelled page stops after a read the source could not cancel',
+    () async {
+      final source = PausedSource(await File(sourcePath).readAsBytes());
+      final doc = await CbzDocument.openSource(
+        source,
+        id: const DocumentId('abandoned-page'),
+      );
+      addTearDown(doc.close);
+      source.pauseNext = true;
+      addTearDown(() {
+        if (!source.release.isCompleted) source.release.complete();
+      });
+      final cancellation = CancellationController();
+      final read = expectLater(
+        doc.cancellablePageRead(0, cancellation.token),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      await source.started.future;
+      final readsAtHeader = source.reads;
+      cancellation.cancel();
+      source.release.complete();
+      await read;
+      expect(source.reads, readsAtHeader);
+      expect(await doc.readPage(0), [1, 1]);
     },
   );
 

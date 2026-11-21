@@ -92,7 +92,10 @@ void main() {
       final library = tester.widget<CNSidebarSection>(
         find.byWidgetPredicate((w) => w is CNSidebarSection && w.title == '书库'),
       );
-      expect(library.children.whereType<CNSidebarItem>().first.label, '全部');
+      expect(
+        library.children.whereType<CNSidebarItem>().take(2).map((e) => e.label),
+        ['媒体库', '全部'],
+      );
       await _section(tester, '全部');
       expect(find.byType(LibraryHome), findsNothing);
       expect(
@@ -151,7 +154,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     final home = find.byKey(const ValueKey('library-home-scroll'));
-    final title = find.byKey(const ValueKey('home-title'));
+    final title = find.byKey(const ValueKey('library-window-title'));
     final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
     await tester.drag(
       find.byKey(const ValueKey('sidebar-resize-handle')),
@@ -161,7 +164,7 @@ void main() {
     final narrowSidebarWidth = tester.getSize(find.byType(CNSidebar)).width;
     expect(narrowSidebarWidth, lessThan(180));
     final titleTop = tester.getTopLeft(title).dy;
-    expect(titleTop - tester.getBottomLeft(toolbar).dy, greaterThan(8));
+    expect(tester.getRect(toolbar).contains(tester.getCenter(title)), isTrue);
     final expandedWidth = tester.getSize(home).width;
 
     await tester.tap(find.byTooltip('收起侧栏'));

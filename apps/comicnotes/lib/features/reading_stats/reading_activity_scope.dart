@@ -39,15 +39,17 @@ class ReadingActivityTracker {
   late DateTime _lastWall;
   final _days = <String, ReadingTimeSession>{};
   final _dirty = <String>{};
+  final _savedDays = <String>{};
   bool _frameReady = false, _foreground = true, _routeVisible = true;
   bool _enabled = true,
       _readerPaused = false,
+      _comicReaderPaused = false,
       _loading = false,
       _closed = false;
 
   Object? lastWriteError;
 
-  bool get _eligible =>
+  bool get _readerAvailable =>
       !_closed &&
       _frameReady &&
       _foreground &&
@@ -56,16 +58,28 @@ class ReadingActivityTracker {
       !_readerPaused &&
       !_loading;
 
+  bool get _eligible => _readerAvailable && !_comicReaderPaused;
+
   bool get isCounting =>
       _eligible && _monotonicClock() - _lastActivity < idleTimeout;
 
-  void _condition(bool changed, VoidCallback update) {
+  // Keep an existing checkpoint due even when a burst of page turns
+  // repeatedly stops the counting clock.
+  bool get _needsCheckpoint =>
+      isCounting ||
+      (_readerAvailable && _comicReaderPaused && _dirty.isNotEmpty);
+
+  void _condition(
+    bool changed,
+    VoidCallback update, {
+    bool flushCheckpoint = true,
+  }) {
     if (_closed || !changed) return;
     final wasEligible = _eligible;
     _advance();
     update();
     if (!wasEligible && _eligible) _lastActivity = _lastTick;
-    if (!_eligible) _persist();
+    if (flushCheckpoint && !_eligible) _persist();
     onStateChanged?.call();
   }
 
@@ -78,6 +92,11 @@ class ReadingActivityTracker {
       _condition(_enabled != value, () => _enabled = value);
   void setReaderPaused(bool value) =>
       _condition(_readerPaused != value, () => _readerPaused = value);
+  void setComicReaderPaused(bool value) => _condition(
+    _comicReaderPaused != value,
+    () => _comicReaderPaused = value,
+    flushCheckpoint: false,
+  );
   void setLoading(bool value) =>
       _condition(_loading != value, () => _loading = value);
 
@@ -146,17 +165,22 @@ class ReadingActivityTracker {
   }
 
   void _persist() {
+    Object? failure;
     for (final day in _dirty.toList()) {
+      final checkpoint = _days[day]!;
       try {
-        store.save(_days[day]!);
+        store.save(checkpoint);
         _dirty.remove(day);
-        lastWriteError = null;
+        _savedDays.add(day);
       } catch (error) {
-        // Keep the cumulative checkpoint for a later retry. Reading remains
-        // usable when the storage is temporarily unavailable or read-only.
-        lastWriteError = error;
+        store.retainFailedCheckpoint(
+          checkpoint,
+          previouslySaved: _savedDays.contains(day),
+        );
+        failure = error;
       }
     }
+    lastWriteError = failure;
   }
 
   void dispose() {
@@ -197,10 +221,13 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   late final ReadingActivityTracker _tracker;
   Timer? _timer;
   bool _disposing = false;
+  ScaffoldMessengerState? _messenger;
+  late ReadingCheckpointStatus _lastReportedStatus;
 
   @override
   void initState() {
     super.initState();
+    _lastReportedStatus = widget.store.checkpointStatus;
     _tracker =
         widget.trackerFactory?.call(_syncTimer) ??
         ReadingActivityTracker(
@@ -221,6 +248,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
     _tracker.setRouteVisible(ModalRoute.isCurrentOf(context) != false);
   }
 
@@ -246,7 +274,8 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
   }
 
   void _syncTimer() {
-    if (_disposing || !_tracker.isCounting) {
+    _reportCheckpointStatus();
+    if (_disposing || !_tracker._needsCheckpoint) {
       _timer?.cancel();
       _timer = null;
     } else {
@@ -257,6 +286,20 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
     }
   }
 
+  void _reportCheckpointStatus() {
+    final status = widget.store.checkpointStatus;
+    if (_lastReportedStatus == status) return;
+    _lastReportedStatus = status;
+    final messenger = _messenger;
+    final message = status.message;
+    if (message == null || messenger == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (messenger.mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(message)));
+      }
+    });
+  }
+
   @override
   void dispose() {
     _disposing = true;
@@ -264,6 +307,7 @@ class _ReadingActivityScopeState extends State<ReadingActivityScope>
     HardwareKeyboard.instance.removeHandler(_key);
     _timer?.cancel();
     _tracker.dispose();
+    _reportCheckpointStatus();
     super.dispose();
   }
 

@@ -9,6 +9,123 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v43 indexes existing series memberships without rewriting shelves', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    const id = SeriesId('shelved');
+    const volume = PublicationId('volume');
+    const file = DocumentId('file');
+    final shelf = Shelf(id: const ShelfId('shelf'), title: 'Favorites');
+    catalog.add(
+      LibraryEntry(
+        series: Series(id: id, title: 'Series'),
+        publication: const Publication(
+          id: volume,
+          seriesId: id,
+          title: 'Volume',
+        ),
+        document: Document(id: file, format: DocumentFormat.cbz, pageCount: 1),
+      ),
+    );
+    catalog.saveShelf(shelf, initialSeries: id);
+    final fileOnly = Shelf(id: const ShelfId('file-only'), title: 'File only');
+    catalog.saveShelf(fileOnly);
+    catalog.setDocumentOnShelf(fileOnly.id, file, true);
+    catalog.setShelfExclusion(shelf.id, file, true);
+    for (final table in ['shelves', 'shelf_series']) {
+      for (final operation in ['insert', 'delete', 'update']) {
+        db.execute('DROP TRIGGER shelf_browse_${operation}_$table');
+      }
+    }
+    db.execute('DROP TABLE shelf_browse_revision');
+    db.execute('DROP INDEX shelf_series_by_series');
+    db.userVersion = 42;
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(catalog.shelfIdsForSeries(id), {shelf.id});
+    expect(catalog.shelfIdsForSeries(const SeriesId('absent')), isEmpty);
+    expect(catalog.shelves.map((shelf) => shelf.title), [
+      'Favorites',
+      'File only',
+    ]);
+    expect(catalog.documentsOnShelf(fileOnly.id), {file});
+    expect(catalog.excludedFromShelf(shelf.id), {file});
+    final plan = db.select(
+      'EXPLAIN QUERY PLAN SELECT shelf_id FROM shelf_series WHERE series_id=?',
+      [id.value],
+    );
+    expect(
+      plan.map((row) => row['detail']).join(),
+      contains('shelf_series_by_series'),
+    );
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('upgrading v39 retains personal rows and adds the recovery schema', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final words = SqliteVocabularyStore(db);
+    final old = words.add(
+      term: '帰ろう',
+      context: '帰ろう。',
+      documentId: 'comic',
+      pageId: 'page',
+      pageIndex: 0,
+      notes: '用户手写',
+      translation: '回去吧',
+    );
+    for (final name in [
+      'personal_data_state',
+      'personal_data_bootstrap',
+      'personal_data_versions',
+      'personal_data_local_only',
+      'personal_data_pause',
+    ]) {
+      db.execute('DROP TABLE $name');
+    }
+    db.execute('ALTER TABLE reading_vocabulary DROP COLUMN page_digest');
+    db.userVersion = 39;
+    final before = Map<String, Object?>.from(
+      db.select('SELECT * FROM reading_vocabulary').single,
+    );
+    migrateComicNotesDatabase(db);
+    migrateComicNotesDatabase(db);
+    final after = db.select('SELECT * FROM reading_vocabulary').single;
+    expect({for (final key in before.keys) key: after[key]}, before);
+    expect(after['page_digest'], isNull);
+    expect(words.get(old.id)!.notes, '用户手写');
+    expect(db.select('SELECT * FROM personal_data_versions'), isEmpty);
+    expect(db.select('SELECT * FROM personal_data_state'), isEmpty);
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+    expect(
+      () =>
+          db.execute('UPDATE reading_vocabulary SET page_digest=?', ['x' * 64]),
+      throwsA(isA<SqliteException>()),
+    );
+  });
+
+  test('v41 upgrades an existing journal without touching its records', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final store = SqlitePersonalDataStore(db);
+    addTearDown(store.dispose);
+    SqliteVocabularyStore(db, personalData: store).add(term: 'ページ');
+    final versions = store.allVersions().map((value) => value.key).toList();
+    db.execute('DROP TABLE reading_time_pending_sync');
+    db.userVersion = 40;
+
+    migrateComicNotesDatabase(db);
+
+    expect(db.userVersion, comicNotesSchemaVersion);
+    expect(store.allVersions().map((value) => value.key), versions);
+    expect(store.hasPendingReadingTime, isFalse);
+    expect(db.select('PRAGMA foreign_key_check'), isEmpty);
+  });
+
   test('v35 retains default paths for downloads created before v35', () {
     final db = sqlite3.openInMemory();
     addTearDown(db.dispose);

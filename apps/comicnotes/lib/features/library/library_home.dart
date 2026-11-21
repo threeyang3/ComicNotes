@@ -36,6 +36,7 @@ class LibraryHome extends StatelessWidget {
     required this.onShowRecentAdded,
     this.layout = HomeLayout.coverShelves,
     this.pageTools,
+    this.showHeading = true,
     this.opening = false,
     this.showPublicationStatusOnCovers = true,
     this.coverWidth = 160,
@@ -53,6 +54,7 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback onShowRecentAdded;
   final HomeLayout layout;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
   final bool opening;
   final bool showPublicationStatusOnCovers;
   final double coverWidth;
@@ -61,14 +63,16 @@ class LibraryHome extends StatelessWidget {
   final SeriesVolumeCountMode volumeCountMode;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Theme.of(context).scaffoldBackgroundColor,
-    child: FocusTraversalGroup(
-      child: LayoutBuilder(
-        builder: (context, constraints) => _home(
-          context,
-          width: constraints.maxWidth,
-          inset: constraints.maxWidth < 500 ? 20 : 32,
+  Widget build(BuildContext context) => SizedBox.expand(
+    child: ColoredBox(
+      color: _homeCanvas(CNPalette.of(context)),
+      child: FocusTraversalGroup(
+        child: LayoutBuilder(
+          builder: (context, constraints) => _home(
+            context,
+            width: constraints.maxWidth,
+            inset: constraints.maxWidth < 500 ? 20 : 32,
+          ),
         ),
       ),
     ),
@@ -148,7 +152,7 @@ class LibraryHome extends StatelessWidget {
         title: '继续阅读',
         onShowAll: reading.isEmpty ? null : onShowReading,
         large: feature == null,
-        plain: layout != HomeLayout.coverShelves,
+        highlighted: layout == HomeLayout.coverShelves,
         compact: compact,
         feature: feature == null ? null : _readingFeature(context, feature),
         empty: _SectionHint(
@@ -178,7 +182,6 @@ class LibraryHome extends StatelessWidget {
         coverWidth: coverWidth,
         title: '欲读清单',
         onShowAll: wanted.isEmpty ? null : onShowWantToRead,
-        plain: layout != HomeLayout.coverShelves,
         compact: compact,
         empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
         children: [
@@ -191,7 +194,6 @@ class LibraryHome extends StatelessWidget {
         coverWidth: coverWidth,
         title: '最近加入',
         onShowAll: onShowRecentAdded,
-        plain: layout != HomeLayout.coverShelves,
         compact: compact,
         children: [
           for (final summary in recent.take(8)) poster(summary, 'recent-added'),
@@ -214,7 +216,8 @@ class LibraryHome extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (pageTools == null) heading,
+          if (pageTools == null)
+            if (showHeading) heading else const SizedBox(height: 12),
           if (available.isEmpty)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),
@@ -229,7 +232,11 @@ class LibraryHome extends StatelessWidget {
               ),
             )
           else
-            ...sections,
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: CNSpace.sm,
+              children: sections,
+            ),
         ],
       ),
     );
@@ -418,6 +425,9 @@ TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
   color: color,
 );
 
+Color _homeCanvas(CNPalette palette) =>
+    Color.lerp(palette.canvas, palette.accent, palette.dark ? .035 : .02)!;
+
 class _EmptyHome extends StatelessWidget {
   const _EmptyHome();
 
@@ -470,7 +480,7 @@ class _HomeSection extends StatefulWidget {
     this.empty,
     this.feature,
     this.large = false,
-    this.plain = false,
+    this.highlighted = false,
     this.compact = false,
     required this.coverWidth,
     required this.inset,
@@ -479,7 +489,7 @@ class _HomeSection extends StatefulWidget {
   final List<Widget> children;
   final VoidCallback? onShowAll;
   final Widget? empty, feature;
-  final bool large, plain, compact;
+  final bool large, highlighted, compact;
   final double coverWidth, inset;
 
   @override
@@ -498,25 +508,9 @@ class _HomeSectionState extends State<_HomeSection> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final canvas = Theme.of(context).scaffoldBackgroundColor;
-    final background = palette.skin != CNSkin.classic
-        ? switch (widget.id) {
-            'reading' => Color.lerp(
-              canvas,
-              palette.accent,
-              palette.dark ? .10 : .06,
-            )!,
-            'want-to-read' => Color.lerp(canvas, palette.surfaceElevated, .8)!,
-            _ => Color.lerp(canvas, palette.sidebar, .72)!,
-          }
-        : switch ((widget.id, palette.dark)) {
-            ('reading', true) => const Color(0xFF252B33),
-            ('want-to-read', true) => const Color(0xFF2D282D),
-            (_, true) => const Color(0xFF252927),
-            ('reading', false) => const Color(0xFFEDF2F8),
-            ('want-to-read', false) => const Color(0xFFF4EEF2),
-            (_, false) => const Color(0xFFEDF1EE),
-          };
+    // Split the gutter around the surface to keep all three shelves aligned.
+    final outerInset = widget.highlighted ? widget.inset / 2 : 0.0;
+    final innerInset = widget.inset - outerInset;
     final title = Text(
       widget.title,
       maxLines: 1,
@@ -524,10 +518,22 @@ class _HomeSectionState extends State<_HomeSection> {
       style: _text(palette.textPrimary, 20, FontWeight.w600),
     );
     final onShowAll = widget.onShowAll;
-    return Material(
-      color: widget.plain ? Colors.transparent : background,
+    final content = Material(
+      type: widget.highlighted
+          ? MaterialType.canvas
+          : MaterialType.transparency,
+      color: widget.highlighted
+          ? Color.lerp(
+              _homeCanvas(palette),
+              palette.accent,
+              palette.dark ? .08 : .04,
+            )
+          : null,
+      borderRadius: widget.highlighted
+          ? const BorderRadius.all(Radius.circular(16))
+          : null,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(widget.inset, 15, widget.inset, 16),
+        padding: EdgeInsets.fromLTRB(innerInset, 15, innerInset, 16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -554,7 +560,7 @@ class _HomeSectionState extends State<_HomeSection> {
                             Icon(
                               CupertinoIcons.chevron_right,
                               size: 14,
-                              color: palette.textSecondary,
+                              color: palette.accent,
                             ),
                           ],
                         ),
@@ -602,6 +608,10 @@ class _HomeSectionState extends State<_HomeSection> {
           ],
         ),
       ),
+    );
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: outerInset),
+      child: content,
     );
   }
 

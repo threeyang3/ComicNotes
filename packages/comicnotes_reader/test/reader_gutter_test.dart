@@ -277,8 +277,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('查看标线'), findsOneWidget);
       await tester.tap(find.text('应用'));
-      await tester.pumpAndSettle();
       await _waitFor(tester, () => _paints().length == 1);
+      await tester.pumpAndSettle();
       expect(marks, hasLength(1));
       final crop = _paints().single.crop;
       expect(crop.gutter!.left, lessThan(.48));
@@ -347,7 +347,7 @@ Future<void> _waitFor(WidgetTester tester, bool Function() condition) async {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
   }
   expect(condition(), isTrue);
 }

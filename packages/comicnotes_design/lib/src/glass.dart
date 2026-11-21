@@ -286,6 +286,8 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   Size get preferredSize => Size.fromHeight(compact ? 56 : 74);
   @override
   Widget build(BuildContext context) {
+    final touch =
+        splitSurface && Theme.of(context).platform == TargetPlatform.iOS;
     final leading = CNGlass(
       radius: 20,
       background: leadingBackground && !splitSurface,
@@ -297,7 +299,7 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     Widget floatingGroup(Widget content, EdgeInsetsGeometry padding) {
       final palette = CNPalette.of(context);
       return SizedBox(
-        height: 40,
+        height: touch ? 48 : 40,
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: palette.surfaceElevated.withValues(
@@ -316,7 +318,10 @@ class CNGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         : CNGlass(
             radius: 22,
             background: !splitSurface,
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            padding: EdgeInsets.symmetric(
+              horizontal: 6,
+              vertical: touch ? 2 : 4,
+            ),
             child: Row(mainAxisSize: MainAxisSize.min, children: actions),
           );
 

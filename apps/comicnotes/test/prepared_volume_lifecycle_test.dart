@@ -1,15 +1,26 @@
+import 'dart:ui' show Size;
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:comicnotes/features/reader/reader_volume_preparation.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_reader/src/reader_page_cache.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 
 const _spread = ReaderPreferences(doublePage: true, coverAlone: false);
+final _cancelledRead = throwsA(
+  isA<SourceException>().having(
+    (error) => error.kind,
+    'kind',
+    SourceErrorKind.cancelled,
+  ),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -70,6 +81,102 @@ void main() {
       expect(inner.closes, 1);
     },
   );
+
+  test('a page-cache retry does not adopt a cancelled prepared read', () async {
+    final source = _CancellableDocument();
+    final prepared = PreparedVolumeDocument.warming(
+      LeasedDocument(SessionDocument(source, SourceSession()), () {}),
+      page: 0,
+      preferences: const ReaderPreferences(),
+    );
+    addTearDown(() async {
+      source.releaseAll();
+      await prepared.close();
+    });
+    final cache = ReaderPageCache(
+      pageCount: prepared.pageCount,
+      readPage: prepared.readPage,
+      readPageCancellable: prepared.cancellablePageRead,
+    );
+    addTearDown(cache.dispose);
+
+    final preview = cache.request(1, priority: ReaderPagePriority.preview);
+    final visible = cache.request(1);
+    final abandoned = expectLater(visible.future, _cancelledRead);
+    preview.dispose();
+    final oldRead = source.cancellableReads.single;
+    expect(oldRead.cancellation.isCancelled, isFalse);
+    visible.dispose();
+    expect(oldRead.cancellation.isCancelled, isTrue);
+
+    final retry = cache.request(1);
+    retry.future.ignore();
+    expect(source.cancellableReads, hasLength(2));
+    final newRead = source.cancellableReads.last;
+    expect(newRead.cancellation.isCancelled, isFalse);
+    oldRead.completion.complete(Uint8List.fromList([1]));
+    await abandoned;
+    newRead.completion.complete(Uint8List.fromList([2]));
+    expect(await retry.future, [2]);
+    retry.dispose();
+    expect(await cache.get(1), [2]);
+    expect(source.reads, [0, 1, 1]);
+  });
+
+  test('closing wrapped CBZ warm-up cancels its ZIP budget wait', () async {
+    final encoded = ZipEncoder().encodeBytes(
+      Archive()..addFile(ArchiveFile.bytes('page.jpg', Uint8List(4096))),
+    );
+    final bytes = ByteData.sublistView(encoded);
+    final directory = bytes.getUint32(encoded.length - 6, Endian.little);
+    expect(bytes.getUint16(directory + 10, Endian.little), 8);
+    // Reserve two competing 48 MiB buffers without allocating either output.
+    bytes.setUint32(directory + 24, 48 * 1024 * 1024, Endian.little);
+    final holderSource = _ZipBudgetSource(encoded);
+    final holder = await CbzDocument.openSource(
+      holderSource,
+      id: const DocumentId('zip-budget-holder'),
+    );
+    addTearDown(holder.close);
+    final queuedSource = _ZipBudgetSource(encoded);
+    final queued = await CbzDocument.openSource(
+      queuedSource,
+      id: const DocumentId('zip-budget-waiter'),
+    );
+    addTearDown(queued.close);
+    holderSource.pauseNext = true;
+    final active = expectLater(
+      holder.readPage(0),
+      throwsA(isA<ComicDocumentException>()),
+    );
+    try {
+      await holderSource.started.future;
+      final initialReads = queuedSource.reads;
+      var leasesReleased = 0;
+      final prepared = PreparedVolumeDocument.warming(
+        LeasedDocument(
+          SessionDocument(queued, SourceSession()),
+          () => leasesReleased++,
+        ),
+        page: 0,
+        preferences: const ReaderPreferences(),
+      );
+      addTearDown(prepared.close);
+      final read = expectLater(prepared.readPage(0), _cancelledRead);
+      await Future<void>.delayed(Duration.zero);
+      expect(queuedSource.reads, initialReads);
+      final closing = prepared.close();
+      expect(prepared.close(), same(closing));
+      await Future.wait([read, closing]).timeout(const Duration(seconds: 2));
+      expect(holderSource.resumed.isCompleted, isFalse);
+      expect(queuedSource.reads, initialReads);
+      expect(queuedSource.closes, 1);
+      expect(leasesReleased, 1);
+    } finally {
+      holderSource.resumed.complete();
+      await active;
+    }
+  });
 
   test(
     'consumed warming still belongs to close until its IO has settled',
@@ -150,7 +257,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       );
       var settled = false;
@@ -185,7 +293,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       );
       final started = List<int>.of(inner.reads);
@@ -209,7 +318,8 @@ void main() {
         inner,
         page: 0,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: cancel.token,
       ),
       throwsA(isA<SourceException>()),
@@ -219,7 +329,8 @@ void main() {
         inner,
         page: 5,
         preferences: _spread,
-        decodeWidth: 800,
+        viewport: const Size(800, 600),
+        devicePixelRatio: 1,
         cancellation: CancellationController().token,
       ),
       throwsRangeError,
@@ -348,5 +459,74 @@ class _Document extends ComicDocument {
   Future<void> close() async {
     closes++;
     if (failClose) throw StateError('Synthetic cleanup failure');
+  }
+}
+
+class _CancellableDocument extends _Document
+    implements CancellableComicPageReads {
+  final cancellableReads =
+      <({CancellationToken cancellation, Completer<Uint8List> completion})>[];
+
+  @override
+  CancellableComicPageRead get cancellablePageRead => _readCancellable;
+
+  Future<Uint8List> _readCancellable(
+    int index,
+    CancellationToken cancellation,
+  ) async {
+    reads.add(index);
+    final completion = Completer<Uint8List>();
+    cancellableReads.add((cancellation: cancellation, completion: completion));
+    final bytes = await completion.future;
+    cancellation.throwIfCancelled();
+    return bytes;
+  }
+
+  @override
+  void releaseAll() {
+    super.releaseAll();
+    for (final read in cancellableReads) {
+      if (!read.completion.isCompleted) {
+        read.completion.complete(_Document.bytes);
+      }
+    }
+  }
+}
+
+final class _ZipBudgetSource implements RandomAccessDataSource {
+  _ZipBudgetSource(this.bytes);
+
+  final Uint8List bytes;
+  final started = Completer<void>();
+  final resumed = Completer<void>();
+  bool pauseNext = false;
+  int reads = 0;
+  int closes = 0;
+
+  @override
+  String get identifier => 'zip-budget-fixture';
+  @override
+  bool get supportsRandomAccess => true;
+  @override
+  Future<int> length() async => bytes.length;
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    reads++;
+    if (pauseNext) {
+      pauseNext = false;
+      started.complete();
+      await resumed.future;
+      throw const ComicDocumentException('synthetic interrupted entry read');
+    }
+    return Uint8List.sublistView(
+      bytes,
+      offset,
+      math.min(bytes.length, offset + maxLength),
+    );
+  }
+
+  @override
+  Future<void> close() async {
+    closes++;
   }
 }

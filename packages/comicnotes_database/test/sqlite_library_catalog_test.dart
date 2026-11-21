@@ -639,6 +639,39 @@ void main() {
     catalog.close();
   });
 
+  test(
+    'series observer opened during a write sees the committed shelf revision',
+    () async {
+      final database = sqlite3.openInMemory();
+      final catalog = SqliteLibraryCatalog(database);
+      addTearDown(catalog.close);
+      final shelf = Shelf(id: const ShelfId('shelf'), title: 'Favorites');
+      database.execute('BEGIN');
+      catalog.saveShelf(shelf);
+      var notifications = 0;
+      final observer = catalog.observeSeriesChanges(
+        const SeriesId('series'),
+        () => notifications++,
+      );
+      addTearDown(observer.dispose);
+      final stagedRevision = observer.shelvesRevision;
+      await Future<void>.delayed(Duration.zero);
+      expect(notifications, 0);
+
+      database.execute('ROLLBACK');
+      await Future<void>.delayed(Duration.zero);
+      expect(notifications, 1);
+      expect(observer.shelvesRevision, isNot(stagedRevision));
+      expect(catalog.shelves, isEmpty);
+
+      catalog.saveShelf(shelf);
+      await Future<void>.delayed(Duration.zero);
+      expect(notifications, 2);
+      expect(observer.shelvesRevision, stagedRevision);
+      expect(catalog.shelves.single.id, shelf.id);
+    },
+  );
+
   test('adding a replica preserves document identity and page mappings', () {
     final database = sqlite3.openInMemory();
     final catalog = SqliteLibraryCatalog(database);

@@ -1,12 +1,10 @@
 import Cocoa
 import FlutterMacOS
 import Security
-import PDFKit
 import AuthenticationServices
 import ImageIO
 import Photos
 import UniformTypeIdentifiers
-import comicnotes_editorial_native
 
 // Full-resolution excerpt images for paste targets such as Notes and Eagle.
 // Prepare every representation before replacing any existing pasteboard data.
@@ -289,9 +287,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
     #endif
     let flutterViewController = FlutterViewController()
-    let windowFrame = self.frame
+    // Use the screen's work area for the cold-launch window. Subsequent
+    // resizes and reopens continue to use the live window's frame.
+    let windowFrame = (screen ?? NSScreen.main)?.visibleFrame ?? frame
     self.contentViewController = flutterViewController
-    self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     delegate = self
@@ -362,7 +361,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       result(nil)
     }
     let settingsChannel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: flutterViewController.engine.binaryMessenger)
-    settingsWindow = ManjianSettingsWindow(channel: settingsChannel)
+    settingsWindow = ManjianSettingsWindow(channel: settingsChannel) { [weak self] in
+      self?.showLibrary()
+    }
     settingsChannel.setMethodCallHandler { [weak self] call, result in
       guard let self else { result(FlutterError(code: "unavailable", message: "Window unavailable", details: nil)); return }
       let args = call.arguments as? [String: Any] ?? [:]
@@ -501,11 +502,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           if fromSettings, parent.isVisible { parent.makeKeyAndOrderFront(nil) }
           result(panel.resultValue)
         }
-      } else if call.method == "directory" {
+      } else if call.method == "directory" || call.method == "file" {
         let picker = NSOpenPanel()
-        picker.canChooseDirectories = true
-        picker.canChooseFiles = false
-        picker.canCreateDirectories = true
+        let directory = call.method == "directory"
+        picker.canChooseDirectories = directory
+        picker.canChooseFiles = !directory
+        picker.canCreateDirectories = directory
+        if let ext = args["extension"] as? String, !directory {
+          picker.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
+        }
         picker.allowsMultipleSelection = false
         picker.prompt = args["prompt"] as? String ?? "选择"
         picker.beginSheetModal(for: self.livePanel?.window ?? self) { response in
@@ -525,7 +530,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let self, ["show", "alert"].contains(call.method), let args = call.arguments as? [String:Any] else {
         result(FlutterMethodNotImplemented); return
       }
-      let parent = self.livePanel?.window ?? self
+      let parent: NSWindow
+      if args["parentSettings"] as? Bool == true {
+        guard let settings = self.settingsWindow?.visibleWindow else {
+          result(FlutterError(code: "settings_closed", message: "请重新打开设置窗口。", details: nil)); return
+        }
+        parent = settings.attachedSheet ?? settings
+      } else {
+        parent = self.livePanel?.window ?? self
+      }
       guard parent.attachedSheet == nil else {
         result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
       }
@@ -781,11 +794,6 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       }
     }
 
-    let pdfChannel = FlutterMethodChannel(name: "comicnotes/pdf",
-      binaryMessenger: flutterViewController.engine.binaryMessenger)
-    let pdfService = ComicNotesPDFService(channel: pdfChannel)
-    pdfChannel.setMethodCallHandler { call, result in pdfService.handle(call, result: result) }
-
     super.awakeFromNib()
     title = "漫笺"
     styleMask.insert(.fullSizeContentView)
@@ -799,6 +807,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     toolbarStyle = .unified
     isMovableByWindowBackground = true
     backgroundColor = .windowBackgroundColor
+    setFrame(windowFrame, display: true)
   }
 
   func showLibrary() {
@@ -939,214 +948,6 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { finishFullscreenTransition(false) }
   func windowDidFailToExitFullScreen(_ window: NSWindow) { finishFullscreenTransition(true) }
-}
-
-// Core Graphics asks for byte ranges on the PDF worker queue. Flutter remains
-// free to service the asynchronous authenticated source on its main isolate.
-private final class ManjianPDFRangeReader {
-  let channel: FlutterMethodChannel
-  let source: String
-  let originalSize: Int64
-  private var tail = Data()
-  private var appendedTable = Data()
-  var failed = false // accessed only on the serial PDF queue
-
-  init(_ channel: FlutterMethodChannel, _ source: String, size: Int64) {
-    self.channel = channel; self.source = source; self.originalSize = size
-  }
-
-  var size: Int64 { originalSize + Int64(appendedTable.count) }
-
-  func prepareIndex() {
-    let count = Int(min(originalSize, 65_536))
-    guard let bytes = fetch(originalSize - Int64(count), count) else {
-      failed = true
-      return
-    }
-    tail = bytes
-    appendedTable = PDFIncrementalOutline.remoteTableAppend(
-      tail: bytes, fileSize: Int(originalSize), read: { offset, length in
-        self.fetch(Int64(offset), length)
-      }) ?? Data()
-  }
-
-  private func fetch(_ offset: Int64, _ count: Int) -> Data? {
-    let response = ManjianPDFRangeResponse()
-    DispatchQueue.main.async {
-      self.channel.invokeMethod("readRange", arguments: ["source": self.source,
-        "offset": offset, "count": count]) { value in
-        response.lock.lock()
-        response.bytes = (value as? FlutterStandardTypedData)?.data
-        response.lock.unlock()
-        response.ready.signal()
-      }
-    }
-    guard response.ready.wait(timeout: .now() + 60) == .success else { return nil }
-    response.lock.lock()
-    defer { response.lock.unlock() }
-    guard let data = response.bytes, data.count == count else { return nil }
-    return data
-  }
-
-  func read(_ buffer: UnsafeMutableRawPointer, _ offset: Int64, _ count: Int) -> Int {
-    guard !failed, count > 0, offset >= 0, offset < size else { return 0 }
-    let target = buffer.assumingMemoryBound(to: UInt8.self)
-    let wanted = Int(min(size - offset, Int64(count)))
-    let tailStart = originalSize - Int64(tail.count)
-    let remoteCount = Int(max(0, min(Int64(wanted), tailStart - offset)))
-    if remoteCount > 0 {
-      guard let data = fetch(offset, remoteCount) else { failed = true; return 0 }
-      data.copyBytes(to: target, count: remoteCount)
-    }
-    var copied = remoteCount
-    let tailOffset = offset + Int64(copied)
-    if copied < wanted, tailOffset < originalSize {
-      let start = Int(tailOffset - tailStart)
-      let amount = min(wanted - copied, tail.count - start)
-      tail.copyBytes(to: target.advanced(by: copied), from: start..<(start + amount))
-      copied += amount
-    }
-    if copied < wanted {
-      let start = Int(offset + Int64(copied) - originalSize)
-      appendedTable.copyBytes(to: target.advanced(by: copied), from: start..<(start + wanted - copied))
-    }
-    return wanted
-  }
-  func provider(size: Int64) -> CGDataProvider? {
-    var callbacks = CGDataProviderDirectCallbacks(version: 0,
-      getBytePointer: nil, releaseBytePointer: nil,
-      getBytesAtPosition: { info, buffer, offset, count in
-        guard let info = info else { return 0 }
-        return Unmanaged<ManjianPDFRangeReader>.fromOpaque(info).takeUnretainedValue()
-          .read(buffer, offset, count)
-      }, releaseInfo: { info in
-        if let info = info { Unmanaged<ManjianPDFRangeReader>.fromOpaque(info).release() }
-      })
-    return CGDataProvider(directInfo: Unmanaged.passRetained(self).toOpaque(),
-      size: size, callbacks: &callbacks)
-  }
-}
-private final class ManjianPDFRangeResponse {
-  let ready = DispatchSemaphore(value: 0)
-  let lock = NSLock()
-  var bytes: Data?
-}
-
-// Keep PDFKit access serialized, including closing a document while a page renders.
-private final class ComicNotesPDFService {
-  private let queue = DispatchQueue(label: "comicnotes.pdf")
-  private var documents: [String: PDFDocument] = [:]
-  private var streamed: [String: (CGPDFDocument, ManjianPDFRangeReader)] = [:]
-  private let channel: FlutterMethodChannel
-  init(channel: FlutterMethodChannel) { self.channel = channel }
-
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    queue.async {
-      let value: Any = autoreleasepool {
-        self.execute(call)
-      }
-      DispatchQueue.main.async { result(value) }
-    }
-  }
-
-  private func execute(_ call: FlutterMethodCall) -> Any {
-    let args = call.arguments as? [String: Any] ?? [:]
-    if call.method == "openRemote" {
-      guard let source = args["source"] as? String, let size = args["size"] as? Int64,
-        size > 0 else {
-        return FlutterError(code: "invalid_pdf", message: "PDF 数据源无效。", details: nil)
-      }
-      let reader = ManjianPDFRangeReader(channel, source, size: size)
-      reader.prepareIndex()
-      guard !reader.failed, let provider = reader.provider(size: reader.size),
-        let document = CGPDFDocument(provider), !reader.failed else {
-        return FlutterError(code: "invalid_pdf", message: "无法读取远程 PDF，请检查网络后重试。", details: nil)
-      }
-      guard document.isUnlocked, document.numberOfPages > 0, !reader.failed else {
-        return FlutterError(code: "invalid_pdf", message: "PDF 已加密、为空或读取失败。", details: nil)
-      }
-      let handle = UUID().uuidString
-      streamed[handle] = (document, reader)
-      return ["handle": handle, "pageCount": document.numberOfPages]
-    }
-    if call.method == "open" {
-      guard let path = args["path"] as? String,
-        let document = PDFDocument(url: URL(fileURLWithPath: path)) else {
-        return FlutterError(code: "invalid_pdf", message: "无法打开 PDF，文件可能已损坏。", details: nil)
-      }
-      guard !document.isLocked else {
-        return FlutterError(code: "locked_pdf", message: "暂不支持需要密码的 PDF，请先解锁后导入。", details: nil)
-      }
-      guard document.pageCount > 0 else {
-        return FlutterError(code: "empty_pdf", message: "PDF 没有可阅读页面。", details: nil)
-      }
-      let handle = UUID().uuidString
-      documents[handle] = document
-      return ["handle": handle, "pageCount": document.pageCount,
-              "chapters": ManjianPDFOutline.chapters(in: document)]
-    }
-    guard let handle = args["handle"] as? String else {
-      return FlutterError(code: "invalid_handle", message: "PDF 未打开。", details: nil)
-    }
-    if call.method == "close" {
-      documents.removeValue(forKey: handle)
-      streamed.removeValue(forKey: handle)
-      return true
-    }
-    if call.method == "render", let (document, reader) = streamed[handle] {
-      guard !reader.failed, let index = args["index"] as? Int,
-        index >= 0, index < document.numberOfPages,
-        let page = document.page(at: index + 1) else {
-        return FlutterError(code: "invalid_page", message: "PDF 页面不可用，请重新打开。", details: nil)
-      }
-      let box = page.getBoxRect(.cropBox).intersection(page.getBoxRect(.mediaBox))
-      let rotated = abs(page.rotationAngle) % 180 == 90
-      let width = rotated ? box.height : box.width
-      let height = rotated ? box.width : box.height
-      guard width.isFinite, height.isFinite, width > 0, height > 0 else {
-        return FlutterError(code: "invalid_page", message: "PDF 页面尺寸无效。", details: nil)
-      }
-      let scale = 2048 / max(width, height)
-      let w = max(1, Int(width * scale)), h = max(1, Int(height * scale))
-      guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
-        bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-        return FlutterError(code: "render_failed", message: "无法创建 PDF 画布。", details: nil)
-      }
-      let rect = CGRect(x: 0, y: 0, width: w, height: h)
-      context.setFillColor(NSColor.white.cgColor); context.fill(rect)
-      // Core Graphics centers small pages but does not enlarge them. Apply
-      // fit explicitly, while its page transform handles the box and rotation.
-      let fit = min(CGFloat(w) / width, CGFloat(h) / height)
-      context.scaleBy(x: fit, y: fit)
-      let viewport = CGRect(x: 0, y: 0, width: CGFloat(w) / fit, height: CGFloat(h) / fit)
-      context.concatenate(page.getDrawingTransform(.cropBox, rect: viewport, rotate: 0, preserveAspectRatio: true))
-      context.clip(to: box)
-      context.drawPDFPage(page)
-      guard !reader.failed, let image = context.makeImage(),
-        let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
-        return FlutterError(code: "range_failed", message: "PDF 页面读取失败，请检查网络并重新打开。", details: nil)
-      }
-      return FlutterStandardTypedData(bytes: png)
-    }
-    guard call.method == "render", let document = documents[handle],
-      let index = args["index"] as? Int, index >= 0, index < document.pageCount,
-      let page = document.page(at: index) else {
-      return FlutterError(code: "invalid_page", message: "PDF 页面不可用。", details: nil)
-    }
-    let bounds = page.bounds(for: .cropBox)
-    guard bounds.width > 0, bounds.height > 0 else {
-      return FlutterError(code: "invalid_page", message: "PDF 页面尺寸无效。", details: nil)
-    }
-    // The bounding size limits memory for long pages and respects page rotation.
-    let image = page.thumbnail(of: NSSize(width: 2048, height: 2048), for: .cropBox)
-    guard let tiff = image.tiffRepresentation,
-      let bitmap = NSBitmapImageRep(data: tiff),
-      let png = bitmap.representation(using: .png, properties: [:]) else {
-      return FlutterError(code: "render_failed", message: "无法渲染 PDF 页面。", details: nil)
-    }
-    return FlutterStandardTypedData(bytes: png)
-  }
 }
 
 enum ManjianGlassPolicy {
@@ -2079,16 +1880,22 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   private let pageCount: Int
   private let currentPage: Int
-  private let chapters: [Destination]
+  private var chapters: [Destination]
+  private var chaptersStatus: String?
+  private var retryChaptersAction: String?
   private let noteScopes: [NoteScope]
   private let bookmarks: [Destination]
   private let jump: (String) -> Void
+  private let sendAction: (String) -> Void
   private let sections = NSSegmentedControl(labels: ["目录", "笔记", "页面"], trackingMode: .selectOne,
                                             target: nil, action: nil)
   private let scopes = NSSegmentedControl(labels: [], trackingMode: .selectOne,
                                           target: nil, action: nil)
   private let table = ManjianNavigatorTable()
   private let emptySection = NSTextField(labelWithString: "")
+  private let chapterStatusLabel = NSTextField(labelWithString: "")
+  private let chapterRetryButton = NSButton()
+  private let chapterStatus = NSStackView()
   private let pageField = NSTextField()
   private let pageHint = NSTextField(labelWithString: "")
   private let pageJump = NSStackView()
@@ -2096,7 +1903,25 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
 
   var initialFocus: NSView { table }
 
-  init(_ payload: [String: Any], jump: @escaping (String) -> Void) {
+  private static func chapterDestinations(_ rows: Any?, pageCount: Int) -> [Destination] {
+    (rows as? [[String: Any]] ?? []).compactMap { item in
+      guard let title = item["title"] as? String, let page = item["page"] as? Int,
+            page >= 0, page < pageCount else { return nil }
+      return Destination(
+        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
+    }
+  }
+
+  func updateChapters(_ payload: [String: Any]) {
+    chapters = Self.chapterDestinations(payload["chapters"], pageCount: pageCount)
+    chaptersStatus = payload["chaptersStatus"] as? String
+    retryChaptersAction = payload["retryChaptersAction"] as? String
+    sections.setLabel("目录 \(chapters.count)", forSegment: 0)
+    if sections.selectedSegment == 0 { changeSection() }
+  }
+
+  init(_ payload: [String: Any], jump: @escaping (String) -> Void,
+       sendAction: @escaping (String) -> Void) {
     let count = payload["pageCount"] as? Int ?? 0
     func savedDestinations(_ rows: Any?) -> [Destination] {
       (rows as? [[String: Any]] ?? []).compactMap { item in
@@ -2107,12 +1932,9 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     }
     pageCount = count
     currentPage = payload["currentPage"] as? Int ?? 0
-    chapters = (payload["chapters"] as? [[String: Any]] ?? []).compactMap { item in
-      guard let title = item["title"] as? String, let page = item["page"] as? Int,
-            page >= 0, page < count else { return nil }
-      return Destination(
-        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
-    }
+    chapters = Self.chapterDestinations(payload["chapters"], pageCount: count)
+    chaptersStatus = payload["chaptersStatus"] as? String
+    retryChaptersAction = payload["retryChaptersAction"] as? String
     let notes = savedDestinations(payload["notes"])
     bookmarks = savedDestinations(payload["bookmarks"])
     let scopedNotes = (payload["noteScopes"] as? [[String: Any]] ?? []).compactMap { scope -> NoteScope? in
@@ -2124,6 +1946,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       ? [NoteScope(label: "全系列", emptyLabel: "这个系列还没有笔记", destinations: notes)]
       : scopedNotes
     self.jump = jump
+    self.sendAction = sendAction
     super.init(frame: .zero)
 
     sections.selectedSegment = 0
@@ -2170,6 +1993,16 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     scroll.borderType = .noBorder
     scroll.drawsBackground = false
     emptySection.textColor = .secondaryLabelColor
+    chapterStatusLabel.textColor = .secondaryLabelColor
+    chapterRetryButton.title = "重试目录"
+    chapterRetryButton.bezelStyle = .rounded
+    chapterRetryButton.target = self
+    chapterRetryButton.action = #selector(retryChapters)
+    chapterStatus.orientation = .horizontal
+    chapterStatus.alignment = .centerY
+    chapterStatus.spacing = 8
+    chapterStatus.addArrangedSubview(chapterStatusLabel)
+    chapterStatus.addArrangedSubview(chapterRetryButton)
     pageField.stringValue = "\(currentPage + 1)"
     pageField.setAccessibilityLabel("跳转页码")
     pageField.target = self
@@ -2183,7 +2016,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     pageJump.spacing = 8
     [pageField, pageHint, button].forEach { pageJump.addArrangedSubview($0) }
 
-    let content = NSStackView(views: [sections, scopes, pageJump, scroll])
+    let content = NSStackView(views: [sections, scopes, pageJump, chapterStatus, scroll])
     content.orientation = .vertical
     content.alignment = .centerX
     content.spacing = 12
@@ -2254,12 +2087,17 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   @objc private func changeSection() {
     pageJump.isHidden = !showingPages
     scopes.isHidden = sections.selectedSegment != 1 || noteScopes.count == 1
+    chapterStatusLabel.stringValue = chaptersStatus ?? ""
+    chapterRetryButton.isHidden = retryChaptersAction == nil
+    chapterRetryButton.isEnabled = retryChaptersAction != nil
+    chapterStatus.isHidden = sections.selectedSegment != 0 || chaptersStatus == nil
+      || (chapters.isEmpty && retryChaptersAction == nil)
     switch sections.selectedSegment {
     case 1: emptySection.stringValue = activeNoteScope.emptyLabel
     case 2: emptySection.stringValue = "这个系列还没有页面书签"
-    default: emptySection.stringValue = "此卷没有可用的章节目录"
+    default: emptySection.stringValue = chaptersStatus ?? "此卷没有可用的章节目录"
     }
-    emptySection.isHidden = !destinations.isEmpty
+    emptySection.isHidden = !destinations.isEmpty || !chapterStatus.isHidden
     let label: String? = sections.selectedSegment == 1 ? activeNoteScope.label
       : showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment)
     table.setAccessibilityLabel(label)
@@ -2275,6 +2113,12 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
   }
 
   @objc private func clickRow() { openRow(table.clickedRow) }
+
+  @objc private func retryChapters() {
+    guard let retryChaptersAction else { return }
+    chapterRetryButton.isEnabled = false
+    sendAction(retryChaptersAction)
+  }
 
   private func openRow(_ row: Int) {
     guard (0..<table.numberOfRows).contains(row) else { return }
@@ -2302,6 +2146,7 @@ private final class ManjianLivePanel: NSObject {
   private let channel: FlutterMethodChannel
   private let done = NSButton()
   private let navigatorEditorialDestination: String?
+  private var readerNavigator: ManjianReaderNavigator?
   private var doneGlass: ManjianGlassButtons?
   private var glassAppearanceObserver: NSObjectProtocol?
   private var outsideClickMonitor: Any?
@@ -2333,9 +2178,12 @@ private final class ManjianLivePanel: NSObject {
     }
     let content: NSView
     if let navigator {
-      let readerNavigator = ManjianReaderNavigator(navigator) { [weak self] destination in
+      let readerNavigator = ManjianReaderNavigator(navigator, jump: { [weak self] destination in
         self?.finish(destination)
-      }
+      }, sendAction: { [weak self] action in
+        self?.send(action, NSNull())
+      })
+      self.readerNavigator = readerNavigator
       content = readerNavigator
       window.setContentSize(NSSize(width: 500, height: 394))
     } else {
@@ -2486,6 +2334,12 @@ private final class ManjianLivePanel: NSObject {
   }
 
   func render(_ items: [[String:Any]]) {
+    if let readerNavigator {
+      if let navigator = items.first, navigator["type"] as? String == "navigator" {
+        readerNavigator.updateChapters(navigator)
+      }
+      return
+    }
     var offset = scroll.contentView.bounds.origin
     let nextDraftKey = items.compactMap { $0["draftKey"] as? String }.first
     let draft = nextDraftKey != nil && nextDraftKey == draftKey

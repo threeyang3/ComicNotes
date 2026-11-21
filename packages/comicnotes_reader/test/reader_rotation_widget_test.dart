@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'reader_fixture_images.dart';
+
 void main() {
   for (final rtl in [false, true]) {
     testWidgets(
@@ -317,17 +319,15 @@ Finder _image(Uint8List bytes) => find.byWidgetPredicate((widget) {
 
 Future<void> _settle(WidgetTester tester, _RotationDocument document) async {
   await tester.pump();
-  final context = tester.element(find.byType(ComicReaderScreen));
-  await tester.runAsync(() async {
-    for (final bytes in document.bytes) {
-      for (final width in [
-        readerPageDecodeWidth(1000),
-        readerPageDecodeWidth(1000) ~/ 2,
-      ]) {
-        await precacheImage(readerImageProvider(bytes, width: width), context);
-      }
-    }
-  });
+  await tester.runAsync(
+    () => prepareReaderFixtureImages(
+      document.bytes,
+      const Size(1000, 760),
+      rotations: true,
+      split: true,
+      continuous: true,
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

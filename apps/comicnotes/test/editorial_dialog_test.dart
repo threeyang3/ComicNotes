@@ -1,13 +1,16 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:comicnotes/features/editorial/editorial_dialog.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
+import 'package:comicnotes/features/translation/japanese_lookup_dialog.dart';
+import 'package:comicnotes/features/translation/japanese_text_selection.dart';
+import 'package:comicnotes/features/translation/vocabulary_dialog.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'editorial_fixture.dart';
@@ -361,6 +364,32 @@ void main() {
   );
 
   testWidgets(
+    'non-Japanese OCR retains copy and chapter tools without Japanese study actions',
+    (tester) async {
+      final fixture = EditorialFixture(document: _TrackedDocument());
+      addTearDown(fixture.close);
+      final native = _OcrNative(text: 'Chapter Two');
+      await _openEditor(tester, _session(fixture, native));
+      await _openOcr(tester);
+      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('en-US').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('识别选区'));
+      await tester.pumpAndSettle();
+      expect(native.requests.single.language, 'en-US');
+      expect(find.byType(JapaneseSelectableText), findsNothing);
+      expect(find.text('Chapter Two'), findsOneWidget);
+      expect(find.text('复制文字'), findsOneWidget);
+      expect(find.text('创建章节'), findsOneWidget);
+      expect(find.text('审核章节候选'), findsOneWidget);
+      expect(find.text('生词本'), findsNothing);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets(
     'OCR previews the current page and passes Japanese rotation and drag selection',
     (tester) async {
       final document = _TrackedDocument();
@@ -435,6 +464,171 @@ void main() {
       expect(session.history.current.chapters.last.title, '第二話 風の門');
       expect(session.history.current.chapters.last.pageIndex, 1);
       expect(fixture.catalog.editorialContent(editorialBook), isNull);
+    },
+  );
+
+  testWidgets(
+    'OCR substring copy and collection retain page context through vocabulary reopen',
+    (tester) async {
+      final fixture = EditorialFixture();
+      addTearDown(fixture.close);
+      final native = _OcrNative(defer: true);
+      final session = _session(fixture, native);
+      final copied = <String>[];
+      final providerCalls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      for (final name in ['comicnotes/translation', 'comicnotes/platform']) {
+        messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
+          providerCalls.add('$name:${call.method}');
+          return null;
+        });
+      }
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        for (final name in ['comicnotes/translation', 'comicnotes/platform']) {
+          messenger.setMockMethodCallHandler(MethodChannel(name), null);
+        }
+      });
+      await _openEditor(tester, session, pageIndex: 1, quarterTurns: 1);
+      await _openOcr(tester);
+      await tester.tap(find.text('识别选区'));
+      await tester.pump();
+      const passage = '彼女は気が利く人だ。';
+      native.requests.single.complete(passage);
+      await tester.pumpAndSettle();
+
+      Future<void> selectPhrase() async {
+        final source = find.byType(JapaneseSelectableText);
+        final selectable = find.descendant(
+          of: source,
+          matching: find.byType(SelectableText),
+        );
+        await tester.tap(selectable);
+        final editable = tester.state<EditableTextState>(
+          find.descendant(of: source, matching: find.byType(EditableText)),
+        );
+        editable.userUpdateTextEditingValue(
+          editable.textEditingValue.copyWith(
+            selection: const TextSelection(baseOffset: 3, extentOffset: 7),
+          ),
+          SelectionChangedCause.keyboard,
+        );
+        await tester.pump();
+      }
+
+      await selectPhrase();
+      await tester.tap(find.byKey(const ValueKey('japanese-selected-copy')));
+      await tester.pump();
+      expect(copied, ['気が利く']);
+      expect(copied, isNot(contains(passage)));
+
+      await tester.tap(find.byKey(const ValueKey('japanese-lookup')));
+      await tester.pumpAndSettle();
+      final query = tester.widget<JapaneseLookupDialog>(
+        find.byType(JapaneseLookupDialog),
+      );
+      expect(query.addOnly, isFalse);
+      expect(query.text, '気が利く');
+      expect(query.contextText, passage);
+      expect(providerCalls, isEmpty);
+      expect(fixture.catalog.vocabulary.list(), isEmpty);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(JapaneseLookupDialog),
+          matching: find.widgetWithText(TextButton, '关闭'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await selectPhrase();
+      await tester.tap(find.byKey(const ValueKey('japanese-add-vocabulary')));
+      await tester.pumpAndSettle();
+      final collection = tester.widget<JapaneseLookupDialog>(
+        find.byType(JapaneseLookupDialog),
+      );
+      expect(collection.addOnly, isTrue);
+      expect(collection.text, '気が利く');
+      expect(collection.contextText, passage);
+      final meaning = find.byKey(const ValueKey('japanese-query-translation'));
+      final notes = find.byKey(const ValueKey('japanese-query-notes'));
+      await tester.ensureVisible(meaning);
+      await tester.enterText(meaning, '体贴周到');
+      await tester.ensureVisible(notes);
+      await tester.enterText(notes, '我在第二页收藏的表达');
+      await tester.tap(find.byKey(const ValueKey('japanese-query-save')));
+      await tester.pumpAndSettle();
+      final saved = fixture.catalog.vocabulary.list().single;
+      expect(saved.term, '気が利く');
+      expect(saved.context, passage);
+      expect(saved.translation, '体贴周到');
+      expect(saved.notes, '我在第二页收藏的表达');
+      expect(saved.documentId, editorialBook.value);
+      expect(saved.pageId, fixture.document.pageAt(1).id.value);
+      expect(saved.pageIndex, 1);
+      expect(saved.region!.toJson(), {
+        'left': 0.0,
+        'top': 0.0,
+        'right': 1.0,
+        'bottom': 1.0,
+      });
+      expect(session.dirty, isFalse);
+      expect(fixture.catalog.editorialContent(editorialBook), isNull);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(JapaneseLookupDialog),
+          matching: find.widgetWithText(TextButton, '关闭'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('生词本'));
+      await tester.pumpAndSettle();
+      final vocabulary = find.byType(VocabularyDialog);
+      expect(vocabulary, findsOneWidget);
+      expect(
+        find.descendant(of: vocabulary, matching: find.text('来源第 2 页')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(of: vocabulary, matching: find.text('気が利く')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('vocabulary-notes')))
+            .controller!
+            .text,
+        '我在第二页收藏的表达',
+      );
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('vocabulary-translation')),
+            )
+            .controller!
+            .text,
+        '体贴周到',
+      );
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: vocabulary,
+          matching: find.widgetWithText(TextButton, '关闭'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '关闭'));
+      await tester.pumpAndSettle();
+      expect(find.byType(EditorialDialog), findsNothing);
+      expect(native.requests, hasLength(1));
+      expect(providerCalls, isEmpty);
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -590,8 +784,13 @@ class _TrackedDocument extends EditorialTestDocument {
 }
 
 class _OcrNative extends EditorialTestNative {
-  _OcrNative({this.available = true, this.defer = false});
+  _OcrNative({
+    this.available = true,
+    this.defer = false,
+    this.text = '第二話 風の門',
+  });
   final bool available, defer;
+  final String text;
   final requests = <_Recognition>[];
   final cancelled = <String?>[];
 
@@ -621,7 +820,7 @@ class _OcrNative extends EditorialTestNative {
       requestId!,
     );
     requests.add(request);
-    if (!defer) request.complete('第二話 風の門');
+    if (!defer) request.complete(text);
     return request.completer.future;
   }
 

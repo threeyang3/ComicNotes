@@ -53,6 +53,10 @@ class CoverCache {
   // number of file results, never completed tasks, Documents or image bytes.
   final _ready = <String, Future<File?>>{};
   static const _maxReady = 128;
+  // Only observations of disposable thumbnails, never original-book identity.
+  // Cache-only views still stat the path so replacement/removal is detected,
+  // but unchanged files need not reread every byte and rebuild a descriptor.
+  final _validated = <String, ({int generation, FileStat stat})>{};
   final _queue = <_CoverTask>[];
   final _cachedReads = <String, Future<File?>>{};
   Future<void>? _cacheReads;
@@ -196,6 +200,7 @@ class CoverCache {
       }
       _queue.clear();
       _ready.clear();
+      _validated.clear();
     }
   }
 
@@ -292,6 +297,15 @@ class CoverCache {
             );
       if (!_current(task) || cached != null) {
         _complete(task, _current(task) ? cached : null);
+        return;
+      }
+      // Catalog artwork is fetched through its own bounded thumbnail path.
+      // A library cover miss must never open or prepare the comic body. Keep
+      // this guard here so load/request also stay safe before startup hooks
+      // attach, while an existing local thumbnail remains usable above.
+      if (task.document.id.value.startsWith('opds-') ||
+          task.document.format == DocumentFormat.remotePages) {
+        _complete(task, null);
         return;
       }
       task.waiting = TimelineTask()..start('Cover source queue');
@@ -440,18 +454,48 @@ class CoverCache {
   }
 
   Future<File?> _readCachedFile(File target) async {
+    final readingGeneration = generation;
     void Function()? release;
     try {
       release = await cacheBudget?.protect(target);
-      if ((cacheBudget == null || release != null) && await target.exists()) {
+      final previous = _validated.remove(target.path);
+      if (cacheBudget == null || release != null) {
+        final before = await target.stat();
+        if (before.type != FileSystemEntityType.file ||
+            _disposed ||
+            generation != readingGeneration) {
+          return null;
+        }
+        if (previous != null &&
+            previous.generation == readingGeneration &&
+            _sameThumbnail(before, previous.stat)) {
+          _validated[target.path] = previous;
+          return target;
+        }
         // Validate cached bytes rather than leaving a permanently broken image.
         // Older caches only bounded width. Resize tall strips from these local
         // bytes, including cache-only requests, without reopening the source.
-        return await _writeThumbnail(
+        final validated = await _writeThumbnail(
           await target.readAsBytes(),
           target,
           reuseIfSized: true,
+          stillNeeded: () => generation == readingGeneration,
         );
+        if (validated == null) return null;
+        final after = await target.stat();
+        if (_disposed || generation != readingGeneration) return null;
+        // A repaired or concurrently replaced file gets a fresh validation on
+        // its next probe. Never attach an earlier read's proof to new bytes.
+        if (_sameThumbnail(before, after)) {
+          _validated[target.path] = (
+            generation: readingGeneration,
+            stat: after,
+          );
+          while (_validated.length > _maxReady) {
+            _validated.remove(_validated.keys.first);
+          }
+        }
+        return validated;
       }
     } catch (_) {
       // A damaged cache is replaceable; source data is never modified.
@@ -460,6 +504,13 @@ class CoverCache {
     }
     return null;
   }
+
+  static bool _sameThumbnail(FileStat a, FileStat b) =>
+      a.type == FileSystemEntityType.file &&
+      b.type == FileSystemEntityType.file &&
+      a.size == b.size &&
+      a.modified == b.modified &&
+      a.changed == b.changed;
 
   Future<File?> _loadCached(File target, {int? expectedGeneration}) async {
     final activity = cacheActivity;
@@ -629,6 +680,7 @@ class CoverCache {
       }
       _queue.clear();
       _ready.clear();
+      _validated.clear();
     }
     await Future.wait(_work.toList());
   }

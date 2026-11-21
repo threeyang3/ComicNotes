@@ -12,7 +12,27 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'reader_fixture_images.dart';
+
 void main() {
+  setUp(() async {
+    final images = [_TestDocument._png, _TestDocument._portraitPng];
+    await prepareReaderFixtureImages(
+      images,
+      const Size(800, 600),
+      pixelRatio: 3,
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+    await prepareReaderFixtureImages(
+      images,
+      const Size(1280, 900),
+      split: true,
+      continuous: true,
+      fitModes: true,
+    );
+  });
   for (final (kind, label) in [
     (SourceErrorKind.rangeUnsupported, '此文件暂时无法在线读取。可从书库尝试下载整本后阅读。'),
     (SourceErrorKind.originalUnavailable, '当前来源限制访问此文件的原件。'),
@@ -1640,6 +1660,272 @@ void main() {
   );
 
   testWidgets(
+    'pages and notes are usable while a deferred chapter directory loads',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _DeferredChapterDocument();
+      final positions = <int>[];
+      final note = Annotation(
+        id: 'deferred-bookmark',
+        documentId: document.id,
+        pageId: document.pageAt(1).id,
+        kind: AnnotationKind.bookmark,
+        body: '尚未加载目录时可用的书签',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            annotations: [note],
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final reads = document.readPages.length;
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsOneWidget);
+      await tester.tap(find.text('笔记 1'));
+      await tester.pumpAndSettle();
+      expect(find.text(note.body), findsOneWidget);
+      expect(document.readPages, hasLength(reads));
+      await tester.tap(find.text('页面'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '2');
+      await tester.tap(find.text('跳转'));
+      await tester.pumpAndSettle();
+      expect(positions, [1]);
+      expect(document.metadata.isCompleted, isFalse);
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsOneWidget);
+      document.metadata.complete(
+        const ComicInfo(chapters: [ComicChapter(title: '远端章节', pageIndex: 3)]),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('正在加载章节目录…'), findsNothing);
+      await tester.tap(find.text('远端章节'));
+      await tester.pumpAndSettle();
+      expect(positions, [1, 3]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'the Flutter navigator retries a failed directory with embedded chapters visible',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _DeferredChapterDocument()
+        ..embeddedComicInfo = const ComicInfo(
+          chapters: [ComicChapter(title: '内嵌章节', pageIndex: 0)],
+        );
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: document)),
+      );
+      await tester.pumpAndSettle();
+      final pageReads = List.of(document.readPages);
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      document.metadata.completeError(_chapterLookupError);
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法加载章节目录'), findsOneWidget);
+      expect(find.text('此卷没有可用的章节目录'), findsNothing);
+      expect(find.text('内嵌章节'), findsOneWidget);
+
+      final retry = find.text('重试目录');
+      await tester.tap(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(document.retries, 1);
+      expect(find.text('正在加载章节目录…'), findsOneWidget);
+      expect(find.text('内嵌章节'), findsOneWidget);
+      expect(retry, findsNothing);
+
+      document.retryMetadata.complete(
+        const ComicInfo(
+          chapters: [
+            ComicChapter(title: '内嵌章节', pageIndex: 0),
+            ComicChapter(title: '恢复后的远端章节', pageIndex: 3),
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('暂时无法加载章节目录'), findsNothing);
+      expect(find.text('恢复后的远端章节'), findsOneWidget);
+      expect(document.readPages, pageReads);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'a confirmed missing directory does not offer a retry',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _DeferredChapterDocument();
+      await tester.pumpWidget(
+        MaterialApp(home: ComicReaderScreen(document: document)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      document.metadata.complete(null);
+      await tester.pumpAndSettle();
+      expect(find.text('此卷没有可用的章节目录'), findsOneWidget);
+      expect(find.text('暂时无法加载章节目录'), findsNothing);
+      expect(find.text('重试目录'), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'macOS shows and updates one native navigator for deferred chapters',
+    (tester) async {
+      await _setViewport(tester);
+      const channel = MethodChannel('comicnotes/panel');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final selection = Completer<String>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return call.method == 'show' ? await selection.future : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final document = _DeferredChapterDocument();
+      final positions = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            onPageChanged: positions.add,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Map navigatorItem(MethodCall call) =>
+          (call.arguments['items'] as List).single as Map;
+
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pump();
+      expect(calls.single.method, 'show');
+      final initial = navigatorItem(calls.single);
+      expect(initial['pageCount'], 4);
+      expect(initial['noteScopes'], hasLength(3));
+      expect(initial['chapters'], isEmpty);
+      expect(initial['chaptersStatus'], '正在加载章节目录…');
+
+      document.metadata.completeError(_chapterLookupError);
+      await tester.pump();
+      final failed = navigatorItem(calls.last);
+      expect(failed['chaptersStatus'], '暂时无法加载章节目录');
+      expect(failed['retryChaptersAction'], 'retryChapters');
+      Future<void> retry() => messenger.handlePlatformMessage(
+        channel.name,
+        const StandardMethodCodec().encodeMethodCall(
+          MethodCall('action', {'id': failed['retryChaptersAction']}),
+        ),
+        (_) {},
+      );
+      final firstRetry = retry();
+      final duplicate = retry();
+      await tester.pump();
+      expect(document.retries, 1);
+      expect(navigatorItem(calls.last)['chaptersStatus'], '正在加载章节目录…');
+      expect(navigatorItem(calls.last)['retryChaptersAction'], isNull);
+      document.retryMetadata.complete(
+        const ComicInfo(chapters: [ComicChapter(title: '远端章节', pageIndex: 2)]),
+      );
+      await Future.wait([firstRetry, duplicate]);
+      await tester.pump();
+      expect(calls.map((call) => call.method), [
+        'show',
+        'update',
+        'update',
+        'update',
+      ]);
+      final updated = navigatorItem(calls.last);
+      expect(updated['chapters'], [
+        {'title': '远端章节', 'page': 2},
+      ]);
+      expect(updated['chaptersStatus'], isNull);
+      selection.complete('2');
+      await tester.pumpAndSettle();
+      expect(positions, [2]);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  for (final switchVolume in [false, true]) {
+    testWidgets(
+      'a late native directory retry cannot update a stale panel (switch: $switchVolume)',
+      (tester) async {
+        await _setViewport(tester);
+        const channel = MethodChannel('comicnotes/panel');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        final calls = <MethodCall>[];
+        final selection = Completer<String?>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          return call.method == 'show' ? await selection.future : null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final document = _DeferredChapterDocument();
+        final next = _TestDocument(4);
+        ComicDocument current = document;
+        late StateSetter update;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StatefulBuilder(
+              builder: (context, refresh) {
+                update = refresh;
+                return ComicReaderScreen(document: current);
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('导航'));
+        await tester.pump();
+        document.metadata.completeError(_chapterLookupError);
+        await tester.pump();
+        final pending = messenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            const MethodCall('action', {'id': 'retryChapters'}),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+        expect(document.retries, 1);
+        expect(calls.map((call) => call.method), ['show', 'update', 'update']);
+        if (switchVolume) {
+          update(() => current = next);
+        } else {
+          selection.complete(null);
+        }
+        await tester.pumpAndSettle();
+
+        document.retryMetadata.complete(
+          const ComicInfo(
+            chapters: [ComicChapter(title: '过期目录', pageIndex: 1)],
+          ),
+        );
+        await pending;
+        await tester.pump();
+        expect(calls.map((call) => call.method), ['show', 'update', 'update']);
+        if (switchVolume) selection.complete(null);
+        await tester.pumpAndSettle();
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  testWidgets(
     'macOS chapter navigator sends metadata and jumps to the native selection',
     (tester) async {
       await _setViewport(tester);
@@ -3188,7 +3474,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3207,7 +3493,7 @@ void main() {
     tester,
   ) async {
     await _setViewport(tester);
-    final document = _TestDocument(4);
+    final document = _TestDocument(4, portrait: true);
     await tester.pumpWidget(
       MaterialApp(home: ComicReaderScreen(document: document)),
     );
@@ -3567,6 +3853,72 @@ void main() {
     },
   );
 
+  for (final effect in ['none', 'curl']) {
+    testWidgets(
+      'direct drag pauses reading until cancellation or commit ($effect)',
+      (tester) async {
+        await _setViewport(tester);
+        final paused = <bool>[];
+        final changed = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TurnColourDocument(),
+              preferences: ReaderPreferences(
+                direction: 'leftToRight',
+                turnEffect: effect,
+              ),
+              onReadingPausedChanged: paused.add,
+              onPageFrameReady: (_) {},
+              onPageChanged: changed.add,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+        expect(paused.lastOrNull, isFalse);
+        paused.clear();
+        final start = tester.getCenter(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        Future<TestGesture> beginDrag() async {
+          final drag = await tester.startGesture(start);
+          await drag.moveBy(const Offset(-260, 0));
+          return drag;
+        }
+
+        final cancelled = await beginDrag();
+        expect(paused, [true], reason: 'pause at input, before the next frame');
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(
+          find.byKey(const ValueKey('reader-page-curl')),
+          effect == 'curl' ? findsOneWidget : findsNothing,
+        );
+        await cancelled.cancel();
+        await tester.pumpAndSettle();
+        expect(paused, [true, false]);
+        expect(changed, isEmpty);
+
+        final returning = await beginDrag();
+        await tester.pump(const Duration(milliseconds: 16));
+        await returning.cancel();
+        final takeover = await beginDrag();
+        expect(paused, [true, false, true]);
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(paused, [true, false, true]);
+        await takeover.up();
+        await tester.pumpAndSettle();
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+        expect(changed, [1]);
+        expect(paused, [true, false, true, false]);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
+
   testWidgets(
     'large excursion then return to origin cancels instead of using stale distance',
     (tester) async {
@@ -3660,16 +4012,6 @@ void main() {
           ),
           onPageChanged: changed.add,
         ),
-      ),
-    );
-    final context = tester.element(find.byType(ComicReaderScreen));
-    await tester.runAsync(
-      () => precacheImage(
-        readerImageProvider(
-          _TestDocument._png,
-          width: readerPageDecodeWidth(1280),
-        ),
-        context,
       ),
     );
     await tester.pumpAndSettle();
@@ -3882,6 +4224,48 @@ class _ChapterDocument extends _TestDocument implements ComicInfoDocument {
     ],
   );
 }
+
+class _DeferredChapterDocument extends _TestDocument
+    implements ComicInfoDocument, DeferredComicInfoDocument {
+  _DeferredChapterDocument() : super(4);
+
+  final metadata = Completer<ComicInfo?>();
+  final retryMetadata = Completer<ComicInfo?>();
+  int retries = 0;
+
+  @override
+  ComicInfo? embeddedComicInfo;
+
+  @override
+  bool get hasDeferredComicInfo => true;
+
+  @override
+  Future<ComicInfo?> loadComicInfo() async =>
+      (await loadComicInfoResult()).info;
+
+  @override
+  Future<ComicInfoLoadResult> loadComicInfoResult({bool retry = false}) async {
+    if (retry) retries++;
+    try {
+      final info = await (retry ? retryMetadata : metadata).future;
+      embeddedComicInfo = info ?? embeddedComicInfo;
+      return (
+        info: embeddedComicInfo,
+        status: info == null
+            ? ComicInfoLoadStatus.absent
+            : ComicInfoLoadStatus.loaded,
+      );
+    } on SourceException {
+      return (info: embeddedComicInfo, status: ComicInfoLoadStatus.failed);
+    }
+  }
+}
+
+const _chapterLookupError = SourceException(
+  kind: SourceErrorKind.timeout,
+  message: 'Test chapter lookup timed out',
+  retryable: true,
+);
 
 class _DelayedDocument extends _TestDocument {
   _DelayedDocument({bool portrait = false})

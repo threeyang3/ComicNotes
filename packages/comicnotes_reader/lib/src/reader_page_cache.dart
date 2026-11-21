@@ -2,6 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:typed_data';
 
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show CancellableComicPageRead, CancellationController;
+
+enum ReaderPagePriority { foreground, preview }
+
 /// A mounted viewport's interest in a page. Releasing it never cancels another
 /// view, explicit [ReaderPageCache.get] call or internal read-ahead consumer.
 class ReaderPageRequest {
@@ -18,18 +23,21 @@ class ReaderPageRequest {
 
 /// Session-local image bytes shared by the viewport, previews and read-ahead.
 /// All reads share a small concurrency budget. Current pages go before queued
-/// foreground reads, which go before speculation. Only one speculative page is
-/// read at a time; changing position replaces unstarted speculative work.
+/// foreground reads, previews and speculation. Background work leaves one slot
+/// for a new foreground page when the budget permits it. Only one speculative
+/// page is read at a time; changing position replaces unstarted speculation.
 class ReaderPageCache {
   ReaderPageCache({
     required this.readPage,
     required this.pageCount,
+    this.readPageCancellable,
     this.maxBytes = 32 * 1024 * 1024,
     this.maxPages = 12,
     this.maxConcurrentReads = 3,
     this.ahead = 6,
     this.behind = 2,
     this.onEvicted,
+    this.onCached,
   }) {
     if (maxConcurrentReads < 1) {
       throw ArgumentError.value(maxConcurrentReads, 'maxConcurrentReads');
@@ -37,6 +45,7 @@ class ReaderPageCache {
   }
 
   final Future<Uint8List> Function(int) readPage;
+  final CancellableComicPageRead? readPageCancellable;
   final int pageCount;
   final int maxBytes;
   final int maxPages;
@@ -44,6 +53,7 @@ class ReaderPageCache {
   final int ahead;
   final int behind;
   final void Function(Uint8List)? onEvicted;
+  final void Function()? onCached;
   final LinkedHashMap<int, Uint8List> _ready = LinkedHashMap();
   final Map<int, _PageRead> _pending = {};
   List<int> _queue = [];
@@ -59,6 +69,9 @@ class ReaderPageCache {
   int get cachedBytes => _bytes;
   int get cachedPages => _ready.length;
 
+  /// Observe read-ahead bytes without issuing a new read or changing priority.
+  Uint8List? cachedPage(int page) => _ready[page];
+
   /// Release offscreen data after a system memory warning without making the
   /// current page reload. Abandoned read-ahead may finish at the source, but
   /// cannot refill the cache. The next committed focus restarts speculation.
@@ -66,9 +79,10 @@ class ReaderPageCache {
     if (_closed) return;
     _queue.clear();
     final generation = ++_generation;
-    for (final read in _pending.values) {
+    for (final read in _pending.values.toList()) {
       read.speculative = false;
       if (_visible.contains(read.page)) read.generation = generation;
+      _dropUnused(read);
     }
     for (final page in _ready.keys.toList(growable: false)) {
       if (_visible.contains(page)) continue;
@@ -94,9 +108,12 @@ class ReaderPageCache {
     return _demand(page, persistent: true).result.future;
   }
 
-  /// Cancel queued work when its last viewport leaves. An already running read
-  /// remains shareable until it finishes, but without demand it is not cached.
-  ReaderPageRequest request(int page) {
+  /// Cancel work when its last viewport leaves if the source supports it.
+  /// Other running reads can be adopted until they settle.
+  ReaderPageRequest request(
+    int page, {
+    ReaderPagePriority priority = ReaderPagePriority.foreground,
+  }) {
     if (_closed) {
       return ReaderPageRequest._(
         Future.error(StateError('Reader cache is closed')),
@@ -106,19 +123,30 @@ class ReaderPageCache {
     RangeError.checkValueInInterval(page, 0, pageCount - 1, 'page');
     final bytes = _cached(page);
     if (bytes != null) return ReaderPageRequest._(Future.value(bytes), null);
-    final read = _demand(page);
+    final preview = priority == ReaderPagePriority.preview;
+    final read = _demand(page, preview: preview);
     return ReaderPageRequest._(read.result.future, () {
-      read.viewers--;
-      if (read.hasDemand || read.result.isCompleted) return;
-      // A disposed FutureBuilder need not attach an error handler again. The
-      // original future still reports cancellation to any waiting caller.
-      read.result.future.ignore();
-      if (!read.started) {
-        if (identical(_pending[page], read)) _pending.remove(page);
-        read.result.completeError(StateError('Reader page request released'));
-        _pump();
+      if (preview) {
+        read.previewViewers--;
+      } else {
+        read.viewers--;
       }
+      _dropUnused(read);
     });
+  }
+
+  void _dropUnused(_PageRead read) {
+    if (read.hasDemand || read.result.isCompleted) return;
+    // A disposed FutureBuilder need not attach an error handler again.
+    read.result.future.ignore();
+    if (read.started && read.cancellation == null) return;
+    if (identical(_pending[read.page], read)) _pending.remove(read.page);
+    if (read.started) {
+      read.cancellation!.cancel();
+    } else {
+      read.result.completeError(StateError('Reader page request released'));
+    }
+    _pump();
   }
 
   Uint8List? _cached(int page) {
@@ -127,7 +155,7 @@ class ReaderPageCache {
     return bytes;
   }
 
-  _PageRead _demand(int page, {bool persistent = false}) {
+  _PageRead _demand(int page, {bool persistent = false, bool preview = false}) {
     final request = _pending.putIfAbsent(
       page,
       () => _PageRead(page, _generation),
@@ -135,6 +163,8 @@ class ReaderPageCache {
     // A visible page or preview may adopt an already running speculative read.
     if (persistent) {
       request.persistent = true;
+    } else if (preview) {
+      request.previewViewers++;
     } else {
       request.viewers++;
     }
@@ -143,10 +173,13 @@ class ReaderPageCache {
     return request;
   }
 
-  _PageRead? _nextForeground() {
+  _PageRead? _nextDemand({bool preview = false}) {
     _PageRead? next;
     for (final request in _pending.values) {
-      if (request.started || !request.foreground) continue;
+      if (request.started ||
+          (preview ? request.previewViewers == 0 : !request.foreground)) {
+        continue;
+      }
       if (next == null ||
           (_visible.contains(request.page) && !_visible.contains(next.page)) ||
           (_visible.contains(request.page) == _visible.contains(next.page) &&
@@ -160,7 +193,18 @@ class ReaderPageCache {
   void _pump() {
     if (_closed) return;
     while (_activeReads < maxConcurrentReads) {
-      var request = _nextForeground();
+      var request = _nextDemand();
+      if (request == null) {
+        // A slow scrubber and read-ahead must not occupy every source slot.
+        // Count active shared reads by their current consumers: adopting a
+        // preview as the viewport promotes it without issuing a second read.
+        final background = _pending.values
+            .where((read) => read.started && !read.foreground)
+            .length;
+        final limit = maxConcurrentReads > 1 ? maxConcurrentReads - 1 : 1;
+        if (background >= limit) return;
+        request = _nextDemand(preview: true);
+      }
       if (request == null) {
         if (_readAheadPaused || _speculation != null) return;
         while (_queue.isNotEmpty) {
@@ -185,9 +229,15 @@ class ReaderPageCache {
   Future<void> _load(_PageRead request) async {
     final page = request.page;
     try {
-      final bytes = await Future.sync(() => readPage(page));
-      // Reads cannot be interrupted at the document API. Return their result
-      // to existing consumers, but don't let an old position refill the cache.
+      final cancellable = readPageCancellable;
+      final cancellation = cancellable == null
+          ? null
+          : (request.cancellation = CancellationController());
+      final bytes = await (cancellation == null
+          ? readPage(page)
+          : cancellable!(page, cancellation.token));
+      // A source that did not support cancellation can still complete for
+      // its consumer, without letting an old position refill the cache.
       if (!_closed &&
           request.hasDemand &&
           request.generation == _generation &&
@@ -209,6 +259,7 @@ class ReaderPageCache {
           onEvicted?.call(removed);
         }
       }
+      if (identical(_ready[page], bytes)) onCached?.call();
       request.result.complete(bytes);
       // A distant page that cannot fit should not keep pulling more data only
       // to evict it again. A new focus will restart nearby read-ahead.
@@ -259,6 +310,12 @@ class ReaderPageCache {
     for (final interest in previous) {
       interest.dispose();
     }
+    if (activeReadAhead != null &&
+        activeReadAhead.cancellation != null &&
+        activeReadAhead.generation != generation) {
+      activeReadAhead.speculative = false;
+      _dropUnused(activeReadAhead);
+    }
     unawaited(() async {
       try {
         // Do not compete with the initial visible spread's network requests.
@@ -281,17 +338,20 @@ class ReaderPageCache {
       interest.dispose();
     }
     _focusRequests = [];
-    for (final request in _pending.values) {
+    for (final request in _pending.values.toList()) {
       if (!request.started) {
         // A page can disappear before its FutureBuilder attaches. Disposal is
         // still observable by callers, but must not create an unhandled error
         // for a request whose view has already gone away.
         request.result.future.ignore();
         request.result.completeError(StateError('Reader cache is closed'));
+      } else {
+        request.speculative = false;
+        _dropUnused(request);
       }
     }
-    // Active reads settle normally, without retaining themselves in a closed
-    // cache or adding their results to it. No further document reads start.
+    // Any remaining active consumers still receive a result without writing
+    // to the closed cache. No further document reads start.
     _pending.clear();
     for (final bytes in _ready.values) {
       onEvicted?.call(bytes);
@@ -306,11 +366,13 @@ class _PageRead {
 
   final int page;
   final result = Completer<Uint8List>();
+  CancellationController? cancellation;
   int generation;
   bool persistent = false;
   int viewers = 0;
+  int previewViewers = 0;
   bool speculative = false;
   bool get foreground => persistent || viewers > 0;
-  bool get hasDemand => foreground || speculative;
+  bool get hasDemand => foreground || previewViewers > 0 || speculative;
   bool started = false;
 }

@@ -141,4 +141,76 @@ void main() {
       expect(await reopened.read(0, 16), bytes);
     },
   );
+
+  test('range recovery reuses the shared scan after a cache clear', () async {
+    final bytes = Uint8List.fromList(List.generate(16, (i) => i));
+    Future<PersistentRangeCacheSession> open(PersistentRangeCache cache) =>
+        cache.open(
+          identity: 'cloud/book.cbz',
+          revision: 'revision-1',
+          length: 16,
+          blockSize: 16,
+        );
+    final writer = await open(PersistentRangeCache(ranges));
+    addTearDown(writer.close);
+    writer.write(0, bytes);
+    await writer.close();
+    await write(ranges, '.part-interrupted', 16);
+
+    final inspected = _CountingDirectory(ranges);
+    final budget = createBudget(100);
+    var generation = 0;
+    final cache = PersistentRangeCache(
+      inspected,
+      budget: budget,
+      generation: () => generation,
+    );
+    final recovered = await open(cache);
+    addTearDown(recovered.close);
+    expect(await recovered.read(0, 16), bytes);
+    expect(inspected.listCalls, 0);
+    expect(
+      await File(p.join(ranges.path, '.part-interrupted')).exists(),
+      false,
+    );
+    await recovered.close();
+
+    await ranges.delete(recursive: true);
+    await budget.didClear(ranges);
+    generation++;
+    final emptied = await open(cache);
+    addTearDown(emptied.close);
+    expect(await emptied.read(0, 16), isNull);
+    expect(inspected.listCalls, 0);
+    emptied.write(0, bytes);
+    await emptied.close();
+    final reopened = await open(cache);
+    addTearDown(reopened.close);
+    expect(await reopened.read(0, 16), bytes);
+  });
+}
+
+class _CountingDirectory implements Directory {
+  _CountingDirectory(this.delegate);
+  final Directory delegate;
+  int listCalls = 0;
+
+  @override
+  String get path => delegate.path;
+
+  @override
+  Future<Directory> create({bool recursive = false}) =>
+      delegate.create(recursive: recursive);
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) {
+    listCalls++;
+    return delegate.list(recursive: recursive, followLinks: followLinks);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -1,0 +1,514 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_reading_editions.dart';
+import 'package:comicnotes/features/library/series_volume_rail.dart';
+import 'package:comicnotes/features/library/series_volume_row.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+
+void main() {
+  testWidgets('reading home defaults to Taiwan and starts its exact file', (
+    tester,
+  ) async {
+    final entries = [
+      _entry('tw-1', 1, edition: '臺灣版'),
+      _entry('tw-extra', null, edition: '台版'),
+      _entry('jp-1', 1, edition: '日版', page: 9, day: 19),
+      _entry('jp-2', 2, edition: '日版'),
+    ];
+    final opened = <DocumentId>[];
+    final preferences = await _open(
+      tester,
+      MemoryLibraryCatalog(entries),
+      opened,
+    );
+    expect(preferences.value.seriesReadingEditions, isEmpty);
+    expect(_row('tw-1'), findsOneWidget);
+    expect(_row('tw-extra'), findsOneWidget);
+    expect(_row('jp-1'), findsNothing);
+    expect(_row('jp-2'), findsNothing);
+    expect(
+      tester.widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail)).itemCount,
+      2,
+    );
+    final header = tester.widget<SeriesDetailHeader>(
+      find.byType(SeriesDetailHeader),
+    );
+    expect(header.summary.documents.map((e) => e.document.id.value), [
+      'tw-1',
+      'tw-extra',
+    ]);
+    expect(header.summary.lastRead, isNull);
+    expect(find.text('馆藏 2 卷'), findsOneWidget);
+    expect(find.text('2 个本机可读'), findsOneWidget);
+    expect(find.text('继续阅读'), findsNothing);
+    final first = tester.widget<SeriesVolumeRow>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SeriesVolumeRow &&
+            widget.entry.document.id.value == 'tw-1',
+      ),
+    );
+    expect(first.hasHiddenPublicationVersions, isTrue);
+    await _tap(tester, find.widgetWithText(FilledButton, '开始阅读'));
+    expect(opened, [const DocumentId('tw-1')]);
+    final reader = tester.widget<ComicReaderScreen>(
+      find.byType(ComicReaderScreen),
+    );
+    expect(reader.document.id, const DocumentId('tw-1'));
+    expect(reader.initialPage, 0);
+    expect(entries[2].progress!.pageIndex, 9);
+    await _unmount(tester);
+  });
+
+  testWidgets(
+    'manual edition changes resume target and stays independent of resource filters',
+    (tester) async {
+      final entries = [
+        _entry('tw-1', 1, edition: '台版', page: 4),
+        _entry('tw-3', 3, edition: '台版'),
+        _entry('jp-1', 1, edition: '日版', page: 9, day: 19),
+      ];
+      final catalog = MemoryLibraryCatalog(entries);
+      final opened = <DocumentId>[];
+      final preferences = await _open(tester, catalog, opened);
+      expect(_headerPage('第 5 / 20 页'), findsOneWidget);
+      await _chooseEdition(tester, entries, '日版');
+      final japaneseKey = seriesReadingEditions(
+        entries,
+      ).singleWhere((e) => e.label == '日版').key;
+      expect(preferences.value.seriesReadingEditions, {
+        _seriesId.value: japaneseKey,
+      });
+      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+      expect(_row('jp-1'), findsOneWidget);
+      expect(_row('tw-1'), findsNothing);
+      expect(find.text('馆藏 1 卷'), findsOneWidget);
+      expect(find.text('1 个本机可读'), findsOneWidget);
+
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+      expect(_row('tw-1'), findsOneWidget);
+      expect(_row('jp-1'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-edition-filter-menu')),
+      );
+      await _tap(tester, find.byKey(const ValueKey('series-edition-tag-台版')));
+      await _tap(tester, find.text('应用'));
+      expect(_row('jp-1'), findsNothing);
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-reading')),
+      );
+      expect(_row('jp-1'), findsOneWidget);
+      expect(_row('tw-1'), findsNothing);
+      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+
+      await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
+      expect(opened, [const DocumentId('jp-1')]);
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, const DocumentId('jp-1'));
+      expect(reader.initialPage, 9);
+      expect(
+        catalog.browseDocument(const DocumentId('tw-1'))!.progress!.pageIndex,
+        4,
+      );
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets(
+    'reading chapters keep the chosen edition and jump to its exact file',
+    (tester) async {
+      final opened = <DocumentId>[];
+      await _open(
+        tester,
+        MemoryLibraryCatalog([
+          _entry('tw-1', 1, edition: '台版'),
+          _entry('tw-3', 3, edition: '台版'),
+          _entry('jp-2', 2, edition: '日版'),
+          _entry('jp-3', 3, edition: '日版'),
+        ]),
+        opened,
+      );
+      await Scrollable.ensureVisible(
+        tester.element(_row('tw-3')),
+        alignment: .3,
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(_row('tw-3'));
+      await tester.pumpAndSettle();
+      await _tap(tester, find.text('查看本卷目录…'));
+      expect(opened, [const DocumentId('tw-3')]);
+      expect(find.text('tw-3 章节'), findsOneWidget);
+      await _tap(
+        tester,
+        find.descendant(of: find.byType(CNDialog), matching: find.text('全部卷册')),
+      );
+      expect(opened, [const DocumentId('tw-3'), const DocumentId('tw-1')]);
+      expect(find.text('tw-1 章节'), findsOneWidget);
+      expect(find.text('tw-3 章节'), findsOneWidget);
+      expect(find.text('jp-2 章节'), findsNothing);
+      expect(find.byTooltip('选择目录版别'), findsNothing);
+      await _tap(tester, find.text('tw-3 章节'));
+      expect(opened.last, const DocumentId('tw-3'));
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, const DocumentId('tw-3'));
+      expect(reader.initialPage, 2);
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets(
+    'missing preferred edition falls back without rewriting choice or progress',
+    (tester) async {
+      final entries = [
+        _entry('tw-1', 1, edition: '台版'),
+        _entry('jp-1', 1, edition: '日版', page: 9),
+      ];
+      final catalog = MemoryLibraryCatalog(entries);
+      final opened = <DocumentId>[];
+      final preferences = await _open(tester, catalog, opened);
+      await _chooseEdition(tester, entries, '日版');
+      final saved = {...preferences.value.seriesReadingEditions};
+      catalog.saveDocumentEdition(const DocumentId('jp-1'), '港版');
+      // Simulate the route rebuilding after refreshed catalog metadata arrives.
+      preferences.setTheme(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(_row('tw-1'), findsOneWidget);
+      expect(_row('jp-1'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-reading-edition-fallback')),
+        findsOneWidget,
+      );
+      expect(preferences.value.seriesReadingEditions, saved);
+      expect(
+        catalog.browseDocument(const DocumentId('jp-1'))!.progress!.pageIndex,
+        9,
+      );
+      catalog.saveDocumentEdition(const DocumentId('jp-1'), '日版');
+      preferences.setTheme(ThemeMode.light);
+      await tester.pumpAndSettle();
+      expect(_row('jp-1'), findsOneWidget);
+      expect(_row('tw-1'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-reading-edition-fallback')),
+        findsNothing,
+      );
+      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-reading-edition-menu')),
+      );
+      await _tap(tester, find.text('自动选择（优先台版）'));
+      expect(preferences.value.seriesReadingEditions, isEmpty);
+      expect(_row('tw-1'), findsOneWidget);
+      expect(opened, isEmpty);
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets(
+    'edition menu fits narrow layouts and marks only the selected mode',
+    (tester) async {
+      _viewport(tester, const Size(280, 640));
+      final editions = seriesReadingEditions([
+        _entry('tw', 1, edition: '台版'),
+        _entry('custom', 1, edition: '自定义${'长名称' * 20}'),
+      ]);
+      final selected = editions.last;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: SeriesReadingEditionMenu(
+                editions: editions,
+                selected: selected,
+                preferredKey: null,
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-reading-edition-menu')),
+      );
+      final items = tester.widgetList<CNCheckedMenuItem<String>>(
+        find.byType(CNCheckedMenuItem<String>),
+      );
+      expect(items.where((item) => item.checked).map((item) => item.value), [
+        'automatic',
+      ]);
+      expect(tester.takeException(), isNull);
+      await _unmount(tester);
+    },
+  );
+
+  test(
+    'explicit edition preferences survive restart and unrelated display changes',
+    () {
+      final directory = Directory.systemTemp.createTempSync(
+        'reading-edition-prefs-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/preferences.json');
+      final store = AppPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      store.setSeriesReadingEdition('series-a', '["日版"]');
+      store.setSeriesReadingEdition('series-b', '[]');
+      store.setTheme(ThemeMode.dark);
+      store.setVisibleLibraryColumns(
+        singleBooks: false,
+        columns: {'title'},
+        styles: {},
+      );
+      final reopened = AppPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      expect(reopened.value.seriesReadingEditions, {
+        'series-a': '["日版"]',
+        'series-b': '[]',
+      });
+      var notifications = 0;
+      reopened.addListener(() => notifications++);
+      reopened.setSeriesReadingEdition('series-a', '["日版"]');
+      expect(notifications, 0);
+      reopened.setSeriesReadingEdition('series-a', null);
+      expect(reopened.value.seriesReadingEditions, {'series-b': '[]'});
+      final finalStore = AppPreferencesStore(file: file);
+      addTearDown(finalStore.dispose);
+      expect(finalStore.value.seriesReadingEditions, {'series-b': '[]'});
+    },
+  );
+
+  test(
+    'invalid saved edition choices are ignored without losing valid choices',
+    () {
+      final parsed = AppPreferences.fromJson({
+        'seriesReadingEditions': {
+          'known': '["台版"]',
+          'unknown': '[]',
+          'old': '台版',
+          'object': '{}',
+          'number': '[1]',
+          'blank': '[""]',
+          'spaced': '[ "日版" ]',
+          '': '["台版"]',
+        },
+      });
+      expect(parsed.seriesReadingEditions, {
+        'known': '["台版"]',
+        'unknown': '[]',
+      });
+      expect(
+        () => parsed.seriesReadingEditions['other'] = '[]',
+        throwsUnsupportedError,
+      );
+      expect(
+        AppPreferences.fromJson({
+          'seriesReadingEditions': ['台版'],
+        }).seriesReadingEditions,
+        isEmpty,
+      );
+    },
+  );
+
+  test('failed preference writes preserve the previous selected edition', () {
+    final directory = Directory.systemTemp.createTempSync(
+      'reading-edition-failure-',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/preferences.json');
+    final store = AppPreferencesStore(file: file);
+    addTearDown(store.dispose);
+    store.setSeriesReadingEdition('series', '["日版"]');
+    final saved = file.readAsStringSync();
+    Directory('${file.path}.tmp').createSync();
+    var notifications = 0;
+    store.addListener(() => notifications++);
+    expect(
+      () => store.setSeriesReadingEdition('series', '["台版"]'),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(store.value.seriesReadingEditions, {'series': '["日版"]'});
+    expect(file.readAsStringSync(), saved);
+    expect(notifications, 0);
+  });
+}
+
+const _seriesId = SeriesId('reading-edition-series');
+const _title = '阅读版本测试';
+LibraryEntry _entry(
+  String id,
+  int? number, {
+  required String edition,
+  int? page,
+  int day = 18,
+}) {
+  final documentId = DocumentId(id);
+  return LibraryEntry(
+    series: Series(id: _seriesId, title: _title),
+    publication: Publication(
+      id: PublicationId(number == null ? 'extra' : 'volume-$number'),
+      seriesId: _seriesId,
+      title: number == null ? '番外篇' : '第 $number 卷',
+      number: number,
+      type: number == null ? PublicationType.special : PublicationType.volume,
+    ),
+    document: Document(
+      id: documentId,
+      format: DocumentFormat.cbz,
+      pageCount: 20,
+      fingerprint: 'fixture-$id',
+    ),
+    edition: edition,
+    editionIsManual: true,
+    replica: DocumentReplica(
+      id: DocumentReplicaId('local-$id'),
+      documentId: documentId,
+      sourceId: const SourceId('local'),
+      locator: SourceLocator('fixture/$id.cbz'),
+      kind: DocumentReplicaKind.managedLocal,
+    ),
+    progress: page == null
+        ? null
+        : DocumentProgress(
+            documentId: documentId,
+            pageId: PageId('$id-$page'),
+            pageIndex: page,
+            updatedAt: DateTime.utc(2026, 11, day),
+          ),
+  );
+}
+
+Finder _row(String id) => find.byKey(ValueKey(DocumentId(id)));
+Finder _headerPage(String text) => find.descendant(
+  of: find.byType(SeriesDetailHeader),
+  matching: find.textContaining(text),
+);
+void _viewport(WidgetTester tester, Size size) {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+}
+
+Future<AppPreferencesStore> _open(
+  WidgetTester tester,
+  MemoryLibraryCatalog catalog,
+  List<DocumentId> opened,
+) async {
+  _viewport(tester, const Size(1200, 1000));
+  final preferences = AppPreferencesStore()
+    ..setStartupPage(AppStartupPage.library)
+    ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+  addTearDown(preferences.dispose);
+  await tester.pumpWidget(
+    ComicNotesApp(
+      catalog: catalog,
+      appPreferences: preferences,
+      openDocument: (id) async {
+        opened.add(id);
+        return _Pages(id);
+      },
+    ),
+  );
+  await tester.pumpAndSettle();
+  await _tap(
+    tester,
+    find.byWidgetPredicate(
+      (widget) => widget is CNPosterCard && widget.title == _title,
+    ),
+  );
+  return preferences;
+}
+
+Future<void> _chooseEdition(
+  WidgetTester tester,
+  List<LibraryEntry> entries,
+  String label,
+) async {
+  final key = seriesReadingEditions(
+    entries,
+  ).singleWhere((edition) => edition.label == label).key;
+  await _tap(tester, find.byKey(const ValueKey('series-reading-edition-menu')));
+  await _tap(tester, find.byKey(ValueKey('series-reading-edition-$key')));
+}
+
+Future<void> _tap(WidgetTester tester, Finder finder) async {
+  await Scrollable.ensureVisible(tester.element(finder), alignment: .3);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _unmount(WidgetTester tester) async {
+  expect(tester.takeException(), isNull);
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pumpAndSettle();
+}
+
+class _Pages extends ComicDocument implements ComicInfoDocument {
+  _Pages(this.id);
+  @override
+  final DocumentId id;
+  @override
+  String get fingerprint => 'fixture-${id.value}';
+  @override
+  ComicInfo get embeddedComicInfo => ComicInfo(
+    chapters: [ComicChapter(title: '${id.value} 章节', pageIndex: 2)],
+  );
+  static final _image = Uint8List.fromList(
+    img.encodePng(img.Image(width: 32, height: 48)),
+  );
+  @override
+  late final pages = [
+    for (var i = 0; i < 20; i++)
+      ComicPage(
+        id: PageId('${id.value}-$i'),
+        index: i,
+        name: '$i.png',
+        size: _image.length,
+        locator: SourcePageLocator(
+          entryName: '$i.png',
+          entryOccurrence: 0,
+          archiveOrder: i,
+          uncompressedSize: _image.length,
+          crc32: 0,
+        ),
+      ),
+  ];
+  @override
+  List<DocumentPage> get documentPages => [
+    for (final page in pages)
+      DocumentPage(
+        id: page.id,
+        pageIndex: page.index,
+        sourceName: page.name,
+        locator: page.locator,
+      ),
+  ];
+  @override
+  Future<Uint8List> readPage(int index) async => _image;
+  @override
+  void close() {}
+}

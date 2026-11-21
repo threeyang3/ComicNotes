@@ -1,5 +1,5 @@
 name: comicnotes_editorial_native
-description: On-demand Apple Vision OCR and verified copy-only CBZ editing.
+description: On-demand Apple Vision OCR, system translation and verified copy-only comic editing.
 publish_to: 'none'
 version: 0.1.0
 resolution: workspace
@@ -18,6 +18,15 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  assets:
+    - assets/epub/index.html
+    - assets/epub/reader.js
+    - assets/epub/reader_interactions.js
+    - assets/epub/epub-0.3.93.min.js
+    - assets/epub/EPUBJS-LICENSE.txt
+    - assets/epub/THIRD-PARTY-NOTICES.txt
+    - darwin/Resources/MangaTag-LICENSE.txt
+    - darwin/Resources/MangaTag-NOTICE.txt
   plugin:
     platforms:
       ios:

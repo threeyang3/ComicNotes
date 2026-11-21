@@ -5,6 +5,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'chapter_source_version.dart';
+import 'deferred_remote_companion.dart';
 import 'document_factory.dart';
 import 'remote_document_cache.dart';
 import 'replica_usage.dart';
@@ -173,6 +174,7 @@ class AddRemotePublication {
     Future<void> Function(Document document, Uint8List bytes)? onCoverPrepared,
     ReplicaUsage? usage,
     required CancellationToken cancellation,
+    bool deferCompanion = false,
   }) async {
     final prepared = await _prepare(
       binding: binding,
@@ -186,6 +188,7 @@ class AddRemotePublication {
       usage: usage,
       cancellation: cancellation,
       keepOpen: true,
+      deferCompanion: deferCompanion,
     );
     return (result: prepared.result, document: prepared.document!);
   }
@@ -205,6 +208,7 @@ class AddRemotePublication {
     String? edition,
     bool editionIsManual = false,
     required bool keepOpen,
+    bool deferCompanion = false,
   }) async {
     void check() => binding.check(cancellation);
     check();
@@ -228,7 +232,7 @@ class AddRemotePublication {
       _ => null,
     };
     ({SourceLocator? locator})? locatedCompanion;
-    var chapterVersion = cache == null
+    var chapterVersion = cache == null || deferCompanion
         ? null
         : await _chapterVersion(
             binding,
@@ -288,12 +292,19 @@ class AddRemotePublication {
       late RemoteImport data;
       DocumentChapterCacheEntry? chapterCache;
       Uint8List? preparedCover;
-      late Uint8List first;
+      Uint8List? first;
       try {
         check();
-        first = await document.readPage(0);
-        check();
-        await validateFirstPage(first);
+        final publication = document.epubPublication;
+        if (publication == null) {
+          first = await document.readPage(0);
+          check();
+          await validateFirstPage(first);
+        } else {
+          // Text chapters are XHTML, not image bytes. Validate the first
+          // reading resource through the same bounded manifest-only API.
+          await document.readEpubResource(publication.firstReadingPath);
+        }
         check();
         if (onCoverPrepared != null) {
           try {
@@ -318,7 +329,8 @@ class AddRemotePublication {
           chapterCache = chapters.cache;
           preparedDocument = chapters.document;
           check();
-        } else if (keepOpen || onPreparedMetadata != null) {
+        } else if (!deferCompanion &&
+            (keepOpen || onPreparedMetadata != null)) {
           // PDF and MOBI do not use the chapter cache but can carry MangaTag
           // companions with the same bibliographic fields.
           preparedDocument = await attachRemoteMangaTagSidecar(
@@ -453,6 +465,40 @@ class AddRemotePublication {
       }
       ComicDocument reading = _PreparedRemoteDocument(preparedDocument, first);
       final source = binding.source;
+      if (deferCompanion && source is SiblingStorageSource) {
+        reading = DeferredRemoteCompanion(
+          reading,
+          registry: binding.registry,
+          source: source,
+          locator: entry.locator,
+          format: format,
+          verifiedStat: after,
+          cancellation: cancellation,
+          isCurrent: () {
+            final current = catalog.findRemote(source.id, entry.locator);
+            return current?.document.id == document.id &&
+                current?.document.fingerprint == document.fingerprint &&
+                current?.replica?.id == replica.id;
+          },
+          onMetadata: (info, sourceVersion) {
+            if (sourceVersion != null && info.chapters.isNotEmpty) {
+              cache?.saveChapterCache(
+                document.id,
+                DocumentChapterCacheEntry(
+                  sourceVersion: sourceVersion,
+                  fingerprint: document.fingerprint,
+                  pageCount: document.pageCount,
+                  chapters: [
+                    for (final chapter in info.chapters)
+                      (title: chapter.title, pageIndex: chapter.pageIndex),
+                  ],
+                ),
+              );
+            }
+            onPreparedMetadata?.call(document.id, document.fingerprint, info);
+          },
+        );
+      }
       if (source is SessionBoundSource) {
         reading = SessionDocument(
           reading,
@@ -553,7 +599,12 @@ class AddRemotePublication {
 /// Transfers the validated first page once, without retaining another page
 /// cache. SessionDocument wraps this so even the seed cannot bypass sign-out.
 final class _PreparedRemoteDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads {
   _PreparedRemoteDocument(this.inner, this._firstPage);
 
   final ComicDocument inner;
@@ -576,20 +627,39 @@ final class _PreparedRemoteDocument extends ComicDocument
   ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
+  @override
+  EpubPublication? get epubPublication => inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) {
+    _checkOpen();
+    return inner.readEpubResource(path);
+  }
 
   void _checkOpen() {
     if (_closing != null) throw StateError('Document is closed');
   }
 
   @override
-  Future<Uint8List> readPage(int index) async {
+  CancellableComicPageRead? get cancellablePageRead =>
+      inner.cancellablePageRead == null ? null : _readPage;
+
+  @override
+  Future<Uint8List> readPage(int index) => _readPage(index, null);
+
+  Future<Uint8List> _readPage(
+    int index,
+    CancellationToken? cancellation,
+  ) async {
     _checkOpen();
+    cancellation?.throwIfCancelled();
     if (index == 0 && _firstPage != null) {
       final bytes = _firstPage!;
       _firstPage = null;
       return bytes;
     }
-    return inner.readPage(index);
+    return cancellation == null
+        ? inner.readPage(index)
+        : inner.cancellablePageRead!(index, cancellation);
   }
 
   @override
@@ -597,6 +667,9 @@ final class _PreparedRemoteDocument extends ComicDocument
     _checkOpen();
     return inner.coverBytes();
   }
+
+  @override
+  void stopPendingReads() => inner.stopPendingReads();
 
   @override
   Future<void> close() => _closing ??= _close();

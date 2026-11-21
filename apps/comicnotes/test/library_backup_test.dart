@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show Rect;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -7,6 +8,11 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reader/epub_reader_state.dart';
+import 'package:comicnotes/features/light_novel/light_novel_store.dart';
+import 'package:comicnotes/features/library/series_background_store.dart';
+import 'package:comicnotes/features/library/series_background_selection.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
 import 'package:crypto/crypto.dart';
 
@@ -136,6 +142,58 @@ void main() {
 ''');
     return backup;
   }
+
+  test(
+    'backup omits offline staging while preserving completed objects',
+    () async {
+      const transfer = '00000000-0000-4000-8000-000000000001';
+      final temporary = <String, String>{
+        'offline/staging/$transfer.part': 'incomplete download',
+        'offline/staging/$transfer.resume.json': '{"written":19}',
+        'offline/staging/$transfer.resume.tmp': '{"written":20}',
+      };
+      const completed = 'offline/objects/$transfer.cbz';
+      for (final entry in {
+        ...temporary,
+        completed: 'completed offline comic',
+      }.entries) {
+        final file = File('${data.path}/${entry.key}');
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(entry.value);
+      }
+
+      final backup = await service.create(destination.path);
+      final manifest = await service.inspect(backup);
+      final files = manifest['files'] as Map<String, String>;
+      expect(files.keys, contains(completed));
+      expect(
+        files.keys.where((name) => name.startsWith('offline/staging/')),
+        isEmpty,
+      );
+      expect(Directory('$backup/offline/staging').existsSync(), isFalse);
+      expect(
+        File('$backup/$completed').readAsStringSync(),
+        'completed offline comic',
+      );
+      for (final entry in temporary.entries) {
+        expect(
+          File('${data.path}/${entry.key}').readAsStringSync(),
+          entry.value,
+        );
+      }
+      expectLiveLibraryUnchanged();
+
+      await service.prepareRestore(backup);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      expect(
+        File('${data.path}/$completed').readAsStringSync(),
+        'completed offline comic',
+      );
+      expect(Directory('${data.path}/offline/staging').existsSync(), isFalse);
+    },
+  );
 
   test(
     'a v1 backup with the original schema v7 restores and migrates',
@@ -272,6 +330,316 @@ void main() {
       expect(await service.applyPendingRestore(), isNull);
     },
   );
+  test(
+    'personal restore rotates only staged writer and omits disposable text index',
+    () async {
+      void register(SqlitePersonalDataStore journal) => journal.registerKind(
+        'vocabulary',
+        validate: (_, _) {},
+        project: (_, _) {},
+      );
+      final journal = SqlitePersonalDataStore(database);
+      register(journal);
+      journal.write('vocabulary', 'saved-word', {'text': '备份时的人工稿'});
+      final oldWriter = journal.writerId;
+      File(
+        '${data.path}/content-search.sqlite',
+      ).writeAsStringSync('disposable index');
+      File(
+        '${data.path}/content-search.sqlite-wal',
+      ).writeAsStringSync('disposable wal');
+      final backup = await service.create(destination.path);
+      expect(File('$backup/content-search.sqlite').existsSync(), isFalse);
+      expect(File('$backup/content-search.sqlite-wal').existsSync(), isFalse);
+      final originalBytes = File('$backup/comicnotes.sqlite').readAsBytesSync();
+      for (var i = 0; i < 8; i++) {
+        journal.write('vocabulary', 'saved-word', {'text': '已发布稿 $i'});
+      }
+      final published = journal.allVersions();
+      await service.prepareRestore(backup);
+      expect(
+        File('$backup/comicnotes.sqlite').readAsBytesSync(),
+        originalBytes,
+      );
+      expect(journal.writerId, oldWriter);
+      expect(
+        journal.selected('vocabulary', 'saved-word')!.value!['text'],
+        '已发布稿 7',
+      );
+      await journal.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = SqlitePersonalDataStore(database);
+      try {
+        register(restored);
+        expect(restored.writerId, isNot(oldWriter));
+        restored.write('vocabulary', 'saved-word', {'text': '恢复后人工稿'});
+        restored.merge(published);
+        expect(
+          restored.conflicts().single.map((row) => row.value!['text']).toSet(),
+          {'已发布稿 7', '恢复后人工稿'},
+        );
+        expect(
+          File('${data.path}/content-search.sqlite').existsSync(),
+          isFalse,
+        );
+      } finally {
+        await restored.dispose();
+      }
+    },
+  );
+
+  test(
+    'restoring an older snapshot rotates reading writers without modifying source backup',
+    () async {
+      final prefsFile = File('${data.path}/reader-preferences.json');
+      final notesFile = File('${data.path}/${LightNovelStore.fileName}');
+      final preferences = ReaderPreferencesStore(file: prefsFile);
+      final novels = LightNovelStore(file: notesFile)..install();
+      final fingerprint = 'epub-text-v1:${'a' * 64}';
+      const location = EpubReaderLocation(
+        cfi: 'epubcfi(/6/2!/4/2/1:12)',
+        href: 'first.xhtml',
+        spineIndex: 0,
+      );
+      final mark = preferences.epub.addBookmark(
+        'novel',
+        fingerprint,
+        location: location,
+        title: 'backup title',
+      );
+      final note = novels.addNote(
+        seriesId: const SeriesId('novel-series'),
+        publicationId: const PublicationId('novel-publication'),
+        anchor: LightNovelTextAnchor(
+          documentId: const DocumentId('novel'),
+          fingerprint: fingerprint,
+          cfi: location.cfi,
+          href: location.href,
+          quote: 'Fixture',
+        ),
+        kind: LightNovelNoteKind.note,
+        body: 'backup note',
+      );
+      final backup = await service.create(destination.path);
+      final backupPreferences = File(
+        '$backup/reader-preferences.json',
+      ).readAsStringSync();
+      final backupNotes = File(
+        '$backup/${LightNovelStore.fileName}',
+      ).readAsStringSync();
+      for (var index = 0; index < 8; index++) {
+        preferences.epub.renameBookmark(
+          'novel',
+          fingerprint,
+          mark.id,
+          'published title $index',
+        );
+        novels.updateNote(note.id, body: 'published note $index');
+      }
+      final publishedMarks = preferences.epub.syncVersions.toList();
+      final publishedNotes = novels.syncVersions.toList();
+      await service.prepareRestore(backup);
+      // Preparation validates the original bytes, then hashes only its rotated
+      // staging copy. It never changes the backup or the current live files.
+      expect(
+        File('$backup/reader-preferences.json').readAsStringSync(),
+        backupPreferences,
+      );
+      expect(
+        File('$backup/${LightNovelStore.fileName}').readAsStringSync(),
+        backupNotes,
+      );
+      expect(
+        preferences.epub.bookmarksFor('novel', fingerprint).single.title,
+        'published title 7',
+      );
+      preferences.dispose();
+      novels.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restoredPreferences = ReaderPreferencesStore(file: prefsFile);
+      final restoredNotes = LightNovelStore(file: notesFile);
+      try {
+        final newWriter =
+            ((restoredPreferences.epub.toJson()['readingSync'])
+                as Map)['deviceId'];
+        final priorWriter =
+            ((jsonDecode(backupPreferences)['epub']['readingSync'])
+                as Map)['deviceId'];
+        expect(newWriter, isNot(priorWriter));
+        for (var index = 0; index < 3; index++) {
+          restoredPreferences.epub.renameBookmark(
+            'novel',
+            fingerprint,
+            mark.id,
+            'restored title $index',
+          );
+          restoredNotes.updateNote(note.id, body: 'restored note $index');
+        }
+        restoredPreferences.epub.mergeSyncVersions(publishedMarks);
+        restoredNotes.mergeSyncVersions(publishedNotes);
+        expect(
+          restoredPreferences.epub.syncConflicts.single
+              .map((row) => row.value!['title'])
+              .toSet(),
+          {'published title 7', 'restored title 2'},
+        );
+        expect(
+          restoredNotes.syncConflicts.single
+              .map((row) => row.value!['body'])
+              .toSet(),
+          {'published note 7', 'restored note 2'},
+        );
+        final reopened = ReaderPreferencesStore(file: prefsFile);
+        try {
+          expect(
+            (reopened.epub.toJson()['readingSync'] as Map)['deviceId'],
+            newWriter,
+          );
+        } finally {
+          reopened.dispose();
+        }
+        expect(service.hasPendingRestore, isFalse);
+      } finally {
+        restoredPreferences.dispose();
+        restoredNotes.dispose();
+      }
+    },
+  );
+
+  test(
+    'full backup restores SQLite EPUB position changes and rotates the writer',
+    () async {
+      final file = File('${data.path}/reader-preferences.json');
+      final preferences = ReaderPreferencesStore(
+        file: file,
+        database: database,
+      );
+      const first = EpubReaderLocation(href: 'first.xhtml', spineIndex: 0);
+      const saved = EpubReaderLocation(
+        href: 'second.xhtml',
+        spineIndex: 1,
+        page: 3,
+        pageCount: 8,
+      );
+      const later = EpubReaderLocation(href: 'third.xhtml', spineIndex: 2);
+      preferences.epub.saveLocation('novel', 'version', first);
+      final bookmark = preferences.epub.addBookmark(
+        'novel',
+        'version',
+        location: first,
+      );
+      preferences.epub.saveLocation('novel', 'version', saved);
+      final originalWriter =
+          (preferences.epub.toJson()['readingSync'] as Map)['deviceId'];
+      final originalClocks = preferences.epub.syncVersions
+          .map((row) => row.key)
+          .toList();
+      final archive = await service.create(destination.path);
+      preferences.epub.saveLocation('novel', 'version', later);
+      final published = preferences.epub.syncVersions.toList();
+      await service.prepareRestore(archive);
+      expect(preferences.epub.locationFor('novel', 'version'), later);
+      preferences.dispose();
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = ReaderPreferencesStore(file: file, database: database);
+      addTearDown(restored.dispose);
+      expect(restored.epub.locationFor('novel', 'version'), saved);
+      expect(
+        restored.epub.bookmarksFor('novel', 'version').single.id,
+        bookmark.id,
+      );
+      expect(restored.epub.syncVersions.map((row) => row.key), originalClocks);
+      expect(
+        (restored.epub.toJson()['readingSync'] as Map)['deviceId'],
+        isNot(originalWriter),
+      );
+      restored.epub.saveLocation('novel', 'version', first);
+      expect(() => restored.epub.mergeSyncVersions(published), returnsNormally);
+    },
+  );
+
+  test(
+    'full backup restores optional novel editions, notes and disabled state',
+    () async {
+      final file = File('${data.path}/${LightNovelStore.fileName}');
+      final novels = LightNovelStore(file: file)..install();
+      const seriesId = SeriesId('wanted-series');
+      const publicationId = PublicationId('publication');
+      const documentId = DocumentId('doc');
+      novels.classifySeries(seriesId);
+      novels.saveEdition(
+        const LightNovelEdition(
+          seriesId: seriesId,
+          publicationId: publicationId,
+          documentId: documentId,
+          language: 'zh-Hans',
+          kind: LightNovelEditionKind.fanTranslation,
+          translator: '测试译组',
+          extras: '电子特典',
+        ),
+      );
+      final note = novels.addNote(
+        seriesId: seriesId,
+        publicationId: publicationId,
+        anchor: const LightNovelTextAnchor(
+          documentId: documentId,
+          fingerprint: 'epub-text-v1:backup',
+          href: 'OPS/chapter.xhtml',
+          cfi: 'epubcfi(/6/2!/4/2,/1:0,/1:8)',
+          quote: '备份中的合成原文',
+        ),
+        kind: LightNovelNoteKind.note,
+        body: '恢复后应保留的文字笔记',
+        tags: const ['伏笔'],
+      );
+      novels.disable();
+      final saved = novels.toJson();
+      novels.dispose();
+      final backup = await service.create(destination.path);
+      final manifest =
+          jsonDecode(File('$backup/backup.json').readAsStringSync()) as Map;
+      expect(
+        (manifest['files'] as Map).containsKey(LightNovelStore.fileName),
+        isTrue,
+      );
+      file.writeAsStringSync('{}');
+      await service.prepareRestore(backup);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = LightNovelStore(file: file);
+      try {
+        final restoredJson = restored.toJson();
+        expect(
+          {...restoredJson}..remove('readingSync'),
+          {...saved}..remove('readingSync'),
+        );
+        expect(
+          (restoredJson['readingSync'] as Map)['records'],
+          (saved['readingSync'] as Map)['records'],
+        );
+        expect(
+          (restoredJson['readingSync'] as Map)['deviceId'],
+          isNot((saved['readingSync'] as Map)['deviceId']),
+        );
+        expect(restored.enabled, isFalse);
+        expect(restored.installed, isTrue);
+        restored.enable();
+        expect(restored.editionFor(documentId)?.translator, '测试译组');
+        expect(restored.noteFor(note.id)?.anchor.quote, '备份中的合成原文');
+        expect(restored.noteFor(note.id)?.body, '恢复后应保留的文字笔记');
+      } finally {
+        restored.dispose();
+      }
+    },
+  );
+
   test('tampered backup is rejected before live data is touched', () async {
     final backup = await service.create(destination.path);
     File('$backup/documents/book.cbz').writeAsStringSync('tampered');
@@ -285,6 +653,271 @@ void main() {
       isFalse,
     );
   });
+
+  test('custom series backgrounds survive backup and startup restore', () async {
+    const seriesId = SeriesId('wanted-series');
+    const assetName = '00000000-0000-4000-8000-000000000001.png';
+    final key = sha256.convert(utf8.encode(seriesId.value)).toString();
+    final relative = 'series_backgrounds/$key';
+    final directory = Directory('${data.path}/$relative')
+      ..createSync(recursive: true);
+    final bytes = base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=',
+    );
+    final asset = File('${directory.path}/$assetName')..writeAsBytesSync(bytes);
+    final manifest = File('${directory.path}/background.json')
+      ..writeAsStringSync(jsonEncode({'version': 1, 'asset': assetName}));
+    File('${asset.path}.pending').writeAsStringSync('partial image');
+    File(
+      '${manifest.path}.${assetName.substring(0, assetName.length - 4)}.pending',
+    ).writeAsStringSync('partial setting');
+    File(
+      '${directory.path}/00000000-0000-4000-8000-000000000002.png',
+    ).writeAsStringSync('unused previous image');
+
+    final backup = await service.create(destination.path);
+    final description = await service.inspect(backup);
+    final files = description['files'] as Map<String, String>;
+    expect(
+      files.keys,
+      containsAll(['$relative/background.json', '$relative/$assetName']),
+    );
+    expect(files.keys.where((name) => name.endsWith('.pending')), isEmpty);
+    await service.prepareRestore(backup);
+    directory.deleteSync(recursive: true);
+    database.dispose();
+    await service.applyPendingRestore();
+    database = sqlite3.open('${data.path}/comicnotes.sqlite');
+    final restored = SeriesBackgroundStore(data);
+    try {
+      expect(await restored.load(seriesId), asset.uri);
+      expect(await asset.readAsBytes(), bytes);
+    } finally {
+      await restored.dispose();
+    }
+    expect(
+      files.keys.where((name) => name.startsWith('series_backgrounds/')),
+      hasLength(2),
+    );
+  });
+
+  test(
+    'background framing, source and image-free gradient survive restore',
+    () async {
+      const imageId = SeriesId('wanted-series');
+      const gradientId = SeriesId('gradient-series');
+      const assetName = '00000000-0000-4000-8000-000000000003.png';
+      final key = sha256.convert(utf8.encode(imageId.value)).toString();
+      final relative = 'series_backgrounds/$key';
+      final directory = Directory('${data.path}/$relative')
+        ..createSync(recursive: true);
+      final asset = File('${directory.path}/$assetName')
+        ..writeAsBytesSync(
+          base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=',
+          ),
+        );
+      const settings = SeriesBackgroundSettings(
+        fit: SeriesBackgroundFit.contain,
+        focalX: .4,
+        focalY: -1,
+        cropRect: Rect.fromLTRB(.1, .2, .9, .7),
+      );
+      final source = SeriesBackgroundSource(
+        provider: 'Kitsu',
+        title: 'Example manga',
+        itemId: '38',
+        pageUri: Uri.parse('https://kitsu.app/manga/38'),
+        imageUri: Uri.parse(
+          'https://media.kitsu.app/manga/38/cover_image/small.png',
+        ),
+      );
+      File('${directory.path}/background.json').writeAsStringSync(
+        jsonEncode({
+          'version': 2,
+          'mode': 'image',
+          'asset': assetName,
+          'settings': settings.toJson(),
+          'source': source.toJson(),
+        }),
+      );
+      final store = SeriesBackgroundStore(data);
+      try {
+        await store.useGradient(gradientId);
+      } finally {
+        await store.dispose();
+      }
+      final gradientKey = sha256
+          .convert(utf8.encode(gradientId.value))
+          .toString();
+      // Neither stale artwork nor a pending selection belongs in the snapshot.
+      File(
+        '${data.path}/series_backgrounds/$gradientKey/$assetName',
+      ).writeAsStringSync('unused image');
+      File(
+        '${directory.path}/background.json.pending',
+      ).writeAsStringSync('pending');
+
+      final backup = await service.create(destination.path);
+      final description = await service.inspect(backup);
+      final files = description['files'] as Map<String, String>;
+      expect(
+        files.keys.where((name) => name.startsWith('series_backgrounds/')),
+        unorderedEquals([
+          '$relative/background.json',
+          '$relative/$assetName',
+          'series_backgrounds/$gradientKey/background.json',
+        ]),
+      );
+      await service.prepareRestore(backup);
+      Directory('${data.path}/series_backgrounds').deleteSync(recursive: true);
+      database.dispose();
+      await service.applyPendingRestore();
+      database = sqlite3.open('${data.path}/comicnotes.sqlite');
+      final restored = SeriesBackgroundStore(data);
+      try {
+        expect(
+          await restored.loadSelection(imageId),
+          SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.image,
+            uri: asset.uri,
+            settings: settings,
+            source: source,
+          ),
+        );
+        expect(
+          await restored.loadSelection(gradientId),
+          const SeriesBackgroundSelection(mode: SeriesBackgroundMode.gradient),
+        );
+        expect(await restored.load(gradientId), isNull);
+      } finally {
+        await restored.dispose();
+      }
+    },
+  );
+
+  test(
+    'backup exports only validated background attribution and settings',
+    () async {
+      const assetName = '00000000-0000-4000-8000-000000000004.png';
+      final key = sha256.convert(utf8.encode('wanted-series')).toString();
+      final relative = 'series_backgrounds/$key';
+      final directory = Directory('${data.path}/$relative')
+        ..createSync(recursive: true);
+      File('${directory.path}/$assetName').writeAsStringSync('managed image');
+      File('${directory.path}/background.json').writeAsStringSync(
+        jsonEncode({
+          'version': 2,
+          'mode': 'image',
+          'asset': assetName,
+          'settings': {'fit': 'cover', 'focalX': 999, 'focalY': -999},
+          'source': {
+            'provider': 'Example',
+            'title': 'Image',
+            'imageUri': 'https://example.org/image.png?token=private',
+          },
+          'debugToken': 'private',
+        }),
+      );
+      final backup = await service.create(destination.path);
+      final exported = await File(
+        '$backup/$relative/background.json',
+      ).readAsString();
+      expect(exported, isNot(contains('private')));
+      final parsed = jsonDecode(exported) as Map<String, dynamic>;
+      expect(parsed.containsKey('source'), isFalse);
+      expect(parsed.containsKey('debugToken'), isFalse);
+      expect(parsed['settings'], {
+        'fit': 'cover',
+        'focalX': 1.0,
+        'focalY': -1.0,
+      });
+      final description = await service.inspect(backup);
+      expect(
+        (description['files'] as Map<String, String>).keys,
+        contains('$relative/$assetName'),
+      );
+      expectLiveLibraryUnchanged();
+    },
+  );
+
+  test('background assets cannot copy an external symbolic link', () async {
+    final key = sha256.convert(utf8.encode('wanted-series')).toString();
+    final directory = Directory('${data.path}/series_backgrounds/$key')
+      ..createSync(recursive: true);
+    final outside = File('${root.path}/outside.png')
+      ..writeAsStringSync('outside image');
+    Link(
+      '${directory.path}/00000000-0000-4000-8000-000000000001.png',
+    ).createSync(outside.path);
+    File('${directory.path}/background.json').writeAsStringSync(
+      jsonEncode({
+        'version': 1,
+        'asset': '00000000-0000-4000-8000-000000000001.png',
+      }),
+    );
+    await expectLater(service.create(destination.path), throwsStateError);
+    expect(destination.listSync(), isEmpty);
+    expect(outside.readAsStringSync(), 'outside image');
+    expectLiveLibraryUnchanged();
+  });
+
+  for (final broken in [
+    'missing image',
+    'invalid settings',
+    'invalid UTF-8 settings',
+  ]) {
+    test(
+      'optional background $broken does not prevent a library backup',
+      () async {
+        final key = sha256.convert(utf8.encode('wanted-series')).toString();
+        final directory = Directory('${data.path}/series_backgrounds/$key')
+          ..createSync(recursive: true);
+        final selection = File('${directory.path}/background.json');
+        if (broken == 'invalid UTF-8 settings') {
+          selection.writeAsBytesSync([0xff, 0xfe, 0x7b]);
+        } else {
+          selection.writeAsStringSync(
+            broken == 'missing image'
+                ? jsonEncode({
+                    'version': 1,
+                    'asset': '00000000-0000-4000-8000-000000000001.png',
+                  })
+                : '{invalid',
+          );
+        }
+        final backup = await service.create(destination.path);
+        final manifest = await service.inspect(backup);
+        expect(
+          (manifest['files'] as Map<String, String>).keys.where(
+            (name) => name.startsWith('series_backgrounds/'),
+          ),
+          isEmpty,
+        );
+        expectLiveLibraryUnchanged();
+      },
+    );
+  }
+
+  for (final unsupported in ['background.json.pending', 'unmanaged.txt']) {
+    test('restore rejects uncommitted background path $unsupported', () async {
+      final backup = await service.create(destination.path);
+      final key = sha256.convert(utf8.encode('wanted-series')).toString();
+      final relative = 'series_backgrounds/$key/$unsupported';
+      final addition = File('$backup/$relative');
+      addition.parent.createSync(recursive: true);
+      addition.writeAsStringSync('unexpected file');
+      final manifestFile = File('$backup/backup.json');
+      final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+      (manifest['files'] as Map)[relative] = sha256
+          .convert(addition.readAsBytesSync())
+          .toString();
+      manifestFile.writeAsStringSync(jsonEncode(manifest));
+      await expectLater(service.prepareRestore(backup), throwsFormatException);
+      expect(service.hasPendingRestore, isFalse);
+      expectLiveLibraryUnchanged();
+    });
+  }
 
   test(
     'full backup restores sync identity and only the Agent enable flag',

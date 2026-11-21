@@ -10,6 +10,7 @@ import 'shortcut_recorder.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
 import 'settings_previews.dart';
+import 'settings_reference_page.dart';
 import 'settings_status.dart';
 import 'settings_status_card.dart';
 
@@ -28,8 +29,12 @@ class SettingsPage extends StatefulWidget {
     required this.appPreferences,
     required this.readerPreferences,
     this.pageTools,
+    this.showHeading = true,
     this.onAccounts,
     this.onBangumi,
+    this.onDeepLSettings,
+    this.onAiTranslationSettings,
+    this.onOpdsConnections,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -37,9 +42,13 @@ class SettingsPage extends StatefulWidget {
     this.onAgentSettings,
     this.onLocalStorage,
     this.onLibraryFolders,
+    this.onLightNovelModule,
     this.onFileAssociations,
     this.onBackup,
     this.onNotes,
+    this.onThirdPartyLicenses,
+    this.onUserGuide,
+    this.onGuideWebsite,
     this.readStatuses,
     this.statusChanges,
     this.initialCategory = SettingsCategory.general,
@@ -47,6 +56,7 @@ class SettingsPage extends StatefulWidget {
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final LibraryPageToolsBuilder? pageTools;
+  final bool showHeading;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
@@ -54,6 +64,11 @@ class SettingsPage extends StatefulWidget {
       onAgentSettings,
       onLocalStorage;
   final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
+  final VoidCallback? onDeepLSettings,
+      onAiTranslationSettings,
+      onOpdsConnections;
+  final VoidCallback? onLightNovelModule;
+  final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
   final SettingsCategory initialCategory;
@@ -77,6 +92,9 @@ class _SettingsPageState extends State<SettingsPage>
   Map<String, VoidCallback?> get actions => {
     'accounts': widget.onAccounts,
     'bangumi': widget.onBangumi,
+    'deeplSettings': widget.onDeepLSettings,
+    'aiTranslationSettings': widget.onAiTranslationSettings,
+    'opdsConnections': widget.onOpdsConnections,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
@@ -84,9 +102,13 @@ class _SettingsPageState extends State<SettingsPage>
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
     'libraryFolders': widget.onLibraryFolders,
+    'lightNovelModule': widget.onLightNovelModule,
     'fileAssociations': widget.onFileAssociations,
     'backup': widget.onBackup,
     'notes': widget.onNotes,
+    'thirdPartyLicenses': widget.onThirdPartyLicenses,
+    'userGuide': widget.onUserGuide,
+    'guideWebsite': widget.onGuideWebsite,
   };
 
   @override
@@ -184,13 +206,9 @@ class _SettingsPageState extends State<SettingsPage>
               ? Theme.of(context).textTheme.headlineSmall
               : Theme.of(context).textTheme.headlineMedium,
         );
+        final inset = settingsHorizontalInset(bounds.maxWidth);
         return Padding(
-          padding: EdgeInsets.fromLTRB(
-            compact ? 12 : 24,
-            iPad ? 12 : 20,
-            compact ? 12 : 24,
-            0,
-          ),
+          padding: EdgeInsets.fromLTRB(inset, iPad ? 12 : 20, inset, 0),
           child: Align(
             alignment: iPad ? Alignment.topCenter : Alignment.topLeft,
             child: ConstrainedBox(
@@ -200,7 +218,7 @@ class _SettingsPageState extends State<SettingsPage>
                 children: [
                   if (widget.pageTools case final buildTools?)
                     LibraryPageHeading(heading: heading, buildTools: buildTools)
-                  else
+                  else if (widget.showHeading)
                     heading,
                   if (!iPad) ...[
                     const SizedBox(height: 4),
@@ -210,27 +228,12 @@ class _SettingsPageState extends State<SettingsPage>
                     ),
                   ],
                   SizedBox(height: iPad ? 10 : 14),
-                  TextField(
+                  SettingsSearchField(
                     controller: _search,
-                    key: const ValueKey('settings-search'),
+                    fieldKey: const ValueKey('settings-search'),
                     onChanged: (_) => setState(() {}),
-                    decoration: InputDecoration(
-                      hintText: '搜索设置',
-                      prefixIcon: iPad
-                          ? const Icon(Icons.search, size: 19)
-                          : const Icon(Icons.search),
-                      isDense: true,
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(iPad ? 10 : 4),
-                      ),
-                      suffixIcon: query.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '清除设置搜索',
-                              icon: const Icon(Icons.close),
-                              onPressed: () => setState(_search.clear),
-                            ),
-                    ),
+                    hint: '搜索设置',
+                    clearLabel: '清除设置搜索',
                   ),
                   SizedBox(height: iPad ? 6 : 10),
                   TabBar(
@@ -640,6 +643,7 @@ class _SettingsPageState extends State<SettingsPage>
     SettingsCategory.accounts => Icons.person_outline,
     SettingsCategory.data => Icons.storage_outlined,
     SettingsCategory.shortcuts => Icons.keyboard_outlined,
+    SettingsCategory.help => Icons.help_outline,
   };
   IconData _symbol(String symbol) => switch (symbol) {
     'cloud' || 'icloud' => Icons.cloud_outlined,
@@ -662,6 +666,7 @@ class _SettingsPageState extends State<SettingsPage>
     'arrow.triangle.2.circlepath' => Icons.sync,
     'arrow.clockwise' => Icons.refresh,
     'book' || 'book.closed' => Icons.menu_book_outlined,
+    'arrow.up.right.square' => Icons.open_in_new,
     _ => Icons.tune,
   };
   String _legacyKey(String id) =>
@@ -672,6 +677,7 @@ class _SettingsPageState extends State<SettingsPage>
         'showHomeComicTitles': 'home-comic-titles',
         'homeProgressStyle': 'home-progress-style',
         'seriesVolumeCountMode': 'series-volume-count-mode',
+        'seriesDetailStyle': 'series-detail-style',
         'seriesVolumesPerPage': 'series-page-size',
         'seriesVolumeLayout': 'series-volume-layout',
         'seriesDescriptionPosition': 'series-description-position',

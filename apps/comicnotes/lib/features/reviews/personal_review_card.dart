@@ -44,6 +44,37 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
     }
   }
 
+  Future<void> _showConflicts() async {
+    final target = widget.target;
+    final store = widget.store;
+    final conflict = store.conflictFor(target);
+    if (conflict == null) return;
+    final selected = await _chooseReviewConflict(context, conflict);
+    if (selected == null ||
+        !mounted ||
+        widget.target != target ||
+        widget.store != store) {
+      return;
+    }
+    try {
+      store.resolveConflict(
+        target,
+        selected.key,
+        expectedToken: conflict.token,
+      );
+      setState(() => _message = '已保存选择，其他设备同步后也会采用此评价。');
+      widget.onChanged?.call();
+    } catch (error) {
+      setState(() => _message = _reviewError(error));
+      if (widget.compact) {
+        cnShowNotice(
+          context,
+          CNNotice(title: _reviewError(error), kind: CNNoticeKind.warning),
+        );
+      }
+    }
+  }
+
   Future<void> _showSources() => showDialog<void>(
     context: context,
     builder: (dialogContext) => CNDialog(
@@ -110,6 +141,13 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                 onPressed: _showSources,
                 style: CNCompactWindowToolbar.buttonStyle(context),
                 icon: const Icon(CupertinoIcons.cloud_download, size: 16),
+              ),
+            if (widget.store.conflictFor(widget.target) != null)
+              IconButton(
+                tooltip: '核对评价冲突',
+                onPressed: _showConflicts,
+                style: CNCompactWindowToolbar.buttonStyle(context),
+                icon: const Icon(Icons.compare_arrows_rounded, size: 16),
               ),
           ],
         ),
@@ -307,6 +345,13 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                     icon: const Icon(Icons.rate_review_outlined, size: 18),
                     label: Text(hasReview ? '编辑我的评价' : '写评价'),
                   ),
+                  if (widget.store.conflictFor(widget.target)
+                      case final conflict?)
+                    TextButton.icon(
+                      onPressed: _showConflicts,
+                      icon: const Icon(Icons.compare_arrows_rounded, size: 18),
+                      label: Text('核对评价冲突（${conflict.candidates.length}）'),
+                    ),
                   if (widget.loadBangumi != null)
                     TextButton.icon(
                       onPressed: _loading ? null : _loadBangumi,
@@ -373,6 +418,98 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
     },
   );
 }
+
+Future<PersonalReviewConflictCandidate?> _chooseReviewConflict(
+  BuildContext context,
+  PersonalReviewConflict conflict,
+) async {
+  const help = '各设备的评价和清除状态均已保留。核对完整内容后选择要继续使用的版本；稍后处理会保留全部候选。';
+  if (CNNativeForms.available) {
+    late final CNNativePanel panel;
+    panel = CNNativePanel(
+      title: '评价同步冲突',
+      items: [
+        {'label': help},
+        for (var index = 0; index < conflict.candidates.length; index++) ...[
+          {'type': 'heading', 'label': '候选 ${index + 1}'},
+          {'label': _reviewConflictDetails(conflict.candidates[index])},
+          {
+            'type': 'button',
+            'id': conflict.candidates[index].key,
+            'label': conflict.candidates[index].deleted ? '保留清除状态' : '保留这个评价',
+          },
+        ],
+      ],
+      onAction: (id, _) => panel.close(id),
+    );
+    final key = await panel.show();
+    return conflict.candidates.where((row) => row.key == key).firstOrNull;
+  }
+  if (!context.mounted) return null;
+  return showDialog<PersonalReviewConflictCandidate>(
+    context: context,
+    builder: (dialogContext) => CNDialog(
+      title: const Text('评价同步冲突'),
+      content: SizedBox(
+        width: 560,
+        height: 420,
+        child: ListView(
+          children: [
+            const Text(help),
+            for (var index = 0; index < conflict.candidates.length; index++)
+              Padding(
+                padding: const EdgeInsets.only(top: 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '候选 ${index + 1}',
+                      style: Theme.of(dialogContext).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    SelectableText(
+                      _reviewConflictDetails(conflict.candidates[index]),
+                    ),
+                    TextButton(
+                      key: ValueKey(
+                        'review-conflict-${conflict.candidates[index].key}',
+                      ),
+                      onPressed: () => Navigator.pop(
+                        dialogContext,
+                        conflict.candidates[index],
+                      ),
+                      child: Text(
+                        conflict.candidates[index].deleted
+                            ? '保留清除状态'
+                            : '保留这个评价',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('稍后处理'),
+        ),
+      ],
+    ),
+  );
+}
+
+String _reviewConflictDetails(PersonalReviewConflictCandidate row) => [
+  if (row.updatedAt.millisecondsSinceEpoch != 0)
+    row.updatedAt.toLocal().toString(),
+  if (row.deleted)
+    '此版本已清除评价。'
+  else ...[
+    personalRatingLabel(row.rating),
+    row.comment.isEmpty ? '短评为空' : row.comment,
+  ],
+].join('\n\n');
 
 Widget _snapshotText(ReviewSourceSnapshot snapshot, {int? maxLines}) => Text(
   snapshot.deleted

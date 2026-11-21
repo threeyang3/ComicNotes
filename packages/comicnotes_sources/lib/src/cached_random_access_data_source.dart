@@ -136,7 +136,12 @@ final class CachedRandomAccessDataSource
     if (offset < 0 || maxLength < 0) {
       throw RangeError('Negative read range: offset=$offset length=$maxLength');
     }
-    final sourceLength = await length();
+    // A page request may be superseded while another page still needs the
+    // same length validation or range. Stop only this wait; shared work keeps
+    // its owner lifetime and remains available to the surviving reader.
+    final pendingLength = length();
+    final sourceLength =
+        await (cancellation?.wait(pendingLength) ?? pendingLength);
     _ensureOpen();
     cancellation?.throwIfCancelled();
     if (offset > sourceLength) {
@@ -159,7 +164,8 @@ final class CachedRandomAccessDataSource
       cancellation?.throwIfCancelled();
       final firstBlock = (offset + written) ~/ blockSize;
       final endBlock = math.min(lastBlock, firstBlock + batchBlocks - 1);
-      final blocks = await _batch(firstBlock, endBlock, sourceLength);
+      final pendingBlocks = _batch(firstBlock, endBlock, sourceLength);
+      final blocks = await (cancellation?.wait(pendingBlocks) ?? pendingBlocks);
       _ensureOpen();
       cancellation?.throwIfCancelled();
       for (var i = 0; i < blocks.length; i++) {

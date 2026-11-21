@@ -31,9 +31,11 @@ class SettingsItem {
     this.options = const {},
     this.detail = '',
     this.button = '管理…',
+    this.opensLibraryDialog = false,
   });
   final String id, title, symbol, detail, button;
   final SettingsControl control;
+  final bool opensLibraryDialog;
   final Map<String, String> options;
   bool get available => id != 'liquidGlass' || CNNativeGlass.available;
 
@@ -44,6 +46,7 @@ class SettingsItem {
     'kind': control.name,
     'detail': detail,
     'button': button,
+    if (opensLibraryDialog) 'opensLibraryDialog': true,
     if (libraryVisualSettings.contains(id)) 'preview': true,
     if (control == SettingsControl.choice)
       'options': [
@@ -98,6 +101,22 @@ class SettingsSection {
 }
 
 final settingsSections = <SettingsSection>[
+  SettingsSection(
+    'optionalModules',
+    SettingsCategory.general,
+    '可选模块',
+    [
+      SettingsItem(
+        'lightNovelModule',
+        '轻小说模块',
+        'text.book.closed',
+        SettingsControl.action,
+        detail: '启用系列与卷册书架、译本信息、文字摘录和段落笔记。',
+        button: '管理模块…',
+      ),
+    ],
+    description: '按需要启用内置模块，停用后保留阅读资料。',
+  ),
   SettingsSection(
     'appearance',
     SettingsCategory.general,
@@ -265,6 +284,16 @@ final settingsSections = <SettingsSection>[
     '系列详情',
     [
       SettingsItem(
+        'seriesDetailStyle',
+        '详情样式',
+        'rectangle.on.rectangle',
+        SettingsControl.choice,
+        options: {
+          for (final style in SeriesDetailStyle.values) style.name: style.label,
+        },
+        detail: '经典详情保留资料栏；沉浸详情按阅读、资源、资料和笔记分为四页。',
+      ),
+      SettingsItem(
         'seriesVolumesPerPage',
         '每页卷册数',
         'number',
@@ -284,6 +313,7 @@ final settingsSections = <SettingsSection>[
           'galleryMedium': '画廊 · 中封面',
           'galleryLarge': '画廊 · 大封面',
         },
+        detail: '用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。',
       ),
       SettingsItem(
         'volumeReadingStyle',
@@ -302,6 +332,7 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；阅读首页显示简短简介，也遵循「隐藏」设置。',
       ),
       SettingsItem(
         'seriesResourceOverviewPosition',
@@ -313,10 +344,22 @@ final settingsSections = <SettingsSection>[
           'belowVolumes': '卷册列表下方',
           'hidden': '隐藏',
         },
+        detail: '位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。',
       ),
     ],
     description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。',
   ),
+  SettingsSection('about', SettingsCategory.general, '关于', [
+    SettingsItem(
+      'thirdPartyLicenses',
+      '第三方许可',
+      'doc.text',
+      SettingsControl.action,
+      detail: '查看依赖组件的许可与资源出处。',
+      button: '查看…',
+      opensLibraryDialog: true,
+    ),
+  ]),
   SettingsSection(
     'reading',
     SettingsCategory.reading,
@@ -422,6 +465,26 @@ final settingsSections = <SettingsSection>[
     ],
     description: '画面亮度仅调整漫笺阅读画面，不改变 Mac 屏幕亮度或系统自动亮度。',
   ),
+  SettingsSection('translation', SettingsCategory.reading, '翻译与日文阅读辅助', [
+    SettingsItem(
+      'deeplSettings',
+      'DeepL 翻译',
+      'character.bubble',
+      SettingsControl.action,
+      detail: '选择 DeepL API Free 或 Pro，管理 API 密钥。',
+      button: '配置 DeepL…',
+      opensLibraryDialog: true,
+    ),
+    SettingsItem(
+      'aiTranslationSettings',
+      'AI 翻译与讲解',
+      'sparkles',
+      SettingsControl.action,
+      detail: '配置 DeepSeek 或兼容服务的 API 地址、模型、密钥和提示词。',
+      button: '配置 AI 服务…',
+      opensLibraryDialog: true,
+    ),
+  ]),
   SettingsSection('accounts', SettingsCategory.accounts, '连接服务', [
     SettingsItem(
       'accounts',
@@ -430,6 +493,15 @@ final settingsSections = <SettingsSection>[
       SettingsControl.action,
       detail: '连接网盘，在「网盘来源」浏览漫画。',
       button: '管理网盘账号',
+    ),
+    SettingsItem(
+      'opdsConnections',
+      'OPDS 在线书库',
+      'globe',
+      SettingsControl.action,
+      detail: '添加连接、修改名称、更新登录凭据或断开连接。',
+      button: '管理连接…',
+      opensLibraryDialog: true,
     ),
     SettingsItem(
       'bangumi',
@@ -560,6 +632,25 @@ final settingsSections = <SettingsSection>[
     ],
     description: '默认翻页方向随漫画的阅读方向切换。每项可单独更改、停用或恢复默认。',
   ),
+  SettingsSection('help', SettingsCategory.help, '帮助与指南', [
+    SettingsItem(
+      'userGuide',
+      '应用内使用说明',
+      'book',
+      SettingsControl.action,
+      detail: '离线查阅导入、阅读、整理、笔记、同步与备份等操作。',
+      button: '查看指南…',
+      opensLibraryDialog: true,
+    ),
+    SettingsItem(
+      'guideWebsite',
+      '说明网站',
+      'arrow.up.right.square',
+      SettingsControl.action,
+      detail: '在浏览器查看图文指南。私密站点需有访问权限的 ChatGPT 账号。',
+      button: '打开网站',
+    ),
+  ]),
 ];
 
 SettingsItem? settingFor(String id) => settingsSections
@@ -573,6 +664,7 @@ String settingsCategoryLabel(SettingsCategory category) => switch (category) {
   SettingsCategory.accounts => '账号',
   SettingsCategory.data => '数据',
   SettingsCategory.shortcuts => '快捷键',
+  SettingsCategory.help => '帮助',
 };
 
 /// One validated write path for either presenter. The stores persist before
@@ -640,6 +732,7 @@ class SettingsMutations {
       'showHomeComicTitles' => preferences.showHomeComicTitles,
       'homeProgressStyle' => preferences.homeProgressStyle.name,
       'seriesVolumeCountMode' => preferences.seriesVolumeCountMode.name,
+      'seriesDetailStyle' => preferences.seriesDetailStyle.name,
       'seriesVolumesPerPage' => preferences.seriesVolumesPerPage,
       'seriesVolumeLayout' => preferences.seriesVolumeLayout.name,
       'seriesDescriptionPosition' => preferences.seriesDescriptionPosition.name,
@@ -745,6 +838,10 @@ class SettingsMutations {
       case 'seriesVolumeCountMode':
         app.setSeriesVolumeCountMode(
           SeriesVolumeCountMode.values.byName(normalized as String),
+        );
+      case 'seriesDetailStyle':
+        app.setSeriesDetailStyle(
+          SeriesDetailStyle.values.byName(normalized as String),
         );
       case 'seriesVolumesPerPage':
         app.setSeriesVolumesPerPage(int.parse(normalized as String));

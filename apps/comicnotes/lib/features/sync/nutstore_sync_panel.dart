@@ -10,9 +10,13 @@ import '../settings/remote_folder_picker.dart';
 import '../sources/sources_controller.dart';
 import 'notes_sync_data.dart';
 import 'nutstore_sync.dart';
+import 'personal_data_conflict_dialog.dart';
+import 'reading_data_conflict_dialog.dart';
 
 const _title = '坚果云同步';
-const _scope = '同步笔记、截图、书库与阅读进度，以及来源账号配置。在新设备上仍需连接网盘账号。';
+const _scope =
+    '同步笔记、截图、书库与阅读进度、个人评分和短评、阅读时长、词汇收藏及人工翻译校正，以及来源账号配置。'
+    '在新设备上仍需连接网盘账号。';
 const _help = '选择坚果云中的专用文件夹。要在多台设备间同步，请在每台设备选择同一个文件夹。';
 
 enum _SyncAction {
@@ -21,6 +25,8 @@ enum _SyncAction {
   migrateToIncremental,
   reviewNoteConflicts,
   reviewOrganizationConflicts,
+  reviewReadingDataConflicts,
+  reviewPersonalDataConflicts,
 }
 
 String _status(NutstoreSyncController model) {
@@ -36,17 +42,54 @@ Future<void> showNutstoreSyncPanel(
   BuildContext context,
   NutstoreSyncController model, {
   required SourcesController sources,
+  bool parentSettings = false,
 }) async {
   while (true) {
     if (!context.mounted) return;
-    final action = await _showOptions(context, model);
+    final action = await _showOptions(
+      context,
+      model,
+      parentSettings: parentSettings,
+    );
     if (action == null || !context.mounted) return;
+    if (action == _SyncAction.reviewPersonalDataConflicts) {
+      final data = model.personalData;
+      if (data != null) {
+        await showPersonalDataConflicts(
+          context,
+          data,
+          parentSettings: parentSettings,
+          canResolve: () => !model.busy && identical(model.personalData, data),
+        );
+      }
+      continue;
+    }
+    if (action == _SyncAction.reviewReadingDataConflicts) {
+      final data = model.readingData;
+      if (data != null) {
+        await showReadingDataConflicts(
+          context,
+          data,
+          parentSettings: parentSettings,
+          canResolve: () => !model.busy,
+        );
+      }
+      continue;
+    }
     if (action == _SyncAction.reviewNoteConflicts) {
-      await _reviewNoteConflicts(context, model);
+      await _reviewNoteConflicts(
+        context,
+        model,
+        parentSettings: parentSettings,
+      );
       continue;
     }
     if (action == _SyncAction.reviewOrganizationConflicts) {
-      await _reviewOrganizationConflicts(context, model);
+      await _reviewOrganizationConflicts(
+        context,
+        model,
+        parentSettings: parentSettings,
+      );
       continue;
     }
     if (action == _SyncAction.migrateToIncremental) {
@@ -61,6 +104,7 @@ Future<void> showNutstoreSyncPanel(
             '请先让其他设备上传完兼容模式里的本机改动，再逐台迁移。'
             '各设备切换到增量模式后，就能继续互相同步。',
         confirm: '开始迁移',
+        parentSettings: parentSettings,
       );
       if (confirmed && context.mounted && identical(model.target, target)) {
         await model.migrateToIncremental();
@@ -74,6 +118,7 @@ Future<void> showNutstoreSyncPanel(
       provider: '坚果云',
       accepts: model.canChooseFolder,
       allowCreate: true,
+      parentSettings: parentSettings,
     );
     if (destination == null || !context.mounted) continue;
     final incremental = action == _SyncAction.chooseIncrementalDirectory;
@@ -87,6 +132,7 @@ Future<void> showNutstoreSyncPanel(
           '同步数据将写入「${destination.displayPath}」下的 $directoryName 文件夹。'
           '${incremental ? '\n\n其他设备需要使用同一个目录和增量模式。已有兼容同步的设备可使用「迁移到增量同步」。' : ''}',
       confirm: '启用同步',
+      parentSettings: parentSettings,
     );
     if (!confirmed || !context.mounted) continue;
     try {
@@ -98,9 +144,11 @@ Future<void> showNutstoreSyncPanel(
       );
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
+        await _syncPanelError(
           context,
-        ).showSnackBar(const SnackBar(content: Text('设置未完成，请检查坚果云连接。')));
+          '设置未完成，请检查坚果云连接。',
+          parentSettings: parentSettings,
+        );
       }
     }
   }
@@ -108,11 +156,16 @@ Future<void> showNutstoreSyncPanel(
 
 Future<_SyncAction?> _showOptions(
   BuildContext context,
-  NutstoreSyncController model,
-) async {
+  NutstoreSyncController model, {
+  required bool parentSettings,
+}) async {
   if (CNNativeForms.available) {
     List<Map<String, Object?>> content() => [
       {'label': _scope},
+      if (model.personalData?.unavailableReason case final reason?)
+        {'label': reason},
+      if ((model.personalData?.untrackedCorrections ?? 0) > 0)
+        {'label': personalDataUntrackedCorrectionsNotice},
       if (model.target case final target?)
         {
           'type': 'heading',
@@ -122,6 +175,20 @@ Future<_SyncAction?> _showOptions(
         {'label': _help},
       {'label': _status(model)},
       if (model.message case final message?) {'label': message},
+      if (model.personalData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'reviewPersonalDataConflicts',
+          'label': '检查个人资料冲突…',
+          'enabled': !model.busy,
+        },
+      if (model.readingData?.conflicts.isNotEmpty == true)
+        {
+          'type': 'button',
+          'id': 'reviewReadingDataConflicts',
+          'label': '检查 EPUB 书签与文字笔记冲突…',
+          'enabled': !model.busy,
+        },
       if (model.notes.conflicts.isNotEmpty)
         {
           'type': 'button',
@@ -167,6 +234,7 @@ Future<_SyncAction?> _showOptions(
     panel = CNNativePanel(
       title: _title,
       items: content(),
+      parentSettings: parentSettings,
       onAction: (id, _) async {
         switch (id) {
           case 'sync':
@@ -177,6 +245,10 @@ Future<_SyncAction?> _showOptions(
             await panel.close(_SyncAction.chooseIncrementalDirectory.name);
           case 'migrate':
             await panel.close(_SyncAction.migrateToIncremental.name);
+          case 'reviewReadingDataConflicts':
+            await panel.close(_SyncAction.reviewReadingDataConflicts.name);
+          case 'reviewPersonalDataConflicts':
+            await panel.close(_SyncAction.reviewPersonalDataConflicts.name);
           case 'reviewNoteConflicts':
             await panel.close(_SyncAction.reviewNoteConflicts.name);
           case 'reviewOrganizationConflicts':
@@ -211,6 +283,16 @@ Future<_SyncAction?> _showOptions(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(_scope),
+              if (model.personalData?.unavailableReason case final reason?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(reason),
+                ),
+              if ((model.personalData?.untrackedCorrections ?? 0) > 0)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(personalDataUntrackedCorrectionsNotice),
+                ),
               const SizedBox(height: 12),
               if (model.target case final target?)
                 SelectableText(
@@ -223,6 +305,26 @@ Future<_SyncAction?> _showOptions(
               const SizedBox(height: 8),
               Semantics(liveRegion: true, child: Text(_status(model))),
               if (model.message case final message?) Text(message),
+              if (model.personalData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _SyncAction.reviewPersonalDataConflicts,
+                        ),
+                  child: const Text('检查个人资料冲突…'),
+                ),
+              if (model.readingData?.conflicts.isNotEmpty == true)
+                TextButton(
+                  onPressed: model.busy
+                      ? null
+                      : () => Navigator.pop(
+                          context,
+                          _SyncAction.reviewReadingDataConflicts,
+                        ),
+                  child: const Text('检查 EPUB 书签与文字笔记冲突…'),
+                ),
               if (model.notes.conflicts.isNotEmpty)
                 TextButton(
                   onPressed: model.busy
@@ -288,82 +390,161 @@ Future<_SyncAction?> _showOptions(
   );
 }
 
+Future<void> _syncPanelError(
+  BuildContext context,
+  String message, {
+  required bool parentSettings,
+}) async {
+  if (parentSettings && CNNativeForms.available) {
+    await cnAlert<void>(
+      context,
+      title: _title,
+      message: message,
+      parentSettings: true,
+      actions: const [CNAlertAction(value: null, label: '好', isDefault: true)],
+    );
+  } else {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+}
+
 Future<void> _reviewOrganizationConflicts(
   BuildContext context,
-  NutstoreSyncController model,
-) async {
-  while (context.mounted) {
+  NutstoreSyncController model, {
+  required bool parentSettings,
+}) async {
+  final native = parentSettings && CNNativeForms.available;
+  while (true) {
+    if (!context.mounted) return;
     final conflicts = model.organizationConflicts;
     if (conflicts.isEmpty) return;
-    final selected = await showDialog<OrganizationConflict>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('书库整理冲突'),
-        content: SizedBox(
-          width: 500,
-          height: 340,
-          child: ListView(
-            children: [
-              const Text('各设备的修改均已保留。请选择要检查的字段。'),
-              for (final conflict in conflicts)
-                ListTile(
-                  title: Text(_organizationFieldLabel(conflict)),
-                  subtitle: Text(conflict.objectId),
-                  onTap: () => Navigator.pop(context, conflict),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('完成'),
-          ),
+    final OrganizationConflict? selected;
+    if (native) {
+      final index = await _chooseNativeReview(
+        title: '书库整理冲突',
+        message: '各设备的修改均已保留。请选择要检查的字段。',
+        items: [
+          for (final conflict in conflicts)
+            (
+              title: _organizationFieldLabel(conflict),
+              detail: conflict.objectId,
+            ),
         ],
-      ),
-    );
-    if (selected == null || !context.mounted) return;
-    final choice = await showDialog<int>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: Text(_organizationFieldLabel(selected)),
-        content: SizedBox(
-          width: 540,
-          height: 340,
-          child: ListView(
-            children: [
-              for (var i = 0; i < selected.values.length; i++)
-                Card(
-                  child: ListTile(
-                    title: SelectableText(
-                      _organizationValue(selected.values[i]),
-                    ),
-                    trailing: TextButton(
-                      onPressed: () => Navigator.pop(context, i),
-                      child: const Text('采纳此版本'),
-                    ),
+      );
+      selected = index == null ? null : conflicts[index];
+    } else {
+      selected = await showDialog<OrganizationConflict>(
+        context: context,
+        builder: (context) => CNDialog(
+          title: const Text('书库整理冲突'),
+          content: SizedBox(
+            width: 500,
+            height: 340,
+            child: ListView(
+              children: [
+                const Text('各设备的修改均已保留。请选择要检查的字段。'),
+                for (final conflict in conflicts)
+                  ListTile(
+                    title: Text(_organizationFieldLabel(conflict)),
+                    subtitle: Text(conflict.objectId),
+                    onTap: () => Navigator.pop(context, conflict),
                   ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      );
+    }
+    final conflict = selected;
+    if (conflict == null || !context.mounted) return;
+    final choice = native
+        ? await _chooseNativeReview(
+            title: _organizationFieldLabel(conflict),
+            items: [
+              for (var i = 0; i < conflict.values.length; i++)
+                (
+                  title: '版本 ${i + 1}',
+                  detail: _organizationValue(conflict.values[i]),
                 ),
             ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('返回'),
-          ),
-        ],
-      ),
-    );
+            action: '采纳此版本',
+          )
+        : await showDialog<int>(
+            context: context,
+            builder: (context) => CNDialog(
+              title: Text(_organizationFieldLabel(conflict)),
+              content: SizedBox(
+                width: 540,
+                height: 340,
+                child: ListView(
+                  children: [
+                    for (var i = 0; i < conflict.values.length; i++)
+                      Card(
+                        child: ListTile(
+                          title: SelectableText(
+                            _organizationValue(conflict.values[i]),
+                          ),
+                          trailing: TextButton(
+                            onPressed: () => Navigator.pop(context, i),
+                            child: const Text('采纳此版本'),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('返回'),
+                ),
+              ],
+            ),
+          );
     if (choice == null || !context.mounted) continue;
     try {
-      model.resolveOrganizationConflict(selected, choice);
+      model.resolveOrganizationConflict(conflict, choice);
     } on StateError {
-      ScaffoldMessenger.of(
+      await _syncPanelError(
         context,
-      ).showSnackBar(const SnackBar(content: Text('书库记录已变更，请重新检查冲突。')));
+        '书库记录已变更，请重新检查冲突。',
+        parentSettings: parentSettings,
+      );
     }
   }
+}
+
+Future<int?> _chooseNativeReview({
+  required String title,
+  String? message,
+  required List<({String title, String detail})> items,
+  String action = '查看',
+}) async {
+  late final CNNativePanel panel;
+  panel = CNNativePanel(
+    title: title,
+    parentSettings: true,
+    items: [
+      if (message != null) {'label': message},
+      for (var i = 0; i < items.length; i++) ...[
+        {'type': 'heading', 'label': items[i].title},
+        {'label': items[i].detail},
+        {'type': 'button', 'id': '$i', 'label': action},
+      ],
+    ],
+    onAction: (id, _) => panel.close(id),
+  );
+  final result = await panel.show();
+  final index = result == null ? null : int.tryParse(result);
+  return index == null || index < 0 || index >= items.length ? null : index;
 }
 
 String _organizationFieldLabel(OrganizationConflict conflict) {
@@ -425,45 +606,173 @@ String _organizationValue(Object? value) => switch (value) {
 
 Future<void> _reviewNoteConflicts(
   BuildContext context,
-  NutstoreSyncController model,
-) async {
+  NutstoreSyncController model, {
+  required bool parentSettings,
+}) async {
+  final native = parentSettings && CNNativeForms.available;
   while (true) {
     if (!context.mounted) return;
     final conflicts = model.notes.conflicts;
     if (conflicts.isEmpty) return;
-    final selected = await showDialog<NotesSyncConflict>(
-      context: context,
-      builder: (context) => CNDialog(
-        title: const Text('笔记同步冲突'),
-        content: SizedBox(
-          width: 500,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('选择一则笔记，查看各设备保留的版本。'),
-              for (final conflict in conflicts)
-                ListTile(
-                  title: Text(
-                    _noteLabel(conflict.local ?? conflict.versions.first.note),
-                  ),
-                  subtitle: Text(conflict.id.value),
-                  onTap: () => Navigator.pop(context, conflict),
-                ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('完成'),
-          ),
+    final NotesSyncConflict? selected;
+    if (native) {
+      final index = await _chooseNativeReview(
+        title: '笔记同步冲突',
+        message: '选择一则笔记，查看各设备保留的版本。',
+        items: [
+          for (final conflict in conflicts)
+            (
+              title: _noteLabel(conflict.local ?? conflict.versions.first.note),
+              detail: conflict.id.value,
+            ),
         ],
-      ),
-    );
+      );
+      selected = index == null ? null : conflicts[index];
+    } else {
+      selected = await showDialog<NotesSyncConflict>(
+        context: context,
+        builder: (context) => CNDialog(
+          title: const Text('笔记同步冲突'),
+          content: SizedBox(
+            width: 500,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('选择一则笔记，查看各设备保留的版本。'),
+                for (final conflict in conflicts)
+                  ListTile(
+                    title: Text(
+                      _noteLabel(
+                        conflict.local ?? conflict.versions.first.note,
+                      ),
+                    ),
+                    subtitle: Text(conflict.id.value),
+                    onTap: () => Navigator.pop(context, conflict),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('完成'),
+            ),
+          ],
+        ),
+      );
+    }
     if (selected == null || !context.mounted) return;
-    await _showNoteVersions(context, model, selected);
+    if (native) {
+      await _showNativeNoteVersions(model, selected);
+    } else {
+      await _showNoteVersions(context, model, selected);
+    }
   }
+}
+
+Future<void> _showNativeNoteVersions(
+  NutstoreSyncController model,
+  NotesSyncConflict conflict,
+) async {
+  String? content, trash, error;
+  var applying = false;
+  final contentVersions = conflict.contentVersions;
+  final trashVersions = conflict.trashVersions;
+  bool canSave() =>
+      !applying &&
+      (!conflict.contentConflict || content != null) &&
+      (!conflict.trashConflict || trash != null);
+
+  List<Map<String, Object?>> items() => [
+    if (conflict.anchorConflict) ...[
+      {'label': '同一笔记编号出现了不同出处。已保留各版本供核对。'},
+      for (final version in conflict.versions) ...[
+        {
+          'type': 'heading',
+          'label':
+              version.note.source?.publicationTitle ??
+              version.note.documentId.value,
+        },
+        {'label': '${version.note.pageId.value}\n${version.note.body}'},
+      ],
+    ] else ...[
+      if (conflict.contentConflict) ...[
+        for (var i = 0; i < contentVersions.length; i++) ...[
+          {
+            'type': 'heading',
+            'label': '版本 ${i + 1} · ${_noteLabel(contentVersions[i].note)}',
+          },
+          {'label': _noteVersionDetails(contentVersions[i].note)},
+        ],
+        {
+          'type': 'choice',
+          'id': 'content',
+          'label': '保留正文与标签',
+          'value': content ?? '',
+          'enabled': !applying,
+          'options': [
+            {'label': '请选择', 'value': ''},
+            for (var i = 0; i < contentVersions.length; i++)
+              {'label': '版本 ${i + 1}', 'value': contentVersions[i].key},
+          ],
+        },
+      ],
+      if (conflict.trashConflict)
+        {
+          'type': 'choice',
+          'id': 'trash',
+          'label': '保留回收站状态',
+          'value': trash ?? '',
+          'enabled': !applying,
+          'options': [
+            {'label': '请选择', 'value': ''},
+            for (final version in trashVersions)
+              {'label': _noteTrashLabel(version.note), 'value': version.key},
+          ],
+        },
+      if (error != null) {'label': error},
+      if (applying) {'label': '正在保存选择…', 'busy': true},
+      {'type': 'button', 'id': 'save', 'label': '保存选择', 'enabled': canSave()},
+    ],
+  ];
+
+  late final CNNativePanel panel;
+  panel = CNNativePanel(
+    title: _noteLabel(conflict.local ?? conflict.versions.first.note),
+    parentSettings: true,
+    items: items(),
+    onAction: (id, value) async {
+      if (applying) return;
+      switch (id) {
+        case 'content':
+          content = value is String && value.isNotEmpty ? value : null;
+          await panel.update(items());
+        case 'trash':
+          trash = value is String && value.isNotEmpty ? value : null;
+          await panel.update(items());
+        case 'save':
+          if (!canSave()) return;
+          applying = true;
+          error = null;
+          await panel.update(items());
+          try {
+            await model.resolveNoteConflict(
+              conflict.id,
+              contentSelection: content,
+              trashSelection: trash,
+            );
+          } catch (failure) {
+            error = failure is StateError ? failure.message : '暂时无法保存选择，请稍后重试。';
+          } finally {
+            applying = false;
+            await panel.update(items());
+          }
+          if (error == null) await panel.close('saved');
+      }
+    },
+  );
+  await panel.show();
 }
 
 Future<void> _showNoteVersions(
@@ -510,12 +819,7 @@ Future<void> _showNoteVersions(
                               value: version.key,
                               title: Text(_noteLabel(version.note)),
                               subtitle: SelectableText(
-                                [
-                                  version.note.body,
-                                  '标签：${version.note.tags.join('、')}',
-                                  '整理状态：${version.note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}',
-                                  _versionTime(version.note.updatedAt),
-                                ].join('\n'),
+                                _noteVersionDetails(version.note),
                               ),
                             ),
                         ],
@@ -532,10 +836,7 @@ Future<void> _showNoteVersions(
                           for (final version in conflict.trashVersions)
                             CNRadioListTile<String>(
                               value: version.key,
-                              title: Text(switch (version.note.deletedAt) {
-                                final time? => '在回收站 · ${_versionTime(time)}',
-                                null => '保留为正常笔记',
-                              }),
+                              title: Text(_noteTrashLabel(version.note)),
                             ),
                         ],
                       ),
@@ -593,6 +894,18 @@ Future<void> _showNoteVersions(
 String _noteLabel(Annotation note) => note.title.isNotEmpty
     ? note.title
     : note.source?.publicationTitle ?? '无标题笔记';
+
+String _noteVersionDetails(Annotation note) => [
+  note.body,
+  '标签：${note.tags.join('、')}',
+  '整理状态：${note.reviewStatus == AnnotationReviewStatus.organized ? '已整理' : '待整理'}',
+  _versionTime(note.updatedAt),
+].join('\n');
+
+String _noteTrashLabel(Annotation note) => switch (note.deletedAt) {
+  final time? => '在回收站 · ${_versionTime(time)}',
+  null => '保留为正常笔记',
+};
 
 String _versionTime(DateTime time) =>
     time.toLocal().toString().split('.').first;

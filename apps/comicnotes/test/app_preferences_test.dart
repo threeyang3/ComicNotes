@@ -15,10 +15,21 @@ void main() {
     preferences.setCommunityTagLimit(CommunityTagLimit.twenty);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     preferences.setShowPublicationStatusOnCovers(false);
+    preferences.setLibraryListView(true);
     preferences.setLibraryCoverWidth(240);
+    preferences.setMediaLibraryCoverWidth(128);
+    expect(preferences.value.hiddenMediaLibraryCardFields, isEmpty);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.rating);
+    preferences.toggleMediaLibraryCardField(MediaLibraryCardField.year);
     preferences.setHomeLayout(HomeLayout.readingFocus);
+    preferences.setSeriesDetailStyle(SeriesDetailStyle.cinematic);
     preferences.setSeriesVolumesPerPage(50);
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
+    preferences.setSeriesCinematicVolumeLayout(SeriesVolumeLayout.gallerySmall);
+    preferences.setSeriesVolumeCaptionLayout(
+      SeriesVolumeCaptionLayout.adaptive,
+    );
     preferences.setSeriesDescriptionPosition(SeriesInfoPosition.belowVolumes);
     preferences.setSeriesResourceOverviewPosition(SeriesInfoPosition.hidden);
     preferences.setSidebarCollapsed(true);
@@ -64,10 +75,24 @@ void main() {
     expect(reopened.value.liquidGlass, isTrue);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
+    expect(reopened.value.libraryListView, isTrue);
     expect(reopened.value.libraryCoverWidth, 240);
+    expect(reopened.value.mediaLibraryCoverWidth, 128);
+    expect(reopened.value.hiddenMediaLibraryCardFields, {
+      MediaLibraryCardField.rating,
+    });
     expect(reopened.value.homeLayout, HomeLayout.readingFocus);
+    expect(reopened.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reopened.value.seriesVolumesPerPage, 50);
     expect(reopened.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(
+      reopened.value.seriesCinematicVolumeLayout,
+      SeriesVolumeLayout.gallerySmall,
+    );
+    expect(
+      reopened.value.seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.adaptive,
+    );
     expect(reopened.value.noteGalleryLayout, NoteGalleryLayout.masonry);
     expect(reopened.value.noteGalleryCardWidth, 220);
     expect(reopened.value.automaticCacheLimitMiB, 2048);
@@ -121,10 +146,21 @@ void main() {
     expect(reset.value.visibleSingleBookColumns, isNull);
     expect(reset.value.communityTagLimit, CommunityTagLimit.twenty);
     expect(reset.value.showPublicationStatusOnCovers, isFalse);
+    expect(reset.value.libraryListView, isTrue);
     expect(reset.value.libraryCoverWidth, 240);
+    expect(reset.value.mediaLibraryCoverWidth, 128);
     expect(reset.value.homeLayout, HomeLayout.readingFocus);
+    expect(reset.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reset.value.seriesVolumesPerPage, 50);
     expect(reset.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
+    expect(
+      reset.value.seriesCinematicVolumeLayout,
+      SeriesVolumeLayout.gallerySmall,
+    );
+    expect(
+      reset.value.seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.adaptive,
+    );
     expect(reset.value.noteGalleryLayout, NoteGalleryLayout.masonry);
     expect(reset.value.noteGalleryCardWidth, 220);
     expect(
@@ -155,7 +191,15 @@ void main() {
       '[]',
       '{"theme":"unknown","startupPage":"unknown"}',
       '{"homeLayout":"future-layout"}',
+      '{"mediaLibraryCoverWidth":-1}',
+      '{"mediaLibraryCoverWidth":"200"}',
+      '{"seriesDetailStyle":"future-style"}',
+      '{"seriesDetailStyle":false}',
+      '{"seriesCinematicVolumeLayout":"future-layout"}',
+      '{"seriesCinematicVolumeLayout":"compact"}',
+      '{"seriesCinematicVolumeLayout":false}',
       '{"liquidGlass":"true"}',
+      '{"libraryListView":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
       '{"seriesReadingStatusSource":"unknown"}',
       '{"communityTagLimit":"unknown"}',
@@ -170,10 +214,17 @@ void main() {
       expect(preferences.value.liquidGlass, isFalse);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(preferences.value.showPublicationStatusOnCovers, isTrue);
+      expect(preferences.value.libraryListView, isFalse);
       expect(preferences.value.libraryCoverWidth, 160);
+      expect(preferences.value.mediaLibraryCoverWidth, 160);
       expect(preferences.value.homeLayout, HomeLayout.coverShelves);
+      expect(preferences.value.seriesDetailStyle, SeriesDetailStyle.classic);
       expect(preferences.value.seriesVolumesPerPage, 10);
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
+      expect(
+        preferences.value.seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
       expect(preferences.value.noteGalleryLayout, NoteGalleryLayout.grid);
       expect(preferences.value.noteGalleryCardWidth, 280);
       expect(
@@ -219,6 +270,148 @@ void main() {
     });
     expect(widths.seriesColumnWidths, {'title': 210});
     expect(widths.singleBookColumnWidths, isEmpty);
+  });
+
+  test(
+    'media cover width migrates once and remains independent of the original library',
+    () {
+      expect(const AppPreferences().mediaLibraryCoverWidth, 160);
+      expect(
+        AppPreferences.fromJson({
+          'libraryCoverWidth': 200,
+        }).hiddenMediaLibraryCardFields,
+        isEmpty,
+      );
+      for (final width in AppPreferences.libraryCoverWidths) {
+        final migrated = AppPreferences.fromJson({'libraryCoverWidth': width});
+        expect(migrated.mediaLibraryCoverWidth, width);
+        final saved = migrated.toJson()..['libraryCoverWidth'] = 128;
+        expect(AppPreferences.fromJson(saved).mediaLibraryCoverWidth, width);
+      }
+      for (final invalid in [null, false, -1, 175, '240']) {
+        expect(
+          AppPreferences.fromJson({
+            'libraryCoverWidth': 240,
+            'mediaLibraryCoverWidth': invalid,
+          }).mediaLibraryCoverWidth,
+          160,
+        );
+      }
+      expect(
+        AppPreferences.fromJson({
+          'libraryCoverWidth': 240,
+          'mediaLibraryCoverWidth': 200,
+        }).mediaLibraryCoverWidth,
+        200,
+      );
+
+      final preferences = AppPreferencesStore();
+      addTearDown(preferences.dispose);
+      preferences.setLibraryCoverWidth(240);
+      var notifications = 0;
+      preferences.addListener(() => notifications++);
+      preferences.setMediaLibraryCoverWidth(200);
+      expect(notifications, 1);
+      expect(preferences.value.libraryCoverWidth, 240);
+      expect(preferences.value.homeCoverWidth, 160);
+      preferences.setMediaLibraryCoverWidth(200);
+      expect(notifications, 1);
+      preferences.setLibraryCoverWidth(128);
+      expect(preferences.value.mediaLibraryCoverWidth, 200);
+      preferences.setMediaLibraryCoverWidth(double.nan);
+      expect(preferences.value.mediaLibraryCoverWidth, 160);
+    },
+  );
+
+  test(
+    'cinematic gallery sizes migrate once and stay independent of classic layouts',
+    () {
+      expect(
+        const AppPreferences().seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
+      for (final layout in SeriesVolumeLayout.values) {
+        final migrated = AppPreferences.fromJson({
+          'seriesVolumeLayout': layout.name,
+        });
+        expect(migrated.seriesVolumeLayout, layout);
+        expect(
+          migrated.seriesCinematicVolumeLayout,
+          layout.galleryCoverWidth == null
+              ? SeriesVolumeLayout.galleryLarge
+              : layout,
+        );
+        final saved = migrated.toJson()
+          ..['seriesVolumeLayout'] = SeriesVolumeLayout.galleryMedium.name;
+        expect(
+          AppPreferences.fromJson(saved).seriesCinematicVolumeLayout,
+          migrated.seriesCinematicVolumeLayout,
+        );
+      }
+      for (final value in [
+        null,
+        false,
+        'future-layout',
+        'adaptive',
+        'compact',
+      ]) {
+        expect(
+          AppPreferences.fromJson({
+            'seriesVolumeLayout': 'gallerySmall',
+            'seriesCinematicVolumeLayout': value,
+          }).seriesCinematicVolumeLayout,
+          SeriesVolumeLayout.galleryLarge,
+        );
+      }
+      expect(
+        const AppPreferences(
+          seriesCinematicVolumeLayout: SeriesVolumeLayout.compact,
+        ).seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
+
+      final preferences = AppPreferencesStore();
+      addTearDown(preferences.dispose);
+      preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);
+      final alternate = preferences.value.alternateSeriesVolumeLayout;
+      var notifications = 0;
+      preferences.addListener(() => notifications++);
+      preferences.setSeriesCinematicVolumeLayout(
+        SeriesVolumeLayout.gallerySmall,
+      );
+      expect(notifications, 1);
+      expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.compact);
+      expect(preferences.value.alternateSeriesVolumeLayout, alternate);
+      preferences.setSeriesCinematicVolumeLayout(
+        SeriesVolumeLayout.gallerySmall,
+      );
+      expect(notifications, 1);
+      preferences.toggleSeriesVolumeView();
+      expect(
+        preferences.value.seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.gallerySmall,
+      );
+      preferences.setSeriesCinematicVolumeLayout(SeriesVolumeLayout.adaptive);
+      expect(
+        preferences.value.seriesCinematicVolumeLayout,
+        SeriesVolumeLayout.galleryLarge,
+      );
+    },
+  );
+
+  test('reading-home captions default to aligned for existing preferences', () {
+    for (final value in [null, false, 'future-layout']) {
+      expect(
+        AppPreferences.fromJson({
+          'seriesVolumeCaptionLayout': value,
+        }).seriesVolumeCaptionLayout,
+        SeriesVolumeCaptionLayout.aligned,
+      );
+    }
+    expect(
+      AppPreferences.fromJson({}).seriesVolumeCaptionLayout,
+      SeriesVolumeCaptionLayout.aligned,
+    );
   });
 
   test('community visibility reads the former boolean preference', () {

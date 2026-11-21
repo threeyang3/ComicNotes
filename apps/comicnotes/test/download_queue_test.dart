@@ -119,6 +119,120 @@ void main() {
   }
 
   test(
+    'batch retry preserves source, order, cancellation and integrity holds',
+    () async {
+      final ids = [
+        f.entry.document.id,
+        await add('offline'),
+        await add('cancelled'),
+        await add('changed-content'),
+      ];
+      for (final id in ids) {
+        queue.enqueue(id);
+      }
+      final original = queue.items;
+      SqliteDownloadQueueStore(f.db).save([
+        original[0].change(
+          DownloadQueueState.needsAttention,
+          reason: 'timeout',
+        ),
+        original[1].change(
+          DownloadQueueState.needsAttention,
+          reason: 'offline',
+        ),
+        original[2].change(DownloadQueueState.cancelled),
+        original[3].change(
+          DownloadQueueState.needsAttention,
+          reason: 'integrity',
+        ),
+      ]);
+      queue.recover();
+      final opens = f.remote.opens;
+      expect(queue.recoverableCount, 2);
+      expect(queue.retryRecoverable(), 2);
+      expect(queue.running, isFalse);
+      expect(f.remote.opens, opens);
+      expect(
+        queue.items.map((item) => item.position),
+        original.map((item) => item.position),
+      );
+      expect(
+        queue.items.map((item) => item.sourceReplicaId),
+        original.map((item) => item.sourceReplicaId),
+      );
+      expect(queue.itemFor(ids[0])?.state, DownloadQueueState.waiting);
+      expect(queue.itemFor(ids[1])?.state, DownloadQueueState.waiting);
+      expect(queue.itemFor(ids[2])?.state, DownloadQueueState.cancelled);
+      expect(queue.itemFor(ids[3])?.reason, 'integrity');
+      queue.recover();
+      expect(queue.itemFor(ids[0])?.state, DownloadQueueState.waiting);
+      expect(queue.retryRecoverable(), 0);
+    },
+  );
+
+  test(
+    'batch retry rechecks connected original account and authorization',
+    () async {
+      final id = f.entry.document.id;
+      queue.enqueue(id);
+      final original = queue.itemFor(id)!;
+      SqliteDownloadQueueStore(f.db).save([
+        original.change(
+          DownloadQueueState.needsAttention,
+          reason: 'authRequired',
+        ),
+      ]);
+      var needsRepair = true;
+      queue.dispose();
+      queue = openQueue(sourceNeedsReauthorization: (_) => needsRepair);
+      expect(queue.recoverableCount, 0);
+      expect(queue.retryRecoverable(), 0);
+      needsRepair = false;
+      restoring.value = true;
+      expect(queue.retryRecoverable(), 0);
+      restoring.value = false;
+      expect(queue.recoverableCount, 1);
+      // A source can disappear after the button's last build.
+      f.registry.unregister(original.sourceId!);
+      expect(queue.retryRecoverable(), 0);
+      expect(queue.itemFor(id)?.reason, 'authRequired');
+      f.registry.register(f.remote);
+      expect(queue.retryRecoverable(), 1);
+      expect(queue.itemFor(id)?.sourceReplicaId, original.sourceReplicaId);
+    },
+  );
+
+  test('batch retry rolls back all tasks if its durable save fails', () async {
+    final ids = [f.entry.document.id, await add('second-network-failure')];
+    for (final id in ids) {
+      queue.enqueue(id);
+    }
+    SqliteDownloadQueueStore(f.db).save([
+      for (final item in queue.items)
+        item.change(DownloadQueueState.needsAttention, reason: 'offline'),
+    ]);
+    queue.recover();
+    final opens = f.remote.opens;
+    f.db.execute('''
+      CREATE TRIGGER block_batch_retry BEFORE UPDATE ON download_queue_items
+      WHEN OLD.position = 1
+      BEGIN SELECT RAISE(ABORT, 'synthetic second-item save failure'); END
+    ''');
+    expect(queue.retryRecoverable(), 0);
+    expect(queue.problem, 'queueStorage');
+    expect(queue.running, isFalse);
+    expect(f.remote.opens, opens);
+    expect(
+      queue.items.map((item) => item.state),
+      everyElement(DownloadQueueState.needsAttention),
+    );
+    expect(
+      SqliteDownloadQueueStore(f.db).load().map((item) => item.state),
+      everyElement(DownloadQueueState.needsAttention),
+    );
+  });
+
+  test(
     'live download speed decays during a stall and clears after transfer',
     () async {
       final id = f.entry.document.id;

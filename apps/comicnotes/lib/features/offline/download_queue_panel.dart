@@ -39,6 +39,7 @@ class DownloadQueuePanel extends StatelessWidget {
         if (item.state == DownloadQueueState.waiting) item.documentId,
     ];
     final canClear = items.any((item) => item.finished);
+    final recoverable = queue.recoverableCount;
     final active = queue.active;
     final stateText = switch ((
       queue.running,
@@ -72,6 +73,14 @@ class DownloadQueuePanel extends StatelessWidget {
           TextButton(
             onPressed: queue.cancelCurrent,
             child: const Text('取消当前下载'),
+          ),
+        if (recoverable > 0)
+          TextButton(
+            key: const ValueKey('download-retry-network'),
+            onPressed: () {
+              if (queue.retryRecoverable() > 0) queue.start();
+            },
+            child: Text('重试网络任务（$recoverable）'),
           ),
         if (canClear)
           TextButton(
@@ -179,6 +188,9 @@ class _DownloadQueueRow extends StatelessWidget {
     final speed = status?.phase == OfflinePhase.transferring
         ? queue.offline.transferBytesPerSecond
         : null;
+    final retained = item.state == DownloadQueueState.active
+        ? 0
+        : queue.offline.retainedBytes(itemId);
     final label = switch (item.state) {
       DownloadQueueState.waiting =>
         item.reason == null ? '等待下载' : downloadQueueReason(item.reason),
@@ -191,8 +203,9 @@ class _DownloadQueueRow extends StatelessWidget {
             : '下载完成',
       DownloadQueueState.cancelled => '已取消',
     };
-    final retryable = item.canRetry;
-    final removable = item.canRemove;
+    final removing = queue.isRemoving(itemId);
+    final retryable = item.canRetry && !removing;
+    final removable = item.canRemove && !removing;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
@@ -215,6 +228,7 @@ class _DownloadQueueRow extends StatelessWidget {
               if (sourceId != null) downloadSourceLabel(queue, sourceId),
               label,
               if (speed != null) downloadSpeedLabel(speed),
+              if (retained > 0) retainedDownloadLabel(retained),
             ].join(' · '),
             style: TextStyle(color: CNPalette.of(context).textSecondary),
           ),
@@ -223,6 +237,7 @@ class _DownloadQueueRow extends StatelessWidget {
               padding: const EdgeInsets.only(top: 6),
               child: LinearProgressIndicator(value: downloadFraction(status)),
             ),
+          if (removing) const Text('正在移出队列…'),
           if (removable || retryable)
             Wrap(
               spacing: 4,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,6 +11,165 @@ import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'foreground commit and first page can precede chapter discovery',
+    () async {
+      final observed = <ComicInfo>[];
+      final fixture = _Fixture(
+        onPreparedMetadata: (_, _, info) => observed.add(info),
+      );
+      fixture.source.sidecarGate = Completer<void>();
+      final pending = await fixture.register();
+      final opened = await fixture
+          .prepare(deferCompanion: true)
+          .timeout(const Duration(seconds: 2));
+      addTearDown(opened.document.close);
+      expect(opened.result.entry.document.id, pending.entry.document.id);
+      expect(opened.result.entry.document.needsPreparation, isFalse);
+      expect(await opened.document.readPage(0), [1, 2, 3]);
+      expect(fixture.source.sidecarOpens, 0);
+      expect(fixture.memory.chapterCache(opened.document.id), isNull);
+      expect(observed, isEmpty);
+
+      fixture.source.sidecarGate!.complete();
+      final info = await opened.document.loadComicInfo();
+      expect(info?.chapters.single.title, 'Second chapter');
+      expect(fixture.source.siblingLookups, 1);
+      expect(fixture.source.sidecarOpens, 1);
+      expect(observed.single.writer, 'Sidecar author');
+      expect(fixture.memory.chapterCache(opened.document.id), isNull);
+    },
+  );
+
+  test(
+    'failed deferred lookup retries on the same archive and shares pending work',
+    () async {
+      final observed = <ComicInfo>[];
+      final fixture = _Fixture(
+        onPreparedMetadata: (_, _, info) => observed.add(info),
+      );
+      fixture.source.failFirstLookup = true;
+      final opened = await fixture.prepare(deferCompanion: true);
+      final document = opened.document;
+      addTearDown(document.close);
+      final pageReads = List.of(fixture.inspector.opened!.pageReads);
+      final rangeReads = fixture.remote.requestCount;
+
+      final failed = await document.loadComicInfoResult();
+      expect(failed.status, ComicInfoLoadStatus.failed);
+      expect(failed.info?.chapters ?? [], isEmpty);
+      expect(await document.loadComicInfoResult(), failed);
+      expect(fixture.source.siblingLookups, 1);
+      expect(fixture.source.sidecarOpens, 0);
+      expect(observed, isEmpty);
+
+      final gate = fixture.source.sidecarGate = Completer<void>();
+      final first = document.loadComicInfoResult(retry: true);
+      final second = document.loadComicInfoResult(retry: true);
+      await Future<void>.delayed(Duration.zero);
+      expect(fixture.source.siblingLookups, 2);
+      expect(fixture.source.sidecarOpens, 0);
+      gate.complete();
+      final loaded = await first;
+      expect(await second, loaded);
+      expect(loaded.status, ComicInfoLoadStatus.loaded);
+      expect(loaded.info?.chapters.single.title, 'Second chapter');
+      expect(document.embeddedComicInfo, loaded.info);
+      expect(await document.loadComicInfoResult(retry: true), loaded);
+      expect(observed, [loaded.info]);
+      expect(fixture.source.siblingLookups, 2);
+      expect(fixture.source.sidecarOpens, 1);
+      expect(fixture.source.archiveOpens, 1);
+      expect(fixture.inspector.opens, 1);
+      expect(fixture.inspector.opened!.pageReads, pageReads);
+      expect(fixture.remote.requestCount - rangeReads, 1);
+    },
+  );
+
+  test(
+    'a missing deferred companion is confirmed once and keeps embedded chapters',
+    () async {
+      final fixture = _Fixture(withSidecar: false);
+      fixture.source.deterministicSibling = true;
+      fixture.inspector.embedded = const ComicInfo(
+        chapters: [ComicChapter(title: 'Embedded chapter', pageIndex: 0)],
+      );
+      final opened = await fixture.prepare(deferCompanion: true);
+      addTearDown(opened.document.close);
+      final missing = await opened.document.loadComicInfoResult();
+      expect(missing.status, ComicInfoLoadStatus.absent);
+      expect(missing.info?.chapters.single.title, 'Embedded chapter');
+      expect(await opened.document.loadComicInfoResult(retry: true), missing);
+      expect(fixture.source.siblingLookups, 1);
+      expect(fixture.source.sidecarOpens, 0);
+    },
+  );
+
+  test(
+    'a malformed deferred companion is reported separately from absence',
+    () async {
+      final fixture = _Fixture(withSidecar: false);
+      fixture.remote.addFile(
+        SourceLocator('${_locator.value}$mangaTagSidecarSuffix'),
+        utf8.encode('{'),
+      );
+      final opened = await fixture.prepare(deferCompanion: true);
+      addTearDown(opened.document.close);
+      expect(
+        (await opened.document.loadComicInfoResult()).status,
+        ComicInfoLoadStatus.failed,
+      );
+
+      fixture.addSidecar();
+      final loaded = await opened.document.loadComicInfoResult(retry: true);
+      expect(loaded.status, ComicInfoLoadStatus.loaded);
+      expect(loaded.info?.chapters.single.title, 'Second chapter');
+    },
+  );
+
+  test(
+    'retry checks the original body binding before looking up a companion',
+    () async {
+      final fixture = _Fixture();
+      fixture.source.versioned = true;
+      fixture.source.failFirstLookup = true;
+      final opened = await fixture.prepare(deferCompanion: true);
+      addTearDown(opened.document.close);
+      expect(
+        (await opened.document.loadComicInfoResult()).status,
+        ComicInfoLoadStatus.failed,
+      );
+      fixture.source.archiveRevision = 'archive-new-version';
+      final cancelled = await opened.document.loadComicInfoResult(retry: true);
+      expect(cancelled.status, ComicInfoLoadStatus.cancelled);
+      expect(fixture.source.siblingLookups, 1);
+      expect(fixture.source.sidecarOpens, 0);
+    },
+  );
+
+  test('closing the document cancels a pending companion retry', () async {
+    final fixture = _Fixture();
+    fixture.source.failFirstLookup = true;
+    final opened = await fixture.prepare(deferCompanion: true);
+    addTearDown(opened.document.close);
+    expect(
+      (await opened.document.loadComicInfoResult()).status,
+      ComicInfoLoadStatus.failed,
+    );
+    fixture.source.sidecarGate = Completer<void>();
+    final pending = opened.document.loadComicInfoResult(retry: true);
+    await Future<void>.delayed(Duration.zero);
+    expect(fixture.source.siblingLookups, 2);
+    await opened.document.close();
+    expect((await pending).status, ComicInfoLoadStatus.cancelled);
+    expect(
+      (await opened.document.loadComicInfoResult(retry: true)).status,
+      ComicInfoLoadStatus.cancelled,
+    );
+    expect(fixture.source.sidecarOpens, 0);
+    expect(fixture.inspector.opened!.closes, 1);
+  });
+
   test(
     'foreground preparation hands off one archive and its validated first page',
     () async {
@@ -373,6 +533,7 @@ class _Fixture {
   );
   Future<({RemoteImportResult result, ComicDocument document})> prepare({
     Future<void> Function(Document, Uint8List)? onCoverPrepared,
+    bool deferCompanion = false,
   }) => importer.prepareForReading(
     binding: binding,
     entry: entry,
@@ -381,6 +542,7 @@ class _Fixture {
     usage: usage,
     onCoverPrepared: onCoverPrepared,
     cancellation: cancellation.token,
+    deferCompanion: deferCompanion,
   );
 }
 
@@ -392,7 +554,9 @@ class _Source extends SessionStorageSource {
   bool versioned = false;
   bool failFirstLookup = false;
   bool deterministicSibling = false;
+  String? archiveRevision = 'archive-original';
   String? sidecarRevision = 'sidecar-original';
+  Completer<void>? sidecarGate;
 
   @override
   Future<SourceStat> stat(
@@ -407,7 +571,7 @@ class _Source extends SessionStorageSource {
       revision: !versioned
           ? null
           : locator == _locator
-          ? 'archive-original'
+          ? archiveRevision
           : sidecarRevision,
     );
   }
@@ -417,8 +581,11 @@ class _Source extends SessionStorageSource {
     SourceLocator file,
     String suffix, {
     CancellationToken? cancellation,
-  }) {
+  }) async {
     siblingLookups++;
+    if (sidecarGate case final gate?) {
+      await (cancellation?.wait(gate.future) ?? gate.future);
+    }
     if (failFirstLookup && siblingLookups == 1) {
       return Future.error(
         const SourceException(
@@ -451,6 +618,7 @@ class _Source extends SessionStorageSource {
 class _Inspector implements DocumentInspector {
   int opens = 0;
   _Document? opened;
+  ComicInfo? embedded;
   @override
   Future<ComicDocument> inspect({
     required DocumentId id,
@@ -468,14 +636,16 @@ class _Inspector implements DocumentInspector {
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
       ),
+      embedded: embedded,
     );
   }
 }
 
 class _Document extends ComicDocument
     implements ComicPresentation, ComicInfoDocument {
-  _Document(this.inner);
+  _Document(this.inner, {this.embedded});
   final ComicDocument inner;
+  final ComicInfo? embedded;
   final pageReads = <int>[];
   int closes = 0;
   @override
@@ -487,7 +657,7 @@ class _Document extends ComicDocument
   @override
   List<DocumentPage> get documentPages => inner.documentPages;
   @override
-  ComicInfo? get embeddedComicInfo => inner.embeddedComicInfo;
+  ComicInfo? get embeddedComicInfo => embedded ?? inner.embeddedComicInfo;
   @override
   bool get rightToLeft => inner.prefersRightToLeft;
   @override

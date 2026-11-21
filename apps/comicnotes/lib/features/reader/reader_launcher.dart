@@ -1,15 +1,29 @@
 import '../notes/note_attachments.dart';
+
+import '../translation/translation_dialog.dart';
+import '../translation/translation_session.dart';
+import '../translation/translation_settings.dart';
+import '../translation/translation_settings_scope.dart';
+import '../translation/vocabulary_dialog.dart';
+import '../translation/vocabulary_source.dart';
 import '../editorial/editorial_dialog.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_session.dart';
+
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
 import '../notes/note_sources.dart';
+
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:comicnotes_application/comicnotes_application.dart';
+
 import '../notes/note_editor.dart';
+
 import 'package:flutter/material.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -19,11 +33,18 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
+import 'package:path/path.dart' as p;
+
 import '../accounts/cloud_accounts.dart' show quarkExperimentEnabled;
+import '../documents/local_document_factory.dart';
 import '../documents/quark_reader_preview.dart';
 import '../../platform/ipad_original_files.dart';
 import '../sources/source_errors.dart';
 import 'reader_preferences_store.dart';
+import 'epub_reader_screen.dart';
+import '../light_novel/light_novel_store.dart';
+import '../light_novel/light_novel_volumes.dart';
+import '../light_novel/light_novel_edition_editor.dart';
 import 'reader_volume_picker.dart';
 import 'reader_volume_sequence.dart';
 import 'reader_volume_preparation.dart';
@@ -34,6 +55,8 @@ import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
 import '../settings/app_preferences.dart';
 import '../settings/app_shortcuts.dart';
+import '../search/content_search_store.dart';
+import '../search/content_search_target.dart';
 
 class ReaderLauncher {
   const ReaderLauncher({
@@ -46,11 +69,32 @@ class ReaderLauncher {
     this.appPreferences,
     this.attachments,
     this.readingStatistics,
-  });
+    this.lightNovels,
+    this.contentSearch,
+  }) : _isTemporary = false;
+
+  ReaderLauncher._temporary({
+    required LibraryEntry entry,
+    required this.openDocument,
+    required this.preferences,
+    required this.appPreferences,
+  }) : catalog = MemoryLibraryCatalog([entry]),
+       annotationStore = MemoryAnnotationStore(),
+       openVolumeDocument = null,
+       openMobiByPage = null,
+       attachments = null,
+       readingStatistics = null,
+       lightNovels = null,
+       contentSearch = null,
+       _isTemporary = true;
+
+  final bool _isTemporary;
   final ReaderPreferencesStore? preferences;
   final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
   final ReadingStatisticsStore? readingStatistics;
+  final LightNovelStore? lightNovels;
+  final ContentSearchStore? contentSearch;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -61,6 +105,119 @@ class ReaderLauncher {
     CancellationToken? cancellation,
   })?
   openMobiByPage;
+
+  bool _usesNovelEditions(LibraryEntry entry) =>
+      lightNovels?.enabled == true &&
+      entry.document.format == DocumentFormat.epub &&
+      (entry.document.isReflowableEpub ||
+          lightNovels!.isLightNovelSeries(entry.series.id));
+
+  String _volumeTitle(LibraryEntry entry) => _usesNovelEditions(entry)
+      ? '${readerVolumeTitle(entry, includeEdition: false)} · ${lightNovelEditionLabel(lightNovels!.editionFor(entry.document.id))}'
+      : readerVolumeTitle(entry);
+
+  LibraryEntry? _preferredVolume(
+    ReaderVolumeTarget target,
+    LibraryEntry current, {
+    DocumentId? remembered,
+  }) => _usesNovelEditions(current)
+      ? preferredLightNovelVolume(
+          lightNovels!,
+          target,
+          current,
+          remembered: remembered,
+        )
+      : target.preferred(current, remembered: remembered);
+
+  /// Open a saved text selection as a separate lookup route. Back returns to
+  /// the caller's exact reading position and any existing draft stays mounted.
+  Future<void> openVocabularySource(
+    BuildContext context,
+    VocabularyEntry vocabulary,
+  ) async {
+    if (!context.mounted) return;
+    try {
+      final target = resolveVocabularyTextSource(catalog, vocabulary);
+      await open(
+        context,
+        target.entry.document.id,
+        targetTextAnchor: target.anchor,
+        lookupOnly: true,
+      );
+    } on VocabularySourceUnavailable catch (error) {
+      if (context.mounted) _message(context, error.message);
+    }
+  }
+
+  /// Reads a local file with transient reader state for the life of the route.
+  /// The caller can release its file access when the returned future completes.
+  Future<void> openTemporaryLocal(
+    BuildContext context,
+    String path, {
+    Future<RandomAccessDataSource> Function()? openSource,
+    bool Function()? isCurrent,
+    ValueChanged<bool>? onLoading,
+    CancellationController? openingCancellation,
+    VoidCallback? onReaderShown,
+    ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
+  }) async {
+    final format = LocalDocumentFactory.formatForPath(path);
+    final id = DocumentId(generateUuidV4());
+    final seriesId = SeriesId(id.value);
+    final filename = p.basename(path);
+    final title = p.basenameWithoutExtension(path);
+    final entry = LibraryEntry(
+      series: Series(id: seriesId, title: title),
+      publication: Publication(
+        id: PublicationId(id.value),
+        seriesId: seriesId,
+        title: title,
+      ),
+      document: Document(
+        id: id,
+        format: format,
+        title: title,
+        originalFilename: filename,
+        pageCount: 0,
+      ),
+      originLocations: [path],
+    );
+    LeasedDocument? opened;
+    try {
+      await ReaderLauncher._temporary(
+        entry: entry,
+        preferences: preferences,
+        appPreferences: appPreferences,
+        openDocument: (_) async {
+          try {
+            final source =
+                await (openSource?.call() ?? LocalFileDataSource.open(path));
+            final document = await const LocalDocumentFactory().inspect(
+              id: id,
+              format: format,
+              source: source,
+            );
+            return opened = LeasedDocument(document, () {});
+          } on FileSystemException {
+            throw const ReaderSourceUnavailable('无法读取所选漫画，请检查文件位置和访问权限。');
+          }
+        },
+      ).open(
+        context,
+        id,
+        isCurrent: isCurrent,
+        onLoading: onLoading,
+        openingCancellation: openingCancellation,
+        onReaderShown: onReaderShown,
+        onSourceCloseAvailable: onSourceCloseAvailable,
+      );
+    } finally {
+      // The widget also closes its document. The lease makes close idempotent
+      // and lets the caller wait for pending reads before releasing file access.
+      if (opened case final document?) await _closeDocument(document);
+    }
+  }
+
   Future<void> open(
     BuildContext context,
     DocumentId id, {
@@ -70,6 +227,8 @@ class ReaderLauncher {
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
+    ContentSearchHit? targetContent,
     bool lookupOnly = false,
     bool fromStart = false,
     Future<void> Function(LibraryEntry)? onUnavailableFile,
@@ -80,6 +239,21 @@ class ReaderLauncher {
     VoidCallback? onSourceLocationChanged,
     VoidCallback? onReturnHome,
   }) async {
+    if (targetContent != null) {
+      if (targetAnnotation != null ||
+          targetPageId != null ||
+          targetPageIndex != null ||
+          targetTextAnchor != null ||
+          fromStart) {
+        throw ArgumentError('Content lookup must keep one original target');
+      }
+      lookupOnly = true;
+      if (targetContent.kind == ContentSearchKind.ocr) {
+        targetPageId = PageId(targetContent.pageId!);
+      } else {
+        targetPageIndex = targetContent.pageIndex;
+      }
+    }
     assert(!fromStart || (targetAnnotation == null && targetPageId == null));
     assert(
       targetPageIndex == null ||
@@ -91,7 +265,10 @@ class ReaderLauncher {
         (isCurrent?.call() ?? true);
     final entry = _entry(id);
     if (entry == null) {
-      if (active() && (targetPageId != null || targetAnnotation != null)) {
+      if (active() && targetTextAnchor != null) {
+        _message(context, '原书已不在当前资料库中，收藏的文字和笔记仍然保留。');
+      } else if (active() &&
+          (targetPageId != null || targetAnnotation != null)) {
         _message(context, '这则摘录对应的漫画不在当前资料库中。已保存的摘录仍可在 Eagle 查看。');
       } else if (active() && targetPageIndex != null) {
         _message(context, '这章所属的卷册已不在当前书库。');
@@ -135,6 +312,7 @@ class ReaderLauncher {
       try {
         return await prepare(entry);
       } catch (error) {
+        if (error is ContentSearchTargetUnavailable) rethrow;
         final latest = _entry(entry.document.id);
         if (latest == null ||
             onOpenFailure == null ||
@@ -180,11 +358,18 @@ class ReaderLauncher {
           publication = candidate.publication.id;
         } else {
           final selection = target == null
-              ? await showReaderVolumePicker(
-                  readerContext,
-                  volumes,
-                  current.entry,
-                )
+              ? await (_usesNovelEditions(current.entry)
+                    ? showLightNovelVolumePicker(
+                        readerContext,
+                        lightNovels!,
+                        volumes,
+                        current.entry,
+                      )
+                    : showReaderVolumePicker(
+                        readerContext,
+                        volumes,
+                        current.entry,
+                      ))
               : null;
           final selectedTarget = target ?? selection?.target;
           if (selectedTarget == null ||
@@ -197,7 +382,8 @@ class ReaderLauncher {
           if (candidate == null &&
               !(failed.contains(publication) &&
                   selectedTarget.candidates.length > 1)) {
-            candidate = selectedTarget.preferred(
+            candidate = _preferredVolume(
+              selectedTarget,
               current.entry,
               remembered: remembered[publication],
             );
@@ -207,6 +393,7 @@ class ReaderLauncher {
             readerContext,
             selectedTarget,
             pickerTitle,
+            current: current.entry,
           );
         }
         if (candidate == null ||
@@ -221,7 +408,7 @@ class ReaderLauncher {
         }
         if (latest.document.id == current.entry.document.id) return;
         final start = annotationTarget == null && latest.isRead
-            ? await _restartChoice(readerContext, readerVolumeTitle(latest))
+            ? await _restartChoice(readerContext, _volumeTitle(latest))
             : false;
         if (start == null ||
             !readerContext.mounted ||
@@ -241,8 +428,9 @@ class ReaderLauncher {
           if (!readerContext.mounted || !onReader(readerContext)) return;
         }
         final operation = pending = CancellationController();
-        final title = readerVolumeTitle(latest);
+        final title = _volumeTitle(latest);
         final viewport = MediaQuery.sizeOf(readerContext);
+        final devicePixelRatio = MediaQuery.devicePixelRatioOf(readerContext);
         refresh(() => loadingLabel = '正在打开 $title…');
         try {
           prepared = await prepareWithRecovery(
@@ -258,6 +446,7 @@ class ReaderLauncher {
               restart: start,
               cancellation: operation.token,
               viewport: viewport,
+              devicePixelRatio: devicePixelRatio,
             ),
             isActive: () =>
                 onReader(readerContext) && !operation.token.isCancelled,
@@ -386,18 +575,26 @@ class ReaderLauncher {
     try {
       beginLoading();
       final viewport = MediaQuery.sizeOf(context);
+      final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
       volume = await prepareWithRecovery(
         context,
         entry,
         (entry) => _prepareVolume(
           entry,
           active: active,
-          recordProgress: !lookupOnly && !fromStart,
+          recordProgress:
+              !_isTemporary &&
+              !lookupOnly &&
+              !fromStart &&
+              targetTextAnchor == null,
           targetAnnotation: targetAnnotation,
           targetPageId: targetPageId,
           targetPageIndex: targetPageIndex,
+          targetTextAnchor: targetTextAnchor,
+          targetContent: targetContent,
           restart: fromStart,
           viewport: viewport,
+          devicePixelRatio: devicePixelRatio,
           cancellation: openingCancellation?.token,
           preflight: false,
         ),
@@ -413,7 +610,11 @@ class ReaderLauncher {
           builder: (readerContext, refresh) {
             final current = volume!;
             final sequence = ReaderVolumeSequence(
-              _seriesEntries(current.entry.series.id),
+              _seriesEntries(current.entry.series.id).where(
+                (entry) =>
+                    !_usesNovelEditions(current.entry) ||
+                    entry.document.format == DocumentFormat.epub,
+              ),
               current.entry,
             );
             final previous = sequence.previous;
@@ -422,16 +623,17 @@ class ReaderLauncher {
                 sequence.volumes.length > 1 ||
                 sequence.volumes.single.candidates.length > 1;
             String label(ReaderVolumeTarget target) {
-              final candidate = target.preferred(
+              final candidate = _preferredVolume(
+                target,
                 current.entry,
                 remembered: remembered[target.publication.id],
               );
               if (candidate != null &&
                   !failed.contains(target.publication.id)) {
-                return readerVolumeTitle(candidate);
+                return _volumeTitle(candidate);
               }
               if (target.candidates.length == 1) {
-                return readerVolumeTitle(target.candidates.single);
+                return _volumeTitle(target.candidates.single);
               }
               return '${target.title} · 选择版本';
             }
@@ -539,6 +741,7 @@ class ReaderLauncher {
       final closed = navigator.push<void>(route);
       onReaderShown?.call();
       await closed;
+      if (_isTemporary) await route.completed;
     } catch (error) {
       finishLoading();
       if (context.mounted && active()) {
@@ -695,9 +898,12 @@ class ReaderLauncher {
     required bool Function() active,
     required bool recordProgress,
     required Size viewport,
+    required double devicePixelRatio,
     Annotation? targetAnnotation,
     PageId? targetPageId,
     int? targetPageIndex,
+    LightNovelTextAnchor? targetTextAnchor,
+    ContentSearchHit? targetContent,
     bool allowAliasedAnnotation = false,
     bool restart = false,
     CancellationToken? cancellation,
@@ -751,7 +957,27 @@ class ReaderLauncher {
           : null;
       ensureActive();
       if (document.id != id || document.pageCount == 0) {
+        if (_isTemporary) {
+          throw const ReaderSourceUnavailable('文件没有可阅读的页面。');
+        }
         throw const ReaderSourceUnavailable('打开的文件与书库记录不一致，或文件没有可阅读页面。');
+      }
+      Uint8List? verifiedContentPage;
+      if (targetContent != null) {
+        try {
+          verifiedContentPage = await verifyContentSearchTarget(
+            document,
+            targetContent,
+            checkActive: ensureActive,
+          );
+        } on ContentSearchTargetUnavailable {
+          try {
+            contentSearch?.forget(targetContent.id);
+          } catch (_) {
+            // A cache write failure cannot make a stale target safe to open.
+          }
+          rethrow;
+        }
       }
       final preview = _quarkReaderPreview(document);
       if (preview != null &&
@@ -789,12 +1015,22 @@ class ReaderLauncher {
           throw const ReaderSourceUnavailable('目录中的页码已失效，请重新打开聚合目录。');
         }
       }
-      final page = preview != null || restart
+      final publication = document.epubPublication;
+      if (targetTextAnchor != null &&
+          (targetTextAnchor.documentId != document.id ||
+              targetTextAnchor.fingerprint != document.fingerprint ||
+              publication == null)) {
+        throw const ReaderSourceUnavailable('收藏文字的原文件版本已变化。摘录仍保留，未跳到其他版本。');
+      }
+      final firstChapter = publication == null
           ? 0
+          : publication.spine.indexWhere((item) => item.linear);
+      final page = preview != null || restart
+          ? firstChapter
           : (targetIndex ??
                     (stableIndex >= 0
                         ? stableIndex
-                        : entry.progress?.pageIndex ?? 0))
+                        : entry.progress?.pageIndex ?? firstChapter))
                 .clamp(0, document.pageCount - 1)
                 .toInt();
       final quarkClock = switch (document) {
@@ -820,18 +1056,26 @@ class ReaderLauncher {
               for (final page in document.documentPages)
                 if (pageRotations[page.id]?.isWide ?? false) page.pageIndex,
             ]..sort());
-      if (cancellation != null && preflight) {
+      if (verifiedContentPage != null) {
+        document = PreparedVolumeDocument(document, {
+          page: verifiedContentPage,
+        });
+      }
+      if (publication == null && cancellation != null && preflight) {
         final bytes = await prepareVolumeFirstScreen(
           document,
           page: page,
           preferences: readerPreferences,
           standalonePages: standalonePages,
-          decodeWidth: readerPageDecodeWidth(viewport.width),
+          viewport: viewport,
+          devicePixelRatio: devicePixelRatio,
+          pageRotations: pageRotations,
           cancellation: cancellation,
         );
         ensureActive();
         document = PreparedVolumeDocument(document, bytes);
-      } else if (document is LeasedDocument &&
+      } else if (publication == null &&
+          document is LeasedDocument &&
           document.replicaKind == DocumentReplicaKind.remote) {
         document = PreparedVolumeDocument.warming(
           document,
@@ -840,11 +1084,12 @@ class ReaderLauncher {
           standalonePages: standalonePages,
         );
       }
-      if (preview == null) {
+      if (!_isTemporary && preview == null) {
         catalog.saveDocumentPages(id, document.documentPages);
       }
       final opened = document;
-      final storedAnnotations = preview == null
+      final storedAnnotations =
+          !_isTemporary && preview == null && publication == null
           ? annotationStore.forDocument(entry.document.id.value)
           : const <Annotation>[];
       final annotations = <Annotation>[];
@@ -911,6 +1156,10 @@ class ReaderLauncher {
         documentReadyMilliseconds: documentReadyMilliseconds,
         readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
+        resumeTextPosition:
+            !restart && targetIndex == null && targetTextAnchor == null,
+        targetTextAnchor: targetTextAnchor,
+        targetContent: targetContent,
       );
       document = null;
       return result;
@@ -1079,6 +1328,8 @@ class ReaderLauncher {
     final opened = volume.document;
     final seriesId = entry.series.id.value;
     final preview = volume.preview;
+    final libraryTools = !_isTemporary && preview == null;
+    final savedPreferences = _isTemporary ? null : preferences;
     final previewLabel = preview?.format == DocumentFormat.mobi
         ? '夸克 MOBI 按页读取'
         : '夸克 PDF 预览';
@@ -1101,7 +1352,7 @@ class ReaderLauncher {
     }
 
     void saveProgress(int page, {bool? completed}) {
-      if (preview != null ||
+      if (!libraryTools ||
           !volume.recordProgress ||
           !context.mounted ||
           ModalRoute.of(context)?.isActive != true) {
@@ -1122,282 +1373,410 @@ class ReaderLauncher {
       volume.completedReading = finished;
     }
 
+    TranslationSettingsStore readTranslationSettings() =>
+        TranslationSettingsScope.maybeOf(context) ??
+        TranslationSettingsStore.forPreferencesFile(preferences?.file);
+
     Widget buildScreen(
       ReadingActivityTracker? activity,
       int controlsAutoHideSeconds,
-    ) => NoteCapturePromptHost(
-      key: volume.capturePromptKey,
-      onInputFocusChanged: (focused) {
-        volume.namingInputFocused = focused;
-        activity?.setReaderPaused(volume.readerPaused || focused);
-      },
-      child: ComicReaderScreen(
-        key: ValueKey(entry.document.id),
-        document: opened,
-        showOpeningIndicator: showOpeningIndicator,
-        onCancelOpening: onCancelOpening,
-        chapterProvider: catalog is SqliteLibraryCatalog
-            ? () => editorialReaderChapters(
-                catalog as SqliteLibraryCatalog,
-                opened,
-              )
-            : null,
-        onEditDocument: preview == null && catalog is SqliteLibraryCatalog
-            ? (page, turns) async {
-                try {
-                  if (!isCurrentVolume()) return null;
-                  final localPath = await editorialLocalPath(entry);
-                  if (!context.mounted || !isCurrentVolume()) return null;
-                  final result = await showEditorialDialog(
+    ) {
+      if (opened.epubPublication != null) {
+        return EpubReaderScreen(
+          key: ObjectKey(opened),
+          document: opened,
+          title: entry.publication.title,
+          stateStore: savedPreferences?.epub,
+          contentSearch: contentSearch,
+          initialContentTarget: volume.targetContent,
+          lightNovels: lightNovels,
+          translationSettings: catalog is SqliteLibraryCatalog
+              ? volume.translationSettings ??= readTranslationSettings()
+              : null,
+          vocabulary: catalog is SqliteLibraryCatalog
+              ? (catalog as SqliteLibraryCatalog).vocabulary
+              : null,
+          // A study/configuration dialog covers the route without invalidating
+          // it. The EPUB screen also guards its own lifecycle and generation.
+          isCurrent: () =>
+              context.mounted && ModalRoute.of(context)?.isActive == true,
+          onOpenVocabulary: catalog is SqliteLibraryCatalog
+              ? () async {
+                  if (!isCurrentVolume()) return;
+                  await showVocabularyDialog(
                     context,
-                    EditorialSession(
-                      catalog: catalog as SqliteLibraryCatalog,
-                      document: opened,
-                      native: NativeEditorial(),
-                      localPath: localPath,
-                    ),
-                    pageIndex: page,
-                    quarterTurns: turns,
+                    store: (catalog as SqliteLibraryCatalog).vocabulary,
+                    onOpenSource: (vocabulary) async {
+                      if (!context.mounted || !isCurrentVolume()) return;
+                      await openVocabularySource(context, vocabulary);
+                    },
                   );
-                  return result?.pageIndex;
-                } catch (error) {
-                  if (context.mounted) {
-                    _message(context, '无法打开整理工具：$error');
+                }
+              : null,
+          seriesId: entry.series.id,
+          publicationId: entry.publication.id,
+          initialTextAnchor: volume.targetTextAnchor,
+          initialSpineIndex: volume.page,
+          resumeSavedLocation: volume.resumeTextPosition,
+          lookupOnly: !_isTemporary && !volume.recordProgress,
+          onProgress: (location) {
+            activity?.interaction();
+            if (location.spineIndex >= 0 &&
+                location.spineIndex < opened.pageCount) {
+              saveProgress(location.spineIndex, completed: location.atEnd);
+            }
+            onSourceLocationChanged?.call();
+          },
+          onContinueReading: _isTemporary
+              ? null
+              : () {
+                  volume.recordProgress = true;
+                  activity?.setReadingEnabled(true);
+                  savedPreferences?.rememberLastRead(entry.document.id.value);
+                },
+          onReady: () {
+            activity?.markFrameReady();
+            if (volume.recordProgress) {
+              savedPreferences?.rememberLastRead(entry.document.id.value);
+            }
+          },
+          onPaused: (paused) => activity?.setReaderPaused(paused),
+          onPreviousVolume: onPrevious,
+          onNextVolume: onNext,
+          onChooseVolume: onChoose,
+          previousVolumeTitle: previousTitle,
+          nextVolumeTitle: nextTitle,
+          volumeLoadingLabel: loadingLabel,
+          onCancelVolume: onCancel,
+          onReturnHome: onReturnHome,
+        );
+      }
+      return NoteCapturePromptHost(
+        key: volume.capturePromptKey,
+        onInputFocusChanged: activity?.setReaderPaused,
+        child: ComicReaderScreen(
+          key: ValueKey(entry.document.id),
+          document: opened,
+          onTranslate: catalog is SqliteLibraryCatalog
+              ? (request) async {
+                  if (!isCurrentVolume() || !request.isCurrent()) return;
+                  final session = ReaderTranslationSession(
+                    request: request,
+                    store: (catalog as SqliteLibraryCatalog).translations,
+                    vocabulary: (catalog as SqliteLibraryCatalog).vocabulary,
+                    settings: readTranslationSettings(),
+                    onRecognized: (key, blocks) {
+                      if (!isCurrentVolume() || !request.isCurrent()) return;
+                      contentSearch?.captureOcr(
+                        documentId: opened.id.value,
+                        fingerprint: opened.fingerprint,
+                        pageId: key.pageId.value,
+                        pageIndex: request.pageIndex,
+                        pageDigest: key.pageDigest,
+                        selection: key.region,
+                        blocks: blocks,
+                      );
+                    },
+                  );
+                  try {
+                    final region = await showReaderTranslationDialog(
+                      context,
+                      session,
+                    );
+                    if (region != null &&
+                        context.mounted &&
+                        isCurrentVolume() &&
+                        request.isCurrent()) {
+                      await request.revealRegion(region);
+                    }
+                  } catch (_) {
+                    session.dispose();
+                    if (context.mounted && isCurrentVolume()) {
+                      _message(context, '无法打开翻译工具，请检查本机存储后重试。');
+                    }
                   }
-                  return null;
                 }
-              }
-            : null,
-        fullscreenSession: fullscreenSession,
-        preferences: volume.preferences,
-        controlsAutoHideSeconds: controlsAutoHideSeconds,
-        keyboardShortcuts: AppShortcut.readerBindings(
-          appPreferences?.value.shortcuts ?? const {},
-        ),
-        pageRotations:
-            preferences?.rotationsForDocument(entry.document.id.value) ??
-            const {},
-        gutterMarks:
-            preferences?.gutterMarksForDocument(entry.document.id.value) ??
-            const {},
-        onGutterMarkChanged: preferences == null
-            ? null
-            : (spread, bounds) => updatePreferences(
-                () => preferences!.saveGutterMark(
-                  entry.document.id.value,
-                  spread,
-                  bounds,
-                ),
-              ),
-        onPageRotationChanged: preferences == null
-            ? null
-            : (page, rotation) => updatePreferences(
-                () => preferences!.savePageRotation(
-                  entry.document.id.value,
-                  page,
-                  rotation,
-                ),
-              ),
-        onPreferencesChanged: preferences == null
-            ? null
-            : (value) =>
-                  updatePreferences(() => preferences!.save(seriesId, value)),
-        onAnnotationDisplayChanged: preferences == null
-            ? null
-            : (mode) => updatePreferences(
-                () => preferences!.setSeriesAnnotationDisplay(seriesId, mode),
-              ),
-        onSetDefaults: preferences == null
-            ? null
-            : (value) => updatePreferences(() {
-                preferences!.setDefaults(value);
-                if (context.mounted) {
-                  cnShowNotice(
-                    context,
-                    const CNNotice(
-                      title: '已设为全局默认',
-                      kind: CNNoticeKind.success,
-                    ),
-                  );
-                }
-              }),
-        onResetPreferences: preferences == null
-            ? null
-            : () {
-                updatePreferences(() => preferences!.reset(seriesId));
-                return _preferencesFor(
-                  entry,
+              : null,
+          showOpeningIndicator: showOpeningIndicator,
+          onCancelOpening: onCancelOpening,
+          chapterProvider:
+              catalog is SqliteLibraryCatalog &&
+                  entry.document.format != DocumentFormat.remotePages
+              ? () => editorialReaderChapters(
+                  catalog as SqliteLibraryCatalog,
                   opened,
-                  MediaQuery.sizeOf(context),
-                );
-              },
-        onPreviousVolume: onPrevious,
-        previousVolumeTitle: previousTitle,
-        onNextVolume: onNext,
-        nextVolumeTitle: nextTitle,
-        nextVolumeWarning: nextWarning,
-        onChooseVolume: onChoose,
-        showVolumeEnd: true,
-        onReturnHome: onReturnHome,
-        onReadingPausedChanged: (paused) {
-          volume.readerPaused = paused;
-          activity?.setReaderPaused(paused || volume.namingInputFocused);
-        },
-        volumeLoadingLabel: loadingLabel,
-        onCancelVolume: onCancel,
-        title: preview != null && CNCompactWindowToolbar.available
-            ? '$previewLabel · ${entry.series.title}'
-            : entry.series.title,
-        subtitle: preview != null
-            ? previewLabel
-            : readerVolumeSuggestedNumber(entry) == null
-            ? entry.publication.title
-            : readerVolumeTitle(entry),
-        initialPage: volume.page,
-        openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
-        onPageFrameReady: (sample) {
-          activity?.markFrameReady();
-          unawaited(
-            _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
-          );
-          if (sample.fromPage == null &&
-              volume.remoteOpenClock != null &&
-              !volume.openTimingReported) {
-            volume.openTimingReported = true;
-            debugPrint(
-              'Reader open format=${entry.document.format.name} '
-              'document_ms=${volume.documentReadyMilliseconds} '
-              'reader_ms=${volume.readerReadyMilliseconds} '
-              'first_frame_ms=${sample.elapsed.inMilliseconds}',
-            );
-          }
-          if (!volume.rememberedAsLastRead &&
-              context.mounted &&
-              ModalRoute.of(context)?.isActive == true) {
-            preferences?.rememberLastRead(entry.document.id.value);
-            volume.rememberedAsLastRead = true;
-          }
-          if (volume.quarkClock == null) return;
-          final from = sample.fromPage;
-          final event = from == null ? 'open' : 'navigate';
-          final position =
-              'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
-          final elapsed = sample.elapsed.inMilliseconds;
-          if (preview == null) {
-            final format = entry.document.format.name.toUpperCase();
-            debugPrint(
-              'Quark $format reader frame event=$event $position '
-              'count=${opened.pageCount} elapsed_ms=$elapsed',
-            );
-          } else {
-            final transfer = preview.transfer;
-            final format = preview.format.name.toUpperCase();
-            debugPrint(
-              'Quark $format reader frame event=$event $position '
-              'count=${opened.pageCount} size=${transfer.size} '
-              'bytes=${transfer.bytes} requests=${transfer.requests} '
-              'elapsed_ms=$elapsed',
-            );
-          }
-        },
-        sourceAnnotation: volume.sourceAnnotation,
-        lookupOnly: preview == null && !volume.recordProgress,
-        onLookupPageChanged: preview == null ? onSourceLocationChanged : null,
-        onContinueReading: preview == null
-            ? (page) {
-                onSourceLocationChanged?.call();
-                volume.recordProgress = true;
-                activity?.setReadingEnabled(true);
-                saveProgress(page);
-              }
-            : null,
-        annotations: volume.annotations,
-        navigatorAnnotations: preview == null ? navigatorAnnotations : null,
-        onRevealAnnotation: preview == null ? onRevealAnnotation : null,
-        createAnnotation: preview == null
-            ? (page, pageId, region, kind) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                region,
-                kind,
-                opened.fingerprint,
-              )
-            : null,
-        createPointAnnotation: preview == null
-            ? (page, pageId, point) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                null,
-                AnnotationKind.pageNote,
-                opened.fingerprint,
-                point: point,
-              )
-            : null,
-        createSpreadAnnotation: preview == null
-            ? (page, pageId, region, kind, spread) => _createAnnotation(
-                entry,
-                page,
-                pageId,
-                region,
-                kind,
-                opened.fingerprint,
-                spread: spread,
-              )
-            : null,
-        onSpreadImageCaptured: preview == null
-            ? (noteId, bytes) {
-                if (bytes == null) {
-                  volume.spreadImages.remove(noteId);
-                } else {
-                  volume.spreadImages[noteId] = bytes;
-                }
-              }
-            : null,
-        onSaveAnnotation: preview == null ? saveAnnotation : null,
-        onQuickAnnotationSaved: preview == null
-            ? (note, onRenamed, returnFocus) =>
-                  volume.capturePromptKey.currentState?.show(
-                    note: note,
-                    rename: (title) =>
-                        NoteService(annotationStore).rename(note, title),
-                    onRenamed: onRenamed,
-                    returnFocus: returnFocus,
-                  )
-            : null,
-        confirmDiscardAnnotation: preview == null
-            ? () async =>
-                  await volume.editorKey.currentState?.confirmDiscard() ?? true
-            : null,
-        annotationEditorBuilder: preview == null
-            ? (context, note, onCancel, onSaved) => NoteComposer(
-                key: volume.editorKey,
-                note: note,
-                onSave: saveAnnotation,
-                onCancel: onCancel,
-                onSaved: onSaved,
-                recentTags: annotationStore.recentTags(),
-                source: [
-                  entry.series.title,
-                  entry.publication.title,
-                  ?notePageLabel(note),
-                ].join(' · '),
-                preview: note.kind == AnnotationKind.bookmark
-                    ? null
-                    : _AnnotationPreview(
-                        note: note,
+                )
+              : null,
+          onEditDocument:
+              preview == null &&
+                  catalog is SqliteLibraryCatalog &&
+                  entry.document.format != DocumentFormat.remotePages
+              ? (page, turns) async {
+                  try {
+                    if (!isCurrentVolume()) return null;
+                    await opened.loadComicInfo();
+                    final localPath = await editorialLocalPath(entry);
+                    if (!context.mounted || !isCurrentVolume()) return null;
+                    final result = await showEditorialDialog(
+                      context,
+                      EditorialSession(
+                        catalog: catalog as SqliteLibraryCatalog,
                         document: opened,
-                        spreadImage: volume.spreadImages[note.id],
-                        attachments: attachments,
+                        native: NativeEditorial(),
+                        localPath: localPath,
                       ),
-              )
-            : null,
-        onProgressChanged: preview == null
-            ? (page, completed) => saveProgress(page, completed: completed)
-            : null,
-      ),
-    );
+                      pageIndex: page,
+                      quarterTurns: turns,
+                      translationSettings: readTranslationSettings(),
+                    );
+                    return result?.pageIndex;
+                  } catch (error) {
+                    if (context.mounted) {
+                      _message(context, '无法打开整理工具：$error');
+                    }
+                    return null;
+                  }
+                }
+              : null,
+          fullscreenSession: fullscreenSession,
+          preferences: volume.preferences,
+          controlsAutoHideSeconds: controlsAutoHideSeconds,
+          keyboardShortcuts: AppShortcut.readerBindings(
+            appPreferences?.value.shortcuts ?? const {},
+          ),
+          pageRotations:
+              savedPreferences?.rotationsForDocument(entry.document.id.value) ??
+              const {},
+          gutterMarks:
+              savedPreferences?.gutterMarksForDocument(
+                entry.document.id.value,
+              ) ??
+              const {},
+          onGutterMarkChanged: savedPreferences == null
+              ? null
+              : (spread, bounds) => updatePreferences(
+                  () => savedPreferences.saveGutterMark(
+                    entry.document.id.value,
+                    spread,
+                    bounds,
+                  ),
+                ),
+          onPageRotationChanged: savedPreferences == null
+              ? null
+              : (page, rotation) => updatePreferences(
+                  () => savedPreferences.savePageRotation(
+                    entry.document.id.value,
+                    page,
+                    rotation,
+                  ),
+                ),
+          onPreferencesChanged: savedPreferences == null
+              ? null
+              : (value) => updatePreferences(
+                  () => savedPreferences.save(seriesId, value),
+                ),
+          onAnnotationDisplayChanged: savedPreferences == null
+              ? null
+              : (mode) => updatePreferences(
+                  () => savedPreferences.setSeriesAnnotationDisplay(
+                    seriesId,
+                    mode,
+                  ),
+                ),
+          onSetDefaults: savedPreferences == null
+              ? null
+              : (value) => updatePreferences(() {
+                  savedPreferences.setDefaults(value);
+                  if (context.mounted) {
+                    cnShowNotice(
+                      context,
+                      const CNNotice(
+                        title: '已设为全局默认',
+                        kind: CNNoticeKind.success,
+                      ),
+                    );
+                  }
+                }),
+          onResetPreferences: savedPreferences == null
+              ? null
+              : () {
+                  updatePreferences(() => savedPreferences.reset(seriesId));
+                  return _preferencesFor(
+                    entry,
+                    opened,
+                    MediaQuery.sizeOf(context),
+                  );
+                },
+          onPreviousVolume: onPrevious,
+          previousVolumeTitle: previousTitle,
+          onNextVolume: onNext,
+          nextVolumeTitle: nextTitle,
+          nextVolumeWarning: nextWarning,
+          onChooseVolume: onChoose,
+          showVolumeEnd: !_isTemporary,
+          onReturnHome: onReturnHome,
+          onReadingPausedChanged: activity?.setComicReaderPaused,
+          volumeLoadingLabel: loadingLabel,
+          onCancelVolume: onCancel,
+          title: preview != null && CNCompactWindowToolbar.available
+              ? '$previewLabel · ${entry.series.title}'
+              : entry.series.title,
+          subtitle: _isTemporary
+              ? '临时阅读'
+              : preview != null
+              ? previewLabel
+              : readerVolumeSuggestedNumber(entry) == null
+              ? entry.publication.title
+              : readerVolumeTitle(entry),
+          initialPage: volume.page,
+          openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
+          onPageFrameReady: (sample) {
+            activity?.markFrameReady();
+            unawaited(
+              _migrateAttachmentsAfterFirstFrame(volume, isCurrentVolume),
+            );
+            if (sample.fromPage == null &&
+                volume.remoteOpenClock != null &&
+                !volume.openTimingReported) {
+              volume.openTimingReported = true;
+              debugPrint(
+                'Reader open format=${entry.document.format.name} '
+                'document_ms=${volume.documentReadyMilliseconds} '
+                'reader_ms=${volume.readerReadyMilliseconds} '
+                'first_frame_ms=${sample.elapsed.inMilliseconds}',
+              );
+            }
+            if (!_isTemporary &&
+                !volume.rememberedAsLastRead &&
+                context.mounted &&
+                ModalRoute.of(context)?.isActive == true) {
+              savedPreferences?.rememberLastRead(entry.document.id.value);
+              volume.rememberedAsLastRead = true;
+            }
+            if (volume.quarkClock == null) return;
+            final from = sample.fromPage;
+            final event = from == null ? 'open' : 'navigate';
+            final position =
+                'from=${from == null ? 0 : from + 1} page=${sample.page + 1}';
+            final elapsed = sample.elapsed.inMilliseconds;
+            if (preview == null) {
+              final format = entry.document.format.name.toUpperCase();
+              debugPrint(
+                'Quark $format reader frame event=$event $position '
+                'count=${opened.pageCount} elapsed_ms=$elapsed',
+              );
+            } else {
+              final transfer = preview.transfer;
+              final format = preview.format.name.toUpperCase();
+              debugPrint(
+                'Quark $format reader frame event=$event $position '
+                'count=${opened.pageCount} size=${transfer.size} '
+                'bytes=${transfer.bytes} requests=${transfer.requests} '
+                'elapsed_ms=$elapsed',
+              );
+            }
+          },
+          sourceAnnotation: volume.sourceAnnotation,
+          lookupOnly: libraryTools && !volume.recordProgress,
+          onLookupPageChanged: libraryTools ? onSourceLocationChanged : null,
+          onContinueReading: libraryTools
+              ? (page) {
+                  onSourceLocationChanged?.call();
+                  volume.recordProgress = true;
+                  activity?.setReadingEnabled(true);
+                  saveProgress(page);
+                }
+              : null,
+          annotations: volume.annotations,
+          navigatorAnnotations: libraryTools ? navigatorAnnotations : null,
+          onRevealAnnotation: libraryTools ? onRevealAnnotation : null,
+          createAnnotation: libraryTools
+              ? (page, pageId, region, kind) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  region,
+                  kind,
+                  opened.fingerprint,
+                )
+              : null,
+          createPointAnnotation: libraryTools
+              ? (page, pageId, point) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  null,
+                  AnnotationKind.pageNote,
+                  opened.fingerprint,
+                  point: point,
+                )
+              : null,
+          createSpreadAnnotation: libraryTools
+              ? (page, pageId, region, kind, spread) => _createAnnotation(
+                  entry,
+                  page,
+                  pageId,
+                  region,
+                  kind,
+                  opened.fingerprint,
+                  spread: spread,
+                )
+              : null,
+          onSpreadImageCaptured: libraryTools
+              ? (noteId, bytes) {
+                  if (bytes == null) {
+                    volume.spreadImages.remove(noteId);
+                  } else {
+                    volume.spreadImages[noteId] = bytes;
+                  }
+                }
+              : null,
+          onSaveAnnotation: libraryTools ? saveAnnotation : null,
+          onQuickAnnotationSaved: libraryTools
+              ? (note, onRenamed, returnFocus) =>
+                    volume.capturePromptKey.currentState?.show(
+                      note: note,
+                      rename: (title) =>
+                          NoteService(annotationStore).rename(note, title),
+                      onRenamed: onRenamed,
+                      returnFocus: returnFocus,
+                    )
+              : null,
+          confirmDiscardAnnotation: libraryTools
+              ? () async =>
+                    await volume.editorKey.currentState?.confirmDiscard() ??
+                    true
+              : null,
+          annotationEditorBuilder: libraryTools
+              ? (context, note, onCancel, onSaved) => NoteComposer(
+                  key: volume.editorKey,
+                  note: note,
+                  onSave: saveAnnotation,
+                  onCancel: onCancel,
+                  onSaved: onSaved,
+                  recentTags: annotationStore.recentTags(),
+                  source: [
+                    entry.series.title,
+                    entry.publication.title,
+                    ?notePageLabel(note),
+                  ].join(' · '),
+                  preview: note.kind == AnnotationKind.bookmark
+                      ? null
+                      : _AnnotationPreview(
+                          note: note,
+                          document: opened,
+                          spreadImage: volume.spreadImages[note.id],
+                          attachments: attachments,
+                        ),
+                )
+              : null,
+          onProgressChanged: libraryTools
+              ? (page, completed) => saveProgress(page, completed: completed)
+              : null,
+        ),
+      );
+    }
+
     Widget buildWithPreferences(ReadingActivityTracker? activity) {
       final store = appPreferences;
       if (store == null) {
@@ -1434,33 +1813,46 @@ class ReaderLauncher {
   Future<LibraryEntry?> _chooseVersion(
     BuildContext context,
     ReaderVolumeTarget target,
-    String title,
-  ) => showDialog<LibraryEntry>(
-    context: context,
-    builder: (context) => CNDialog(
-      title: Text(title),
-      content: SizedBox(
-        width: 440,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            for (final entry in target.candidates)
-              ListTile(
-                onTap: () => Navigator.pop(context, entry),
-                title: Text(readerVolumeTitle(entry)),
-                subtitle: Text(readerVolumeDetails(entry)),
-              ),
-          ],
+    String title, {
+    required LibraryEntry current,
+  }) async {
+    if (_usesNovelEditions(current)) {
+      final selection = await showLightNovelVolumePicker(
+        context,
+        lightNovels!,
+        [target],
+        current,
+        title: title,
+      );
+      return selection?.entry;
+    }
+    return showDialog<LibraryEntry>(
+      context: context,
+      builder: (context) => CNDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final entry in target.candidates)
+                ListTile(
+                  onTap: () => Navigator.pop(context, entry),
+                  title: Text(readerVolumeTitle(entry)),
+                  subtitle: Text(readerVolumeDetails(entry)),
+                ),
+            ],
+          ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消换卷'),
+          ),
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消换卷'),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 
   Future<_SwitchDraft?> _draftChoice(
     BuildContext context, {
@@ -1502,7 +1894,7 @@ class ReaderLauncher {
   static String _readerMessage(Object error) => switch (error) {
     ReaderSourceUnavailable() => error.message,
     ComicDocumentFingerprintMismatch() => sourceMessage(error),
-    ComicDocumentException() => '页面读取或显示失败，文件可能已损坏。请重试或选择其他文件。',
+    ComicDocumentException() => error.message,
     _ => sourceMessage(error),
   };
 
@@ -1623,6 +2015,9 @@ class _ReaderVolume {
     required this.documentReadyMilliseconds,
     required this.readerReadyMilliseconds,
     required this.preview,
+    required this.resumeTextPosition,
+    this.targetTextAnchor,
+    this.targetContent,
   }) : completedReading = entry.progress?.completed == true;
 
   final LibraryEntry entry;
@@ -1636,10 +2031,13 @@ class _ReaderVolume {
   final Stopwatch? remoteOpenClock;
   final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
+  final bool resumeTextPosition;
+  final LightNovelTextAnchor? targetTextAnchor;
+  final ContentSearchHit? targetContent;
+  TranslationSettingsStore? translationSettings;
   final editorKey = GlobalKey<NoteComposerState>();
   final capturePromptKey = GlobalKey<NoteCapturePromptHostState>();
   final spreadImages = <AnnotationId, Uint8List>{};
-  bool readerPaused = false, namingInputFocused = false;
   bool recordProgress;
   bool completedReading;
   bool handedToReader = false;

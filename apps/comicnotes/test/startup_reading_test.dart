@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'remote_fixture.dart';
+
 void main() {
   testWidgets('restart restores the last opened volume and its stable page', (
     tester,
@@ -207,16 +209,16 @@ void main() {
       addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
       final source = File('${root.path}/selected/Volume 2.cbz');
       final managed = File('${root.path}/managed/second.cbz');
+      final archive = remoteArchive(count: 3);
       for (final file in [source, managed]) {
         file.parent.createSync(recursive: true);
-        file.writeAsBytesSync([0]);
+        file.writeAsBytesSync(archive);
       }
-      // Existing origin/replica records avoid archive parsing. A preferred
-      // cover keeps background thumbnail opens out of the reader-open count.
+      // A preferred cover keeps background thumbnail opens out of the
+      // reader-open count while the selected file is compared for reuse.
       final cover = File('${root.path}/cover.png')
         ..writeAsBytesSync(_Document._image);
       final released = <String>[];
-      var copied = 0;
       var sourceInboxReady = 0;
       _inbox(
         tester,
@@ -233,7 +235,9 @@ void main() {
             case 'release':
               released.add(call.arguments as String);
             case 'copyFile':
-              copied++;
+              await File(
+                call.arguments['source'] as String,
+              ).copy(call.arguments['target'] as String);
           }
           return null;
         },
@@ -258,12 +262,32 @@ void main() {
         opened.add(id);
         return _Document(id);
       }, documentsDirectory: managed.parent.path);
+      final importAndRead = find.text('加入书库并阅读');
+      await _waitFor(
+        tester,
+        () => importAndRead.evaluate().isNotEmpty,
+        'file opening choice',
+      );
+      expect(opened, isEmpty);
+      await tester.tap(importAndRead);
+      final useExisting = find.text('阅读书库文件');
+      await _waitFor(
+        tester,
+        () => useExisting.evaluate().isNotEmpty,
+        'exact duplicate confirmation',
+      );
+      expect(find.text('书库中已有相同文件'), findsOneWidget);
+      await tester.tap(useExisting);
       await _waitForReader(tester, 'second');
       expect(opened, [const DocumentId('second')]);
       expect(_reader(tester).initialPage, 2);
       expect(reader.lastReadDocumentId, 'second');
       expect(catalog.entries, hasLength(2));
-      expect(copied, 0, reason: 'The already readable copy is reused');
+      expect(
+        managed.parent.listSync().map((entry) => entry.path),
+        [managed.path],
+        reason: 'The already readable copy is reused',
+      );
       expect(
         sourceInboxReady,
         1,
@@ -481,23 +505,36 @@ String _selectedSection(WidgetTester tester) => tester
     .label;
 
 Future<void> _waitForReader(WidgetTester tester, String id) async {
-  for (var attempt = 0; attempt < 100; attempt++) {
-    await tester.pump(const Duration(milliseconds: 20));
-    if (find.byType(ComicReaderScreen).evaluate().isNotEmpty &&
+  final screen = find.byType(ComicReaderScreen);
+  final rendered = find.descendant(of: screen, matching: find.byType(RawImage));
+  await _waitFor(
+    tester,
+    () =>
+        screen.evaluate().isNotEmpty &&
         _reader(tester).document.id.value == id &&
         tester
-            .widgetList<RawImage>(find.byType(RawImage))
-            .any((image) => image.image != null)) {
-      // Last-read persistence happens after a decoded page is actually shown.
-      await tester.pump();
-      await tester.pumpAndSettle();
-      return;
-    }
+            .widgetList<RawImage>(rendered)
+            .any((image) => image.image != null),
+    'reader for $id',
+  );
+  // Last-read persistence happens after a decoded page is actually shown.
+  await tester.pump();
+  await tester.pumpAndSettle();
+}
+
+Future<void> _waitFor(
+  WidgetTester tester,
+  bool Function() ready,
+  String target,
+) async {
+  for (var attempt = 0; attempt < 100; attempt++) {
+    await tester.pump(const Duration(milliseconds: 20));
+    if (ready()) return;
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
   }
-  fail('Reader did not open $id');
+  fail('Expected $target did not appear');
 }
 
 LibraryEntry _entry(

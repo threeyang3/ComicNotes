@@ -106,7 +106,9 @@ extension _FolderBackedWebDav on WebDavStorageSource {
           cancellation,
         );
         if (bytes == null) throw _folderMissing;
-        if (bytes.length > maxBytes) throw _protocol;
+        if (bytes.length > maxBytes) {
+          throw WebDavSyncStorage.responseLimitExceeded;
+        }
         status = HttpStatus.ok;
       case 'MKCOL':
         final created = await _folderOperation(

@@ -15,6 +15,112 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   testWidgets(
+    'sync refresh reconciles selection across pages and removes deleted targets',
+    (tester) async {
+      _viewport(tester);
+      final store = _store(count: 55);
+      await _mount(tester, store);
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('选择范围'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择当前结果的全部 55 则'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 55 则'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一页结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 2'), findsOneWidget);
+
+      store.save(
+        Annotation.fromJson({
+          ..._byId(store, 0).toJson(),
+          'deletedAt': DateTime.utc(2026, 11, 19).toIso8601String(),
+        }),
+      );
+      store.delete(const AnnotationId('note-1'));
+      await _mount(tester, store, syncRevision: 1);
+      expect(find.text('已选 53 则'), findsOneWidget);
+      expect(find.text('2 / 2'), findsOneWidget);
+      await tester.tap(find.byTooltip('上一页结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 53 则'), findsOneWidget);
+      expect(_checked(tester), greaterThan(0));
+
+      store.deleteAll(
+        store.query(AnnotationQuery(limit: 100)).map((note) => note.id),
+      );
+      await _mount(tester, store, syncRevision: 2);
+      expect(
+        find.byKey(const ValueKey('notes-selection-toolbar')),
+        findsNothing,
+      );
+      expect(find.textContaining('已选 '), findsNothing);
+
+      await tester.tap(find.byTooltip('回收站'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('check-note-0')));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 1 则'), findsOneWidget);
+      final trashed = store
+          .query(AnnotationQuery(deletion: AnnotationDeletion.deleted))
+          .single;
+      store.save(Annotation.fromJson({...trashed.toJson(), 'deletedAt': null}));
+      await _mount(tester, store, syncRevision: 3);
+      expect(
+        find.byKey(const ValueKey('notes-selection-toolbar')),
+        findsNothing,
+      );
+      expect(find.textContaining('已选 '), findsNothing);
+      expect(store.count(AnnotationQuery()), 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'sync refresh removes selection outside the filter without replacing an editor draft',
+    (tester) async {
+      _viewport(tester);
+      final store = _store();
+      await _mount(tester, store);
+      await tester.enterText(find.byKey(const ValueKey('note-search')), '笔记');
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+      await tester.tap(_card(0));
+      await tester.pumpAndSettle();
+      final body = find.byKey(const ValueKey('note-body'));
+      await tester.enterText(body, '正在撰写，尚未保存');
+      await tester.tap(find.byTooltip('选择笔记'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('check-note-1')));
+      await tester.tap(find.byKey(const ValueKey('check-note-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 2 则'), findsOneWidget);
+
+      store.save(
+        Annotation.fromJson({..._byId(store, 1).toJson(), 'title': '其他名称'}),
+      );
+      store.save(
+        Annotation.fromJson({
+          ..._byId(store, 2).toJson(),
+          'title': '笔记最新名称',
+          'body': '另一入口刚更新的内容',
+        }),
+      );
+      await _mount(tester, store, syncRevision: 1);
+      expect(find.text('已选 1 则'), findsOneWidget);
+      expect(_card(1), findsNothing);
+      expect(tester.widget<TextField>(body).controller!.text, '正在撰写，尚未保存');
+      expect(_byId(store, 0).body, '正文 0');
+      expect(_byId(store, 2).body, '另一入口刚更新的内容');
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'explicit selection, range selection and keyboard actions work without opening cards',
     (tester) async {
       _viewport(tester);
@@ -410,8 +516,8 @@ void _viewport(WidgetTester tester, {double width = 1320}) {
   addTearDown(tester.view.resetDevicePixelRatio);
 }
 
-MemoryAnnotationStore _store() => MemoryAnnotationStore([
-  for (var index = 0; index < 6; index++)
+MemoryAnnotationStore _store({int count = 6}) => MemoryAnnotationStore([
+  for (var index = 0; index < count; index++)
     Annotation(
       id: 'note-$index',
       documentId: index < 3 ? 'doc-a' : 'doc-b',
@@ -456,6 +562,7 @@ Future<void> _mount(
   MemoryAnnotationStore store, {
   AppPreferencesStore? preferences,
   SavedNoteViews? savedViews,
+  int syncRevision = 0,
 }) async {
   final catalog = MemoryLibraryCatalog([
     for (final (suffix, title) in [('a', '系列甲'), ('b', '系列乙')])
@@ -483,6 +590,7 @@ Future<void> _mount(
             store: store,
             preferences: preferences,
             savedViews: savedViews,
+            syncRevision: syncRevision,
             openDocument: (_) async =>
                 throw StateError('unused bookmark source'),
             onRead: (_, _) async {},

@@ -10,9 +10,13 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
 import 'library_sync_codec.dart';
+import 'epub_study_sync_data.dart';
 import 'notes_sync_data.dart';
+import 'personal_data_exchange.dart';
+import 'personal_data_sync_data.dart';
 import 'organization_cover_assets.dart';
 import 'quark_source_sync_configs.dart';
+import 'reading_data_versions.dart';
 import 'reading_progress_sync.dart';
 import 'source_sync_configs.dart';
 
@@ -150,6 +154,47 @@ class NutstoreSyncController extends ChangeNotifier {
     }
   }
 
+  EpubStudySyncData? _readingData;
+  EpubStudySyncData? get readingData => _readingData;
+
+  void attachReadingData(EpubStudySyncData? data) {
+    if (_disposed || identical(data, _readingData)) return;
+    _readingData?.removeListener(_readingDataChanged);
+    _readingData = data;
+    data?.addListener(_readingDataChanged);
+    if (data != null) schedule();
+  }
+
+  void _readingDataChanged() {
+    if (_disposed) return;
+    notifyListeners();
+    schedule();
+  }
+
+  PersonalDataSyncData? _personalData;
+  final _personalExchange = PersonalDataExchange();
+  StreamSubscription<PersonalDataChange>? _personalDataChanges;
+  PersonalDataSyncData? get personalData => _personalData;
+
+  void attachPersonalData(PersonalDataSyncData? data) {
+    if (_disposed || identical(data, _personalData)) return;
+    unawaited(_personalDataChanges?.cancel());
+    _personalData = data;
+    _personalExchange.clear();
+    _personalDataChanges = data?.changes.listen((change) {
+      if (_disposed || !identical(data, _personalData)) return;
+      notifyListeners();
+      // Imported projections refresh UI without creating an upload loop.
+      if (!change.local) return;
+      if (change.kinds.length == 1 && change.kinds.contains('reading-time')) {
+        _schedule(const Duration(minutes: 2), debounce: false);
+      } else {
+        schedule();
+      }
+    });
+    if (data != null) schedule();
+  }
+
   int reconcileRemoteReferences() {
     final connected = <(String, String), List<SourceId>>{};
     for (final account in accounts.all()) {
@@ -195,7 +240,7 @@ class NutstoreSyncController extends ChangeNotifier {
   Timer? _outbound, _poll;
   CancellationController? _operation;
   bool _configuring = false;
-  bool _scheduleAfterSync = false;
+  Duration? _scheduleAfterSync;
   bool _pollingPaused = false;
   bool _disposed = false;
   NutstoreSyncTarget? _lastTarget;
@@ -431,21 +476,26 @@ class NutstoreSyncController extends ChangeNotifier {
     );
   }
 
-  void schedule() {
+  void schedule() => _schedule(const Duration(seconds: 8));
+
+  void _schedule(Duration delay, {bool debounce = true}) {
     final current = target;
     if (_disposed || current == null || !canChooseFolder(current.sourceId)) {
       return;
     }
     if (_operation != null) {
-      _scheduleAfterSync = true;
+      final scheduled = _scheduleAfterSync;
+      if (scheduled == null || delay < scheduled) _scheduleAfterSync = delay;
       return;
     }
-    if (_automaticRetryDeferred) return;
+    if (_automaticRetryDeferred || !debounce && _outbound?.isActive == true) {
+      return;
+    }
     _outbound?.cancel();
-    _outbound = Timer(
-      const Duration(seconds: 8),
-      () => unawaited(_syncNow(automatic: true)),
-    );
+    _outbound = Timer(delay, () {
+      _outbound = null;
+      unawaited(_syncNow(automatic: true));
+    });
   }
 
   Future<void> syncNow() => _syncNow(automatic: false);
@@ -469,6 +519,8 @@ class NutstoreSyncController extends ChangeNotifier {
       return;
     }
     if (migrate && current.incremental) return;
+    _outbound?.cancel();
+    _outbound = null;
     final source = _syncSource(current.sourceId);
     final operation = _operation = CancellationController();
     final token = operation.token;
@@ -542,9 +594,9 @@ class NutstoreSyncController extends ChangeNotifier {
       }
       removeSession();
       _operation = null;
-      if (_scheduleAfterSync) {
-        _scheduleAfterSync = false;
-        schedule();
+      if (_scheduleAfterSync case final delay?) {
+        _scheduleAfterSync = null;
+        _schedule(delay);
       }
       if (!_disposed) notifyListeners();
     }
@@ -1041,7 +1093,55 @@ class NutstoreSyncController extends ChangeNotifier {
       const warning = '检测到备注编辑冲突，可在同步设置的「检查书库整理冲突」中选择版本。';
       message = message == null ? warning : '$message\n$warning';
     }
+    var readingDataComplete = false;
+    try {
+      readingDataComplete = await _exchangeReadingData(
+        store,
+        names.readingData,
+        'manjian-reading-data-$device.json',
+        token,
+        publish: publish,
+      );
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
+      token.throwIfCancelled();
+    }
+    if (!readingDataComplete) {
+      const warning = '部分 EPUB 阅读位置、书签或文字笔记未能同步，已保留原资料。可稍后重试。';
+      message = message == null ? warning : '$message\n$warning';
+    } else if (_readingData?.conflicts.isNotEmpty == true) {
+      const warning = '检测到 EPUB 书签或文字笔记冲突，可在同步设置中检查保留的版本。';
+      message = message == null ? warning : '$message\n$warning';
+    }
+    String? personalDataWarning;
+    try {
+      if (_personalData case final data?) {
+        final result = await _personalExchange.run(
+          store,
+          data,
+          names.personalData,
+          'manjian-personal-data-$device.json',
+          token,
+          publish: publish,
+          stillCurrent: () => !_disposed && identical(_personalData, data),
+        );
+        if (result.changed) notesRevision++;
+        personalDataWarning = result.warning;
+      }
+    } catch (error) {
+      if (_isForbidden(error)) rethrow;
+      token.throwIfCancelled();
+      personalDataWarning = PersonalDataExchangeIssue.incomplete.message;
+    }
+    if (personalDataWarning case final warning?) {
+      message = message == null ? warning : '$message\n$warning';
+    } else if (_personalData?.conflicts.isNotEmpty == true) {
+      const warning = '检测到个人资料编辑冲突，可在同步设置的「检查个人资料冲突」中核对保留的版本。';
+      message = message == null ? warning : '$message\n$warning';
+    }
     return allRemoteAssetsAvailable &&
+        personalDataWarning == null &&
+        readingDataComplete &&
         pan115SyncComplete &&
         quarkSyncComplete &&
         accountSyncComplete &&
@@ -1049,6 +1149,50 @@ class NutstoreSyncController extends ChangeNotifier {
         relocationSyncComplete &&
         chapterSyncComplete &&
         remarkSyncComplete;
+  }
+
+  Future<bool> _exchangeReadingData(
+    WebDavSyncStorage store,
+    List<String> names,
+    String ownName,
+    CancellationToken token, {
+    required bool publish,
+  }) async {
+    final data = _readingData;
+    if (data == null) return true;
+    if (names.isEmpty && !data.hasRecords) return true;
+    var incoming = ReadingDataVersions.bootstrap(const []);
+    final (:ownText, :canPublish, :incomplete) = await _readSidecarManifests(
+      names,
+      ownName,
+      token,
+      read: store.readReadingDataManifest,
+      decode: EpubStudySyncData.decode,
+      collect: (_, rows) {
+        // Each device publishes a complete snapshot. Fold it into bounded,
+        // immutable state immediately, so repeated mirrored manifests cannot
+        // accumulate unbounded duplicate payloads before local preflight.
+        incoming = incoming.merge(rows);
+        return true;
+      },
+    );
+    token.throwIfCancelled();
+    // The UI owner may have changed while a slow provider downloaded files.
+    if (!identical(data, _readingData)) return false;
+    if (data.merge(incoming.versions)) notesRevision++;
+    if (!publish) return !incomplete;
+    if (canPublish && (data.hasRecords || ownText != null)) {
+      final text = data.encode();
+      if (text != ownText) {
+        await store.writeReadingDataManifest(
+          ownName,
+          utf8.encode(text),
+          replaceExisting: ownText != null,
+          cancellation: token,
+        );
+      }
+    }
+    return !incomplete;
   }
 
   Future<bool> _exchangeRemarks(
@@ -1418,6 +1562,9 @@ class NutstoreSyncController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _syncStorage = null;
+    _readingData?.removeListener(_readingDataChanged);
+    unawaited(_personalDataChanges?.cancel());
+    _readingData = null;
     _operation?.cancel();
     _outbound?.cancel();
     _poll?.cancel();

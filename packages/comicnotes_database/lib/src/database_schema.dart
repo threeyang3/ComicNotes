@@ -1,8 +1,9 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'schema_v31.dart' as legacy;
+import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 35;
+const comicNotesSchemaVersion = 43;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -92,6 +93,239 @@ void migrateComicNotesDatabase(Database database) {
           AND location_id NOT GLOB '*[^0-9a-f-]*'
         ))''',
       );
+    });
+    version = 35;
+  }
+  if (version == 35) {
+    _migrate(database, 36, () {
+      // Reading translations are device-local. These tables deliberately do not
+      // participate in annotation sync or remote document sidecars.
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_ocr_cache (
+        cache_key TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        blocks_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_regions (
+        scope_key TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        block_json TEXT NOT NULL,
+        source_correction TEXT,
+        source_revision INTEGER NOT NULL DEFAULT 0 CHECK(source_revision >= 0),
+        translation_correction TEXT,
+        correction_source_digest TEXT,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(scope_key,block_id)
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS translation_machine_cache (
+        cache_key TEXT PRIMARY KEY,
+        scope_key TEXT NOT NULL,
+        block_id TEXT NOT NULL,
+        engine_key TEXT NOT NULL,
+        source_digest TEXT NOT NULL,
+        translated_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS translation_machine_lookup
+        ON translation_machine_cache(scope_key,block_id,engine_key,updated_at)''',
+      );
+    });
+    version = 36;
+  }
+  if (version == 36) {
+    _migrate(database, 37, () {
+      // A saved word is personal study data, not a disposable translation
+      // cache. Source IDs deliberately have no cascading foreign keys: removing
+      // the comic must not remove the reader's vocabulary or notes.
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_vocabulary (
+        id TEXT PRIMARY KEY,
+        lookup_key TEXT NOT NULL UNIQUE,
+        term TEXT NOT NULL CHECK(length(trim(term)) > 0),
+        context TEXT NOT NULL,
+        translation TEXT NOT NULL,
+        reading TEXT NOT NULL,
+        dictionary_form TEXT NOT NULL,
+        part_of_speech TEXT NOT NULL,
+        explanation TEXT NOT NULL,
+        example TEXT NOT NULL,
+        notes TEXT NOT NULL,
+        document_id TEXT,
+        page_id TEXT,
+        page_index INTEGER CHECK(page_index IS NULL OR page_index >= 0),
+        region_json TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE INDEX IF NOT EXISTS reading_vocabulary_recent
+        ON reading_vocabulary(updated_at DESC,id)''');
+    });
+    version = 37;
+  }
+  if (version == 37) {
+    _migrate(database, 38, () {
+      // A catalog entry is not library membership. Documents only become
+      // library items after the user adds a publication_documents relation.
+      // Connections and saved observations are durable personal data, never
+      // part of the disposable catalog/page cache or legacy sync payload.
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS publication_documents_by_document
+        ON publication_documents(document_id,publication_id)''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_connections (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        account_scope TEXT NOT NULL,
+        allow_insecure_http INTEGER NOT NULL DEFAULT 0 CHECK(allow_insecure_http IN (0,1)),
+        connected INTEGER NOT NULL DEFAULT 1 CHECK(connected IN (0,1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_entries (
+        connection_id TEXT NOT NULL REFERENCES catalog_connections(id),
+        entry_id TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        snapshot_revision INTEGER NOT NULL DEFAULT 1 CHECK(snapshot_revision > 0),
+        favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+        local_title TEXT,
+        local_summary TEXT,
+        local_cover_uri TEXT,
+        local_cover_set INTEGER NOT NULL DEFAULT 0 CHECK(local_cover_set IN (0,1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY(connection_id,entry_id)
+      )''');
+      database.execute('''CREATE INDEX IF NOT EXISTS catalog_entries_saved
+        ON catalog_entries(connection_id,favorite,updated_at DESC)''');
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_resources (
+        document_id TEXT PRIMARY KEY REFERENCES documents(id),
+        connection_id TEXT NOT NULL,
+        entry_id TEXT NOT NULL,
+        resource_key TEXT NOT NULL,
+        content_version TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY(connection_id,entry_id) REFERENCES catalog_entries(connection_id,entry_id),
+        UNIQUE(connection_id,entry_id,resource_key,content_version)
+      )''');
+      database.execute(
+        '''CREATE INDEX IF NOT EXISTS catalog_resources_latest
+        ON catalog_resources(connection_id,entry_id,resource_key,created_at DESC)''',
+      );
+      database.execute('''CREATE TABLE IF NOT EXISTS catalog_local_objects (
+        kind TEXT NOT NULL CHECK(kind IN ('series','publication')),
+        id TEXT NOT NULL,
+        PRIMARY KEY(kind,id)
+      )''');
+      // Retain a note's device-local identity even after an explicit deletion,
+      // so its tombstone cannot leak into the older cross-device contract.
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS catalog_local_annotation_ids (
+        annotation_id TEXT PRIMARY KEY
+      )''',
+      );
+    });
+    version = 38;
+  }
+  if (version == 38) {
+    _migrate(database, 39, () {
+      // EPUB words share the existing personal vocabulary. Keep comic source
+      // columns and lookup keys intact; the nullable payload carries a semantic
+      // position tied to one file revision rather than a viewport page number.
+      if (!database
+          .select('PRAGMA table_info(reading_vocabulary)')
+          .any((column) => column['name'] == 'text_source_json')) {
+        database.execute(
+          'ALTER TABLE reading_vocabulary ADD COLUMN text_source_json TEXT',
+        );
+      }
+    });
+    version = 39;
+  }
+  if (version == 39) {
+    _migrate(database, 40, () {
+      // Personal edits and their causal history share the same transaction as
+      // their visible records. Machine translation caches never enter it.
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        writer_id TEXT NOT NULL
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_bootstrap (
+        kind TEXT PRIMARY KEY
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_local_only (
+        kind TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        PRIMARY KEY(kind,record_id)
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_pause (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        reason TEXT NOT NULL CHECK(reason='capacity')
+      )''');
+      database.execute('''CREATE TABLE IF NOT EXISTS personal_data_versions (
+        kind TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        version_key TEXT NOT NULL,
+        clock_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        value_json TEXT,
+        byte_count INTEGER NOT NULL CHECK(byte_count>=0),
+        PRIMARY KEY(kind,record_id,version_key)
+      )''');
+      if (!database
+          .select('PRAGMA table_info(reading_vocabulary)')
+          .any((column) => column['name'] == 'page_digest')) {
+        database.execute(
+          '''ALTER TABLE reading_vocabulary ADD COLUMN page_digest TEXT
+          CHECK(page_digest IS NULL OR (
+            length(page_digest)=64 AND page_digest NOT GLOB '*[^0-9a-f]*'
+          ))''',
+        );
+      }
+    });
+    version = 40;
+  }
+  if (version == 40) {
+    _migrate(database, 41, () {
+      database.execute('''CREATE TABLE IF NOT EXISTS reading_time_pending_sync (
+        session_id TEXT NOT NULL,
+        local_day TEXT NOT NULL,
+        PRIMARY KEY(session_id, local_day),
+        FOREIGN KEY(session_id, local_day)
+          REFERENCES reading_time_sessions(session_id, local_day) ON DELETE CASCADE
+      )''');
+    });
+    version = 41;
+  }
+  if (version == 41) {
+    _migrate(database, 42, () {
+      database.execute('''CREATE TABLE IF NOT EXISTS epub_reader_state (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+        snapshot_json TEXT NOT NULL
+      )''');
+      database.execute(
+        '''CREATE TABLE IF NOT EXISTS epub_reader_position_changes (
+        document_id TEXT NOT NULL,
+        fingerprint TEXT NOT NULL,
+        change_order INTEGER NOT NULL,
+        revision_json TEXT,
+        PRIMARY KEY(document_id, fingerprint)
+      )''',
+      );
+      database.execute(
+        '''CREATE UNIQUE INDEX IF NOT EXISTS epub_position_change_order
+        ON epub_reader_position_changes(change_order)''',
+      );
+      createSeriesBrowseRevisions(database);
+    });
+    version = 42;
+  }
+  if (version == 42) {
+    _migrate(database, 43, () {
+      database.execute(
+        'CREATE INDEX IF NOT EXISTS shelf_series_by_series ON shelf_series(series_id,shelf_id)',
+      );
+      createShelfBrowseRevision(database);
     });
   }
 }

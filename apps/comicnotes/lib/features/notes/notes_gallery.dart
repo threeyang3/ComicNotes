@@ -12,7 +12,7 @@ import 'package:comicnotes_ipad/comicnotes_ipad.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
-import '../../platform/local_file_access.dart';
+import '../../platform/directory_access.dart';
 import '../library/library_window_toolbar.dart' show LibraryPageTools;
 import 'note_attachments.dart';
 import 'note_editor.dart';
@@ -68,7 +68,7 @@ typedef _Scope = NoteViewScope;
 
 enum _ExportFormat { markdown, obsidian, html, eagle, publication }
 
-enum _Maintenance { backup, restore, attachments, tags, cleanTrash }
+enum _Maintenance { backup, restore, attachments, tags, cleanTrash, vocabulary }
 
 enum _SelectionAction { page, invertPage, all }
 
@@ -93,6 +93,8 @@ class NotesGallery extends StatefulWidget {
     this.preferences,
     this.syncRevision = 0,
     this.pageTools,
+    this.showHeading = true,
+    this.onOpenVocabulary,
   });
   final LibraryCatalog catalog;
   final AnnotationStore store;
@@ -102,6 +104,10 @@ class NotesGallery extends StatefulWidget {
   final AppPreferencesStore? preferences;
   final int syncRevision;
   final Widget Function(List<Widget> actions)? pageTools;
+  final bool showHeading;
+
+  /// Optional reading aid, reached through the existing management menu.
+  final Future<void> Function()? onOpenVocabulary;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final Future<void> Function(LibraryEntry, Annotation) onRead;
   @override
@@ -342,6 +348,26 @@ class NotesGalleryState extends State<NotesGallery> {
         ? filter
         : _filter(offset: offset);
     _items = widget.store.query(pageFilter).map(_item).toList();
+    if (_checked.isNotEmpty) {
+      // A sync can remove notes or move them out of the current filter.
+      // Refresh only selected IDs, including valid selections on other pages.
+      // The open editor owns its draft and must not be reset by this refresh.
+      final current = widget.store
+          .query(
+            AnnotationQuery(
+              annotationIds: _checked.keys,
+              deletion: filter.deletion,
+              limit: _checked.length,
+            ),
+          )
+          .where(filter.matches)
+          .toList();
+      _checked
+        ..clear()
+        ..addEntries(current.map((note) => MapEntry(note.id, note)));
+      if (!_checked.containsKey(_selectionAnchor)) _selectionAnchor = null;
+      if (_checked.isEmpty) _selectionMode = false;
+    }
     final visibleIds = _items.map((item) => item.note.id).toSet();
     _previewRatios.removeWhere((id, _) => !visibleIds.contains(id));
     _recentTags = widget.store.recentTags(kinds: _workspaceKinds);
@@ -2238,7 +2264,21 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _maintain(_Maintenance action) async {
-    if (_maintaining || !await confirmLeave() || !mounted) return;
+    if (action == _Maintenance.vocabulary) {
+      if (!_maintaining && !_exporting) {
+        await widget.onOpenVocabulary?.call();
+      }
+      return;
+    }
+    if (_maintaining ||
+        _exporting ||
+        _publishing ||
+        !await confirmLeave() ||
+        !mounted) {
+      return;
+    }
+    // A second command may have started while the draft confirmation awaited.
+    if (_maintaining || _exporting || _publishing) return;
     if (_reviewing) _closeDetail();
     if (action == _Maintenance.tags) {
       await _manageTags();
@@ -2268,12 +2308,43 @@ class NotesGalleryState extends State<NotesGallery> {
         await _manageAttachments(attachments);
         return;
       }
-      final directory = await getDirectoryPath(
-        confirmButtonText: action == _Maintenance.backup
-            ? '备份至此目录'
-            : '选择笔记备份目录',
-      );
-      if (directory == null || !mounted) return;
+      await _maintainNoteBackup(action, attachments);
+    } catch (error) {
+      if (mounted) {
+        await _exportNotice(
+          '笔记维护未完成',
+          error is FormatException
+              ? error.message.toString()
+              : '操作失败，已有笔记未覆盖。请检查备份完整性和存储权限后重试。',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _maintaining = false);
+    }
+  }
+
+  Future<void> _maintainNoteBackup(
+    _Maintenance action,
+    NoteAttachments attachments,
+  ) async {
+    final useFiles = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+    Directory? stage;
+    DirectoryAccess? access;
+    try {
+      final String directory;
+      if (action == _Maintenance.backup && useFiles) {
+        stage = await Directory.systemTemp.createTemp('manjian-note-backup-');
+        directory = stage.path;
+      } else {
+        access = await DirectoryAccess.pick(
+          confirmButtonText: action == _Maintenance.backup
+              ? '备份至此目录'
+              : '选择笔记备份目录',
+        );
+        if (access == null) return;
+        directory = access.path;
+      }
+      if (!mounted) return;
       final backup = NoteBackup(
         store: widget.store,
         attachments: attachments,
@@ -2281,10 +2352,18 @@ class NotesGalleryState extends State<NotesGallery> {
       );
       if (action == _Maintenance.backup) {
         final result = await backup.create(directory);
+        if (!mounted) return;
+        if (useFiles &&
+            !await const IPadFileTransfer().exportDirectory(result.directory)) {
+          if (mounted) _message('已取消备份导出');
+          return;
+        }
         if (mounted) {
           await _exportNotice(
             '笔记独立备份完成',
-            '已备份 ${result.noteCount} 则笔记（含回收站）、图片与出处。\n${result.directory}${result.warnings.isEmpty ? '' : '\n${result.warnings.length} 则附件异常，文字已保留。'}',
+            '已备份 ${result.noteCount} 则笔记（含回收站）、图片与出处。\n'
+                '${useFiles ? '已存到你选择的位置。' : result.directory}'
+                '${result.warnings.isEmpty ? '' : '\n${result.warnings.length} 则附件异常，文字已保留。'}',
           );
         }
       } else {
@@ -2310,17 +2389,14 @@ class NotesGalleryState extends State<NotesGallery> {
               '${result.warnings.isEmpty ? '' : '\n${result.warnings.join('\n')}'}',
         );
       }
-    } catch (error) {
-      if (mounted) {
-        await _exportNotice(
-          '笔记维护未完成',
-          error is FormatException
-              ? error.message.toString()
-              : '操作失败，已有笔记未覆盖。请检查备份完整性和存储权限后重试。',
-        );
-      }
     } finally {
-      if (mounted) setState(() => _maintaining = false);
+      try {
+        await access?.close();
+      } finally {
+        if (stage != null && await stage.exists()) {
+          await stage.delete(recursive: true);
+        }
+      }
     }
   }
 
@@ -2866,10 +2942,11 @@ class NotesGalleryState extends State<NotesGallery> {
           value: _ExportFormat.obsidian,
           child: Text('增量导出到 Obsidian…'),
         ),
-        const PopupMenuItem(
-          value: _ExportFormat.eagle,
-          child: Text('导入到 Eagle…'),
-        ),
+        if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS)
+          const PopupMenuItem(
+            value: _ExportFormat.eagle,
+            child: Text('导入到 Eagle…'),
+          ),
         if (widget.publications != null)
           const PopupMenuItem(
             value: _ExportFormat.publication,
@@ -2965,6 +3042,11 @@ class NotesGalleryState extends State<NotesGallery> {
                   enabled: widget.attachments != null,
                   child: const Text('附件管理…'),
                 ),
+                if (widget.onOpenVocabulary != null)
+                  const PopupMenuItem(
+                    value: _Maintenance.vocabulary,
+                    child: Text('生词本…'),
+                  ),
                 const PopupMenuDivider(),
                 PopupMenuItem(
                   value: _Maintenance.backup,
@@ -3024,21 +3106,23 @@ class NotesGalleryState extends State<NotesGallery> {
                   runSpacing: 4,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        _trash ? '笔记回收站' : '笔记工作区',
-                        key: const ValueKey('notes-workspace-title'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleLarge!.copyWith(
-                          fontSize: 18,
-                          height: 1.25,
-                          letterSpacing: 0,
-                          fontWeight: FontWeight.w700,
+                    if (widget.showHeading || _trash)
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          _trash ? '笔记回收站' : '笔记工作区',
+                          key: const ValueKey('notes-workspace-title'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleLarge!
+                              .copyWith(
+                                fontSize: 18,
+                                height: 1.25,
+                                letterSpacing: 0,
+                                fontWeight: FontWeight.w700,
+                              ),
                         ),
                       ),
-                    ),
                     Text(
                       '$_total 则笔记',
                       key: const ValueKey('notes-workspace-count'),
@@ -3308,11 +3392,14 @@ class NotesGalleryState extends State<NotesGallery> {
     final publications = widget.publications;
     if (publications == null ||
         _publishing ||
+        _exporting ||
+        _maintaining ||
         _trash ||
         !await _confirmContinue() ||
         !mounted) {
       return;
     }
+    if (_publishing || _exporting || _maintaining || _trash) return;
 
     final items = _exportItems();
     if (items.isEmpty) {
@@ -3460,24 +3547,16 @@ class NotesGalleryState extends State<NotesGallery> {
       _exporting = true;
       _cancelExport = false;
     });
-    final useIPadPicker =
-        !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
-    final access = LocalFileAccess();
-    LocalFileSelection? selection;
+    DirectoryAccess? access;
+    var exported = false;
     try {
-      final String? destination;
-      if (useIPadPicker) {
-        selection = await access.pick(folder: true);
-        destination = selection?.paths.single;
-      } else {
-        destination = await getDirectoryPath(
-          confirmButtonText: '核对 ${items.length} 则并增量导出',
-        );
-      }
-      if (!mounted || destination == null) return;
+      access = await DirectoryAccess.pick(
+        confirmButtonText: '核对 ${items.length} 则并增量导出',
+      );
+      if (!mounted || access == null) return;
       final result = await AnnotationExportService(resolveImage: _resolveImage)
           .exportIncrementally(
-            destination: destination,
+            destination: access.path,
             title: '漫笺笔记',
             annotations: [for (final item in items) item.note],
             sourceTitles: {
@@ -3485,6 +3564,7 @@ class NotesGalleryState extends State<NotesGallery> {
             },
             isCancelled: () => !mounted || _cancelExport,
           );
+      exported = true;
       if (!mounted) return;
       final added = result.added;
       _message(
@@ -3503,7 +3583,24 @@ class NotesGalleryState extends State<NotesGallery> {
       }
     } finally {
       try {
-        if (selection != null) await access.release(selection);
+        try {
+          await access?.close();
+        } catch (_) {
+          // Native release is idempotent. Retry one transient channel failure
+          // without turning an already saved export into a reported failure.
+          try {
+            await access?.close();
+          } catch (_) {
+            if (mounted) {
+              _message(
+                exported
+                    ? 'Obsidian 笔记已导出，但系统文件夹访问未能释放。请退出漫笺后重新打开。'
+                    : '系统文件夹访问未能释放。请退出漫笺后重新打开，再重试导出。',
+                kind: CNNoticeKind.warning,
+              );
+            }
+          }
+        }
       } finally {
         if (mounted) setState(() => _exporting = false);
       }
@@ -3511,6 +3608,10 @@ class NotesGalleryState extends State<NotesGallery> {
   }
 
   Future<void> _exportEagle(List<NoteGalleryItem> items, String scope) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      _message('Eagle 导入需要在电脑端使用；可在此设备导出 Markdown 或 HTML 图文快照。');
+      return;
+    }
     setState(() {
       _exporting = true;
       _cancelExport = false;

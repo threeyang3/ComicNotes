@@ -7,13 +7,20 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 import 'cbz_document.dart';
 import 'comic_document.dart';
+import 'epub_publication.dart';
 
 part 'epub_navigation.dart';
+part 'epub_text_document.dart';
+part 'epub_resource_policy.dart';
 
 /// Image-only EPUB pages in package spine order. Text/composite layouts are
 /// rejected rather than silently dropping content or relocating annotations.
 class EpubComicDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads {
   EpubComicDocument._(
     this._archive,
     this.id,
@@ -51,6 +58,21 @@ class EpubComicDocument extends ComicDocument
     String? expectedFingerprint,
   }) async {
     final archive = await ZipResourceArchive.open(source);
+    return _openArchive(
+      archive,
+      id: id,
+      pageMap: pageMap,
+      expectedFingerprint: expectedFingerprint,
+    );
+  }
+
+  static Future<EpubComicDocument> _openArchive(
+    ZipResourceArchive archive, {
+    required DocumentId id,
+    List<DocumentPage> pageMap = const [],
+    String? expectedFingerprint,
+    List<_EpubSpinePage>? classifiedPages,
+  }) async {
     try {
       Future<XmlDocument> xml(String path) => _epubXml(archive, path);
       final container = await xml('META-INF/container.xml');
@@ -105,19 +127,26 @@ class EpubComicDocument extends ComicDocument
           throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源。');
         spineItems.add(item);
       }
-      await archive.warmAdjacentResources(
-        spineItems
-            .where((item) => _pageMarkupTypes.contains(item.type))
-            .map((item) => item.path),
-        maxEntryBytes: _epubXmlLimit,
-      );
-      final imageResources = {
-        for (final item in manifest.values)
-          if (_imageTypes.contains(item.type)) item.path,
-      };
-      final pageSources = <_EpubSpinePage>[];
-      await for (final (item, markup) in _readSpineItems(archive, spineItems)) {
-        pageSources.addAll(_spinePages(archive, item, markup, imageResources));
+      final pageSources = classifiedPages ?? <_EpubSpinePage>[];
+      if (classifiedPages == null) {
+        await archive.warmAdjacentResources(
+          spineItems
+              .where((item) => _pageMarkupTypes.contains(item.type))
+              .map((item) => item.path),
+          maxEntryBytes: _epubXmlLimit,
+        );
+        final imageResources = {
+          for (final item in manifest.values)
+            if (_imageTypes.contains(item.type)) item.path,
+        };
+        await for (final (item, markup) in _readSpineItems(
+          archive,
+          spineItems,
+        )) {
+          pageSources.addAll(
+            _spinePages(archive, item, markup, imageResources),
+          );
+        }
       }
       if (pageSources.isEmpty) {
         throw const ComicDocumentException('EPUB 没有可阅读的漫画页。');
@@ -187,9 +216,18 @@ class EpubComicDocument extends ComicDocument
   @override
   Future<Uint8List> readPage(int index) =>
       _archive.read(pages[index].locator.entryName);
+
+  @override
+  CancellableComicPageRead get cancellablePageRead =>
+      (index, cancellation) => _archive.read(
+        pages[index].locator.entryName,
+        cancellation: cancellation,
+      );
   @override
   Future<Uint8List> readCover() =>
       _cover == null ? readPage(0) : _archive.read(_cover);
+  @override
+  void stopPendingReads() => _archive.stopPendingReads();
   @override
   Future<void> close() => _archive.close();
 
@@ -408,6 +446,25 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
     return text == null || text.isEmpty ? null : text;
   }
 
+  final titles = fields('title');
+  final mainTitleIds = {
+    for (final meta
+        in metadata?.findElements('meta', namespace: opf) ??
+            const <XmlElement>[])
+      if (meta.getAttribute('property') == 'title-type' &&
+          value(meta) == 'main')
+        if (meta.getAttribute('refines') case final String target) target,
+  };
+  final title =
+      titles
+          .where((element) {
+            final id = element.getAttribute('id');
+            return id != null && mainTitleIds.contains('#$id');
+          })
+          .map(value)
+          .nonNulls
+          .firstOrNull ??
+      titles.map(value).nonNulls.firstOrNull;
   final roles = {
     for (final meta in metadata?.childElements ?? const <XmlElement>[])
       if (meta.name.local == 'meta' && meta.getAttribute('property') == 'role')
@@ -435,19 +492,82 @@ ComicInfo? _epubComicInfo(XmlDocument package, List<ComicChapter> chapters) {
   final language = fields(
     'language',
   ).map(value).whereType<String>().firstOrNull;
-  if (writer.isEmpty &&
+  final series = metadata == null ? null : _epubSeries(metadata);
+  if (title == null &&
+      writer.isEmpty &&
       publisher == null &&
       language == null &&
+      series == null &&
       chapters.isEmpty) {
     return null;
   }
   return ComicInfo(
+    title: title,
+    series: series?.title,
+    number: series?.number,
     writer: writer.isEmpty ? null : writer,
     publisher: publisher,
     languageIso: language,
     chapters: chapters,
   );
 }
+
+({String title, String? number})? _epubSeries(XmlElement metadata) {
+  final collections = <({String target, String title})>[];
+  final types = <String, Set<String>>{};
+  final positions = <String, Set<String>>{};
+  final calibreSeries = <String>{};
+  final calibrePositions = <String>{};
+  for (final meta in metadata.findElements(
+    'meta',
+    namespace: 'http://www.idpf.org/2007/opf',
+  )) {
+    final content = meta.getAttribute('content')?.trim();
+    if (content != null && content.isNotEmpty) {
+      switch (meta.getAttribute('name')) {
+        case 'calibre:series':
+          calibreSeries.add(content);
+        case 'calibre:series_index':
+          calibrePositions.add(content);
+      }
+    }
+    final text = meta.innerText.trim();
+    if (text.isEmpty) continue;
+    final refines = meta.getAttribute('refines');
+    switch (meta.getAttribute('property')) {
+      case 'belongs-to-collection':
+        final id = meta.getAttribute('id');
+        if (id != null && id.isNotEmpty && refines == null) {
+          collections.add((target: '#$id', title: text));
+        }
+      case 'collection-type':
+        if (refines != null) (types[refines] ??= {}).add(text);
+      case 'group-position':
+        if (refines != null) (positions[refines] ??= {}).add(text);
+    }
+  }
+  final series = collections.where((collection) {
+    final labels = types[collection.target];
+    return labels != null && labels.length == 1 && labels.single == 'series';
+  }).toList();
+  if (series.isEmpty &&
+      !types.values.any((labels) => labels.contains('series')) &&
+      calibreSeries.length == 1) {
+    return (
+      title: calibreSeries.single,
+      number: _epubVolumeNumber(calibrePositions.singleOrNull),
+    );
+  }
+  if (series.length != 1) return null;
+  final book = series.single;
+  final indexes = positions[book.target];
+  return (title: book.title, number: _epubVolumeNumber(indexes?.singleOrNull));
+}
+
+String? _epubVolumeNumber(String? value) =>
+    value?.replaceFirstMapped(_integralEpubVolume, (match) => match[1]!);
+
+final _integralEpubVolume = RegExp(r'^(\d+)\.0+$');
 
 typedef _EpubSpinePage = ({
   SourcePageLocator locator,

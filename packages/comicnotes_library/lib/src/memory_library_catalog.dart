@@ -540,6 +540,12 @@ class MemoryLibraryCatalog
         _entries.firstWhere((entry) => entry.series.id == id).series,
     ];
   }
+
+  @override
+  Set<ShelfId> shelfIdsForSeries(SeriesId seriesId) => {
+    for (final shelf in _shelves)
+      if (_shelfMembers[shelf.id]?.contains(seriesId) ?? false) shelf.id,
+  };
 }
 
 extension on LibraryEntry {

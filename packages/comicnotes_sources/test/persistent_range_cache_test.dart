@@ -211,6 +211,38 @@ void main() {
   });
 
   test(
+    'an indexed block replaced by an outside link is a miss',
+    () async {
+      final cacheDir = await Directory('${directory.path}/owned').create();
+      final store = PersistentRangeCache(cacheDir);
+      final source = _Source();
+      final first = open(source, store: store);
+      expect(await first.read(0, 4), [0, 1, 2, 3]);
+      await first.close();
+
+      final block = (await cacheDir.list().toList()).whereType<File>().single;
+      final outside = await File(
+        '${directory.path}/outside',
+      ).writeAsBytes(await block.readAsBytes());
+      await block.delete();
+      await Link(block.path).create(outside.path);
+
+      final freshSource = _Source();
+      final reopened = open(freshSource, store: store);
+      expect(await reopened.read(0, 4), [0, 1, 2, 3]);
+      expect(freshSource.requests, [(0, 4)]);
+      expect(reopened.persistentHitBytes, 0);
+      await reopened.close();
+      expect(await outside.length(), 36);
+      expect(
+        await FileSystemEntity.type(block.path, followLinks: false),
+        FileSystemEntityType.file,
+      );
+    },
+    skip: Platform.isWindows,
+  );
+
+  test(
     'unavailable disk is optional and exposes no partial cache entry',
     () async {
       final path = File('${directory.path}/not-a-directory');

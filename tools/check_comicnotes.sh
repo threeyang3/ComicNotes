@@ -2,26 +2,169 @@
 # Pure checks never require a browser or platform Keychain. Native smoke is explicit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-paths=(packages/comicnotes_{core,sources,application,annotations,library,documents,database,reader,design,editorial_native,source_baidu,source_115,source_quark} apps/comicnotes)
-format_paths=()
-for item in "${paths[@]}"; do format_paths+=("$item/lib" "$item/test"); done
-flutter pub get
-dart format --output=none --set-exit-if-changed "${format_paths[@]}" apps/comicnotes/integration_test
-flutter analyze "${paths[@]}"
-for package in core sources application annotations library documents database source_baidu source_115 source_quark; do
-  (cd "packages/comicnotes_${package}" && dart test --reporter expanded) || exit 1
-done
-flutter test packages/comicnotes_reader/test --reporter expanded
-flutter test packages/comicnotes_design/test --reporter expanded
-flutter test packages/comicnotes_editorial_native/test --reporter expanded
-(cd apps/comicnotes && flutter test test --reporter expanded)
-# Quark is included in the normal build and the app suite above. Its isolated
-# diagnostic workspace does not need a second run of the same Dart tests.
-if [[ "${1:-}" == "--macos" ]]; then
-  bash tools/check_cloud_auth_macos.sh
-  (cd apps/comicnotes && flutter test integration_test/keychain_smoke_test.dart -d macos --reporter expanded)
-  # The native test builds its own Dart entrypoint into the Debug bundle.
-  # Leave the normal application in that location for local installation.
-  (cd apps/comicnotes && flutter build macos --debug --target lib/main.dart)
-fi
-git diff --check
+
+# Keep discovery with the entrypoint watched by the quality workflow. Python's
+# standard library avoids adding a package just to inspect this small manifest.
+python3 - "$@" <<'PY'
+import argparse
+import glob
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+
+def scalar(value):
+    """Read one quoted or unquoted scalar; reject unsupported YAML syntax."""
+    parts = shlex.split(value, comments=True)
+    if len(parts) != 1 or any(c in parts[0] for c in "[]{}&,!|>"):
+        raise ValueError(f"unsupported manifest value: {value!r}")
+    return parts[0]
+
+
+def field(text, key):
+    matches = re.findall(rf"^{key}:\s*([^\n]+)$", text, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"expected one top-level {key}: field")
+    return scalar(matches[0])
+
+
+def workspace_patterns(text):
+    # This intentionally accepts the block list used by Dart workspaces, not a
+    # partial interpretation of arbitrary YAML. A changed syntax fails visibly.
+    lines = text.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"workspace:\s*(#.*)?", line)]
+    if len(starts) != 1:
+        raise ValueError("pubspec.yaml must declare one workspace: block list")
+    patterns = []
+    for line in lines[starts[0] + 1:]:
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if not line[0].isspace():
+            break
+        match = re.fullmatch(r"\s+-\s+(.+)", line)
+        if match is None:
+            raise ValueError(f"unsupported workspace entry: {line!r}")
+        pattern = scalar(match[1])
+        if Path(pattern).is_absolute() or ".." in Path(pattern).parts:
+            raise ValueError(f"workspace entry must stay inside the repository: {pattern}")
+        patterns.append(pattern)
+    if not patterns:
+        raise ValueError("workspace has no members")
+    return patterns
+
+
+def discover(root):
+    paths = set()
+    for pattern in workspace_patterns((root / "pubspec.yaml").read_text()):
+        manifests = sorted(glob.glob(str(root / pattern / "pubspec.yaml"), recursive=True))
+        if not manifests:
+            raise ValueError(f"workspace entry has no pubspec.yaml: {pattern}")
+        for manifest in manifests:
+            member = Path(manifest).parent.resolve()
+            member.relative_to(root)
+            if member == root:
+                raise ValueError("workspace cannot contain its own root")
+            paths.add(member.relative_to(root).as_posix())
+    members = []
+    names = set()
+    for path in sorted(paths, key=lambda path: (path.startswith("apps/"), path)):
+        text = (root / path / "pubspec.yaml").read_text()
+        name = field(text, "name")
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", name) or name in names:
+            raise ValueError(f"invalid or duplicate workspace package name: {name}")
+        if field(text, "resolution") != "workspace":
+            raise ValueError(f"{path} must use resolution: workspace")
+        names.add(name)
+        flutter = bool(re.search(r"^\s+sdk:\s*['\"]?flutter['\"]?\s*(?:#.*)?$", text, re.MULTILINE))
+        members.append((name, path, "flutter" if flutter else "dart"))
+    return members
+
+
+def run(command, cwd):
+    print(f"+ ({cwd.relative_to(ROOT)}) {shlex.join(command)}", flush=True)
+    subprocess.run(command, cwd=cwd, check=True)
+
+
+ROOT = Path.cwd().resolve()
+parser = argparse.ArgumentParser(prog="bash tools/check_comicnotes.sh",
+                                 description="Check every Dart/Flutter member declared by pubspec.yaml.")
+parser.add_argument("--package", action="append", default=[], metavar="NAME_OR_PATH",
+                    help="check only this workspace member; repeat for several members")
+parser.add_argument("--no-pub", action="store_true", help="reuse an already resolved workspace")
+parser.add_argument("--list", action="store_true", help="print selected members and runners without invoking an SDK")
+parser.add_argument("--macos", action="store_true", help="also run native macOS smoke tests and a Debug build")
+args = parser.parse_args()
+
+try:
+    members = discover(ROOT)
+    if args.macos and args.package:
+        parser.error("--macos requires the full workspace; omit --package")
+    if args.package:
+        selected = set()
+        for target in args.package:
+            matches = [member for member in members if target.rstrip("/") in member[:2]]
+            if not matches:
+                parser.error(f"unknown workspace member: {target}; use --list to see names and paths")
+            selected.add(matches[0][0])
+        members = [member for member in members if member[0] in selected]
+    if args.list:
+        for name, path, runner in members:
+            print(f"{name}\t{runner}\t{path}")
+        sys.exit(0)
+    if args.macos and sys.platform != "darwin":
+        parser.error("--macos requires macOS with Xcode; normal checks need no Apple SDK")
+
+    format_paths = []
+    javascript_checks = []
+    for name, path, _ in members:
+        for directory in ("lib", "test", "integration_test", "tool", "bin"):
+            source = ROOT / path / directory
+            if source.is_dir() and next(source.rglob("*.dart"), None) is not None:
+                format_paths.append(f"{path}/{directory}")
+        if name == "comicnotes_editorial_native":
+            # The same directory also contains opt-in browser and DOM suites.
+            # These two modes need no browser, npm install, network or device.
+            javascript_checks.extend([
+                ["node", f"{path}/test/epub_browser_test.cjs", "--preflight"],
+                ["node", f"{path}/test/epub_bridge_test.cjs"],
+            ])
+    required = ["flutter", "dart", "git"] + (["node"] if javascript_checks else [])
+    missing = [command for command in required if shutil.which(command) is None]
+    if missing:
+        parser.error(f"required executable(s) not found: {', '.join(missing)}")
+
+    fixture_tests = ROOT / "tools/tests/test_workspace_checks.py"
+    if not args.package and fixture_tests.is_file():
+        run([sys.executable, str(fixture_tests)], ROOT)
+    if not args.no_pub:
+        run(["flutter", "pub", "get"], ROOT)
+    if format_paths:
+        run(["dart", "format", "--output=none", "--set-exit-if-changed", *format_paths], ROOT)
+    run(["flutter", "analyze", "--no-pub", *(path for _, path, _ in members)], ROOT)
+    for name, path, runner in members:
+        tests = ROOT / path / "test"
+        if next(tests.rglob("*_test.dart"), None) is None:
+            print(f"No Dart tests: {name}", flush=True)
+            continue
+        command = [runner, "test"]
+        if runner == "flutter":
+            command.append("--no-pub")
+        run([*command, "test", "--reporter", "expanded"], ROOT / path)
+    for command in javascript_checks:
+        run(command, ROOT)
+    if args.macos:
+        run(["bash", "tools/check_cloud_auth_macos.sh"], ROOT)
+        run(["flutter", "test", "--no-pub", "integration_test/keychain_smoke_test.dart", "-d", "macos", "--reporter", "expanded"], ROOT / "apps/comicnotes")
+        # The smoke test builds another Dart entrypoint; leave the normal app.
+        run(["flutter", "build", "macos", "--debug", "--target", "lib/main.dart", "--no-pub"], ROOT / "apps/comicnotes")
+    run(["git", "diff", "--check"], ROOT)
+except (ValueError, OSError) as error:
+    parser.exit(2, f"Workspace check: {error}\n")
+except subprocess.CalledProcessError as error:
+    sys.exit(error.returncode if error.returncode > 0 else 128 - error.returncode)
+except KeyboardInterrupt:
+    sys.exit(130)
+PY

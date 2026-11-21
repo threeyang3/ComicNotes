@@ -22,6 +22,7 @@ Future<RemoteFolder?> chooseRemoteFolder(
   required String provider,
   required bool Function(SourceId) accepts,
   bool allowCreate = false,
+  bool parentSettings = false,
 }) async {
   // This browser is local to Settings. It never changes the media browser's
   // selected account, current directory or pending imports.
@@ -40,6 +41,7 @@ Future<RemoteFolder?> chooseRemoteFolder(
       provider,
       accepts,
       allowCreate,
+      parentSettings,
     ).show(context);
   } finally {
     browser.dispose();
@@ -55,12 +57,13 @@ class _FolderPicker {
     this.provider,
     this.accepts,
     this.allowCreate,
+    this.parentSettings,
   );
 
   final SourcesController browser;
   final String title, provider;
   final bool Function(SourceId) accepts;
-  final bool allowCreate;
+  final bool allowCreate, parentSettings;
 
   RemoteFolder? get selection {
     final binding = browser.browsingBinding;
@@ -125,6 +128,29 @@ class _FolderPicker {
 
   List<_FolderAction> get _items => browser.path.isEmpty ? _accounts : _folders;
 
+  Future<SourceEntry> _create(
+    RemoteFolder current,
+    WebDavStorageSource source,
+    String name, [
+    CancellationToken? cancellation,
+  ]) async {
+    current.binding.check(cancellation);
+    final folder = await source.createFolder(
+      current.folder.locator,
+      name,
+      cancellation: cancellation,
+    );
+    current.binding.check(cancellation);
+    return folder;
+  }
+
+  Future<void> _enterCreated(RemoteFolder current, SourceEntry folder) async {
+    if (identical(browser.browsingBinding, current.binding) &&
+        identical(browser.path.lastOrNull, current.folder)) {
+      await browser.enter(folder);
+    }
+  }
+
   Future<void> _createFolder(BuildContext context) async {
     final current = selection;
     final source = current?.binding.source;
@@ -133,45 +159,53 @@ class _FolderPicker {
       context: context,
       builder: (_) => _NewFolderDialog(
         parentPath: current.displayPath,
-        create: (name, cancellation) async {
-          current.binding.check(cancellation);
-          final folder = await source.createFolder(
-            current.folder.locator,
-            name,
-            cancellation: cancellation,
-          );
-          current.binding.check(cancellation);
-          return folder;
-        },
+        create: (name, cancellation) =>
+            _create(current, source, name, cancellation),
       ),
     );
-    if (folder != null &&
-        context.mounted &&
-        identical(browser.browsingBinding, current.binding) &&
-        identical(browser.path.lastOrNull, current.folder)) {
-      await browser.enter(folder);
-    }
+    if (folder != null && context.mounted) await _enterCreated(current, folder);
   }
 
   Future<RemoteFolder?> show(BuildContext context) async {
-    if (CNNativeForms.available && !allowCreate) {
+    if (CNNativeForms.available && (!allowCreate || parentSettings)) {
       RemoteFolder? result;
+      String? createError;
+      var creating = false;
       List<Map<String, Object?>> content() {
         final items = _items;
         return [
           {'type': 'heading', 'label': _heading},
           if (_status(items.isNotEmpty) case final status?) {'label': status},
+          if (createError case final error?) {'label': error},
+          if (creating) {'label': '正在创建文件夹…', 'busy': true},
           for (final action in _navigation)
-            {'type': 'button', 'id': action.id, 'label': action.label},
+            {
+              'type': 'button',
+              'id': action.id,
+              'label': action.label,
+              'enabled': !creating,
+            },
           if (browser.path.isNotEmpty)
             {
               'type': 'button',
               'id': 'choose',
               'label': '使用此文件夹',
-              'enabled': selection != null,
+              'enabled': !creating && selection != null,
+            },
+          if (allowCreate && selection?.binding.source is WebDavStorageSource)
+            {
+              'type': 'button',
+              'id': 'create',
+              'label': '新建文件夹…',
+              'enabled': !creating,
             },
           for (final action in items)
-            {'type': 'button', 'id': action.id, 'label': action.label},
+            {
+              'type': 'button',
+              'id': action.id,
+              'label': action.label,
+              'enabled': !creating,
+            },
         ];
       }
 
@@ -179,7 +213,38 @@ class _FolderPicker {
       panel = CNNativePanel(
         title: title,
         items: content(),
+        parentSettings: parentSettings,
         onAction: (id, _) async {
+          if (creating) return;
+          if (id == 'create') {
+            final current = selection;
+            final source = current?.binding.source;
+            if (current == null || source is! WebDavStorageSource) return;
+            creating = true;
+            createError = null;
+            try {
+              final input = await CNNativeForms.show(
+                title: '新建文件夹',
+                message: current.displayPath,
+                submit: '创建',
+                fields: [
+                  {'id': 'name', 'label': '文件夹名称', 'required': true},
+                ],
+                parentSettings: parentSettings,
+              );
+              if (input?['name'] case final String name when context.mounted) {
+                await panel.update(content());
+                final folder = await _create(current, source, name);
+                if (context.mounted) await _enterCreated(current, folder);
+              }
+            } catch (error) {
+              createError = _createFolderError(error);
+            } finally {
+              creating = false;
+              await panel.update(content());
+            }
+            return;
+          }
           if (id == 'choose') {
             if (selection case final chosen?) {
               result = chosen;
@@ -189,6 +254,7 @@ class _FolderPicker {
           }
           for (final action in [..._navigation, ..._items]) {
             if (action.id == id) {
+              createError = null;
               action.run();
               return;
             }
@@ -395,6 +461,14 @@ class _NewFolderDialog extends StatefulWidget {
   State<_NewFolderDialog> createState() => _NewFolderDialogState();
 }
 
+String _createFolderError(Object error) => switch (error) {
+  _ when identical(error, WebDavStorageSource.folderAlreadyExists) =>
+    '此处已有同名文件或文件夹。',
+  SourceException(kind: SourceErrorKind.forbidden) => '当前目录无新建权限。',
+  ArgumentError() => '请输入单个文件夹名称，不含路径分隔符。',
+  _ => sourceMessage(error),
+};
+
 class _NewFolderDialogState extends State<_NewFolderDialog> {
   final _form = GlobalKey<FormState>();
   CancellationController? _request;
@@ -417,13 +491,7 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
       if (!mounted || request.token.isCancelled) return;
       setState(() {
         _request = null;
-        _error = switch (error) {
-          _ when identical(error, WebDavStorageSource.folderAlreadyExists) =>
-            '此处已有同名文件或文件夹。',
-          SourceException(kind: SourceErrorKind.forbidden) => '当前目录无新建权限。',
-          ArgumentError() => '请输入单个文件夹名称，不含路径分隔符。',
-          _ => sourceMessage(error),
-        };
+        _error = _createFolderError(error);
       });
     }
   }

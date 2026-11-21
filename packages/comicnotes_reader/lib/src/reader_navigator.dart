@@ -106,6 +106,8 @@ class ReaderNavigator extends StatefulWidget {
     required this.annotations,
     this.visiblePages,
     this.chapters,
+    this.chaptersStatus,
+    this.onRetryChapters,
     this.canEditDocument = false,
   });
   final ComicDocument document;
@@ -113,6 +115,8 @@ class ReaderNavigator extends StatefulWidget {
   final List<ReaderNavigatorAnnotation> annotations;
   final Set<PageId>? visiblePages;
   final List<ComicChapter>? chapters;
+  final String? chaptersStatus;
+  final VoidCallback? onRetryChapters;
   final bool canEditDocument;
   @override
   State<ReaderNavigator> createState() => _ReaderNavigatorState();
@@ -185,6 +189,17 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
       },
     );
   }
+
+  Widget _chapterStatus(String status) => Wrap(
+    alignment: WrapAlignment.center,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: 8,
+    children: [
+      Text(status, style: const TextStyle(fontSize: 13)),
+      if (widget.onRetryChapters case final retry?)
+        TextButton(onPressed: retry, child: const Text('重试目录')),
+    ],
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -291,26 +306,42 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                     child: TabBarView(
                       children: [
                         if (chapters.isEmpty)
-                          const Center(
-                            child: Text(
-                              '此卷没有可用的章节目录',
-                              style: TextStyle(fontSize: 13),
+                          Center(
+                            child: _chapterStatus(
+                              widget.chaptersStatus ?? '此卷没有可用的章节目录',
                             ),
                           )
                         else
-                          ListView.builder(
-                            itemCount: chapters.length,
-                            itemBuilder: (context, index) {
-                              final chapter = chapters[index];
-                              return ListTile(
-                                selected: chapter.pageIndex == widget.page,
-                                dense: true,
-                                title: Text(chapter.title),
-                                trailing: Text('第 ${chapter.pageIndex + 1} 页'),
-                                onTap: () =>
-                                    Navigator.pop(context, chapter.pageIndex),
-                              );
-                            },
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (widget.chaptersStatus case final status?)
+                                Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: _chapterStatus(status),
+                                ),
+                              Expanded(
+                                child: ListView.builder(
+                                  itemCount: chapters.length,
+                                  itemBuilder: (context, index) {
+                                    final chapter = chapters[index];
+                                    return ListTile(
+                                      selected:
+                                          chapter.pageIndex == widget.page,
+                                      dense: true,
+                                      title: Text(chapter.title),
+                                      trailing: Text(
+                                        '第 ${chapter.pageIndex + 1} 页',
+                                      ),
+                                      onTap: () => Navigator.pop(
+                                        context,
+                                        chapter.pageIndex,
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
                           ),
                         notesTab,
                         pagesTab,

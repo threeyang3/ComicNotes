@@ -6,11 +6,11 @@ import 'package:crypto/crypto.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'document_factory.dart';
 import 'source_registry.dart';
 import 'remote_library.dart';
 import 'replica_usage.dart';
+import 'offline_resume.dart';
 
 class _DigestSink implements Sink<Digest> {
   Digest? value;
@@ -55,8 +55,18 @@ class OfflineCoordinator {
     this.catalog,
     this.validateFormat,
     this.activeLocationId,
-  }) {
+    this.accounts,
+    this.maximumRetainedBytes = 512 * 1024 * 1024,
+    this.maximumRetainedDownloads = 8,
+    this.maximumCheckpointAge = const Duration(days: 7),
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
     if (blockSize <= 0) throw ArgumentError.value(blockSize);
+    if (maximumRetainedBytes < 0 ||
+        maximumRetainedDownloads < 0 ||
+        maximumCheckpointAge <= Duration.zero) {
+      throw ArgumentError('Invalid offline retention limits');
+    }
   }
   final OfflineStore store;
   final DocumentStore documents;
@@ -70,17 +80,28 @@ class OfflineCoordinator {
   final LibraryCatalog? catalog;
   final void Function(DocumentFormat)? validateFormat;
   final String? Function()? activeLocationId;
+  final SourceAccountStore? accounts;
+  final int maximumRetainedBytes, maximumRetainedDownloads;
+  final Duration maximumCheckpointAge;
+  final DateTime Function() _now;
   final _changes = StreamController<void>.broadcast(sync: true);
   Stream<void> get changes => _changes.stream;
   Future<OfflineOperation>? _running;
   DocumentId? _active;
   CancellationController? _cancellation;
+  OfflineOperation? _currentOperation;
+  bool _retainOnCancel = false;
+  final _retained = <DocumentId, _RetainedPrefix>{};
+  final _uncleared = <String, int>{};
   double? _transferBytesPerSecond;
   bool _recovering = false;
   final Set<DocumentId> _deleting = {};
   DocumentId? get active => _active;
   double? get transferBytesPerSecond => _transferBytesPerSecond;
   OfflineStatus? status(DocumentId id) => store.summary(id);
+
+  /// Locally owned bytes pending fresh source and prefix verification.
+  int retainedBytes(DocumentId id) => _retained[id]?.checkpoint.written ?? 0;
   List<DocumentReplica> remoteCandidates(DocumentId id) => replicas
       .replicasForDocument(id)
       .where(
@@ -89,8 +110,35 @@ class OfflineCoordinator {
             r.availability == DocumentAvailability.available,
       )
       .toList();
-  void cancel(DocumentId id) {
-    if (_active == id) _cancellation?.cancel();
+  void cancel(DocumentId id, {bool retainCheckpoint = false}) {
+    final cancellation = _cancellation;
+    if (_active != id || cancellation == null) return;
+    // An explicit cancellation always wins over an earlier shutdown request.
+    if (!cancellation.token.isCancelled || !retainCheckpoint) {
+      _retainOnCancel = retainCheckpoint;
+    }
+    try {
+      final current = _currentOperation;
+      final saved = store.latest(id);
+      if (saved != null &&
+          (current == null
+              ? saved.ownsStage && !saved.ownsFinal
+              : saved.id == current.id) &&
+          saved.phase != OfflinePhase.completed) {
+        // Persist intent before returning to the UI. A process exit while the
+        // network unwinds must not turn an explicit cancel into a resume.
+        store.save(
+          saved.change(
+            phase: _retainOnCancel
+                ? OfflinePhase.interrupted
+                : OfflinePhase.cancelled,
+            error: _retainOnCancel ? 'interrupted' : 'cancelRequested',
+          ),
+        );
+      }
+    } finally {
+      cancellation.cancel();
+    }
   }
 
   void _notify() {
@@ -116,6 +164,7 @@ class OfflineCoordinator {
       throw const OfflineException('cleanupRequired');
     final locationId = activeLocationId?.call();
     _active = id;
+    _retainOnCancel = false;
     final cancel = _cancellation = CancellationController();
     // Assign the future before starting work or notifying listeners.
     final result = Completer<OfflineOperation>();
@@ -129,6 +178,7 @@ class OfflineCoordinator {
         _running = null;
         _active = null;
         _cancellation = null;
+        _currentOperation = null;
         _notify();
       }
     }();
@@ -184,7 +234,20 @@ class OfflineCoordinator {
               document.pages.length != document.pageCount) {
       throw const OfflineException('needsInspection');
     }
-    void check() => binding.check(cancel.token);
+    final resumeBinding = streamSource == null
+        ? _resumeBinding(document, replica, locationId)
+        : null;
+    final resumeAccount = resumeBinding == null
+        ? null
+        : _accountBinding(replica.sourceId);
+    void check() {
+      binding.check(cancel.token);
+      if (resumeBinding != null &&
+          _accountBinding(replica.sourceId) != resumeAccount) {
+        throw const OfflineException('sourceUnavailable');
+      }
+    }
+
     final subscription = registry.changes.listen((_) {
       try {
         binding.check();
@@ -203,9 +266,11 @@ class OfflineCoordinator {
     Timer? transferSampler;
     var committed = false;
     Document? prepared;
+    OfflineResumeCheckpoint? durableCheckpoint;
     void update(OfflineOperation next) {
       store.save(next);
       operation = next;
+      _currentOperation = next;
       _notify();
     }
 
@@ -215,7 +280,8 @@ class OfflineCoordinator {
     }
 
     try {
-      final draft = OfflineOperation(
+      await _trimRetained();
+      OfflineOperation draft() => OfflineOperation(
         id: generateUuidV4(),
         locationId: locationId,
         documentId: id,
@@ -225,14 +291,36 @@ class OfflineCoordinator {
         pageMap: pageMapSignature(document.pages),
         size: 0,
       );
+      final prior = store.latest(id);
+      if (prior != null && prior.ownsStage && !prior.ownsFinal) {
+        operation = _currentOperation = prior;
+        durableCheckpoint = await _readCheckpoint(prior);
+        check();
+        if (durableCheckpoint?.binding != resumeBinding ||
+            prior.locationId != locationId) {
+          durableCheckpoint = null;
+        }
+        if (durableCheckpoint == null) {
+          await _discardPartial(prior);
+          operation = null;
+        } else {
+          operation = prior.change(
+            phase: OfflinePhase.preparing,
+            written: durableCheckpoint.written,
+          );
+        }
+      }
+      operation ??= draft();
+      _retained.remove(id);
       if (locationId != null) {
         try {
-          await files.path(draft.staging);
+          await files.path(operation!.staging);
         } on OfflineLocationUnavailable {
           throw const OfflineException('storageUnavailable');
         }
       }
-      update(draft);
+      check();
+      update(operation!);
       check();
       final before = await binding.source.stat(
         replica.locator,
@@ -251,6 +339,9 @@ class OfflineCoordinator {
         throw const OfflineException('versionChanged');
       }
       update(operation!.change(size: before.size!, revision: before.revision));
+      var digestResult = _DigestSink();
+      var hash = sha256.startChunkedConversion(digestResult);
+      OfflineResumeCheckpoint? checkpoint;
       final Stream<List<int>> chunks;
       if (streamSource != null) {
         chunks = streamSource.openDownload(
@@ -263,23 +354,84 @@ class OfflineCoordinator {
           cancellation: cancel.token,
         );
         check();
+        final revision = resumeBinding != null && input is InitialSourceRevision
+            ? await input.initialContentRevision()
+            : null;
+        check();
         if (await input.length() != before.size) {
           throw const OfflineException('versionChanged');
         }
-        chunks = _readBlocks(input, before.size!, cancel.token);
+        check();
+        if (resumeBinding != null &&
+            revision != null &&
+            revision.isNotEmpty &&
+            revision.length <= 4096) {
+          checkpoint = OfflineResumeCheckpoint(
+            binding: resumeBinding,
+            representation: OfflineResumeCheckpoint.digest([
+              input.identifier,
+              revision,
+              before.size,
+              blockSize,
+            ]),
+            size: before.size!,
+            blockSize: blockSize,
+            written: 0,
+            chain: OfflineResumeCheckpoint.initialChain,
+            updatedAt: _now().toUtc(),
+          );
+        }
+        final saved = durableCheckpoint;
+        if (saved != null) {
+          var verified = false;
+          if (checkpoint?.representation == saved.representation &&
+              checkpoint?.size == saved.size &&
+              checkpoint?.blockSize == saved.blockSize) {
+            try {
+              verified = await saved.verifyPrefix(
+                files,
+                operation!.staging,
+                cancellation: cancel.token,
+                onBytes: hash.add,
+              );
+            } on FormatException {
+              // An incomplete/corrupt local prefix is disposable, never input.
+            }
+          }
+          check();
+          if (verified) {
+            checkpoint = saved;
+            writer = await files.resume(operation!.staging, saved.written);
+          } else {
+            hash.close();
+            digestResult = _DigestSink();
+            hash = sha256.startChunkedConversion(digestResult);
+            await _discardPartial(operation!);
+            durableCheckpoint = null;
+            update(
+              draft().change(size: before.size!, revision: before.revision),
+            );
+          }
+        }
+        chunks = _readBlocks(
+          input,
+          before.size!,
+          cancel.token,
+          offset: writer == null ? 0 : operation!.written,
+        );
       }
       check();
-      writer = await files.create(operation!.staging);
+      writer ??= await files.create(operation!.staging);
       // Remember ownership in memory before a possibly failing DB write.
       operation = operation!.change(ownsStage: true);
       update(operation!.change(phase: OfflinePhase.transferring));
       check();
-      final digestResult = _DigestSink();
-      final hash = sha256.startChunkedConversion(digestResult);
       final checkpointClock = Stopwatch()..start();
-      var checkpointWritten = 0;
+      var checkpointWritten = operation!.written;
+      var durableWritten = durableCheckpoint?.written ?? 0;
+      final durableClock = Stopwatch()..start();
       final transferClock = Stopwatch()..start();
-      var sampledWritten = 0;
+      var sampledWritten = operation!.written;
       var sampledMicros = 0;
       transferSampler = Timer.periodic(const Duration(seconds: 1), (_) {
         final written = operation!.written;
@@ -310,8 +462,32 @@ class OfflineCoordinator {
         hash.add(chunk);
         final written = operation!.written + chunk.length;
         operation = operation!.change(written: written);
-        // Recovery uses the durable phase and ownership, not a resume offset.
-        // Save the first bytes promptly and coalesce later progress updates.
+        if (checkpoint != null) {
+          if (written > maximumRetainedBytes) {
+            // The active user-requested transfer may grow, but its implicit
+            // retained prefix must never exceed the separate retention budget.
+            await files.deleteCheckpoint(operation!.staging);
+            checkpoint = durableCheckpoint = null;
+          } else {
+            checkpoint = checkpoint.append(chunk, _now());
+            if (durableWritten == 0 ||
+                written - durableWritten >= 4 * 1024 * 1024 ||
+                durableClock.elapsedMilliseconds >= 1000 ||
+                written == operation!.size) {
+              await writer.flush();
+              check();
+              await files.writeCheckpoint(
+                operation!.staging,
+                checkpoint.encode(),
+              );
+              durableCheckpoint = checkpoint;
+              durableWritten = written;
+              durableClock.reset();
+              check();
+            }
+          }
+        }
+        // UI/database progress may advance beyond the flushed resume offset.
         if (checkpointWritten == 0 ||
             written - checkpointWritten >= 1024 * 1024 ||
             checkpointClock.elapsedMilliseconds >= 250) {
@@ -395,9 +571,14 @@ class OfflineCoordinator {
         }
         for (var i = 0; i < checked.pageCount; i++) {
           check();
-          final bytes = await checked.readPage(i);
-          check();
-          if (i == 0) await validateImage(bytes);
+          final publication = checked.epubPublication;
+          if (publication == null) {
+            final bytes = await checked.readPage(i);
+            check();
+            if (i == 0) await validateImage(bytes);
+          } else {
+            await checked.readEpubResource(publication.spine[i].path);
+          }
           await Future<void>.delayed(Duration.zero);
           check();
         }
@@ -419,6 +600,11 @@ class OfflineCoordinator {
           (operation!.revision != null &&
               after.revision != operation!.revision))
         throw const OfflineException('versionChanged');
+      if (durableCheckpoint != null) {
+        await files.deleteCheckpoint(operation!.staging);
+        durableCheckpoint = null;
+        check();
+      }
       update(operation!.change(phase: OfflinePhase.publishing));
       check();
       final movesStaging = files.movesStagingOnPublish(operation!.target);
@@ -448,6 +634,7 @@ class OfflineCoordinator {
       store.publish(operation!, path, check);
       committed = true;
       operation = operation!.change(phase: OfflinePhase.completed);
+      _currentOperation = operation;
       _notify();
       return operation!;
     } catch (error) {
@@ -467,12 +654,6 @@ class OfflineCoordinator {
       if (committed) return operation!;
       final o = operation;
       if (o == null) rethrow;
-      var clean = true;
-      try {
-        await _clean(o);
-      } catch (_) {
-        clean = false;
-      }
       final code = switch (error) {
         OfflineException(:final code) => code,
         OfflineLocationUnavailable() => 'storageUnavailable',
@@ -493,17 +674,67 @@ class OfflineCoordinator {
           'storageUnsupported',
         _ => 'ioOrValidation',
       };
+      final checkpoint = durableCheckpoint;
+      final retryableNetwork = switch (error) {
+        SourceException(:final kind, retryable: true)
+            when kind == SourceErrorKind.offline ||
+                kind == SourceErrorKind.timeout =>
+          true,
+        AccountException(:final problem)
+            when problem == AccountProblem.offline ||
+                problem == AccountProblem.timeout =>
+          true,
+        _ => false,
+      };
+      int? retainedLength;
+      if (checkpoint != null &&
+          o.ownsStage &&
+          !o.ownsFinal &&
+          ((!cancel.token.isCancelled && retryableNetwork) ||
+              (cancel.token.isCancelled && _retainOnCancel)) &&
+          checkpoint.binding == _resumeBinding(document, replica, locationId)) {
+        try {
+          retainedLength = await _retainPrefix(o, checkpoint);
+          if ((cancel.token.isCancelled && !_retainOnCancel) ||
+              checkpoint.binding !=
+                  _resumeBinding(document, replica, locationId)) {
+            retainedLength = null;
+          }
+        } catch (_) {
+          // A prefix is optional. Failure to establish safe retention falls
+          // back to the existing owned-artifact cleanup, never publication.
+        }
+      }
+      var clean = true;
+      if (retainedLength == null) {
+        try {
+          await _clean(o);
+          if (_retained[id]?.operation.id == o.id) _retained.remove(id);
+          _uncleared.remove(o.id);
+        } catch (_) {
+          clean = false;
+          await _accountUncleared(o);
+        }
+      }
       final ended = o.change(
         phase: !clean
             ? OfflinePhase.cleanupRequired
+            : retainedLength != null && cancel.token.isCancelled
+            ? OfflinePhase.interrupted
             : cancel.token.isCancelled
             ? OfflinePhase.cancelled
             : OfflinePhase.failed,
-        ownsStage: clean ? false : o.ownsStage,
+        written: retainedLength == null ? o.written : checkpoint!.written,
+        ownsStage: retainedLength != null || (!clean && o.ownsStage),
         ownsFinal: clean ? false : o.ownsFinal,
-        error: code,
+        error: retainedLength != null && cancel.token.isCancelled
+            ? 'interrupted'
+            : code,
       );
       store.save(ended);
+      if (retainedLength != null) {
+        _retained[id] = _RetainedPrefix(ended, checkpoint!, retainedLength);
+      }
       _notify();
       return ended;
     } finally {
@@ -515,25 +746,229 @@ class OfflineCoordinator {
   Stream<List<int>> _readBlocks(
     RandomAccessDataSource input,
     int size,
-    CancellationToken token,
-  ) async* {
-    var offset = 0;
+    CancellationToken token, {
+    int offset = 0,
+  }) async* {
     while (offset < size) {
       token.throwIfCancelled();
       final length = min(blockSize, size - offset);
-      final chunk = input is CancellableRandomAccessDataSource
-          ? await input.readCancellable(offset, length, cancellation: token)
-          : await input.read(offset, length);
-      if (chunk.isEmpty || chunk.length > length) {
-        throw const OfflineException('invalidRead');
+      final block = Uint8List(length);
+      var received = 0;
+      while (received < length) {
+        token.throwIfCancelled();
+        final remaining = length - received;
+        final chunk = input is CancellableRandomAccessDataSource
+            ? await input.readCancellable(
+                offset + received,
+                remaining,
+                cancellation: token,
+              )
+            : await input.read(offset + received, remaining);
+        if (chunk.isEmpty || chunk.length > remaining) {
+          throw const OfflineException('invalidRead');
+        }
+        block.setRange(received, received + chunk.length, chunk);
+        received += chunk.length;
       }
-      offset += chunk.length;
-      yield chunk;
+      offset += length;
+      yield block;
+    }
+  }
+
+  String? _resumeBinding(
+    Document document,
+    DocumentReplica replica,
+    String? locationId,
+  ) {
+    if (maximumRetainedBytes < blockSize ||
+        maximumRetainedDownloads == 0 ||
+        blockSize > OfflineResumeCheckpoint.maximumBlockSize) {
+      return null;
+    }
+    final account = _accountBinding(replica.sourceId);
+    if (account == null) return null;
+    return OfflineResumeCheckpoint.digest([
+      'offline-resume-binding-v1',
+      account,
+      replica.id.value,
+      replica.locator.value,
+      document.id.value,
+      document.format.name,
+      document.fingerprint,
+      pageMapSignature(document.pages),
+      locationId,
+    ]);
+  }
+
+  String? _accountBinding(SourceId id) {
+    final account = accounts?.all().where((row) => row.id == id).firstOrNull;
+    if (account == null ||
+        !account.enabled ||
+        account.lifecycle != SourceLifecycle.configured ||
+        account.generation < 0 ||
+        [
+          account.provider,
+          account.accountId,
+          account.authProfileId,
+        ].any((value) => value.isEmpty || value.length > 4096)) {
+      return null;
+    }
+    return OfflineResumeCheckpoint.digest([
+      'offline-resume-account-v1',
+      account.id.value,
+      account.provider,
+      account.accountId,
+      account.authProfileId,
+      account.generation,
+    ]);
+  }
+
+  Future<OfflineResumeCheckpoint?> _readCheckpoint(OfflineOperation o) async {
+    if (!o.ownsStage ||
+        o.ownsFinal ||
+        !const {
+          OfflinePhase.preparing,
+          OfflinePhase.transferring,
+          OfflinePhase.verifying,
+          OfflinePhase.failed,
+          OfflinePhase.interrupted,
+        }.contains(o.phase) ||
+        o.error == 'cancelRequested' ||
+        maximumRetainedDownloads == 0) {
+      return null;
+    }
+    try {
+      final text = await files.readCheckpoint(o.staging);
+      if (text == null) return null;
+      final checkpoint = OfflineResumeCheckpoint.decode(text);
+      final length = await files.length(o.staging);
+      if (checkpoint.size != o.size ||
+          checkpoint.blockSize != blockSize ||
+          checkpoint.expired(_now().toUtc(), maximumCheckpointAge) ||
+          length == null ||
+          length < checkpoint.written ||
+          length > checkpoint.size ||
+          length > maximumRetainedBytes ||
+          await files.length(o.target) != null) {
+        return null;
+      }
+      return checkpoint;
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> _discardPartial(OfflineOperation o) async {
+    if (!o.ownsStage || o.ownsFinal) return;
+    // This durable phase cannot be mistaken for a resumable transfer after a
+    // crash in deletion or while the selected storage location is unavailable.
+    store.save(o.change(phase: OfflinePhase.cleanupRequired));
+    await _clean(o);
+    store.save(
+      o.change(phase: OfflinePhase.interrupted, written: 0, ownsStage: false),
+    );
+    _retained.remove(o.documentId);
+    _uncleared.remove(o.id);
+  }
+
+  Future<void> _accountUncleared(OfflineOperation o) async {
+    if (!o.ownsStage || o.ownsFinal) return;
+    var bytes = max(o.size, o.written);
+    try {
+      bytes = await files.length(o.staging) ?? 0;
+    } catch (_) {
+      // An inaccessible selected volume is not proof that its bytes vanished.
+    }
+    if (_retained[o.documentId]?.operation.id == o.id) {
+      _retained.remove(o.documentId);
+    }
+    _uncleared[o.id] = bytes;
+  }
+
+  Future<int?> _retainPrefix(
+    OfflineOperation o,
+    OfflineResumeCheckpoint checkpoint,
+  ) async {
+    final length = await files.length(o.staging);
+    if (length == null ||
+        length < checkpoint.written ||
+        length > o.size ||
+        length > maximumRetainedBytes ||
+        checkpoint.size != o.size ||
+        checkpoint.written <= 0 ||
+        checkpoint.expired(_now().toUtc(), maximumCheckpointAge) ||
+        await files.length(o.target) != null) {
+      return null;
+    }
+    if (!await _trimRetained(incomingBytes: length, incomingCount: 1)) {
+      return null;
+    }
+    return length;
+  }
+
+  Future<bool> _trimRetained({
+    int incomingBytes = 0,
+    int incomingCount = 0,
+  }) async {
+    final oldest = _retained.values.toList()
+      ..sort(
+        (a, b) => a.checkpoint.updatedAt.compareTo(b.checkpoint.updatedAt),
+      );
+    int totalBytes() =>
+        _retained.values.fold(0, (sum, item) => sum + item.bytes) +
+        _uncleared.values.fold(0, (sum, bytes) => sum + bytes);
+    bool fits() =>
+        totalBytes() + incomingBytes <= maximumRetainedBytes &&
+        _retained.length + _uncleared.length + incomingCount <=
+            maximumRetainedDownloads;
+    for (final entry in oldest) {
+      final o = entry.operation;
+      if (_active == o.documentId) continue;
+      final current = store.latest(o.documentId);
+      if (current?.id != o.id || current!.ownsFinal || !current.ownsStage) {
+        _retained.remove(o.documentId);
+        continue;
+      }
+      if (!entry.checkpoint.expired(_now().toUtc(), maximumCheckpointAge) &&
+          fits()) {
+        continue;
+      }
+      try {
+        await _discardPartial(current);
+      } catch (_) {
+        // The failed deletion remains cleanupRequired and still consumes its
+        // budget. Never create more retained data by pretending it was freed.
+        await _accountUncleared(current);
+      }
+    }
+    return fits();
+  }
+
+  /// Explicit queue removal discards only an unpublished, owned staging file.
+  Future<void> discardPartial(DocumentId id) async {
+    if (_recovering || _active == id || !_deleting.add(id)) {
+      throw const OfflineException('busy');
+    }
+    try {
+      final o = store.latest(id);
+      if (o == null || !o.ownsStage || o.ownsFinal) return;
+      await _discardPartial(o);
+      store.save(
+        o.change(phase: OfflinePhase.cancelled, ownsStage: false, written: 0),
+      );
+    } on OfflineLocationUnavailable {
+      throw const OfflineException('storageUnavailable');
+    } finally {
+      _deleting.remove(id);
+      _notify();
     }
   }
 
   Future<void> _clean(OfflineOperation o) async {
-    if (o.ownsStage) await files.delete(o.staging);
+    if (o.ownsStage) {
+      await files.deleteCheckpoint(o.staging);
+      await files.delete(o.staging);
+    }
     if (o.ownsFinal) await files.delete(o.target);
     // A crash between file creation/link and ownership save is ambiguous.
     if (!o.ownsStage && await files.length(o.staging) != null ||
@@ -643,6 +1078,8 @@ class OfflineCoordinator {
     if (_running != null || _deleting.isNotEmpty || _recovering)
       throw const OfflineException('busy');
     _recovering = true;
+    _retained.clear();
+    _uncleared.clear();
     try {
       final operations = store.all();
       var completed = 0;
@@ -694,6 +1131,37 @@ class OfflineCoordinator {
             }
           } else if (!o.terminal || o.ownsStage || o.ownsFinal) {
             if (await _recoverExclusivePublication(o)) continue;
+            final checkpoint = await _readCheckpoint(o);
+            final document = checkpoint == null
+                ? null
+                : documents.documentById(o.documentId);
+            final replica = document == null
+                ? null
+                : remoteCandidates(
+                    o.documentId,
+                  ).where((row) => row.id == o.sourceReplicaId).firstOrNull;
+            if (checkpoint != null &&
+                document != null &&
+                replica != null &&
+                store.latest(o.documentId)?.id == o.id &&
+                checkpoint.binding ==
+                    _resumeBinding(document, replica, o.locationId)) {
+              final length = await _retainPrefix(o, checkpoint);
+              if (length != null) {
+                final retained = o.change(
+                  phase: OfflinePhase.interrupted,
+                  written: checkpoint.written,
+                  error: 'interrupted',
+                );
+                store.save(retained);
+                _retained[o.documentId] = _RetainedPrefix(
+                  retained,
+                  checkpoint,
+                  length,
+                );
+                continue;
+              }
+            }
             await _clean(o);
             store.save(
               o.change(
@@ -704,6 +1172,7 @@ class OfflineCoordinator {
             );
           }
         } catch (error) {
+          await _accountUncleared(o);
           // Keep deletion intent for idempotent removal; all other uncertainty
           // remains non-readable and blocks a new attempt for this document.
           try {
@@ -773,4 +1242,11 @@ class OfflineCoordinator {
       _notify();
     }
   }
+}
+
+final class _RetainedPrefix {
+  const _RetainedPrefix(this.operation, this.checkpoint, this.bytes);
+  final OfflineOperation operation;
+  final OfflineResumeCheckpoint checkpoint;
+  final int bytes;
 }

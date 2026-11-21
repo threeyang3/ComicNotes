@@ -1,0 +1,143 @@
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+import 'online_catalog_service.dart';
+
+String catalogVersionLabel(CatalogResource resource) {
+  final format = switch (resource.format) {
+    DocumentFormat.remotePages => '按页在线',
+    DocumentFormat.epub => '图片 EPUB',
+    _ => resource.format.name.toUpperCase(),
+  };
+  final date = resource.createdAt.toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '$format · ${date.year}-${two(date.month)}-${two(date.day)} '
+      '${two(date.hour)}:${two(date.minute)}:${two(date.second)}';
+}
+
+/// Inspect retained versions using local metadata only. At most one page of
+/// resources is held; opening this picker never restores server access.
+Future<CatalogResource?> showCatalogVersionsDialog(
+  BuildContext context,
+  OnlineCatalogService service, {
+  required String connectionId,
+  required String entryId,
+  DocumentId? selected,
+}) => showDialog<CatalogResource>(
+  context: context,
+  builder: (_) => _CatalogVersionsDialog(
+    service: service,
+    connectionId: connectionId,
+    entryId: entryId,
+    selected: selected,
+  ),
+);
+
+class _CatalogVersionsDialog extends StatefulWidget {
+  const _CatalogVersionsDialog({
+    required this.service,
+    required this.connectionId,
+    required this.entryId,
+    this.selected,
+  });
+
+  final OnlineCatalogService service;
+  final String connectionId, entryId;
+  final DocumentId? selected;
+
+  @override
+  State<_CatalogVersionsDialog> createState() => _CatalogVersionsDialogState();
+}
+
+class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
+  static const _pageSize = 20;
+  int _offset = 0;
+  bool _more = false;
+  List<CatalogResource> _resources = const [];
+  final _latest = <String, DocumentId?>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    final store = widget.service.store;
+    final page = store.resourcesForEntry(
+      widget.connectionId,
+      widget.entryId,
+      limit: _pageSize + 1,
+      offset: _offset,
+    );
+    _more = page.length > _pageSize;
+    _resources = page.take(_pageSize).toList();
+    _latest.clear();
+    for (final key
+        in _resources.map((resource) => resource.resourceKey).toSet()) {
+      _latest[key] = store
+          .resourceFor(widget.connectionId, widget.entryId, key)
+          ?.documentId;
+    }
+  }
+
+  void _page(int direction) => setState(() {
+    _offset += direction * _pageSize;
+    _load();
+  });
+
+  @override
+  Widget build(BuildContext context) => CNDialog(
+    title: const Text('已保留的阅读版本'),
+    scrollable: false,
+    content: SizedBox(
+      width: 520,
+      height: (MediaQuery.sizeOf(context).height * .5).clamp(120.0, 380.0),
+      child: ListView.separated(
+        key: ValueKey(_offset),
+        itemCount: _resources.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, index) {
+          final resource = _resources[index];
+          final offline = widget.service.hasOfflineCopy(resource.documentId);
+          final progress = widget.service.store.progressForDocument(
+            resource.documentId,
+          );
+          final current = _latest[resource.resourceKey] == resource.documentId;
+          return ListTile(
+            key: ValueKey('retained-${resource.documentId.value}'),
+            contentPadding: EdgeInsets.zero,
+            title: Text(catalogVersionLabel(resource)),
+            subtitle: Text(
+              [
+                offline
+                    ? '离线可读'
+                    : current
+                    ? '当前来源版本'
+                    : '旧版本 · 记录保留',
+                if (progress != null) '读到第 ${progress.pageIndex + 1} 页',
+                if (resource.pageCount > 0) '共 ${resource.pageCount} 页',
+              ].join(' · '),
+            ),
+            trailing: resource.documentId == widget.selected
+                ? const Icon(Icons.check, size: 18)
+                : null,
+            onTap: () => Navigator.pop(context, resource),
+          );
+        },
+      ),
+    ),
+    actions: [
+      if (_offset > 0)
+        TextButton(onPressed: () => _page(-1), child: const Text('上一页')),
+      if (_more)
+        TextButton(onPressed: () => _page(1), child: const Text('下一页')),
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('关闭'),
+      ),
+    ],
+  );
+}

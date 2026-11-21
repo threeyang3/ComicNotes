@@ -22,10 +22,13 @@ String downloadQueueReason(String? reason) => switch (reason) {
   'missingDocument' => '书库已没有此文件',
   'notFound' => '所选来源找不到此文件',
   'unsupported' => '此文件或来源不支持离线下载',
-  'formatUnavailableOnDevice' => DocumentCapabilities.ipadPdfUnavailable,
+  'formatUnavailableOnDevice' =>
+    DocumentCapabilities.all.pdf
+        ? '此任务上次因设备格式限制暂停，可以重试'
+        : DocumentCapabilities.pdfUnavailable,
   'rangeUnsupported' => '服务器不支持分段读取，请将文件下载到本机后导入',
   'alreadyLocal' => '已有本机副本，已跳过',
-  'interrupted' => '上次下载中断，继续时可能从头开始',
+  'interrupted' => '上次下载中断，继续时会核对可恢复的暂存内容',
   'timeout' => '来源响应超时，请手动重试',
   'offline' => '网络离线，请恢复连接后继续',
   'diskFull' => '磁盘空间不足',
@@ -236,6 +239,9 @@ String _formatBytes(int bytes) {
 
 String downloadSpeedLabel(double bytesPerSecond) =>
     '${_formatBytes(bytesPerSecond.round())}/s';
+
+String retainedDownloadLabel(int bytes) =>
+    '保留 ${_formatBytes(bytes)} · 重试时核对来源后续传';
 
 double? downloadFraction(OfflineStatus? status) =>
     status?.phase == OfflinePhase.transferring && status!.size > 0

@@ -33,6 +33,73 @@ void main() {
     cancellation: CancellationController().token,
   );
 
+  test('foreground joins the verified body, not a blocked companion', () async {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final catalog = SqliteLibraryCatalog(db);
+    final remote = _BlockedCompanionRemote(remoteArchive(count: 2));
+    final registry = SourceRegistry([remote]);
+    final importer = AddRemotePublication(
+      catalog: catalog,
+      validateFirstPage: checkImage,
+    );
+    final id = (await register(
+      importer,
+      registry,
+      remote,
+      'joining',
+    )).entry.document.id;
+    final archivedStarted = Completer<void>();
+    final releaseArchive = Completer<void>();
+    remote.beforeOpen = () async {
+      if (!archivedStarted.isCompleted) archivedStarted.complete();
+      await releaseArchive.future;
+    };
+    final documents = SqliteDocumentStore(db);
+    final opener = OpenDocumentUseCase(
+      documents: documents,
+      replicas: documents,
+      pageMaps: catalog,
+      sources: registry,
+    );
+    final coordinator = RemotePreparationController(
+      catalog: catalog,
+      registry: registry,
+      importer: importer,
+      openRaw: opener.execute,
+      openReadyForReading: opener.openForReading,
+    );
+    addTearDown(coordinator.dispose);
+    addTearDown(() {
+      if (!releaseArchive.isCompleted) releaseArchive.complete();
+      if (!remote.releaseCompanion.isCompleted) {
+        remote.releaseCompanion.complete();
+      }
+    });
+
+    await archivedStarted.future.timeout(const Duration(seconds: 3));
+    final opening = coordinator.open(id, deferCompanion: true);
+    addTearDown(() async {
+      if (!remote.releaseCompanion.isCompleted) {
+        remote.releaseCompanion.complete();
+      }
+      await (await opening).close();
+    });
+    releaseArchive.complete();
+    final document = await opening.timeout(const Duration(seconds: 3));
+    expect(document.pageCount, 2);
+    await checkImage(await document.readPage(0));
+    expect(catalog.browseDocument(id)!.document.needsPreparation, isFalse);
+    expect(remote.releaseCompanion.isCompleted, isFalse);
+    expect(catalog.chapterCache(id), isNull);
+    remote.releaseCompanion.complete();
+    await document.close();
+    for (var attempt = 0; attempt < 100 && remote.closes < 2; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(remote.closes, 2);
+  });
+
   test(
     'series cover repair retries failed entries once and reuses thumbnails',
     () async {
@@ -1167,6 +1234,24 @@ void main() {
       expect(catalog.entries.single.document.preparationError, isNull);
     },
   );
+}
+
+class _BlockedCompanionRemote extends RemoteFixture
+    implements SiblingStorageSource {
+  _BlockedCompanionRemote(super.bytes);
+
+  final releaseCompanion = Completer<void>();
+
+  @override
+  Future<SourceLocator?> siblingWithSuffix(
+    SourceLocator file,
+    String suffix, {
+    CancellationToken? cancellation,
+  }) async {
+    await (cancellation?.wait(releaseCompanion.future) ??
+        releaseCompanion.future);
+    return null;
+  }
 }
 
 class _CountingCatalog extends SqliteLibraryCatalog {

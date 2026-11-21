@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 import 'comic_document.dart';
+import 'epub_publication.dart';
 
 const mangaTagSidecarSuffix = '.mangatag.json';
 const mangaTagSidecarMaxBytes = 1024 * 1024;
@@ -25,7 +26,7 @@ ComicDocument withMangaTagSidecar(
   return info == null ? document : _MangaTagDocument(document, info);
 }
 
-/// Reads a MangaTag v1 sidecar and fills gaps in the embedded ComicInfo.
+/// Reads MangaTag metadata alongside the file's embedded fields.
 ComicInfo? parseMangaTagSidecar(
   String json,
   ComicDocument document, {
@@ -76,10 +77,13 @@ ComicInfo? _parseMangaTag(
     return value ?? (record is Map ? _nonempty(record['value']) : null);
   }
 
+  // Manjian writes edited EPUB titles and series to the sidecar.
+  String? titleField(String? native, String? edited) =>
+      format == 'epub' ? edited ?? native : native ?? edited;
   return ComicInfo(
-    title: embedded?.title ?? field('title'),
-    series: embedded?.series ?? field('series'),
-    number: embedded?.number ?? field('volume') ?? field('issue'),
+    title: titleField(embedded?.title, field('title')),
+    series: titleField(embedded?.series, field('series')),
+    number: titleField(embedded?.number, field('volume') ?? field('issue')),
     writer: embedded?.writer ?? field('author'),
     penciller: embedded?.penciller ?? field('artist'),
     translator: embedded?.translator ?? field('translator'),
@@ -154,10 +158,20 @@ List<ComicChapter> _chapters(Object? chapters, List<ComicPage> pages) {
 }
 
 class _MangaTagDocument extends ComicDocument
-    implements ComicPresentation, ComicInfoDocument {
+    implements
+        ComicPresentation,
+        ComicInfoDocument,
+        EpubResourceDocument,
+        ComicReadShutdown,
+        CancellableComicPageReads {
   _MangaTagDocument(this._inner, this.embeddedComicInfo);
 
   final ComicDocument _inner;
+  @override
+  EpubPublication? get epubPublication => _inner.epubPublication;
+  @override
+  Future<EpubResource> readEpubResource(String path) =>
+      _inner.readEpubResource(path);
   @override
   final ComicInfo embeddedComicInfo;
   @override
@@ -171,9 +185,14 @@ class _MangaTagDocument extends ComicDocument
   @override
   Future<Uint8List> readPage(int index) => _inner.readPage(index);
   @override
+  CancellableComicPageRead? get cancellablePageRead =>
+      _inner.cancellablePageRead;
+  @override
   bool get rightToLeft => _inner.prefersRightToLeft;
   @override
   Future<Uint8List> readCover() => _inner.coverBytes();
+  @override
+  void stopPendingReads() => _inner.stopPendingReads();
   @override
   FutureOr<void> close() => _inner.close();
 }

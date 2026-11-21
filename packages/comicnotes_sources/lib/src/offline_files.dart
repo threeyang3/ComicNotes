@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
@@ -39,7 +40,7 @@ class OfflineFiles {
   static final _relativePattern = RegExp(
     r'^(?:locations/(' +
         _uuid +
-        r')/)?(?:(staging)/([0-9a-f-]{36})\.part|(objects)/([0-9a-f-]{36})\.cbz)$',
+        r')/)?(staging|objects)/([0-9a-f-]{36})\.(part|cbz|resume\.json|resume\.tmp)$',
   );
 
   Future<String> path(String relative) async => (await _resolve(relative)).path;
@@ -85,17 +86,19 @@ class OfflineFiles {
   static ({String? locationId, String relative, String id, bool staging})
   _parse(String relative) {
     final match = _relativePattern.firstMatch(relative);
-    if (match == null || match.end != relative.length) {
+    if (match == null ||
+        match.end != relative.length ||
+        (match[2] == 'objects') != (match[4] == 'cbz')) {
       throw StateError('unsafePath');
     }
     final locationId = match[1];
-    final isStaging = match[2] != null;
+    final isStaging = match[2] == 'staging';
     return (
       locationId: locationId,
       relative: locationId == null
           ? relative
           : relative.substring('locations/$locationId/'.length),
-      id: (isStaging ? match[3] : match[5])!,
+      id: match[3]!,
       staging: isStaging,
     );
   }
@@ -128,6 +131,107 @@ class OfflineFiles {
     final full = await _prepare(relative);
     await File(full).create(exclusive: true);
     return OfflineWriter(await File(full).open(mode: FileMode.writeOnly));
+  }
+
+  static String _checkpointPath(String staging, {bool temporary = false}) {
+    if (!_parse(staging).staging || !staging.endsWith('.part')) {
+      throw StateError('unsafePath');
+    }
+    return staging.replaceFirst(
+      RegExp(r'\.part$'),
+      temporary ? '.resume.tmp' : '.resume.json',
+    );
+  }
+
+  /// Append only after the owner verified the durable prefix and its identity.
+  /// A crash can leave uncheckpointed tail bytes, which are discarded here.
+  Future<OfflineWriter> resume(String staging, int offset) async {
+    _checkpointPath(staging);
+    if (offset <= 0) throw ArgumentError.value(offset, 'offset');
+    final full = await path(staging);
+    final file = File(full);
+    if (await file.length() < offset) {
+      throw const FormatException('Offline prefix is incomplete');
+    }
+    final handle = await file.open(mode: FileMode.writeOnlyAppend);
+    try {
+      await handle.truncate(offset);
+      await handle.setPosition(offset);
+      return OfflineWriter(handle);
+    } catch (_) {
+      await handle.close();
+      rethrow;
+    }
+  }
+
+  Stream<List<int>> readPrefix(
+    String staging,
+    int length, {
+    required int chunkSize,
+  }) async* {
+    _checkpointPath(staging);
+    if (length < 0 || chunkSize <= 0) throw ArgumentError('Invalid prefix');
+    final handle = await File(await path(staging)).open();
+    try {
+      var offset = 0;
+      while (offset < length) {
+        final count = length - offset < chunkSize ? length - offset : chunkSize;
+        final block = Uint8List(count);
+        var read = 0;
+        while (read < count) {
+          final bytes = await handle.read(count - read);
+          if (bytes.isEmpty) {
+            throw const FormatException('Offline prefix is incomplete');
+          }
+          block.setRange(read, read + bytes.length, bytes);
+          read += bytes.length;
+        }
+        offset += count;
+        yield block;
+      }
+    } finally {
+      await handle.close();
+    }
+  }
+
+  static const maximumCheckpointBytes = 4096;
+
+  Future<String?> readCheckpoint(String staging) async {
+    final file = File(await path(_checkpointPath(staging)));
+    RandomAccessFile? handle;
+    try {
+      handle = await file.open();
+      final bytes = await handle.read(maximumCheckpointBytes + 1);
+      if (bytes.length > maximumCheckpointBytes) {
+        throw const FormatException('Offline checkpoint is too large');
+      }
+      return utf8.decode(bytes);
+    } on FileSystemException catch (error) {
+      if (!_missing(error)) rethrow;
+      if (_parse(staging).locationId != null) await path(staging);
+      return null;
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  /// The stage must be flushed before this small atomic metadata replacement.
+  Future<void> writeCheckpoint(String staging, String text) async {
+    final bytes = utf8.encode(text);
+    if (bytes.length > maximumCheckpointBytes) {
+      throw const FormatException('Offline checkpoint is too large');
+    }
+    final temporary = File(
+      await _prepare(_checkpointPath(staging, temporary: true)),
+    );
+    final target = await _prepare(_checkpointPath(staging));
+    await temporary.writeAsBytes(bytes, flush: true);
+    await temporary.rename(target);
+  }
+
+  Future<void> deleteCheckpoint(String staging) async {
+    await delete(_checkpointPath(staging));
+    await delete(_checkpointPath(staging, temporary: true));
   }
 
   Future<int?> length(String relative) async {
@@ -167,6 +271,7 @@ class OfflineFiles {
   Future<void> publish(String staging, String target) async {
     final stage = _parse(staging), object = _parse(target);
     if (!stage.staging ||
+        !staging.endsWith('.part') ||
         object.staging ||
         stage.id != object.id ||
         stage.locationId != object.locationId) {

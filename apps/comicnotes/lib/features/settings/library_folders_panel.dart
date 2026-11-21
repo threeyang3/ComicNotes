@@ -24,6 +24,7 @@ Future<void> showLibraryFoldersPanel(
   PortableLibraryArchive archive, {
   required String? iCloudFolder,
   required Future<void> Function() downloadLocationChanged,
+  bool parentSettings = false,
 }) async {
   const title = '资料文件夹';
   final changes = Listenable.merge([folders, archive]);
@@ -82,6 +83,7 @@ Future<void> showLibraryFoldersPanel(
     final panel = CNNativePanel(
       title: title,
       items: contents(),
+      parentSettings: parentSettings,
       onAction: (id, _) async {
         if (!folders.busy) {
           await run(_Action.values.firstWhere((action) => action.name == id));

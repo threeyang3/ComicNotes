@@ -85,12 +85,14 @@ final class IPadFileAccess: NSObject, UIDocumentPickerDelegate {
       guard let locator = call.arguments as? String else {
         result(FlutterError(code: "invalid_path", message: "原文件位置无效。", details: nil)); return
       }
-      originals.open(locator) { outcome in
-        switch outcome {
-        case .success(let file): result(["path": file.path, "lease": file.lease, "size": file.size])
-        case .failure(let error): result(Self.originalReadError(error))
-        }
+      originals.open(locator) { Self.finishOriginalOpen($0, result: result) }
+    case "openOriginalSelection":
+      guard let args = call.arguments as? [String: String],
+            let path = args["path"], let lease = args["lease"],
+            let selection = Self.inbox.selection(for: lease) else {
+        result(FlutterError(code: "invalid_path", message: "无法确认所选文件的授权，请重新选择。", details: nil)); return
       }
+      originals.openSelection(path: path, selection: selection) { Self.finishOriginalOpen($0, result: result) }
     case "readOriginalReference":
       guard let args = call.arguments as? [String: Any], let lease = args["lease"] as? String,
             let offset = args["offset"] as? Int, let length = args["length"] as? Int,
@@ -125,14 +127,16 @@ final class IPadFileAccess: NSObject, UIDocumentPickerDelegate {
     case "release":
       if let id = call.arguments as? String { Self.inbox.release(id) }
       result(nil)
-    case "pickFolder", "pickFiles":
+    case "pickFolder", "pickFiles", "pickComicToRead":
       guard pickerResult == nil, let presenter = Self.presenter() else {
         result(FlutterError(code: "busy", message: "请关闭当前文件选择窗口后重试", details: nil)); return
       }
       let folder = call.method == "pickFolder"
-      let types: [UTType] = folder ? [.folder] : ["cbz", "epub", "mobi", "json"].compactMap { UTType(filenameExtension: $0) }
+      let reading = call.method == "pickComicToRead"
+      let extensions = ["cbz", "epub", "mobi"] + (reading ? [] : ["json"])
+      let types: [UTType] = folder ? [.folder] : [.pdf] + extensions.compactMap { UTType(filenameExtension: $0) }
       let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
-      picker.allowsMultipleSelection = !folder
+      picker.allowsMultipleSelection = !folder && !reading
       picker.delegate = self
       pickerResult = result
       presenter.present(picker, animated: true)
@@ -155,6 +159,14 @@ final class IPadFileAccess: NSObject, UIDocumentPickerDelegate {
     let urls = files.map { $0.url }
     let inPlace = files.allSatisfy { $0.options.openInPlace } && canReference(urls)
     inbox.receive(urls, canReference: inPlace)
+  }
+
+  private static func finishOriginalOpen(_ outcome: Result<IPadOriginalFiles.OpenedFile, Error>,
+                                         result: FlutterResult) {
+    switch outcome {
+    case .success(let file): result(["path": file.path, "lease": file.lease, "size": file.size])
+    case .failure(let error): result(originalReadError(error))
+    }
   }
 
   private static func originalReadError(_ error: Error) -> FlutterError {

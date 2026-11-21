@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/app/ipad_managed_imports.dart';
+import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/documents/local_document_factory.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/library/import_title.dart';
@@ -74,7 +75,7 @@ Future<File> _comic(String path, {String? metadata, int pageWidth = 8}) =>
             ArchiveFile.bytes(
               'ComicInfo.xml',
               utf8.encode(metadata ?? '<ComicInfo/>'),
-            ),
+            )..compression = CompressionType.none,
           ),
       ),
     );
@@ -149,6 +150,99 @@ class _OriginalFileGrants {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('received comics keep only a managed copy and filename hints', () async {
+    final workspace = await _workspace();
+    final staging = Directory(p.join(workspace.path, '东立'));
+    final received = await _comic(p.join(staging.path, '旅行 第01卷.cbz'));
+    final library = p.join(workspace.path, 'documents');
+    final importer = LocalComicImporter(
+      catalog: _catalog(),
+      directory: library,
+      temporarySources: true,
+    );
+    final entry = (await importer.importFile(received.path)).entry;
+
+    expect(entry.series.title, '旅行');
+    expect(entry.document.originalFilename, '旅行 第01卷.cbz');
+    expect(entry.edition, isNull);
+    expect(entry.originLocations, isNot(contains(received.path)));
+    expect(importer.importedOrigins, isEmpty);
+    expect(entry.replica?.kind, DocumentReplicaKind.managedLocal);
+    expect(await received.exists(), isFalse);
+    await staging.delete(recursive: true);
+    expect(await _managedFiles(library), [entry.replica!.location]);
+  });
+
+  test(
+    'receiving the same archive again preserves the existing record',
+    () async {
+      final workspace = await _workspace();
+      final directory = p.join(workspace.path, 'documents');
+      final catalog = _catalog();
+      LocalComicImporter receiver() => LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        temporarySources: true,
+      );
+      final firstFile = await _comic(
+        p.join(workspace.path, 'upload-1', '旅行 第01卷.cbz'),
+        metadata: '<ComicInfo><Title>甲版</Title></ComicInfo>',
+      );
+      final bytes = await firstFile.readAsBytes();
+      final session = receiver();
+      final first = (await session.importFile(firstFile.path)).entry;
+      catalog.savePublicationTitle(first.publication.id, '手动卷名');
+      final remark = LibraryRemarkTarget.publication(first.publication.id);
+      catalog.saveRemark(remark, '保留批注');
+
+      for (final (importer, folder, name) in [
+        (session, 'upload-2', '旅行 第01卷.cbz'),
+        (receiver(), 'upload-3', '重复下载.cbz'),
+      ]) {
+        final retry = await _file(p.join(workspace.path, folder, name), bytes);
+        final result = await importer.importFile(retry.path);
+        expect(result.existing, isTrue);
+        expect(result.entry.document.id, first.document.id);
+        expect(result.entry.publication.title, '手动卷名');
+        expect(catalog.remarkFor(remark), '保留批注');
+        expect(await retry.exists(), isFalse);
+      }
+      expect(catalog.entries, hasLength(1));
+      expect(await _managedFiles(directory), [first.replica!.location]);
+
+      final otherArchive = await _comic(
+        p.join(workspace.path, 'upload-4', '旅行 乙版 第01卷.cbz'),
+        metadata: '<ComicInfo><Title>乙版</Title></ComicInfo>',
+      );
+      expect(await otherArchive.length(), bytes.length);
+      final other = await session.importFile(otherArchive.path);
+      expect(other.entry.document.fingerprint, first.document.fingerprint);
+      expect(other.existing, isFalse);
+      expect(catalog.entries, hasLength(2));
+      expect(await otherArchive.exists(), isFalse);
+      expect(await _managedFiles(directory), hasLength(2));
+    },
+  );
+
+  test(
+    'a received archive that fails validation remains available to retry',
+    () async {
+      final workspace = await _workspace();
+      final invalid = await _file(p.join(workspace.path, '损坏.cbz'), [1, 2, 3]);
+      final directory = p.join(workspace.path, 'documents');
+      final catalog = _catalog();
+      final receiver = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        temporarySources: true,
+      );
+      await expectLater(receiver.importFile(invalid.path), throwsException);
+      expect(catalog.entries, isEmpty);
+      expect(await _managedFiles(directory), isEmpty);
+      expect(await invalid.readAsBytes(), [1, 2, 3]);
+    },
+  );
 
   test('coordinated iPad MOBI reads do not create a full-file cache', () async {
     final workspace = await _workspace();
@@ -764,6 +858,235 @@ void main() {
       expect(manual.entry.series.title, '人工系列');
       expect(manual.entry.publication.title, '人工卷名');
       expect(manual.entry.publication.number, 3);
+    },
+  );
+
+  test(
+    'single-file duplicate review reuses an identical renamed archive',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final directory = p.join(root.path, 'managed');
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      );
+      final source = await _comic(p.join(root.path, '作品 第1卷.cbz'));
+      final original = (await importer.importFile(source.path)).entry;
+      final copied = await _file(
+        p.join(root.path, '另一个文件名.cbz'),
+        await source.readAsBytes(),
+      );
+
+      for (final path in [source.path, copied.path]) {
+        final result = await importer.importFile(
+          path,
+          reviewDuplicate: (review) async {
+            final match = review.matches.single;
+            expect(match.kind, LocalDuplicateKind.identical);
+            expect(match.canOpenExisting, isTrue);
+            expect(match.entry.document.id, original.document.id);
+            return LocalDuplicateDecision.openExisting(match.entry.document.id);
+          },
+        );
+        expect(result.existing, isTrue);
+        expect(result.entry.document.id, original.document.id);
+      }
+
+      await expectLater(
+        importer.importFile(copied.path, reviewDuplicate: (_) async => null),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.cancelled,
+          ),
+        ),
+      );
+      expect(catalog.entries, hasLength(1));
+      expect(await _managedFiles(directory), [original.replica!.location]);
+      expect(await copied.exists(), isTrue);
+    },
+  );
+
+  test(
+    'reviewed local replacement restores a missing matching known copy',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final directory = p.join(root.path, 'managed');
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      );
+      final source = await _comic(p.join(root.path, '作品 第1卷.cbz'));
+      final original = (await importer.importFile(source.path)).entry;
+      await File(original.replica!.location).delete();
+
+      final result = await importer.importFile(
+        source.path,
+        reviewDuplicate: (review) async {
+          final match = review.matches.single;
+          expect(match.kind, LocalDuplicateKind.samePages);
+          expect(match.canOpenExisting, isFalse);
+          return LocalDuplicateDecision.importInto(match.entry.series.id);
+        },
+      );
+
+      expect(result.entry.document.id, original.document.id);
+      expect(catalog.entries, hasLength(1));
+      expect(await _managedFiles(directory), [result.entry.replica!.location]);
+    },
+  );
+
+  test(
+    'source and alias names group other editions under the canonical series',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final directory = p.join(root.path, 'managed');
+      final taiwanese = await _comic(
+        p.join(root.path, '台湾文件 01.cbz'),
+        metadata:
+            '<ComicInfo><Series>台湾版作品名</Series><Number>1</Number>'
+            '<LanguageISO>zh-TW</LanguageISO></ComicInfo>',
+      );
+      final first = (await LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      ).importFile(taiwanese.path)).entry;
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        seriesMetadata: (id) => id == first.series.id
+            ? SeriesMetadata({
+                'id': 7,
+                'name': '作品の原題',
+                'name_cn': '台湾版作品名',
+                'aliases': ['別名'],
+              })
+            : null,
+      );
+      final japanese = await _comic(
+        p.join(root.path, '另一个命名规范 [日文].cbz'),
+        metadata:
+            '<ComicInfo><Series>作品の原題</Series><Number>1</Number>'
+            '<Title>作品の原題 第1巻：副題</Title></ComicInfo>',
+      );
+      final second = (await importer.importFile(
+        japanese.path,
+        reviewDuplicate: (review) async {
+          expect(review.title.series, '台湾版作品名');
+          expect(review.title.publication, '第 1 卷 · 副題');
+          expect(review.matches.single.kind, LocalDuplicateKind.samePages);
+          return LocalDuplicateDecision.importInto(
+            review.matches.single.entry.series.id,
+          );
+        },
+      )).entry;
+      expect(second.series.id, first.series.id);
+      expect(second.series.title, '台湾版作品名');
+      expect(second.publication.title, '第 1 卷 · 副題');
+      expect(second.edition, '日版');
+
+      final japaneseSecond = await _comic(
+        p.join(root.path, '不同文件名 [日文].cbz'),
+        metadata: '<ComicInfo><Title>別名 (2)</Title></ComicInfo>',
+        pageWidth: 9,
+      );
+      final third = (await importer.importFile(
+        japaneseSecond.path,
+        reviewDuplicate: (_) async => fail('different volume needs no review'),
+      )).entry;
+      expect(third.series.id, first.series.id);
+      expect(third.publication.number, 2);
+      expect(third.publication.title, '第 2 卷');
+      expect(catalog.seriesSummaries, hasLength(1));
+    },
+  );
+
+  test(
+    'an exact online subject match reuses its existing series identity',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final directory = p.join(root.path, 'managed');
+      final source = await _comic(p.join(root.path, '书库名 第1卷.cbz'));
+      final first = (await LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      ).importFile(source.path)).entry;
+      final japanese = await _comic(
+        p.join(root.path, '不包含系列的文件名.cbz'),
+        metadata:
+            '<ComicInfo><Series>オンライン名</Series><Number>2</Number></ComicInfo>',
+        pageWidth: 9,
+      );
+      final queries = <String>[];
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        seriesMetadata: (id) => id == first.series.id
+            ? SeriesMetadata({'id': 7, 'name': '书库名'})
+            : null,
+        lookupSeriesMetadata: (query) async {
+          queries.add(query);
+          return [
+            SeriesMetadata({'id': 7, 'name': 'オンライン名'}),
+            SeriesMetadata({'id': 8, 'name': 'オンライン名 番外編'}),
+          ];
+        },
+      );
+      final result = await importer.importFile(japanese.path);
+      expect(queries, ['オンライン名']);
+      expect(result.entry.series.id, first.series.id);
+      expect(result.entry.publication.number, 2);
+      expect(catalog.seriesSummaries, hasLength(1));
+    },
+  );
+
+  test(
+    'an ambiguous series alias lets the reader choose an existing series',
+    () async {
+      final root = await _workspace();
+      final catalog = _catalog();
+      final directory = p.join(root.path, 'managed');
+      final importer = LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+      );
+      final existing = <SeriesId, SeriesMetadata>{};
+      for (final (title, width) in [('甲', 8), ('乙', 9)]) {
+        final file = await _comic(
+          p.join(root.path, '$title 第1卷.cbz'),
+          pageWidth: width,
+        );
+        final entry = (await importer.importFile(file.path)).entry;
+        existing[entry.series.id] = SeriesMetadata({
+          'id': width,
+          'name': title,
+          'aliases': ['別名'],
+        });
+      }
+      final source = await _comic(p.join(root.path, '別名 2.cbz'), pageWidth: 10);
+      final result =
+          await LocalComicImporter(
+            catalog: catalog,
+            directory: directory,
+            seriesMetadata: (id) => existing[id],
+          ).importFile(
+            source.path,
+            reviewDuplicate: (review) async {
+              expect(review.matches.map((m) => m.kind), [
+                LocalDuplicateKind.sameSeries,
+                LocalDuplicateKind.sameSeries,
+              ]);
+              return LocalDuplicateDecision.importInto(existing.keys.last);
+            },
+          );
+      expect(result.entry.series.title, '乙');
+      expect(result.entry.publication.number, 2);
+      expect(catalog.seriesSummaries, hasLength(2));
     },
   );
 

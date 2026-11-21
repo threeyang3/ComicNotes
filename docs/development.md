@@ -31,6 +31,10 @@ flutter run -d macos
 | `packages/comicnotes_annotations` | 笔记模型、查询与导出 |
 | `packages/comicnotes_library` | 书目、版别、副本与组织 |
 | `packages/comicnotes_design` | 共享组件、主题与原生桥接 |
+| `packages/comicnotes_catalogs` | OPDS 目录、外部记录与按需资源读取 |
+| `packages/comicnotes_translation` | 按需翻译、日语查词和服务协议 |
+| `packages/comicnotes_ipad` | 既有 iPad 文件交接与平台接口 |
+| `packages/comicnotes_editorial_native` | 原生资料整理与 EPUB WebKit 桥接 |
 | `packages/comicnotes_sources` | 本地、WebDAV、OneDrive 与通用来源接口 |
 | `packages/comicnotes_source_baidu` / `comicnotes_source_115` / `comicnotes_source_quark` | 各网盘来源适配 |
 | `tools/manjian_mcp` | 本机 MCP 的 stdio 适配器和协议测试 |
@@ -45,9 +49,16 @@ flutter run -d macos
 
 ```sh
 bash tools/check_comicnotes.sh
+# 已解析依赖时，只运行受影响的成员；可重复指定。
+bash tools/check_comicnotes.sh --no-pub \
+  --package comicnotes_sources --package comicnotes_application
+# 不启动 SDK 或测试，查看完整成员范围。
+bash tools/check_comicnotes.sh --list
 # 涉及 macOS 原生与签名组件时
 bash tools/check_comicnotes.sh --macos
 ```
+
+入口从根 `pubspec.yaml` 自动发现成员，按成员选择 Dart 或 Flutter 测试，避免新包漏检。使用方法与边界见[工作区检查](../tools/README-checks.md)。按包模式只检查明确选中的成员；改变共享接口后应同时选择受影响的下游包。
 
 验收数据使用专用临时目录，遵守 [AGENTS.md](../AGENTS.md)。真机才能验证的授权、签名、安装升级与 UI 行为要单独记录，不用模拟结果替代。
 
@@ -56,6 +67,7 @@ bash tools/check_comicnotes.sh --macos
 ## 维护能力与历史证据
 
 1. 用户能力写入对应 `docs/guide`；状态、限制与源码依据更新到[功能地图](guide/features.md)。
+   [当前开发状态](project-status.md)维护统一基线；[第三方说明](third-party-notices.md)维护随包许可和来源。
 2. README 保留定位、价值与入口，避免重新堆成长列表。
 3. 历史验收保留原日期，不把旧阶段的“未完成”当作最新结论，也不把方案提前写成实现。
 4. 生成网站并检查，随文档一次提交；静态产物不进入应用包。
