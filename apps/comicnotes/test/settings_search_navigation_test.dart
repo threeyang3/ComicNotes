@@ -304,7 +304,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       // Focus an ordinary sidebar action before invoking the global shortcuts.
-      await _section(tester, '全部');
+      await _section(tester, '漫画');
       await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.comma);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);

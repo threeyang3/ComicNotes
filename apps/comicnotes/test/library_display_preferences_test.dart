@@ -18,6 +18,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   void viewport(WidgetTester tester) {
     tester.view.physicalSize = const Size(1200, 1000);
@@ -77,6 +79,8 @@ void main() {
         ComicNotesApp(catalog: data, appPreferences: preferences),
       );
       await tester.pumpAndSettle();
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到列表视图'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('切换到画廊视图'), findsOneWidget);
@@ -87,6 +91,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: data, appPreferences: reopened),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(librarySectionManagement);
       await tester.pumpAndSettle();
       expect(find.byTooltip('切换到画廊视图'), findsOneWidget);
       await tester.tap(find.byTooltip('切换到画廊视图'));
@@ -99,6 +105,8 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: data, appPreferences: gallery),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(librarySectionManagement);
       await tester.pumpAndSettle();
       expect(find.byTooltip('切换到列表视图'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -143,7 +151,7 @@ void main() {
       await tester.tap(find.text('主页').first);
       await tester.pumpAndSettle();
       expect(tester.getSize(poster).width, closeTo(before * 1.2, .01));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 200);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -261,6 +269,8 @@ void main() {
           ]),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(librarySectionManagement);
       await tester.pumpAndSettle();
       expect(find.text('共 22 卷'), findsOneWidget);
       await tester.tap(find.byTooltip('切换到列表视图'));

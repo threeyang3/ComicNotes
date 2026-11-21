@@ -35,6 +35,7 @@ class LibraryHome extends StatelessWidget {
     required this.onShowWantToRead,
     required this.onShowReading,
     required this.onShowRecentAdded,
+    this.onImport,
     this.layout = HomeLayout.coverShelves,
     this.pageTools,
     this.showHeading = true,
@@ -53,6 +54,7 @@ class LibraryHome extends StatelessWidget {
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded;
+  final VoidCallback? onImport;
   final HomeLayout layout;
   final LibraryPageToolsBuilder? pageTools;
   final bool showHeading;
@@ -225,7 +227,7 @@ class LibraryHome extends StatelessWidget {
           if (available.isEmpty)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),
-              child: const _EmptyHome(),
+              child: _EmptyHome(onImport: onImport),
             )
           else if (compact)
             Padding(
@@ -391,7 +393,9 @@ Widget _homeCover(
         : seriesArtworkUri(summary),
   ),
   summary.series.publicationStatus,
-  showStatus: showStatus,
+  showStatus:
+      showStatus &&
+      (reading ? entry.hasPublicationStatus : summary.hasPublicationStatus),
 );
 
 Future<void> _showHomeSeriesMenu(
@@ -427,7 +431,9 @@ Color _homeCanvas(CNPalette palette) =>
     Color.lerp(palette.canvas, palette.accent, palette.dark ? .035 : .02)!;
 
 class _EmptyHome extends StatelessWidget {
-  const _EmptyHome();
+  const _EmptyHome({this.onImport});
+
+  final VoidCallback? onImport;
 
   @override
   Widget build(BuildContext context) {
@@ -444,12 +450,19 @@ class _EmptyHome extends StatelessWidget {
             style: _text(palette.textPrimary, 20, FontWeight.w600),
           ),
           const SizedBox(height: 8),
-          Text(
-            CNTheme.usesTouchLayout(context)
-                ? '从顶部的「导入漫画」开始。'
-                : '从左上角的「导入漫画」开始。',
-            style: _text(palette.textSecondary, 13),
-          ),
+          if (onImport case final importFiles?)
+            FilledButton.icon(
+              onPressed: importFiles,
+              icon: const Icon(CupertinoIcons.plus, size: 16),
+              label: const Text('导入本地漫画…'),
+            )
+          else
+            Text(
+              CNTheme.usesTouchLayout(context)
+                  ? '从顶部的「导入漫画」开始。'
+                  : '从左上角的「导入漫画」开始。',
+              style: _text(palette.textSecondary, 13),
+            ),
         ],
       ),
     );

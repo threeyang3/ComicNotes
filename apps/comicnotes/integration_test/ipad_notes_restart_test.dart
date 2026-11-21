@@ -21,6 +21,7 @@ import 'package:image/image.dart' as img;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../test/fixtures/library_navigation.dart';
 import 'ipad_notes_files_flow.dart';
 
 const _noteTitle = '第 2 页的双色选区';
@@ -406,14 +407,7 @@ Future<void> _pinch(
 }
 
 Future<void> _selectNotes(WidgetTester tester) async {
-  final navigation = find.byTooltip('打开导航').hitTestable();
-  if (navigation.evaluate().isNotEmpty) {
-    await tester.tap(navigation);
-    await tester.pumpAndSettle();
-  }
-  final notes = find.widgetWithText(CNSidebarItem, '笔记');
-  await tester.ensureVisible(notes);
-  await tester.tap(notes);
+  await tapLibraryDestination(tester, '笔记');
   await tester.pumpAndSettle();
 }
 

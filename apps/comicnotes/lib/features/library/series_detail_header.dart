@@ -222,14 +222,16 @@ class SeriesDetailHeader extends StatelessWidget {
                         color: palette.textSecondary,
                       ),
                     ),
-                  PublicationStatusBadge(
-                    status: series.publicationStatus,
-                    key: const ValueKey('series-publication-status-label'),
-                  ),
+                  if (summary.hasPublicationStatus)
+                    PublicationStatusBadge(
+                      status: series.publicationStatus,
+                      key: const ValueKey('series-publication-status-label'),
+                    ),
                 ],
               ),
             ),
-            if (discovery case final model? when !iconOnlySecondaryActions)
+            if (discovery case final model?
+                when !iconOnlySecondaryActions && summary.hasPublicationStatus)
               SeriesPublicationStatus(
                 model: model,
                 seriesId: summary.series.id.value,

@@ -32,6 +32,7 @@ const bundledThirdPartyNotices = <({String title, String asset})>[
   ),
   (title: '网盘服务图标出处', asset: 'assets/cloud_providers/README.md'),
   (title: '资料站点图标出处', asset: 'assets/series_links/README.md'),
+  (title: 'Waifu2x 2× 模型', asset: 'assets/reader/WAIFU2X-NOTICE.txt'),
 ];
 
 class ThirdPartyNotice {

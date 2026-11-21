@@ -13,6 +13,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema_fixture.dart';
 
+import 'fixtures/library_navigation.dart';
+
 LibraryEntry book(
   String id, {
   String series = 's',
@@ -160,7 +162,7 @@ void main() {
         true,
       );
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();

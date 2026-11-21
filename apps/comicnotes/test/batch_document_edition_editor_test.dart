@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'series and selected library books can fill old directory editions',
@@ -68,7 +70,7 @@ void main() {
       );
 
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text('手边漫画'));
       await tester.pumpAndSettle();
@@ -130,7 +132,7 @@ void main() {
           ),
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.text(series.title));
       await tester.pumpAndSettle();

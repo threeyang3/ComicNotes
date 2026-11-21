@@ -541,6 +541,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _useNativeSettings =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
   String _filter = '主页';
+  String _fileSection = '已下载';
+  bool _sectionManagement = false;
+  bool _beforeSearchManagement = false;
+  static const _manageableMediaSections = {'全部', '画集', '轻小说', '欲读清单'};
   SettingsCategory _initialSettingsCategory = SettingsCategory.general;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
@@ -560,7 +564,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibrarySort _sort = LibrarySort.recentRead;
   int _listSortRevision = 0;
   SeriesVolumeSort _volumeSort = SeriesVolumeSort.numberAscending;
-  final _seriesEditionFilters = <(SeriesId, bool), SeriesEditionFilter>{};
+  final _seriesEditionFilters = <(SeriesId, String?), SeriesEditionFilter>{};
   final _volumeGroupAnchors =
       <
         (
@@ -584,7 +588,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   int _iCloudNotesRevision = 0;
   int _agentNotesRevision = 0;
   MediaLibrarySnapshot? _mediaSnapshot;
-  final _mediaViewState = MediaLibraryViewState();
+  final _mediaViewStates = <String, MediaLibraryViewState>{};
   BangumiAccount? _mediaPersonalAccount;
   int _mediaPersonalRevision = 0;
   late final _mediaMetadataFor = _readMediaMetadata;
@@ -625,8 +629,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _mediaSnapshot = null;
   }
 
+  bool _usesMediaLayout(String section, bool management) =>
+      section == '媒体库' ||
+      (!management && _manageableMediaSections.contains(section));
+
+  bool get _showsMediaLibrary => _usesMediaLayout(_filter, _sectionManagement);
+
   bool get _mediaVisible =>
-      _filter == '媒体库' && ModalRoute.of(context)?.isCurrent != false;
+      _showsMediaLibrary && ModalRoute.of(context)?.isCurrent != false;
 
   void _refreshMediaSnapshot() {
     if (mounted && _mediaVisible) setState(() {});
@@ -855,7 +865,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (!mounted) return;
     // Scan/preparation status alone does not alter media cards. SQLite row
     // updates invalidate their snapshot, including preparation errors/results.
-    if (_filter == '媒体库' &&
+    if (_showsMediaLibrary &&
         (_catalog is SqliteLibraryCatalog || !_mediaVisible)) {
       return;
     }
@@ -909,7 +919,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _refreshStorage() {
     if (!mounted) return;
     _storageRevision.value++;
-    if (_filter == '媒体库' && !_mediaVisible) return;
+    if (_showsMediaLibrary && !_mediaVisible) return;
     setState(() {});
   }
 
@@ -1145,8 +1155,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     LibraryAuthorFilter author = const LibraryAuthorFilter.all(),
     LibrarySort? sort,
     bool preferNativeSettings = true,
+    bool management = false,
   }) async {
     _cancelStartupRestore();
+    if (!_sectionIsVisible(value)) {
+      value = '主页';
+      management = false;
+    }
+    if (value == '文件') value = _fileSection;
     if (value == '设置' && preferNativeSettings && _useNativeSettings) {
       await _openSettings();
       return;
@@ -1164,10 +1180,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (value == '主页') _globalSearch.clear();
       _globalSearch.focusNode.unfocus();
     }
-    if (_filter != '搜索' && value == '搜索') _beforeSearch = _filter;
-    if (_filter == '媒体库' && value != '媒体库') _releaseMediaSnapshot();
+    if (_filter != '搜索' && value == '搜索') {
+      _beforeSearch = _filter;
+      _beforeSearchManagement = _sectionManagement;
+    }
+    if (_showsMediaLibrary && !_usesMediaLayout(value, management)) {
+      _releaseMediaSnapshot();
+    }
     setState(() {
       _filter = value;
+      _sectionManagement = management;
       _readingFilter = reading;
       _publicationFilter = publication;
       _authorFilter = author;
@@ -1178,7 +1200,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _listSortRevision++;
       }
       if (value == '欲读清单') _singleBooks = false;
-      if (value == '已下载' || value == '本地导入') _singleBooks = true;
+      if (_storageShelf) {
+        _fileSection = value;
+        _singleBooks = true;
+      }
     });
     if (value == '搜索') {
       await WidgetsBinding.instance.endOfFrame;
@@ -1188,8 +1213,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   void _closeSearch() {
     _globalSearch.clear();
-    unawaited(_selectSection(_beforeSearch));
+    unawaited(
+      _selectSection(_beforeSearch, management: _beforeSearchManagement),
+    );
   }
+
+  void _toggleSectionManagement() {
+    unawaited(_selectSection(_filter, management: !_sectionManagement));
+  }
+
+  bool _isAssignedLightNovel(LibraryEntry entry) =>
+      entry.document.format == DocumentFormat.epub &&
+      !PublicationSection.artbook.includes(entry) &&
+      _lightNovels.isLightNovelSeries(entry.series.id);
+
+  bool _isLightNovel(LibraryEntry entry) =>
+      _lightNovels.enabled && _isAssignedLightNovel(entry);
+
+  bool _isComic(LibraryEntry entry) =>
+      !PublicationSection.artbook.includes(entry) && !_isLightNovel(entry);
+
+  bool _sectionIsVisible(String section) => switch (section) {
+    '画集' => _appPreferences.value.showArtbookSection,
+    '轻小说' => _appPreferences.value.showLightNovelSection,
+    _ => true,
+  };
+
+  bool get _allLibrarySectionsVisible =>
+      _appPreferences.value.showArtbookSection &&
+      _appPreferences.value.showLightNovelSection;
+
+  Iterable<LibraryEntry> _visibleLibraryEntries(
+    Iterable<LibraryEntry> entries,
+  ) {
+    if (_allLibrarySectionsVisible) return entries;
+    final preferences = _appPreferences.value;
+    return entries.where(
+      (entry) =>
+          (preferences.showArtbookSection ||
+              !PublicationSection.artbook.includes(entry)) &&
+          (preferences.showLightNovelSection || !_isAssignedLightNovel(entry)),
+    );
+  }
+
+  Iterable<LibraryEntry> _browseSectionEntries(
+    String section,
+    Iterable<LibraryEntry> entries,
+  ) => switch (section) {
+    '全部' || '漫画' => _visibleLibraryEntries(entries).where(_isComic),
+    '画集' => entries.where(PublicationSection.artbook.includes),
+    '轻小说' => entries.where(_isLightNovel),
+    '所有作品' => _visibleLibraryEntries(entries),
+    _ when section.startsWith('tag:') => _visibleLibraryEntries(entries),
+    _ => entries,
+  };
 
   Future<void> _openSettings({SettingsCategory? category}) async {
     _cancelStartupRestore();
@@ -1209,7 +1286,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _openAuthor(String author) async {
     if (!await _returnToLibrary('作者作品')) return;
-    await _selectSection('全部', author: LibraryAuthorFilter([author]));
+    await _selectSection('所有作品', author: LibraryAuthorFilter([author]));
     _noteLibraryAction('authorFromDetails');
   }
 
@@ -1296,14 +1373,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Widget build(BuildContext context) {
     // Each destination derives only the catalog data it displays in this build.
     late final allEntries = _catalog.browseEntries;
+    late final visibleEntries = _visibleLibraryEntries(allEntries);
     late final media = _readMediaSnapshot();
     late final storage = LibraryStorage(allEntries, offline: widget.offline);
     late final wantToRead = _catalog.wantToReadSeriesIds;
     final navigation = _navigation;
     final artbookShelf = _filter == '画集';
     final importType = artbookShelf ? PublicationType.artbook : null;
+    final importTooltip = artbookShelf ? '导入画集' : '导入漫画';
     Future<void> importFiles() => _importCbz(publicationType: importType);
     Future<void> importFolder() => _importFolder(publicationType: importType);
+    Future<void> addPublication() =>
+        _addPublication(publicationType: importType);
     late final selectedShelf = _filter.startsWith('shelf:')
         ? _catalog.shelves
               .where((shelf) => 'shelf:${shelf.id.value}' == _filter)
@@ -1322,18 +1403,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
     Map<String, int> countTags() {
       final counts = <String, int>{};
-      for (final seriesTags in tagsBySeries.values) {
-        for (final tag in seriesTags) {
+      for (final id in {for (final entry in visibleEntries) entry.series.id}) {
+        for (final tag in tagsBySeries[id.value] ?? const <String>{}) {
           counts.update(tag, (count) => count + 1, ifAbsent: () => 1);
         }
       }
       return counts;
     }
 
+    late final sectionEntries = _browseSectionEntries(_filter, allEntries);
     late final entries =
         filterLibraryEntries(
           selectedShelf == null
-              ? allEntries
+              ? sectionEntries
               : _catalog.entriesOnShelf(
                   selectedShelf.id,
                   candidates: allEntries,
@@ -1416,9 +1498,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
     final touch = CNTheme.usesTouchLayout(context);
     final collapsed = _appPreferences.value.sidebarCollapsed;
+    final showsMedia = _showsMediaLibrary;
+    final novelShelf = _filter == '轻小说';
+    final managementAction = _manageableMediaSections.contains(_filter)
+        ? IconButton(
+            key: const ValueKey('library-section-management'),
+            tooltip: _sectionManagement
+                ? '返回媒体库浏览'
+                : novelShelf
+                ? '轻小说管理'
+                : '管理视图',
+            onPressed: _toggleSectionManagement,
+            style: touch
+                ? LibraryPageTools.buttonStyle(context)
+                : LibraryWindowToolbar.buttonStyle(context),
+            icon: Icon(
+              _sectionManagement
+                  ? CupertinoIcons.rectangle_grid_2x2
+                  : novelShelf
+                  ? CupertinoIcons.square_stack
+                  : CupertinoIcons.list_bullet,
+              size: touch ? 22 : 17,
+            ),
+          )
+        : null;
     final VoidCallback? openSources = widget.sources == null
         ? null
         : () => _selectSection('网盘来源');
+    final destinations = LibraryToolbarDestinations(
+      selected: _filter,
+      onSelected: _selectSection,
+      showSources: openSources != null,
+    );
     final search = _filter == '搜索'
         ? GlobalSearchField(
             controller: _globalSearch,
@@ -1431,6 +1542,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             collapsed: collapsed,
             onToggleSidebar: _toggleSidebar,
             onImport: importFiles,
+            importTooltip: importTooltip,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
             onReceiveFromComputer:
@@ -1438,30 +1550,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     widget.documentsDirectory != null
                 ? _receiveFromComputer
                 : null,
-            onAdd: _addPublication,
+            onAdd: addPublication,
             onSources: openSources,
-            onSearch: _filter == '媒体库' ? null : _openSearch,
+            onSearch: showsMedia ? null : _openSearch,
             search: search,
-            actions: actions,
+            actions: [if (_sectionManagement) ?managementAction, ...actions],
+            destinations: destinations,
           )
         : null;
 
     final pageTitle =
         selectedShelf?.title ??
         switch (_filter) {
+          '已下载' || '本地导入' => '文件',
+          '全部' => '漫画',
           '笔记' => '笔记工作区',
           final tag when tag.startsWith('tag:') => tag.substring(4),
           final filter => filter,
         };
     final browsePage =
+        !showsMedia &&
         !const {
           '主页',
-          '媒体库',
           '搜索',
           '设置',
           '阅读统计',
           '笔记',
           '题材标签',
+          '轻小说',
         }.contains(_filter) &&
         (_filter != '网盘来源' || widget.sources == null);
     late final browseCount = _singleBooks
@@ -1525,8 +1641,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onManage: () => _openBatchActions(selectedEntries, selectedShelf),
           );
     final hasTagBack = _filter.startsWith('tag:');
+    Widget fileTabLabel(String label, String id) {
+      final palette = CNPalette.of(context);
+      final selected = label == _filter;
+      return Text(
+        label,
+        key: ValueKey('library-files-$id'),
+        style: TextStyle(
+          color: selected ? palette.textPrimary : palette.textSecondary,
+          fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+        ),
+      );
+    }
+
+    final fileTabs = _storageShelf
+        ? CNSegmentedButton<String>(
+            segments: [
+              ButtonSegment(
+                value: '已下载',
+                label: fileTabLabel('已下载', 'downloaded'),
+              ),
+              ButtonSegment(
+                value: '本地导入',
+                label: fileTabLabel('本地导入', 'imported'),
+              ),
+            ],
+            selected: {_filter},
+            showSelectedIcon: false,
+            onSelectionChanged: (value) {
+              if (value.single != _filter) _selectSection(value.single);
+            },
+          )
+        : null;
     final browseHeader =
-        !browsePage || (!hasTagBack && !touch && batchActions == null)
+        !browsePage ||
+            (!hasTagBack && !touch && fileTabs == null && batchActions == null)
         ? null
         : Padding(
             padding: _listView
@@ -1543,35 +1692,128 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     label: const Text('全部题材标签'),
                   ),
                 if (touch) browseActions!,
+                ?fileTabs,
                 ?batchActions,
               ],
             ),
           );
 
+    late final mediaDocuments = media.series.expand(
+      (summary) => summary.documents,
+    );
+    late final visibleMedia = _allLibrarySectionsVisible
+        ? media.series
+        : summarizeSeries(_visibleLibraryEntries(mediaDocuments));
+    late final mediaSectionSeries = switch (_filter) {
+      '全部' ||
+      '画集' ||
+      '轻小说' => summarizeSeries(_browseSectionEntries(_filter, mediaDocuments)),
+      '欲读清单' =>
+        visibleMedia
+            .where((summary) => media.wantToRead.contains(summary.series.id))
+            .toList(),
+      _ => visibleMedia,
+    };
+    Widget? mediaEmptyState() => switch (_filter) {
+      '全部' => CNEmptyState(
+        title: '把喜欢的漫画放进书库',
+        primaryAction: FilledButton(
+          onPressed: importFiles,
+          child: const Text('导入漫画'),
+        ),
+      ),
+      '画集' => CNEmptyState(
+        title: '还没有画集',
+        primaryAction: FilledButton(
+          onPressed: importFiles,
+          child: const Text('导入画集'),
+        ),
+      ),
+      '轻小说' when !_lightNovels.enabled => CNEmptyState(
+        title: '开启轻小说书架',
+        description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
+        primaryAction: FilledButton(
+          onPressed: () => showLightNovelModulePanel(context, _lightNovels),
+          child: const Text('启用轻小说模块'),
+        ),
+      ),
+      '轻小说' => CNEmptyState(
+        title: '把轻小说加入书架',
+        primaryAction: FilledButton(
+          onPressed: _importLightNovels,
+          child: const Text('导入 EPUB'),
+        ),
+        secondaryAction: TextButton(
+          onPressed: _toggleSectionManagement,
+          child: const Text('轻小说管理'),
+        ),
+      ),
+      '欲读清单' => const CNEmptyState(
+        title: '欲读清单还是空的',
+        description: '用封面的书签按钮收藏想读的作品。',
+      ),
+      _ => null,
+    };
+
     MediaLibraryScreen buildMediaLibrary({
       MediaLibraryLayoutBuilder? desktopLayout,
-    }) => MediaLibraryScreen(
-      key: ValueKey(_mediaViewState),
-      viewState: _mediaViewState,
-      pageTools: pageTools,
-      series: media.series,
-      wantToRead: media.wantToRead,
-      metadataFor: _mediaMetadataFor,
-      personalRatingFor: _mediaPersonalRatingFor,
-      personalTagsFor: _mediaPersonalTagsFor,
-      metadataRevision: media.metadataRevision,
-      personalRevision: _mediaPersonalRevision,
-      preferences: _appPreferences.value,
-      covers: _covers,
-      onShowSeries: _showSeries,
-      onRead: _openEntry,
-      onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
-      showHeading: touch,
-      desktopLayout: desktopLayout,
-      onCoverWidthChanged: _setMediaCoverWidth,
-      onToggleCardField: _toggleMediaCardField,
-      opening: _opening,
-    );
+    }) {
+      final viewState = _mediaViewStates.putIfAbsent(
+        _filter,
+        MediaLibraryViewState.new,
+      );
+      return MediaLibraryScreen(
+        key: ValueKey(viewState),
+        viewState: viewState,
+        pageTools: pageTools,
+        title: pageTitle,
+        emptyState: mediaEmptyState(),
+        showWantedCategory: _filter != '欲读清单',
+        extraActions: [
+          ?managementAction,
+          if (novelShelf && _lightNovels.enabled)
+            IconButton(
+              tooltip: '导入 EPUB',
+              onPressed: _importLightNovels,
+              style: touch
+                  ? LibraryPageTools.buttonStyle(context)
+                  : LibraryWindowToolbar.buttonStyle(context),
+              icon: Icon(CupertinoIcons.arrow_down_doc, size: touch ? 22 : 17),
+            ),
+        ],
+        series: mediaSectionSeries,
+        wantToRead: media.wantToRead,
+        metadataFor: _mediaMetadataFor,
+        personalRatingFor: _mediaPersonalRatingFor,
+        personalTagsFor: _mediaPersonalTagsFor,
+        metadataRevision: media.metadataRevision,
+        personalRevision: _mediaPersonalRevision,
+        preferences: _appPreferences.value,
+        covers: _covers,
+        onShowSeries: (summary) => _showSeries(
+          summary,
+          mediaScope: switch (_filter) {
+            '全部' => '漫画',
+            '轻小说' => '轻小说',
+            _ => null,
+          },
+        ),
+        onRead: _openEntry,
+        onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
+        showHeading: touch,
+        desktopLayout: desktopLayout,
+        onCoverWidthChanged: _setMediaCoverWidth,
+        onToggleCardField: _toggleMediaCardField,
+        opening: _opening,
+      );
+    }
+
+    final classicActions = _sectionManagement
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [?managementAction, ?browseActions],
+          )
+        : browseActions;
 
     Widget buildShell({
       Widget? mediaContent,
@@ -1612,21 +1854,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
                   onImport: importFiles,
+                  importTooltip: importTooltip,
                   onOpenLocal: _pickLocalToOpen,
                   onImportFolder: importFolder,
-                  onAdd: _addPublication,
+                  onAdd: addPublication,
                   onSources: openSources,
-                  onSearch: _filter == '媒体库' || search != null
-                      ? null
-                      : _openSearch,
+                  onSearch: showsMedia || search != null ? null : _openSearch,
                   search: search,
+                  destinations: destinations,
                   actions:
                       mediaActions ??
                       (_filter == '阅读统计'
                           ? ReadingStatisticsHelpButton(
                               style: LibraryWindowToolbar.buttonStyle(context),
                             )
-                          : browseActions),
+                          : classicActions),
                   trailing: _kindleJob == null
                       ? null
                       : ListenableBuilder(
@@ -1679,15 +1921,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   width: width,
                   iconsOnly: iconsOnly,
                   selected: _filter,
-                  showLightNovels: _lightNovels.enabled,
                   onSelected: _selectSection,
-                  onSources: widget.sources == null
-                      ? null
-                      : () => _selectSection('网盘来源'),
+                  showArtbookSection: _appPreferences.value.showArtbookSection,
+                  showLightNovelSection:
+                      _appPreferences.value.showLightNovelSection,
+                  shelvesExpanded: _appPreferences.value.sidebarShelvesExpanded,
+                  onToggleShelves: _toggleSidebarShelves,
                   shelves: _catalog.shelves,
                   shelfIcons: _appPreferences.value.shelfIcons,
                   onChangeShelfIcon: _changeShelfIcon,
-                  onCreateShelf: _createShelf,
+                  onCreateShelf: () {
+                    AdaptiveLibraryNavigation.maybeOf(
+                      context,
+                    )?.controller.close();
+                    _createShelf();
+                  },
                   onRenameShelf: (shelf) async {
                     await renameLibraryShelf(context, _catalog, shelf);
                     if (mounted) setState(() {});
@@ -1701,6 +1949,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     setState(() {
                       if (_filter == 'shelf:${shelf.id.value}') {
                         _filter = '全部';
+                        _sectionManagement = false;
                         _batchSelection = null;
                       }
                     });
@@ -1762,12 +2011,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               ),
                         onNotes: () => _selectSection('笔记'),
                       )
-                    : _filter == '轻小说' && _lightNovels.enabled
+                    : showsMedia
+                    ? mediaContent ?? buildMediaLibrary()
+                    : novelShelf
                     ? LightNovelLibraryPage(
                         catalog: _catalog,
                         store: _lightNovels,
                         covers: _covers,
                         pageTools: pageTools,
+                        showHeading: touch,
                         onRead: _openEntry,
                         onReadNote: (entry, note) => _openEntry(
                           entry,
@@ -1788,13 +2040,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
-                    : _filter == '媒体库'
-                    ? mediaContent ?? buildMediaLibrary()
                     : _filter == '主页'
                     ? LibraryHome(
                         showHeading: touch,
                         pageTools: pageTools,
-                        series: summarizeSeries(allEntries),
+                        series: summarizeSeries(visibleEntries),
                         layout: _appPreferences.value.homeLayout,
                         coverWidth: _appPreferences.value.homeCoverWidth,
                         showComicTitles:
@@ -1809,15 +2059,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onShowSeries: _showSeries,
                         onToggleWantToRead: (summary) =>
                             _toggleWantToRead(summary.series.id),
-                        onShowLibrary: () => _selectSection('全部'),
+                        onShowLibrary: () => _selectSection('媒体库'),
+                        onImport: importFiles,
                         onShowWantToRead: () => _selectSection('欲读清单'),
                         onShowReading: () => _selectSection(
-                          '全部',
+                          '所有作品',
                           reading: LibraryReadingFilter.reading,
                           sort: LibrarySort.recentRead,
                         ),
-                        onShowRecentAdded: () =>
-                            _selectSection('全部', sort: LibrarySort.recentAdded),
+                        onShowRecentAdded: () => _selectSection(
+                          '所有作品',
+                          sort: LibrarySort.recentAdded,
+                        ),
                         opening: _opening,
                       )
                     : _filter == '搜索'
@@ -1965,7 +2218,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onRenameVolume: _renamePublication,
                                     onEditEdition: _editEditionFromList,
                                     onEditSeries: (entry) =>
-                                        _editSeriesFromList(entry.series.id),
+                                        _editSeriesFromList(
+                                          entry.series.id,
+                                          showPublicationStatus:
+                                              entry.hasPublicationStatus,
+                                        ),
                                     onEditFileMetadata:
                                         _catalog is SqliteLibraryCatalog
                                         ? (entry) => _editEditorial(
@@ -2125,7 +2382,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    if (!touch && _filter == '媒体库') {
+    if (!touch && showsMedia) {
       return buildMediaLibrary(
         desktopLayout: (content, actions, count) => buildShell(
           mediaContent: content,
@@ -2159,6 +2416,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
             _closeSearch();
           } else if (_filter.startsWith('tag:')) {
             unawaited(_selectSection('题材标签'));
+          } else if (_sectionManagement) {
+            _toggleSectionManagement();
           } else if (_filter != '主页') {
             unawaited(_selectSection('主页'));
           }
@@ -2361,14 +2620,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   void _refreshDisplayPreferences() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (!_sectionIsVisible(_filter)) {
+      unawaited(_selectSection('主页'));
+      return;
+    }
+    setState(() {});
   }
 
   void _refreshLightNovels() {
-    if (!mounted) return;
-    setState(() {
-      if (!_lightNovels.enabled && _filter == '轻小说') _filter = '全部';
-    });
+    if (mounted) setState(() {});
   }
 
   Future<void> _importLightNovels() async {
@@ -2421,6 +2682,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  void _toggleSidebarShelves() {
+    try {
+      _appPreferences.setSidebarShelvesExpanded(
+        !_appPreferences.value.sidebarShelvesExpanded,
+      );
+    } catch (_) {
+      _showMessage('书架展开状态未能保存，请检查本机存储权限后重试。');
+    }
+  }
+
   LibraryQuickFilters get _quickFilters => (
     reading: _readingFilter,
     publication: _publicationFilter,
@@ -2469,11 +2740,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       initialQuick: _quickFilters,
       authors: libraryAuthorOptions(
-        _catalog.browseEntries.map((entry) => entry.series),
+        _browseSectionEntries(
+          _filter,
+          _catalog.browseEntries,
+        ).map((entry) => entry.series),
       ),
       columns: fields,
       filters: _listView ? _tableFilters : const [],
       initialColumn: initialColumn,
+      showPublicationStatus: _filter != '画集',
     );
     if (result == null || !mounted) return;
     setState(() {
@@ -2504,6 +2779,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       initialOrder: singleBooks
           ? preferences.singleBookColumnOrder
           : preferences.seriesColumnOrder,
+      showPublicationStatus: _filter != '画集',
     );
     if (!mounted || result == null) return;
     try {
@@ -2704,7 +2980,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ) {
     if (scope == null) return current;
     final entries = filterLibraryEntries(
-      current.documents,
+      _browseSectionEntries(scope, current.documents),
       scope,
       downloaded: storage.downloaded,
       imported: storage.imported,
@@ -2969,7 +3245,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool get _canCropCovers =>
       _covers != null && widget.documentsDirectory != null;
 
-  Future<void> _editSeriesFromList(SeriesId id) async {
+  Future<void> _editSeriesFromList(
+    SeriesId id, {
+    bool? showPublicationStatus,
+  }) async {
     final current = _catalog.findSeries(id);
     if (current == null) return;
     final cover = widget.sources?.discovery?.store.metadata(
@@ -2980,6 +3259,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _catalog,
       current,
       onlineCover: cover is String ? Uri.tryParse(cover) : null,
+      showPublicationStatus: _filter == '画集' ? false : showPublicationStatus,
     )) {
       _refreshStorage();
     }
@@ -3133,14 +3413,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _showSeries(
     SeriesSummary summary, {
     bool fullSeries = false,
+    String? mediaScope,
     SeriesWorkspacePage initialPage = SeriesWorkspacePage.reading,
   }) async {
     _cancelStartupRestore();
     final navigation = ++_navigation;
-    final storageScope = !fullSeries && (_storageShelf || _filter == '画集')
-        ? _filter
-        : null;
-    final editionScope = (summary.series.id, storageScope == '画集');
+    final storageScope = fullSeries
+        ? null
+        : mediaScope ?? (_storageShelf || _filter == '画集' ? _filter : null);
+    final editionScope = (
+      summary.series.id,
+      switch (storageScope) {
+        '画集' || '轻小说' => storageScope,
+        _ => null,
+      },
+    );
     var repairingCovers = false;
     var fillingMangaTag = false;
     var fillingDirectoryEditions = false;
@@ -3460,6 +3747,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       context,
                       _catalog,
                       current,
+                      showPublicationStatus: storageScope == '画集'
+                          ? false
+                          : null,
                       onlineCover: Uri.tryParse(
                         widget.sources?.discovery?.store.metadata(
                                   current.id.value,
@@ -3750,7 +4040,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (initialSeries == null) _selectSection('shelf:${shelf.id.value}');
   }
 
-  Future<void> _addPublication() async {
+  Future<void> _addPublication({PublicationType? publicationType}) async {
     _cancelStartupRestore();
     PublicationDraft? draft;
     if (CNNativeForms.available) {
@@ -3814,6 +4104,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           id: publicationId,
           seriesId: series.id,
           title: values.title,
+          type: publicationType ?? PublicationType.volume,
         ),
         document: Document(
           id: DocumentId('document-${now.microsecondsSinceEpoch}'),
@@ -3824,7 +4115,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    _selectSection('全部');
+    _selectSection(publicationType == PublicationType.artbook ? '画集' : '全部');
   }
 
   LocalComicImporter _localImporter({
@@ -4983,7 +5274,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     final section = switch (workflow) {
       AgentWorkflow.home => '主页',
-      AgentWorkflow.library => '全部',
+      AgentWorkflow.library => '所有作品',
       AgentWorkflow.wantToRead => '欲读清单',
       AgentWorkflow.downloaded => '已下载',
       AgentWorkflow.localImports => '本地导入',
@@ -5083,7 +5374,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.fileLocations:
         await _showFileLocations(entry!);
       case AgentWorkflow.editSeries:
-        if (await editSeries(context, _catalog, entry!.series) && mounted) {
+        if (await editSeries(
+              context,
+              _catalog,
+              entry!.series,
+              showPublicationStatus: entry.hasPublicationStatus,
+            ) &&
+            mounted) {
           _refreshStorage();
         }
       case AgentWorkflow.readVolume:

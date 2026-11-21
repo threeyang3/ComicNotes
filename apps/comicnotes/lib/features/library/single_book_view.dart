@@ -222,7 +222,8 @@ class SingleBookView extends StatelessWidget {
             ('版本', tags.join(' · ')),
           if (entry.document.pageCount > 0) _contentCount(entry),
           ('进度', _progress(entry)),
-          ('连载状态', entry.series.publicationStatus.label),
+          if (entry.hasPublicationStatus)
+            ('连载状态', entry.series.publicationStatus.label),
           if (_location(entry) case final location when location != '—')
             ('文件', location),
           if (_unavailable(entry) && entry.originLocations.isNotEmpty)
@@ -278,11 +279,14 @@ class SingleBookView extends StatelessWidget {
         filters: tableFilters,
         onFilterColumn: onFilterColumn,
         columns: [
-          LibraryTableColumn(
-            column: LibraryListColumn.publicationStatus,
-            width: 82,
-            value: (entry) => entry.series.publicationStatus.label,
-          ),
+          if (entries.any((entry) => entry.hasPublicationStatus))
+            LibraryTableColumn(
+              column: LibraryListColumn.publicationStatus,
+              width: 82,
+              value: (entry) => entry.hasPublicationStatus
+                  ? entry.series.publicationStatus.label
+                  : '—',
+            ),
           LibraryTableColumn<LibraryEntry>.links(
             (entry) =>
                 buildLinkCell?.call(entry.series.id) ?? const SizedBox.shrink(),
@@ -375,7 +379,8 @@ class SingleBookView extends StatelessWidget {
                   cache: covers,
                 ),
                 entry.series.publicationStatus,
-                showStatus: showPublicationStatusOnCovers,
+                showStatus:
+                    showPublicationStatusOnCovers && entry.hasPublicationStatus,
               ),
               selected,
             ),

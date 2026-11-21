@@ -11,6 +11,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'fixtures/library_navigation.dart';
 import 'remote_fixture.dart';
 
 class _CommittedImporter extends AddRemotePublication {
@@ -73,7 +74,7 @@ SourcesController controller(
 );
 
 Future<void> startAdd(WidgetTester tester) async {
-  await tester.tap(find.text('网盘来源'));
+  await tapLibraryDestination(tester, '网盘来源');
   await tester.pumpAndSettle();
   await tester.tap(find.widgetWithText(TextButton, 'Synthetic'));
   await tester.pumpAndSettle();
@@ -121,13 +122,13 @@ void main() {
       await tester.pumpWidget(
         ComicNotesApp(catalog: catalog, sources: sources),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await startAdd(tester);
       expect((committed ? afterCommit.reached : reached).isCompleted, isTrue);
       expect(catalog.entries.length, committed ? 1 : 0);
       expect(remote.closes, 1);
-      await tester.tap(find.text('全部'));
+      await tapLibrarySidebar(tester, '漫画');
       // No pump: the old Sources subtree is still mounted after sidebar intent.
       expect(find.byType(SourcesScreen), findsOneWidget);
       (committed ? afterCommit.release : release).complete();
@@ -188,7 +189,7 @@ void main() {
             },
           ),
         );
-        await tester.tap(find.text('全部').first);
+        await tapLibrarySidebar(tester, '漫画');
         await tester.pumpAndSettle();
         Future<void> clickVolume(String name) async {
           // The opening indicator can overlap the caption in a compact grid.
@@ -224,7 +225,7 @@ void main() {
             b.document.id,
           );
         } else {
-          await tester.tap(find.text('网盘来源'));
+          await tapLibraryDestination(tester, '网盘来源');
           await tester.pumpAndSettle();
           expect(find.byType(ReaderOpeningIndicator), findsNothing);
         }

@@ -11,6 +11,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'editorial_fixture.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -140,7 +142,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('切换到单本'));
     await tester.pumpAndSettle();
@@ -316,7 +318,7 @@ Future<void> _mount(
   await tester.pumpAndSettle();
   final action = find.byKey(const ValueKey('series-volume-batch-tools'));
   expect(action, findsNothing);
-  await tester.tap(find.text('全部').first);
+  await tapLibraryManagement(tester);
   await tester.pumpAndSettle();
   expect(action, findsNothing);
   await tester.tap(find.byKey(ValueKey(editorialSeries.value)));

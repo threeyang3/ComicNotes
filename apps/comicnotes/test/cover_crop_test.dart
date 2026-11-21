@@ -20,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -533,7 +535,7 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: catalog, documentsDirectory: documents.path),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text(book.series.title));
     await tester.pumpAndSettle();
@@ -598,7 +600,7 @@ void main() {
           openDocument: (id) => CbzDocument.open(source.path, id: id),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();

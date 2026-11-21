@@ -25,6 +25,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('artbook destination shows standalone and related collections', (
     tester,
@@ -68,7 +70,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('画集').first);
+    await tapLibrarySidebar(tester, '画集');
     await tester.pumpAndSettle();
     expect(find.text('海风画册'), findsOneWidget);
     expect(find.text('工作室画册'), findsOneWidget);
@@ -284,7 +286,7 @@ void main() {
           ]),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
 
       final title = find.text(series.title);
@@ -368,7 +370,7 @@ void main() {
         ),
     ]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('书库选项'));
     await tester.pumpAndSettle();
@@ -497,7 +499,7 @@ void main() {
         downloadQueue: queue,
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
@@ -770,7 +772,7 @@ void main() {
     await tester.pumpWidget(
       ComicNotesApp(catalog: catalog, baiduImportUpload: upload),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
@@ -843,7 +845,7 @@ void main() {
       ]);
       final ids = catalog.entries.map((e) => e.document.id).toList();
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       final originalWidth = tester
           .getSize(find.byType(CNPosterCard).first)
@@ -982,7 +984,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('切换到单本'));
     await tester.pumpAndSettle();
@@ -1125,7 +1127,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     expect(find.byTooltip('导入漫画').hitTestable(), findsOneWidget);
     expect(find.byTooltip('添加漫画'), findsNothing);
@@ -1144,7 +1146,7 @@ void main() {
       );
     }
     final title = find.byKey(const ValueKey('library-window-title'));
-    expect(tester.widget<Text>(title).data, '全部');
+    expect(tester.widget<Text>(title).data, '漫画');
     expect(tester.widget<Text>(title).style?.fontSize, 19);
     final count = find.byKey(const ValueKey('library-window-count'));
     expect(tester.widget<Text>(count).data, '0 个系列');
@@ -1160,10 +1162,10 @@ void main() {
     expect(tester.getSize(toolbar).height, 44);
     expect(tester.getRect(toolbar).contains(tester.getCenter(actions)), isTrue);
     expect(tester.getRect(toolbar).contains(tester.getCenter(title)), isTrue);
-    expect(tester.getRect(actions).right, closeTo(800 - 18 - 2, 1));
+    expect(tester.getRect(actions).right, closeTo(800 - 18, 1));
     expect(
       tester.getCenter(search).dx,
-      lessThan(tester.getCenter(unitToggle).dx),
+      greaterThan(tester.getCenter(unitToggle).dx),
     );
     expect(tester.getCenter(search).dy, closeTo(controlsY, 1));
 
@@ -1182,7 +1184,7 @@ void main() {
       tester.getCenter(search).dy,
       closeTo(tester.getCenter(unitToggle).dy, 1),
     );
-    expect(tester.getRect(actions).right, closeTo(480 - 18 - 2, 1));
+    expect(tester.getRect(actions).right, closeTo(480 - 18, 1));
     expect(unitToggle.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

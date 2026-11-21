@@ -21,12 +21,16 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     required this.onChanged,
     required this.onToggleExpanded,
     this.showInlineControls = true,
+    this.showWantedCategory = true,
   });
 
   final MediaLibraryIndex index;
   final MediaLibraryFilter filter;
   final TextEditingController search;
-  final bool expanded, preferPersonalRating, showInlineControls;
+  final bool expanded,
+      preferPersonalRating,
+      showInlineControls,
+      showWantedCategory;
   final ValueChanged<MediaLibraryFilter> onChanged;
   final VoidCallback onToggleExpanded;
 
@@ -136,13 +140,15 @@ class MediaLibraryFilterPanel extends StatelessWidget {
           runSpacing: 4,
           children: [
             for (final category in MediaLibraryCategory.values)
-              _MediaOption(
-                key: ValueKey('media-category-${category.name}'),
-                label: category.label,
-                selected: filter.category == category,
-                prominent: true,
-                onPressed: () => onChanged(filter.copyWith(category: category)),
-              ),
+              if (showWantedCategory || category != MediaLibraryCategory.wanted)
+                _MediaOption(
+                  key: ValueKey('media-category-${category.name}'),
+                  label: category.label,
+                  selected: filter.category == category,
+                  prominent: true,
+                  onPressed: () =>
+                      onChanged(filter.copyWith(category: category)),
+                ),
           ],
         ),
         if (showInlineControls && expanded)
@@ -453,29 +459,30 @@ class _MediaLibraryFacetsState extends State<MediaLibraryFacets> {
               ),
           ],
         ),
-        _MediaFilterRow(
-          label: '连载',
-          children: [
-            _MediaOption(
-              label: '全部',
-              selected: filter.status == null,
-              onPressed: () => onChanged(filter.copyWith(clearStatus: true)),
-            ),
-            for (final status in [
-              PublicationStatus.ongoing,
-              PublicationStatus.completed,
-              PublicationStatus.unknown,
-            ])
+        if (index.hasPublicationStatus || filter.status != null)
+          _MediaFilterRow(
+            label: '连载',
+            children: [
               _MediaOption(
-                key: ValueKey('media-status-${status.name}'),
-                label: status == PublicationStatus.unknown
-                    ? '未标注'
-                    : status.label,
-                selected: filter.status == status,
-                onPressed: () => onChanged(filter.copyWith(status: status)),
+                label: '全部',
+                selected: filter.status == null,
+                onPressed: () => onChanged(filter.copyWith(clearStatus: true)),
               ),
-          ],
-        ),
+              for (final status in [
+                PublicationStatus.ongoing,
+                PublicationStatus.completed,
+                PublicationStatus.unknown,
+              ])
+                _MediaOption(
+                  key: ValueKey('media-status-${status.name}'),
+                  label: status == PublicationStatus.unknown
+                      ? '未标注'
+                      : status.label,
+                  selected: filter.status == status,
+                  onPressed: () => onChanged(filter.copyWith(status: status)),
+                ),
+            ],
+          ),
         _MediaFilterRow(
           label: '年份',
           children: [

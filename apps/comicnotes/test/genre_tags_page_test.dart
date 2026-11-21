@@ -11,6 +11,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   test('genre colors are stable and adapt to brightness', () {
     final colors = {
@@ -120,7 +122,13 @@ void main() {
       await tester.pump();
       expect(find.text('1 个匹配标签'), findsOneWidget);
       expect(find.text('Manga'), findsOneWidget);
-      expect(find.text('漫画'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(GenreTagsPage),
+          matching: find.text('漫画'),
+        ),
+        findsNothing,
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pump();
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
@@ -216,10 +224,7 @@ void main() {
       final railCount = tester
           .widgetList<CNSidebarItem>(find.byType(CNSidebarItem))
           .length;
-      final sidebar = find.byWidgetPredicate(
-        (widget) => widget is CNSidebarItem && widget.label == '题材标签',
-      );
-      await tester.tap(sidebar);
+      await tapLibraryDestination(tester, '题材标签');
       await tester.pumpAndSettle();
       expect(find.byType(GenreTagsPage), findsOneWidget);
       expect(find.byType(ExpansionTile), findsNothing);
@@ -243,7 +248,10 @@ void main() {
       expect(find.byType(GenreTagsPage), findsNothing);
       expect(find.text('共同'), findsOneWidget);
       expect(find.byType(CNPosterCard), findsNWidgets(2));
-      expect(tester.widget<CNSidebarItem>(sidebar).selected, isTrue);
+      expect(
+        tester.widget<IconButton>(libraryDestination('题材标签')).isSelected,
+        isTrue,
+      );
       await tester.tap(find.text('全部题材标签'));
       await tester.pumpAndSettle();
       expect(find.byType(GenreTagsPage), findsOneWidget);

@@ -1,4 +1,4 @@
-import 'package:comicnotes/features/library/library_sidebar.dart';
+import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
@@ -9,40 +9,22 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('library navigation keeps reading aids out of main sections', (
     tester,
   ) async {
     _viewport(tester);
-    final sections = <String>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: CNTheme.light(),
-        home: Scaffold(
-          body: LibrarySidebar(
-            width: 240,
-            iconsOnly: false,
-            selected: '全部',
-            onSelected: sections.add,
-            shelves: const [],
-            shelfIcons: const {},
-            onChangeShelfIcon: (_) {},
-            onCreateShelf: () {},
-            onDeleteShelf: (_) {},
-            onRenameShelf: (_) {},
-            onMoveShelf: (_, _) {},
-          ),
-        ),
-      ),
-    );
+    await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
     await tester.pumpAndSettle();
-    expect(find.text('全部'), findsOneWidget);
-    expect(find.text('笔记'), findsOneWidget);
+    expect(find.widgetWithText(CNSidebarItem, '漫画'), findsOneWidget);
+    expect(librarySidebarItem('笔记'), findsOneWidget);
     expect(find.textContaining('生词本'), findsNothing);
     expect(find.textContaining('翻译'), findsNothing);
-    await tester.tap(find.text('笔记'));
+    await tapLibrarySidebar(tester, '笔记');
     await tester.pumpAndSettle();
-    expect(sections, ['笔记']);
+    expect(find.byType(NotesGallery), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

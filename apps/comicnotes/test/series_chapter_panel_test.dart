@@ -15,6 +15,8 @@ import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'series detail reads a single volume or an ordered chapter list',
@@ -72,7 +74,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text(seriesTitle).first);
       await tester.pumpAndSettle();
@@ -238,7 +240,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text(seriesTitle).first);
       await tester.pumpAndSettle();

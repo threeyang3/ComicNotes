@@ -1,4 +1,7 @@
 import 'reader_gutter.dart';
+import 'reader_line_enhancement.dart';
+
+export 'reader_line_enhancement.dart' show ReaderLineEnhancement;
 
 /// Serializable reading defaults; null direction follows the document metadata.
 class ReaderPreferences {
@@ -12,6 +15,7 @@ class ReaderPreferences {
     this.coverAlone = true,
     this.brightness = 1,
     this.tone = ReaderTone.original,
+    this.lineEnhancement = ReaderLineEnhancement.off,
     this.turnEffect = 'slide',
     this.gutterMode = ReaderGutterMode.off,
     this.annotationDisplay = ReaderAnnotationDisplay.filled,
@@ -21,6 +25,7 @@ class ReaderPreferences {
   final bool doublePage, splitWide, coverAlone, swapSplitHalves;
   final double brightness;
   final ReaderTone tone;
+  final ReaderLineEnhancement lineEnhancement;
   final String turnEffect;
   final ReaderGutterMode gutterMode;
   final ReaderAnnotationDisplay annotationDisplay;
@@ -43,6 +48,7 @@ class ReaderPreferences {
     'coverAlone': coverAlone,
     'brightness': brightness,
     'tone': tone.name,
+    'lineEnhancement': lineEnhancement.name,
     'turnEffect': turnEffect,
     'gutterMode': gutterMode.name,
     'annotationDisplay': annotationDisplay.name,
@@ -71,6 +77,11 @@ class ReaderPreferences {
             .where((tone) => tone.name == json['tone'])
             .firstOrNull ??
         ReaderTone.original,
+    lineEnhancement: switch (json['lineEnhancement']) {
+      true || 'light' => ReaderLineEnhancement.light,
+      'strong' => ReaderLineEnhancement.strong,
+      _ => ReaderLineEnhancement.off,
+    },
     turnEffect: ['none', 'slide', 'fade', 'curl'].contains(json['turnEffect'])
         ? json['turnEffect'] as String
         : 'slide',
@@ -135,6 +146,7 @@ enum ReaderPreset {
     swapSplitHalves: current.swapSplitHalves,
     brightness: current.brightness,
     tone: current.tone,
+    lineEnhancement: current.lineEnhancement,
     turnEffect: current.turnEffect,
     gutterMode: current.gutterMode,
     annotationDisplay: current.annotationDisplay,

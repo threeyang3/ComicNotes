@@ -12,6 +12,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'fixtures/library_navigation.dart';
+
 LibraryEntry _entry(int number) => LibraryEntry(
   series: Series(id: const SeriesId('batch-series'), title: '批量作品'),
   publication: Publication(
@@ -63,7 +65,7 @@ void main() {
     _view(tester);
     final catalog = MemoryLibraryCatalog([_entry(1), _entry(2)]);
     await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     expect(find.byTooltip('编辑元数据'), findsNothing);
     await tester.tap(find.byTooltip('切换到列表视图'));
@@ -124,7 +126,7 @@ void main() {
       _view(tester);
       final catalog = MemoryLibraryCatalog([_entry(1), _entry(2), _entry(3)]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);
       await tester.pumpAndSettle();
@@ -212,7 +214,7 @@ void main() {
           openDocument: (id) => CbzDocument.open(source.path, id: id),
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();

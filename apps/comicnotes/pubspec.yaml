@@ -69,6 +69,7 @@ flutter:
     enable-swift-package-manager: false
   uses-material-design: true
   assets:
+    - assets/reader/WAIFU2X-NOTICE.txt
     - assets/cloud_providers/README.md
     - assets/series_links/README.md
     - assets/cloud_providers/115.png

@@ -8,6 +8,8 @@ LibraryEntry _entry(
   String id, {
   String? seriesId,
   String? publicationId,
+  Uri? seriesCover,
+  Uri? publicationCover,
   PublicationType type = PublicationType.volume,
   PublicationStatus status = PublicationStatus.unknown,
   DateTime? releaseDate,
@@ -21,6 +23,7 @@ LibraryEntry _entry(
     id: SeriesId(seriesId ?? id),
     title: seriesId ?? id,
     author: '作者 $id',
+    coverUri: seriesCover,
     publicationStatus: status,
     createdAt: DateTime.utc(2026, 1, 1),
   ),
@@ -30,6 +33,7 @@ LibraryEntry _entry(
     title: '$id 卷册',
     type: type,
     releaseDate: releaseDate,
+    coverUri: publicationCover,
   ),
   document: Document(
     id: DocumentId(id),
@@ -53,6 +57,82 @@ List<String> _ids(List<MediaLibraryItem> values) => [
 ];
 
 void main() {
+  test('a scoped album is searchable by album and work titles', () {
+    final albumCover = Uri.file('/virtual/album.png');
+    final parentCover = Uri.file('/virtual/parent.png');
+    final index = MediaLibraryIndex(
+      summarizeSeries([
+        _entry('middle'),
+        _entry(
+          'album',
+          seriesId: 'z-parent',
+          type: PublicationType.artbook,
+          seriesCover: parentCover,
+          publicationCover: albumCover,
+          releaseDate: DateTime.utc(2024, 5, 14),
+        ),
+        _entry('without-date', type: PublicationType.artbook),
+      ]),
+      metadataFor: (id) => switch (id) {
+        'z-parent' => {'releaseDate': '1998-03-01'},
+        'without-date' => {'releaseDate': '2008-06-08'},
+        _ => null,
+      },
+    );
+    final album = index
+        .select(const MediaLibraryFilter(query: 'album 卷册'))
+        .single;
+    expect(album.title, 'album 卷册');
+    expect(album.artworkUri, albumCover);
+    expect(album.publicationDate, DateTime.utc(2024, 5, 14));
+    expect(
+      index.select(const MediaLibraryFilter(query: 'without-date')).single.year,
+      2008,
+    );
+    expect(index.select(const MediaLibraryFilter(query: 'z-parent')), [album]);
+    expect(
+      _ids(
+        index.select(const MediaLibraryFilter(sort: MediaLibrarySort.title)),
+      ),
+      ['z-parent', 'middle', 'without-date'],
+    );
+  });
+
+  test(
+    'serialization filters consider comics and omit standalone artbooks',
+    () {
+      final index = MediaLibraryIndex(
+        summarizeSeries([
+          _entry('ongoing', status: PublicationStatus.ongoing),
+          _entry('unlabelled'),
+          _entry(
+            'album',
+            type: PublicationType.artbook,
+            status: PublicationStatus.ongoing,
+          ),
+          _entry('unlabelled-album', type: PublicationType.artbook),
+        ]),
+      );
+      expect(index.select(const MediaLibraryFilter()), hasLength(4));
+      expect(
+        _ids(
+          index.select(
+            const MediaLibraryFilter(status: PublicationStatus.ongoing),
+          ),
+        ),
+        ['ongoing'],
+      );
+      expect(
+        _ids(
+          index.select(
+            const MediaLibraryFilter(status: PublicationStatus.unknown),
+          ),
+        ),
+        ['unlabelled'],
+      );
+    },
+  );
+
   test(
     'personal tags remain searchable while community facets respect visibility',
     () {

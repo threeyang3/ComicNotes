@@ -16,13 +16,22 @@ extension _AgentWorkflows on AgentLibraryService {
     final patch = _object(args['patch']);
     if (patch.isEmpty) throw _invalid('Supply at least one preference.');
     void validate(_Json normalized) {
-      final invalid = patch.keys.where(
-        (key) =>
-            !normalized.containsKey(key) ||
-            !_samePreference(patch[key], normalized[key]),
-      );
+      final invalid = patch.entries.where((entry) {
+        final key = entry.key;
+        final expected = switch ((scope, key, entry.value)) {
+          ('reading', 'lineEnhancement', true) =>
+            ReaderLineEnhancement.light.name,
+          ('reading', 'lineEnhancement', false) =>
+            ReaderLineEnhancement.off.name,
+          _ => entry.value,
+        };
+        return !normalized.containsKey(key) ||
+            !_samePreference(expected, normalized[key]);
+      });
       if (invalid.isNotEmpty) {
-        throw _invalid('Unsupported or invalid preference: ${invalid.first}.');
+        throw _invalid(
+          'Unsupported or invalid preference: ${invalid.first.key}.',
+        );
       }
     }
 

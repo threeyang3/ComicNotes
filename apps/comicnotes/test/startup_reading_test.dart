@@ -15,6 +15,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 
+import 'fixtures/library_navigation.dart';
 import 'remote_fixture.dart';
 
 void main() {
@@ -129,7 +130,7 @@ void main() {
         app.setTheme(ThemeMode.dark);
         await tester.pumpAndSettle();
         expect(opens, 0, reason: scenario);
-        expect(_selectedSection(tester), '全部');
+        expect(_selectedSection(tester), '漫画');
         expect(find.byType(ComicReaderScreen), findsNothing);
         expect(find.byType(AlertDialog), findsNothing);
         await tester.pumpWidget(const SizedBox.shrink());
@@ -157,7 +158,7 @@ void main() {
       tester.view.physicalSize = const Size(1000, 800);
       await tester.pumpAndSettle();
       expect(attempts, 1);
-      expect(_selectedSection(tester), '全部');
+      expect(_selectedSection(tester), '漫画');
       expect(find.byType(ComicReaderScreen), findsNothing);
       expect(find.textContaining('Unavailable at startup'), findsNothing);
       expect(reader.lastReadDocumentId, 'first');
@@ -298,7 +299,7 @@ void main() {
       expect(released, ['cold-start-cbz-lease']);
       expect(opened, [const DocumentId('second')]);
       expect(find.byType(ComicReaderScreen), findsNothing);
-      expect(_selectedSection(tester), '全部');
+      expect(_selectedSection(tester), '漫画');
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
       expect(tester.takeException(), isNull);
@@ -375,11 +376,7 @@ void main() {
           },
         );
         await tester.pump();
-        await tester.tap(
-          find.byWidgetPredicate(
-            (widget) => widget is CNSidebarItem && widget.label == '笔记',
-          ),
-        );
+        await tapLibraryDestination(tester, '笔记');
         await tester.pump();
         if (waitingForInbox) {
           inbox.complete(null);
@@ -389,7 +386,12 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(opens, waitingForInbox ? 0 : 1);
-        expect(_selectedSection(tester), '笔记');
+        expect(
+          tester
+              .widget<Text>(find.byKey(const ValueKey('library-window-title')))
+              .data,
+          '笔记工作区',
+        );
         expect(find.byType(ComicReaderScreen), findsNothing);
         if (!waitingForInbox) expect(lateDocument.closes, 1);
         expect(tester.takeException(), isNull);

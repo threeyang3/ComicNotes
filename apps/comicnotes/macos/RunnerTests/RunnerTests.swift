@@ -83,7 +83,7 @@ class RunnerTests: XCTestCase {
           return swipe.record(phase: phase, momentum: [], precise: true, inverted: inverted, delta: delta)
         }
         XCTAssertNil(record(.mayBegin))
-        XCTAssertEqual(record(.began, fraction: 0.5), .began(CGPoint(x: movement.x / 2, y: movement.y / 2)))
+        XCTAssertEqual(record(.began, fraction: 0.5), .began(CGPoint(x: movement.x / 2, y: movement.y / 2), trackpadContact: true))
         XCTAssertEqual(record(.changed, fraction: 0.5), .changed(movement))
         XCTAssertEqual(record(.changed, fraction: 1), .changed(CGPoint(x: 2 * movement.x, y: 2 * movement.y)))
         XCTAssertEqual(record(.ended, fraction: 1), .ended(CGPoint(x: 3 * movement.x, y: 3 * movement.y)))
@@ -92,15 +92,21 @@ class RunnerTests: XCTestCase {
     }
   }
 
-  func testReaderSwipeIgnoresMouseAndMomentumAndCancelsOnce() {
+  func testReaderSwipePagesPreciseMouseAndIgnoresMomentumAndCoarseWheel() {
     var swipe = ManjianReaderSwipe()
     func record(_ phase: NSEvent.Phase, x: CGFloat = 0, y: CGFloat = 0,
-                precise: Bool = true, momentum: NSEvent.Phase = []) -> ManjianReaderSwipe.Step? {
-      swipe.record(phase: phase, momentum: momentum, precise: precise, inverted: true, delta: CGPoint(x: x, y: y))
+                precise: Bool = true, inverted: Bool = true,
+                momentum: NSEvent.Phase = []) -> ManjianReaderSwipe.Step? {
+      swipe.record(phase: phase, momentum: momentum, precise: precise, inverted: inverted, delta: CGPoint(x: x, y: y))
     }
-    XCTAssertNil(record(.began)) // A Magic Mouse has no prior mayBegin.
-    XCTAssertNil(record(.changed, x: 200))
+    // Magic Mouse starts without mayBegin and uses the same signed deltas as Flutter.
+    XCTAssertEqual(record(.began, x: 25, inverted: false), .began(CGPoint(x: 25, y: 0), trackpadContact: false))
+    XCTAssertEqual(record(.changed, x: 50, inverted: false), .changed(CGPoint(x: 75, y: 0)))
+    XCTAssertEqual(record(.ended, x: 25, inverted: false), .ended(CGPoint(x: 100, y: 0)))
     XCTAssertNil(record(.ended))
+    // A fast begin/end sequence can have no changed event at all.
+    XCTAssertEqual(record(.began, x: 40), .began(CGPoint(x: 40, y: 0), trackpadContact: false))
+    XCTAssertEqual(record(.ended, x: 45), .ended(CGPoint(x: 85, y: 0)))
 
     XCTAssertNil(record(.mayBegin))
     XCTAssertNil(record(.began, precise: false))
@@ -108,14 +114,14 @@ class RunnerTests: XCTestCase {
     XCTAssertNil(record(.ended, precise: false))
 
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(record(.changed, x: 50), .changed(CGPoint(x: 50, y: 0)))
     XCTAssertNil(record([], x: 150, momentum: .changed))
     XCTAssertEqual(record(.ended), .ended(CGPoint(x: 50, y: 0)))
     XCTAssertNil(record(.ended))
 
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(record(.changed, y: 120), .changed(CGPoint(x: 0, y: 120)))
     XCTAssertEqual(record(.cancelled), .cancelled)
     XCTAssertNil(record(.ended))
@@ -127,7 +133,7 @@ class RunnerTests: XCTestCase {
       swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: CGPoint(x: x, y: y))
     }
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     // The reader can reject paging and accept a return only after it sees the full vector.
     XCTAssertEqual(record(.changed, x: 28, y: 9), .changed(CGPoint(x: 28, y: 9)))
     XCTAssertEqual(record(.changed, x: 3, y: 48), .changed(CGPoint(x: 31, y: 57)))
@@ -142,12 +148,12 @@ class RunnerTests: XCTestCase {
       swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: CGPoint(x: x, y: 0))
     }
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began, x: 4), .began(CGPoint(x: 4, y: 0)))
+    XCTAssertEqual(record(.began, x: 4), .began(CGPoint(x: 4, y: 0), trackpadContact: true))
     XCTAssertEqual(record(.ended, x: 5), .ended(CGPoint(x: 9, y: 0)))
     XCTAssertNil(record(.ended))
 
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(record(.changed, x: 120), .changed(CGPoint(x: 120, y: 0)))
     XCTAssertEqual(record(.changed, x: -142), .changed(CGPoint(x: -22, y: 0)))
     XCTAssertEqual(record(.ended, x: 12), .ended(CGPoint(x: -10, y: 0)))
@@ -160,15 +166,15 @@ class RunnerTests: XCTestCase {
       swipe.record(phase: phase, momentum: [], precise: true, inverted: true, delta: .zero)
     }
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(swipe.cancel(), .cancelled)
     XCTAssertNil(swipe.cancel())
     XCTAssertNil(record(.ended))
 
     XCTAssertNil(record(.mayBegin))
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(record(.mayBegin), .cancelled)
-    XCTAssertEqual(record(.began), .began(.zero))
+    XCTAssertEqual(record(.began), .began(.zero, trackpadContact: true))
     XCTAssertEqual(record(.ended), .ended(.zero))
   }
 

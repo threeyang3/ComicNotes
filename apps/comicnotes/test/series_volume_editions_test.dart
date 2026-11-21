@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('artbook browsing has its own edition filter', (tester) async {
     final catalog = MemoryLibraryCatalog([
@@ -21,7 +23,7 @@ void main() {
     expect(_row('main-taiwan'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('画集').first);
+    await tapLibrarySidebar(tester, '画集');
     await tester.pumpAndSettle();
     await tester.tap(
       find.byWidgetPredicate(
@@ -33,7 +35,7 @@ void main() {
     await _chooseFilter(tester, '日版');
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('全部').first);
+    await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
     await _enterDetail(tester);
     expect(_filter('台版'), findsOneWidget);
@@ -462,7 +464,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('批量设置版本…'));
       await tester.pumpAndSettle();
-      expect(find.text('日版 3 个文件，已选 0 个'), findsOneWidget);
+      expect(find.text('漫画 · 日版 3 个文件，已选 0 个'), findsOneWidget);
       expect(find.byKey(const ValueKey('edition-pick-taiwan-4')), findsNothing);
       await tester.tap(find.text('全选'));
       await tester.pumpAndSettle();

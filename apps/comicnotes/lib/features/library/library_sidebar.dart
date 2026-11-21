@@ -1,6 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../settings/app_preferences.dart' show ShelfGlyph;
 import 'library_context_menu.dart';
@@ -11,10 +12,12 @@ class LibrarySidebar extends StatelessWidget {
     super.key,
     required this.width,
     required this.iconsOnly,
-    this.onSources,
-    this.showLightNovels = false,
     required this.selected,
     required this.onSelected,
+    required this.showArtbookSection,
+    required this.showLightNovelSection,
+    required this.shelvesExpanded,
+    required this.onToggleShelves,
     required this.shelves,
     required this.shelfIcons,
     required this.onChangeShelfIcon,
@@ -26,10 +29,12 @@ class LibrarySidebar extends StatelessWidget {
 
   final double width;
   final bool iconsOnly;
-  final VoidCallback? onSources;
-  final bool showLightNovels;
   final String selected;
   final ValueChanged<String> onSelected;
+  final bool showArtbookSection;
+  final bool showLightNovelSection;
+  final bool shelvesExpanded;
+  final VoidCallback onToggleShelves;
   final List<Shelf> shelves;
   final Map<String, ShelfGlyph> shelfIcons;
   final ValueChanged<Shelf> onChangeShelfIcon;
@@ -39,9 +44,6 @@ class LibrarySidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final denseSections =
-        !CNTheme.usesTouchLayout(context) &&
-        MediaQuery.sizeOf(context).height <= 640;
     Widget item(
       String label,
       IconData icon,
@@ -74,97 +76,50 @@ class LibrarySidebar extends StatelessWidget {
                       selected == '主页' || selected == '搜索',
                       () => onSelected('主页'),
                     ),
-                    CNSidebarSection(
-                      title: '书库',
-                      compact: iconsOnly,
-                      dense: denseSections,
-                      children: [
-                        item(
-                          '媒体库',
-                          CupertinoIcons.rectangle_grid_2x2,
-                          selected == '媒体库',
-                          () => onSelected('媒体库'),
-                        ),
-                        item(
-                          '全部',
-                          CupertinoIcons.book,
-                          selected == '全部',
-                          () => onSelected('全部'),
-                        ),
-                        if (showLightNovels)
-                          item(
-                            '轻小说',
-                            CupertinoIcons.book_fill,
-                            selected == '轻小说',
-                            () => onSelected('轻小说'),
-                          ),
-                        item(
-                          '画集',
-                          CupertinoIcons.photo_on_rectangle,
-                          selected == '画集',
-                          () => onSelected('画集'),
-                        ),
-                        item(
-                          '欲读清单',
-                          CupertinoIcons.bookmark,
-                          selected == '欲读清单',
-                          () => onSelected('欲读清单'),
-                        ),
-                        item(
-                          '已下载',
-                          CupertinoIcons.cloud_download,
-                          selected == '已下载',
-                          () => onSelected('已下载'),
-                        ),
-                        item(
-                          '本地导入',
-                          CupertinoIcons.folder,
-                          selected == '本地导入',
-                          () => onSelected('本地导入'),
-                        ),
-                        item(
-                          '题材标签',
-                          CupertinoIcons.tag,
-                          selected == '题材标签' || selected.startsWith('tag:'),
-                          () => onSelected('题材标签'),
-                        ),
-                      ],
+                    const SizedBox(height: 8),
+                    item(
+                      '漫画',
+                      CupertinoIcons.book,
+                      selected == '全部',
+                      () => onSelected('全部'),
                     ),
-                    CNSidebarSection(
-                      title: '工作区',
-                      compact: iconsOnly,
-                      dense: denseSections,
-                      children: [
-                        item(
-                          '阅读统计',
-                          CupertinoIcons.chart_bar,
-                          selected == '阅读统计',
-                          () => onSelected('阅读统计'),
-                        ),
-                        item(
-                          '笔记',
-                          CupertinoIcons.doc_text,
-                          selected == '笔记',
-                          () => onSelected('笔记'),
-                        ),
-                        if (onSources != null)
-                          item(
-                            '网盘来源',
-                            CupertinoIcons.cloud,
-                            selected == '网盘来源',
-                            onSources!,
-                          ),
-                      ],
+                    if (showArtbookSection)
+                      item(
+                        '画集',
+                        CupertinoIcons.photo_on_rectangle,
+                        selected == '画集',
+                        () => onSelected('画集'),
+                      ),
+                    if (showLightNovelSection)
+                      item(
+                        '轻小说',
+                        CupertinoIcons.book_fill,
+                        selected == '轻小说',
+                        () => onSelected('轻小说'),
+                      ),
+                    item(
+                      '欲读清单',
+                      CupertinoIcons.bookmark,
+                      selected == '欲读清单',
+                      () => onSelected('欲读清单'),
                     ),
-                    CNSidebarSection(
-                      title: '我的书架',
-                      compact: iconsOnly,
-                      dense: denseSections,
-                      children: [
-                        for (final shelf in shelves) _shelfItem(context, shelf),
-                        item('新建书架', CupertinoIcons.plus, false, onCreateShelf),
-                      ],
+                    const Divider(height: 16, indent: 8, endIndent: 8),
+                    item(
+                      '文件',
+                      CupertinoIcons.folder,
+                      selected == '已下载' || selected == '本地导入',
+                      () => onSelected('文件'),
                     ),
+                    item(
+                      '笔记',
+                      CupertinoIcons.doc_text,
+                      selected == '笔记',
+                      () => onSelected('笔记'),
+                    ),
+                    const Divider(height: 20, indent: 8, endIndent: 8),
+                    _shelvesHeading(context),
+                    if (shelvesExpanded)
+                      for (final shelf in shelves) _shelfItem(context, shelf),
                   ],
                 ),
               ),
@@ -178,6 +133,90 @@ class LibrarySidebar extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _shelvesHeading(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final height = CNTheme.usesTouchLayout(context) ? 44.0 : 30.0;
+    final active = !shelvesExpanded && selected.startsWith('shelf:');
+    final toggle = Semantics(
+      expanded: shelvesExpanded,
+      selected: active,
+      child: TextButton(
+        key: const ValueKey('library-shelves-toggle'),
+        onPressed: onToggleShelves,
+        style: TextButton.styleFrom(
+          minimumSize: Size(0, height),
+          visualDensity: VisualDensity.standard,
+          padding: EdgeInsets.symmetric(horizontal: iconsOnly ? 0 : 6),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
+          foregroundColor: active ? palette.textPrimary : palette.textSecondary,
+          backgroundColor: active ? palette.selected : null,
+        ),
+        child: iconsOnly
+            ? const Tooltip(
+                message: '我的书架',
+                child: Icon(CupertinoIcons.square_stack, size: 17),
+              )
+            : Row(
+                spacing: 5,
+                children: [
+                  Icon(
+                    shelvesExpanded
+                        ? CupertinoIcons.chevron_down
+                        : CupertinoIcons.chevron_right,
+                    size: 10,
+                  ),
+                  const Expanded(
+                    child: Text(
+                      '我的书架',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
+    );
+    return Builder(
+      builder: (context) {
+        Future<void> openMenu([Offset? position]) async {
+          final anchor = context.findRenderObject();
+          if (anchor is! RenderBox || !anchor.hasSize) return;
+          final create = await showLibraryContextMenu<bool>(
+            context,
+            position ??
+                anchor.localToGlobal(anchor.size.bottomLeft(Offset.zero)),
+            [
+              libraryContextMenuItem(
+                value: true,
+                icon: CupertinoIcons.plus,
+                label: '新建书架',
+              ),
+            ],
+          );
+          if (context.mounted && create == true) onCreateShelf();
+        }
+
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.contextMenu): openMenu,
+            const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+                openMenu,
+          },
+          child: GestureDetector(
+            onSecondaryTapUp: (details) => openMenu(details.globalPosition),
+            onLongPressStart: (details) => openMenu(details.globalPosition),
+            child: toggle,
+          ),
+        );
+      },
     );
   }
 

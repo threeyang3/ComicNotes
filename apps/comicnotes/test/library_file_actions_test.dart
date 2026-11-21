@@ -10,6 +10,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'single-book and series menus rename the volume and show its original file path',
@@ -58,7 +60,7 @@ void main() {
           },
         ),
       );
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到单本'));
       await tester.pumpAndSettle();

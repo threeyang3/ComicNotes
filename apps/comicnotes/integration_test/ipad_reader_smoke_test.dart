@@ -22,6 +22,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../test/fixtures/library_navigation.dart';
 import '../test/remote_fixture.dart';
 
 void main() {
@@ -184,19 +185,12 @@ void main() {
       }
 
       Future<void> selectDestination(String label) async {
-        final navigation = find.byTooltip('打开导航').hitTestable();
-        if (navigation.evaluate().isNotEmpty) {
-          await tester.tap(navigation);
-          await tester.pumpAndSettle();
-        }
-        final item = find.widgetWithText(CNSidebarItem, label).hitTestable();
-        await tester.ensureVisible(item);
-        await tester.tap(item);
+        await tapLibraryDestination(tester, label);
         await tester.pumpAndSettle();
       }
 
       Future<void> showSeries(LibraryEntry entry) async {
-        await selectDestination('全部');
+        await selectDestination('漫画');
         final switchToSeries = find.byTooltip('切换到系列');
         if (switchToSeries.evaluate().isNotEmpty) {
           await tester.tap(switchToSeries);

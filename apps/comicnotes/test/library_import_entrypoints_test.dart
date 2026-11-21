@@ -12,7 +12,6 @@ import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
-import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -21,6 +20,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'remote_fixture.dart';
+
+import 'fixtures/library_navigation.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -110,7 +111,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       expect(find.byTooltip('添加漫画'), findsNothing);
       expect(find.byTooltip('导入漫画'), findsOneWidget);
@@ -158,7 +159,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
@@ -440,7 +441,7 @@ void main() {
       final catalog = MemoryLibraryCatalog([entry]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.byType(ComicCover).first);
       await tester.pumpAndSettle();
@@ -529,9 +530,11 @@ void main() {
       await tester.tap(find.text('从网盘添加…'));
       await tester.pumpAndSettle();
       expect(find.byType(SourcesScreen), findsOneWidget);
-      await tester.tap(find.widgetWithText(CNSidebarItem, '全部'));
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
-      await tester.tap(find.text(entry.series.title).hitTestable());
+      await tester.tap(
+        find.byKey(ValueKey('media-poster-${entry.series.id.value}')),
+      );
       await tester.pumpAndSettle();
       final addRemark = find.byTooltip('添加备注');
       await tester.ensureVisible(addRemark);

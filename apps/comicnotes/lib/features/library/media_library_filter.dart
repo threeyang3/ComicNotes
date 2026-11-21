@@ -3,6 +3,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show CommunityTagVisibility;
 import 'publication_section.dart';
+import 'publication_status.dart';
 import 'series_cover.dart';
 
 enum MediaLibraryCategory {
@@ -142,8 +143,14 @@ class MediaLibraryItem {
   late final DateTime addedAt;
   late final bool completed, started;
   late final double? progress;
+  late final bool hasPublicationStatus = summary.hasPublicationStatus;
+  late final String title =
+      !hasPublicationStatus && summary.publicationCount == 1
+      ? summary.publications.single.publication.title
+      : summary.series.title;
   late final LibraryEntry coverEntry = seriesCoverEntry(summary);
-  late final Uri? artworkUri = summary.series.coverUri?.scheme == 'file'
+  late final Uri? artworkUri =
+      hasPublicationStatus && summary.series.coverUri?.scheme == 'file'
       ? summary.series.coverUri
       : coverEntry.publication.coverUri;
   late final LibraryEntry readingEntry =
@@ -193,16 +200,25 @@ class MediaLibraryIndex {
           }
         }
       }
+      final albumDate = summary.hasPublicationStatus
+          ? null
+          : seriesPublicationDate(null, summary.publications);
       final item = MediaLibraryItem._(
         summary,
         Set.unmodifiable(tags),
-        seriesPublicationDate(metadata?['releaseDate'], summary.publications),
+        albumDate ??
+            seriesPublicationDate(
+              metadata?['releaseDate'],
+              summary.publications,
+            ),
         _rating(metadata?['score']),
         _rating(subjectId is int ? personalRatingFor?.call(subjectId) : null),
         [
           summary.series.title,
           summary.series.originalTitle ?? '',
           summary.series.author ?? '',
+          for (final entry in summary.publications)
+            if (!entry.hasPublicationStatus) entry.publication.title,
           if (metadata?['publisher'] case final String value) value,
           if (metadata?['aliases'] case final List aliases)
             ...aliases.whereType<String>(),
@@ -229,6 +245,9 @@ class MediaLibraryIndex {
   }
 
   final _items = <MediaLibraryItem>[];
+  late final bool hasPublicationStatus = _items.any(
+    (item) => item.hasPublicationStatus,
+  );
   final tagCounts = <String, int>{};
   final yearCounts = <int, int>{};
   late final List<String> tags;
@@ -258,7 +277,8 @@ class MediaLibraryIndex {
                   ? item.tags.isEmpty
                   : item.tags.contains(filter.tag))) &&
           (filter.status == null ||
-              item.summary.series.publicationStatus == filter.status) &&
+              (item.hasPublicationStatus &&
+                  item.summary.series.publicationStatus == filter.status)) &&
           (filter.year == null || (item.year ?? 0) == filter.year) &&
           terms.every(item.searchText.contains);
     }).toList();
@@ -274,10 +294,9 @@ class MediaLibraryIndex {
           a.rating(preferPersonal: preferPersonalRating),
           b.rating(preferPersonal: preferPersonalRating),
         ),
-        MediaLibrarySort.title =>
-          a.summary.series.title.toLowerCase().compareTo(
-            b.summary.series.title.toLowerCase(),
-          ),
+        MediaLibrarySort.title => a.title.toLowerCase().compareTo(
+          b.title.toLowerCase(),
+        ),
       };
       return compared != 0
           ? compared

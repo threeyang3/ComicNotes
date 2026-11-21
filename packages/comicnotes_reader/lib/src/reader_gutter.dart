@@ -5,6 +5,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 
+import 'reader_line_enhancement.dart';
 import 'reader_page_rotation.dart';
 
 enum ReaderGutterMode {
@@ -123,12 +124,16 @@ class ReaderCropPainter extends CustomPainter {
     required this.rotation,
     required this.crop,
     this.colorFilter,
+    this.linePainter,
+    this.lineEnhancement = ReaderLineEnhancement.off,
   });
 
   final ui.Image image;
   final ReaderPageRotation rotation;
   final ReaderPageCrop crop;
   final ColorFilter? colorFilter;
+  final ReaderLinePainter? linePainter;
+  final ReaderLineEnhancement lineEnhancement;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -182,7 +187,28 @@ class ReaderCropPainter extends CustomPainter {
         canvas.translate(0, image.width.toDouble());
         canvas.rotate(-math.pi / 2);
     }
-    canvas.drawImage(image, Offset.zero, paint);
+    final painter = linePainter;
+    if (painter == null || lineEnhancement == ReaderLineEnhancement.off) {
+      canvas.drawImage(image, Offset.zero, paint);
+    } else {
+      final source = rotation.toSourceRect(NormalizedRect(start, 0, end, 1));
+      final w = image.width.toDouble();
+      final h = image.height.toDouble();
+      final slice = Rect.fromLTRB(
+        source.left * w,
+        source.top * h,
+        source.right * w,
+        source.bottom * h,
+      );
+      painter.paint(
+        canvas: canvas,
+        image: image,
+        source: slice,
+        destination: slice,
+        colorFilter: colorFilter,
+        enhancement: lineEnhancement,
+      );
+    }
     canvas.restore();
   }
 
@@ -191,6 +217,8 @@ class ReaderCropPainter extends CustomPainter {
       oldDelegate.image != image ||
       oldDelegate.crop != crop ||
       oldDelegate.colorFilter != colorFilter ||
+      oldDelegate.linePainter != linePainter ||
+      oldDelegate.lineEnhancement != lineEnhancement ||
       oldDelegate.rotation.quarterTurns != rotation.quarterTurns;
 }
 

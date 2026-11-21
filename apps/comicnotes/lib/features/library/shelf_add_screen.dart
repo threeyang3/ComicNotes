@@ -74,6 +74,13 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
   late final _bookRows = [
     for (final entry in widget.entries) _ShelfChoice(entry.series, [entry]),
   ];
+  late final _hasPublicationStatus = widget.entries.any(
+    (entry) => entry.hasPublicationStatus,
+  );
+
+  bool get _showPublicationStatus =>
+      _hasPublicationStatus &&
+      !(_singleBooks && _sectionFilter == PublicationSection.artbook);
 
   bool _alreadyIncluded(_ShelfChoice row) => _singleBooks
       ? _includedBooks.contains(row.entries.single.document.id)
@@ -102,7 +109,10 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
     final section = _singleBooks ? _sectionFilter : null;
     final rows = (_singleBooks ? _bookRows : _seriesRows).where((row) {
       if (!_author.includes(row.series) ||
-          !_publication.includes(row.series) ||
+          (_showPublicationStatus &&
+              _publication != LibraryPublicationFilter.all &&
+              (!row.hasPublicationStatus ||
+                  !_publication.includes(row.series))) ||
           !row.entries.any(_reading.includes) ||
           (section != null && !section.includes(row.entries.single))) {
         return false;
@@ -259,36 +269,39 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                         ),
                                 ),
                           ),
-                        SizedBox(
-                          width: 170,
-                          child:
-                              CNDropdownButtonFormField<
-                                LibraryPublicationFilter
-                              >(
-                                key: const ValueKey(
-                                  'shelf-add-publication-filter',
+                        if (_showPublicationStatus)
+                          SizedBox(
+                            width: 170,
+                            child:
+                                CNDropdownButtonFormField<
+                                  LibraryPublicationFilter
+                                >(
+                                  key: const ValueKey(
+                                    'shelf-add-publication-filter',
+                                  ),
+                                  initialValue: _publication,
+                                  decoration: const InputDecoration(
+                                    labelText: '连载状态',
+                                  ),
+                                  items: [
+                                    for (final value
+                                        in LibraryPublicationFilter.values)
+                                      DropdownMenuItem(
+                                        value: value,
+                                        child: Text(value.label),
+                                      ),
+                                  ],
+                                  onChanged: _busy
+                                      ? null
+                                      : (value) {
+                                          if (value != null) {
+                                            setState(
+                                              () => _publication = value,
+                                            );
+                                          }
+                                        },
                                 ),
-                                initialValue: _publication,
-                                decoration: const InputDecoration(
-                                  labelText: '连载状态',
-                                ),
-                                items: [
-                                  for (final value
-                                      in LibraryPublicationFilter.values)
-                                    DropdownMenuItem(
-                                      value: value,
-                                      child: Text(value.label),
-                                    ),
-                                ],
-                                onChanged: _busy
-                                    ? null
-                                    : (value) {
-                                        if (value != null) {
-                                          setState(() => _publication = value);
-                                        }
-                                      },
-                              ),
-                        ),
+                          ),
                         SizedBox(
                           width: 150,
                           child:
@@ -430,9 +443,11 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
                                   if (caption.isNotEmpty) Text(caption),
                                 ],
                               ),
-                        secondary: PublicationStatusBadge(
-                          status: row.series.publicationStatus,
-                        ),
+                        secondary: row.hasPublicationStatus
+                            ? PublicationStatusBadge(
+                                status: row.series.publicationStatus,
+                              )
+                            : null,
                         value: included || _isSelected(row),
                         onChanged: _busy || included
                             ? null
@@ -497,6 +512,9 @@ class _ShelfChoice {
   final List<LibraryEntry> entries;
   final DateTime addedAt;
   final DateTime? readAt;
+
+  bool get hasPublicationStatus =>
+      entries.any((entry) => entry.hasPublicationStatus);
 
   String title(bool singleBooks) => singleBooks
       ? volumeDisplayName(

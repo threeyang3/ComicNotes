@@ -109,13 +109,13 @@ private enum ManjianReaderShare {
 
 struct ManjianReaderSwipe {
   enum Step: Equatable {
-    case began(CGPoint)
+    case began(CGPoint, trackpadContact: Bool)
     case changed(CGPoint)
     case ended(CGPoint)
     case cancelled
   }
 
-  private var waitingForMovement = false
+  private var trackpadContact = false
   private var displacement: CGPoint?
 
   mutating func cancel() -> Step? {
@@ -131,13 +131,15 @@ struct ManjianReaderSwipe {
     case .mayBegin:
       let interrupted = cancel()
       // AppKit sends this on two-finger contact, but not for Magic Mouse.
-      waitingForMovement = true
+      trackpadContact = true
       return interrupted
     case .began:
-      guard waitingForMovement, precise else { return cancel() }
-      waitingForMovement = false
+      guard precise else { return cancel() }
+      if displacement != nil { trackpadContact = false }
       displacement = .zero
-      return accumulate(delta, inverted: inverted).map(Step.began)
+      return accumulate(delta, inverted: inverted).map {
+        .began($0, trackpadContact: trackpadContact)
+      }
     case .changed:
       guard precise else { return nil }
       return accumulate(delta, inverted: inverted).map(Step.changed)
@@ -154,9 +156,9 @@ struct ManjianReaderSwipe {
 
   private mutating func accumulate(_ delta: CGPoint, inverted: Bool) -> CGPoint? {
     guard var movement = displacement else { return nil }
-    // In natural scrolling the deltas follow the fingers in view-space.
-    // Undo the opposite sign when the scroll bar follows the fingers instead.
-    let sign: CGFloat = inverted ? 1 : -1
+    // Normalize a confirmed trackpad's physical gesture. Other precise input
+    // retains AppKit's deltas, which Flutter previously used to turn pages.
+    let sign: CGFloat = trackpadContact && !inverted ? -1 : 1
     movement.x += delta.x * sign
     movement.y += delta.y * sign
     displacement = movement
@@ -178,7 +180,7 @@ private final class ManjianReaderGestures {
       }
       self?.cancel()
       self?.isListening = enabled
-      result(nil)
+      result(enabled)
     }
   }
 
@@ -198,12 +200,14 @@ private final class ManjianReaderGestures {
     switch swipe.record(phase: event.phase, momentum: event.momentumPhase,
                         precise: event.hasPreciseScrollingDeltas, inverted: event.isDirectionInvertedFromDevice,
                         delta: CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY)) {
-    case let .began(displacement):
+    case let .began(displacement, trackpadContact):
       let origin = view.convert(event.locationInWindow, from: nil)
       guard view.bounds.contains(origin) else { _ = swipe.cancel(); return }
       let x = origin.x - view.bounds.minX
       let y = view.isFlipped ? origin.y - view.bounds.minY : view.bounds.maxY - origin.y
-      channel.invokeMethod("gesture", arguments: ["phase": "began", "x": x, "y": y])
+      channel.invokeMethod("gesture", arguments: [
+        "phase": "began", "x": x, "y": y, "trackpad": trackpadContact,
+      ])
       if displacement != .zero { sendDisplacement(displacement) }
     case let .changed(displacement):
       sendDisplacement(displacement)
@@ -249,6 +253,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
   private var readerWindowChannel: FlutterMethodChannel?
+  private var readerBackdropOwners: Set<Int> = []
+  private var readerBackdropMaterial: NSVisualEffectView?
+  private var opaqueReaderWindowColors: (window: NSColor?, flutter: NSColor, opaque: Bool)?
   private var iCloudDriveSync: ICloudDriveSync?
   private var readerGestures: ManjianReaderGestures?
   private var openListAuthorization: OpenListAuthorizationWindow?
@@ -339,6 +346,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       switch call.method {
       case "enterFullscreen": result(self?.requestReaderFullscreen(true) ?? false)
       case "exitFullscreen": result(self?.requestReaderFullscreen(false) ?? false)
+      case "setReaderBackdrop":
+        guard let self, let args = call.arguments as? [String: Any],
+              let owner = args["owner"] as? Int, let active = args["active"] as? Bool else {
+          result(FlutterError(code: "invalid_reader_backdrop", message: nil, details: nil)); return
+        }
+        if active { self.readerBackdropOwners.insert(owner) }
+        else { self.readerBackdropOwners.remove(owner) }
+        self.refreshReaderBackdrop()
+        result(nil)
       default: result(FlutterMethodNotImplemented)
       }
     }
@@ -395,7 +411,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     glassRegistrar.register(ManjianGlassBackdropFactory(), withId: "comicnotes/glass-backdrop")
     ManjianBookInspector.register(window: self, messenger: glassRegistrar.messenger)
     let glassChannel = FlutterMethodChannel(name: "comicnotes/native-glass", binaryMessenger: glassRegistrar.messenger)
-    glassChannel.setMethodCallHandler { call, result in
+    glassChannel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "available":
         if #available(macOS 26.0, *) { result(true) } else { result(false) }
@@ -406,14 +422,16 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           result(FlutterError(code: "invalid_glass_preference", message: nil, details: nil)); return
         }
         ManjianGlassPolicy.setEnabled(enabled)
+        self?.refreshReaderBackdrop()
         result(nil)
       default: result(FlutterMethodNotImplemented)
       }
     }
     if #available(macOS 26.0, *) {
-      let systemChanged: @Sendable (Notification) -> Void = { _ in
+      let systemChanged: @Sendable (Notification) -> Void = { [weak self] _ in
         MainActor.assumeIsolated {
           ManjianGlassPolicy.systemDidChange()
+          self?.refreshReaderBackdrop()
           glassChannel.invokeMethod("systemChanged", arguments: ManjianGlassPolicy.systemAllowsGlass)
         }
       }
@@ -441,6 +459,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
 
     let readerShareChannel = FlutterMethodChannel(name: "comicnotes/reader-share", binaryMessenger: glassRegistrar.messenger)
+    ManjianReaderSuperResolution.register(with: glassRegistrar.messenger)
     readerShareChannel.setMethodCallHandler { [weak self] call, result in
       guard ["shareImage", "saveToPhotos", "exportPageImage"].contains(call.method) else {
         result(FlutterMethodNotImplemented); return
@@ -808,6 +827,40 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     isMovableByWindowBackground = true
     backgroundColor = .windowBackgroundColor
     setFrame(windowFrame, display: true)
+  }
+
+  private func refreshReaderBackdrop() {
+    guard let flutter = contentViewController as? FlutterViewController else { return }
+    if !readerBackdropOwners.isEmpty && ManjianGlassPolicy.usesGlass {
+      guard readerBackdropMaterial == nil else { return }
+      // Flutter has its own background beneath the Metal surfaces. Clear both
+      // backgrounds only while the visible reader owns the window material.
+      opaqueReaderWindowColors = (backgroundColor, flutter.backgroundColor ?? .black, isOpaque)
+      isOpaque = false
+      backgroundColor = .clear
+      flutter.backgroundColor = .clear
+
+      let root = flutter.view
+      let material = NSVisualEffectView(frame: root.bounds)
+      material.material = .underWindowBackground
+      material.blendingMode = .behindWindow
+      material.state = .active
+      // Keep most of the backdrop in the system blur, with a little color showing through.
+      material.alphaValue = 0.91
+      material.autoresizingMask = [.width, .height]
+      material.setAccessibilityElement(false)
+      root.addSubview(material, positioned: .below, relativeTo: nil)
+      readerBackdropMaterial = material
+    } else {
+      guard let previous = opaqueReaderWindowColors else { return }
+      readerBackdropMaterial?.removeFromSuperview()
+      readerBackdropMaterial = nil
+      flutter.backgroundColor = previous.flutter
+      backgroundColor = previous.window
+      isOpaque = previous.opaque
+      opaqueReaderWindowColors = nil
+    }
+    invalidateShadow()
   }
 
   func showLibrary() {

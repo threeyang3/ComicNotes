@@ -13,6 +13,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'database_schema_fixture.dart';
+import 'fixtures/library_navigation.dart';
 import 'offline_replica_test.dart'
     show OfflineFixture, StreamedRemote, queueForFixture, queuedState;
 import 'remote_fixture.dart';
@@ -347,7 +348,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await openBook();
     final add = find.widgetWithText(FilledButton, '加入下载队列');
@@ -427,7 +428,7 @@ void main() {
         openDocument: (_) => opening = f.open(),
       );
       await tester.pumpWidget(app());
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
@@ -445,10 +446,10 @@ void main() {
       await tester.pump();
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('网盘来源'));
+      await tapLibraryDestination(tester, '网盘来源');
       await tester.pumpAndSettle();
       expect(f.coordinator.active, f.entry.document.id);
-      await tester.tap(find.text('全部'));
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('Series'));
       await tester.pumpAndSettle();
@@ -472,7 +473,7 @@ void main() {
       expect(queue.itemFor(id)?.state, DownloadQueueState.waiting);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('已下载'));
+      await tapLibraryDestination(tester, '已下载');
       await tester.pumpAndSettle();
       expect(find.text('已在本机'), findsNothing);
       expect(find.text('下载队列'), findsNothing);
@@ -485,7 +486,7 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.textContaining('Series'), findsOneWidget);
-      await tester.tap(find.text('全部'));
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();
@@ -516,7 +517,7 @@ void main() {
         describeSources: () => [],
       );
       await tester.pumpWidget(app());
-      await tester.tap(find.text('已下载'));
+      await tapLibraryDestination(tester, '已下载');
       await tester.pumpAndSettle();
       expect(find.text('已在本机'), findsNothing);
       expect(find.text('下载队列'), findsNothing);
@@ -528,7 +529,7 @@ void main() {
       expect(f.coordinator.status(id)?.phase, OfflinePhase.completed);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      await tester.tap(find.text('全部').first);
+      await tapLibraryManagement(tester);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('切换到系列'));
       await tester.pumpAndSettle();

@@ -11,10 +11,12 @@ Future<bool> editSeries(
   LibraryCatalog catalog,
   Series series, {
   Uri? onlineCover,
+  bool? showPublicationStatus,
 }) async {
   final summary = catalog.seriesSummaries.firstWhere(
     (summary) => summary.series.id == series.id,
   );
+  final canEditStatus = showPublicationStatus ?? summary.hasPublicationStatus;
   final currentCover = seriesCoverDocumentId(series.coverUri);
   final entries = [
     ...summary.publications,
@@ -68,15 +70,16 @@ Future<bool> editSeries(
           'required': true,
         },
         {'id': 'author', 'label': '作者', 'value': series.author ?? ''},
-        {
-          'id': 'publicationStatus',
-          'label': '连载状态',
-          'value': publicationStatus.name,
-          'options': [
-            for (final status in PublicationStatus.values)
-              {'value': status.name, 'label': status.label},
-          ],
-        },
+        if (canEditStatus)
+          {
+            'id': 'publicationStatus',
+            'label': '连载状态',
+            'value': publicationStatus.name,
+            'options': [
+              for (final status in PublicationStatus.values)
+                {'value': status.name, 'label': status.label},
+            ],
+          },
         {
           'id': 'description',
           'label': '简介',
@@ -102,9 +105,11 @@ Future<bool> editSeries(
     );
     if (values == null || !context.mounted) return false;
     selectedCover = values['cover'] as String? ?? selectedCover;
-    publicationStatus = PublicationStatus.fromName(
-      values['publicationStatus'] ?? publicationStatus.name,
-    );
+    if (canEditStatus) {
+      publicationStatus = PublicationStatus.fromName(
+        values['publicationStatus'] ?? publicationStatus.name,
+      );
+    }
     catalog.saveSeries(
       Series(
         id: series.id,
@@ -176,22 +181,24 @@ Future<bool> editSeries(
                   controller: author,
                   decoration: const InputDecoration(labelText: '作者（可选）'),
                 ),
-                const SizedBox(height: 14),
-                CNDropdownButtonFormField<PublicationStatus>(
-                  key: const ValueKey('series-publication-status'),
-                  initialValue: publicationStatus,
-                  decoration: const InputDecoration(labelText: '连载状态'),
-                  items: [
-                    for (final status in PublicationStatus.values)
-                      DropdownMenuItem(
-                        value: status,
-                        child: Text(status.label),
-                      ),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) publicationStatus = value;
-                  },
-                ),
+                if (canEditStatus) ...[
+                  const SizedBox(height: 14),
+                  CNDropdownButtonFormField<PublicationStatus>(
+                    key: const ValueKey('series-publication-status'),
+                    initialValue: publicationStatus,
+                    decoration: const InputDecoration(labelText: '连载状态'),
+                    items: [
+                      for (final status in PublicationStatus.values)
+                        DropdownMenuItem(
+                          value: status,
+                          child: Text(status.label),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) publicationStatus = value;
+                    },
+                  ),
+                ],
                 const SizedBox(height: 14),
                 TextFormField(
                   controller: description,

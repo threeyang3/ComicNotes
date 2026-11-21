@@ -16,6 +16,8 @@ import 'package:sqlite3/sqlite3.dart';
 import 'remote_fixture.dart' show RemoteFixture, remoteArchive;
 import 'source_ui_test.dart' show pumpReal;
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets('an imported book from another Mac shows its original path', (
     tester,
@@ -56,7 +58,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('同步漫画').first);
     await tester.pumpAndSettle();
@@ -157,7 +159,7 @@ void main() {
         },
       ),
     );
-    await tester.tap(find.text('全部').first);
+    await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
     await tester.tap(find.text('云端漫画').first);
     await tester.pumpAndSettle();
@@ -282,7 +284,7 @@ void main() {
             ),
           ),
         );
-        await tester.tap(find.text('全部').first);
+        await tapLibrarySidebar(tester, '漫画');
         await tester.pumpAndSettle();
 
         Future<void> selectVolume({required bool openSeries}) async {

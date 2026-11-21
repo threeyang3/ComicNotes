@@ -37,6 +37,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'remote_fixture.dart';
 
+import 'fixtures/library_navigation.dart';
+
 const _accountId = 'synthetic-account';
 const _fsid = '9007199254740993';
 const _second = '9007199254740995';
@@ -248,9 +250,22 @@ void main() {
       expect((await service.call('get_sync_status', {}))['enabled'], false);
       final preferences = await service.call('set_preferences', {
         'scope': 'reading',
-        'patch': {'brightness': .75, 'direction': 'rightToLeft'},
+        'patch': {
+          'brightness': .75,
+          'direction': 'rightToLeft',
+          'lineEnhancement': true,
+        },
       });
       expect((preferences['readerDefaults'] as Map)['brightness'], .75);
+      expect(
+        (preferences['readerDefaults'] as Map)['lineEnhancement'],
+        'light',
+      );
+      final stronger = await service.call('set_preferences', {
+        'scope': 'reading',
+        'patch': {'lineEnhancement': 'strong'},
+      });
+      expect((stronger['readerDefaults'] as Map)['lineEnhancement'], 'strong');
       expect(library.readingPreferences.defaults.direction, 'rightToLeft');
       await expectLater(
         service.call('set_preferences', {
@@ -668,7 +683,7 @@ void main() {
       }
 
       await tester.pumpWidget(ComicNotesApp(catalog: library.catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       expect(find.text('Original series'), findsWidgets);
       await rename('Updated list');

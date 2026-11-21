@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   const nativeMenu = MethodChannel('comicnotes/context-menu');
 
   testWidgets(
-    'home and All keep navigation working after repeated right clicks',
+    'home and comics keep navigation working after repeated right clicks',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 900);
       tester.view.devicePixelRatio = 1;
@@ -55,7 +57,7 @@ void main() {
       ]);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
       await tester.pumpAndSettle();
-      for (final section in ['主页', '全部', '主页', '全部']) {
+      for (final section in ['主页', '漫画', '主页', '漫画']) {
         await tester.tap(
           find.byWidgetPredicate(
             (widget) => widget is CNSidebarItem && widget.label == section,
@@ -85,11 +87,7 @@ void main() {
           find.byWidgetPredicate((widget) => widget is PopupMenuItem),
           findsNothing,
         );
-        await tester.tap(
-          find.byWidgetPredicate(
-            (widget) => widget is CNSidebarItem && widget.label == '笔记',
-          ),
-        );
+        await tapLibraryDestination(tester, '笔记');
         await tester.pumpAndSettle();
         expect(find.text('笔记工作区'), findsOneWidget);
         expect(tester.takeException(), isNull);

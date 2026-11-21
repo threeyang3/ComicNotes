@@ -22,3 +22,7 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+flutter:
+  shaders:
+    - shaders/reader_line_enhancement.frag

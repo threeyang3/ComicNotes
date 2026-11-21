@@ -51,7 +51,8 @@ enum MediaLibraryCardField {
   year('年份'),
   volumeCount('馆藏卷数'),
   rating('评分'),
-  readingProgress('阅读进度');
+  readingProgress('阅读进度'),
+  wantToReadBookmark('欲读图标');
 
   const MediaLibraryCardField(this.label);
   final String label;
@@ -165,6 +166,9 @@ class AppPreferences {
     this.seriesResourceOverviewPosition = SeriesInfoPosition.aboveVolumes,
     this.sidebarCollapsed = false,
     this.sidebarIconsOnly = false,
+    this.sidebarShelvesExpanded = true,
+    this.showArtbookSection = true,
+    this.showLightNovelSection = true,
     this.readerControlsAutoHideSeconds = defaultReaderControlsAutoHideSeconds,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
     this.noteGalleryGroupByWork = false,
@@ -223,6 +227,9 @@ class AppPreferences {
   final SeriesInfoPosition seriesResourceOverviewPosition;
   final bool sidebarCollapsed;
   final bool sidebarIconsOnly;
+  final bool sidebarShelvesExpanded;
+  final bool showArtbookSection;
+  final bool showLightNovelSection;
   final int readerControlsAutoHideSeconds;
   final NoteGalleryLayout noteGalleryLayout;
   final bool noteGalleryGroupByWork;
@@ -270,6 +277,9 @@ class AppPreferences {
     SeriesInfoPosition? seriesResourceOverviewPosition,
     bool? sidebarCollapsed,
     bool? sidebarIconsOnly,
+    bool? sidebarShelvesExpanded,
+    bool? showArtbookSection,
+    bool? showLightNovelSection,
     int? readerControlsAutoHideSeconds,
     NoteGalleryLayout? noteGalleryLayout,
     bool? noteGalleryGroupByWork,
@@ -321,6 +331,10 @@ class AppPreferences {
         seriesResourceOverviewPosition ?? this.seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
     sidebarIconsOnly: sidebarIconsOnly ?? this.sidebarIconsOnly,
+    sidebarShelvesExpanded:
+        sidebarShelvesExpanded ?? this.sidebarShelvesExpanded,
+    showArtbookSection: showArtbookSection ?? this.showArtbookSection,
+    showLightNovelSection: showLightNovelSection ?? this.showLightNovelSection,
     readerControlsAutoHideSeconds:
         readerControlsAutoHideSeconds ?? this.readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
@@ -379,6 +393,9 @@ class AppPreferences {
     seriesResourceOverviewPosition: seriesResourceOverviewPosition,
     sidebarCollapsed: sidebarCollapsed,
     sidebarIconsOnly: sidebarIconsOnly,
+    sidebarShelvesExpanded: sidebarShelvesExpanded,
+    showArtbookSection: showArtbookSection,
+    showLightNovelSection: showLightNovelSection,
     readerControlsAutoHideSeconds: readerControlsAutoHideSeconds,
     noteGalleryLayout: noteGalleryLayout,
     noteGalleryGroupByWork: noteGalleryGroupByWork,
@@ -506,6 +523,9 @@ class AppPreferences {
     ),
     sidebarCollapsed: json['sidebarCollapsed'] == true,
     sidebarIconsOnly: json['sidebarIconsOnly'] == true,
+    sidebarShelvesExpanded: json['sidebarShelvesExpanded'] != false,
+    showArtbookSection: json['showArtbookSection'] != false,
+    showLightNovelSection: json['showLightNovelSection'] != false,
     readerControlsAutoHideSeconds: _readReaderControlsAutoHideSeconds(
       json['readerControlsAutoHideSeconds'],
     ),
@@ -732,6 +752,9 @@ class AppPreferences {
     'seriesResourceOverviewPosition': seriesResourceOverviewPosition.name,
     'sidebarCollapsed': sidebarCollapsed,
     'sidebarIconsOnly': sidebarIconsOnly,
+    'sidebarShelvesExpanded': sidebarShelvesExpanded,
+    'showArtbookSection': showArtbookSection,
+    'showLightNovelSection': showLightNovelSection,
     'readerControlsAutoHideSeconds': readerControlsAutoHideSeconds,
     'noteGalleryLayout': noteGalleryLayout.name,
     'noteGalleryGroupByWork': noteGalleryGroupByWork,
@@ -900,6 +923,14 @@ class AppPreferencesStore extends ChangeNotifier {
       _save(_value.copyWith(sidebarCollapsed: value));
   void setSidebarIconsOnly(bool value) =>
       _save(_value.copyWith(sidebarIconsOnly: value));
+  void setSidebarShelvesExpanded(bool value) =>
+      _save(_value.copyWith(sidebarShelvesExpanded: value));
+
+  void setShowArtbookSection(bool value) =>
+      _save(_value.copyWith(showArtbookSection: value));
+
+  void setShowLightNovelSection(bool value) =>
+      _save(_value.copyWith(showLightNovelSection: value));
   void setReaderControlsAutoHideSeconds(int value) => _save(
     _value.copyWith(
       readerControlsAutoHideSeconds:
@@ -991,6 +1022,9 @@ class AppPreferencesStore extends ChangeNotifier {
             _value.seriesResourceOverviewPosition &&
         next.sidebarCollapsed == _value.sidebarCollapsed &&
         next.sidebarIconsOnly == _value.sidebarIconsOnly &&
+        next.sidebarShelvesExpanded == _value.sidebarShelvesExpanded &&
+        next.showArtbookSection == _value.showArtbookSection &&
+        next.showLightNovelSection == _value.showLightNovelSection &&
         next.readerControlsAutoHideSeconds ==
             _value.readerControlsAutoHideSeconds &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&

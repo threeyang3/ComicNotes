@@ -72,6 +72,27 @@ void main() {
       (await native('change', {'key': key, 'value': value})) as Map;
 
   test(
+    'native settings keep the library sections independently visible',
+    () async {
+      controller = NativeSettingsController(
+        appPreferences: app,
+        readerPreferences: reader,
+      );
+      await controller!.show(category: SettingsCategory.general);
+      final first = calls.single.arguments as Map;
+      expect(first['showArtbookSection'], isTrue);
+      expect(first['showLightNovelSection'], isTrue);
+
+      final albumHidden = await change('showArtbookSection', false);
+      expect(albumHidden['showArtbookSection'], isFalse);
+      expect(albumHidden['showLightNovelSection'], isTrue);
+      final novelHidden = await change('showLightNovelSection', false);
+      expect(novelHidden['showArtbookSection'], isFalse);
+      expect(novelHidden['showLightNovelSection'], isFalse);
+    },
+  );
+
+  test(
     'native shortcut changes validate, persist and restore defaults',
     () async {
       controller = NativeSettingsController(

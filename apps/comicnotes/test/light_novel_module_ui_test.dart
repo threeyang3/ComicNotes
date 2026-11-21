@@ -1,11 +1,18 @@
+import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
+import 'package:comicnotes/features/library/media_library_screen.dart';
+import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/light_novel/light_novel_library_page.dart';
 import 'package:comicnotes/features/light_novel/light_novel_module_panel.dart';
 import 'package:comicnotes/features/light_novel/light_novel_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fixtures/library_navigation.dart';
 
 const _seriesId = SeriesId('novel-series');
 const _publicationId = PublicationId('novel-v1');
@@ -21,7 +28,7 @@ const _anchor = LightNovelTextAnchor(
 
 void main() {
   testWidgets(
-    'optional module is absent by default and can be enabled from settings',
+    'light novel section links to setup when the optional module is disabled',
     (tester) async {
       final store = LightNovelStore();
       addTearDown(store.dispose);
@@ -36,7 +43,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('轻小说'), findsNothing);
+      final novels = find.widgetWithText(CNSidebarItem, '轻小说');
+      expect(novels, findsOneWidget);
+      await tester.tap(novels);
+      await tester.pumpAndSettle();
+      expect(find.text('启用轻小说模块'), findsOneWidget);
+      expect(store.enabled, isFalse);
       await tester.tap(find.text('设置').first);
       await tester.pumpAndSettle();
       expect(find.text('轻小说模块'), findsOneWidget);
@@ -48,8 +60,8 @@ void main() {
       expect(store.enabled, isTrue);
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
-      expect(find.text('轻小说'), findsOneWidget);
-      await tester.tap(find.text('轻小说'));
+      expect(novels, findsOneWidget);
+      await tapLibraryManagement(tester, '轻小说');
       await tester.pumpAndSettle();
       expect(find.text('把轻小说加入书架'), findsOneWidget);
       await tester.tap(find.text('从书库添加系列'));
@@ -62,6 +74,209 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    },
+  );
+
+  testWidgets('comics, albums and novels open their own collections', (
+    tester,
+  ) async {
+    final store = _store();
+    final catalog = _catalog()
+      ..add(_visualBook('comic', '合成漫画', PublicationType.volume))
+      ..add(_visualBook('album', '合成画集', PublicationType.artbook));
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light(),
+        home: LibraryScreen(
+          catalog: catalog,
+          lightNovelStore: store,
+          openDocument: (_) async =>
+              throw StateError('Browsing must not open books'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final (section, title, id) in [
+      ('漫画', '合成漫画', 'comic'),
+      ('画集', '合成画集', 'album'),
+      ('轻小说', '合成轻小说', _seriesId.value),
+    ]) {
+      await tapLibrarySidebar(tester, section);
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaLibraryScreen), findsOneWidget);
+      expect(find.text(title), findsOneWidget);
+      for (final other in {'合成漫画', '合成画集', '合成轻小说'}..remove(title)) {
+        expect(find.text(other), findsNothing);
+      }
+      await tester.tap(find.byKey(ValueKey('media-wanted-$id')));
+      await tester.pumpAndSettle();
+      expect(catalog.wantToReadSeriesIds, contains(SeriesId(id)));
+    }
+    await tapLibrarySidebar(tester, '欲读清单');
+    await tester.pumpAndSettle();
+    expect(find.byType(MediaLibraryScreen), findsOneWidget);
+    for (final title in ['合成漫画', '合成画集', '合成轻小说']) {
+      expect(find.text(title).hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const ValueKey('media-wanted-album')));
+    await tester.pumpAndSettle();
+    expect(find.text('合成画集'), findsNothing);
+    expect(catalog.wantToReadSeriesIds, {_seriesId, const SeriesId('comic')});
+    expect(catalog.entries, hasLength(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('hiding library sections preserves books and module setup', (
+    tester,
+  ) async {
+    const albumId = SeriesId('album');
+    const comicId = SeriesId('comic');
+    final store = _store();
+    final preferences = AppPreferencesStore();
+    final catalog = _catalog()
+      ..add(_visualBook('comic', '合成漫画', PublicationType.volume))
+      ..add(_visualBook('album', '合成画集', PublicationType.artbook))
+      ..saveShelf(
+        Shelf(id: const ShelfId('retained'), title: '保留的书架'),
+        initialSeries: albumId,
+      )
+      ..setWantToRead(albumId, true)
+      ..setWantToRead(comicId, true)
+      ..setWantToRead(_seriesId, true);
+    addTearDown(store.dispose);
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light(),
+        home: LibraryScreen(
+          catalog: catalog,
+          appPreferences: preferences,
+          lightNovelStore: store,
+          openDocument: (_) async => throw StateError('Browsing only'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tapLibrarySidebar(tester, '画集');
+    await tester.pumpAndSettle();
+    expect(find.text('合成画集'), findsOneWidget);
+    preferences.setShowArtbookSection(false);
+    await tester.pumpAndSettle();
+    expect(librarySidebarItem('画集'), findsNothing);
+    expect(librarySidebarItem('轻小说'), findsOneWidget);
+    final home = tester.widget<LibraryHome>(find.byType(LibraryHome));
+    expect(home.series.map((s) => s.series.id).toSet(), {comicId, _seriesId});
+
+    await tapLibraryDestination(tester, '媒体库');
+    await tester.pumpAndSettle();
+    expect(find.text('合成画集'), findsNothing);
+    expect(find.text('合成轻小说'), findsOneWidget);
+    await tapLibrarySidebar(tester, '保留的书架');
+    await tester.pumpAndSettle();
+    expect(find.text('合成画集'), findsOneWidget);
+
+    await tapLibrarySidebar(tester, '设置');
+    await tester.pumpAndSettle();
+    expect(find.text('书库分区显示'), findsOneWidget);
+    final album = find.byKey(const ValueKey('setting-showArtbookSection'));
+    final novel = find.byKey(const ValueKey('setting-showLightNovelSection'));
+    expect(tester.widget<Switch>(album).value, isFalse);
+    expect(tester.widget<Switch>(novel).value, isTrue);
+    await tester.tap(album);
+    await tester.pumpAndSettle();
+    await tester.tap(novel);
+    await tester.pumpAndSettle();
+    expect(librarySidebarItem('画集'), findsOneWidget);
+    expect(librarySidebarItem('轻小说'), findsNothing);
+    expect(store.enabled, isTrue);
+    expect(store.installed, isTrue);
+    expect(store.isLightNovelSeries(_seriesId), isTrue);
+
+    await tapLibrarySidebar(tester, '欲读清单');
+    await tester.pumpAndSettle();
+    expect(find.text('合成画集'), findsOneWidget);
+    expect(find.text('合成轻小说'), findsNothing);
+    expect(catalog.wantToReadSeriesIds, {albumId, comicId, _seriesId});
+    expect(catalog.entries, hasLength(4));
+
+    store.disable();
+    await tester.pumpAndSettle();
+    await tapLibrarySidebar(tester, '漫画');
+    await tester.pumpAndSettle();
+    expect(find.text('合成轻小说'), findsNothing);
+
+    await tapLibrarySidebar(tester, '设置');
+    await tester.pumpAndSettle();
+    await tester.tap(novel);
+    await tester.pumpAndSettle();
+    await tapLibrarySidebar(tester, '轻小说');
+    await tester.pumpAndSettle();
+    expect(find.text('启用轻小说模块'), findsOneWidget);
+    expect(store.enabled, isFalse);
+    store.enable();
+    await tester.pumpAndSettle();
+    expect(find.text('合成轻小说'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'comic and novel detail keep their own volumes in a mixed series',
+    (tester) async {
+      final store = _store();
+      final catalog = _catalog();
+      final series = catalog.entries.first.series;
+      const comicId = DocumentId('comic-edition');
+      catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: const PublicationId('comic-volume'),
+            seriesId: series.id,
+            title: '漫画第 1 卷',
+          ),
+          document: Document(
+            id: comicId,
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+          ),
+        ),
+      );
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: LibraryScreen(
+            catalog: catalog,
+            lightNovelStore: store,
+            openDocument: (_) async =>
+                throw StateError('Browsing must not open books'),
+          ),
+        ),
+      );
+      for (final (section, documentIds) in [
+        ('漫画', [comicId]),
+        ('轻小说', [_documentId, const DocumentId('novel-ja')]),
+      ]) {
+        await tapLibrarySidebar(tester, section);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(ValueKey('media-poster-${series.id.value}')),
+        );
+        await tester.pumpAndSettle();
+        final title = tester.widget<SeriesDetailHeader>(
+          find.byType(SeriesDetailHeader),
+        );
+        expect(
+          title.summary.documents.map((entry) => entry.document.id),
+          unorderedEquals(documentIds),
+        );
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+      }
+      expect(tester.takeException(), isNull);
     },
   );
 
@@ -244,6 +459,24 @@ MemoryLibraryCatalog _catalog() {
         ),
       ),
   ]);
+}
+
+LibraryEntry _visualBook(String id, String title, PublicationType type) {
+  final series = Series(id: SeriesId(id), title: title);
+  return LibraryEntry(
+    series: series,
+    publication: Publication(
+      id: PublicationId(id),
+      seriesId: series.id,
+      title: title,
+      type: type,
+    ),
+    document: Document(
+      id: DocumentId(id),
+      format: DocumentFormat.cbz,
+      pageCount: 1,
+    ),
+  );
 }
 
 LightNovelStore _store() => LightNovelStore()

@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'fixtures/library_navigation.dart';
+
 void main() {
   testWidgets(
     'empty shelf opens whole library picker, sorts ongoing series and follows future volumes',
@@ -30,7 +32,7 @@ void main() {
       final shelf = Shelf(id: const ShelfId('ongoing'), title: '追更书架');
       catalog.saveShelf(shelf);
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       await tester.tap(find.text('追更书架'));
       await tester.pumpAndSettle();

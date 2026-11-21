@@ -8,6 +8,7 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'database_schema_fixture.dart';
 import 'shelf_contents_test.dart' show book;
+
+import 'fixtures/library_navigation.dart';
 
 void main() {
   for (final persistent in [false, true]) {
@@ -599,7 +602,7 @@ void main() {
         const shelfId = ShelfId('f');
         catalog.saveShelf(Shelf(id: shelfId, title: 'Favorite'));
         await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-        await tester.tap(find.text('全部').first);
+        await tapLibraryManagement(tester);
         await tester.pumpAndSettle();
         if (singleBooks) {
           await tester.tap(find.byTooltip('切换到单本'));
@@ -770,18 +773,28 @@ void main() {
       expect(catalog.shelves.single.sortOrder, 2);
       expect(catalog.entriesOnShelf(shelf.id), hasLength(1));
       await tester.pumpWidget(ComicNotesApp(catalog: catalog));
-      await tester.tap(find.text('全部').first);
+      await tapLibrarySidebar(tester, '漫画');
       await tester.pumpAndSettle();
       result = null;
-      await tester.ensureVisible(find.text('新建书架'));
-      await tester.tap(find.text('新建书架'));
-      await tester.pumpAndSettle();
+      final toggle = find.byKey(const ValueKey('library-shelves-toggle'));
+      Future<void> createShelf() async {
+        await tester.ensureVisible(toggle);
+        await tester.tap(
+          toggle,
+          buttons: kSecondaryMouseButton,
+          kind: PointerDeviceKind.mouse,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('新建书架'));
+        await tester.pumpAndSettle();
+      }
+
+      await createShelf();
       expect(catalog.shelves, hasLength(1));
       expect(received.arguments['title'], '新建书架');
       expect(received.arguments['inlineTitle'], isTrue);
       result = {'title': 'New shelf'};
-      await tester.tap(find.text('新建书架'));
-      await tester.pumpAndSettle();
+      await createShelf();
       expect(catalog.shelves, hasLength(2));
       expect(catalog.shelves.last.title, 'New shelf');
       expect(catalog.shelves.first.id, shelf.id);
