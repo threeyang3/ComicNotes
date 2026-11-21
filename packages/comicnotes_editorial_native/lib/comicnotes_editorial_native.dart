@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 export 'src/native_translation.dart';
 export 'src/native_epub.dart';
 
+const _ocrEngines = {'apple-vision', 'ml-kit-text-recognition'};
+
 /// No platform initialization, image decode or worker is performed on creation.
 /// Every operation is explicitly requested by the reader/editor.
 class NativeEditorial {
@@ -330,6 +332,7 @@ final class NativeEditorialCapabilities {
     required this.cbzCopy,
     this.pdfCopy = false,
     this.epubCopy = false,
+    this.engine = 'apple-vision',
     required this.revision,
     this.maximumInputBytes = NativeEditorial.maximumInputBytes,
     this.maximumEdge = 2400,
@@ -342,6 +345,7 @@ final class NativeEditorialCapabilities {
       cbzCopy = false,
       pdfCopy = false,
       epubCopy = false,
+      engine = 'apple-vision',
       revision = 0,
       maximumInputBytes = NativeEditorial.maximumInputBytes,
       maximumEdge = 2400,
@@ -350,6 +354,7 @@ final class NativeEditorialCapabilities {
 
   final bool available, cbzCopy, pdfCopy, epubCopy;
   final List<String> languages;
+  final String engine;
   final int revision, maximumInputBytes, maximumEdge;
   final int configurationVersion, maximumRegionEdge;
 
@@ -361,8 +366,9 @@ final class NativeEditorialCapabilities {
     }
     final languages = _strings(value['languages'], maximum: 128);
     final available = value['available'] as bool;
+    final engine = value['engine'];
     if (available &&
-        (value['engine'] != 'apple-vision' ||
+        (!_ocrEngines.contains(engine) ||
             value['onDevice'] != true ||
             languages.isEmpty)) {
       throw const FormatException('OCR 能力信息不完整。');
@@ -373,6 +379,7 @@ final class NativeEditorialCapabilities {
       cbzCopy: value['cbzCopy'] as bool,
       pdfCopy: value['pdfCopy'] == true,
       epubCopy: value['epubCopy'] == true,
+      engine: available ? engine as String : 'apple-vision',
       revision: available ? _integer(value['revision'], min: 1) : 0,
       maximumInputBytes: value['maximumInputBytes'] == null
           ? NativeEditorial.maximumInputBytes
@@ -398,6 +405,7 @@ final class OcrResult {
   OcrResult({
     required this.requestId,
     required this.revision,
+    this.engine = 'apple-vision',
     this.configurationVersion = 1,
     required this.quarterTurns,
     required this.pixelWidth,
@@ -410,6 +418,7 @@ final class OcrResult {
        lines = List.unmodifiable(lines);
 
   final String requestId;
+  final String engine;
   final int revision, quarterTurns, pixelWidth, pixelHeight;
   final int configurationVersion;
   final List<String> languages;
@@ -420,7 +429,7 @@ final class OcrResult {
   factory OcrResult.fromMap(Map<String, Object?> value) {
     final rawLines = value['lines'];
     if (value['version'] != 1 ||
-        value['engine'] != 'apple-vision' ||
+        !_ocrEngines.contains(value['engine']) ||
         value['coordinateSpace'] != 'normalized-top-left-displayed-page' ||
         value['requestId'] is! String ||
         (value['requestId'] as String).length > 128 ||
@@ -434,6 +443,7 @@ final class OcrResult {
     final maximumEdge = configurationVersion == 2 ? 4096 : 2400;
     return OcrResult(
       requestId: value['requestId'] as String,
+      engine: value['engine'] as String,
       revision: _integer(value['revision'], min: 1),
       configurationVersion: configurationVersion,
       quarterTurns: _integer(value['quarterTurns'], max: 3),

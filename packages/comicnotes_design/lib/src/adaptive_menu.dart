@@ -13,11 +13,12 @@ import 'package:flutter/material.dart';
 import 'glass.dart' show CNCheckedMenuItem, CNLiquidGlass, CNLiquidGlassScope;
 import 'modal_activity.dart';
 import 'native_glass.dart';
+import 'tokens.dart';
 
 final _menuOwners = Expando<Object>('comicnotes-menu-owner');
 
-bool _hasRegularIOSMenuViewport(BuildContext context) =>
-    Theme.of(context).platform == TargetPlatform.iOS &&
+bool _hasRegularTouchMenuViewport(BuildContext context) =>
+    CNTheme.usesTouchLayout(context) &&
     MediaQuery.sizeOf(context).shortestSide >= 600;
 
 String _menuText(Widget? child, BuildContext context) {
@@ -237,10 +238,11 @@ Future<T?> cnShowMenu<T>({
       final supported = items.every(
         (item) => item is PopupMenuItem<T> || item is PopupMenuDivider,
       );
+      final touch = CNTheme.usesTouchLayout(context);
       final anchoredTablet =
-          _hasRegularIOSMenuViewport(context) &&
+          _hasRegularTouchMenuViewport(context) &&
           (position != null || globalPosition != null);
-      if (platform == TargetPlatform.iOS && supported && !anchoredTablet) {
+      if (touch && supported && !anchoredTablet) {
         final selected = await showCupertinoModalPopup<int>(
           context: context,
           useRootNavigator: useRootNavigator,
@@ -633,7 +635,7 @@ class _CNPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
           : box.size.height;
       final origin = box.localToGlobal(Offset(0, menuTop)) + widget.offset;
       RelativeRect? position;
-      if (_hasRegularIOSMenuViewport(context)) {
+      if (_hasRegularTouchMenuViewport(context)) {
         final overlay = Navigator.of(
           context,
           rootNavigator: widget.useRootNavigator,

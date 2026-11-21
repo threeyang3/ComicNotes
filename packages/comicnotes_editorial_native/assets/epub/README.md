@@ -29,7 +29,7 @@ directly and ask the Dart archive for individual resources. The reader does not
 pass a whole EPUB to JavaScript, generate full-book locations, extract the book
 to disk, or persist browser storage. The iframe retains EPUB.js' script-disabled
 sandbox. Chapter markup is sanitized by the document layer before it reaches this
-package; the native WebKit host additionally blocks network subresources.
+package. Both the WebKit and Android system WebView hosts block network subresources.
 
 The interaction module intercepts EPUB/Duokan note references before EPUB.js can
 navigate. Same-document notes use the loaded DOM; other XHTML notes use the same
@@ -78,7 +78,7 @@ bash packages/comicnotes_editorial_native/test/run_epub_dom_tests.sh
 ```
 
 The second command runs the real bundled Book/Spine/XML parser with a rendition
-test double. It verifies custom-scheme URL resolution, OPF loading, href-only
+test double. It verifies Apple custom-scheme and Android local HTTPS URL resolution, OPF loading, href-only
 startup, Unicode and escaped manifest targets, internal links, CFI forwarding and
 origin rejection. It does not measure or validate pagination. The host adapts the
 upstream URL facade's opaque custom-scheme origin and maps application hrefs back

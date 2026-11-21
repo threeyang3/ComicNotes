@@ -20,9 +20,9 @@ class IPadFileTransfer {
     return await _channel.invokeMethod<bool>('exportDirectory', path) ?? false;
   }
 
-  Future<IPadImportedBackup?> importBackup() async {
+  Future<IPadImportedBackup?> importBackup({bool notesOnly = false}) async {
     final result = await _channel.invokeMapMethod<String, Object?>(
-      'importBackup',
+      notesOnly ? 'importNoteBackup' : 'importBackup',
     );
     if (result == null) return null;
     final path = result['path'];

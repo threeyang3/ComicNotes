@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 
@@ -18,8 +19,7 @@ final class NativeTranslationAvailability {
   bool get ready => status == NativeTranslationStatus.installed;
 }
 
-/// On-demand, text-only access to Apple Translation. Construction and language
-/// availability checks do not create a SwiftUI host or load translation models.
+/// On-demand, text-only access to the host's on-device translator.
 class NativeTranslation {
   NativeTranslation({
     MethodChannel channel = const MethodChannel('comicnotes/translation'),
@@ -30,6 +30,8 @@ class NativeTranslation {
   static const maximumItems = 128;
   static const maximumTextLength = 32768;
   static const maximumItemLength = 8192;
+  static String get engineId =>
+      Platform.isAndroid ? 'ml-kit-translation' : 'apple-translation';
   static int _sequence = 0;
   final MethodChannel _channel;
   final Duration requestTimeout;
@@ -64,15 +66,16 @@ class NativeTranslation {
       }
       return NativeTranslationAvailability(status: status, message: message);
     } on MissingPluginException {
-      return const NativeTranslationAvailability(
+      return NativeTranslationAvailability(
         status: NativeTranslationStatus.unsupported,
-        message: '系统翻译需要 macOS 15 或 iPadOS 18 及以上版本。',
+        message: Platform.isAndroid
+            ? '设备上的本机翻译服务不可用。'
+            : '系统翻译需要 macOS 15 或 iPadOS 18 及以上版本。',
       );
     }
   }
 
-  /// Only call after an explicit user action. Apple presents its own permission
-  /// sheet when the requested language resources need downloading.
+  /// Only call after an explicit user action to prepare language resources.
   Future<void> prepare({
     String sourceLanguage = 'ja',
     String targetLanguage = 'zh-Hans',
@@ -227,7 +230,7 @@ void _checkEnvelope(
   String targetLanguage,
 ) {
   if (value['version'] != 1 ||
-      value['engine'] != 'apple-translation' ||
+      value['engine'] != NativeTranslation.engineId ||
       value['sourceLanguage'] != sourceLanguage ||
       value['targetLanguage'] != targetLanguage) {
     throw const FormatException('系统翻译协议或语言与请求不一致。');

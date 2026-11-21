@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 class LibraryCardHover extends StatefulWidget {
@@ -20,9 +21,7 @@ class _LibraryCardHoverState extends State<LibraryCardHover> {
       onExit: (_) => setState(() => _hovered = false),
       child: widget.builder(
         context,
-        _hovered ||
-            _focused ||
-            Theme.of(context).platform == TargetPlatform.iOS,
+        _hovered || _focused || CNTheme.usesTouchLayout(context),
       ),
     ),
   );

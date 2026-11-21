@@ -2,9 +2,9 @@ import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
+import '../../platform/artwork_file_picker.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../covers/cover_crop_dialog.dart';
@@ -133,20 +133,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
   if (selection != _localImage) return selection as SeriesCoverChoice?;
   if (!context.mounted || applicationSupport == null) return null;
   try {
-    final file = await openFile(
-      confirmButtonText: '选取封面',
-      acceptedTypeGroups: const [
-        XTypeGroup(
-          label: '图片',
-          uniformTypeIdentifiers: [
-            'public.png',
-            'public.jpeg',
-            'org.webmproject.webp',
-          ],
-          extensions: ['png', 'jpg', 'jpeg', 'webp'],
-        ),
-      ],
-    );
+    final file = await pickArtworkFile('选取封面');
     if (file == null || !context.mounted) return null;
     final uri = await showCoverCropDialog(
       context,
@@ -160,11 +147,13 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
       },
     );
     return uri == null ? null : (uri: uri);
-  } catch (_) {
+  } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('无法打开封面图片。')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(error is FormatException ? error.message : '无法打开封面图片。'),
+        ),
+      );
     }
     return null;
   }

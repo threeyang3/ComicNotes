@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -73,7 +74,7 @@ class NativeEpubController {
   }
 }
 
-/// An on-demand WKWebView on macOS/iPadOS. Give each document its own widget key
+/// An on-demand system web view. Give each document its own widget key
 /// and controller; only individual resources cross the platform channel.
 class NativeEpubView extends StatefulWidget {
   const NativeEpubView({
@@ -112,10 +113,9 @@ class NativeEpubView extends StatefulWidget {
 
   static bool get supported =>
       !kIsWeb &&
-      {
-        TargetPlatform.macOS,
-        TargetPlatform.iOS,
-      }.contains(defaultTargetPlatform);
+      (Platform.isAndroid ||
+          defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   State<NativeEpubView> createState() => _NativeEpubViewState();
@@ -152,7 +152,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     if (!NativeEpubView.supported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closed) {
-          widget.onError?.call('文字 EPUB 阅读目前支持 macOS 和 iPadOS。');
+          widget.onError?.call('当前平台不支持文字 EPUB 阅读。');
         }
       });
     }
@@ -323,7 +323,14 @@ class _NativeEpubViewState extends State<NativeEpubView> {
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: _created,
       ),
-      _ => const Center(child: Text('文字 EPUB 阅读目前支持 macOS 和 iPadOS。')),
+      TargetPlatform.android when !kIsWeb && Platform.isAndroid => AndroidView(
+        viewType: _viewType,
+        layoutDirection: TextDirection.ltr,
+        creationParams: arguments,
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: _created,
+      ),
+      _ => const Center(child: Text('当前平台不支持文字 EPUB 阅读。')),
     };
   }
 }

@@ -1,13 +1,12 @@
-import 'dart:io';
-
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_ipad/comicnotes_ipad.dart';
 import 'package:flutter/material.dart';
 
+import '../../platform/mobile_file_transfer.dart';
 import 'library_backup.dart';
 
 /// Preserve the existing backup format, identity checks and restore staging.
-/// Files receives a copy only after the app has finished creating its snapshot.
+/// The document provider receives a copy after snapshot creation succeeds.
 class IPadBackupSheet extends StatefulWidget {
   const IPadBackupSheet({
     super.key,
@@ -50,9 +49,7 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
   }
 
   Future<void> _export() => _run(() async {
-    final stage = await Directory.systemTemp.createTemp(
-      'manjian-backup-export-',
-    );
+    final stage = await createMobileTransferStage('manjian-backup-export-');
     try {
       final output = await widget.backup.create(stage.path);
       if (!mounted) return;
@@ -73,8 +70,6 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
     final imported = await widget.transfer.importBackup();
     if (imported == null) return;
     try {
-      // Keep same-container validation: a Mac backup cannot overwrite an iPad
-      // library merely because both applications use the same schema.
       final info = await widget.backup.inspect(imported.path);
       if (!mounted) return;
       final confirmed = await cnConfirm(
@@ -115,13 +110,10 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
             children: [
               const Text(
                 '完整备份包含书库、笔记图片、阅读进度、设置及托管漫画。'
-                '先生成并校验副本，再通过系统“文件”选择保存位置。',
+                '先生成并校验副本，再通过系统文件选择器选择保存位置。',
               ),
               const SizedBox(height: 8),
-              const Text(
-                '备份恢复不是 Mac 与 iPad 迁移工具；跨设备接续请使用现有书库同步。'
-                '重新安装或设备迁移改变资料路径后，不能保证旧完整备份可直接恢复。',
-              ),
+              const Text('完整备份用于恢复当前安装的资料库。跨设备接续请使用书库同步。'),
               const SizedBox(height: 16),
               Wrap(
                 spacing: 12,

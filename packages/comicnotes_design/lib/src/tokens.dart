@@ -78,15 +78,17 @@ _SkinTones _skin(int canvas, int sidebar, int panel, int accent) => (
   accent: Color(accent),
 );
 
-class _CNSkinTheme extends ThemeExtension<_CNSkinTheme> {
-  const _CNSkinTheme(this.skin);
+class _CNWorkspaceTheme extends ThemeExtension<_CNWorkspaceTheme> {
+  const _CNWorkspaceTheme(this.skin, this.androidTablet);
   final CNSkin skin;
+  final bool androidTablet;
 
   @override
-  _CNSkinTheme copyWith({CNSkin? skin}) => _CNSkinTheme(skin ?? this.skin);
+  _CNWorkspaceTheme copyWith({CNSkin? skin, bool? androidTablet}) =>
+      _CNWorkspaceTheme(skin ?? this.skin, androidTablet ?? this.androidTablet);
 
   @override
-  _CNSkinTheme lerp(_CNSkinTheme? other, double t) =>
+  _CNWorkspaceTheme lerp(_CNWorkspaceTheme? other, double t) =>
       t < .5 ? this : other ?? this;
 }
 
@@ -102,7 +104,7 @@ class CNPalette {
     final theme = Theme.of(context);
     return CNPalette._(
       theme.brightness == Brightness.dark,
-      theme.extension<_CNSkinTheme>()?.skin ?? CNSkin.classic,
+      theme.extension<_CNWorkspaceTheme>()?.skin ?? CNSkin.classic,
     );
   }
 
@@ -241,6 +243,15 @@ abstract final class CNTypography {
 }
 
 abstract final class CNTheme {
+  /// Presentation for the shared touch workspace. Native capabilities still
+  /// check the real platform.
+  static bool usesTouchLayout(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.platform == TargetPlatform.iOS ||
+        (theme.platform == TargetPlatform.android &&
+            theme.extension<_CNWorkspaceTheme>()?.androidTablet == true);
+  }
+
   static InputDecorationTheme _inputs(bool dark) => InputDecorationTheme(
     isDense: true,
     filled: true,
@@ -312,7 +323,10 @@ abstract final class CNTheme {
     ),
   );
 
-  static ThemeData light({CNSkin skin = CNSkin.classic}) {
+  static ThemeData light({
+    CNSkin skin = CNSkin.classic,
+    bool androidTablet = false,
+  }) {
     final base = dark();
     const ink = Color(0xFF202024);
     const secondary = Color(0xFF64646B);
@@ -364,10 +378,13 @@ abstract final class CNTheme {
         surfaceTintColor: Colors.transparent,
       ),
     );
-    return _applySkin(theme, skin);
+    return _applySkin(theme, skin, androidTablet);
   }
 
-  static ThemeData dark({CNSkin skin = CNSkin.classic}) {
+  static ThemeData dark({
+    CNSkin skin = CNSkin.classic,
+    bool androidTablet = false,
+  }) {
     final scheme = ColorScheme.dark(
       primary: CNColors.accent,
       onPrimary: CNColors.canvas,
@@ -523,13 +540,21 @@ abstract final class CNTheme {
       ),
       useMaterial3: true,
     );
-    return _applySkin(theme, skin);
+    return _applySkin(theme, skin, androidTablet);
   }
 
-  static ThemeData _applySkin(ThemeData base, CNSkin skin) {
+  static ThemeData _applySkin(ThemeData base, CNSkin skin, bool androidTablet) {
+    final workspace = _CNWorkspaceTheme(skin, androidTablet);
+    if (androidTablet) {
+      base = base.copyWith(
+        textTheme: base.textTheme.apply(fontFamily: 'sans-serif'),
+      );
+    }
     final dark = base.brightness == Brightness.dark;
     final tones = skin._tones(dark);
-    if (tones == null) return base;
+    if (tones == null) {
+      return androidTablet ? base.copyWith(extensions: [workspace]) : base;
+    }
     final palette = CNPalette._(dark, skin);
     final onAccent = dark ? tones.canvas : Colors.white;
     final scheme = base.colorScheme.copyWith(
@@ -551,7 +576,7 @@ abstract final class CNTheme {
     );
     final inputs = base.inputDecorationTheme;
     return base.copyWith(
-      extensions: [_CNSkinTheme(skin)],
+      extensions: [workspace],
       colorScheme: scheme,
       canvasColor: tones.canvas,
       scaffoldBackgroundColor: tones.canvas,

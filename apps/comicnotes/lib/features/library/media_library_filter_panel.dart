@@ -33,7 +33,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final controlHeight = touch ? 44.0 : 38.0;
     final height =
         controlHeight + MediaQuery.textScalerOf(context).scale(13) - 13;
@@ -546,7 +546,7 @@ class _MediaFilterRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -601,10 +601,7 @@ class _MediaOption extends StatelessWidget {
               horizontal: prominent ? 12 : 9,
               vertical: 6,
             ),
-            minimumSize: Size(
-              36,
-              Theme.of(context).platform == TargetPlatform.iOS ? 44 : 30,
-            ),
+            minimumSize: Size(36, CNTheme.usesTouchLayout(context) ? 44 : 30),
             visualDensity: VisualDensity.standard,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),

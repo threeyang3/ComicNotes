@@ -2,6 +2,8 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import '../../platform/local_file_access.dart';
+
 class BookFilePath {
   const BookFilePath(this.label, this.path);
 
@@ -45,6 +47,7 @@ List<BookFilePath> knownBookFilePaths(
     );
   }
   for (final location in entry.originLocations) {
+    if (LocalFileAccess.isAndroidSelection(location)) continue;
     final path = _locatorPath(location);
     if (path != null && !result.any((value) => value.path == path)) {
       result.add(BookFilePath('原始位置', path));

@@ -8,11 +8,11 @@ import 'package:flutter/cupertino.dart'
 import 'package:flutter/material.dart';
 
 import 'adaptive_menu.dart';
+import 'tokens.dart';
 
-bool _apple(BuildContext context) => switch (Theme.of(context).platform) {
-  TargetPlatform.macOS || TargetPlatform.iOS => true,
-  _ => false,
-};
+bool _usesWorkspaceControls(BuildContext context) =>
+    Theme.of(context).platform == TargetPlatform.macOS ||
+    CNTheme.usesTouchLayout(context);
 
 class CNDropdownButton<T> extends StatelessWidget {
   const CNDropdownButton({
@@ -39,7 +39,7 @@ class CNDropdownButton<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!_apple(context)) {
+    if (!_usesWorkspaceControls(context)) {
       return DropdownButton<T>(
         items: items,
         onChanged: onChanged,
@@ -221,7 +221,7 @@ class CNCheckboxListTile extends CheckboxListTile {
 
   @override
   Widget build(BuildContext context) {
-    if (!_apple(context)) return super.build(context);
+    if (!_usesWorkspaceControls(context)) return super.build(context);
     final check = CupertinoCheckbox(
       value: value,
       onChanged: onChanged,
@@ -277,7 +277,7 @@ class CNSwitchListTile extends SwitchListTile {
 
   @override
   Widget build(BuildContext context) {
-    if (!_apple(context)) return super.build(context);
+    if (!_usesWorkspaceControls(context)) return super.build(context);
     final control = CupertinoSwitch(
       value: value,
       onChanged: onChanged,
@@ -324,7 +324,7 @@ class CNRadioListTile<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!_apple(context)) {
+    if (!_usesWorkspaceControls(context)) {
       return RadioListTile<T>(
         value: value,
         title: title,
@@ -383,7 +383,9 @@ class CNSegmentedButton<T extends Object> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!_apple(context) || multiSelectionEnabled || emptySelectionAllowed) {
+    if (!_usesWorkspaceControls(context) ||
+        multiSelectionEnabled ||
+        emptySelectionAllowed) {
       return SegmentedButton<T>(
         segments: segments,
         selected: selected,

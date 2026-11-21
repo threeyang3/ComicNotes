@@ -14,6 +14,7 @@
   };
   let sequence = 0;
   let origin;
+  let readerOrigin;
   let packageUrl;
   let book;
   let rendition;
@@ -28,7 +29,11 @@
     if (closed) return;
     const message = { kind };
     if (value !== undefined) message.value = value;
-    window.webkit.messageHandlers.epubReader.postMessage(message);
+    if (window.ManjianAndroidEpub) {
+      window.ManjianAndroidEpub.postMessage(JSON.stringify(message));
+    } else {
+      window.webkit.messageHandlers.epubReader.postMessage(message);
+    }
   }
 
   function boundedNumber(value, fallback, minimum, maximum) {
@@ -59,7 +64,7 @@
 
   function internalUrl(value, base) {
     const url = new URL(value, base || packageUrl);
-    if (url.protocol !== "manjian-epub:" || url.host !== new URL(origin).host ||
+    if (url.protocol !== readerOrigin.protocol || url.host !== readerOrigin.host ||
         !url.pathname.startsWith("/book/") || url.username || url.password || url.port || url.search) {
       throw new Error("EPUB resource outside this publication");
     }
@@ -94,9 +99,18 @@
     if (closed) return Promise.reject(new Error("EPUB reader closed"));
     const url = internalUrl(value);
     url.hash = "";
+    const extension = url.pathname.split(".").pop().toLowerCase();
+    if (readerOrigin.protocol === "https:") {
+      // Android serves the same bounded archive members directly to WebView.
+      // This avoids Base64 copies and large JS bridge messages for illustrations.
+      return fetch(url.href, {credentials: "omit", redirect: "error"}).then(async response => {
+        if (!response.ok || closed) throw new Error("EPUB resource unavailable");
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        return decodeResource(type || extension, undefined, bytes, response.headers.get("content-type"));
+      });
+    }
     if (pending.size >= 64) return Promise.reject(new Error("Too many EPUB requests"));
     const id = "resource-" + (++sequence);
-    const extension = url.pathname.split(".").pop().toLowerCase();
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         if (!pending.delete(id)) return;
@@ -107,6 +121,20 @@
     });
   }
 
+  function decodeResource(type, text, bytes, mimeType) {
+    if (type === "blob") return new Blob([bytes || text], {type: mimeType});
+    if (type === "binary") return (bytes || new TextEncoder().encode(text)).buffer;
+    if (bytes) text = new TextDecoder("utf-8", {fatal: true}).decode(bytes);
+    if (["xml", "opf", "ncx", "xhtml", "svg"].includes(type)) {
+      const xml = new DOMParser().parseFromString(text, "application/xml");
+      if (xml.getElementsByTagName("parsererror").length) throw new Error("Invalid EPUB markup");
+      return xml;
+    }
+    if (["html", "htm"].includes(type)) return new DOMParser().parseFromString(text, "text/html");
+    if (type === "json") return JSON.parse(text);
+    return text;
+  }
+
   function resourceResponse(id, response) {
     const entry = pending.get(id);
     if (!entry || closed) return;
@@ -114,29 +142,10 @@
     clearTimeout(entry.timeout);
     try {
       if (response.error) throw new Error(response.error);
-      let text = response.text;
-      let bytes;
-      if (response.base64 !== undefined) {
-        bytes = Uint8Array.from(atob(response.base64), c => c.charCodeAt(0));
-        if (!["blob", "binary"].includes(entry.type)) {
-          text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-        }
-      }
-      if (["xml", "opf", "ncx", "xhtml", "svg"].includes(entry.type)) {
-        const xml = new DOMParser().parseFromString(text, "application/xml");
-        if (xml.getElementsByTagName("parsererror").length) throw new Error("Invalid EPUB markup");
-        entry.resolve(xml);
-      } else if (["html", "htm"].includes(entry.type)) {
-        entry.resolve(new DOMParser().parseFromString(text, "text/html"));
-      } else if (entry.type === "json") {
-        entry.resolve(JSON.parse(text));
-      } else if (entry.type === "blob") {
-        entry.resolve(new Blob([bytes || text], { type: response.mimeType }));
-      } else if (entry.type === "binary") {
-        entry.resolve((bytes || new TextEncoder().encode(text)).buffer);
-      } else {
-        entry.resolve(text);
-      }
+      const bytes = response.base64 === undefined
+        ? undefined
+        : Uint8Array.from(atob(response.base64), c => c.charCodeAt(0));
+      entry.resolve(decodeResource(entry.type, response.text, bytes, response.mimeType));
     } catch (error) {
       entry.reject(error);
     }
@@ -278,8 +287,12 @@
 
   async function open(config) {
     if (book || closed || !config || typeof config.origin !== "string" ||
-        !/^manjian-epub:\/\/[0-9a-f]{32}$/.test(config.origin)) throw new Error("Invalid EPUB session");
+        (!/^manjian-epub:\/\/[0-9a-f]{32}$/.test(config.origin) &&
+         !/^https:\/\/[0-9a-f]{32}\.manjian-epub\.invalid$/.test(config.origin))) {
+      throw new Error("Invalid EPUB session");
+    }
     origin = config.origin;
+    readerOrigin = new URL(origin);
     packageUrl = origin + "/book/" + encodedPath(config.packagePath);
     settings = normalizeSettings(config.settings);
     book = ePub({ replacements: "none", requestMethod: requestResource });

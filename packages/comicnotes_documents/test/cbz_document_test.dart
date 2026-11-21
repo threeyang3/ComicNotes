@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 class PausedSource implements RandomAccessDataSource {
@@ -386,7 +387,7 @@ void main() {
   });
 
   test('copies a validated CBZ into managed storage', () async {
-    final managed = '${temporaryDirectory.path}/managed';
+    final managed = p.join(temporaryDirectory.path, 'managed');
     final imported = await CbzDocument.importCopy(
       sourcePath,
       managed,
@@ -398,7 +399,7 @@ void main() {
     expect(imported.replicaLocation, isNot(sourcePath));
     final owned = File(imported.replicaLocation).parent;
     expect(owned.parent.path, managed);
-    expect(owned.path, startsWith('$managed/cbz-'));
+    expect(p.basename(owned.path), startsWith('cbz-'));
     expect(await File(imported.replicaLocation).exists(), isTrue);
     expect(document.pages, hasLength(3));
   });

@@ -12,7 +12,9 @@ import 'package:comicnotes/features/library/import_title.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/library/local_import_dialog.dart';
 import 'package:comicnotes/features/library/local_import_removal.dart';
+import 'package:comicnotes/features/sync/library_sync_codec.dart';
 import 'package:comicnotes/platform/ipad_original_files.dart';
+import 'package:comicnotes/platform/local_file_access.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -150,6 +152,228 @@ class _OriginalFileGrants {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'Android file and folder aliases share a durable provider identity',
+    () async {
+      final root = await _workspace();
+      final fixture = await _comic(p.join(root.path, 'fixture.cbz'));
+      final fileAlias = p.join(root.path, 'single', '旅行 第01卷.cbz');
+      final folderAlias = p.join(root.path, 'tree', '旅行', '旅行 第01卷.cbz');
+      final managed = p.join(root.path, 'managed');
+      final catalog = _catalog();
+      final identity = 'android-saf-document:${'a' * 64}';
+      var copies = 0;
+      LocalComicImporter importer() => LocalComicImporter(
+        catalog: catalog,
+        directory: managed,
+        androidDocumentIdentity: (path) async {
+          expect(path, anyOf(fileAlias, folderAlias));
+          return identity;
+        },
+        copyFile: (_, target) async {
+          copies++;
+          await fixture.copy(target);
+        },
+      );
+
+      final original = (await importer().importFile(fileAlias)).entry;
+      final folderImporter = importer();
+      expect(
+        await folderImporter.findKnownDocument(folderAlias),
+        original.document.id,
+      );
+      final duplicate = await folderImporter.importFile(folderAlias);
+      expect(duplicate.existing, isTrue);
+      expect(duplicate.entry.document.id, original.document.id);
+      expect(copies, 1);
+      expect(await _managedFiles(managed), [original.replica!.location]);
+      expect(
+        catalog.browseEntries.single.originLocations,
+        containsAll([fileAlias, folderAlias, identity]),
+      );
+    },
+  );
+
+  test(
+    'Android aliases from different providers reuse the only byte-identical copy',
+    () async {
+      final root = await _workspace();
+      final fixture = await _comic(p.join(root.path, 'fixture.cbz'));
+      final downloads = p.join(root.path, 'downloads', '旅行 第01卷.cbz');
+      final folder = p.join(root.path, 'external', '旅行', '旅行 第01卷.cbz');
+      final managed = p.join(root.path, 'managed');
+      final catalog = _catalog();
+      final downloadsIdentity = 'android-saf-document:${'d' * 64}';
+      final folderIdentity = 'android-saf-document:${'e' * 64}';
+      var copies = 0;
+      LocalComicImporter importer() => LocalComicImporter(
+        catalog: catalog,
+        directory: managed,
+        androidDocumentIdentity: (path) async =>
+            path == downloads ? downloadsIdentity : folderIdentity,
+        copyFile: (_, target) async {
+          copies++;
+          await fixture.copy(target);
+        },
+      );
+
+      final first = (await importer().importFile(downloads)).entry;
+      final priorReplica = first.replica!.id;
+      final routed = await importer().importFile(folder);
+      expect(routed.existing, isTrue);
+      expect(routed.entry.document.id, first.document.id);
+      expect(routed.entry.replica!.id, priorReplica);
+      expect(await _managedFiles(managed), [first.replica!.location]);
+      expect(
+        catalog.browseEntries.single.originLocations,
+        containsAll([downloads, folder, downloadsIdentity, folderIdentity]),
+      );
+      expect(copies, 2);
+      expect((await importer().importFile(folder)).existing, isTrue);
+      expect(copies, 2);
+    },
+  );
+
+  test(
+    'legacy Android import learns the provider identity only after byte comparison',
+    () async {
+      final root = await _workspace();
+      final fixture = await _comic(
+        p.join(root.path, 'original', '旅行 第01卷.cbz'),
+      );
+      final differentArchive = await _comic(
+        p.join(root.path, 'different', fixture.uri.pathSegments.last),
+        metadata: '<ComicInfo><Publisher>新版资料</Publisher></ComicInfo>',
+      );
+      final managed = p.join(root.path, 'managed');
+      final catalog = _catalog();
+      final first = (await LocalComicImporter(
+        catalog: catalog,
+        directory: managed,
+      ).importFile(fixture.path)).entry;
+      const legacyPath = '/__manjian_android_saf__/legacy/旅行/旅行 第01卷.cbz';
+      catalog.rememberImportLocations(first.document.id, [legacyPath]);
+      final sameIdentity = 'android-saf-document:${'b' * 64}';
+      final differentIdentity = 'android-saf-document:${'c' * 64}';
+      LocalComicImporter importer(File source, String identity) =>
+          LocalComicImporter(
+            catalog: catalog,
+            directory: managed,
+            androidDocumentIdentity: (_) async => identity,
+            copyFile: (_, target) async => source.copy(target),
+          );
+      final other = await importer(
+        differentArchive,
+        differentIdentity,
+      ).importFile(p.join(root.path, 'other-route', '旅行 第01卷.cbz'));
+      expect(other.existing, isFalse);
+      expect(other.entry.document.id, isNot(first.document.id));
+      final same = await importer(
+        fixture,
+        sameIdentity,
+      ).importFile(p.join(root.path, 'folder-route', '旅行 第01卷.cbz'));
+      expect(same.existing, isTrue);
+      expect(same.entry.document.id, first.document.id);
+      expect(
+        catalog.browseDocument(first.document.id)!.originLocations,
+        containsAll([legacyPath, sameIdentity]),
+      );
+      final syncedLocations =
+          encodeLibraryEntries([
+                catalog.browseDocument(first.document.id)!,
+              ]).single['locations']
+              as List;
+      expect(syncedLocations, isNot(contains(legacyPath)));
+      expect(syncedLocations, isNot(contains(sameIdentity)));
+      expect(
+        await _managedFiles(managed),
+        unorderedEquals([
+          first.replica!.location,
+          other.entry.replica!.location,
+        ]),
+      );
+    },
+  );
+
+  test(
+    'Android folder selection streams once into a durable managed copy',
+    () async {
+      final root = await _workspace();
+      final fixture = await _comic(p.join(root.path, 'fixture.cbz'));
+      final sourceBytes = await fixture.readAsBytes();
+      final selectedFolder = p.join(root.path, 'provider-alias', '旅行');
+      final selectedBook = p.join(selectedFolder, '旅行 第01卷.cbz');
+      final directory = p.join(root.path, 'managed');
+      final catalog = _catalog();
+      const channel = MethodChannel('comicnotes/test-android-file-access');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var selectionActive = false;
+      var streamed = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'pickFolder':
+            selectionActive = true;
+            return {
+              'paths': [selectedFolder],
+              'lease': 'tree',
+            };
+          case 'listDirectory':
+            expect(selectionActive, isTrue);
+            expect(call.arguments, selectedFolder);
+            return [
+              {'path': selectedBook, 'directory': false},
+            ];
+          case 'copyFile':
+            expect(selectionActive, isTrue);
+            expect(call.arguments['source'], selectedBook);
+            streamed++;
+            await File(
+              call.arguments['target'] as String,
+            ).writeAsBytes(sourceBytes);
+            return null;
+          case 'release':
+            expect(call.arguments, 'tree');
+            selectionActive = false;
+            return null;
+          default:
+            throw UnsupportedError(call.method);
+        }
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final access = LocalFileAccess(channel: channel);
+      LocalComicImporter importer() => LocalComicImporter(
+        catalog: catalog,
+        directory: directory,
+        copyFile: access.copyFile,
+        listDirectory: access.listDirectory,
+      );
+      final selection = (await access.pick(folder: true))!;
+      expect(selection.canReference, isFalse);
+      final scan = await scanLocalComicFolder(
+        selection.paths.single,
+        knownPaths: const {},
+        listDirectory: access.listDirectory,
+      );
+      expect(scan.files.single.path, selectedBook);
+      expect(streamed, 0);
+      expect(await Directory(selectedFolder).exists(), isFalse);
+      final first = await importer().importFile(scan.files.single.path);
+      await access.release(selection);
+      final replica = first.entry.replica!;
+      expect(replica.kind, DocumentReplicaKind.managedLocal);
+      expect(await File(replica.location).readAsBytes(), sourceBytes);
+      expect(await _managedFiles(directory), [replica.location]);
+      final retry = (await access.pick(folder: true))!;
+      expect((await importer().importFile(selectedBook)).existing, isTrue);
+      await access.release(retry);
+      expect(selectionActive, isFalse);
+      expect(streamed, 1);
+      expect(catalog.entries, hasLength(1));
+      expect(await fixture.readAsBytes(), sourceBytes);
+    },
+  );
 
   test('received comics keep only a managed copy and filename hints', () async {
     final workspace = await _workspace();

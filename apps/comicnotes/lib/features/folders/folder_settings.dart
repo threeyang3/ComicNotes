@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:path/path.dart' as p;
 
+import '../../platform/local_file_access.dart';
+
 /// A directory identity, not its display name. Remote locators remain opaque;
 /// ancestry comes from successful source listings, never string prefix guesses.
 class FolderLocation {
@@ -32,7 +34,7 @@ class FolderLocation {
       sourceScope: '',
       locator: normalized,
       ancestors: ancestors.reversed.toList(growable: false),
-      displayPath: normalized,
+      displayPath: LocalFileAccess.displayLocation(normalized),
     );
   }
 

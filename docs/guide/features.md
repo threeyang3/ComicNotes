@@ -8,6 +8,8 @@
 
 在「设置 → 帮助」可以离线搜索日常操作和排障，也可以打开图文说明网站。
 
+Android 平板预览复用书库、阅读与笔记工作区。系统文件、PDF、OCR 和文字 EPUB 改用 Android 接入，覆盖范围见[Android 平板预览](android-tablet-testing.md)。
+
 ![主页的继续阅读、欲读清单和最近加入](../media/library-overview-real.webp)
 
 *macOS 实拍，书目与阅读进度为演示数据。*

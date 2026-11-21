@@ -193,7 +193,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final active = !selected.isAll;
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return KeyedSubtree(
       key: ValueKey(selected),
       child: Semantics(

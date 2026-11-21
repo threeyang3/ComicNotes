@@ -690,7 +690,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
       const leadingInset = 12.0;
       const menuWidth = 36.0;
       final onEditMetadata = widget.onEditMetadata;
-      final touch = Theme.of(context).platform == TargetPlatform.iOS;
+      final touch = CNTheme.usesTouchLayout(context);
       final rowHeight = touch && onEditMetadata != null ? 44.0 : 34.0;
       final editWidth = onEditMetadata == null || widget.batchSelection != null
           ? 0.0

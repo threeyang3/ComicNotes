@@ -1,8 +1,7 @@
 # 漫笺原生整理支持
 
-本包提供按需调用的 Apple Vision OCR、Apple Translation、WebKit 文字 EPUB 阅读、macOS CBZ／PDF／EPUB 新副本写入与 JSON 导出。
-创建 Dart 对象和注册插件均不会载入图片、预热识别模型、启动子进程或扫描书库。
-不新增 Python、Qt、OCR 模型、PDFium 或其他运行时。Python 测试脚本仅是开发工具。
+本包提供按需调用的本机 OCR、本机翻译、文字 EPUB 阅读、PDF 渲染和 Apple 平台的原生整理能力。
+创建 Dart 对象和注册插件均不会载入图片、预热识别模型或扫描书库。
 
 ## 平台和入口约定
 
@@ -10,24 +9,28 @@
 正式的 `sharedDarwinSource: true`，由 CocoaPods 的生成注册器接入，不需要手工修改 Runner。
 当前应用关闭 Swift Package Manager，沿用其 CocoaPods 构建方式。
 
-| 能力 | macOS 12+ | iOS/iPadOS 15+ |
-| --- | --- | --- |
-| 查询实际 Vision 语言与 revision | 支持 | 支持 |
-| 单页/选区 OCR、文本/置信度/框 | 支持 | 支持 |
-| 库内编辑和章节导航 | 应用/数据库层实现 | 共用业务实现 |
-| CBZ ComicInfo/Bookmark 新副本 | 支持受限 ZIP32 | 当前不开放 |
-| EPUB 原生目录与配套侧车 | 支持受限 ZIP32 图片漫画 | 当前不开放 |
-| 文字 EPUB 重排阅读、选择与复制 | 系统 WebKit | 系统 WebKit |
-| JSON 另存/系统分享 | 支持 | 支持 |
+Android 由 Flutter 生成的插件注册器接入，使用 Android 8.0（API 26）及以上版本。
+
+| 能力 | macOS 12+ | iOS/iPadOS 15+ | Android 8+ |
+| --- | --- | --- | --- |
+| 单页／选区 OCR、文本、置信度、边框 | Apple Vision | Apple Vision | ML Kit 日文、繁体及简体中文 |
+| 库内编辑和章节导航 | 共享应用和数据库实现 | 共用 | 共用 |
+| PDF 本地和分段渲染 | PDFKit、Core Graphics | PDFKit、Core Graphics | 系统 PdfRenderer，通过可寻址描述符按需读取 |
+| 文字 EPUB 重排阅读、选择与复制 | 系统 WebKit | 系统 WebKit | Android 系统 WebView |
+| CBZ、PDF、图片 EPUB 写入新副本 | 支持 | 当前不开放 | 当前不开放 |
+| 整理资料 JSON 另存 | 原生插件 | 原生插件 | 应用的 Android 系统文件选择器，单次最多 4 MiB |
+
+Android PDF 页面最长边为 2048 像素。远程 PDF 通过系统代理文件描述符与现有 Dart 分段缓存读取。
+PDF 内嵌大纲当前仅由 Apple 本地渲染路径读取，Android 可使用书库内手工或侧车提供的章节。
+Android OCR 随包提供日文、中文模型，首次识别即可在本机执行。Android 选区预览的最长边为 3072 像素。
 
 ## 文字 EPUB 原生视图
 
 `NativeEpubView` 通过现有插件注册 `comicnotes/epub-view` 平台视图：macOS 使用
-`AppKitView`，iPadOS 使用 `UiKitView`。仅打开文字 EPUB 时创建非持久化
-`WKWebView`；关闭时卸载文档、解除消息处理器并丢弃迟到返回。不新增浏览器内核、
-字体或 JSZip。固定版本 EPUB.js 0.3.93 原始压缩脚本为 223,875 字节；阅读壳、
-脚本、许可证及依赖声明共 293,146 字节。这是新增静态资源量，不能直接等同于
-App Store 安装包或最终签名应用的增量。
+`AppKitView`，iPadOS 使用 `UiKitView`，Android 使用 `AndroidView`。打开文字 EPUB 时
+创建系统视图，关闭时卸载文档、解除消息处理器并丢弃迟到返回。Android WebView
+使用独立的合成 HTTPS 源，在资源拦截器中直接读取同一 Dart 归档接口。固定版本 EPUB.js
+0.3.93 原始压缩脚本为 223,875 字节，三个平台使用同一套阅读壳和脚本。
 
 调用方传入已解码的 OPF `packagePath` 和 `readResource(path)`。后者收到的是
 **仅 URI 解码一次**的归档路径，由文档层核对 manifest 白名单并返回单个资源。
@@ -45,8 +48,8 @@ App Store 安装包或最终签名应用的增量。
 每个视图有独立随机会话主机，仅提供四个可信阅读器资产和当前书籍资源。Dart 最多
 同时读取 4 个资源、等待 64 项，每项最多 32 MiB；关闭后不再启动排队读取，并等待
 已开始的读取退出。原生 scheme handler 不再回调 WebKit 已停止的请求。
-书籍 iframe 保留禁止脚本的 sandbox，文档层清理 XHTML/SVG，阅读壳有 CSP，
-WebKit 内容规则阻止外部图片、CSS、字体等网络请求。选择和复制使用原生 WebKit。
+书籍 iframe 保留禁止脚本的 sandbox，文档层清理 XHTML/SVG，阅读壳有 CSP。
+WebKit 内容规则和 Android WebView 的拦截器阻止外部图片、CSS、字体等网络请求。
 渲染器按章节读取，不遍历全文生成 `locations`，不向 JavaScript 交付整个 ZIP。
 
 `onSelection` 返回文字范围 CFI、章节路径、原文与前后文；应用层据此保存摘录、
@@ -78,8 +81,8 @@ OCR 能力必须以 `capabilities()` 返回值为准。每次请求只使用一�
 最多 64 Mi 像素，单边最多 65536。整页 ImageIO 下采样后的最长边为 2400。
 选区请求根据选区在正向页面中的大小，最多提高到 4096；每个缩图/旋转缓冲仍限制在
 16 Mi 像素以内。此路径先进行有界下采样再裁切，不无条件解码原始巨图。
-`configurationVersion: 2` 与 `maximumRegionEdge: 4096` 声明这一设置；缺少字段的旧插件
-按配置版本 1、最长边 2400 处理。OCR 缓存必须包含配置版本、Vision revision 和旋转参数。
+`configurationVersion: 2` 与 `maximumRegionEdge` 声明这一设置；缺少字段的旧插件
+按配置版本 1、最长边 2400 处理。OCR 缓存区分引擎、配置版本、revision 和旋转参数。
 这一调整保留了更多选区原始像素，真实日漫识别精度与内存峰值仍需设备验证。
 插件只有一个有界串行任务；取消请求后等待该任务释放资源，再接受下一项。
 取消令牌会调用当前 OCR 的 [`VNRequest.cancel()`](https://developer.apple.com/documentation/vision/vnrequest/cancel())，
@@ -90,10 +93,10 @@ Dart 通道测试不能代替 Xcode 编译或真机资源释放验证。
 
 ## 坐标契约
 
-1. ImageIO 应用 EXIF 方向，得到正向图像。
+1. 原生解码器应用 EXIF 方向，得到正向图像。
 2. 按 `quarterTurns` 顺时针旋转，形成与阅读编辑浮层一致的完整页面预览。
 3. `region: [x, y, width, height]` 是该预览的左上角归一化坐标。
-4. 原生按整数像素取选区，Vision 返回选区内左下角坐标。
+4. 原生按整数像素取选区。Vision 返回选区内左下角坐标，ML Kit 返回选区内左上角像素坐标。
 5. 返回的 `OcrLine.box` 已转换回**完整旋转预览**的左上角归一化坐标。
 
 结果的 `coordinateSpace` 固定为 `normalized-top-left-displayed-page`，附有 requestId、

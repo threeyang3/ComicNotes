@@ -53,7 +53,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
     final links = _links;
     final bangumiId = widget.bangumiId;
     if (widget.inTable) return _tableIcons(links, bangumiId);
-    if (Theme.of(context).platform == TargetPlatform.iOS) {
+    if (CNTheme.usesTouchLayout(context)) {
       return _readingLinks(links, bangumiId);
     }
     final palette = CNPalette.of(context);
@@ -228,7 +228,7 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
 
   Future<void> _open(SeriesRelatedLink link) async {
     if (await openSeriesWebLink(link.url) || !mounted) return;
-    if (Theme.of(context).platform == TargetPlatform.iOS) {
+    if (CNTheme.usesTouchLayout(context)) {
       await Clipboard.setData(ClipboardData(text: link.url));
       _notify('无法打开网页，已复制网址。', kind: CNNoticeKind.error);
       return;

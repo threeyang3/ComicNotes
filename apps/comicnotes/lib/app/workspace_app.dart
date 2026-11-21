@@ -9,7 +9,9 @@ import 'comicnotes_app.dart';
 Widget buildComicNotesWorkspace(
   AppDependencies dependencies, {
   bool iPad = false,
+  bool androidTablet = false,
 }) => ComicNotesApp(
+  androidTablet: androidTablet,
   catalog: dependencies.catalog,
   appPreferences: dependencies.appPreferences,
   readerPreferences: dependencies.readerPreferences,
@@ -24,8 +26,10 @@ Widget buildComicNotesWorkspace(
   icloudDriveSync: dependencies.icloudDriveSync,
   libraryFolders: dependencies.libraryFolders,
   portableArchive: dependencies.portableArchive,
-  agentSettings: iPad ? null : dependencies.agentSettings,
-  agentResourceLinks: iPad ? null : dependencies.agentResourceLinks,
+  agentSettings: iPad || androidTablet ? null : dependencies.agentSettings,
+  agentResourceLinks: iPad || androidTablet
+      ? null
+      : dependencies.agentResourceLinks,
   annotationStore: dependencies.annotationStore,
   documentsDirectory: dependencies.documentsDirectory,
   localStorage: dependencies.localStorage,
