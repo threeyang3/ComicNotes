@@ -143,6 +143,45 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('phone workspace keeps the more action in its navigation row', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(375, 812));
+    var requests = 0;
+    await tester.pumpWidget(
+      _host(
+        platform: TargetPlatform.iOS,
+        scale: 1.6,
+        child: SeriesWorkspaceShell(
+          phoneTitle: '有一段比较长的作品标题',
+          phoneTrailing: CNGlassCapsule(
+            child: IconButton(
+              tooltip: '更多操作',
+              icon: const Icon(Icons.more_horiz),
+              onPressed: () => requests++,
+            ),
+          ),
+          pageBuilder: (_, page, _) => Text('内容：${page.label}'),
+        ),
+      ),
+    );
+    final title = find.text('有一段比较长的作品标题');
+    final more = find.byTooltip('更多操作');
+    expect(find.byTooltip('返回'), findsOneWidget);
+    expect(
+      tester.getRect(title).right,
+      lessThanOrEqualTo(tester.getRect(more).left),
+    );
+    expect(tester.getCenter(title).dy, closeTo(tester.getCenter(more).dy, 1));
+    await tester.tap(_page(SeriesWorkspacePage.resources));
+    await tester.pumpAndSettle();
+    expect(find.text('内容：卷册与资源'), findsOneWidget);
+    expect(more.hitTestable(), findsOneWidget);
+    await tester.tap(more);
+    expect(requests, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
     testWidgets(
       'compact tabs show short labels and explain the full names on $platform',

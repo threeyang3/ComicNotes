@@ -5,6 +5,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
@@ -58,13 +59,23 @@ Future<Widget> _initializeApp(
 ) async {
   await CNNativeGlass.initialize();
   await CNCompactWindowToolbar.initialize();
+  final iPhone =
+      Platform.isIOS &&
+      await const MethodChannel(
+            'comicnotes/platform',
+          ).invokeMethod<bool>('isPhone') ==
+          true;
   final dependencies = await openAppDependencies(
+    iPhone: iPhone,
     isolatedTestDirectory: testRoot == null
         ? null
         : await Directory(p.join(testRoot, 'Library')).create(),
     onOfflineRecovery: onOfflineRecovery,
   );
   if (Platform.isIOS) {
+    if (iPhone) {
+      return buildComicNotesWorkspace(dependencies, iPhone: true);
+    }
     return IPadComicNotesApp(dependencies: dependencies);
   }
   const previewBytes = int.fromEnvironment('MANJIAN_QUARK_PDF_PREVIEW_BYTES');
@@ -80,7 +91,7 @@ Future<Widget> _initializeApp(
 }
 
 String _startupError() {
-  if (Platform.isIOS) return '无法打开此 iPad 上的资料库，请检查设备存储后重试。';
+  if (Platform.isIOS) return '无法打开此设备上的资料库，请检查设备存储后重试。';
   if (Platform.isAndroid) return '无法打开漫笺资料库，请检查设备存储后重试。';
   if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
   if (Platform.isMacOS && OpenListWebAuthorization.enabled) {

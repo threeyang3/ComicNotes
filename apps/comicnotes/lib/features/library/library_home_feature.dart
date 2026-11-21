@@ -6,6 +6,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 class HomeReadingFeature extends StatelessWidget {
   const HomeReadingFeature({
     super.key,
+    this.phone = false,
     required this.cover,
     required this.title,
     required this.volume,
@@ -18,6 +19,7 @@ class HomeReadingFeature extends StatelessWidget {
   });
 
   final Widget cover;
+  final bool phone;
   final String title, volume, position;
   final double? progress;
   final bool percentageOnly;
@@ -47,18 +49,20 @@ class HomeReadingFeature extends StatelessWidget {
           color: Color.lerp(
             palette.surfaceElevated,
             palette.accent,
-            palette.dark ? .04 : .06,
+            phone ? (palette.dark ? .09 : .035) : (palette.dark ? .04 : .06),
           ),
           shape: RoundedRectangleBorder(
-            borderRadius: const BorderRadius.all(Radius.circular(14)),
+            borderRadius: BorderRadius.circular(phone ? 24 : 14),
             side: BorderSide(color: palette.separator),
           ),
           clipBehavior: Clip.antiAlias,
           child: LayoutBuilder(
             builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 600;
+              final wide = !phone && constraints.maxWidth >= 600;
               final coverWidth = wide
                   ? (constraints.maxWidth >= 820 ? 176.0 : 160.0)
+                  : phone
+                  ? (constraints.maxWidth >= 320 ? 96.0 : 76.0)
                   : (constraints.maxWidth >= 410 ? 100.0 : 86.0);
               final artwork = SizedBox(
                 width: coverWidth,
@@ -73,8 +77,24 @@ class HomeReadingFeature extends StatelessWidget {
               final actions = _actions(palette);
               final text = _readingDetails(palette, wide: wide);
               return Padding(
-                padding: EdgeInsets.all(wide ? CNSpace.xl : CNSpace.sm),
-                child: wide
+                padding: EdgeInsets.all(
+                  wide ? CNSpace.xl : (phone ? CNSpace.md : CNSpace.sm),
+                ),
+                child: phone
+                    ? Row(
+                        spacing: CNSpace.md,
+                        children: [
+                          artwork,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              spacing: CNSpace.sm,
+                              children: [text, actions],
+                            ),
+                          ),
+                        ],
+                      )
+                    : wide
                     ? Row(
                         children: [
                           artwork,
@@ -151,6 +171,8 @@ class HomeReadingFeature extends StatelessWidget {
           SizedBox(height: wide ? CNSpace.xs : CNSpace.xxs),
           Text(
             volume,
+            maxLines: phone ? 1 : null,
+            overflow: phone ? TextOverflow.ellipsis : null,
             style: CNTypography.body.copyWith(color: palette.textSecondary),
           ),
         ],
@@ -207,7 +229,7 @@ class HomeReadingFeature extends StatelessWidget {
             foregroundColor: WidgetStatePropertyAll(palette.accent),
           ),
           onPressed: onDetails,
-          child: const Text('查看作品详情'),
+          child: Text(phone ? '详情' : '查看作品详情'),
         ),
       ],
     );

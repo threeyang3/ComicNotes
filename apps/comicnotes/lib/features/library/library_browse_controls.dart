@@ -47,7 +47,7 @@ class LibraryBrowseActions extends StatelessWidget {
   final bool selecting;
   final LibrarySort sort;
   final double coverWidth;
-  final VoidCallback onToggleView;
+  final VoidCallback? onToggleView;
   final VoidCallback? onAddToShelf;
   final VoidCallback onChooseColumns;
   final int filterCount;
@@ -99,18 +99,19 @@ class LibraryBrowseActions extends StatelessWidget {
             size: 16,
           ),
         ),
-        IconButton(
-          key: const ValueKey('library-view-toggle'),
-          tooltip: listView ? '切换到画廊视图' : '切换到列表视图',
-          style: button,
-          onPressed: onToggleView,
-          icon: Icon(
-            listView
-                ? CupertinoIcons.square_grid_2x2
-                : CupertinoIcons.list_bullet,
-            size: 16,
+        if (onToggleView != null)
+          IconButton(
+            key: const ValueKey('library-view-toggle'),
+            tooltip: listView ? '切换到画廊视图' : '切换到列表视图',
+            style: button,
+            onPressed: onToggleView,
+            icon: Icon(
+              listView
+                  ? CupertinoIcons.square_grid_2x2
+                  : CupertinoIcons.list_bullet,
+              size: 16,
+            ),
           ),
-        ),
         if (listView)
           IconButton(
             key: const ValueKey('library-table-columns'),

@@ -499,6 +499,18 @@ void main() {
     });
   }
 
+  testWidgets('iPhone keeps split single pages in a wide viewport', (
+    tester,
+  ) async {
+    final document = _VolumeDocument('book', 1, resumePage: 1);
+    final fixture = _Fixture([document]);
+    await fixture.mount(tester, size: const Size(960, 420), iPhone: true);
+
+    expect(_reader(tester).preferences.doublePage, isFalse);
+    expect(_reader(tester).preferences.splitWide, isTrue);
+    expect(find.text('2 / 3'), findsOneWidget);
+  });
+
   for (final exitsWithSystemButton in [false, true]) {
     testWidgets('macOS fullscreen follows the reading route '
         '(system exit: $exitsWithSystemButton)', (tester) async {
@@ -1212,6 +1224,7 @@ class _Fixture {
     WidgetTester tester, {
     bool lookupOnly = false,
     Size size = const Size(1400, 1000),
+    bool iPhone = false,
     ReaderPreferencesStore? preferences,
     ReadingStatisticsStore? readingStatistics,
     NoteAttachments? attachments,
@@ -1224,6 +1237,7 @@ class _Fixture {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final launcher = ReaderLauncher(
+      iPhone: iPhone,
       catalog: catalog,
       annotationStore: notes,
       openDocument: (id) async => document(id),

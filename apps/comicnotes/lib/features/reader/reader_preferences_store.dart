@@ -8,9 +8,22 @@ import 'package:sqlite3/sqlite3.dart';
 import '../folders/folder_settings.dart';
 import 'epub_reader_state.dart';
 
+typedef _SplitResumeHalf = ({
+  String fingerprint,
+  PageId pageId,
+  int progressMicros,
+  int halfFromLeft,
+});
+
 /// Small local preference file, separate from library data and credentials.
 class ReaderPreferencesStore extends ChangeNotifier {
-  ReaderPreferencesStore({this.file, Database? database}) {
+  ReaderPreferencesStore({
+    this.file,
+    Database? database,
+    bool defaultSplitWide = false,
+  }) : _deviceDefaults = defaultSplitWide
+           ? const ReaderPreferences(splitWide: true)
+           : _stockDefaults {
     if (file?.existsSync() ?? false) {
       try {
         final json =
@@ -19,6 +32,29 @@ class ReaderPreferencesStore extends ChangeNotifier {
         final lastRead = json['lastReadDocumentId'];
         if (lastRead is String && lastRead.isNotEmpty) {
           _lastReadDocumentId = lastRead;
+        }
+        if (json['splitResumeHalves']
+            case final Map<String, dynamic> documents) {
+          for (final entry in documents.entries) {
+            if (entry.value
+                case {
+                  'fingerprint': final String fingerprint,
+                  'pageId': final String pageId,
+                  'progressMicros': final int progressMicros,
+                  'halfFromLeft': final int halfFromLeft,
+                }
+                when entry.key.isNotEmpty &&
+                    fingerprint.isNotEmpty &&
+                    pageId.isNotEmpty &&
+                    (halfFromLeft == 0 || halfFromLeft == 1)) {
+              _splitResumeHalves[entry.key] = (
+                fingerprint: fingerprint,
+                pageId: PageId(pageId),
+                progressMicros: progressMicros,
+                halfFromLeft: halfFromLeft,
+              );
+            }
+          }
         }
         final rotations = json['pageRotations'];
         if (rotations is Map<String, dynamic>) {
@@ -123,7 +159,9 @@ class ReaderPreferencesStore extends ChangeNotifier {
   final File? file;
   Object? _embeddedEpub;
   late final EpubReaderStateStore epub;
+  // The serialized stock defaults identify older files with no user override.
   static const _stockDefaults = ReaderPreferences();
+  final ReaderPreferences _deviceDefaults;
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
   ReaderAnnotationDisplay _defaultAnnotationDisplay =
@@ -134,6 +172,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
   final _documentFolders = <String, FolderLocation>{};
   final _pageRotations = <String, Map<PageId, ReaderPageRotation>>{};
   final _gutterMarks = <String, Map<String, ReaderGutterBounds>>{};
+  var _splitResumeHalves = <String, _SplitResumeHalf>{};
   String? _lastReadDocumentId;
 
   String? get lastReadDocumentId => _lastReadDocumentId;
@@ -148,6 +187,59 @@ class ReaderPreferencesStore extends ChangeNotifier {
     } on FileSystemException {
       // The current process can still resume this document.
     }
+  }
+
+  /// A local refinement of the exact page-level progress event that saved it.
+  int? splitResumeHalf(
+    String documentId, {
+    required String fingerprint,
+    required PageId pageId,
+    required DateTime progressUpdatedAt,
+  }) {
+    final saved = _splitResumeHalves[documentId];
+    if (saved == null ||
+        saved.fingerprint != fingerprint ||
+        saved.pageId != pageId ||
+        saved.progressMicros != progressUpdatedAt.microsecondsSinceEpoch) {
+      return null;
+    }
+    return saved.halfFromLeft;
+  }
+
+  /// Stores the physical half, with zero denoting the left side.
+  void saveSplitResumeHalf(
+    String documentId, {
+    required String fingerprint,
+    required PageId pageId,
+    required DateTime progressUpdatedAt,
+    required int? halfFromLeft,
+  }) {
+    _SplitResumeHalf? saved;
+    if (halfFromLeft != null) {
+      if (halfFromLeft != 0 && halfFromLeft != 1) {
+        throw RangeError.range(halfFromLeft, 0, 1, 'halfFromLeft');
+      }
+      if (documentId.isEmpty || fingerprint.isEmpty || pageId.value.isEmpty) {
+        throw ArgumentError(
+          'A split resume position requires document and page identity.',
+        );
+      }
+      saved = (
+        fingerprint: fingerprint,
+        pageId: pageId,
+        progressMicros: progressUpdatedAt.microsecondsSinceEpoch,
+        halfFromLeft: halfFromLeft,
+      );
+    }
+    if (_splitResumeHalves[documentId] == saved) return;
+    final next = {..._splitResumeHalves};
+    if (saved == null) {
+      next.remove(documentId);
+    } else {
+      next[documentId] = saved;
+    }
+    _persist(_defaults, _series, splitResumeHalves: next);
+    _splitResumeHalves = next;
   }
 
   Map<PageId, ReaderPageRotation> rotationsForDocument(String id) =>
@@ -220,7 +312,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
         ).reading ??
         _defaults ??
         automatic ??
-        _stockDefaults;
+        _deviceDefaults;
     return reading.withAnnotationDisplay(
       _seriesAnnotationDisplays[id] ?? _defaultAnnotationDisplay,
     );
@@ -303,7 +395,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  ReaderPreferences get defaults => (_defaults ?? _stockDefaults)
+  ReaderPreferences get defaults => (_defaults ?? _deviceDefaults)
       .withAnnotationDisplay(_defaultAnnotationDisplay);
   void save(String id, ReaderPreferences value) {
     _persist(_defaults, {..._series, id: value});
@@ -350,9 +442,11 @@ class ReaderPreferencesStore extends ChangeNotifier {
     Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
     Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
     Map<String, FolderLocation>? documentFolders,
+    Map<String, _SplitResumeHalf>? splitResumeHalves,
     Map<String, Object?>? epubSnapshot,
   }) {
     if (file == null) return;
+    final halves = splitResumeHalves ?? _splitResumeHalves;
     file!.parent.createSync(recursive: true);
     final temporary = File('${file!.path}.tmp');
     try {
@@ -393,6 +487,15 @@ class ReaderPreferencesStore extends ChangeNotifier {
           ),
           if (_lastReadDocumentId != null)
             'lastReadDocumentId': _lastReadDocumentId,
+          if (halves.isNotEmpty)
+            'splitResumeHalves': halves.map(
+              (id, resume) => MapEntry(id, {
+                'fingerprint': resume.fingerprint,
+                'pageId': resume.pageId.value,
+                'progressMicros': resume.progressMicros,
+                'halfFromLeft': resume.halfFromLeft,
+              }),
+            ),
           'gutterMarks': (gutterMarks ?? _gutterMarks).map(
             (document, spreads) => MapEntry(
               document,

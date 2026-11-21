@@ -1,37 +1,34 @@
 part of 'epub_reader_screen.dart';
 
 extension _EpubReaderPanels on _EpubReaderScreenState {
-  Widget _sidePanel() {
+  Widget _sidePanel({bool showHeading = true}) {
     final panel = _panel!;
-    final title = switch (panel) {
-      _EpubPanel.contents => '目录',
-      _EpubPanel.bookmarks => '书签',
-      _EpubPanel.notes => '文字笔记',
-      _EpubPanel.settings => '文字与排版',
-    };
+    final title = panel.label;
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: Theme.of(context).textTheme.titleMedium,
+          if (showHeading) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 8, 8),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: '关闭$title',
-                  onPressed: () => _togglePanel(panel),
-                  icon: const Icon(CupertinoIcons.xmark, size: 17),
-                ),
-              ],
+                  IconButton(
+                    tooltip: '关闭$title',
+                    onPressed: () => _togglePanel(panel),
+                    icon: const Icon(CupertinoIcons.xmark, size: 17),
+                  ),
+                ],
+              ),
             ),
-          ),
+          ],
           const Divider(height: 1),
           Expanded(
             child: switch (panel) {

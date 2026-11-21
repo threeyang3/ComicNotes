@@ -11,6 +11,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -42,6 +43,133 @@ Future<void> pumpReal(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+    'iPhone browses cloud folders and imports single or selected books',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final root = SourceLocator('opaque-root');
+      final first = RemoteFixture(remoteArchive(count: 1))
+        ..directories[childDirectory.locator] = [
+          SourceEntry(
+            locator: SourceLocator('volume-1'),
+            name: '远行 第1卷.cbz',
+            kind: SourceEntryKind.file,
+          ),
+          SourceEntry(
+            locator: SourceLocator('volume-2'),
+            name: '远行 第2卷.cbz',
+            kind: SourceEntryKind.file,
+          ),
+        ];
+      final other = RemoteFixture(first.bytes, id: const SourceId('account-B'));
+      final catalog = MemoryLibraryCatalog();
+      final sources = SourcesController(
+        registry: SourceRegistry([first, other]),
+        catalog: catalog,
+        importer: AddRemotePublication(
+          catalog: catalog,
+          validateFirstPage: checkImage,
+        ),
+        describeSources: () => [
+          BrowseSourceInfo(first.id, '漫画网盘', root, '', providerId: 'baidu'),
+          BrowseSourceInfo(other.id, '第二个来源', root, '', providerId: 'webdav'),
+        ],
+      );
+      addTearDown(sources.dispose);
+      LibraryEntry? shown;
+      var accountOpens = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+          home: Scaffold(
+            body: SourcesScreen(
+              controller: sources,
+              phone: true,
+              onSettings: () => accountOpens++,
+              onShow: (entry) => shown = entry,
+            ),
+          ),
+        ),
+      );
+      expect(find.text('网盘'), findsOneWidget);
+      final accountButton = find.byTooltip('管理网盘账号');
+      expect(
+        find.ancestor(of: accountButton, matching: find.byType(CNGlassCapsule)),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSize(accountButton).shortestSide,
+        greaterThanOrEqualTo(44),
+      );
+      await tester.tap(accountButton);
+      expect(accountOpens, 1);
+      await tester.tap(find.text('漫画网盘'));
+      await tester.pumpAndSettle();
+      expect(find.text('根目录'), findsOneWidget);
+
+      final importFolder = find.byTooltip('导入文件夹');
+      expect(
+        tester.getSize(importFolder).shortestSide,
+        greaterThanOrEqualTo(44),
+      );
+      await tester.tap(importFolder);
+      await tester.pumpAndSettle();
+      expect(find.text('导入 2 本漫画'), findsOneWidget);
+      expect(find.textContaining('包含子文件夹'), findsOneWidget);
+      await tester.tap(find.byTooltip('取消'));
+      await tester.pumpAndSettle();
+      expect(catalog.entries, isEmpty);
+
+      await tester.tap(find.text('Folder'));
+      await tester.pumpAndSettle();
+      expect(find.text('远行 第1卷.cbz'), findsOneWidget);
+      await tester.tap(find.text('远行 第1卷.cbz'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextFormField, '卷册标题'));
+      tester.view.physicalSize = const Size(667, 375);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 230);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入书库'));
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(shown?.series.title, '远行');
+      expect(catalog.entries, hasLength(1));
+      expect(find.textContaining('已入库'), findsOneWidget);
+
+      await tester.tap(find.text('选择'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('选择 远行 第2卷.cbz'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('导入所选 1 本'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入书库'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('新增 1 本'), findsOneWidget);
+      expect(catalog.entries, hasLength(2));
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('上一级'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('切换网盘'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('第二个来源'));
+      await tester.pumpAndSettle();
+      expect(sources.selected, other.id);
+      expect(other.listed, [root]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets('directory recovery distinguishes expired access from offline', (
     tester,
   ) async {

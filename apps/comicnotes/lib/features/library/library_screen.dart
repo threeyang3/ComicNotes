@@ -2,6 +2,7 @@ import '../../app/local_error_log.dart';
 import '../../app/third_party_licenses.dart';
 import 'adaptive_library_navigation.dart';
 import 'library_window_toolbar.dart';
+import 'phone_library_navigation.dart';
 import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
 import '../folders/folder_settings.dart';
@@ -146,6 +147,7 @@ import '../reader/reader_preferences_store.dart';
 import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
@@ -198,6 +200,7 @@ class LibraryScreen extends StatefulWidget {
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
+    this.iPhone = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
@@ -233,6 +236,7 @@ class LibraryScreen extends StatefulWidget {
   final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final bool iPhone;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -260,6 +264,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late final _readerPreferences =
       widget.readerPreferences ??
       ReaderPreferencesStore(
+        defaultSplitWide: widget.iPhone,
         file: widget.documentsDirectory == null
             ? null
             : File(
@@ -545,7 +550,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _sectionManagement = false;
   bool _beforeSearchManagement = false;
   static const _manageableMediaSections = {'全部', '画集', '轻小说', '欲读清单'};
-  SettingsCategory _initialSettingsCategory = SettingsCategory.general;
+  SettingsCategory? _initialSettingsCategory;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
@@ -556,7 +561,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _seriesTable = GlobalKey<LibraryTableState<SeriesSummary>>();
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
-  bool get _listView => _appPreferences.value.libraryListView;
+  bool get _listView => !widget.iPhone && _appPreferences.value.libraryListView;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
@@ -743,7 +748,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
-      AppStartupPage.library || AppStartupPage.lastRead => '全部',
+      AppStartupPage.library ||
+      AppStartupPage.lastRead => widget.iPhone ? '媒体库' : '全部',
       AppStartupPage.search => '搜索',
       AppStartupPage.notes => '笔记',
     };
@@ -1280,7 +1286,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     if (!await _returnToLibrary('设置')) return;
-    _initialSettingsCategory = category ?? SettingsCategory.general;
+    _initialSettingsCategory = category;
     await _selectSection('设置', preferNativeSettings: false);
   }
 
@@ -1315,6 +1321,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelStartupRestore();
     if (!await _returnToLibrary('搜索')) return;
     await _selectSection('搜索');
+  }
+
+  Future<void> _openPhoneShelves() async {
+    final value = await showPhoneLibraryShelves(
+      context,
+      selected: _filter,
+      showArtbooks: _appPreferences.value.showArtbookSection,
+      showLightNovels: _appPreferences.value.showLightNovelSection,
+      shelves: _catalog.shelves,
+    );
+    if (mounted && value != null && value != _filter) {
+      await _selectSection(value);
+    }
   }
 
   Future<bool> _returnToLibrary(String destination) async {
@@ -1496,11 +1515,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
-    final touch = CNTheme.usesTouchLayout(context);
+    final phone = widget.iPhone;
+    final touch = phone || CNTheme.usesTouchLayout(context);
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final showsMedia = _showsMediaLibrary;
     final novelShelf = _filter == '轻小说';
-    final managementAction = _manageableMediaSections.contains(_filter)
+    final managementAction =
+        !phone && _manageableMediaSections.contains(_filter)
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
@@ -1537,7 +1558,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onClear: _closeSearch,
           )
         : null;
-    final LibraryPageToolsBuilder? pageTools = touch
+    final LibraryPageToolsBuilder? pageTools = phone
+        ? (actions) => PhoneLibraryTools(
+            actions: actions,
+            search: search,
+            onCloseSearch: _closeSearch,
+            onSearch: showsMedia || _filter == '阅读统计' ? null : _openSearch,
+            onShelves: _filter == '主页' || _filter == '阅读统计'
+                ? null
+                : _openPhoneShelves,
+            onStatistics: _filter == '主页' ? () => _selectSection('阅读统计') : null,
+            onImport: _filter == '阅读统计' ? null : importFiles,
+            importTooltip: importTooltip,
+            onOpenLocal: _pickLocalToOpen,
+            onImportFolder: importFolder,
+            onSources: openSources,
+          )
+        : touch
         ? (actions) => LibraryPageTools(
             collapsed: collapsed,
             onToggleSidebar: _toggleSidebar,
@@ -1565,6 +1602,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           '已下载' || '本地导入' => '文件',
           '全部' => '漫画',
           '笔记' => '笔记工作区',
+          '媒体库' when phone => '书库',
           final tag when tag.startsWith('tag:') => tag.substring(4),
           final filter => filter,
         };
@@ -1611,16 +1649,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listView: _listView,
             sort: _sort,
             coverWidth: _coverWidth,
-            onToggleView: () {
-              try {
-                _appPreferences.setLibraryListView(!_listView);
-              } catch (_) {
-                _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
-                return;
-              }
-              setState(() => _tableFilters = const []);
-              _noteLibraryAction('changeView');
-            },
+            onToggleView: phone
+                ? null
+                : () {
+                    try {
+                      _appPreferences.setLibraryListView(!_listView);
+                    } catch (_) {
+                      _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
+                      return;
+                    }
+                    setState(() => _tableFilters = const []);
+                    _noteLibraryAction('changeView');
+                  },
             onChooseColumns: _chooseListColumns,
             onSort: (value) => setState(() {
               _sort = value;
@@ -1678,7 +1718,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             (!hasTagBack && !touch && fileTabs == null && batchActions == null)
         ? null
         : Padding(
-            padding: _listView
+            padding: phone
+                ? const EdgeInsets.fromLTRB(20, 12, 20, 8)
+                : _listView
                 ? const EdgeInsets.fromLTRB(24, 12, 24, 8)
                 : const EdgeInsets.fromLTRB(32, 12, 24, 8),
             child: Column(
@@ -1764,6 +1806,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       return MediaLibraryScreen(
         key: ValueKey(viewState),
+        phone: phone,
         viewState: viewState,
         pageTools: pageTools,
         title: pageTitle,
@@ -1802,8 +1845,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
         showHeading: touch,
         desktopLayout: desktopLayout,
-        onCoverWidthChanged: _setMediaCoverWidth,
-        onToggleCardField: _toggleMediaCardField,
+        onCoverWidthChanged: phone ? null : _setMediaCoverWidth,
+        onToggleCardField: phone ? null : _toggleMediaCardField,
         opening: _opening,
       );
     }
@@ -1842,6 +1885,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
+          extendBody: phone && (_filter == '主页' || showsMedia),
+          backgroundColor: phone
+              ? switch (_filter) {
+                  '主页' => libraryHomeCanvas(CNPalette.of(context)),
+                  '设置' => CNPalette.of(context).sidebar,
+                  _ => CNPalette.of(context).canvas,
+                }
+              : null,
+          bottomNavigationBar:
+              phone && MediaQuery.viewInsetsOf(context).bottom == 0
+              ? PhoneLibraryNavigation(
+                  section: _filter == '搜索' ? _beforeSearch : _filter,
+                  showSources: openSources != null,
+                  onSelect: (value) {
+                    if (value == _filter) return;
+                    if (value == '设置') _initialSettingsCategory = null;
+                    _selectSection(value);
+                  },
+                )
+              : null,
           appBar: touch
               ? null
               : LibraryWindowToolbar(
@@ -1903,64 +1966,69 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
           body: _LibraryOpeningRow(
             includeStatusBarInset: touch,
+            includeSideInsets: phone,
             openingTitle: _openingTitle,
             onCancel: _cancelReaderOpening,
             children: [
-              ResizableSidebar(
-                collapsed: _appPreferences.value.sidebarCollapsed,
-                iconsOnly: _appPreferences.value.sidebarIconsOnly,
-                preferencesFile: widget.documentsDirectory == null
-                    ? null
-                    : File(
-                        p.join(
-                          p.dirname(widget.documentsDirectory!),
-                          'sidebar-width.txt',
+              if (!phone)
+                ResizableSidebar(
+                  collapsed: _appPreferences.value.sidebarCollapsed,
+                  iconsOnly: _appPreferences.value.sidebarIconsOnly,
+                  preferencesFile: widget.documentsDirectory == null
+                      ? null
+                      : File(
+                          p.join(
+                            p.dirname(widget.documentsDirectory!),
+                            'sidebar-width.txt',
+                          ),
                         ),
-                      ),
-                builder: (width, iconsOnly) => LibrarySidebar(
-                  width: width,
-                  iconsOnly: iconsOnly,
-                  selected: _filter,
-                  onSelected: _selectSection,
-                  showArtbookSection: _appPreferences.value.showArtbookSection,
-                  showLightNovelSection:
-                      _appPreferences.value.showLightNovelSection,
-                  shelvesExpanded: _appPreferences.value.sidebarShelvesExpanded,
-                  onToggleShelves: _toggleSidebarShelves,
-                  shelves: _catalog.shelves,
-                  shelfIcons: _appPreferences.value.shelfIcons,
-                  onChangeShelfIcon: _changeShelfIcon,
-                  onCreateShelf: () {
-                    AdaptiveLibraryNavigation.maybeOf(
-                      context,
-                    )?.controller.close();
-                    _createShelf();
-                  },
-                  onRenameShelf: (shelf) async {
-                    await renameLibraryShelf(context, _catalog, shelf);
-                    if (mounted) setState(() {});
-                  },
-                  onMoveShelf: (shelf, offset) {
-                    _catalog.moveShelf(shelf.id, offset);
-                    setState(() {});
-                  },
-                  onDeleteShelf: (shelf) {
-                    _catalog.deleteShelf(shelf.id);
-                    setState(() {
-                      if (_filter == 'shelf:${shelf.id.value}') {
-                        _filter = '全部';
-                        _sectionManagement = false;
-                        _batchSelection = null;
-                      }
-                    });
-                  },
+                  builder: (width, iconsOnly) => LibrarySidebar(
+                    width: width,
+                    iconsOnly: iconsOnly,
+                    selected: _filter,
+                    onSelected: _selectSection,
+                    showArtbookSection:
+                        _appPreferences.value.showArtbookSection,
+                    showLightNovelSection:
+                        _appPreferences.value.showLightNovelSection,
+                    shelvesExpanded:
+                        _appPreferences.value.sidebarShelvesExpanded,
+                    onToggleShelves: _toggleSidebarShelves,
+                    shelves: _catalog.shelves,
+                    shelfIcons: _appPreferences.value.shelfIcons,
+                    onChangeShelfIcon: _changeShelfIcon,
+                    onCreateShelf: () {
+                      AdaptiveLibraryNavigation.maybeOf(
+                        context,
+                      )?.controller.close();
+                      _createShelf();
+                    },
+                    onRenameShelf: (shelf) async {
+                      await renameLibraryShelf(context, _catalog, shelf);
+                      if (mounted) setState(() {});
+                    },
+                    onMoveShelf: (shelf, offset) {
+                      _catalog.moveShelf(shelf.id, offset);
+                      setState(() {});
+                    },
+                    onDeleteShelf: (shelf) {
+                      _catalog.deleteShelf(shelf.id);
+                      setState(() {
+                        if (_filter == 'shelf:${shelf.id.value}') {
+                          _filter = '全部';
+                          _sectionManagement = false;
+                          _batchSelection = null;
+                        }
+                      });
+                    },
+                  ),
                 ),
-              ),
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
+                        phone: phone,
                         showHeading: touch,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         initialCategory: _initialSettingsCategory,
                         appPreferences: _appPreferences,
                         readerPreferences: _readerPreferences,
@@ -1998,7 +2066,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               TargetPlatform.iOS,
                               TargetPlatform.windows,
                             }.contains(defaultTargetPlatform)
-                            ? () => showFileAssociations(context)
+                            ? () => showFileAssociations(context, phone: phone)
                             : null,
                         onBackup: widget.documentsDirectory == null
                             ? null
@@ -2042,11 +2110,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '主页'
                     ? LibraryHome(
+                        phone: phone,
                         showHeading: touch,
                         pageTools: pageTools,
                         series: summarizeSeries(visibleEntries),
-                        layout: _appPreferences.value.homeLayout,
-                        coverWidth: _appPreferences.value.homeCoverWidth,
+                        layout: phone
+                            ? HomeLayout.readingFocus
+                            : _appPreferences.value.homeLayout,
+                        coverWidth: phone
+                            ? 124
+                            : _appPreferences.value.homeCoverWidth,
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
                         progressStyle: _appPreferences.value.homeProgressStyle,
@@ -2061,6 +2134,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _toggleWantToRead(summary.series.id),
                         onShowLibrary: () => _selectSection('媒体库'),
                         onImport: importFiles,
+                        onBrowseSources: openSources,
                         onShowWantToRead: () => _selectSection('欲读清单'),
                         onShowReading: () => _selectSection(
                           '所有作品',
@@ -2089,11 +2163,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        phone: phone,
                         showHeading: touch,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? _openVocabulary
                             : null,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         key: _notesKey,
                         syncRevision:
                             _nutstoreNotesRevision +
@@ -2122,8 +2197,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
+                        phone: phone,
                         showHeading: touch,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         controller: widget.sources!,
                         onOnlineCatalogs:
                             OnlineCatalogService.maybeOf(_catalog) == null
@@ -2392,6 +2468,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     final shell = buildShell();
+    if (phone) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: CNPalette.of(context).dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: shell,
+      );
+    }
     if (Theme.of(context).platform != TargetPlatform.android || !touch) {
       return shell;
     }
@@ -3453,10 +3537,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
 
     _cancelReaderOpening();
-    final route = PageRouteBuilder<_SeriesReadingTarget>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, animation, secondaryAnimation) => StatefulBuilder(
+    final route = _seriesPageRoute<_SeriesReadingTarget>(
+      builder: (context) => StatefulBuilder(
         builder: (context, refresh) => ListenableBuilder(
           listenable: Listenable.merge([
             widget.preparations,
@@ -3567,6 +3649,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return SeriesDetailScreen(
+              phone: widget.iPhone,
               initialPage: initialPage,
               annotationStore: widget.annotationStore,
               annotationChanges: _seriesNotesRevision,
@@ -3954,6 +4037,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     if (mounted) setState(() {});
+  }
+
+  PageRoute<T> _seriesPageRoute<T>({required WidgetBuilder builder}) {
+    if (widget.iPhone) {
+      return CupertinoPageRoute<T>(builder: builder);
+    }
+    return PageRouteBuilder<T>(
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, _, _) => builder(context),
+    );
   }
 
   Future<void> _createShelf({
@@ -4841,6 +4935,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ReaderLauncher _readerLauncher() {
     final preparations = widget.preparations;
     return ReaderLauncher(
+      iPhone: widget.iPhone,
       lightNovels: _lightNovels,
       contentSearch: widget.contentSearch,
       preferences: _readerPreferences,
@@ -5331,7 +5426,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.fileAssociations:
         if (_useNativeSettings ||
             defaultTargetPlatform == TargetPlatform.windows) {
-          await showFileAssociations(context);
+          await showFileAssociations(context, phone: widget.iPhone);
         }
       case AgentWorkflow.agentSettings:
         await _openAgentSettings()?.call();
@@ -5483,12 +5578,14 @@ class _LibraryOpeningRow extends StatelessWidget {
     required this.onCancel,
     required this.children,
     required this.includeStatusBarInset,
+    this.includeSideInsets = false,
   });
 
   final String? openingTitle;
   final VoidCallback onCancel;
   final List<Widget> children;
   final bool includeStatusBarInset;
+  final bool includeSideInsets;
 
   @override
   Widget build(BuildContext context) {
@@ -5501,7 +5598,12 @@ class _LibraryOpeningRow extends StatelessWidget {
       ],
     );
     return includeStatusBarInset
-        ? SafeArea(bottom: false, left: false, right: false, child: workspace)
+        ? SafeArea(
+            bottom: false,
+            left: includeSideInsets,
+            right: includeSideInsets,
+            child: workspace,
+          )
         : workspace;
   }
 }

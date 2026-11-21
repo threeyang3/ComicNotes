@@ -73,7 +73,7 @@ class CloudAccountDraft {
       ? '请确认登录同一个夸克账号，并输入这条来源的连接密码。旧来源尚未设置密码时，可在原设备设置。漫笺会核对夸克返回的昵称。'
       : reconnect != null
       ? '只有核验为原账号才能恢复连接。'
-      : '要在 Mac 与 iPad 间接续，请在两台设备选择同一个坚果云同步目录，并分别登录同一夸克账号。建议设置连接密码；夸克未返回稳定账号标识时，另一台设备需要用原昵称和连接密码认领来源。未设置密码的旧来源需先在原设备设置后同步。';
+      : '要跨设备接续，请在各设备选择同一个坚果云同步目录，并登录同一个夸克账号。建议设置连接密码；夸克未返回稳定账号标识时，其他设备需要用原昵称和连接密码认领来源。未设置密码的旧来源需先在原设备设置后同步。';
   String get help => switch (kind) {
     CloudSourceKind.nutstore => '在坚果云网页「账户信息 → 安全选项 → 第三方应用管理」生成应用密码。使用注册邮箱登录。',
     CloudSourceKind.webDav => '填写服务提供的 HTTPS 目录地址。漫笺只读取此目录及其子目录。',
@@ -340,10 +340,12 @@ class CloudAccountForm extends StatefulWidget {
     required this.kind,
     required this.model,
     this.reconnectSource,
+    this.phone = false,
   });
   final CloudSourceKind kind;
   final CloudAccounts model;
   final SourceId? reconnectSource;
+  final bool phone;
 
   @override
   State<CloudAccountForm> createState() => _CloudAccountFormState();
@@ -358,12 +360,14 @@ class CloudAccountCard extends StatelessWidget {
     required this.status,
     this.avatar,
     required this.actions,
+    this.phone = false,
   });
 
   final String providerId, name, status;
   final String? subtitle;
   final Uri? avatar;
   final List<Widget> actions;
+  final bool phone;
 
   @override
   Widget build(BuildContext context) {
@@ -405,11 +409,16 @@ class CloudAccountCard extends StatelessWidget {
     final controls = Wrap(spacing: 4, children: actions);
     return Container(
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        borderRadius: CNRadius.control,
-        border: Border.all(color: palette.separator),
+        color: phone
+            ? palette.surfaceElevated
+            : theme.colorScheme.surfaceContainerLow,
+        borderRadius: phone ? BorderRadius.circular(16) : CNRadius.control,
+        border: Border.all(color: palette.separator, width: phone ? .5 : 1),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: EdgeInsets.symmetric(
+        horizontal: phone ? 14 : 12,
+        vertical: phone ? 12 : 8,
+      ),
       child: LayoutBuilder(
         builder: (context, constraints) =>
             constraints.maxWidth >= 440 &&
@@ -449,6 +458,14 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
       id: TextEditingController(text: id == 'clientId' ? _builtInClientId : ''),
   };
   String? _copiedCode;
+
+  Widget _phoneSymbol(
+    String symbol,
+    IconData phoneIcon,
+    IconData regularIcon,
+  ) => widget.phone
+      ? CNSystemSymbol(symbol, fallback: phoneIcon, size: 16)
+      : Icon(regularIcon, size: 16);
 
   @override
   void dispose() {
@@ -578,12 +595,17 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                 name: row.displayName,
                 subtitle: _draft.subtitle(row),
                 status: model.rowStatus(row),
+                phone: widget.phone,
                 actions: [
                   TextButton.icon(
                     onPressed: model.busy || !_draft.canAuthorize(model)
                         ? null
                         : () => _edit(row),
-                    icon: const Icon(Icons.refresh, size: 16),
+                    icon: _phoneSymbol(
+                      'arrow.clockwise',
+                      CupertinoIcons.arrow_clockwise,
+                      Icons.refresh,
+                    ),
                     label: Text(_draft.reconnectLabel(row)),
                   ),
                   if (model.needsKeychainAccess(row))
@@ -591,7 +613,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       onPressed: model.busy
                           ? null
                           : () => model.allowKeychainAccess(row),
-                      icon: const Icon(Icons.key, size: 16),
+                      icon: _phoneSymbol('key', CupertinoIcons.lock, Icons.key),
                       label: Text(model.keychainRecoveryLabel),
                     ),
                   if (_draft.canDisconnect(row))
@@ -599,7 +621,11 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       onPressed: model.busy
                           ? null
                           : () => model.disconnect(row.id),
-                      icon: const Icon(Icons.link_off, size: 16),
+                      icon: _phoneSymbol(
+                        'xmark.circle',
+                        CupertinoIcons.xmark_circle,
+                        Icons.link_off,
+                      ),
                       label: const Text('断开连接'),
                     ),
                 ],
@@ -613,7 +639,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                 onPressed: model.busy || !_draft.canAuthorize(model)
                     ? null
                     : () => _edit(null),
-                icon: const Icon(Icons.add, size: 16),
+                icon: _phoneSymbol('plus', CupertinoIcons.plus, Icons.add),
                 label: const Text('添加账号'),
               ),
             ),

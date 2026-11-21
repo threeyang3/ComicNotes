@@ -5,6 +5,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart'
+    show ReaderPhoneToolbar;
 import 'package:comicnotes_translation/comicnotes_translation.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -92,7 +94,16 @@ class EpubReaderScreen extends StatefulWidget {
   State<EpubReaderScreen> createState() => _EpubReaderScreenState();
 }
 
-enum _EpubPanel { contents, bookmarks, notes, settings }
+enum _EpubPanel {
+  contents('目录', CupertinoIcons.list_bullet, 'list.bullet'),
+  bookmarks('书签', CupertinoIcons.bookmark, 'bookmark'),
+  notes('文字笔记', CupertinoIcons.pencil_ellipsis_rectangle, 'note.text'),
+  settings('文字与排版', CupertinoIcons.textformat_size, 'textformat.size');
+
+  const _EpubPanel(this.label, this.icon, this.symbol);
+  final String label, symbol;
+  final IconData icon;
+}
 
 class _EpubReaderScreenState extends State<EpubReaderScreen>
     with WidgetsBindingObserver {
@@ -477,39 +488,97 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     }
   }
 
-  PreferredSizeWidget _toolbar() {
+  Widget _panelButton(
+    _EpubPanel panel, {
+    ButtonStyle? style,
+    bool phone = false,
+  }) => IconButton(
+    tooltip: panel.label,
+    style: style,
+    isSelected: _panel == panel,
+    onPressed: _busy ? null : () => _togglePanel(panel),
+    icon: phone
+        ? CNSystemSymbol(panel.symbol, fallback: panel.icon, size: 17)
+        : Icon(panel.icon, size: panel == _EpubPanel.settings ? 20 : 19),
+  );
+
+  Widget _phoneMenu() => CNPopupMenuButton<VoidCallback>(
+    tooltip: '更多阅读操作',
+    icon: const CNSystemSymbol(
+      'ellipsis',
+      fallback: CupertinoIcons.ellipsis,
+      size: 17,
+    ),
+    padding: EdgeInsets.zero,
+    enabled: !_busy,
+    onSelected: (action) {
+      if (!_busy) action();
+    },
+    itemBuilder: (_) => [
+      for (final panel in [
+        _EpubPanel.bookmarks,
+        if (_notesEnabled) _EpubPanel.notes,
+      ])
+        PopupMenuItem(
+          value: () => _togglePanel(panel),
+          child: Text(panel.label),
+        ),
+      if (widget.onChooseVolume != null ||
+          widget.onPreviousVolume != null ||
+          widget.onNextVolume != null)
+        const PopupMenuDivider(height: 8),
+      if (widget.onChooseVolume case final choose?)
+        PopupMenuItem(
+          value: () => _switchVolume(choose),
+          child: const Text('选择卷册…'),
+        ),
+      if (widget.onPreviousVolume case final previous?)
+        PopupMenuItem(
+          value: () => _switchVolume(previous),
+          child: const Text('上一卷'),
+        ),
+      if (widget.onNextVolume case final next?)
+        PopupMenuItem(
+          value: () => _switchVolume(next),
+          child: const Text('下一卷'),
+        ),
+    ],
+  );
+
+  PreferredSizeWidget _toolbar({required bool phone}) {
+    if (phone) {
+      final panel = _panel;
+      final palette = CNPalette.of(context);
+      return ReaderPhoneToolbar(
+        height: (MediaQuery.textScalerOf(context).scale(20) + 8).clamp(
+          52.0,
+          double.infinity,
+        ),
+        backgroundColor: palette.surfaceElevated,
+        glass: ModalRoute.isCurrentOf(context) != false,
+        title: Text(
+          panel?.label ?? _bookTitle,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        onBack: _handleEscape,
+        actions: panel != null
+            ? const []
+            : [
+                _panelButton(_EpubPanel.contents, phone: true),
+                _panelButton(_EpubPanel.settings, phone: true),
+                _phoneMenu(),
+              ],
+      );
+    }
     final compact = CNCompactWindowToolbar.available;
     final style = compact ? CNCompactWindowToolbar.buttonStyle(context) : null;
     final actions = [
-      IconButton(
-        tooltip: '目录',
-        style: style,
-        isSelected: _panel == _EpubPanel.contents,
-        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.contents),
-        icon: const Icon(CupertinoIcons.list_bullet, size: 19),
-      ),
-      IconButton(
-        tooltip: '书签',
-        style: style,
-        isSelected: _panel == _EpubPanel.bookmarks,
-        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.bookmarks),
-        icon: const Icon(CupertinoIcons.bookmark, size: 19),
-      ),
-      IconButton(
-        tooltip: '文字与排版',
-        style: style,
-        isSelected: _panel == _EpubPanel.settings,
-        onPressed: _busy ? null : () => _togglePanel(_EpubPanel.settings),
-        icon: const Icon(CupertinoIcons.textformat_size, size: 20),
-      ),
-      if (_notesEnabled)
-        IconButton(
-          tooltip: '文字笔记',
-          style: style,
-          isSelected: _panel == _EpubPanel.notes,
-          onPressed: _busy ? null : () => _togglePanel(_EpubPanel.notes),
-          icon: const Icon(CupertinoIcons.pencil_ellipsis_rectangle, size: 19),
-        ),
+      _panelButton(_EpubPanel.contents, style: style),
+      _panelButton(_EpubPanel.bookmarks, style: style),
+      _panelButton(_EpubPanel.settings, style: style),
+      if (_notesEnabled) _panelButton(_EpubPanel.notes, style: style),
       if (widget.onChooseVolume != null)
         IconButton(
           tooltip: '选择卷册',
@@ -607,7 +676,20 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     );
   }
 
-  Widget _footer() {
+  Widget _pageArrow({required bool phone, required bool pointsRight}) {
+    final glyph = pointsRight
+        ? CupertinoIcons.chevron_right
+        : CupertinoIcons.chevron_left;
+    return phone
+        ? CNSystemSymbol(
+            pointsRight ? 'chevron.right' : 'chevron.left',
+            fallback: glyph,
+            size: 15,
+          )
+        : Icon(glyph, size: 18);
+  }
+
+  Widget _footer({required bool phone}) {
     final chapters = _publication.spine.where((item) => item.linear).toList();
     final chapter = chapters.indexOf(_publication.spine[_spineIndex]);
     final position = chapter < 0
@@ -617,141 +699,194 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     final page = location == null
         ? ''
         : ' · 本章 ${location.page} / ${location.pageCount}';
+    final rightToLeft = phone && _publication.rightToLeft;
+    final style = phone
+        ? IconButton.styleFrom(
+            fixedSize: const Size.square(44),
+            visualDensity: VisualDensity.standard,
+            padding: EdgeInsets.zero,
+            shape: const CircleBorder(),
+          )
+        : null;
+    final previous = IconButton(
+      tooltip: '上一页',
+      onPressed: !_ready || _busy || location?.atStart == true
+          ? null
+          : () => _turn(false),
+      style: style,
+      icon: _pageArrow(phone: phone, pointsRight: rightToLeft),
+    );
+    final next = location?.atEnd == true && widget.onNextVolume != null
+        ? TextButton(
+            onPressed: _busy ? null : () => _switchVolume(widget.onNextVolume),
+            child: const Text('下一卷'),
+          )
+        : IconButton(
+            tooltip: '下一页',
+            onPressed: !_ready || _busy || location?.atEnd == true
+                ? null
+                : () => _turn(true),
+            style: style,
+            icon: _pageArrow(phone: phone, pointsRight: !rightToLeft),
+          );
+    final controls = Row(
+      children: [
+        rightToLeft ? next : previous,
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _chapterTitle,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '$position$page',
+                maxLines: phone ? 1 : null,
+                overflow: phone ? TextOverflow.ellipsis : null,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+        ),
+        rightToLeft ? previous : next,
+      ],
+    );
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        child: Row(
-          children: [
-            IconButton(
-              tooltip: '上一页',
-              onPressed: !_ready || _busy || location?.atStart == true
-                  ? null
-                  : () => _turn(false),
-              icon: const Icon(CupertinoIcons.chevron_left, size: 18),
-            ),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    _chapterTitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$position$page',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-              ),
-            ),
-            if (location?.atEnd == true && widget.onNextVolume != null)
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => _switchVolume(widget.onNextVolume),
-                child: const Text('下一卷'),
-              )
-            else
-              IconButton(
-                tooltip: '下一页',
-                onPressed: !_ready || _busy || location?.atEnd == true
-                    ? null
-                    : () => _turn(true),
-                icon: const Icon(CupertinoIcons.chevron_right, size: 18),
-              ),
-          ],
+        padding: EdgeInsets.symmetric(
+          horizontal: phone ? 16 : 12,
+          vertical: phone ? 4 : 7,
         ),
+        child: phone
+            ? CNGlassCapsule(
+                enabled:
+                    _panel == null && ModalRoute.isCurrentOf(context) != false,
+                child: controls,
+              )
+            : controls,
       ),
     );
   }
 
+  Widget _readingBody({required bool phone}) => Column(
+    children: [
+      if ((_notesEnabled || _studyActive) && _selection != null)
+        _selectionActions(),
+      if (_lookupOnly)
+        MaterialBanner(
+          content: const Text('正在查阅，未更新阅读进度'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                setState(() => _lookupOnly = false);
+                widget.onContinueReading?.call();
+                _flushPosition();
+              },
+              child: const Text('继续阅读'),
+            ),
+          ],
+        ),
+      if (widget.volumeLoadingLabel case final label?)
+        ListTile(
+          dense: true,
+          leading: const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          title: Text(label),
+          trailing: TextButton(
+            onPressed: widget.onCancelVolume,
+            child: const Text('取消'),
+          ),
+        ),
+      Expanded(
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            if (phone) return _surface(visible: _panel == null);
+            final narrow = bounds.maxWidth < 740;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  // Keep the native view alive while a narrow reader
+                  // shows a panel, avoiding a second chapter download.
+                  child: IndexedStack(
+                    index: narrow && _panel != null ? 1 : 0,
+                    sizing: StackFit.expand,
+                    children: [
+                      _surface(visible: !narrow || _panel == null),
+                      if (narrow && _panel != null) _sidePanel(),
+                    ],
+                  ),
+                ),
+                if (!narrow && _panel != null) ...[
+                  const VerticalDivider(width: 1),
+                  SizedBox(width: 300, child: _sidePanel()),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+      if (!phone) const Divider(height: 1),
+      _footer(phone: phone),
+    ],
+  );
+
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: _allowPop,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) unawaited(_leave());
-    },
-    child: CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-            _turn(!_publication.rightToLeft),
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-            _turn(_publication.rightToLeft),
-        const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+  Widget build(BuildContext context) {
+    final phone =
+        Theme.of(context).platform == TargetPlatform.iOS &&
+        MediaQuery.sizeOf(context).shortestSide < 600;
+    final reader = _readingBody(phone: phone);
+    return PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (phone) {
+          _handleEscape();
+        } else {
+          unawaited(_leave());
+        }
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          appBar: _toolbar(),
-          body: Column(
-            children: [
-              if ((_notesEnabled || _studyActive) && _selection != null)
-                _selectionActions(),
-              if (_lookupOnly)
-                MaterialBanner(
-                  content: const Text('正在查阅，未更新阅读进度'),
-                  actions: [
-                    TextButton(
-                      onPressed: () {
-                        setState(() => _lookupOnly = false);
-                        widget.onContinueReading?.call();
-                        _flushPosition();
-                      },
-                      child: const Text('继续阅读'),
-                    ),
-                  ],
-                ),
-              if (widget.volumeLoadingLabel case final label?)
-                ListTile(
-                  dense: true,
-                  leading: const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  title: Text(label),
-                  trailing: TextButton(
-                    onPressed: widget.onCancelVolume,
-                    child: const Text('取消'),
-                  ),
-                ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, bounds) {
-                    final narrow = bounds.maxWidth < 740;
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _turn(!_publication.rightToLeft),
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _turn(_publication.rightToLeft),
+          const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            appBar: _toolbar(phone: phone),
+            body: phone
+                ? SafeArea(
+                    top: false,
+                    bottom: false,
+                    child: IndexedStack(
+                      index: _panel == null ? 0 : 1,
+                      sizing: StackFit.expand,
                       children: [
-                        Expanded(
-                          // Keep the native view alive while a narrow reader
-                          // shows a panel, avoiding a second chapter download.
-                          child: IndexedStack(
-                            index: narrow && _panel != null ? 1 : 0,
-                            sizing: StackFit.expand,
-                            children: [
-                              _surface(visible: !narrow || _panel == null),
-                              if (narrow && _panel != null) _sidePanel(),
-                            ],
+                        reader,
+                        if (_panel != null)
+                          SafeArea(
+                            top: false,
+                            child: _sidePanel(showHeading: false),
                           ),
-                        ),
-                        if (!narrow && _panel != null) ...[
-                          const VerticalDivider(width: 1),
-                          SizedBox(width: 300, child: _sidePanel()),
-                        ],
                       ],
-                    );
-                  },
-                ),
-              ),
-              const Divider(height: 1),
-              _footer(),
-            ],
+                    ),
+                  )
+                : reader,
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }

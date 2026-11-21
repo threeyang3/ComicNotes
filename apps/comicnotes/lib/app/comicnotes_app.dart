@@ -71,6 +71,7 @@ class ComicNotesApp extends StatefulWidget {
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
+    this.iPhone = false,
     this.androidTablet = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -105,6 +106,7 @@ class ComicNotesApp extends StatefulWidget {
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final bool iPhone;
   final bool androidTablet;
 
   @override
@@ -119,10 +121,16 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   late final _appPreferences =
       widget.appPreferences ??
-      AppPreferencesStore(file: _preferenceFile('app-preferences.json'));
+      AppPreferencesStore(
+        file: _preferenceFile('app-preferences.json'),
+        defaultLiquidGlass: widget.iPhone,
+      );
   late final _readerPreferences =
       widget.readerPreferences ??
-      ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
+      ReaderPreferencesStore(
+        file: _preferenceFile('reader-preferences.json'),
+        defaultSplitWide: widget.iPhone,
+      );
   late final _translationSettings = TranslationSettingsStore.forPreferencesFile(
     _readerPreferences.file,
   );
@@ -287,14 +295,16 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           ),
         ),
         home: Builder(
-          builder: (context) => AdaptiveLibraryFrame(
-            child: LibraryScreen(
+          builder: (context) {
+            final workspace = LibraryScreen(
+              iPhone: widget.iPhone,
               onAccounts: widget.accounts == null
                   ? null
                   : () => showAccountPanel(
                       context,
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
+                      phone: widget.iPhone,
                     ),
               onSettingsAccounts: widget.accounts == null
                   ? null
@@ -303,6 +313,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       parentSettings: true,
+                      phone: widget.iPhone,
                     ),
               onReconnectSource: widget.accounts == null
                   ? null
@@ -311,6 +322,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       reconnectSource: sourceId,
+                      phone: widget.iPhone,
                     ),
               catalog: widget.catalog,
               annotationStore: widget.annotationStore,
@@ -344,8 +356,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               agentSettings: widget.agentSettings,
               agentResourceLinks: widget.agentResourceLinks,
               buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
-            ),
-          ),
+            );
+            return widget.iPhone
+                ? workspace
+                : AdaptiveLibraryFrame(child: workspace);
+          },
         ),
       ),
     ),

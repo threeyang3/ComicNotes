@@ -94,6 +94,7 @@ class NotesGallery extends StatefulWidget {
     this.syncRevision = 0,
     this.pageTools,
     this.showHeading = true,
+    this.phone = false,
     this.onOpenVocabulary,
   });
   final LibraryCatalog catalog;
@@ -105,6 +106,7 @@ class NotesGallery extends StatefulWidget {
   final int syncRevision;
   final Widget Function(List<Widget> actions)? pageTools;
   final bool showHeading;
+  final bool phone;
 
   /// Optional reading aid, reached through the existing management menu.
   final Future<void> Function()? onOpenVocabulary;
@@ -2730,7 +2732,15 @@ class NotesGalleryState extends State<NotesGallery> {
           ],
         ],
       ],
-      icon: compact ? const Icon(CupertinoIcons.bookmark, size: 16) : null,
+      icon: widget.phone
+          ? const CNSystemSymbol(
+              'bookmark',
+              fallback: CupertinoIcons.bookmark,
+              size: 22,
+            )
+          : compact
+          ? const Icon(CupertinoIcons.bookmark, size: 16)
+          : null,
       child: compact
           ? null
           : IconTheme.merge(
@@ -2937,6 +2947,12 @@ class NotesGalleryState extends State<NotesGallery> {
           !_trash && !_exporting && !_maintaining && !_publishing && count > 0,
       icon: inSelection
           ? null
+          : widget.phone
+          ? const CNSystemSymbol(
+              'square.and.arrow.up',
+              fallback: CupertinoIcons.square_arrow_up,
+              size: 22,
+            )
           : const Icon(CupertinoIcons.square_arrow_up, size: 17),
       onSelected: _export,
       itemBuilder: (_) => [
@@ -2986,13 +3002,25 @@ class NotesGalleryState extends State<NotesGallery> {
           tooltip: '选择笔记',
           style: style,
           onPressed: _beginSelection,
-          icon: const Icon(CupertinoIcons.checkmark_circle, size: 17),
+          icon: widget.phone
+              ? const CNSystemSymbol(
+                  'checkmark.circle',
+                  fallback: CupertinoIcons.checkmark_circle,
+                  size: 22,
+                )
+              : const Icon(CupertinoIcons.checkmark_circle, size: 17),
         ),
       IconButton(
         key: const ValueKey('notes-view-menu'),
         tooltip: '显示',
         style: style,
-        icon: NoteLayoutGlyph(layout: _preferences.value.noteGalleryLayout),
+        icon: widget.phone
+            ? const CNSystemSymbol(
+                'rectangle.grid.2x2',
+                fallback: CupertinoIcons.rectangle_grid_2x2,
+                size: 22,
+              )
+            : NoteLayoutGlyph(layout: _preferences.value.noteGalleryLayout),
         onPressed: _showDisplay,
       ),
       IconButton(
@@ -3003,14 +3031,20 @@ class NotesGalleryState extends State<NotesGallery> {
             ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
             : _showFilters,
         isSelected: wideFilters && _wideFiltersOpen,
-        icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
+        icon: widget.phone
+            ? const CNSystemSymbol(
+                'slider.horizontal.3',
+                fallback: CupertinoIcons.slider_horizontal_3,
+                size: 22,
+              )
+            : const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
         selectedIcon: Icon(
           CupertinoIcons.slider_horizontal_3,
           color: palette.accent,
           size: 17,
         ),
       ),
-      if (widget.pageTools == null)
+      if (widget.pageTools == null && !widget.phone)
         Container(
           width: 1,
           height: 16,
@@ -3021,17 +3055,31 @@ class NotesGalleryState extends State<NotesGallery> {
         tooltip: _trash ? '返回笔记' : '回收站',
         style: style,
         onPressed: _toggleTrash,
-        icon: Icon(
-          _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
-          size: 17,
-        ),
+        icon: widget.phone
+            ? CNSystemSymbol(
+                _trash ? 'chevron.left' : 'trash',
+                fallback: _trash
+                    ? CupertinoIcons.arrow_left
+                    : CupertinoIcons.trash,
+                size: 22,
+              )
+            : Icon(
+                _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
+                size: 17,
+              ),
       ),
       if (!_trash && !_selectionMode) _exportMenu(style: style),
       CNPopupMenuButton<_Maintenance>(
         tooltip: _trash ? '回收站管理' : '笔记管理',
         style: style,
         enabled: !_maintaining && !_exporting,
-        icon: const Icon(CupertinoIcons.ellipsis, size: 17),
+        icon: widget.phone
+            ? const CNSystemSymbol(
+                'ellipsis',
+                fallback: CupertinoIcons.ellipsis,
+                size: 22,
+              )
+            : const Icon(CupertinoIcons.ellipsis, size: 17),
         onSelected: _maintain,
         itemBuilder: (_) => _trash
             ? const [
@@ -3076,12 +3124,19 @@ class NotesGalleryState extends State<NotesGallery> {
     // The combined iPad buttons need more room alongside the notes search.
     final inlineActions = width >= (buildTools == null ? 512 : 720);
     final wideFilters = width >= 800;
-    final style = buildTools == null
+    final style = widget.phone
+        ? LibraryPageTools.buttonStyle(context)
+        : buildTools == null
         ? CNCompactWindowToolbar.buttonStyle(context)
         : LibraryPageTools.buttonStyle(context);
     final actions = _workspaceActions(wideFilters: wideFilters, style: style);
     const actionsKey = ValueKey('notes-workspace-actions');
-    final controls = buildTools == null
+    final controls = widget.phone
+        ? CNGlassCapsule(
+            key: actionsKey,
+            child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+          )
+        : buildTools == null
         ? CNMacControlGroup(
             liveGlass: inlineActions,
             child: Row(
@@ -3102,7 +3157,9 @@ class NotesGalleryState extends State<NotesGallery> {
           );
     return Padding(
       key: const ValueKey('notes-workspace-header'),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      padding: widget.phone
+          ? const EdgeInsets.fromLTRB(20, 10, 20, 10)
+          : const EdgeInsets.fromLTRB(16, 12, 16, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3118,13 +3175,17 @@ class NotesGalleryState extends State<NotesGallery> {
                       Semantics(
                         header: true,
                         child: Text(
-                          _trash ? '笔记回收站' : '笔记工作区',
+                          _trash
+                              ? '笔记回收站'
+                              : widget.phone
+                              ? '笔记'
+                              : '笔记工作区',
                           key: const ValueKey('notes-workspace-title'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.titleLarge!
                               .copyWith(
-                                fontSize: 18,
+                                fontSize: widget.phone ? 34 : 18,
                                 height: 1.25,
                                 letterSpacing: 0,
                                 fontWeight: FontWeight.w700,
@@ -3147,7 +3208,12 @@ class NotesGalleryState extends State<NotesGallery> {
               ),
               if (!_trash && buildTools == null) ...[
                 const SizedBox(width: 8),
-                _savedViewMenu(compact: width < 480),
+                if (widget.phone)
+                  CNGlassCapsule(
+                    child: _savedViewMenu(compact: true, style: style),
+                  )
+                else
+                  _savedViewMenu(compact: width < 480),
               ],
             ],
           ),

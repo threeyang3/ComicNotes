@@ -54,6 +54,7 @@ import 'volume_display_name.dart';
 import 'series_volume_row.dart';
 
 class SeriesDetailScreen extends StatelessWidget {
+  final bool phone;
   final ComicDiscovery? discovery;
   final Widget? relatedLinks;
   final Widget? personalActivity;
@@ -72,6 +73,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   const SeriesDetailScreen({
     super.key,
+    this.phone = false,
     this.onBrowseAuthor,
     required this.openMetadataDocument,
     required this.loadMetadata,
@@ -381,7 +383,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final compactToolbar = CNCompactWindowToolbar.available;
     final mac = usesDesktopLibraryChrome(context);
     final iPad = CNTheme.usesTouchLayout(context);
-    final iPadWorkspace = iPad && cinematic;
+    final iPadWorkspace = iPad && cinematic && !phone;
     final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
     final adaptiveGalleryCaption =
         !iPad && volumeCaptionLayout == SeriesVolumeCaptionLayout.adaptive;
@@ -400,12 +402,19 @@ class SeriesDetailScreen extends StatelessWidget {
       PopupMenuItemBuilder<LibraryMenuCommand> items, {
       bool iconOnly = false,
     }) {
-      final labeled = showLabels && !iconOnly;
-      final glyph = Icon(
-        icon,
-        size: iPad ? 18 : 16,
-        color: palette.textSecondary,
-      );
+      final labeled = showLabels && !iconOnly && !phone;
+      final glyph = phone
+          ? CNSystemSymbol(
+              switch (icon) {
+                CupertinoIcons.info_circle => 'info.circle',
+                CupertinoIcons.link => 'link',
+                _ => 'ellipsis',
+              },
+              fallback: icon,
+              size: 23,
+              color: palette.textPrimary,
+            )
+          : Icon(icon, size: iPad ? 18 : 16, color: palette.textSecondary);
       return CNPopupMenuButton<LibraryMenuCommand>(
         tooltip: label,
         icon: labeled ? null : glyph,
@@ -439,30 +448,33 @@ class SeriesDetailScreen extends StatelessWidget {
       );
     }
 
+    Widget? readingSynopsis() {
+      final description = summary.series.description?.trim() ?? '';
+      if (description.isEmpty ||
+          appPreferences.value.seriesDescriptionPosition ==
+              SeriesInfoPosition.hidden) {
+        return null;
+      }
+      return SeriesSynopsis(
+        description: description,
+        previewLines: phone ? 3 : 4,
+        showTitle: false,
+      );
+    }
+
     Widget detailHeader(
       BuildContext context, {
       required bool cinematic,
       required bool compact,
     }) {
       final headerSummary = cinematic ? readingSummary : primarySummary;
-      final description = summary.series.description?.trim() ?? '';
-      final showSynopsis =
-          description.isNotEmpty &&
-          appPreferences.value.seriesDescriptionPosition !=
-              SeriesInfoPosition.hidden;
       return SeriesDetailHeader(
-        headlineSize: cinematic ? (compact ? 26 : 30) : null,
+        headlineSize: cinematic ? (compact && !phone ? 26 : 30) : null,
         metadataSummary: cinematic
             ? _readingMetadata(context, readingSummary, primarySection)
             : null,
         iconOnlySecondaryActions: cinematic,
-        synopsis: cinematic && showSynopsis
-            ? SeriesSynopsis(
-                description: description,
-                previewLines: 4,
-                showTitle: false,
-              )
-            : null,
+        synopsis: cinematic && !phone ? readingSynopsis() : null,
         readingContext: cinematic
             ? _lastRead(context, readingSummary, edition: readingEdition)
             : null,
@@ -490,46 +502,82 @@ class SeriesDetailScreen extends StatelessWidget {
           covers: covers,
           coverRefresh: coverRefresh,
           header: header,
+          synopsis: phone ? readingSynopsis() : null,
+          showArtwork: !phone,
           cachedOnly: cachedOnly,
           trailingInset: iPadWorkspace ? 44 + CNSpace.xs : 0,
         );
+
+    double artworkOpening(
+      Size viewport,
+      SeriesBackgroundSelection? selection, {
+      Uint8List? bytes,
+    }) {
+      if (!phone) return 0;
+      return switch (selection?.mode) {
+        SeriesBackgroundMode.gradient => 0,
+        SeriesBackgroundMode.image =>
+          selection?.uri != null || bytes != null
+              ? math.min(
+                  132,
+                  math.min(viewport.width * .30, viewport.height * .24),
+                )
+              : 0,
+        _ =>
+          readingArtworkSummary.publications.isEmpty
+              ? 0
+              : math.min(
+                  48,
+                  math.min(viewport.width * .12, viewport.height * .13),
+                ),
+      };
+    }
 
     Widget readingPage(
       SeriesBackgroundSelection? selection,
       Widget child, {
       Uint8List? bytes,
       bool cachedOnly = false,
+      double opening = 0,
+      ScrollController? scrollController,
     }) => SeriesReadingBackdrop(
       summary: readingArtworkSummary,
       covers: covers,
       coverRefresh: coverRefresh,
       backgroundSelection: selection,
       backgroundBytes: bytes,
+      phone: phone,
       cachedOnly: cachedOnly,
+      artworkOpening: opening,
+      scrollController: scrollController,
       child: child,
     );
 
-    buildBackgroundPreview = (viewport) =>
-        (previewContext, selection, bytes) => SizedBox.fromSize(
-          size: viewport,
-          child: readingPage(
-            selection,
-            SingleChildScrollView(
-              primary: false,
-              physics: const NeverScrollableScrollPhysics(),
-              child: readingHero(
-                detailHeader(
-                  previewContext,
-                  cinematic: true,
-                  compact: viewport.width < 650,
-                ),
-                cachedOnly: true,
+    buildBackgroundPreview = (viewport) => (previewContext, selection, bytes) {
+      final opening = artworkOpening(viewport, selection, bytes: bytes);
+      return SizedBox.fromSize(
+        size: viewport,
+        child: readingPage(
+          selection,
+          SingleChildScrollView(
+            primary: false,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.only(top: opening),
+            child: readingHero(
+              detailHeader(
+                previewContext,
+                cinematic: true,
+                compact: viewport.width < 650,
               ),
+              cachedOnly: true,
             ),
-            bytes: bytes,
-            cachedOnly: true,
           ),
-        );
+          bytes: bytes,
+          cachedOnly: true,
+          opening: opening,
+        ),
+      );
+    };
 
     final actions = cinematic
         ? [
@@ -996,10 +1044,23 @@ class SeriesDetailScreen extends StatelessWidget {
           if (cinematic) {
             return _SeriesDetailScrollView(
               builder: (scrollController) {
+                final viewportSize = constraints.biggest;
+                Widget openingSpacer(SeriesBackgroundSelection? selection) =>
+                    SizedBox(height: artworkOpening(viewportSize, selection));
                 final scroll = CustomScrollView(
                   key: const PageStorageKey('series-reading-scroll'),
                   controller: scrollController,
                   slivers: [
+                    if (phone)
+                      SliverToBoxAdapter(
+                        child: background == null
+                            ? openingSpacer(null)
+                            : ValueListenableBuilder<SeriesBackgroundSelection>(
+                                valueListenable: background!,
+                                builder: (_, selection, _) =>
+                                    openingSpacer(selection),
+                              ),
+                      ),
                     SliverToBoxAdapter(child: readingHero(headerContent)),
                     SliverPadding(
                       padding: EdgeInsets.fromLTRB(
@@ -1032,13 +1093,22 @@ class SeriesDetailScreen extends StatelessWidget {
                           ),
                         ],
                       );
+                Widget backdrop(
+                  SeriesBackgroundSelection? selection,
+                  Widget foreground,
+                ) => readingPage(
+                  selection,
+                  foreground,
+                  opening: artworkOpening(viewportSize, selection),
+                  scrollController: phone ? scrollController : null,
+                );
                 return background == null
-                    ? readingPage(null, viewport)
+                    ? backdrop(null, viewport)
                     : ValueListenableBuilder<SeriesBackgroundSelection>(
                         valueListenable: background!,
                         child: viewport,
                         builder: (_, selection, child) =>
-                            readingPage(selection, child!),
+                            backdrop(selection, child!),
                       );
               },
             );
@@ -1183,8 +1253,10 @@ class SeriesDetailScreen extends StatelessWidget {
     return Scaffold(
       primary: !compactToolbar,
       extendBodyBehindAppBar: !cinematic && !iPad && (!mac || !compactToolbar),
-      appBar: iPadWorkspace
+      appBar: iPadWorkspace || (cinematic && phone)
           ? null
+          : phone
+          ? _phoneToolbar(context, palette, actions)
           : compactToolbar
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
@@ -1216,10 +1288,14 @@ class SeriesDetailScreen extends StatelessWidget {
             ),
       body: cinematic
           ? SafeArea(
-              top: iPadWorkspace,
-              bottom: false,
+              top: iPadWorkspace || phone,
+              bottom: phone,
               child: SeriesWorkspaceShell(
                 key: ValueKey(summary.series.id),
+                phoneTitle: phone ? summary.series.title : null,
+                phoneTrailing: phone
+                    ? CNGlassCapsule(child: actions.single)
+                    : null,
                 initialPage: initialPage,
                 backButton: iPadWorkspace
                     ? IconButton(
@@ -1342,6 +1418,72 @@ class SeriesDetailScreen extends StatelessWidget {
           : volumePage(readingHome: false, workspace: false),
     );
   }
+
+  PreferredSizeWidget _phoneToolbar(
+    BuildContext context,
+    CNPalette palette,
+    List<Widget> actions,
+  ) => PreferredSize(
+    preferredSize: const Size.fromHeight(60),
+    child: AnnotatedRegion<SystemUiOverlayStyle>(
+      value: palette.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: Material(
+        color: palette.canvas,
+        child: SafeArea(
+          bottom: false,
+          child: SizedBox(
+            height: 60,
+            child: Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [
+                PositionedDirectional(
+                  start: 16,
+                  child: CNGlassCapsule(
+                    child: IconButton(
+                      tooltip: '返回',
+                      onPressed: () => Navigator.maybePop(context),
+                      style: seriesVolumeTouchStyle(context),
+                      icon: const CNSystemSymbol(
+                        'chevron.left',
+                        fallback: CupertinoIcons.chevron_left,
+                        size: 22,
+                      ),
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  end: 16,
+                  child: CNGlassCapsule(
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: actions,
+                    ),
+                  ),
+                ),
+                PositionedDirectional(
+                  start: 72,
+                  end: 28 + actions.length * 44.0,
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      '作品详情',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CNTypography.title.copyWith(
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _publicationSectionSelector(
     BuildContext context, {

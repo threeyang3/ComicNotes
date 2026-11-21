@@ -421,7 +421,10 @@ class AppPreferences {
     shortcuts: shortcuts,
   );
 
-  factory AppPreferences.fromJson(Map<String, dynamic> json) => AppPreferences(
+  factory AppPreferences.fromJson(
+    Map<String, dynamic> json, {
+    bool defaultLiquidGlass = false,
+  }) => AppPreferences(
     seriesReadingEditions: _readSeriesReadingEditions(
       json['seriesReadingEditions'],
     ),
@@ -436,7 +439,10 @@ class AppPreferences {
             .where((value) => value.name == json['skin'])
             .firstOrNull ??
         CNSkin.classic,
-    liquidGlass: json['liquidGlass'] == true,
+    liquidGlass: switch (json['liquidGlass']) {
+      final bool value => value,
+      _ => defaultLiquidGlass,
+    },
     volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
         ? VolumeReadingStyle.tinted
         : VolumeReadingStyle.buttons,
@@ -782,12 +788,16 @@ class AppPreferences {
 /// App presentation preferences, independent of credentials and reading data.
 /// Persistence completes before the new value becomes visible to listeners.
 class AppPreferencesStore extends ChangeNotifier {
-  AppPreferencesStore({this.file}) {
+  AppPreferencesStore({this.file, bool defaultLiquidGlass = false})
+    : _value = AppPreferences(liquidGlass: defaultLiquidGlass) {
     if (file?.existsSync() ?? false) {
       try {
         final json =
             jsonDecode(file!.readAsStringSync()) as Map<String, dynamic>;
-        _value = AppPreferences.fromJson(json);
+        _value = AppPreferences.fromJson(
+          json,
+          defaultLiquidGlass: defaultLiquidGlass,
+        );
       } on FormatException {
         // Invalid preferences do not prevent the library from opening.
       } on FileSystemException {
@@ -799,7 +809,7 @@ class AppPreferencesStore extends ChangeNotifier {
   }
 
   final File? file;
-  AppPreferences _value = const AppPreferences();
+  AppPreferences _value;
   AppPreferences get value => _value;
 
   void applySettings(AppPreferences value) => _save(value);

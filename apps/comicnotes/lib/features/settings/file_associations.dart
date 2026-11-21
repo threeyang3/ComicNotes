@@ -26,6 +26,7 @@ Future<String> _setDefault(String extension) async {
 Future<void> showFileAssociations(
   BuildContext context, {
   bool parentSettings = false,
+  bool phone = false,
 }) async {
   if (parentSettings && CNNativeForms.available) {
     String? busy, message;
@@ -61,7 +62,7 @@ Future<void> showFileAssociations(
   await showDialog<void>(
     context: context,
     builder: (context) => switch (Theme.of(context).platform) {
-      TargetPlatform.iOS => const _IPadOpenFiles(),
+      TargetPlatform.iOS => _IOSOpenFiles(phone: phone),
       TargetPlatform.windows => const _WindowsOpenFiles(),
       _ => const _FileAssociations(),
     },
@@ -122,17 +123,19 @@ class _WindowsOpenFilesState extends State<_WindowsOpenFiles> {
   );
 }
 
-class _IPadOpenFiles extends StatelessWidget {
-  const _IPadOpenFiles();
+class _IOSOpenFiles extends StatelessWidget {
+  const _IOSOpenFiles({required this.phone});
+
+  final bool phone;
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: const Text('在 iPad 上打开漫画'),
-    content: const SizedBox(
+    title: Text(phone ? '在 iPhone 上打开漫画' : '在 iPad 上打开漫画'),
+    content: SizedBox(
       width: 460,
       child: Text(
         '在「文件」中长按 CBZ、PDF、EPUB 或 MOBI，选择「共享 → 漫笺」。'
-        '也可以在漫笺的「＋」菜单导入文件或文件夹。'
+        '${phone ? '也可以从书库的「＋」菜单导入文件或文件夹。' : '也可以在漫笺的「＋」菜单导入文件或文件夹。'}'
         '导入时可选择复制到漫笺，或在文件提供器允许时保留原文件引用。',
       ),
     ),

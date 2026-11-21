@@ -10,7 +10,7 @@ import 'reading_data_conflict_dialog.dart';
 
 const _title = 'iCloud Drive 同步';
 const _description =
-    '在 Mac 和 iPad 分别选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
+    '在 Mac、iPhone 或 iPad 上选择 iCloud Drive 中的同一专用文件夹，就能同步书库资料、阅读进度、笔记、截图、'
     '个人评分和短评、阅读时长、词汇收藏及人工翻译校正。'
     '漫画原件仍需在每台设备分别导入或下载。';
 

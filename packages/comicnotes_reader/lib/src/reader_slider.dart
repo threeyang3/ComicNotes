@@ -10,11 +10,14 @@ import 'reader_preview_cache.dart';
 
 class ReaderPageScrubber extends StatefulWidget {
   static const _barHeight = 42.0;
+  static const _phoneBarHeight = 44.0;
   static const _cornerRadius = 22.0;
   static const _barPadding = EdgeInsets.fromLTRB(16, 10, 16, 16);
-  static double get overlayHeight => _barHeight + _barPadding.vertical;
+  static double overlayHeight({required bool compact}) =>
+      (compact ? _phoneBarHeight : _barHeight) + _barPadding.vertical;
 
   const ReaderPageScrubber({
+    this.compact = false,
     required this.glass,
     required this.previews,
     required this.rotationFor,
@@ -36,7 +39,7 @@ class ReaderPageScrubber extends StatefulWidget {
     this.nextVolumeTitle,
   });
 
-  final bool glass;
+  final bool glass, compact;
   final ReaderPreviewCache previews;
   final int Function(int page) rotationFor;
   final String pageLabel;
@@ -258,6 +261,32 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
     ),
   );
 
+  Widget _pageButton({required bool next}) {
+    final pointsRight = next != widget.rightToLeft;
+    final glyph = pointsRight
+        ? CupertinoIcons.chevron_right
+        : CupertinoIcons.chevron_left;
+    return IconButton(
+      tooltip: next ? '下一页' : '上一页',
+      onPressed: next ? widget.onNext : widget.onPrevious,
+      style: widget.compact
+          ? IconButton.styleFrom(
+              fixedSize: const Size.square(44),
+              visualDensity: VisualDensity.standard,
+              padding: EdgeInsets.zero,
+              shape: const CircleBorder(),
+            )
+          : null,
+      icon: widget.compact
+          ? CNSystemSymbol(
+              pointsRight ? 'chevron.right' : 'chevron.left',
+              fallback: glyph,
+              size: 15,
+            )
+          : Icon(glyph),
+    );
+  }
+
   Widget _buildSlider(BuildContext context) {
     final slider = Directionality(
       textDirection: widget.rightToLeft ? TextDirection.rtl : TextDirection.ltr,
@@ -383,12 +412,15 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
       label.dispose();
     }
     return SizedBox(
-      width: _pageLabelWidth,
+      width: widget.compact
+          ? math.min(_pageLabelWidth, MediaQuery.sizeOf(context).width * .3)
+          : _pageLabelWidth,
       child: Text(
         widget.pageLabel,
         style: style,
         textAlign: TextAlign.center,
         maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
     );
   }
@@ -432,7 +464,9 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                   radius: ReaderPageScrubber._cornerRadius,
                   fallbackDecoration: _barBackground(context),
                   child: SizedBox(
-                    height: ReaderPageScrubber._barHeight,
+                    height: widget.compact
+                        ? ReaderPageScrubber._phoneBarHeight
+                        : ReaderPageScrubber._barHeight,
                     child: Row(
                       children: [
                         if (widget.showVolumeControls) ...[
@@ -453,25 +487,11 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                             endIndent: 9,
                           ),
                         ],
-                        IconButton(
-                          tooltip: '上一页',
-                          onPressed: widget.onPrevious,
-                          icon: Icon(
-                            widget.rightToLeft
-                                ? CupertinoIcons.chevron_right
-                                : CupertinoIcons.chevron_left,
-                          ),
-                        ),
+                        _pageButton(next: widget.compact && widget.rightToLeft),
                         Expanded(child: _buildSlider(context)),
                         _pageCountLabel(context),
-                        IconButton(
-                          tooltip: '下一页',
-                          onPressed: widget.onNext,
-                          icon: Icon(
-                            widget.rightToLeft
-                                ? CupertinoIcons.chevron_left
-                                : CupertinoIcons.chevron_right,
-                          ),
+                        _pageButton(
+                          next: !widget.compact || !widget.rightToLeft,
                         ),
                         if (widget.showVolumeControls) ...[
                           const VerticalDivider(

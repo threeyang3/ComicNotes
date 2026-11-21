@@ -1546,7 +1546,7 @@ void main() {
   );
 
   testWidgets(
-    'compact iPad panels expose active choices and remain usable with larger text',
+    'compact iOS panels expose active choices and remain usable with larger text',
     (tester) async {
       tester.view.physicalSize = const Size(390, 720);
       tester.view.devicePixelRatio = 1;
@@ -1562,6 +1562,8 @@ void main() {
           ),
           home: ComicReaderScreen(
             document: _TestDocument(8, portrait: true),
+            title: '手机上的漫画阅读',
+            subtitle: '第 1 卷',
             preferences: const ReaderPreferences(doublePage: true),
           ),
         ),
@@ -1592,6 +1594,103 @@ void main() {
       expect(find.text('整页预览…').hitTestable(), findsOneWidget);
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'phone reader keeps page turns clear and exposes bookmarks and volumes',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      final originalAvailable = CNNativeGlass.available;
+      final allowsGlass = CNNativeGlass.systemAllowsGlass;
+      final originalAllowance = allowsGlass.value;
+      CNNativeGlass.available = true;
+      allowsGlass.value = true;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        (_) async => null,
+      );
+      addTearDown(() {
+        CNNativeGlass.available = originalAvailable;
+        allowsGlass.value = originalAllowance;
+        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
+      });
+      final saved = <Annotation>[];
+      final pages = <int>[];
+      var volumeChoices = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: CNLiquidGlassScope(
+            enabled: true,
+            child: ComicReaderScreen(
+              document: _TestDocument(8, portrait: true),
+              title: '手机上的漫画阅读',
+              subtitle: '第 1 卷',
+              preferences: const ReaderPreferences(direction: 'rightToLeft'),
+              createAnnotation: draft,
+              onSaveAnnotation: (note) async => saved.add(note),
+              onPageChanged: pages.add,
+              onChooseVolume: () => volumeChoices++,
+            ),
+          ),
+        ),
+      );
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+
+      final pageViewport = find.byType(PageView);
+      final pageBounds = tester.getRect(pageViewport);
+      final glass = find.byWidgetPredicate(
+        (widget) =>
+            widget is UiKitView &&
+            widget.viewType == 'comicnotes/ipad-native-glass',
+      );
+      expect(glass, findsNWidgets(3));
+      expect(_readerCanvasMaterial(), findsNothing);
+      allowsGlass.value = false;
+      await tester.pumpAndSettle();
+      expect(glass, findsNothing);
+      expect(tester.getRect(pageViewport), pageBounds);
+      allowsGlass.value = true;
+      await tester.pumpAndSettle();
+      expect(glass, findsNWidgets(3));
+
+      expect(find.byTooltip('导航').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('阅读').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('选择卷册'), findsNothing);
+      final next = find.byTooltip('下一页');
+      expect(tester.getCenter(next).dx, lessThan(375 / 2));
+      expect(tester.getRect(next).bottom, lessThanOrEqualTo(812 - 34));
+      expect(tester.getSize(next), const Size.square(44));
+      await tester.tap(next);
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      expect(pages.last, 1);
+
+      final more = find.byTooltip('更多阅读操作');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('笔记与书签…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('页面书签'));
+      await tester.pumpAndSettle();
+      expect(saved.single.kind, AnnotationKind.bookmark);
+      expect(saved.single.pageId, const PageId('page-2'));
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('选择卷册…'));
+      await tester.pumpAndSettle();
+      expect(volumeChoices, 1);
+      expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
@@ -4312,6 +4411,7 @@ void main() {
   ) async {
     await _setViewport(tester);
     final changed = <int>[];
+    final positions = <(int, bool, int?)>[];
     await tester.pumpWidget(
       MaterialApp(
         home: ComicReaderScreen(
@@ -4322,11 +4422,14 @@ void main() {
             splitWide: true,
           ),
           onPageChanged: changed.add,
+          onReadingPositionChanged: (page, completed, half) =>
+              positions.add((page, completed, half)),
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('1a / 3'), findsOneWidget);
+    expect(positions, [(0, false, 0)]);
     final start = tester.getCenter(
       find.byKey(const ValueKey('reader-trackpad')),
     );
@@ -4336,16 +4439,28 @@ void main() {
     );
     await pointer.moveBy(const Offset(-250, 0));
     await tester.pump(const Duration(milliseconds: 16));
+    expect(positions, [(0, false, 0)]);
+    await pointer.cancel();
+    await tester.pumpAndSettle();
+    expect(find.text('1a / 3'), findsOneWidget);
+    expect(positions, [(0, false, 0)]);
+
+    pointer = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
+    await pointer.moveBy(const Offset(-250, 0));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(positions, [(0, false, 0)]);
     await pointer.up();
     await tester.pumpAndSettle();
     expect(find.text('1b / 3'), findsOneWidget);
     expect(changed, isEmpty);
+    expect(positions, [(0, false, 0), (0, false, 1)]);
     pointer = await tester.startGesture(start, kind: PointerDeviceKind.mouse);
     await pointer.moveBy(const Offset(-250, 0));
     await tester.pump(const Duration(milliseconds: 16));
     await pointer.up();
     await tester.pumpAndSettle();
     expect(changed, [1]);
+    expect(positions, [(0, false, 0), (0, false, 1), (1, false, 0)]);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

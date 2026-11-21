@@ -112,6 +112,47 @@ class CNLiquidGlass extends StatelessWidget {
   }
 }
 
+/// Rounded floating controls with a solid material when glass is unavailable.
+class CNGlassCapsule extends StatelessWidget {
+  const CNGlassCapsule({
+    super.key,
+    required this.child,
+    this.radius = 24,
+    this.enabled = true,
+  });
+
+  final Widget child;
+  final double radius;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final contrast = MediaQuery.highContrastOf(context);
+    return CNLiquidGlass(
+      radius: radius,
+      enabled: enabled,
+      fallbackDecoration: BoxDecoration(
+        color: palette.surfaceElevated,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: contrast ? palette.textSecondary : palette.separator,
+          width: contrast ? 1 : .6,
+        ),
+        boxShadow: [
+          if (!contrast)
+            BoxShadow(
+              color: Colors.black.withValues(alpha: palette.dark ? .20 : .07),
+              blurRadius: 12,
+              offset: const Offset(0, 3),
+            ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
 /// A compact macOS control capsule with a solid accessibility fallback.
 /// Controls alongside scrolling content can share its finish without sampling
 /// the content beneath them.

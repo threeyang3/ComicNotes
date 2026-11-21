@@ -205,6 +205,225 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('phone artwork is visible above the title and quiets on scroll', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    tester.view.physicalSize = const Size(375, 700);
+    final dir = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-phone-backdrop-'),
+    ))!;
+    final scroll = ScrollController();
+    addTearDown(() async {
+      await _unmount(tester);
+      scroll.dispose();
+      await dir.delete(recursive: true);
+    });
+    final cover = (await tester.runAsync(
+      () => File('${dir.path}/cover.png').writeAsBytes(_artworkBytes()),
+    ))!;
+    final landscape = (await tester.runAsync(() {
+      final art = img.fill(
+        img.Image(width: 640, height: 360),
+        color: img.ColorRgb8(40, 86, 146),
+      );
+      return File(
+        '${dir.path}/background.png',
+      ).writeAsBytes(img.encodePng(art));
+    }))!;
+    final summary = _summary(cover: cover.uri);
+    const opening = 110.0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: RepaintBoundary(
+            key: _boundaryKey,
+            child: SeriesReadingBackdrop(
+              summary: summary,
+              phone: true,
+              backgroundSelection: SeriesBackgroundSelection(
+                mode: SeriesBackgroundMode.image,
+                uri: landscape.uri,
+              ),
+              artworkOpening: opening,
+              scrollController: scroll,
+              child: ListView(
+                padding: EdgeInsets.zero,
+                controller: scroll,
+                children: [
+                  const SizedBox(height: opening),
+                  SeriesCinematicHero(
+                    summary: summary,
+                    header: const Text('作品与继续阅读'),
+                  ),
+                  const SizedBox(height: 900),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _waitForImages(tester);
+    final foreground = _image(tester, _foreground());
+    final background = _image(tester, _background());
+    final backgroundImage = background.image;
+    expect(foreground.fit, BoxFit.contain);
+    expect(background.fit, BoxFit.cover);
+    expect(tester.getTopLeft(find.text('作品与继续阅读')).dy, greaterThan(opening));
+
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.byKey(_boundaryKey),
+    );
+    final canvas = CNPalette.of(
+      tester.element(find.byType(SeriesCinematicHero)),
+    ).canvas;
+    Future<List<int>> artworkContrast() async =>
+        (await tester.runAsync(() async {
+          final picture = await boundary.toImage();
+          try {
+            final pixels = (await picture.toByteData(
+              format: ui.ImageByteFormat.rawRgba,
+            ))!.buffer.asUint8List();
+            return [
+              for (final y in [36, 140])
+                _pixelDistance(
+                  pixels,
+                  picture.width,
+                  picture.width - 3,
+                  y,
+                  canvas,
+                ),
+            ];
+          } finally {
+            picture.dispose();
+          }
+        }))!;
+
+    final before = await artworkContrast();
+    expect(before.first, greaterThan(150));
+    expect(before.last, lessThan(45));
+    scroll.jumpTo(opening + 20);
+    await tester.pump();
+    final after = await artworkContrast();
+    expect(after.first, lessThan(45));
+    expect(_image(tester, _background()).image, same(backgroundImage));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('phone automatic cover blends into the canvas (dark=$dark)', (
+      tester,
+    ) async {
+      _viewport(tester, 3);
+      tester.view.physicalSize = const Size(1170, 2100);
+      final dir = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('manjian-phone-cover-wash-'),
+      ))!;
+      final scroll = ScrollController();
+      addTearDown(() async {
+        await _unmount(tester);
+        scroll.dispose();
+        await dir.delete(recursive: true);
+      });
+      final cover = (await tester.runAsync(
+        () => File('${dir.path}/cover.png').writeAsBytes(_artworkBytes()),
+      ))!;
+      final summary = _summary(cover: cover.uri);
+      const opening = 46.0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
+            platform: TargetPlatform.iOS,
+          ),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => RepaintBoundary(
+                key: _boundaryKey,
+                child: ColoredBox(
+                  color: CNPalette.of(context).canvas,
+                  child: SeriesReadingBackdrop(
+                    summary: summary,
+                    phone: true,
+                    artworkOpening: opening,
+                    scrollController: scroll,
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      controller: scroll,
+                      children: [
+                        const SizedBox(height: opening),
+                        SeriesCinematicHero(
+                          summary: summary,
+                          showArtwork: false,
+                          header: const Text('作品与继续阅读'),
+                        ),
+                        const SizedBox(height: 900),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _waitForImages(tester, count: 1);
+      expect(_foreground(), findsNothing);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(_boundaryKey),
+      );
+      final artwork = _image(tester, _background());
+      final decoded = artwork.image!;
+      final bounds = MatrixUtils.transformRect(
+        artwork.getTransformTo(boundary),
+        Offset.zero & artwork.size,
+      );
+      expect(artwork.fit, BoxFit.contain);
+      expect(bounds.size.aspectRatio, closeTo(2 / 3, .01));
+      expect(bounds.right, closeTo(boundary.size.width, .01));
+      expect(bounds.left, greaterThan(boundary.size.width * .25));
+      expect(bounds.bottom, lessThan(boundary.size.height * .66));
+      expect(decoded.width, greaterThan(bounds.width * 2));
+
+      final canvas = CNPalette.of(
+        tester.element(find.byType(SeriesCinematicHero)),
+      ).canvas;
+      Future<List<int>> samples() async => (await tester.runAsync(() async {
+        final picture = await boundary.toImage();
+        try {
+          final pixels = (await picture.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!.buffer.asUint8List();
+          final middleX = (bounds.left + bounds.width * .72).floor();
+          final upperY = (bounds.height * .10).floor();
+          return [
+            for (final (x, y) in [
+              (bounds.left.ceil() + 1, upperY),
+              (picture.width - 2, upperY),
+              (middleX, upperY),
+              (middleX, bounds.bottom.floor() - 1),
+            ])
+              _pixelDistance(pixels, picture.width, x, y, canvas),
+          ];
+        } finally {
+          picture.dispose();
+        }
+      }))!;
+
+      final initial = await samples();
+      expect(initial[0], lessThan(18));
+      expect(initial[1], lessThan(18));
+      expect(initial[2], greaterThan(110));
+      expect(initial[3], lessThan(18));
+      scroll.jumpTo(opening + 96);
+      await tester.pump();
+      expect((await samples())[2], lessThan(18));
+      expect(_image(tester, _background()).image, same(decoded));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('an unsaved image uses the same framing as the saved overview', (
     tester,
   ) async {
@@ -619,13 +838,13 @@ RenderImage _image(WidgetTester tester, Finder scope) =>
       find.descendant(of: scope, matching: find.byType(RawImage)),
     );
 
-Future<void> _waitForImages(WidgetTester tester) async {
+Future<void> _waitForImages(WidgetTester tester, {int count = 2}) async {
   await tester.runAsync(() async {
     for (var attempt = 0; attempt < 200; attempt++) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
       await tester.pump();
       final images = find.byType(RawImage);
-      if (images.evaluate().length == 2 &&
+      if (images.evaluate().length == count &&
           tester
               .renderObjectList<RenderImage>(images)
               .every((value) => value.image != null)) {

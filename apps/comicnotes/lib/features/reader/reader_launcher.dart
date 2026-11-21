@@ -71,6 +71,7 @@ class ReaderLauncher {
     this.readingStatistics,
     this.lightNovels,
     this.contentSearch,
+    this.iPhone = false,
   }) : _isTemporary = false;
 
   ReaderLauncher._temporary({
@@ -78,6 +79,7 @@ class ReaderLauncher {
     required this.openDocument,
     required this.preferences,
     required this.appPreferences,
+    required this.iPhone,
   }) : catalog = MemoryLibraryCatalog([entry]),
        annotationStore = MemoryAnnotationStore(),
        openVolumeDocument = null,
@@ -89,6 +91,7 @@ class ReaderLauncher {
        _isTemporary = true;
 
   final bool _isTemporary;
+  final bool iPhone;
   final ReaderPreferencesStore? preferences;
   final AppPreferencesStore? appPreferences;
   final NoteAttachments? attachments;
@@ -188,6 +191,7 @@ class ReaderLauncher {
         entry: entry,
         preferences: preferences,
         appPreferences: appPreferences,
+        iPhone: iPhone,
         openDocument: (_) async {
           try {
             final source =
@@ -881,7 +885,10 @@ class ReaderLauncher {
         _kana.hasMatch(entry.series.title);
     final base = ReaderPreferences(
       doublePage:
-          viewport.width >= 900 && viewport.width >= viewport.height * 1.45,
+          !iPhone &&
+          viewport.width >= 900 &&
+          viewport.width >= viewport.height * 1.45,
+      splitWide: iPhone,
     );
     final automatic = manga ? ReaderPreset.manga.apply(base) : base;
     return preferences?.forSeries(
@@ -1142,6 +1149,23 @@ class ReaderLauncher {
         final note =>
           annotations.where((n) => n.id == note.id).firstOrNull ?? note,
       };
+      final resumeSavedPosition =
+          !restart && targetIndex == null && targetTextAnchor == null;
+      final progress = entry.progress;
+      final initialSplitHalfFromLeft =
+          resumeSavedPosition &&
+              recordProgress &&
+              targetContent == null &&
+              publication == null &&
+              stableIndex == page &&
+              progress != null
+          ? preferences?.splitResumeHalf(
+              id.value,
+              fingerprint: opened.fingerprint,
+              pageId: opened.pageAt(page).id,
+              progressUpdatedAt: progress.updatedAt,
+            )
+          : null;
       final result = _ReaderVolume(
         entry: entry,
         document: opened,
@@ -1156,8 +1180,8 @@ class ReaderLauncher {
         documentReadyMilliseconds: documentReadyMilliseconds,
         readerReadyMilliseconds: openClock.elapsedMilliseconds,
         preview: preview,
-        resumeTextPosition:
-            !restart && targetIndex == null && targetTextAnchor == null,
+        resumeTextPosition: resumeSavedPosition,
+        initialSplitHalfFromLeft: initialSplitHalfFromLeft,
         targetTextAnchor: targetTextAnchor,
         targetContent: targetContent,
       );
@@ -1351,7 +1375,7 @@ class ReaderLauncher {
       volume.spreadImages.remove(note.id);
     }
 
-    void saveProgress(int page, {bool? completed}) {
+    void saveProgress(int page, {bool? completed, int? splitHalfFromLeft}) {
       if (!libraryTools ||
           !volume.recordProgress ||
           !context.mounted ||
@@ -1361,16 +1385,31 @@ class ReaderLauncher {
       final finished =
           volume.completedReading ||
           (completed ?? page == opened.pageCount - 1);
+      final pageId = opened.pageAt(page).id;
+      final updatedAt = DateTime.now().toUtc();
       catalog.updateProgress(
         DocumentProgress(
           documentId: entry.document.id,
-          pageId: opened.pageAt(page).id,
+          pageId: pageId,
           pageIndex: page,
-          updatedAt: DateTime.now().toUtc(),
+          updatedAt: updatedAt,
           completed: finished,
         ),
       );
       volume.completedReading = finished;
+      if (opened.epubPublication == null) {
+        try {
+          savedPreferences?.saveSplitResumeHalf(
+            entry.document.id.value,
+            fingerprint: opened.fingerprint,
+            pageId: pageId,
+            progressUpdatedAt: updatedAt,
+            halfFromLeft: splitHalfFromLeft,
+          );
+        } on FileSystemException {
+          // The library still records the source page if local state cannot be saved.
+        }
+      }
     }
 
     TranslationSettingsStore readTranslationSettings() =>
@@ -1629,6 +1668,7 @@ class ReaderLauncher {
               ? entry.publication.title
               : readerVolumeTitle(entry),
           initialPage: volume.page,
+          initialSplitHalfFromLeft: volume.initialSplitHalfFromLeft,
           openPageClock: volume.remoteOpenClock ?? volume.quarkClock,
           onPageFrameReady: (sample) {
             activity?.markFrameReady();
@@ -1680,11 +1720,10 @@ class ReaderLauncher {
           lookupOnly: libraryTools && !volume.recordProgress,
           onLookupPageChanged: libraryTools ? onSourceLocationChanged : null,
           onContinueReading: libraryTools
-              ? (page) {
+              ? (_) {
                   onSourceLocationChanged?.call();
                   volume.recordProgress = true;
                   activity?.setReadingEnabled(true);
-                  saveProgress(page);
                 }
               : null,
           annotations: volume.annotations,
@@ -1770,8 +1809,12 @@ class ReaderLauncher {
                         ),
                 )
               : null,
-          onProgressChanged: libraryTools
-              ? (page, completed) => saveProgress(page, completed: completed)
+          onReadingPositionChanged: libraryTools
+              ? (page, completed, halfFromLeft) => saveProgress(
+                  page,
+                  completed: completed,
+                  splitHalfFromLeft: halfFromLeft,
+                )
               : null,
         ),
       );
@@ -2016,6 +2059,7 @@ class _ReaderVolume {
     required this.readerReadyMilliseconds,
     required this.preview,
     required this.resumeTextPosition,
+    this.initialSplitHalfFromLeft,
     this.targetTextAnchor,
     this.targetContent,
   }) : completedReading = entry.progress?.completed == true;
@@ -2032,6 +2076,7 @@ class _ReaderVolume {
   final int documentReadyMilliseconds, readerReadyMilliseconds;
   final QuarkReaderPreviewDocument? preview;
   final bool resumeTextPosition;
+  final int? initialSplitHalfFromLeft;
   final LightNovelTextAnchor? targetTextAnchor;
   final ContentSearchHit? targetContent;
   TranslationSettingsStore? translationSettings;

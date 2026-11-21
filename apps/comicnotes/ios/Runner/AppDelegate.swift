@@ -39,6 +39,8 @@ import UIKit
 
   private func handlePlatform(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
+    case "isPhone":
+      result(UIDevice.current.userInterfaceIdiom == .phone)
     case "openSeriesWebLink":
       guard let args = call.arguments as? [String: Any], let raw = args["url"] as? String,
             raw.utf8.count <= 4096, let url = URL(string: raw),

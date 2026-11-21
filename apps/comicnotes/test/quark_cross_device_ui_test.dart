@@ -61,7 +61,7 @@ void main() {
         expect(find.text('每台设备独立登录'), findsOneWidget);
         await tester.tap(find.text('添加账号'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Mac 与 iPad 间接续'), findsOneWidget);
+        expect(find.textContaining('同一个坚果云同步目录，并登录同一个夸克账号'), findsOneWidget);
         final pin = find.byWidgetPredicate(
           (widget) =>
               widget is TextField &&

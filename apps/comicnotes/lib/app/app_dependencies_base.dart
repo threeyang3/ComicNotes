@@ -130,6 +130,7 @@ class AppDependencies {
 Future<AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
   bool enableICloudDriveSyncForTesting = false,
+  bool iPhone = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   final cloudPreview = OpenListWebAuthorization.enabled;
@@ -159,6 +160,7 @@ Future<AppDependencies> openAppDependencies({
       p.join(directory.path, kind.directoryName);
   final appPreferences = AppPreferencesStore(
     file: File(p.join(directory.path, 'app-preferences.json')),
+    defaultLiquidGlass: iPhone,
   );
   final cacheBudget = DiskCacheBudget(
     directory: directory,
@@ -560,6 +562,7 @@ Future<AppDependencies> openAppDependencies({
   final readerPreferences = ReaderPreferencesStore(
     file: File(p.join(directory.path, 'reader-preferences.json')),
     database: database,
+    defaultSplitWide: iPhone,
   );
   Future<void> dispatchAgentLink(Uri uri) async {
     if (!agentLinks.hasListener) {

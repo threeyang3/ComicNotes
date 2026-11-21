@@ -16,6 +16,7 @@ export 'app_dependencies_base.dart' hide openAppDependencies;
 Future<base.AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
   bool enableICloudDriveSyncForTesting = false,
+  bool iPhone = false,
   ValueChanged<OfflineRecoveryProgress>? onOfflineRecovery,
 }) async {
   if (Platform.isIOS && isolatedTestDirectory == null) {
@@ -28,6 +29,7 @@ Future<base.AppDependencies> openAppDependencies({
   final dependencies = await base.openAppDependencies(
     isolatedTestDirectory: isolatedTestDirectory,
     enableICloudDriveSyncForTesting: enableICloudDriveSyncForTesting,
+    iPhone: iPhone,
     onOfflineRecovery: onOfflineRecovery,
   );
   final catalog = dependencies.catalog;

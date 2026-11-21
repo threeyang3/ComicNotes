@@ -37,6 +37,9 @@ class SeriesReadingBackdrop extends StatelessWidget {
     this.backgroundSelection,
     this.backgroundBytes,
     this.cachedOnly = false,
+    this.phone = false,
+    this.artworkOpening = 0,
+    this.scrollController,
   });
 
   final SeriesSummary summary;
@@ -47,6 +50,9 @@ class SeriesReadingBackdrop extends StatelessWidget {
   final SeriesBackgroundSelection? backgroundSelection;
   final Uint8List? backgroundBytes;
   final bool cachedOnly;
+  final bool phone;
+  final double artworkOpening;
+  final ScrollController? scrollController;
 
   @override
   Widget build(BuildContext context) {
@@ -80,6 +86,19 @@ class SeriesReadingBackdrop extends StatelessWidget {
                         540 * math.max(1.0, scale)) /
                     width)
                 .clamp(.45, .88);
+        final cover = entry == null
+            ? null
+            : ComicCover(
+                key: ValueKey((summary.series.id, coverRefresh, 'backdrop')),
+                document: entry.document,
+                title: summary.series.title,
+                seriesCover: seriesArtworkUri(summary),
+                applyFolderCover: summary.series.coverUri == null,
+                cache: covers,
+                priority: CoverPriority.foreground,
+                cachedOnly: cachedOnly,
+                showPlaceholder: false,
+              );
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -89,28 +108,17 @@ class SeriesReadingBackdrop extends StatelessWidget {
                 textEdge: textEdge,
                 selection: selection,
                 bytes: backgroundBytes,
-                cover: entry == null
-                    ? null
+                phone: phone,
+                artworkOpening: artworkOpening,
+                scrollController: scrollController,
+                cover: cover == null || phone
+                    ? cover
                     : ConstrainedBox(
                         constraints: BoxConstraints(
                           maxWidth: artworkWidth,
                           maxHeight: artworkWidth / CNLayout.posterAspectRatio,
                         ),
-                        child: ComicCover(
-                          key: ValueKey((
-                            summary.series.id,
-                            coverRefresh,
-                            'backdrop',
-                          )),
-                          document: entry.document,
-                          title: summary.series.title,
-                          seriesCover: seriesArtworkUri(summary),
-                          applyFolderCover: summary.series.coverUri == null,
-                          cache: covers,
-                          priority: CoverPriority.foreground,
-                          cachedOnly: cachedOnly,
-                          showPlaceholder: false,
-                        ),
+                        child: cover,
                       ),
               ),
             ),
@@ -133,6 +141,7 @@ class SeriesCinematicHero extends StatelessWidget {
     this.coverRefresh = 0,
     this.onManageCover,
     this.cachedOnly = false,
+    this.showArtwork = true,
     this.trailingInset = 0,
   });
 
@@ -143,6 +152,7 @@ class SeriesCinematicHero extends StatelessWidget {
   final int coverRefresh;
   final VoidCallback? onManageCover;
   final double trailingInset;
+  final bool showArtwork;
 
   /// By default this replaces the existing detail cover's foreground request.
   /// A caller that already owns a cover loader may opt into cache-only display.
@@ -168,7 +178,7 @@ class SeriesCinematicHero extends StatelessWidget {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final sideBySide =
             available - artworkWidth - gap >= 280 * math.max(1.0, scale);
-        final hasArtwork = summary.publications.isNotEmpty;
+        final hasArtwork = showArtwork && summary.publications.isNotEmpty;
         final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
         final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
         final informationWidth = math.min(

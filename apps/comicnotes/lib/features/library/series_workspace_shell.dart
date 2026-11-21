@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
 enum SeriesWorkspacePage {
@@ -86,11 +87,15 @@ class SeriesWorkspaceShell extends StatefulWidget {
     required this.pageBuilder,
     this.initialPage = SeriesWorkspacePage.reading,
     this.backButton,
+    this.phoneTitle,
+    this.phoneTrailing,
   });
 
   final SeriesWorkspacePage initialPage;
   final SeriesWorkspacePageBuilder pageBuilder;
   final Widget? backButton;
+  final String? phoneTitle;
+  final Widget? phoneTrailing;
 
   @override
   State<SeriesWorkspaceShell> createState() => _SeriesWorkspaceShellState();
@@ -247,6 +252,89 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
     );
   }
 
+  Widget _phoneNavigation(BuildContext context, String title) {
+    final palette = CNPalette.of(context);
+    return Material(
+      color: palette.canvas,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: math.max(
+                48,
+                MediaQuery.textScalerOf(context).scale(18) + 10,
+              ),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      CNGlassCapsule(
+                        child: IconButton(
+                          tooltip: '返回',
+                          onPressed: () => Navigator.maybePop(context),
+                          style: IconButton.styleFrom(
+                            fixedSize: const Size.square(44),
+                            visualDensity: VisualDensity.standard,
+                            padding: EdgeInsets.zero,
+                          ),
+                          icon: const CNSystemSymbol(
+                            'chevron.left',
+                            fallback: CupertinoIcons.chevron_left,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                      ?widget.phoneTrailing,
+                    ],
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 52),
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: CNTypography.title.copyWith(
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            CupertinoSlidingSegmentedControl<SeriesWorkspacePage>(
+              groupValue: _selected,
+              backgroundColor: palette.sidebar,
+              thumbColor: palette.surfaceElevated,
+              onValueChanged: (page) {
+                if (page != null) _select(page);
+              },
+              children: {
+                for (final page in SeriesWorkspacePage.values)
+                  page: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Text(
+                      page.shortLabel,
+                      key: ValueKey('series-workspace-page-${page.name}'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: CNTypography.body.copyWith(
+                        color: palette.textPrimary,
+                      ),
+                    ),
+                  ),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _body() => KeyedSubtree(
     key: ValueKey(_selected),
     child: PageStorage(
@@ -268,7 +356,8 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
         800.0,
         CNLayout.sidebarWidth + 420 * math.max(1.0, scale),
       );
-      final wide = constraints.maxWidth >= minimumWidth;
+      final phoneTitle = widget.phoneTitle;
+      final wide = phoneTitle == null && constraints.maxWidth >= minimumWidth;
       return wide
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -280,7 +369,11 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                FocusTraversalGroup(child: _narrowNavigation(context)),
+                FocusTraversalGroup(
+                  child: phoneTitle == null
+                      ? _narrowNavigation(context)
+                      : _phoneNavigation(context, phoneTitle),
+                ),
                 Expanded(child: _body()),
               ],
             );

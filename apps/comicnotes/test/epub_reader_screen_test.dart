@@ -14,6 +14,7 @@ import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -590,6 +591,68 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
+  );
+
+  testWidgets(
+    'phone panels use the reading area and preserve the EPUB view and position',
+    (tester) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      tester.view.padding = const FakeViewPadding(top: 47, bottom: 34);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      final document = _TextDocument();
+      final store = EpubReaderStateStore();
+      late NativeEpubView surface;
+      await _mount(
+        tester,
+        document,
+        stateStore: store,
+        capture: (view) => surface = view,
+      );
+      surface.onReady!();
+      surface.onLocation!(_webKitLocation(_second));
+      await tester.pumpAndSettle();
+      final nativeController = surface.controller;
+      const viewKey = ValueKey('epub-test-surface');
+      final viewport = tester.getRect(find.byKey(viewKey));
+      expect(find.byType(CNGlassCapsule), findsNWidgets(3));
+      expect(find.byTooltip('目录').hitTestable(), findsOneWidget);
+      expect(find.byTooltip('文字与排版').hitTestable(), findsOneWidget);
+
+      await tester.tap(find.byTooltip('更多阅读操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书签'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(viewKey).hitTestable(), findsNothing);
+      expect(find.byKey(viewKey, skipOffstage: false), findsOneWidget);
+      expect(find.byTooltip('下一页').hitTestable(), findsNothing);
+      await tester.tap(find.text('添加当前位置'));
+      await tester.pumpAndSettle();
+      expect(
+        store
+            .bookmarksFor(document.id.value, document.fingerprint)
+            .single
+            .location,
+        _second,
+      );
+
+      final panelContext = tester.element(find.text('添加当前位置'));
+      await tester.tap(
+        find.byTooltip(
+          MaterialLocalizations.of(panelContext).backButtonTooltip,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(surface.controller, same(nativeController));
+      expect(tester.getRect(find.byKey(viewKey)), viewport);
+      expect(find.textContaining('本章 4 / 12'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets('disposal drains a pending resource before closing the source', (
