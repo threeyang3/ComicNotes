@@ -140,6 +140,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('把轻小说加入书架'), findsOneWidget);
       await tester.runAsync(() => tester.tap(find.text('导入 EPUB')));
+      final reuse = find.widgetWithText(FilledButton, '使用书库文件');
+      await _until(tester, () => reuse.evaluate().isNotEmpty);
+      expect(find.text('书库中已有相同文件'), findsOneWidget);
+      await tester.runAsync(() => tester.tap(reuse));
       await _until(
         tester,
         () => store.isLightNovelSeries(first.entry.series.id),
