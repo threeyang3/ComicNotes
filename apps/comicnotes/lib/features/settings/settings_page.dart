@@ -35,6 +35,7 @@ class SettingsPage extends StatefulWidget {
     this.onDeepLSettings,
     this.onAiTranslationSettings,
     this.onOpdsConnections,
+    this.onKindle,
     this.onICloudDriveSync,
     this.onBaiduUpload,
     this.onNutstoreSync,
@@ -67,7 +68,7 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
       onOpdsConnections;
-  final VoidCallback? onLightNovelModule;
+  final VoidCallback? onLightNovelModule, onKindle;
   final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
@@ -95,6 +96,7 @@ class _SettingsPageState extends State<SettingsPage>
     'deeplSettings': widget.onDeepLSettings,
     'aiTranslationSettings': widget.onAiTranslationSettings,
     'opdsConnections': widget.onOpdsConnections,
+    'kindle': widget.onKindle,
     'icloudDriveSync': widget.onICloudDriveSync,
     'baiduUpload': widget.onBaiduUpload,
     'nutstoreSync': widget.onNutstoreSync,
@@ -153,14 +155,14 @@ class _SettingsPageState extends State<SettingsPage>
         final query = _search.text.trim().toLowerCase();
         final category = SettingsCategory.values[_tabs.index];
         final platform = Theme.of(context).platform;
-        final iPad = platform == TargetPlatform.iOS;
+        final touch = CNTheme.usesTouchLayout(context);
         final statuses =
             widget.readStatuses?.call() ??
             const <String, List<SettingsStatus>>{};
         final visible = <(SettingsSection, List<SettingsItem>)>[];
         for (final section in settingsSections) {
           if (query.isEmpty && section.category != category) continue;
-          final description = _sectionDescription(section, iPad: iPad);
+          final description = _sectionDescription(section, touch: touch);
           final platformItems = platform == TargetPlatform.iOS
               ? section.items.map(
                   (item) => item.id == _iPadFileOpeningHelp.id
@@ -202,17 +204,17 @@ class _SettingsPageState extends State<SettingsPage>
         }
         final heading = Text(
           '设置',
-          style: iPad
+          style: touch
               ? Theme.of(context).textTheme.headlineSmall
               : Theme.of(context).textTheme.headlineMedium,
         );
         final inset = settingsHorizontalInset(bounds.maxWidth);
         return Padding(
-          padding: EdgeInsets.fromLTRB(inset, iPad ? 12 : 20, inset, 0),
+          padding: EdgeInsets.fromLTRB(inset, touch ? 12 : 20, inset, 0),
           child: Align(
-            alignment: iPad ? Alignment.topCenter : Alignment.topLeft,
+            alignment: touch ? Alignment.topCenter : Alignment.topLeft,
             child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: iPad ? 720 : 880),
+              constraints: BoxConstraints(maxWidth: touch ? 720 : 880),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -220,14 +222,14 @@ class _SettingsPageState extends State<SettingsPage>
                     LibraryPageHeading(heading: heading, buildTools: buildTools)
                   else if (widget.showHeading)
                     heading,
-                  if (!iPad) ...[
+                  if (!touch) ...[
                     const SizedBox(height: 4),
                     Text(
                       '立即保存 · 原生窗口与应用内共用同一份设置',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
-                  SizedBox(height: iPad ? 10 : 14),
+                  SizedBox(height: touch ? 10 : 14),
                   SettingsSearchField(
                     controller: _search,
                     fieldKey: const ValueKey('settings-search'),
@@ -235,7 +237,7 @@ class _SettingsPageState extends State<SettingsPage>
                     hint: '搜索设置',
                     clearLabel: '清除设置搜索',
                   ),
-                  SizedBox(height: iPad ? 6 : 10),
+                  SizedBox(height: touch ? 6 : 10),
                   TabBar(
                     controller: _tabs,
                     onTap: (_) {
@@ -244,7 +246,7 @@ class _SettingsPageState extends State<SettingsPage>
                     labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                     tabs: [
                       for (final value in SettingsCategory.values)
-                        if (iPad)
+                        if (touch)
                           Tab(
                             height: 44,
                             child: Row(
@@ -286,7 +288,7 @@ class _SettingsPageState extends State<SettingsPage>
                       key: PageStorageKey(
                         'settings-${query.isEmpty ? category.name : 'search'}',
                       ),
-                      padding: EdgeInsets.symmetric(vertical: iPad ? 12 : 16),
+                      padding: EdgeInsets.symmetric(vertical: touch ? 12 : 16),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -301,7 +303,7 @@ class _SettingsPageState extends State<SettingsPage>
                               items,
                               statuses,
                               searching: query.isNotEmpty,
-                              iPad: iPad,
+                              touch: touch,
                             ),
                         ],
                       ),
@@ -316,11 +318,11 @@ class _SettingsPageState extends State<SettingsPage>
     ),
   );
 
-  String _sectionDescription(SettingsSection section, {required bool iPad}) {
-    if (!iPad) return section.description;
+  String _sectionDescription(SettingsSection section, {required bool touch}) {
+    if (!touch) return section.description;
     return switch (section.id) {
       'appearance' => '外观立即生效。启动页面在下次打开漫笺时生效。',
-      'system' => '深浅色、减少动态效果和高对比度可在 iPad 的系统设置中调整。',
+      'system' => '深浅色、减少动态效果和高对比度可在系统设置中调整。',
       _ => section.description,
     };
   }
@@ -330,9 +332,9 @@ class _SettingsPageState extends State<SettingsPage>
     List<SettingsItem> items,
     Map<String, List<SettingsStatus>> statuses, {
     required bool searching,
-    required bool iPad,
+    required bool touch,
   }) => Padding(
-    padding: EdgeInsets.only(bottom: iPad ? 14 : 20),
+    padding: EdgeInsets.only(bottom: touch ? 14 : 20),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -362,7 +364,7 @@ class _SettingsPageState extends State<SettingsPage>
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
             child: Text(
-              _sectionDescription(section, iPad: iPad),
+              _sectionDescription(section, touch: touch),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -396,7 +398,7 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   Widget _item(SettingsItem item, List<SettingsStatus>? statuses) {
-    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     if (item.control == SettingsControl.action) {
       final callback = actions[item.id];
       final inline =
@@ -408,13 +410,13 @@ class _SettingsPageState extends State<SettingsPage>
       return LayoutBuilder(
         builder: (context, bounds) => ListTile(
           contentPadding: EdgeInsets.symmetric(
-            horizontal: iPad ? 14 : 16,
-            vertical: iPad ? 4 : 8,
+            horizontal: touch ? 14 : 16,
+            vertical: touch ? 4 : 8,
           ),
-          minTileHeight: iPad ? 48 : null,
+          minTileHeight: touch ? 48 : null,
           enabled: callback != null,
           onTap: callback,
-          leading: Icon(_symbol(item.symbol), size: iPad ? 19 : 21),
+          leading: Icon(_symbol(item.symbol), size: touch ? 19 : 21),
           title: Wrap(
             spacing: 10,
             runSpacing: 4,
@@ -482,8 +484,8 @@ class _SettingsPageState extends State<SettingsPage>
               ),
           ],
           child: Container(
-            width: iPad ? 166 : 210,
-            constraints: iPad ? const BoxConstraints(minHeight: 44) : null,
+            width: touch ? 166 : 210,
+            constraints: touch ? const BoxConstraints(minHeight: 44) : null,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             decoration: BoxDecoration(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
@@ -506,7 +508,7 @@ class _SettingsPageState extends State<SettingsPage>
       case SettingsControl.slider:
         final current = _brightnessDraft ?? (value as num).toDouble();
         control = SizedBox(
-          width: iPad ? 210 : 240,
+          width: touch ? 210 : 240,
           child: Row(
             children: [
               Expanded(
@@ -578,22 +580,22 @@ class _SettingsPageState extends State<SettingsPage>
     );
     return Padding(
       padding: EdgeInsets.symmetric(
-        horizontal: iPad ? 14 : 16,
-        vertical: iPad ? 6 : 10,
+        horizontal: touch ? 14 : 16,
+        vertical: touch ? 6 : 10,
       ),
       child: LayoutBuilder(
         builder: (context, bounds) {
           final Widget? preview = item.id == 'skin'
               ? SkinSettingPreview(
                   skin: CNSkin.values.byName(value as String),
-                  compact: iPad,
+                  compact: touch,
                 )
               : libraryVisualSettings.contains(item.id)
               ? LibrarySettingPreview(item.id, value)
               : null;
           if (preview != null && bounds.maxWidth >= 450) {
             return Row(
-              spacing: iPad ? 10 : 12,
+              spacing: touch ? 10 : 12,
               children: [
                 Expanded(child: label),
                 Flexible(child: control),

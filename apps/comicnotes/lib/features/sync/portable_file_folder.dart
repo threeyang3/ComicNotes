@@ -20,7 +20,8 @@ final class PortableFileFolder implements SyncFolderAccess {
           part == '..' ||
           part.contains('/') ||
           part.contains('\\') ||
-          part.contains('\u0000')) {
+          part.contains('\u0000') ||
+          (Platform.isWindows && part.contains(':'))) {
         throw const FormatException('Invalid portable file path');
       }
       current = p.join(current, part);
@@ -129,13 +130,16 @@ final class PortableFileFolder implements SyncFolderAccess {
       return true;
     }
     if (!await _publishExclusive(source, target)) return false;
-    if (!Platform.isMacOS && !Platform.isIOS) await source.delete();
+    if (!Platform.isWindows && !Platform.isMacOS && !Platform.isIOS) {
+      await source.delete();
+    }
     return true;
   }
 
   /// Darwin's exclusive rename supports both native and removable
   /// filesystems. On Linux a hard link has the same non-replacing guarantee.
   Future<bool> _publishExclusive(File source, File target) async {
+    if (Platform.isWindows) return _moveOnWindows(source, target);
     final darwin = Platform.isMacOS || Platform.isIOS;
     final library = DynamicLibrary.process();
     final a = source.path.toNativeUtf8();
@@ -156,6 +160,33 @@ final class PortableFileFolder implements SyncFolderAccess {
     } finally {
       malloc.free(a);
       malloc.free(b);
+    }
+  }
+
+  Future<bool> _moveOnWindows(File source, File target) async {
+    final kernel = DynamicLibrary.open('kernel32.dll');
+    final move = kernel
+        .lookupFunction<
+          Int32 Function(Pointer<Utf16>, Pointer<Utf16>, Uint32),
+          int Function(Pointer<Utf16>, Pointer<Utf16>, int)
+        >('MoveFileExW');
+    final getError = kernel.lookupFunction<Uint32 Function(), int Function()>(
+      'GetLastError',
+    );
+    final from = source.path.toNativeUtf16();
+    final to = target.path.toNativeUtf16();
+    try {
+      if (move(from, to, 0) != 0) return true;
+      final code = getError();
+      if (code == 80 || code == 183) return false;
+      throw FileSystemException(
+        'Cannot publish portable file',
+        target.path,
+        OSError('MoveFileExW failed', code),
+      );
+    } finally {
+      malloc.free(from);
+      malloc.free(to);
     }
   }
 

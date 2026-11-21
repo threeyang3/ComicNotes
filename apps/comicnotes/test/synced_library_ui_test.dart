@@ -17,7 +17,7 @@ import 'remote_fixture.dart' show RemoteFixture, remoteArchive;
 import 'source_ui_test.dart' show pumpReal;
 
 void main() {
-  testWidgets('an imported book on another Mac shows its original path', (
+  testWidgets('an imported book from another Mac shows its original path', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(1200, 860));
@@ -67,7 +67,7 @@ void main() {
     await tester.ensureVisible(row);
     await tester.tap(row);
     await tester.pumpAndSettle();
-    expect(find.text('书库记录已同步，此 Mac 暂无可读文件。'), findsOneWidget);
+    expect(find.text('书库记录已同步，此设备 暂无可读文件。'), findsOneWidget);
     expect(find.text('原始位置'), findsOneWidget);
     expect(find.widgetWithText(SelectableText, path), findsOneWidget);
     expect(readerAttempts, 0);
@@ -170,7 +170,7 @@ void main() {
     expect(find.text('暂不可读 · 来源账号未连接'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '暂不可读'));
     await tester.pumpAndSettle();
-    expect(find.text('来源账号未连接，此 Mac 暂无可读文件。'), findsOneWidget);
+    expect(find.text('来源账号未连接，此设备 暂无可读文件。'), findsOneWidget);
     expect(catalog.entries.single.series.id, series.id);
     expect(readerAttempts, 0);
 

@@ -39,9 +39,9 @@ class SeriesDetailHeader extends StatelessWidget {
   });
 
   static double actionHeight(BuildContext context) =>
-      usesMacLibraryChrome(context)
+      usesDesktopLibraryChrome(context)
       ? 36
-      : Theme.of(context).platform == TargetPlatform.iOS
+      : CNTheme.usesTouchLayout(context)
       ? 44
       : 42;
 
@@ -61,8 +61,8 @@ class SeriesDetailHeader extends StatelessWidget {
 
   Widget _wantToReadAction(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final mac = usesDesktopLibraryChrome(context);
+    final touch = CNTheme.usesTouchLayout(context);
     final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
     if (compact) {
       return CNGlass(
@@ -133,8 +133,8 @@ class SeriesDetailHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final mac = usesDesktopLibraryChrome(context);
+    final touch = CNTheme.usesTouchLayout(context);
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
@@ -288,7 +288,7 @@ class _SeriesReadingAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final palette = CNPalette.of(context);
     final style = ButtonStyle(
       minimumSize: WidgetStatePropertyAll(
@@ -402,7 +402,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final series = summary.series;
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final sources = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -544,7 +544,7 @@ class _LocalReadingStatus extends StatelessWidget {
   Widget build(BuildContext context) {
     if (editions.isEmpty) return const SizedBox.shrink();
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final entries = editions.expand((edition) => edition.entries);
     final versions = <String>{};
     final labelsByDisplay = <String, String>{};
@@ -672,7 +672,7 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
                 style: TextButton.styleFrom(
                   minimumSize: Size(
                     0,
-                    Theme.of(context).platform == TargetPlatform.iOS ? 44 : 28,
+                    CNTheme.usesTouchLayout(context) ? 44 : 28,
                   ),
                   padding: EdgeInsets.zero,
                   textStyle: CNTypography.caption,

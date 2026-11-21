@@ -416,14 +416,8 @@ Future<void> _showHomeSeriesMenu(
   if (context.mounted) command?.run?.call();
 }
 
-TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
-  fontFamily: '.AppleSystemUIFont',
-  fontFamilyFallback: const ['PingFang SC'],
-  fontSize: size,
-  height: 1.35,
-  fontWeight: weight,
-  color: color,
-);
+TextStyle _text(Color color, double size, [FontWeight? weight]) =>
+    TextStyle(fontSize: size, height: 1.35, fontWeight: weight, color: color);
 
 Color _homeCanvas(CNPalette palette) =>
     Color.lerp(palette.canvas, palette.accent, palette.dark ? .035 : .02)!;
@@ -446,7 +440,12 @@ class _EmptyHome extends StatelessWidget {
             style: _text(palette.textPrimary, 20, FontWeight.w600),
           ),
           const SizedBox(height: 8),
-          Text('从左上角的「导入漫画」开始。', style: _text(palette.textSecondary, 13)),
+          Text(
+            CNTheme.usesTouchLayout(context)
+                ? '从顶部的「导入漫画」开始。'
+                : '从左上角的「导入漫画」开始。',
+            style: _text(palette.textSecondary, 13),
+          ),
         ],
       ),
     );

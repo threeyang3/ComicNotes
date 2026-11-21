@@ -1,5 +1,5 @@
 name: comicnotes_editorial_native
-description: On-demand Apple Vision OCR, system translation and verified copy-only comic editing.
+description: On-demand native OCR, translation and document reading, with verified Apple comic editing.
 publish_to: 'none'
 version: 0.1.0
 resolution: workspace
@@ -29,9 +29,14 @@ flutter:
     - darwin/Resources/MangaTag-NOTICE.txt
   plugin:
     platforms:
+      android:
+        package: com.manjian.editorial
+        pluginClass: ComicNotesEditorialPlugin
       ios:
         pluginClass: ComicNotesEditorialPlugin
         sharedDarwinSource: true
       macos:
         pluginClass: ComicNotesEditorialPlugin
         sharedDarwinSource: true
+      windows:
+        pluginClass: ComicNotesEditorialPluginCApi

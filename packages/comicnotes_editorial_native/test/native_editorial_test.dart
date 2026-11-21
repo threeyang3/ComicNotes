@@ -75,6 +75,29 @@ void main() {
     expect(caps.maximumRegionEdge, 2400);
   });
 
+  test('Windows OCR retains geometry without a confidence estimate', () async {
+    messenger.setMockMethodCallHandler(
+      channel,
+      (call) async => {
+        ...ocr(call),
+        'engine': 'windows-ocr',
+        'lines': [
+          {
+            'text': '第 三 話  Windows 漫 画',
+            'box': [0.2, 0.3, 0.4, 0.1],
+          },
+        ],
+      },
+    );
+    final result = await native.recognize(
+      bytes: Uint8List(1),
+      language: 'zh-Hans-CN',
+    );
+    expect(result.text, '第三話  Windows 漫画');
+    expect(result.lines.single.confidence, isNull);
+    expect(result.lines.single.box, [0.2, 0.3, 0.4, 0.1]);
+  });
+
   test(
     'bounded detailed ROI requires its declared configuration version',
     () async {

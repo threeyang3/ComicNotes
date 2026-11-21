@@ -11,6 +11,8 @@
 | 你想做什么 | 说明 |
 | --- | --- |
 | 在 Mac 或 iPad 安装测试版，开始读第一本漫画 | [开始使用](guide/getting-started.md) |
+| 在 Android 平板安装预览版，导入文件并了解平台差异 | [Android 平板预览](guide/android-tablet-testing.md) |
+| 在 Windows 安装预览版、导入漫画并了解平台差异 | [Windows 桌面预览](guide/windows-desktop-preview.md) |
 | 了解漫笺的重点与已实现能力 | [功能地图](guide/features.md) |
 | 整理系列、卷册、版本与封面，调整阅读方式 | [书库与阅读](guide/library-and-reading.md) |
 | 阅读文字 EPUB，调整排版并保存文字书签 | [EPUB 文字阅读与重排](guide/epub-reading.md) |

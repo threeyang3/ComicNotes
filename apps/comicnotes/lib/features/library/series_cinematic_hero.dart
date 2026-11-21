@@ -151,7 +151,7 @@ class SeriesCinematicHero extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.hasBoundedWidth
@@ -221,7 +221,7 @@ class SeriesCinematicHero extends StatelessWidget {
                               onPressed: onManageCover,
                               style: touch
                                   ? seriesVolumeTouchStyle(context)
-                                  : usesMacLibraryChrome(context)
+                                  : usesDesktopLibraryChrome(context)
                                   ? macLibraryIconStyle(
                                       context,
                                       size: const Size.square(32),

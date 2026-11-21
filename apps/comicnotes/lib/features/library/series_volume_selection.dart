@@ -106,11 +106,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     if (!_active && !widget.documents.any(_canSelect)) return null;
     final palette = CNPalette.of(context);
     final label = _active ? '退出多选' : '多选';
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return IconButton(
       tooltip: label,
       isSelected: _active,
-      style: usesMacLibraryChrome(context)
+      style: usesDesktopLibraryChrome(context)
           ? macLibraryIconStyle(
               context,
               active: _active,
@@ -153,7 +153,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     };
     final selectionStyle = TextButton.styleFrom(
       foregroundColor: palette.textSecondary,
-      textStyle: const TextStyle(fontSize: 12),
+      textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 12)),
       minimumSize: const Size(0, 28),
       padding: const EdgeInsets.symmetric(horizontal: 6),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,

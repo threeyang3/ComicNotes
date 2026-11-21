@@ -167,7 +167,7 @@ final settingsSections = <SettingsSection>[
         },
       ),
     ],
-    description: '外观立即作用于漫笺及原生窗口，不修改 macOS 全局外观。启动页面下次启动生效。',
+    description: '外观立即作用于漫笺及应用窗口。启动页面下次启动生效。',
   ),
   SettingsSection(
     'system',
@@ -179,7 +179,7 @@ final settingsSections = <SettingsSection>[
         '漫画文件的默认打开方式',
         'doc',
         SettingsControl.action,
-        detail: '由 macOS 管理；仅在确认后更改文件关联。',
+        detail: '由系统管理，确认后可更改文件关联。',
         button: '设置…',
       ),
     ],

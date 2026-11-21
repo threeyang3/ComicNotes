@@ -18,6 +18,38 @@ flutter run -d macos
 
 本地阅读不依赖网盘配置。不要把维护者机器中已存储的账号与签名环境当作新用户都具备的前置条件。原有 `tools/install_manjian_local.sh` 是已配置固定签名身份的本机安装流程，并非普通用户的通用安装器。
 
+### Android 平板构建
+
+使用同一 Flutter SDK、JDK 17、Android SDK 平台 36 和 Flutter 声明的 NDK。Android 最低系统为 API 26。已有 Android 设备或模拟器可用于调试，横屏和窄窗都需要验收。Windows 可用 `ANDROID_HOME`、`GRADLE_USER_HOME` 和 `PUB_CACHE` 将 SDK 与缓存放在空间充足的磁盘。
+
+Windows 上建议将工程与 `PUB_CACHE` 放在同一盘符。当前 Kotlin 增量编译遇到跨盘符路径错误时，可在 `GRADLE_USER_HOME` 下的 `gradle.properties` 中设置 `kotlin.incremental=false`，再重试本地构建。
+
+```sh
+flutter pub get
+cd apps/comicnotes
+flutter devices
+flutter run -d <android-device-id>
+flutter test integration_test/android_document_smoke_test.dart -d <android-device-id>
+flutter build apk --release --target-platform android-arm64 --split-per-abi
+```
+
+正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 平板预览指南](guide/android-tablet-testing.md)
+
+发布构建保留默认的依赖解析步骤，以便 Flutter 重新生成适用于发布模式的插件注册代码。产物位于 `apps/comicnotes/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。仓库的常规质量检查覆盖 Dart 与桥接资源，Android 原生构建和设备验收使用上面的本地命令。
+
+### Windows 桌面构建
+
+使用 Flutter 3.44.9 与微软的独立 Visual Studio Build Tools 2022。编译需要 MSVC x64/x86、C++ CMake 工具和 Windows SDK，完整 Visual Studio IDE 可省略。使用 `flutter doctor -v` 验证工具链。在干净的开发机上，Flutter 插件链接需要 Windows 开发人员模式或相应的符号链接权限。
+
+```powershell
+flutter pub get
+Set-Location apps/comicnotes
+flutter run -d windows
+flutter build windows --release
+```
+
+把 `apps/comicnotes/build/windows/x64/runner/Release` 中的应用文件放在一起分发。第一次编译下载 SQLite 源码和 WebView2 SDK。文字 EPUB 运行时使用系统安装的 WebView2，漫画 OCR 使用系统已安装的语言能力。使用独立临时资料库验收时，从仓库根运行 `powershell -ExecutionPolicy Bypass -File tools/run_manjian_windows_acceptance.ps1`。[Windows 桌面预览指南](guide/windows-desktop-preview.md)
+
 ## 代码分工
 
 | 路径 | 职责 |

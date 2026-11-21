@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -9,6 +8,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
 import '../../platform/local_file_access.dart';
+import '../../platform/mobile_file_transfer.dart';
 import '../editorial/editorial_session.dart';
 import 'companion_cloud_picker.dart';
 import 'companion_model.dart';
@@ -256,28 +256,14 @@ class _CompanionDialogState extends State<CompanionDialog> {
     }
     await _run((token) async {
       final path = selection.paths.single;
-      if (!path.toLowerCase().endsWith('.json') ||
-          await FileSystemEntity.type(path, followLinks: false) !=
-              FileSystemEntityType.file) {
-        throw StateError('请选择普通 JSON 文件，不会跟随符号链接。');
+      if (!path.toLowerCase().endsWith('.json')) {
+        throw const FormatException('请选择漫笺外挂 JSON。');
       }
-      final input = await File(path).open();
-      late String text;
-      try {
-        if (await input.length() > companionMaxBytes) {
-          throw StateError('外挂 JSON 超过 8 MiB。');
-        }
-        final bytes = await input.read(companionMaxBytes + 1);
-        if (bytes.length > companionMaxBytes) {
-          throw StateError('外挂 JSON 超过 8 MiB。');
-        }
-        text = utf8.decode(bytes);
-      } finally {
-        await input.close();
-      }
+      final bytes = await _access.readSmallFile(path, companionMaxBytes);
+      if (bytes == null) throw StateError('外挂 JSON 超过 8 MiB。');
       final result = await env.readDetached(
         session,
-        text,
+        utf8.decode(bytes),
         token,
         progress: _onProgress,
       );
@@ -406,7 +392,7 @@ class _CompanionDialogState extends State<CompanionDialog> {
     final current = session.documentIsCurrent;
     final disabled = busy || !current || !_supported;
     final targets = env.targets(session);
-    final fileActionsMenu = Theme.of(context).platform == TargetPlatform.macOS
+    final fileActionsMenu = CNTheme.usesDesktopControls(context)
         ? CNPopupMenuButton<String>.new
         : PopupMenuButton<String>.new;
     return PopScope(
@@ -437,23 +423,28 @@ class _CompanionDialogState extends State<CompanionDialog> {
                     icon: const Icon(Icons.cloud_outlined),
                     label: const Text('关联百度网盘副本'),
                   ),
-                  TextButton.icon(
-                    onPressed: disabled ? null : _linkLocal,
-                    icon: const Icon(Icons.link),
-                    label: const Text('关联本地副本'),
-                  ),
+                  if (!usesAndroidDocuments)
+                    TextButton.icon(
+                      onPressed: disabled ? null : _linkLocal,
+                      icon: const Icon(Icons.link),
+                      label: const Text('关联本地副本'),
+                    ),
                   fileActionsMenu(
                     tooltip: '更多文件操作',
                     enabled: !disabled,
                     onSelected: (value) => value == 'authorize'
                         ? _authorizeFolder()
                         : _importFile(),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(
-                        value: 'authorize',
-                        child: Text('授权本地文件夹…'),
+                    itemBuilder: (_) => [
+                      if (!usesAndroidDocuments)
+                        const PopupMenuItem(
+                          value: 'authorize',
+                          child: Text('授权本地文件夹…'),
+                        ),
+                      const PopupMenuItem(
+                        value: 'import',
+                        child: Text('导入外挂文件…'),
                       ),
-                      PopupMenuItem(value: 'import', child: Text('导入外挂文件…')),
                     ],
                     icon: const Icon(Icons.more_horiz),
                   ),

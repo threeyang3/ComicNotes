@@ -57,8 +57,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
         }
 
         final palette = CNPalette.of(context);
-        final platform = Theme.of(context).platform;
-        final mac = platform == TargetPlatform.macOS;
+        final mac = CNTheme.usesDesktopControls(context);
         return CNDialog(
           insetPadding: const EdgeInsets.all(CNSpace.md),
           constraints: BoxConstraints(
@@ -121,7 +120,7 @@ Future<ReaderVolumeSelection?> showReaderVolumePicker(
                           Flexible(
                             child: _EditionFilterLabel(
                               selected,
-                              compact: mac || platform == TargetPlatform.iOS,
+                              compact: mac || CNTheme.usesTouchLayout(context),
                             ),
                           ),
                           const SizedBox(width: 6),
@@ -226,7 +225,7 @@ class _VolumeRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    final mac = CNTheme.usesDesktopControls(context);
     final entry = candidate.entry;
     final title = readerVolumeTitle(entry, includeEdition: false);
     final edition = readerVolumeEdition(entry);

@@ -344,7 +344,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
     final id = column.column;
     final isTitle = id == LibraryListColumn.title;
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final label = _label(column);
     final sortable = column.buildCell == null;
     final sorted = _sortColumn == id;
@@ -684,13 +684,13 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
   Widget _table(BuildContext context, List<T> filtered) => LayoutBuilder(
     builder: (context, constraints) {
       final palette = CNPalette.of(context);
-      final mac = usesMacLibraryChrome(context);
+      final mac = usesDesktopLibraryChrome(context);
       final visibleColumns = widget.visibleColumns;
       final styles = widget.columnStyles;
       const leadingInset = 12.0;
       const menuWidth = 36.0;
       final onEditMetadata = widget.onEditMetadata;
-      final touch = Theme.of(context).platform == TargetPlatform.iOS;
+      final touch = CNTheme.usesTouchLayout(context);
       final rowHeight = touch && onEditMetadata != null ? 44.0 : 34.0;
       final editWidth = onEditMetadata == null || widget.batchSelection != null
           ? 0.0
@@ -1156,7 +1156,9 @@ class _LibraryPreview extends StatelessWidget {
                         LibraryListColumn.title,
                     value,
                     palette,
-                    textStyle: const TextStyle(fontSize: 12),
+                    textStyle: CNTheme.withSystemFont(
+                      const TextStyle(fontSize: 12),
+                    ),
                     wrapText: true,
                   ),
                 ),

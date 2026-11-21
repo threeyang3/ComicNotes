@@ -13,6 +13,7 @@ import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 const _fingerprintRange = 64 * 1024;
 const _remoteFileSize = 512 * 1024;
@@ -61,7 +62,7 @@ void main() {
       messenger.setMockMethodCallHandler(channel, (call) async {
         return switch (call.method) {
           'openOriginalReference' => {
-            'path': '${directory.path}/coordinated.pdf',
+            'path': '/fixtures/coordinated.pdf',
             'lease': 'original-lease',
             'size': bytes.length,
           },
@@ -162,7 +163,9 @@ void main() {
         final id = DocumentId(
           catalogDocument ? 'opds-downloaded-pdf' : 'existing-remote-pdf',
         );
-        final remoteFile = await input.copy('${directory.path}/remote.pdf');
+        final remoteFile = await input.copy(
+          p.join(directory.path, 'remote.pdf'),
+        );
         final cacheDirectory = Directory('${directory.path}/pdf-cache');
         final factory = LocalDocumentFactory(
           pdfCacheDirectory: cacheDirectory.path,

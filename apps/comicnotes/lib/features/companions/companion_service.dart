@@ -4,8 +4,10 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
+import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
+import '../../platform/local_file_access.dart';
 import '../editorial/editorial_session.dart';
 import 'companion_evidence_store.dart';
 import 'companion_journal.dart';
@@ -59,7 +61,12 @@ class CompanionEnvironment {
     if (registry.contains(const SourceId('local'))) {
       final source = registry.require(const SourceId('local'));
       for (final path in session.entry.originLocations) {
-        if (!path.startsWith('/')) continue;
+        if (!p.isAbsolute(path) ||
+            p.isRootRelative(path) ||
+            path.contains('\u0000') ||
+            LocalFileAccess.isAndroidSelection(path)) {
+          continue;
+        }
         final target = CompanionTarget(
           source: source,
           locator: SourceLocator(path),

@@ -21,6 +21,14 @@
 
 Apple 系统框架和系统 zlib 的链接声明见上述 podspec；它们没有作为另一个 OCR 模型或浏览器引擎复制进此原生包。运行时按用户操作检索的作品背景与书库原文件也不是本仓库统一授予许可的素材。背景的来源记录由 [SeriesBackgroundSelection](../apps/comicnotes/lib/features/library/series_background_selection.dart) 保存，检索入口及 API 来源见 [SeriesArtworkCatalog](../apps/comicnotes/lib/features/library/series_artwork_catalog.dart)。
 
+## Android 文档与语言能力
+
+Android 版的 PDF 和文字 EPUB 分别由设备提供的 PdfRenderer 和 Android System WebView 处理。APK 包含 Google ML Kit 的日文和中文文字识别，再使用同系列本机翻译 SDK 下载日语与中文模型。识别和已安装模型的翻译在设备执行。译文提供方说明保存在应用的「第三方许可」。[文字识别](https://developers.google.com/ml-kit/vision/text-recognition/v2/android) · [本机翻译用法](https://developers.google.com/ml-kit/language/translation/android) · [Google 本机翻译使用指南](https://developers.google.com/ml-kit/language/translation/translation-terms)
+
+## Windows 文档与语言能力
+
+Windows 使用系统 PDF 渲染和 OCR 组件。文字 EPUB 使用 Microsoft Edge WebView2 Evergreen 运行时。构建只链接 Microsoft 官方 SDK 的 WebView2 Loader，发行包的 `licenses/WebView2` 目录保存 SDK 的原版许可与通知。运行时由 Windows 或用户安装。[Microsoft.Web.WebView2 1.0.2903.40](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40)
+
 ## Dart、Flutter 与工具依赖
 
 当前各工作区成员直接声明的外部运行时 pub 包包括 `archive`、`crypto`、`cupertino_icons`、`ffi`、`file_selector`、`html`、`image`、`mailer`、`meta`、`path`、`path_provider`、`sqlite3`、`sqlite3_flutter_libs`、`xml`；另使用 Flutter SDK。实际解析版本以 [pubspec.lock](../pubspec.lock) 为准，应用声明见 [pubspec.yaml](../apps/comicnotes/pubspec.yaml)。本文不再手工维护一份容易过期的传递依赖许可副本。

@@ -1,9 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 export 'src/native_translation.dart';
 export 'src/native_epub.dart';
+
+const _ocrEngines = {'apple-vision', 'ml-kit-text-recognition', 'windows-ocr'};
 
 /// No platform initialization, image decode or worker is performed on creation.
 /// Every operation is explicitly requested by the reader/editor.
@@ -330,6 +333,7 @@ final class NativeEditorialCapabilities {
     required this.cbzCopy,
     this.pdfCopy = false,
     this.epubCopy = false,
+    this.engine = 'apple-vision',
     required this.revision,
     this.maximumInputBytes = NativeEditorial.maximumInputBytes,
     this.maximumEdge = 2400,
@@ -342,6 +346,7 @@ final class NativeEditorialCapabilities {
       cbzCopy = false,
       pdfCopy = false,
       epubCopy = false,
+      engine = 'apple-vision',
       revision = 0,
       maximumInputBytes = NativeEditorial.maximumInputBytes,
       maximumEdge = 2400,
@@ -350,6 +355,7 @@ final class NativeEditorialCapabilities {
 
   final bool available, cbzCopy, pdfCopy, epubCopy;
   final List<String> languages;
+  final String engine;
   final int revision, maximumInputBytes, maximumEdge;
   final int configurationVersion, maximumRegionEdge;
 
@@ -361,8 +367,9 @@ final class NativeEditorialCapabilities {
     }
     final languages = _strings(value['languages'], maximum: 128);
     final available = value['available'] as bool;
+    final engine = value['engine'];
     if (available &&
-        (value['engine'] != 'apple-vision' ||
+        (!_ocrEngines.contains(engine) ||
             value['onDevice'] != true ||
             languages.isEmpty)) {
       throw const FormatException('OCR 能力信息不完整。');
@@ -373,6 +380,7 @@ final class NativeEditorialCapabilities {
       cbzCopy: value['cbzCopy'] as bool,
       pdfCopy: value['pdfCopy'] == true,
       epubCopy: value['epubCopy'] == true,
+      engine: available ? engine as String : 'apple-vision',
       revision: available ? _integer(value['revision'], min: 1) : 0,
       maximumInputBytes: value['maximumInputBytes'] == null
           ? NativeEditorial.maximumInputBytes
@@ -398,6 +406,7 @@ final class OcrResult {
   OcrResult({
     required this.requestId,
     required this.revision,
+    this.engine = 'apple-vision',
     this.configurationVersion = 1,
     required this.quarterTurns,
     required this.pixelWidth,
@@ -410,6 +419,7 @@ final class OcrResult {
        lines = List.unmodifiable(lines);
 
   final String requestId;
+  final String engine;
   final int revision, quarterTurns, pixelWidth, pixelHeight;
   final int configurationVersion;
   final List<String> languages;
@@ -420,7 +430,7 @@ final class OcrResult {
   factory OcrResult.fromMap(Map<String, Object?> value) {
     final rawLines = value['lines'];
     if (value['version'] != 1 ||
-        value['engine'] != 'apple-vision' ||
+        !_ocrEngines.contains(value['engine']) ||
         value['coordinateSpace'] != 'normalized-top-left-displayed-page' ||
         value['requestId'] is! String ||
         (value['requestId'] as String).length > 128 ||
@@ -434,6 +444,7 @@ final class OcrResult {
     final maximumEdge = configurationVersion == 2 ? 4096 : 2400;
     return OcrResult(
       requestId: value['requestId'] as String,
+      engine: value['engine'] as String,
       revision: _integer(value['revision'], min: 1),
       configurationVersion: configurationVersion,
       quarterTurns: _integer(value['quarterTurns'], max: 3),
@@ -441,10 +452,24 @@ final class OcrResult {
       pixelHeight: _integer(value['pixelHeight'], min: 1, max: maximumEdge),
       languages: _strings(value['languages'], maximum: 1),
       region: _box(value['region']),
-      lines: rawLines.map((line) => OcrLine.fromMap(_map(line))).toList(),
+      lines: [
+        for (final line in rawLines)
+          OcrLine.fromMap(
+            _map(line),
+            windows: value['engine'] == 'windows-ocr',
+          ),
+      ],
     );
   }
 }
+
+// Windows OCR separates individual CJK characters with ASCII spaces even when
+// they are part of the same word. Keep phrase and Latin word separators.
+final _eastAsianWordGap = RegExp(
+  r'(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) '
+  r'(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])',
+  unicode: true,
+);
 
 final class OcrLine {
   OcrLine({
@@ -453,24 +478,25 @@ final class OcrLine {
     required List<double> box,
   }) : box = List.unmodifiable(box);
   final String text;
-  final double confidence;
+  final double? confidence;
 
   /// Normalized x/y/width/height from the displayed full-page top left.
   final List<double> box;
 
-  factory OcrLine.fromMap(Map<String, Object?> value) {
+  factory OcrLine.fromMap(Map<String, Object?> value, {bool windows = false}) {
     final text = value['text'], confidence = value['confidence'];
     if (text is! String ||
         text.length > 16384 ||
-        confidence is! num ||
-        !confidence.isFinite ||
-        confidence < 0 ||
-        confidence > 1) {
+        (!(windows && confidence == null) &&
+            (confidence is! num ||
+                !confidence.isFinite ||
+                confidence < 0 ||
+                confidence > 1))) {
       throw const FormatException('OCR 文字或置信度无效。');
     }
     return OcrLine(
-      text: text,
-      confidence: confidence.toDouble(),
+      text: windows ? text.replaceAll(_eastAsianWordGap, '') : text,
+      confidence: (confidence as num?)?.toDouble(),
       box: _box(value['box']),
     );
   }
@@ -549,7 +575,8 @@ List<double> _box(Object? value) {
 }
 
 void _path(String value) {
-  if (!value.startsWith('/') ||
+  if ((!value.startsWith('/') &&
+          !(Platform.isWindows && File(value).isAbsolute)) ||
       value.contains('\u0000') ||
       value.length > 32768) {
     throw const FormatException('需要有效的本地文件绝对路径。');

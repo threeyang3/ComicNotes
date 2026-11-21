@@ -608,7 +608,7 @@ class AccountController extends AccountModel {
           )
           .toList();
       if (deniedRecords.isNotEmpty &&
-          defaultTargetPlatform != TargetPlatform.iOS) {
+          defaultTargetPlatform == TargetPlatform.macOS) {
         _busy = true;
         _status = '请在 macOS 提示中允许读取已保存的百度账号';
         _notify();

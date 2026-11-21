@@ -293,6 +293,15 @@ void main() {
       await tester.pumpAndSettle();
       for (var i = 0; i < 2; i++) {
         await _chooseLocalFileImport(tester);
+        if (i == 1) {
+          final acceptMatch = find.widgetWithText(TextButton, '按识别结果导入');
+          await _pumpImportUntil(
+            tester,
+            () => acceptMatch.evaluate().isNotEmpty,
+          );
+          expect(find.text('可能重复或属于已有系列'), findsOneWidget);
+          await tester.runAsync(() => tester.tap(acceptMatch));
+        }
         await _pumpImportUntil(
           tester,
           () =>
@@ -756,6 +765,10 @@ void main() {
     expect(find.text('系列 · 1 卷'), findsOneWidget);
 
     await _chooseLocalFileImport(tester);
+    final reuse = find.widgetWithText(FilledButton, '使用书库文件');
+    await _pumpImportUntil(tester, () => reuse.evaluate().isNotEmpty);
+    expect(find.text('书库中已有相同文件'), findsOneWidget);
+    await tester.runAsync(() => tester.tap(reuse));
     await _pumpImportUntil(
       tester,
       () => find.text('这本漫画已在书库中。').evaluate().isNotEmpty,

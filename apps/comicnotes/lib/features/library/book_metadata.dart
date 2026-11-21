@@ -6,6 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:path/path.dart' as p;
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -843,6 +844,26 @@ class _BookPaths extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (Theme.of(context).platform == TargetPlatform.windows &&
+                    path.isLocal &&
+                    p.isAbsolute(path.path))
+                  IconButton(
+                    tooltip: '在文件资源管理器中打开位置',
+                    icon: const Icon(CupertinoIcons.folder_open, size: 17),
+                    onPressed: () async {
+                      final opened =
+                          await const MethodChannel(
+                            'comicnotes/platform',
+                          ).invokeMethod<bool>('revealInExplorer', {
+                            'path': path.path,
+                          });
+                      if (opened == true || !context.mounted) return;
+                      cnShowNotice(
+                        context,
+                        const CNNotice(title: '文件已移动，或 Windows 无法打开此位置。'),
+                      );
+                    },
+                  ),
                 IconButton(
                   tooltip: '复制路径',
                   onPressed: () =>

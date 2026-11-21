@@ -108,7 +108,7 @@ class DownloadQueuePanel extends StatelessWidget {
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
               const SizedBox(height: 8),
-              if (usesMacLibraryChrome(context))
+              if (usesDesktopLibraryChrome(context))
                 CNMacControlGroup(
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: actions,

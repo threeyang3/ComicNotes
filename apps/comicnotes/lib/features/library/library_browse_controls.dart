@@ -58,7 +58,7 @@ class LibraryBrowseActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final button = pageTools != null
         ? LibraryPageTools.buttonStyle(context)
         : LibraryWindowToolbar.buttonStyle(context);

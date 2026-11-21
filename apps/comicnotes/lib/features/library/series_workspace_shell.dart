@@ -121,7 +121,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
 
   Widget _sidebar(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final toggle = IconButton(
       key: const ValueKey('series-workspace-sidebar-toggle'),
       tooltip: _collapsed ? '展开作品侧栏' : '收起作品侧栏',
@@ -182,7 +182,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
 
   Widget _narrowNavigation(BuildContext context) {
     final palette = CNPalette.of(context);
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final back = widget.backButton;
     final tabs = SingleChildScrollView(
       scrollDirection: Axis.horizontal,

@@ -815,7 +815,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
                         TextButton(
                           style: TextButton.styleFrom(
                             foregroundColor: palette.textSecondary,
-                            textStyle: const TextStyle(fontSize: 12),
+                            textStyle: CNTheme.withSystemFont(
+                              const TextStyle(fontSize: 12),
+                            ),
                             padding: const EdgeInsets.symmetric(horizontal: 8),
                             minimumSize: const Size(0, 32),
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1001,7 +1003,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
     final secondary = TextStyle(fontSize: 11, color: palette.textSecondary);
     final actionStyle = TextButton.styleFrom(
       padding: const EdgeInsets.symmetric(horizontal: 5),
-      textStyle: const TextStyle(fontSize: 12),
+      textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 12)),
       foregroundColor: palette.accent,
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       minimumSize: const Size(0, 32),

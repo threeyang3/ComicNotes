@@ -708,6 +708,51 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+    'Windows Agent opens file association and note-link settings',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1200, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final links = StreamController<Uri>.broadcast();
+      addTearDown(links.close);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: library.catalog,
+          agentResourceLinks: links.stream,
+        ),
+      );
+      await tester.pumpAndSettle();
+      links.add(Uri.parse('manjian-agent://workflow/fileAssociations'));
+      await tester.pumpAndSettle();
+      expect(find.text('漫画文件的默认打开方式'), findsOneWidget);
+      expect(find.text('启用笔记回源链接'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
+  test(
+    'native-copy export reports unsupported capability before reading a volume',
+    () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final preview = await library.preview(_fsid);
+      final commit = await library.service.call('commit_imports', {
+        'planId': preview['planId'],
+        'requestId': 'native-copy-capability',
+      });
+      final imported = await library.waitForJob(commit['jobId']);
+      final item = (imported['items'] as List).single as Map;
+      expect(item['state'], 'registered');
+      final export = await library.service.call('export_volume', {
+        'documentId': item['documentId'],
+        'format': 'nativeCopy',
+      });
+      final done = await library.waitForJob(export['jobId']);
+      expect(done['state'], 'failed');
+      expect((done['error'] as Map)['code'], 'native_copy_unsupported');
+    },
+  );
+
   if (Platform.environment['MANJIAN_MCP_E2E'] == '1') {
     test('SDK discovers and calls real service tools over HTTP', () async {
       final token = generateUuidV4();
@@ -734,6 +779,8 @@ void main() {
             tool,
             jsonEncode(args),
           ],
+          stdoutEncoding: utf8,
+          stderrEncoding: utf8,
           environment: {
             'MANJIAN_AGENT_URL': server.endpoint.toString(),
             'MANJIAN_AGENT_TOKEN': token,

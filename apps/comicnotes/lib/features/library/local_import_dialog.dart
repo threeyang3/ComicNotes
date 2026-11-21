@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 
 import '../sources/source_errors.dart';
 import 'import_title.dart';
+import '../../platform/local_file_access.dart';
 import 'local_comic_import.dart';
 import 'volume_display_name.dart';
 
@@ -314,7 +315,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     LocalImportCandidate? previous,
     LocalImportMode? mode,
   }) async {
-    final known = widget.importer.knownPaths[normalizedLocalComicPath(path)];
+    final known = await widget.importer.findKnownDocument(path);
     final exists = known != null && await _isReadable(known, mode: mode);
     return LocalImportCandidate(
         path: path,
@@ -402,6 +403,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
       final result = await scanLocalComicFolder(
         widget.folder!,
         knownPaths: widget.importer.knownPaths,
+        findKnownDocument: widget.importer.findKnownDocument,
         isKnownSeries: widget.importer.isKnownSeries,
         recursive: _recursive,
         isReadable: _isReadable,
@@ -573,7 +575,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
             children: [
               if (widget.folder != null) ...[
                 Text(
-                  widget.folder!,
+                  LocalFileAccess.displayLocation(widget.folder!),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -684,7 +686,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        '${item.name}\n${_results[item.path] ?? (item.existing != null ? '已在书库中' : p.dirname(item.path))}',
+                        '${item.name}\n${_results[item.path] ?? (item.existing != null ? '已在书库中' : LocalFileAccess.displayLocation(p.dirname(item.path)))}',
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                       ),

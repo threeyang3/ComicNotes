@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -95,9 +96,9 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       if (!mounted) return;
       setState(() {
         _capabilities = value;
-        _language = value.languages
-            .where((s) => s.startsWith('ja'))
-            .firstOrNull;
+        _language =
+            value.languages.where((s) => s.startsWith('ja')).firstOrNull ??
+            (Platform.isWindows ? value.languages.firstOrNull : null);
       });
       if (value.available) await _loadPage();
     } catch (error) {
@@ -282,7 +283,12 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(_error ?? '当前设备没有可用的 Apple Vision 文字识别。章节和资料仍可在其他标签中编辑。'),
+          child: Text(
+            _error ??
+                (Platform.isWindows
+                    ? '当前设备没有可用的本机文字识别。请在 Windows「设置 → 时间和语言 → 语言和区域」中安装所需语言的光学字符识别组件。章节和资料仍可手动编辑。'
+                    : '当前设备没有可用的本机文字识别。章节和资料仍可在其他标签中编辑。'),
+          ),
         ),
       );
     }
@@ -478,10 +484,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                         for (final line in result.lines)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
-                            child: SelectableText(
-                              '${line.text}  · ${(line.confidence * 100).round()}%',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
+                            child: SelectableText(switch (line.confidence) {
+                              final confidence? =>
+                                '${line.text}  · ${(confidence * 100).round()}%',
+                              null => line.text,
+                            }, style: Theme.of(context).textTheme.bodySmall),
                           ),
                       ],
                     );

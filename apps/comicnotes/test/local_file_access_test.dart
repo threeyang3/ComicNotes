@@ -142,4 +142,30 @@ void main() {
     expect(find.text('已将 .cbz 文件的默认打开方式设为漫笺。'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  test(
+    'Android selection aliases read bounded JSON through the native lease',
+    () async {
+      const alias = '/__manjian_android_saf__/opaque/folder/漫画.cbz';
+      expect(LocalFileAccess.isAndroidSelection(alias), isTrue);
+      expect(LocalFileAccess.displayLocation(alias), 'folder/漫画.cbz');
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect((call.arguments as Map)['path'], alias);
+        if (call.method == 'readFile') expect(call.arguments['limit'], 8);
+        return Uint8List.fromList([0x7b, 0x7d]);
+      });
+      final access = LocalFileAccess();
+      expect(await access.readSmallFile(alias, 8), [0x7b, 0x7d]);
+      expect(await access.readMangaTagSidecar(alias), '{}');
+      expect(calls, ['readFile', 'readMangaTagSidecar']);
+      messenger.setMockMethodCallHandler(channel, null);
+      expect(await access.readMangaTagSidecar(alias), isNull);
+      await expectLater(
+        access.readSmallFile(alias, 8),
+        throwsA(isA<MissingPluginException>()),
+      );
+    },
+  );
 }

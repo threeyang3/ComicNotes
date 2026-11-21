@@ -653,7 +653,9 @@ class CloudAccounts extends ChangeNotifier {
     if (current == null || !current.expiresAt.isAfter(DateTime.now())) return;
     try {
       final opened = await _platform.invokeMethod<bool>(
-        'openOneDriveAuthorization',
+        defaultTargetPlatform == TargetPlatform.windows
+            ? 'openAuthorization'
+            : 'openOneDriveAuthorization',
         {'url': current.verificationUri.toString()},
       );
       if (opened == true) return;
@@ -683,12 +685,12 @@ class CloudAccounts extends ChangeNotifier {
 
   Future<void> allowKeychainAccess(SourceAccount row) async {
     if (busy || _disposed || !needsKeychainAccess(row)) return;
-    final ipad = defaultTargetPlatform == TargetPlatform.iOS;
+    final promptOnMac = defaultTargetPlatform == TargetPlatform.macOS;
     _disconnecting = true;
-    status = ipad ? '正在重新读取本机登录信息。' : '请在 macOS 提示中允许漫笺读取登录信息。';
+    status = promptOnMac ? '请在 macOS 提示中允许漫笺读取登录信息。' : '正在重新读取本机登录信息。';
     _notify();
     try {
-      if (!ipad) {
+      if (promptOnMac) {
         await _platform.invokeMethod<void>('authorizeAccountCredentials', {
           'keys': [row.credentialRef],
         });
@@ -698,7 +700,7 @@ class CloudAccounts extends ChangeNotifier {
           ? '登录信息已恢复，可以浏览网盘目录。'
           : '连接尚未恢复，请查看状态或重新连接。';
     } catch (_) {
-      status = '钥匙串访问未获允许，请解锁钥匙串后重试。';
+      status = promptOnMac ? '钥匙串访问未获允许，请解锁钥匙串后重试。' : '无法读取加密登录信息，请重新连接。';
     } finally {
       _disconnecting = false;
       _notify();

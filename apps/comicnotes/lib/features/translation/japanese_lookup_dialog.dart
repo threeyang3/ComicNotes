@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
@@ -423,12 +424,13 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     final palette = CNPalette.of(context);
     final preferred = widget.preferredProvider?.call();
     final translations = [
-      (
-        provider: ReadingTranslationProvider.apple,
-        key: 'japanese-ordinary-translate',
-        label: '普通翻译',
-        callback: widget.translate,
-      ),
+      if (hasNativeReadingTranslation)
+        (
+          provider: ReadingTranslationProvider.apple,
+          key: 'japanese-ordinary-translate',
+          label: Platform.isAndroid ? '用 Google 翻译' : '普通翻译',
+          callback: widget.translate,
+        ),
       if (widget.translateDeepL != null)
         (
           provider: ReadingTranslationProvider.deepl,
@@ -483,7 +485,12 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 ),
               ),
             Text(
-              '普通翻译使用系统服务；DeepL 和 AI 翻译仅发送这里的原文；'
+              '${!hasNativeReadingTranslation
+                  ? ''
+                  : Platform.isAndroid
+                  ? '普通翻译由 Google 在本机完成。'
+                  : '普通翻译使用系统服务。'}'
+              'DeepL 和 AI 翻译仅发送这里的原文；'
               'AI 讲解会发送原文和上下文。均由你点击后执行。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
             ),
@@ -492,7 +499,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 padding: const EdgeInsets.only(top: 6),
                 child: Text(
                   '沿用默认翻译：${switch (preferred) {
-                    ReadingTranslationProvider.apple => '系统普通翻译',
+                    ReadingTranslationProvider.apple => Platform.isAndroid ? localTranslationName : '系统普通翻译',
                     ReadingTranslationProvider.deepl => 'DeepL',
                     ReadingTranslationProvider.online => 'AI 服务',
                   }}。也可单次选用其他服务。',

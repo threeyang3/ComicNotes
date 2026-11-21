@@ -312,7 +312,7 @@ class _QuickFilterPresets extends StatelessWidget {
               minimumSize: const Size(0, 28),
               padding: const EdgeInsets.symmetric(horizontal: 7),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              textStyle: const TextStyle(fontSize: 12),
+              textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 12)),
             ),
             icon: const Icon(CupertinoIcons.search, size: 13),
             label: const Text('查找作者'),
@@ -348,9 +348,11 @@ class _PresetChip extends StatelessWidget {
           minimumSize: const Size(0, 28),
           padding: const EdgeInsets.symmetric(horizontal: 8),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          textStyle: CNTheme.withSystemFont(
+            TextStyle(
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
           ),
         ),
         child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),

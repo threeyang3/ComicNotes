@@ -71,6 +71,7 @@ class ComicNotesApp extends StatefulWidget {
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
+    this.androidTablet = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final AccountModel? accounts;
@@ -104,6 +105,7 @@ class ComicNotesApp extends StatefulWidget {
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final bool androidTablet;
 
   @override
   State<ComicNotesApp> createState() => _ComicNotesAppState();
@@ -136,7 +138,9 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
-    if (defaultTargetPlatform == TargetPlatform.macOS ||
+    if (widget.androidTablet ||
+        defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS) {
       final binding = WidgetsBinding.instance;
       binding.addObserver(this);
@@ -259,8 +263,14 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       child: MaterialApp(
         title: '漫笺',
         debugShowCheckedModeBanner: false,
-        theme: CNTheme.light(skin: _appPreferences.value.skin),
-        darkTheme: CNTheme.dark(skin: _appPreferences.value.skin),
+        theme: CNTheme.light(
+          skin: _appPreferences.value.skin,
+          androidTablet: widget.androidTablet,
+        ),
+        darkTheme: CNTheme.dark(
+          skin: _appPreferences.value.skin,
+          androidTablet: widget.androidTablet,
+        ),
         themeMode: _appPreferences.value.theme,
         builder: (context, child) => CNLiquidGlassScope(
           enabled: _appPreferences.value.liquidGlass,

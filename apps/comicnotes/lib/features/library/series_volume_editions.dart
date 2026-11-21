@@ -193,7 +193,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final active = !selected.isAll;
-    final touch = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     return KeyedSubtree(
       key: ValueKey(selected),
       child: Semantics(
@@ -203,7 +203,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
           key: const ValueKey('series-edition-filter-menu'),
           tooltip: '版本筛选',
           icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
-          style: usesMacLibraryChrome(context)
+          style: usesDesktopLibraryChrome(context)
               ? macLibraryIconStyle(
                   context,
                   size: const Size.square(32),

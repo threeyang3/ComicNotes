@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'app/app_bootstrap.dart';
@@ -19,18 +21,47 @@ export 'app/comicnotes_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  unawaited(LocalErrorLog().install(getApplicationCacheDirectory()));
+  final testRoot = _windowsTestRoot();
+  unawaited(LocalErrorLog().install(_errorLogDirectory(testRoot)));
   runApp(
-    AppBootstrap(initialize: _initializeApp, errorMessage: _startupError()),
+    AppBootstrap(
+      initialize: (progress) => _initializeApp(progress, testRoot),
+      errorMessage: _startupError(),
+    ),
   );
+}
+
+Future<Directory> _errorLogDirectory(String? testRoot) async {
+  if (testRoot != null) return Directory(p.join(testRoot, 'logs')).create();
+  if (Platform.isWindows) {
+    final local = Platform.environment['LOCALAPPDATA'];
+    if (local != null && p.isAbsolute(local)) {
+      return Directory(
+        p.join(local, 'Manjian', 'Logs'),
+      ).create(recursive: true);
+    }
+  }
+  return getApplicationCacheDirectory();
+}
+
+String? _windowsTestRoot() {
+  if (!kDebugMode || !Platform.isWindows) return null;
+  final root = Platform.environment['MANJIAN_WINDOWS_TEST_ROOT'];
+  return root != null && p.isAbsolute(root) && Directory(root).existsSync()
+      ? root
+      : null;
 }
 
 Future<Widget> _initializeApp(
   ValueChanged<OfflineRecoveryProgress> onOfflineRecovery,
+  String? testRoot,
 ) async {
   await CNNativeGlass.initialize();
   await CNCompactWindowToolbar.initialize();
   final dependencies = await openAppDependencies(
+    isolatedTestDirectory: testRoot == null
+        ? null
+        : await Directory(p.join(testRoot, 'Library')).create(),
     onOfflineRecovery: onOfflineRecovery,
   );
   if (Platform.isIOS) {
@@ -42,11 +73,15 @@ Future<Widget> _initializeApp(
       unawaited(runQuarkPdfPreviewProbe(dependencies, previewBytes));
     });
   }
-  return buildComicNotesWorkspace(dependencies);
+  return buildComicNotesWorkspace(
+    dependencies,
+    androidTablet: Platform.isAndroid,
+  );
 }
 
 String _startupError() {
   if (Platform.isIOS) return '无法打开此 iPad 上的资料库，请检查设备存储后重试。';
+  if (Platform.isAndroid) return '无法打开漫笺资料库，请检查设备存储后重试。';
   if (quarkExperimentEnabled) return '夸克实验工作区未能打开。请使用 quark-preview 启动。';
   if (Platform.isMacOS && OpenListWebAuthorization.enabled) {
     return '网盘试用版无法打开独立资料库。请确认打开的是「漫笺网盘试用」应用，并检查本机存储后重试。';

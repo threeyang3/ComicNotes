@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:xml/xml.dart' show XmlText;
 
 import 'kindle_options.dart';
+import 'kindle_windows_images.dart';
 
 const kindleAttachmentLimit = 50000000;
 
@@ -212,7 +213,10 @@ Future<int?> _writeKindleAttempt({
 
     // Source reads stay in order while several native image jobs overlap.
     // Joining each small batch preserves spine order and bounds memory.
-    final workers = Platform.numberOfProcessors.clamp(1, 4);
+    final workers = Platform.numberOfProcessors.clamp(
+      1,
+      Platform.isWindows ? 2 : 4,
+    );
     var next = distinctCover ? 0 : 1;
     while (next < count) {
       cancellation.throwIfCancelled();
@@ -328,6 +332,23 @@ Future<List<KindleImage>> renderKindleImage(
   required double scale,
   required bool enhanceContrast,
 }) async {
+  if (Platform.isWindows) {
+    try {
+      return await renderWindowsKindleImages(
+        bytes,
+        options,
+        rtl,
+        isCover: isCover,
+        quality: quality,
+        scale: scale,
+        enhanceContrast: enhanceContrast,
+      );
+    } on FormatException catch (error) {
+      throw KindleEpubException(error.message);
+    } catch (_) {
+      throw const KindleEpubException('原始图片无法解码，请检查漫画文件。');
+    }
+  }
   try {
     final result = await const MethodChannel('comicnotes/kindle-images')
         .invokeListMethod<Map<dynamic, dynamic>>('render', {

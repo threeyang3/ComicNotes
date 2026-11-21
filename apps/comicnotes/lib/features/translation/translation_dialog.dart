@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -271,16 +272,17 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                       isDense: true,
                       border: OutlineInputBorder(),
                     ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: ReadingTranslationProvider.apple,
-                        child: Text('Apple 系统翻译（本机）'),
-                      ),
-                      DropdownMenuItem(
+                    items: [
+                      if (hasNativeReadingTranslation)
+                        DropdownMenuItem(
+                          value: ReadingTranslationProvider.apple,
+                          child: Text(localTranslationName),
+                        ),
+                      const DropdownMenuItem(
                         value: ReadingTranslationProvider.deepl,
                         child: Text('DeepL（在线文本翻译）'),
                       ),
-                      DropdownMenuItem(
+                      const DropdownMenuItem(
                         value: ReadingTranslationProvider.online,
                         child: Text('AI 翻译（在线文本服务）'),
                       ),
@@ -299,7 +301,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     onPressed: session.busy
                         ? null
                         : () => unawaited(_run(session.prepareApple)),
-                    child: const Text('准备系统语言资源'),
+                    child: Text(Platform.isAndroid ? '下载本机翻译语言包' : '准备系统语言资源'),
                   ),
               ],
             ),
@@ -412,7 +414,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             onPressed: !session.entries.any((entry) => !entry.historicalResult)
                 ? null
                 : () => unawaited(_run(() => session.translate())),
-            child: const Text('翻译'),
+            child: Text(Platform.isAndroid && !online ? '用 Google 翻译' : '翻译'),
           ),
         TextButton(onPressed: _close, child: const Text('关闭')),
       ],

@@ -5,15 +5,20 @@ import 'package:comicnotes/features/notes/note_image_clipboard.dart';
 import 'package:comicnotes/features/settings/file_associations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   const iPad = TargetPlatformVariant({TargetPlatform.iOS});
+  const tablets = TargetPlatformVariant({
+    TargetPlatform.iOS,
+    TargetPlatform.android,
+  });
 
   testWidgets(
-    'iPad places search and navigation inside the current page toolbar',
+    'tablet places search and navigation inside the current page toolbar',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1100, 920);
@@ -21,7 +26,12 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetPadding);
-      await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          androidTablet: defaultTargetPlatform == TargetPlatform.android,
+        ),
+      );
       await tester.pumpAndSettle();
 
       final toolbar = find.byKey(const ValueKey('library-page-toolbar'));
@@ -142,15 +152,17 @@ void main() {
       expect(find.byKey(const ValueKey('setting-homeLayout')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
-    variant: iPad,
+    variant: tablets,
   );
 
   testWidgets(
-    'iPad reveals library actions and cover-only titles without hovering',
+    'tablet reveals library actions and cover-only titles without hovering',
     (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: CNTheme.light(),
+          theme: CNTheme.light(
+            androidTablet: defaultTargetPlatform == TargetPlatform.android,
+          ),
           home: Scaffold(
             body: Column(
               children: [
@@ -181,7 +193,42 @@ void main() {
       expect((actions.children.single as SizedBox).width, 44);
       expect(tester.takeException(), isNull);
     },
-    variant: iPad,
+    variant: tablets,
+  );
+
+  testWidgets(
+    'Android back dismisses navigation before changing section',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(600, 860);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: MemoryLibraryCatalog(), androidTablet: true),
+      );
+      await tester.pumpAndSettle();
+      final openDrawer = find.byTooltip('打开导航');
+      await tester.tap(openDrawer);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CNSidebarItem, '设置'));
+      await tester.pumpAndSettle();
+      final settings = find.byKey(const ValueKey('settings-search'));
+      expect(settings, findsOneWidget);
+
+      await tester.tap(openDrawer);
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(Drawer), findsNothing);
+      expect(settings, findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(settings, findsNothing);
+      expect(find.byKey(const ValueKey('home-title')), findsOneWidget);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
   testWidgets(

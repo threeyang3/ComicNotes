@@ -519,8 +519,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _canCapture => _canChangeVolume && _draft == null;
   // Preserve the finger-down corner even if the first touch movement crosses
   // the drag threshold in a single frame.
-  DragStartBehavior get _annotationDragStart =>
-      defaultTargetPlatform == TargetPlatform.iOS
+  DragStartBehavior get _annotationDragStart => CNTheme.usesTouchLayout(context)
       ? DragStartBehavior.down
       : DragStartBehavior.start;
   bool get _supportsSpreadCapture =>
@@ -1045,12 +1044,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
   bool get _isNativeMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
-  bool get _isNativeIPad =>
-      !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _isWindows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  bool get _desktopReader => _isNativeMacOS || _isWindows;
+  bool get _usesTouchLayout => CNTheme.usesTouchLayout(context);
+  bool get _usesAndroidSharing =>
+      defaultTargetPlatform == TargetPlatform.android && _usesTouchLayout;
   bool get _supportsNativeSharing =>
       !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.macOS ||
-          defaultTargetPlatform == TargetPlatform.iOS);
+      (_desktopReader ||
+          defaultTargetPlatform == TargetPlatform.iOS ||
+          _usesAndroidSharing);
 
   ReaderPreferences get _preferences => ReaderPreferences(
     fit: _fit.name,
@@ -2431,7 +2435,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 value: value,
                 label: ConstrainedBox(
                   constraints: BoxConstraints(
-                    minHeight: _isNativeIPad ? 34 : 0,
+                    minHeight: _usesTouchLayout ? 34 : 0,
                   ),
                   child: Center(
                     widthFactor: 1,
@@ -3257,7 +3261,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           _pageTapMoved = false;
           _startRawPageTurnCandidate(event);
           if (event.kind == PointerDeviceKind.touch &&
-              _isNativeIPad &&
+              _usesTouchLayout &&
               widget.onReturnHome != null &&
               _canReturnHomeWithGesture) {
             _cancelReturnHomeGesture(immediately: true);
@@ -3332,7 +3336,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         ),
       );
-      return _isNativeMacOS
+      return _desktopReader
           ? GestureDetector(
               onSecondaryTapUp: (details) =>
                   unawaited(_showClickedPageMenu(details.globalPosition)),
@@ -4086,7 +4090,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _canTapForFocusMode &&
       !_isZoomed &&
       _layout != ReaderLayout.continuous &&
-      (!_usesSpreads || (_isNativeIPad && kind == PointerDeviceKind.touch));
+      (!_usesSpreads || (_usesTouchLayout && kind == PointerDeviceKind.touch));
 
   bool _isControlTapZone(Offset point, {bool includeEdges = true}) {
     if (includeEdges &&
@@ -4422,7 +4426,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         }
       }
       _setFocusMode(false);
-      if (_isNativeMacOS) unawaited(_exitFullscreen());
+      if (_desktopReader) unawaited(_exitFullscreen());
       if (_annotationMode) _cancelTranslationSelection();
       return KeyEventResult.handled;
     }
@@ -4540,7 +4544,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     required bool liveGlass,
   }) {
     final palette = CNPalette.of(context);
-    final iPad = _isNativeIPad;
+    final touch = _usesTouchLayout;
     final toolbarButton = compact
         ? CNCompactWindowToolbar.buttonStyle(
             context,
@@ -4553,7 +4557,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        fontSize: iPad ? 15 : 13,
+        fontSize: touch ? 15 : 13,
         fontWeight: FontWeight.w600,
         color: palette.textPrimary,
       ),
@@ -4577,7 +4581,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         style: toolbarButton,
         icon: Icon(CupertinoIcons.slider_horizontal_3, size: iconSize),
       ),
-      if (_isNativeMacOS)
+      if (_desktopReader)
         IconButton(
           tooltip: '全屏沉浸',
           onPressed: _volumeBusy ? null : _enterFullscreenFocus,
@@ -4589,12 +4593,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ),
       _annotationMenu(toolbarButton),
       if (_supportsNativeSharing) _shareMenu(toolbarButton),
-      if (!compact) SizedBox(width: iPad ? 4 : 12),
+      if (!compact) SizedBox(width: touch ? 4 : 12),
     ];
     final PreferredSizeWidget toolbar;
     if (compact) {
       toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
+        reserveWindowButtons: CNCompactWindowToolbar.available,
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
@@ -4605,11 +4610,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     } else {
       final bar = AppBar(
         leading: BackButton(onPressed: _closeReader),
-        toolbarHeight: iPad ? 52 : null,
-        leadingWidth: iPad ? 48 : null,
+        toolbarHeight: touch ? 52 : null,
+        leadingWidth: touch ? 48 : null,
         backgroundColor: Colors.transparent,
-        surfaceTintColor: iPad ? Colors.transparent : null,
-        flexibleSpace: iPad
+        surfaceTintColor: touch ? Colors.transparent : null,
+        flexibleSpace: touch
             ? CNLiquidGlass(
                 radius: 0,
                 enabled: liveGlass,
@@ -4619,24 +4624,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 child: const SizedBox.expand(),
               )
             : null,
-        systemOverlayStyle: iPad
+        systemOverlayStyle: touch
             ? (palette.dark
                   ? SystemUiOverlayStyle.light
                   : SystemUiOverlayStyle.dark)
             : null,
         foregroundColor: palette.textPrimary,
-        titleSpacing: iPad ? 6 : 20,
-        centerTitle: !iPad,
+        titleSpacing: touch ? 6 : 20,
+        centerTitle: !touch,
         title: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: iPad
+          crossAxisAlignment: touch
               ? CrossAxisAlignment.start
               : CrossAxisAlignment.center,
           children: [
             heading,
             if (widget.subtitle case final String subtitle
                 when subtitle.isNotEmpty) ...[
-              SizedBox(height: iPad ? 1 : 3),
+              SizedBox(height: touch ? 1 : 3),
               Text(
                 subtitle,
                 maxLines: 1,
@@ -4648,7 +4653,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ),
         actions: actions,
       );
-      toolbar = iPad
+      toolbar = touch
           ? PreferredSize(
               preferredSize: bar.preferredSize,
               child: IconButtonTheme(
@@ -4676,7 +4681,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _reportReadingPause();
     _scheduleControlsHide();
     final current = widget.document.pageAt(_page);
-    final compactToolbar = CNCompactWindowToolbar.available;
+    final compactToolbar = CNCompactWindowToolbar.available || _isWindows;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
     final liveGlass =
@@ -4868,7 +4873,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: compactToolbar || _isNativeIPad ? 64 : 100,
+                    height: compactToolbar || _usesTouchLayout ? 64 : 100,
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
@@ -5182,7 +5187,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   bool get _canOpenPageContextMenu =>
       mounted &&
-      _isNativeMacOS &&
+      _desktopReader &&
       _applicationActive &&
       !_readerInteractionBlocked &&
       !_openingPagePending &&
@@ -5268,14 +5273,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return;
     }
     final rotation = _rotationFor(page).quarterTurns;
-    final title = String.fromCharCodes(
-      (widget.title ?? '')
-          .replaceAll(RegExp(r'[/\\:\x00-\x1f\x7f]'), ' ')
-          .trim()
-          .runes
-          .take(45),
-    );
-    final filename = '${title.isEmpty ? '漫画' : title} · 第 ${page + 1} 页.png';
+    final filename = _pageImageFilename([page]);
     setState(() => _sharingPage = true);
     try {
       // A visible half still belongs to the original, unsplit source page.
@@ -5291,11 +5289,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ModalRoute.isCurrentOf(context) == false) {
         return;
       }
-      final saved = await _readerShare.invokeMethod<bool>('exportPageImage', {
-        'png': png,
-        'filename': filename,
-      });
-      if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
+      await _savePageImage(png, filename);
     } on PlatformException catch (error) {
       _shareMessage(error.message ?? '无法导出页面图片，请重试。', CNNoticeKind.error);
     } catch (_) {
@@ -5305,11 +5299,31 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
+  String _pageImageFilename(List<int> pages) {
+    final title = String.fromCharCodes(
+      (widget.title ?? '')
+          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), ' ')
+          .trim()
+          .runes
+          .take(45),
+    );
+    final pageNumbers = pages.map((page) => page + 1).join('、');
+    return '${title.isEmpty ? '漫画' : title} · 第 $pageNumbers 页.png';
+  }
+
+  Future<void> _savePageImage(Uint8List png, String filename) async {
+    final saved = await _readerShare.invokeMethod<bool>('exportPageImage', {
+      'png': png,
+      'filename': filename,
+    });
+    if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
+  }
+
   Widget _shareMenu(
     ButtonStyle? toolbarButton,
   ) => CNPopupMenuButton<_ReaderShareAction>(
     key: _shareButtonKey,
-    tooltip: '分享',
+    tooltip: _isWindows ? '导出或复制图片' : '分享',
     enabled: !_volumeBusy && !_sharingPage,
     style: toolbarButton,
     padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
@@ -5318,10 +5332,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       size: toolbarButton == null ? null : 14,
     ),
     itemBuilder: (_) => [
-      _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
-      _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
-      const PopupMenuDivider(height: 8),
-      _shareItem(_ReaderShareAction.photos, CupertinoIcons.photo_on_rectangle),
+      if (!_isWindows) ...[
+        _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
+        _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
+        const PopupMenuDivider(height: 8),
+      ],
+      if (_usesAndroidSharing || _isWindows)
+        _shareItem(_ReaderShareAction.export, CupertinoIcons.square_arrow_down)
+      else
+        _shareItem(
+          _ReaderShareAction.photos,
+          CupertinoIcons.photo_on_rectangle,
+        ),
       _shareItem(_ReaderShareAction.copy, CupertinoIcons.doc_on_doc),
     ],
     onSelected: _performShareAction,
@@ -5405,6 +5427,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         case _ReaderShareAction.photos:
           await _readerShare.invokeMethod<void>('saveToPhotos', {'png': png});
           _shareMessage('已存入相册。', CNNoticeKind.success);
+        case _ReaderShareAction.export:
+          await _savePageImage(png, _pageImageFilename(pages));
         case _ReaderShareAction.copy:
           await _imageClipboard.invokeMethod<void>('writeImage', {'png': png});
           _shareMessage('已复制漫画图片。', CNNoticeKind.success);
@@ -6738,6 +6762,7 @@ enum _ReaderShareAction {
   image('分享图片…'),
   notes('分享图片和笔记…'),
   photos('存入相册'),
+  export('保存图片…'),
   copy('复制漫画图片');
 
   const _ReaderShareAction(this.label);

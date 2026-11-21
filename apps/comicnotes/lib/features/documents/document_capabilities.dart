@@ -1,7 +1,7 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
-/// Both Apple hosts provide the native PDF bridge.
+/// Reading and offline download capabilities for the installed host.
 class DocumentCapabilities {
   const DocumentCapabilities._({required this.pdf});
   static const all = DocumentCapabilities._(pdf: true);

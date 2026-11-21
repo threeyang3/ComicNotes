@@ -85,7 +85,7 @@ class _BackupSheetState extends State<BackupSheet> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复仅适用于这台 Mac；外部原文件与登录信息不包含在备份中。',
+                '保存书库、笔记图片、阅读进度、设置和已下载漫画。恢复适用于此设备上的同一资料库，外部原文件与登录信息需另外保管。',
               ),
               const SizedBox(height: 20),
               Wrap(

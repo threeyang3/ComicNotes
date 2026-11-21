@@ -79,8 +79,8 @@ class CNDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final mac = theme.platform == TargetPlatform.macOS;
-    if (!mac && theme.platform != TargetPlatform.iOS) {
+    final desktop = CNTheme.usesDesktopControls(context);
+    if (!desktop && !CNTheme.usesTouchLayout(context)) {
       return AlertDialog(
         constraints: constraints ?? BoxConstraints(maxWidth: maxWidth),
         insetPadding: insetPadding,
@@ -102,19 +102,18 @@ class CNDialog extends StatelessWidget {
     final highContrast = MediaQuery.highContrastOf(context);
     final surface = !classic
         ? palette.surfaceElevated
-        : mac
+        : desktop
         ? (dark ? const Color(0xFF252527) : const Color(0xFFF9F9FA))
         : (dark ? const Color(0xFF29292C) : const Color(0xFFF6F6F8));
     final border = highContrast
         ? palette.textSecondary
-        : mac
+        : desktop
         ? (dark ? const Color(0xFF49494B) : const Color(0xFFDADADD))
         : theme.colorScheme.outlineVariant;
     final heading = DefaultTextStyle.merge(
       style: theme.textTheme.titleMedium?.copyWith(
-        fontFamily: mac ? '.AppleSystemUIFont' : null,
-        color: mac ? palette.textPrimary : null,
-        fontSize: mac ? 15 : 16,
+        color: desktop ? palette.textPrimary : null,
+        fontSize: desktop ? 15 : 16,
         fontWeight: FontWeight.w600,
       ),
       child: title,
@@ -126,7 +125,7 @@ class CNDialog extends StatelessWidget {
         Padding(
           padding:
               titlePadding ??
-              (mac
+              (desktop
                   ? const EdgeInsets.fromLTRB(20, 18, 20, 14)
                   : const EdgeInsets.fromLTRB(16, 14, 16, 10)),
           child: title is Text
@@ -138,7 +137,7 @@ class CNDialog extends StatelessWidget {
             child: Padding(
               padding:
                   contentPadding ??
-                  (mac
+                  (desktop
                       ? const EdgeInsets.fromLTRB(20, 0, 20, 16)
                       : const EdgeInsets.fromLTRB(16, 0, 16, 10)),
               child: scrollable
@@ -147,7 +146,7 @@ class CNDialog extends StatelessWidget {
             ),
           ),
         if (actions.isNotEmpty)
-          if (mac)
+          if (desktop)
             _macFooter(context, palette, border, highContrast)
           else ...[
             Divider(height: .5, thickness: .5, color: border),
@@ -173,20 +172,20 @@ class CNDialog extends StatelessWidget {
       constraints:
           constraints ??
           BoxConstraints(
-            maxWidth: mac || maxWidth != _defaultMaxWidth ? maxWidth : 464,
-            maxHeight: mac || !scrollable ? double.infinity : 620,
+            maxWidth: desktop || maxWidth != _defaultMaxWidth ? maxWidth : 464,
+            maxHeight: desktop || !scrollable ? double.infinity : 620,
           ),
       insetPadding: insetPadding,
-      backgroundColor: mac ? Colors.transparent : surface,
+      backgroundColor: desktop ? Colors.transparent : surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(mac ? 22 : 16),
-        side: mac
+        borderRadius: BorderRadius.circular(desktop ? 22 : 16),
+        side: desktop
             ? BorderSide.none
             : BorderSide(color: border, width: highContrast ? 1 : .5),
       ),
       clipBehavior: Clip.antiAlias,
-      child: mac
+      child: desktop
           ? Theme(
               data: _macFormTheme(theme, palette, highContrast),
               child: CNDialogFrame(
@@ -291,12 +290,10 @@ ThemeData _macActionTheme(
     disabledBackgroundColor: control.withValues(alpha: .50),
     disabledForegroundColor: palette.textSecondary.withValues(alpha: .72),
   );
-  const buttonText = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
-    fontSize: 13,
-    fontWeight: FontWeight.w500,
+  final buttonText = CNTheme.withSystemFont(
+    const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
   );
-  const common = ButtonStyle(
+  final common = ButtonStyle(
     minimumSize: WidgetStatePropertyAll(Size(64, 28)),
     padding: WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: 14, vertical: 5),
@@ -350,8 +347,7 @@ class CNDialogAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    if (platform == TargetPlatform.macOS) {
+    if (CNTheme.usesDesktopControls(context)) {
       return FilledButton(
         onPressed: onPressed,
         autofocus: autofocus,
@@ -360,7 +356,7 @@ class CNDialogAction extends StatelessWidget {
     }
     return TextButton(
       onPressed: onPressed,
-      autofocus: platform == TargetPlatform.iOS && autofocus,
+      autofocus: CNTheme.usesTouchLayout(context) && autofocus,
       child: child,
     );
   }

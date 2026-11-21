@@ -1,5 +1,6 @@
 import '../../app/local_error_log.dart';
 import '../../app/third_party_licenses.dart';
+import 'adaptive_library_navigation.dart';
 import 'library_window_toolbar.dart';
 import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
@@ -147,6 +148,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import 'series_detail_screen.dart';
 import 'series_detail_snapshot.dart';
@@ -485,7 +487,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? null
             : _manageOpdsConnections,
         onKindle: _kindleAvailable
-            ? () => showKindleSettings(_kindleMail, parentSettings: true)
+            ? () => showKindleSettings(
+                _kindleMail,
+                parentSettings: true,
+                context: context,
+              )
             : null,
         onICloudDriveSync: _openICloudDriveSync(parentSettings: true),
         onBaiduUpload: _openBaiduUpload(parentSettings: true),
@@ -1403,7 +1409,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
-    final iPad = Theme.of(context).platform == TargetPlatform.iOS;
+    final touch = CNTheme.usesTouchLayout(context);
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final VoidCallback? openSources = widget.sources == null
         ? null
@@ -1411,20 +1417,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final search = _filter == '搜索'
         ? GlobalSearchField(
             controller: _globalSearch,
-            compact: !iPad,
+            compact: !touch,
             onClear: _closeSearch,
           )
         : null;
-    final LibraryPageToolsBuilder? pageTools = iPad
+    final LibraryPageToolsBuilder? pageTools = touch
         ? (actions) => LibraryPageTools(
             collapsed: collapsed,
             onToggleSidebar: _toggleSidebar,
             onImport: _importCbz,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: _importFolder,
-            onReceiveFromComputer: widget.documentsDirectory == null
-                ? null
-                : _receiveFromComputer,
+            onReceiveFromComputer:
+                Theme.of(context).platform == TargetPlatform.iOS &&
+                    widget.documentsDirectory != null
+                ? _receiveFromComputer
+                : null,
             onAdd: _addPublication,
             onSources: openSources,
             onSearch: _filter == '媒体库' ? null : _openSearch,
@@ -1513,7 +1521,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           );
     final hasTagBack = _filter.startsWith('tag:');
     final browseHeader =
-        !browsePage || (!hasTagBack && !iPad && batchActions == null)
+        !browsePage || (!hasTagBack && !touch && batchActions == null)
         ? null
         : Padding(
             padding: _listView
@@ -1529,7 +1537,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     icon: const Icon(CupertinoIcons.chevron_left, size: 13),
                     label: const Text('全部题材标签'),
                   ),
-                if (iPad) browseActions!,
+                if (touch) browseActions!,
                 ?batchActions,
               ],
             ),
@@ -1553,7 +1561,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       onShowSeries: _showSeries,
       onRead: _openEntry,
       onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
-      showHeading: iPad,
+      showHeading: touch,
       desktopLayout: desktopLayout,
       onCoverWidthChanged: _setMediaCoverWidth,
       onToggleCardField: _toggleMediaCardField,
@@ -1587,7 +1595,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
-          appBar: iPad
+          appBar: touch
               ? null
               : LibraryWindowToolbar(
                   title: pageTitle,
@@ -1647,7 +1655,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         ),
                 ),
           body: _LibraryOpeningRow(
-            includeStatusBarInset: iPad,
+            includeStatusBarInset: touch,
             openingTitle: _openingTitle,
             onCancel: _cancelReaderOpening,
             children: [
@@ -1697,7 +1705,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
-                        showHeading: iPad,
+                        showHeading: touch,
                         pageTools: pageTools,
                         initialCategory: _initialSettingsCategory,
                         appPreferences: _appPreferences,
@@ -1712,6 +1720,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             OnlineCatalogService.maybeOf(_catalog) == null
                             ? null
                             : _manageOpdsConnections,
+                        onKindle: _kindleAvailable
+                            ? () => showKindleSettings(
+                                _kindleMail,
+                                context: context,
+                              )
+                            : null,
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),
@@ -1726,7 +1740,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLightNovelModule: () =>
                             showLightNovelModulePanel(context, _lightNovels),
                         onFileAssociations:
-                            defaultTargetPlatform == TargetPlatform.iOS
+                            const {
+                              TargetPlatform.iOS,
+                              TargetPlatform.windows,
+                            }.contains(defaultTargetPlatform)
                             ? () => showFileAssociations(context)
                             : null,
                         onBackup: widget.documentsDirectory == null
@@ -1762,7 +1779,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
-                        showHeading: iPad,
+                        showHeading: touch,
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
@@ -1770,7 +1787,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? mediaContent ?? buildMediaLibrary()
                     : _filter == '主页'
                     ? LibraryHome(
-                        showHeading: iPad,
+                        showHeading: touch,
                         pageTools: pageTools,
                         series: summarizeSeries(allEntries),
                         layout: _appPreferences.value.homeLayout,
@@ -1814,7 +1831,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
-                        showHeading: iPad,
+                        showHeading: touch,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? _openVocabulary
                             : null,
@@ -1839,7 +1856,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '题材标签'
                     ? GenreTagsPage(
-                        showHeading: iPad,
+                        showHeading: touch,
                         pageTools: pageTools,
                         searchController: _genreSearch,
                         tagCounts: countTags(),
@@ -1847,7 +1864,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
-                        showHeading: iPad,
+                        showHeading: touch,
                         pageTools: pageTools,
                         controller: widget.sources!,
                         onOnlineCatalogs:
@@ -2085,7 +2102,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
-    if (!iPad && _filter == '媒体库') {
+    if (!touch && _filter == '媒体库') {
       return buildMediaLibrary(
         desktopLayout: (content, actions, count) => buildShell(
           mediaContent: content,
@@ -2094,7 +2111,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       );
     }
-    return buildShell();
+    final shell = buildShell();
+    if (Theme.of(context).platform != TargetPlatform.android || !touch) {
+      return shell;
+    }
+    final palette = CNPalette.of(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: palette.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: PopScope<Object?>(
+        canPop: _filter == '主页' && batchSelection == null && !_opening,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          final navigation = AdaptiveLibraryNavigation.maybeOf(context);
+          if (navigation?.controller.scaffoldKey.currentState?.isDrawerOpen ==
+              true) {
+            navigation!.controller.close();
+          } else if (_opening) {
+            _cancelReaderOpening();
+          } else if (batchSelection != null) {
+            _finishSelection();
+          } else if (_filter == '搜索') {
+            _closeSearch();
+          } else if (_filter.startsWith('tag:')) {
+            unawaited(_selectSection('题材标签'));
+          } else if (_filter != '主页') {
+            unawaited(_selectSection('主页'));
+          }
+        },
+        child: shell,
+      ),
+    );
   }
 
   void _finishSelection() => setState(() => _batchSelection = null);
@@ -2698,7 +2746,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   KindleSendJob? _kindleJob;
   bool _kindleOpening = false, _kindleDialogOpen = false;
   bool get _kindleAvailable =>
-      _useNativeSettings && widget.documentsDirectory != null;
+      (_useNativeSettings || defaultTargetPlatform == TargetPlatform.windows) &&
+      widget.documentsDirectory != null;
 
   Future<void> _showKindleJob(BuildContext location, KindleSendJob job) async {
     if (_kindleDialogOpen) return;
@@ -2768,7 +2817,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _showKindleJob(location, job);
       }
     } catch (_) {
-      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机钥匙串。');
+      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机保存的发件设置。');
     } finally {
       _kindleOpening = false;
     }
@@ -3746,6 +3795,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       covers: _covers,
       importCopy: widget.importCbz,
       copyFile: temporarySources ? null : _localFiles.copyFile,
+      readSidecar: Platform.isAndroid ? _localFiles.readMangaTagSidecar : null,
+      androidDocumentIdentity: Platform.isAndroid && !temporarySources
+          ? _localFiles.androidDocumentIdentity
+          : null,
       listDirectory: _localFiles.listDirectory,
       onMetadata: _bookMetadata.remember,
       temporarySources: temporarySources,
@@ -4477,11 +4530,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelReaderOpening();
     final request = _openingRequest = CancellationController();
     Future<bool> Function()? closeForSource;
+    Directory? staged;
+    Future<RandomAccessDataSource> openAndroidSelection() async {
+      final cache = await getTemporaryDirectory();
+      request.token.throwIfCancelled();
+      final directory = staged = await cache.createTemp('manjian-local-read-');
+      final target = p.join(directory.path, p.basename(path));
+      request.token.throwIfCancelled();
+      await _localFiles.copyFile(path, target);
+      request.token.throwIfCancelled();
+      return LocalFileDataSource.open(target);
+    }
+
     try {
       await _readerLauncher().openTemporaryLocal(
         context,
         path,
-        openSource: referenceLease == null
+        openSource: LocalFileAccess.isAndroidSelection(path)
+            ? openAndroidSelection
+            : referenceLease == null
             ? null
             : () => const IPadOriginalFiles().openSelection(
                 path,
@@ -4507,6 +4574,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (identical(_openingRequest, request)) _openingRequest = null;
       if (identical(_closeReaderForSource, closeForSource)) {
         _closeReaderForSource = null;
+      }
+      if (staged case final directory?) {
+        try {
+          await directory.delete(recursive: true);
+        } on FileSystemException {
+          // The Android cache may already have been cleared by the system.
+        }
       }
     }
   }
@@ -4895,7 +4969,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.bangumi:
         _openBangumi();
       case AgentWorkflow.kindleSettings:
-        if (_kindleAvailable) await showKindleSettings(_kindleMail);
+        if (_kindleAvailable) {
+          await showKindleSettings(_kindleMail, context: context);
+        }
       case AgentWorkflow.nutstoreSync:
         await _openNutstoreSync()?.call();
       case AgentWorkflow.icloudSync:
@@ -4913,7 +4989,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.localStorage:
         await _openLocalStorage()?.call();
       case AgentWorkflow.fileAssociations:
-        if (_useNativeSettings) await showFileAssociations(context);
+        if (_useNativeSettings ||
+            defaultTargetPlatform == TargetPlatform.windows) {
+          await showFileAssociations(context);
+        }
       case AgentWorkflow.agentSettings:
         await _openAgentSettings()?.call();
       case AgentWorkflow.editorial:

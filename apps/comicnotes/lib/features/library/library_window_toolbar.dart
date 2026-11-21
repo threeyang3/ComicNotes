@@ -295,7 +295,7 @@ class LibraryWindowToolbar extends StatelessWidget
 
   static ButtonStyle buttonStyle(BuildContext context, {bool active = false}) {
     const size = Size(28, 28);
-    return usesMacLibraryChrome(context)
+    return usesDesktopLibraryChrome(context)
         ? macLibraryIconStyle(context, size: size, active: active)
         : IconButton.styleFrom(
             foregroundColor: CNPalette.of(context).textSecondary,
@@ -308,7 +308,7 @@ class LibraryWindowToolbar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
-    final mac = usesMacLibraryChrome(context);
+    final mac = usesDesktopLibraryChrome(context);
     final palette = CNPalette.of(context);
     final style = buttonStyle(context);
     Widget actionGroup(Widget child, {bool liveGlass = false}) => mac

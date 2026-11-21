@@ -474,7 +474,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   }
 
   double _readingFooterHeight(BuildContext context) => math.max(
-    Theme.of(context).platform == TargetPlatform.iOS ? 44.0 : 32.0,
+    CNTheme.usesTouchLayout(context) ? 44.0 : 32.0,
     MediaQuery.textScalerOf(context).scale(11) * 1.5,
   );
 
@@ -648,16 +648,14 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       key: ValueKey('media-read-${summary.series.id.value}'),
                       tooltip: resume ? '继续阅读' : '打开阅读',
                       onPressed: canRead ? read : null,
-                      style: usesMacLibraryChrome(context)
+                      style: usesDesktopLibraryChrome(context)
                           ? macLibraryIconStyle(
                               context,
                               size: const Size.square(32),
                             )
                           : IconButton.styleFrom(
                               minimumSize: Size.square(
-                                Theme.of(context).platform == TargetPlatform.iOS
-                                    ? 44
-                                    : 32,
+                                CNTheme.usesTouchLayout(context) ? 44 : 32,
                               ),
                               padding: EdgeInsets.zero,
                               foregroundColor: CNPalette.of(
