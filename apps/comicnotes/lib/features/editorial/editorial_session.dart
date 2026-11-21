@@ -791,10 +791,14 @@ bool fillComicSourceMetadata(
   ComicInfo info, {
   bool keepTitle = false,
   bool keepNumber = false,
+  bool keepSeriesMetadata = false,
   String? sourceTitle,
 }) {
   final entry = catalog.summaryForDocument(id);
   if (entry == null) return false;
+  final numbered =
+      entry.publication.type == PublicationType.volume ||
+      entry.publication.type == PublicationType.chapter;
   final file = entry.document.originalFilename ?? entry.document.title ?? '';
   final guessed = ImportTitle.forScan(file, entry.series.title);
   final number = int.tryParse(info.number ?? '');
@@ -807,6 +811,10 @@ bool fillComicSourceMetadata(
       (entry.publication.number != null &&
           fallbackTitle == ImportTitle.volumeLabel(entry.publication.number!));
   final fields = comicInfoFields(info);
+  if (keepSeriesMetadata || !numbered) {
+    fields.remove(EditorialField.writer);
+    fields.remove(EditorialField.originalTitle);
+  }
   final storedEdition = entry.edition;
   final previous = catalog.editorialContent(id);
   final rawEdition = info.edition?.trim();
@@ -835,7 +843,7 @@ bool fillComicSourceMetadata(
       fields[EditorialField.edition] = enriched;
     }
   }
-  if (keepNumber) fields.remove(EditorialField.number);
+  if (keepNumber || !numbered) fields.remove(EditorialField.number);
   if (info.title?.trim().isNotEmpty == true) {
     fields[EditorialField.title] =
         sourceTitle ??
@@ -852,7 +860,7 @@ bool fillComicSourceMetadata(
       id,
       fields,
       fingerprint: fingerprint,
-      replaceInferredTitle: inferredTitle && !keepTitle,
+      replaceInferredTitle: numbered && inferredTitle && !keepTitle,
       expectedSourceEdition: expectedSourceEdition,
     );
     if (entry.editionIsManual) return changed;

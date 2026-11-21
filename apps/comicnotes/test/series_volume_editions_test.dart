@@ -11,6 +11,36 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('artbook browsing has its own edition filter', (tester) async {
+    final catalog = MemoryLibraryCatalog([
+      _entry('main-taiwan', 1, edition: '台版'),
+      _entry('album-japan', 8, edition: '日版', type: PublicationType.artbook),
+    ]);
+    await _open(tester, catalog);
+    await _chooseFilter(tester, '台版');
+    expect(_row('main-taiwan'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('画集').first);
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byWidgetPredicate(
+        (widget) => widget is CNPosterCard && widget.title == '第 8 卷',
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(_row('album-japan'), findsOneWidget);
+    await _chooseFilter(tester, '日版');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('全部').first);
+    await tester.pumpAndSettle();
+    await _enterDetail(tester);
+    expect(_filter('台版'), findsOneWidget);
+    expect(_row('main-taiwan'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('counts each visible tag once per file and matches all chosen tags', () {
     final entries = [
       _entry('taiwan', 1, edition: '臺版'),
@@ -523,6 +553,7 @@ LibraryEntry _entry(
   String? edition,
   String? fileName,
   bool manual = true,
+  PublicationType type = PublicationType.volume,
 }) => LibraryEntry(
   series: Series(id: _seriesId, title: _seriesTitle),
   publication: Publication(
@@ -530,6 +561,7 @@ LibraryEntry _entry(
     seriesId: _seriesId,
     title: '第 $number 卷',
     number: number,
+    type: type,
   ),
   document: Document(
     id: DocumentId(id),

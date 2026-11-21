@@ -117,6 +117,17 @@ test('SDK stdio discovery and calls through the production loopback transport', 
   const preview = await client.callTool({ name: 'preview_imports', arguments: arguments_ });
   assert.equal(preview.isError, false);
   assert.deepEqual(preview.structuredContent.verifiedInput, arguments_);
+  const artbooks = {
+    ...arguments_,
+    defaults: { publicationType: 'artbook', title: 'Verified artbook', sortOrder: 7 },
+    files: [
+      { fsid: '101', publicationGroup: 'same-artbook', edition: '台版' },
+      { fsid: '102', publicationGroup: 'same-artbook', edition: '日版' },
+    ],
+  };
+  const artworkPreview = await client.callTool({ name: 'preview_imports', arguments: artbooks });
+  assert.equal(artworkPreview.isError, false);
+  assert.deepEqual(artworkPreview.structuredContent.verifiedInput, artbooks);
   const invalid = await client.callTool({
     name: 'preview_imports',
     arguments: { ...arguments_, files: [{ fsid: 123 }] },

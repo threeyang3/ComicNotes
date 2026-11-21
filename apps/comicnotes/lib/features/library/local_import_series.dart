@@ -20,6 +20,17 @@ class LocalImportSeries {
 
   bool isKnown(String title) => _byName.containsKey(_key(title));
 
+  Set<SeriesId> namedPublicationMatches(String title, {required bool manual}) {
+    final key = title.trim().toLowerCase();
+    return {
+      for (final id in _byName[_key(title)] ?? const <SeriesId>{})
+        if (manual
+            ? _titles[id] == key
+            : _names[id]!.any((name) => name.trim().toLowerCase() == key))
+          id,
+    };
+  }
+
   void remember(Series series) {
     final metadata = seriesMetadata?.call(series.id);
     final names = {

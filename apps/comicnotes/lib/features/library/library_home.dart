@@ -17,6 +17,7 @@ import 'library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageToolsBuilder;
 import 'series_cover.dart';
 import 'series_volume_count.dart';
+import 'publication_section.dart';
 import 'publication_status.dart';
 import 'volume_display_name.dart';
 
@@ -133,13 +134,16 @@ class LibraryHome extends StatelessWidget {
       progressStyle: progressStyle,
       volumeCountMode: volumeCountMode,
       compact: compact || asRow,
-      onRead: () => onRead(
-        readingEntry ??
-            _resumeEntry(summary) ??
-            (summary.publications.isEmpty
-                ? summary.documents.first
-                : firstSeriesEntry(summary)),
-      ),
+      onRead: () {
+        final reading = primarySeriesReadingScope(summary);
+        onRead(
+          readingEntry ??
+              _resumeEntry(reading) ??
+              (reading.publications.isEmpty
+                  ? reading.documents.first
+                  : firstSeriesEntry(reading)),
+        );
+      },
       onShowSeries: () => onShowSeries(summary),
       onToggleWantToRead: () => onToggleWantToRead(summary),
     );
@@ -685,7 +689,8 @@ class _HomePoster extends StatelessWidget {
     final position = reading ? _pagePosition(entry) : '';
 
     final percentageMode = progressStyle == HomeProgressStyle.percentage;
-    final progressEntry = readingEntry ?? summary.lastRead;
+    final progressEntry =
+        readingEntry ?? primarySeriesReadingScope(summary).lastRead;
     final progressVolume = progressEntry == null
         ? null
         : volumeDisplayName(progressEntry, includeVolumeTitle: true);
@@ -711,7 +716,7 @@ class _HomePoster extends StatelessWidget {
         !showComicTitle && value == title ? null : value;
     final subtitle = reading
         ? captionVolume(volume)
-        : '${seriesVolumeCount(summary, volumeCountMode)} 卷';
+        : seriesCollectionCountLabel(summary, volumeCountMode);
 
     Future<void> showMenuAt(Offset point) => _showHomeSeriesMenu(
       context,
@@ -749,7 +754,7 @@ class _HomePoster extends StatelessWidget {
                   title: title,
                   subtitle: reading
                       ? _currentVolume(entry, title)
-                      : '${seriesVolumeCount(summary, volumeCountMode)} 卷',
+                      : seriesCollectionCountLabel(summary, volumeCountMode),
                   position: percentageMode
                       ? compactPosition
                       : reading

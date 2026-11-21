@@ -26,6 +26,69 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 void main() {
+  testWidgets('artbook destination shows standalone and related collections', (
+    tester,
+  ) async {
+    final original = Series(id: const SeriesId('sea'), title: '海风作品');
+    final creator = Series(id: const SeriesId('studio'), title: '独立工作室');
+    LibraryEntry book(
+      Series series,
+      String id,
+      String title,
+      PublicationType type,
+    ) => LibraryEntry(
+      series: series,
+      publication: Publication(
+        id: PublicationId(id),
+        seriesId: series.id,
+        title: title,
+        type: type,
+        number: 1,
+      ),
+      document: Document(
+        id: DocumentId(id),
+        format: DocumentFormat.cbz,
+        pageCount: 8,
+      ),
+    );
+    final comic = book(original, 'comic', '海风正篇', PublicationType.volume);
+    final artbook = book(original, 'sea-art', '海风画册', PublicationType.artbook);
+    final standalone = book(
+      creator,
+      'studio-art',
+      '工作室画册',
+      PublicationType.artbook,
+    );
+    final database = MemoryLibraryCatalog([comic, artbook, standalone]);
+    final preferences = AppPreferencesStore()
+      ..setStartupPage(AppStartupPage.library);
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(catalog: database, appPreferences: preferences),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('画集').first);
+    await tester.pumpAndSettle();
+    expect(find.text('海风画册'), findsOneWidget);
+    expect(find.text('工作室画册'), findsOneWidget);
+    expect(find.text('海风正篇'), findsNothing);
+    await tester.tap(find.text('海风画册'));
+    await tester.pumpAndSettle();
+    final detail = tester.widget<SeriesDetailScreen>(
+      find.byType(SeriesDetailScreen),
+    );
+    expect(detail.summary.series.id, original.id);
+    expect(detail.summary.documents.map((entry) => entry.document.id), [
+      artbook.document.id,
+    ]);
+    expect(
+      database.browseDocument(comic.document.id)?.publication.type,
+      PublicationType.volume,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('series detail reuses committed summaries and shelf membership', (
     tester,
   ) async {

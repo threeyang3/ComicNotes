@@ -1,4 +1,5 @@
 import 'publication_status.dart';
+import 'publication_section.dart';
 import 'library_context_menu.dart';
 import 'library_resource_link_menu.dart';
 import 'edition_tags.dart';
@@ -23,11 +24,12 @@ import 'series_volume_layout.dart';
 
 ({String volume, String position, LibraryEntry? editionEntry})?
 _latestSeriesReading(SeriesSummary summary) {
-  final entry = summary.lastRead;
+  final reading = primarySeriesReadingScope(summary);
+  final entry = reading.lastRead;
   final progress = entry?.progress;
   if (entry == null || progress == null) return null;
   final volume = volumeDisplayName(entry, includeVolumeTitle: true);
-  final hasOtherEdition = summary.documents.any(
+  final hasOtherEdition = reading.documents.any(
     (candidate) =>
         candidate.publication.id == entry.publication.id &&
         candidate.document.id != entry.document.id,
@@ -35,7 +37,7 @@ _latestSeriesReading(SeriesSummary summary) {
   return (
     volume: volume != summary.series.title
         ? volume
-        : summary.publicationCount == 1
+        : reading.publicationCount == 1
         ? '单本'
         : '未分卷',
     position: entry.document.pageCount > 0
@@ -56,12 +58,14 @@ class LibrarySeriesGrid extends StatelessWidget {
     required this.coverWidth,
     required this.onRead,
     required this.onOpen,
+    this.artbooks = false,
     this.batchSelection,
     this.onToggleBatchItem,
     this.covers,
   });
   final CoverCache? covers;
   final bool showPublicationStatusOnCovers;
+  final bool artbooks;
   final double coverWidth;
   final ValueChanged<SeriesSummary> onRead;
 
@@ -104,6 +108,7 @@ class LibrarySeriesGrid extends StatelessWidget {
         showPublicationStatusOnCovers: showPublicationStatusOnCovers,
         key: ValueKey(series[index].series.id.value),
         summary: series[index],
+        artbooks: artbooks,
         volumeCountMode: volumeCountMode,
         revealTitleOnCover: revealTitleOnCover,
         wantToRead: wantToRead.contains(series[index].series.id),
@@ -129,12 +134,14 @@ class _PublicationTile extends StatelessWidget {
     required this.revealTitleOnCover,
     required this.onOpen,
     required this.onRead,
+    required this.artbooks,
     this.batchSelected,
     this.onToggleBatch,
     this.covers,
   });
   final CoverCache? covers;
   final bool showPublicationStatusOnCovers;
+  final bool artbooks;
 
   final bool wantToRead;
   final VoidCallback onToggleWantToRead;
@@ -149,17 +156,21 @@ class _PublicationTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final primary = seriesCoverEntry(summary);
+    final title = artbooks && summary.publicationCount == 1
+        ? primary.publication.title
+        : summary.series.title;
     final recent = _latestSeriesReading(summary);
     final recentEdition = recent?.editionEntry;
-    final seriesProgress = summary.progress;
+    final seriesProgress = primarySeriesReadingScope(summary).progress;
     final seriesPercent = '${(seriesProgress * 100).round()}%';
     final count = seriesVolumeCount(summary, volumeCountMode);
-    final volumeCount = '共 $count 卷';
+    final countLabel = seriesCollectionCountLabel(summary, volumeCountMode);
+    final volumeCount = '共 $countLabel';
     final progressLabel = recent == null
         ? (seriesProgress == 0 ? '系列未读' : '系列 $seriesPercent')
         : count == 1 && recent.position == seriesPercent
-        ? '系列 · 1 卷'
-        : '系列 $seriesPercent · $count 卷';
+        ? '系列 · $countLabel'
+        : '系列 $seriesPercent · $countLabel';
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
@@ -187,19 +198,23 @@ class _PublicationTile extends StatelessWidget {
             publicationStatusCover(
               ComicCover(
                 document: primary.document,
-                title: summary.series.title,
-                seriesCover: seriesArtworkUri(summary),
+                title: title,
+                seriesCover: artbooks
+                    ? primary.publication.coverUri
+                    : seriesArtworkUri(summary),
                 applyFolderCover: summary.series.coverUri == null,
                 cache: covers,
                 centerLandscapeInFrame: true,
               ),
               summary.series.publicationStatus,
-              showStatus: showPublicationStatusOnCovers,
+              showStatus: showPublicationStatusOnCovers && !artbooks,
             ),
             batchSelected,
           ),
-          title: summary.series.title,
-          subtitle: recent?.volume ?? volumeCount,
+          title: title,
+          subtitle: artbooks && title != summary.series.title
+              ? summary.series.title
+              : recent?.volume ?? volumeCount,
           metadata: recentEdition == null
               ? null
               : EditionTags.fromEntry(recentEdition, compact: true),
@@ -221,6 +236,7 @@ class _PublicationTile extends StatelessWidget {
           placeholderSeed: summary.series.id.value,
           semanticLabel: [
             summary.series.title,
+            if (title != summary.series.title) title,
             volumeCount,
             if (recent != null)
               '最近读到 ${[recent.volume, recent.position, if (recent.editionEntry case final entry?) ...editionLabelsForEntry(entry)].join('，')}',
@@ -247,7 +263,9 @@ Future<void> _showSeriesMenu(
     seriesOverviewMenuItems(
       context,
       series: summary.series,
-      resume: summary.lastRead?.hasResumePosition == true,
+      resume:
+          primarySeriesReadingScope(summary).lastRead?.hasResumePosition ==
+          true,
       wantToRead: wantToRead,
       onRead: onRead,
       onDetails: onOpen,
@@ -282,6 +300,7 @@ class LibrarySeriesList extends StatelessWidget {
     required this.onOpen,
     required this.onEditMetadata,
     required this.onRead,
+    this.artbooks = false,
     this.batchSelection,
     this.onToggleBatchItem,
     this.covers,
@@ -308,17 +327,19 @@ class LibrarySeriesList extends StatelessWidget {
   final ValueChanged<SeriesSummary> onOpen;
   final ValueChanged<SeriesSummary> onEditMetadata;
   final ValueChanged<SeriesSummary> onRead;
+  final bool artbooks;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
   String _progress(SeriesSummary summary) {
-    if (summary.publications.isEmpty ||
-        summary.unreadCount == summary.publicationCount) {
+    final reading = primarySeriesReadingScope(summary);
+    if (reading.publications.isEmpty ||
+        reading.unreadCount == reading.publicationCount) {
       return '未读';
     }
-    if (summary.publications.every((entry) => entry.isRead)) {
+    if (reading.publications.every((entry) => entry.isRead)) {
       return '已读完';
     }
-    return '${(summary.progress * 100).round()}%';
+    return '${(reading.progress * 100).round()}%';
   }
 
   String? _recentPosition(SeriesSummary summary) {
@@ -343,8 +364,9 @@ class LibrarySeriesList extends StatelessWidget {
   String _tags(SeriesSummary summary) =>
       (tagsBySeries[summary.series.id.value] ?? const <String>{}).join('、');
 
-  int _volumeCount(SeriesSummary summary) =>
-      seriesVolumeCount(summary, volumeCountMode);
+  int _volumeCount(SeriesSummary summary) => artbooks
+      ? summary.publicationCount
+      : seriesVolumeCount(summary, volumeCountMode);
 
   @override
   Widget build(BuildContext context) => LibraryTable<SeriesSummary>(
@@ -383,6 +405,7 @@ class LibrarySeriesList extends StatelessWidget {
       ),
       LibraryTableColumn(
         column: LibraryListColumn.volumes,
+        label: artbooks ? '册数' : null,
         width: 64,
         minTableWidth: 366,
         value: (summary) => '${_volumeCount(summary)}',
@@ -426,8 +449,11 @@ class LibrarySeriesList extends StatelessWidget {
         width: 76,
         minTableWidth: 346,
         value: _progress,
-        sortValue: (summary) => summary.progress,
-        fields: (summary) => {'百分比': '${(summary.progress * 100).round()}'},
+        sortValue: (summary) => primarySeriesReadingScope(summary).progress,
+        fields: (summary) => {
+          '百分比':
+              '${(primarySeriesReadingScope(summary).progress * 100).round()}',
+        },
       ),
       LibraryTableColumn(
         column: LibraryListColumn.localFiles,
@@ -465,7 +491,9 @@ class LibrarySeriesList extends StatelessWidget {
       itemBuilder: (_) => seriesOverviewMenuItems(
         context,
         series: summary.series,
-        resume: summary.lastRead?.hasResumePosition == true,
+        resume:
+            primarySeriesReadingScope(summary).lastRead?.hasResumePosition ==
+            true,
         wantToRead: wantToRead.contains(summary.series.id),
         onRead: () => onRead(summary),
         onDetails: () => onOpen(summary),
@@ -495,7 +523,10 @@ class LibrarySeriesList extends StatelessWidget {
         facts: [
           if (info.author case final author? when author.isNotEmpty)
             ('作者', author),
-          ('库内卷数', '${_volumeCount(summary)} 卷'),
+          (
+            artbooks ? '册数' : '馆藏',
+            seriesCollectionCountLabel(summary, volumeCountMode),
+          ),
           ('连载状态', info.publicationStatus.label),
           if (_latestSeriesReading(summary) case final recent?) ...[
             ('最近读到', '${recent.volume} · ${recent.position}'),

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import 'publication_section.dart';
 import 'volume_display_name.dart';
 
 class SeriesVolumeGroup {
@@ -12,8 +13,17 @@ class SeriesVolumeGroup {
   final List<LibraryEntry> entries;
 }
 
-int? seriesVolumeSortNumber(LibraryEntry entry) =>
-    _chapterSpan(entry.publication.title)?.first ?? volumeNumber(entry);
+int? seriesVolumeSortNumber(LibraryEntry entry) {
+  final publication = entry.publication;
+  if (!PublicationSection.main.includes(entry)) {
+    return publication.sortOrder == 0
+        ? publication.number
+        : publication.sortOrder;
+  }
+  return _chapterSpan(publication.title)?.first ??
+      publication.number ??
+      volumeNumber(entry);
+}
 
 /// Groups consecutive entries without changing the current sort order.
 List<SeriesVolumeGroup> groupSeriesVolumes(

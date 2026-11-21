@@ -8,6 +8,7 @@ LibraryEntry _entry(
   String id, {
   String? seriesId,
   String? publicationId,
+  PublicationType type = PublicationType.volume,
   PublicationStatus status = PublicationStatus.unknown,
   DateTime? releaseDate,
   int pageCount = 40,
@@ -27,6 +28,7 @@ LibraryEntry _entry(
     id: PublicationId(publicationId ?? id),
     seriesId: SeriesId(seriesId ?? id),
     title: '$id 卷册',
+    type: type,
     releaseDate: releaseDate,
   ),
   document: Document(
@@ -104,6 +106,77 @@ void main() {
       ]);
       expect(personal, [' 自选 ', '自选', '共用', ' ']);
       expect(data['A']!['tags'], same(community));
+    },
+  );
+
+  test(
+    'mixed series use main reading progress and stand-alone albums can resume',
+    () {
+      final first = _entry(
+        'main-first',
+        seriesId: 'mixed',
+        read: 2,
+        completed: true,
+        added: 2,
+      );
+      final second = _entry(
+        'main-second',
+        seriesId: 'mixed',
+        read: 3,
+        completed: true,
+        added: 3,
+      );
+      final cover = _entry(
+        'artbook-cover',
+        seriesId: 'mixed',
+        type: PublicationType.artbook,
+      );
+      final recent = _entry(
+        'latest-album',
+        seriesId: 'mixed',
+        type: PublicationType.artbook,
+        read: 18,
+        added: 21,
+      );
+      final standalone = _entry(
+        'stand-alone-album',
+        type: PublicationType.artbook,
+        read: 5,
+      );
+      final index = MediaLibraryIndex(
+        summarizeSeries([first, second, cover, recent, standalone]),
+      );
+
+      final mixed = index
+          .select(
+            const MediaLibraryFilter(category: MediaLibraryCategory.completed),
+          )
+          .single;
+      expect(mixed.summary.series.id, const SeriesId('mixed'));
+      expect(mixed.summary.publicationCount, 4);
+      expect(mixed.progress, 1);
+      expect(mixed.readingEntry, same(second));
+      expect(mixed.readAt, second.progress!.updatedAt);
+      expect(mixed.coverEntry, same(cover));
+      expect(mixed.addedAt, recent.document.createdAt);
+      expect(index.select(const MediaLibraryFilter(query: 'mixed')), [mixed]);
+
+      final solo = index
+          .select(
+            const MediaLibraryFilter(category: MediaLibraryCategory.reading),
+          )
+          .single;
+      expect(solo.readingEntry, same(standalone));
+      expect(solo.readAt, standalone.progress!.updatedAt);
+      expect(solo.progress, standalone.progressFraction);
+      expect(
+        _ids(
+          index.select(
+            const MediaLibraryFilter(sort: MediaLibrarySort.recentRead),
+          ),
+        ),
+        ['stand-alone-album', 'mixed'],
+      );
     },
   );
 

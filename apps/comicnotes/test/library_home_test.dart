@@ -23,12 +23,14 @@ LibraryEntry _entry(
   int? readDay,
   int? pageIndex,
   bool completed = false,
+  PublicationType type = PublicationType.volume,
 }) => LibraryEntry(
   series: Series(id: SeriesId(seriesId), title: seriesTitle ?? seriesId),
   publication: Publication(
     id: PublicationId(publicationId ?? documentId),
     seriesId: SeriesId(seriesId),
     title: volumeTitle ?? '$documentId 卷册',
+    type: type,
   ),
   document: Document(
     id: DocumentId(documentId),
@@ -176,6 +178,39 @@ void main() {
     expect(opened!.progress!.pageIndex, 6);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'home resumes an artbook directly and starts main series from tools',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final story = _entry('A', 'story');
+      final artbook = _entry(
+        'A',
+        'album',
+        type: PublicationType.artbook,
+        readDay: 4,
+        pageIndex: 9,
+      );
+      final opened = <DocumentId>[];
+      await tester.pumpWidget(
+        _app(
+          summarizeSeries([story, artbook]),
+          onRead: (entry) => opened.add(entry.document.id),
+        ),
+      );
+      await tester.tap(_key('home-reading-open:A'));
+      final recent = _key('home-recent-added-open:A');
+      await tester.ensureVisible(recent);
+      await tester.longPress(recent);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开阅读'));
+      await tester.pumpAndSettle();
+      expect(opened, [artbook.document.id, story.document.id]);
+    },
+  );
 
   testWidgets(
     'percentage keeps its place and shows a shorter numbered volume label',

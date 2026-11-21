@@ -4,6 +4,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show SeriesVolumeCountMode;
 import 'edition_tags.dart';
+import 'publication_section.dart';
 import 'volume_display_name.dart' show confirmedVolumeNumber;
 
 const _editionQualifiers = [
@@ -37,9 +38,12 @@ _VolumeSlot _volumeSlot(LibraryEntry entry) {
 
 int seriesVolumeCount(SeriesSummary summary, SeriesVolumeCountMode mode) {
   if (mode == SeriesVolumeCountMode.allEditions || summary.documents.isEmpty) {
-    return summary.publicationCount;
+    return summary.publications.where(PublicationSection.main.includes).length;
   }
-  final volumes = summary.documents.map(_volumeSlot).toList(growable: false);
+  final volumes = summary.documents
+      .where(PublicationSection.main.includes)
+      .map(_volumeSlot)
+      .toList(growable: false);
   Iterable<List<_VolumeSlot>> editions = _splitEdition(
     volumes,
     (volume) =>
@@ -76,6 +80,16 @@ int seriesVolumeCount(SeriesSummary summary, SeriesVolumeCountMode mode) {
     (largest, edition) =>
         math.max(largest, {for (final volume in edition) volume.id}.length),
   );
+}
+
+String seriesCollectionCountLabel(
+  SeriesSummary summary,
+  SeriesVolumeCountMode mode,
+) {
+  final count = seriesVolumeCount(summary, mode);
+  return count == 0 && summary.publications.isNotEmpty
+      ? '${summary.publicationCount} 册'
+      : '$count 卷';
 }
 
 Iterable<List<_VolumeSlot>> _splitEdition(

@@ -73,7 +73,7 @@ export const tools = {
     annotations: { readOnlyHint: true },
   },
   preview_imports: {
-    description: 'Verify files or one explicitly scoped directory on a connected cloud account. Use Baidu fsid/path or the locator from browse_source for other providers. Returns a frozen plan with version evidence.',
+    description: 'Verify files or one explicitly scoped directory on a connected cloud account. Use Baidu fsid/path or a locator from browse_source. A frozen plan can include explicit publication types and sort orders.',
     inputSchema: importInput,
   },
   commit_imports: {

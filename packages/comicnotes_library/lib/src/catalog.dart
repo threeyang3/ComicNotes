@@ -4,6 +4,10 @@ import 'remote_import.dart';
 
 typedef PublicationTitleChange = ({String title, String expectedTitle});
 typedef PublicationFullTitleChange = ({String? title, String? expectedTitle});
+typedef PublicationTypeChange = ({
+  PublicationType type,
+  PublicationType expectedType,
+});
 
 abstract interface class LibraryCatalog {
   List<LibraryEntry> get entries;
@@ -24,10 +28,11 @@ abstract interface class LibraryCatalog {
   /// Changes the library title shared by every edition of the publication.
   void savePublicationTitle(PublicationId id, String title);
 
-  /// Saves all selected titles together, provided their original titles match.
+  /// Saves names and optional types together, provided the prior values match.
   void savePublicationTitles(
     Map<PublicationId, PublicationTitleChange> changes, {
     Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    Map<PublicationId, PublicationTypeChange> types = const {},
     bool useAsDisplayTitles = false,
   });
   void saveDocumentEdition(

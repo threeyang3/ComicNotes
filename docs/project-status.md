@@ -28,7 +28,7 @@ Windows 分支从 Android 预览的已提交版本 `75295ac` 开始，复用 Mac
 
 本轮推进工程检查、远程读取效率、现有设备间的阅读资料同步、书库结构、下载恢复入口、第三方许可和文档维护；接续改进增加前台读取名额、封面校验复用、有条件的下载断点接续、持久显示偏好、笔记选择修正和现有 iPad 文件流程。第三轮继续完成个人评分／短评／阅读时间、生词与人工翻译纠正同步，增加手动开启的本机正文索引，并让系列阅读首页默认优先台版、一次显示一个版本。
 
-当前私有测试包为 macOS Beta 8（`0.1.0+20`）和 iPad Beta 5（`0.1.0+22`）。实机验收范围见各平台的发行说明。 [私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
+当前私有测试包为 macOS Beta 9（`0.1.0+23`）和 iPad Beta 5（`0.1.0+22`）。实机验收范围见各平台的发行说明。 [私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
 
 ## 功能状态
 

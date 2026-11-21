@@ -34,23 +34,20 @@ void main() {
     );
     expect(preferences.value.seriesReadingEditions, isEmpty);
     expect(_row('tw-1'), findsOneWidget);
-    expect(_row('tw-extra'), findsOneWidget);
+    expect(_row('tw-extra'), findsNothing);
     expect(_row('jp-1'), findsNothing);
     expect(_row('jp-2'), findsNothing);
     expect(
       tester.widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail)).itemCount,
-      2,
+      1,
     );
     final header = tester.widget<SeriesDetailHeader>(
       find.byType(SeriesDetailHeader),
     );
-    expect(header.summary.documents.map((e) => e.document.id.value), [
-      'tw-1',
-      'tw-extra',
-    ]);
+    expect(header.summary.documents.map((e) => e.document.id.value), ['tw-1']);
     expect(header.summary.lastRead, isNull);
-    expect(find.text('馆藏 2 卷'), findsOneWidget);
-    expect(find.text('2 个本机可读'), findsOneWidget);
+    expect(find.text('馆藏 1 卷'), findsOneWidget);
+    expect(find.text('1 个本机可读'), findsOneWidget);
     expect(find.text('继续阅读'), findsNothing);
     final first = tester.widget<SeriesVolumeRow>(
       find.byWidgetPredicate(
@@ -60,6 +57,10 @@ void main() {
       ),
     );
     expect(first.hasHiddenPublicationVersions, isTrue);
+    await _tap(tester, _section('special'));
+    expect(_row('tw-extra'), findsOneWidget);
+    expect(_row('tw-1'), findsNothing);
+    await _tap(tester, _section('main'));
     await _tap(tester, find.widgetWithText(FilledButton, '开始阅读'));
     expect(opened, [const DocumentId('tw-1')]);
     final reader = tester.widget<ComicReaderScreen>(
@@ -70,6 +71,145 @@ void main() {
     expect(entries[2].progress!.pageIndex, 9);
     await _unmount(tester);
   });
+
+  for (final style in SeriesDetailStyle.values) {
+    testWidgets(
+      'publication sections retain their own titles and files ($style)',
+      (tester) async {
+        final entries = [
+          _entry('tw-2', 2, edition: '台版'),
+          _entry('tw-1', 1, edition: '台版', page: 3),
+          _entry('jp-1', 1, edition: '日版'),
+          _entry(
+            'art-1',
+            1,
+            edition: '日版',
+            type: PublicationType.artbook,
+            title: '色彩设定集',
+            publicationId: 'artwork',
+            page: 8,
+            day: 20,
+          ),
+          _entry(
+            'art-alt',
+            1,
+            edition: '台版',
+            type: PublicationType.artbook,
+            title: '色彩设定集',
+            publicationId: 'artwork',
+          ),
+          _entry(
+            'other-art',
+            2,
+            edition: '日版',
+            type: PublicationType.artbook,
+            title: '展览原画选',
+            publicationId: 'other-artwork',
+          ),
+          _entry('special', null, edition: '日版'),
+          _entry(
+            'guide',
+            1,
+            edition: '港版',
+            type: PublicationType.fanbook,
+            title: '角色导览',
+            publicationId: 'guide',
+          ),
+        ];
+        final opened = <DocumentId>[];
+        final catalog = MemoryLibraryCatalog(entries);
+        await _open(tester, catalog, opened, style: style);
+        expect(_row('tw-1'), findsOneWidget);
+        expect(_row('tw-2'), findsOneWidget);
+        expect(_row('art-1'), findsNothing);
+        expect(_row('special'), findsNothing);
+        final sectionOrder = [
+          for (final name in ['main', 'special', 'artbook', 'reference'])
+            tester.getTopLeft(_section(name)).dx,
+        ];
+        expect(sectionOrder, orderedEquals([...sectionOrder]..sort()));
+
+        await _tap(tester, _section('special'));
+        expect(_row('special'), findsOneWidget);
+        expect(_row('tw-1'), findsNothing);
+        await _tap(tester, _section('reference'));
+        expect(_row('guide'), findsOneWidget);
+        expect(find.text('角色导览'), findsOneWidget);
+
+        await _tap(tester, _section('artbook'));
+        expect(_row('tw-1'), findsNothing);
+        expect(_row('art-1'), findsOneWidget);
+        expect(_row('art-alt'), findsOneWidget);
+        expect(_row('other-art'), findsOneWidget);
+        expect(find.text('色彩设定集'), findsNWidgets(2));
+        expect(find.text('展览原画选'), findsOneWidget);
+        expect(
+          tester
+              .widgetList<SeriesVolumeRow>(find.byType(SeriesVolumeRow))
+              .map((row) => row.entry.document.id.value),
+          ['art-1', 'art-alt', 'other-art'],
+        );
+        expect(_headerPage('第 4 / 20 页'), findsOneWidget);
+
+        if (style == SeriesDetailStyle.cinematic) {
+          await _tap(
+            tester,
+            find.byKey(const ValueKey('series-workspace-page-resources')),
+          );
+          expect(_row('art-alt'), findsOneWidget);
+          expect(_row('tw-1'), findsNothing);
+        }
+        await _tap(
+          tester,
+          find.byKey(const ValueKey('series-chapters-action')),
+        );
+        expect(find.text('art-1 章节'), findsOneWidget);
+        expect(find.text('other-art 章节'), findsOneWidget);
+        expect(
+          opened,
+          unorderedEquals([
+            const DocumentId('art-1'),
+            const DocumentId('other-art'),
+          ]),
+        );
+        await _tap(tester, find.byTooltip('关闭聚合目录'));
+        opened.clear();
+        await _tap(tester, _row('art-alt'));
+        expect(opened, [const DocumentId('art-alt')]);
+        final reader = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(reader.document.id, const DocumentId('art-alt'));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        await _enterSeries(tester);
+        await _tap(tester, _section('main'));
+        await _tap(tester, _row('tw-1'));
+        expect(opened, [const DocumentId('art-alt'), const DocumentId('tw-1')]);
+        expect(
+          tester
+              .widget<ComicReaderScreen>(find.byType(ComicReaderScreen))
+              .document
+              .id,
+          const DocumentId('tw-1'),
+        );
+        expect(catalog.entries.map((entry) => entry.publication.id).toSet(), {
+          const PublicationId('volume-1'),
+          const PublicationId('volume-2'),
+          const PublicationId('artwork'),
+          const PublicationId('other-artwork'),
+          const PublicationId('extra'),
+          const PublicationId('guide'),
+        });
+        await _unmount(tester);
+      },
+      variant: TargetPlatformVariant.only(
+        style == SeriesDetailStyle.cinematic
+            ? TargetPlatform.iOS
+            : TargetPlatform.macOS,
+      ),
+    );
+  }
 
   testWidgets(
     'manual edition changes resume target and stays independent of resource filters',
@@ -82,6 +222,10 @@ void main() {
       final catalog = MemoryLibraryCatalog(entries);
       final opened = <DocumentId>[];
       final preferences = await _open(tester, catalog, opened);
+      expect(
+        find.byKey(const ValueKey('series-publication-sections')),
+        findsNothing,
+      );
       expect(_headerPage('第 5 / 20 页'), findsOneWidget);
       await _chooseEdition(tester, entries, '日版');
       final japaneseKey = seriesReadingEditions(
@@ -363,16 +507,23 @@ LibraryEntry _entry(
   required String edition,
   int? page,
   int day = 18,
+  PublicationType? type,
+  String? title,
+  String? publicationId,
 }) {
   final documentId = DocumentId(id);
   return LibraryEntry(
     series: Series(id: _seriesId, title: _title),
     publication: Publication(
-      id: PublicationId(number == null ? 'extra' : 'volume-$number'),
+      id: PublicationId(
+        publicationId ?? (number == null ? 'extra' : 'volume-$number'),
+      ),
       seriesId: _seriesId,
-      title: number == null ? '番外篇' : '第 $number 卷',
+      title: title ?? (number == null ? '番外篇' : '第 $number 卷'),
       number: number,
-      type: number == null ? PublicationType.special : PublicationType.volume,
+      type:
+          type ??
+          (number == null ? PublicationType.special : PublicationType.volume),
     ),
     document: Document(
       id: documentId,
@@ -401,6 +552,8 @@ LibraryEntry _entry(
 }
 
 Finder _row(String id) => find.byKey(ValueKey(DocumentId(id)));
+Finder _section(String name) =>
+    find.byKey(ValueKey('series-publication-section-$name'));
 Finder _headerPage(String text) => find.descendant(
   of: find.byType(SeriesDetailHeader),
   matching: find.textContaining(text),
@@ -415,12 +568,13 @@ void _viewport(WidgetTester tester, Size size) {
 Future<AppPreferencesStore> _open(
   WidgetTester tester,
   MemoryLibraryCatalog catalog,
-  List<DocumentId> opened,
-) async {
+  List<DocumentId> opened, {
+  SeriesDetailStyle style = SeriesDetailStyle.cinematic,
+}) async {
   _viewport(tester, const Size(1200, 1000));
   final preferences = AppPreferencesStore()
     ..setStartupPage(AppStartupPage.library)
-    ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+    ..setSeriesDetailStyle(style);
   addTearDown(preferences.dispose);
   await tester.pumpWidget(
     ComicNotesApp(
@@ -433,13 +587,17 @@ Future<AppPreferencesStore> _open(
     ),
   );
   await tester.pumpAndSettle();
+  await _enterSeries(tester);
+  return preferences;
+}
+
+Future<void> _enterSeries(WidgetTester tester) async {
   await _tap(
     tester,
     find.byWidgetPredicate(
       (widget) => widget is CNPosterCard && widget.title == _title,
     ),
   );
-  return preferences;
 }
 
 Future<void> _chooseEdition(

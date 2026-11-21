@@ -236,6 +236,7 @@ class CbzDocument
           title: field('Title'),
           series: field('Series'),
           number: field('Number'),
+          publicationFormat: field('Format') ?? field('Type'),
           writer: field('Writer'),
           penciller: field('Penciller'),
           translator: field('Translator'),

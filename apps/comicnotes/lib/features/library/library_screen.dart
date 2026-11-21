@@ -18,6 +18,7 @@ import 'shelf_filter.dart';
 import 'author_filter.dart';
 import 'publication_status.dart';
 import 'publication_editor.dart';
+import 'publication_section.dart';
 import '../editorial/editorial_entry.dart';
 import '../editorial/editorial_quick_access.dart';
 import '../translation/vocabulary_dialog.dart';
@@ -559,7 +560,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibrarySort _sort = LibrarySort.recentRead;
   int _listSortRevision = 0;
   SeriesVolumeSort _volumeSort = SeriesVolumeSort.numberAscending;
-  final _seriesEditionFilters = <SeriesId, SeriesEditionFilter>{};
+  final _seriesEditionFilters = <(SeriesId, bool), SeriesEditionFilter>{};
   final _volumeGroupAnchors =
       <
         (
@@ -1299,6 +1300,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     late final storage = LibraryStorage(allEntries, offline: widget.offline);
     late final wantToRead = _catalog.wantToReadSeriesIds;
     final navigation = _navigation;
+    final artbookShelf = _filter == '画集';
+    final importType = artbookShelf ? PublicationType.artbook : null;
+    Future<void> importFiles() => _importCbz(publicationType: importType);
+    Future<void> importFolder() => _importFolder(publicationType: importType);
     late final selectedShelf = _filter.startsWith('shelf:')
         ? _catalog.shelves
               .where((shelf) => 'shelf:${shelf.id.value}' == _filter)
@@ -1425,9 +1430,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? (actions) => LibraryPageTools(
             collapsed: collapsed,
             onToggleSidebar: _toggleSidebar,
-            onImport: _importCbz,
+            onImport: importFiles,
             onOpenLocal: _pickLocalToOpen,
-            onImportFolder: _importFolder,
+            onImportFolder: importFolder,
             onReceiveFromComputer:
                 Theme.of(context).platform == TargetPlatform.iOS &&
                     widget.documentsDirectory != null
@@ -1585,7 +1590,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         for (final binding in AppShortcut.importFiles.bindings(
           _appPreferences.value.shortcuts,
         ))
-          binding: _importCbz,
+          binding: importFiles,
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
         if (_filter == '搜索')
@@ -1606,9 +1611,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       : null,
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
-                  onImport: _importCbz,
+                  onImport: importFiles,
                   onOpenLocal: _pickLocalToOpen,
-                  onImportFolder: _importFolder,
+                  onImportFolder: importFolder,
                   onAdd: _addPublication,
                   onSources: openSources,
                   onSearch: _filter == '媒体库' || search != null
@@ -1902,20 +1907,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           ?browseHeader,
                           Expanded(
                             child: entries.isEmpty
-                                ? LibraryEmptyState(
-                                    storageScope: _storageShelf
-                                        ? _filter
-                                        : null,
-                                    wantToRead: _filter == '欲读清单',
-                                    readingFilter: _readingFilter,
-                                    publicationFilter: _publicationFilter,
-                                    authorFiltered: !_authorFilter.isAll,
-                                    onAll: () => _selectSection('全部'),
-                                    filtered: _filter != '全部',
-                                    onAddToShelf: selectedShelf == null
-                                        ? null
-                                        : () => _openShelfAdd(selectedShelf),
-                                  )
+                                ? artbookShelf
+                                      ? CNEmptyState(
+                                          icon: const Icon(
+                                            CupertinoIcons.photo_on_rectangle,
+                                            size: 38,
+                                          ),
+                                          title:
+                                              allEntries.any(
+                                                PublicationSection
+                                                    .artbook
+                                                    .includes,
+                                              )
+                                              ? '没有符合当前筛选条件的画集'
+                                              : '还没有画集',
+                                          description: '导入画集时可以指定所属作品或独立系列。',
+                                          primaryAction: FilledButton(
+                                            onPressed: importFiles,
+                                            child: const Text('导入画集'),
+                                          ),
+                                        )
+                                      : LibraryEmptyState(
+                                          storageScope: _storageShelf
+                                              ? _filter
+                                              : null,
+                                          wantToRead: _filter == '欲读清单',
+                                          readingFilter: _readingFilter,
+                                          publicationFilter: _publicationFilter,
+                                          authorFiltered: !_authorFilter.isAll,
+                                          onAll: () => _selectSection('全部'),
+                                          filtered: _filter != '全部',
+                                          onAddToShelf: selectedShelf == null
+                                              ? null
+                                              : () => _openShelfAdd(
+                                                  selectedShelf,
+                                                ),
+                                        )
                                 : _singleBooks
                                 ? SingleBookView(
                                     showPublicationStatusOnCovers:
@@ -2027,6 +2054,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   )
                                 : _listView
                                 ? LibrarySeriesList(
+                                    artbooks: artbookShelf,
                                     batchSelection: batchSelection,
                                     onToggleBatchItem: _toggleBatchItem,
                                     wantToRead: wantToRead,
@@ -2068,12 +2096,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onOpen: _showSeries,
                                     onEditMetadata: (summary) =>
                                         _editSeriesFromList(summary.series.id),
-                                    onRead: (summary) => _openEntry(
-                                      summary.lastRead ??
-                                          firstSeriesEntry(summary),
-                                    ),
+                                    onRead: _openSeriesReading,
                                   )
                                 : LibrarySeriesGrid(
+                                    artbooks: artbookShelf,
                                     showPublicationStatusOnCovers:
                                         _appPreferences
                                             .value
@@ -2084,10 +2110,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onToggleWantToRead: (summary) =>
                                         _toggleWantToRead(summary.series.id),
                                     coverWidth: _coverWidth,
-                                    onRead: (summary) => _openEntry(
-                                      summary.lastRead ??
-                                          firstSeriesEntry(summary),
-                                    ),
+                                    onRead: _openSeriesReading,
                                     series: visibleSeries,
                                     volumeCountMode: volumeCountMode,
                                     covers: _covers,
@@ -2674,11 +2697,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  SeriesSummary _seriesForView(SeriesSummary current, LibraryStorage storage) {
-    if (!_storageShelf) return current;
+  SeriesSummary _seriesForView(
+    SeriesSummary current,
+    LibraryStorage storage,
+    String? scope,
+  ) {
+    if (scope == null) return current;
     final entries = filterLibraryEntries(
       current.documents,
-      _filter,
+      scope,
       downloaded: storage.downloaded,
       imported: storage.imported,
       reading: _readingFilter,
@@ -2692,6 +2719,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             documents: const [],
           )
         : summarizeSeries(entries).single;
+  }
+
+  Future<void> _openSeriesReading(SeriesSummary summary) {
+    final reading = primarySeriesReadingScope(summary);
+    return _openEntry(reading.lastRead ?? firstSeriesEntry(reading));
   }
 
   Future<void> _editBookShelves(LibraryEntry entry) async {
@@ -3105,7 +3137,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) async {
     _cancelStartupRestore();
     final navigation = ++_navigation;
-    final storageScope = !fullSeries && _storageShelf ? _filter : null;
+    final storageScope = !fullSeries && (_storageShelf || _filter == '画集')
+        ? _filter
+        : null;
+    final editionScope = (summary.series.id, storageScope == '画集');
     var repairingCovers = false;
     var fillingMangaTag = false;
     var fillingDirectoryEditions = false;
@@ -3146,11 +3181,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           builder: (context, _) {
             final (summary: fullSummary, :storage, :shelves, :seriesShelves) =
                 snapshot.read();
-            final currentSummary = fullSeries
-                ? fullSummary
-                : _seriesForView(fullSummary, storage);
+            final currentSummary = _seriesForView(
+              fullSummary,
+              storage,
+              storageScope,
+            );
+            final primaryReading = primarySeriesReadingScope(currentSummary);
             final editionFilter =
-                _seriesEditionFilters[summary.series.id] ??
+                _seriesEditionFilters[editionScope] ??
                 const SeriesEditionFilter.all();
             final volumeSummary = filterSeriesEdition(
               currentSummary,
@@ -3387,7 +3425,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ? _permanentlyDelete
                   : null,
               remoteRelocationAction: _remoteRelocationAction,
-              discovery: widget.sources?.discovery,
+              discovery:
+                  fullSummary.documents.any(
+                    (entry) =>
+                        PublicationSection.main.includes(entry) ||
+                        PublicationSection.special.includes(entry),
+                  )
+                  ? widget.sources?.discovery
+                  : null,
               relatedLinks: widget.buildSeriesRelatedLinks?.call(
                 summary.series.id,
               ),
@@ -3399,9 +3444,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   refresh(() => _volumeGroupAnchors[groupKey] = anchor),
               editionFilter: editionFilter,
               hiddenVersionPublications: hiddenVersionPublications,
-              onEditionFilterChanged: (filter) => refresh(
-                () => _seriesEditionFilters[summary.series.id] = filter,
-              ),
+              onEditionFilterChanged: (filter) =>
+                  refresh(() => _seriesEditionFilters[editionScope] = filter),
               summary: currentSummary,
               filteredDocuments: volumeSummary.documents,
               fileAvailability: _fileAvailability,
@@ -3563,9 +3607,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       entries,
                     ),
               onOpen: open,
-              onContinue: currentSummary.lastRead == null
+              onContinue: primaryReading.lastRead == null
                   ? null
-                  : () => open(currentSummary.lastRead!),
+                  : () => open(primaryReading.lastRead!),
               shelves: shelves,
               seriesShelves: seriesShelves,
               onToggleShelf: (shelfId) {
@@ -3845,7 +3889,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return _catalog.browseDocument(id);
   }
 
-  Future<void> _importFolder() async {
+  Future<void> _importFolder({PublicationType? publicationType}) async {
     if (_importingLocal) return;
     _cancelStartupRestore();
     LocalFileSelection? selection;
@@ -3856,6 +3900,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       await _importBatch(
         folder: selection.paths.single,
         referenceLease: _referenceLease(selection),
+        publicationType: publicationType,
       );
     } catch (_) {
       if (mounted) _showMessage('无法打开本地文件夹，请重新选择并检查访问权限。');
@@ -3870,6 +3915,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     List<String> files = const [],
     String? referenceLease,
     bool temporarySources = false,
+    PublicationType? publicationType,
     ValueChanged<LibraryEntry>? onImported,
   }) async {
     if (widget.documentsDirectory == null) {
@@ -3883,6 +3929,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       folder: folder,
       files: files,
       referenceLease: referenceLease,
+      initialPublicationType: publicationType,
       onImported: onImported == null
           ? null
           : (result) => onImported(result.entry),
@@ -4021,6 +4068,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _importCbz({
     DocumentId? reattachTo,
     bool onlyEpub = false,
+    PublicationType? publicationType,
     ValueChanged<LibraryEntry>? onImported,
   }) async {
     if (_importingLocal) return;
@@ -4054,10 +4102,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _showMessage('重新关联文件时，请只选择一本漫画。');
         return;
       }
-      if (files.length > 1) {
+      if (files.length > 1 || (publicationType != null && reattachTo == null)) {
         await _importBatch(
           files: files,
           referenceLease: referenceLease,
+          publicationType: publicationType,
           onImported: onImported,
         );
         return;

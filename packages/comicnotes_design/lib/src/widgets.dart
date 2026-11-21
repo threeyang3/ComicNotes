@@ -48,10 +48,11 @@ class CNSidebarSection extends StatelessWidget {
     required this.title,
     required this.children,
     this.compact = false,
+    this.dense = false,
   });
   final String title;
   final List<Widget> children;
-  final bool compact;
+  final bool compact, dense;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -59,14 +60,14 @@ class CNSidebarSection extends StatelessWidget {
     children: [
       if (compact)
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          padding: EdgeInsets.symmetric(horizontal: 6, vertical: dense ? 2 : 5),
           child: Divider(height: 1, color: CNPalette.of(context).separator),
         )
       else
         Padding(
-          padding: const EdgeInsets.fromLTRB(
+          padding: EdgeInsets.fromLTRB(
             CNSpace.xs,
-            CNSpace.sm,
+            dense ? CNSpace.xxs : CNSpace.sm,
             CNSpace.xs,
             CNSpace.xxs,
           ),

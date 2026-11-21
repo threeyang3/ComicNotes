@@ -2,6 +2,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import 'edition_tags.dart' show editionIdentityLabel;
+import 'publication_section.dart';
 import 'volume_display_name.dart';
 
 /// A read-only snapshot of the registered files for one series.
@@ -57,6 +58,20 @@ class SeriesResourceOverview {
   final int fileCount;
   final int localFileCount;
   final LibraryEntry? lastRead;
+
+  List<SeriesResourceEdition> get primaryReadingEditions {
+    final main = editions
+        .expand((edition) => edition.entries)
+        .where(PublicationSection.main.includes)
+        .toList();
+    if (main.isEmpty || main.length == fileCount) return editions;
+    return SeriesResourceOverview(
+      main,
+      availableLocalDocuments: {
+        for (final edition in editions) ...edition.availableLocalDocuments,
+      },
+    ).editions;
+  }
 }
 
 class SeriesResourceEdition {

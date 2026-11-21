@@ -6,6 +6,7 @@ export const title = z.string().min(1).max(4096);
 const nullableText = z.string().max(1024).nullable();
 export const nonnegative = z.int().nonnegative();
 const volumeNumber = nonnegative.max(1_000_000);
+const publicationType = z.enum(['volume', 'chapter', 'special', 'fanbook', 'artbook', 'other']);
 const path = z.string().startsWith('/').max(4096);
 export const date = z.string().max(64);
 export const page = {
@@ -16,7 +17,9 @@ const organization = {
   title: z.string().min(1).max(300).optional(),
   seriesId: id.optional(),
   newSeriesTitle: z.string().min(1).max(300).optional(),
+  publicationType: publicationType.optional(),
   volumeNumber: volumeNumber.optional(),
+  sortOrder: volumeNumber.optional(),
   edition: z.string().min(1).max(200).nullable().optional(),
   shelfIds: z.array(id).max(50).optional(),
 };
@@ -30,6 +33,7 @@ const file = z.strictObject({
   size: z.int().positive().optional(),
   revision: z.string().min(1).max(1024).optional(),
   modifiedAt: date.optional(),
+  publicationGroup: z.string().trim().min(1).max(128).optional(),
   ...organization,
 }).refine(({ fsid, path: filePath, locator }) => locator ? !fsid && !filePath : fsid || filePath, {
   message: 'Supply a cloud locator or Baidu fsid/path.',
@@ -69,7 +73,7 @@ export const change = z.discriminatedUnion('kind', [
     patch: z.strictObject({
       title: title.max(300).optional(),
       seriesId: id.optional(),
-      type: z.enum(['volume', 'chapter', 'special', 'fanbook', 'artbook', 'other']).optional(),
+      type: publicationType.optional(),
       number: volumeNumber.nullable().optional(),
       sortOrder: volumeNumber.optional(),
       releaseDate: date.nullable().optional(),

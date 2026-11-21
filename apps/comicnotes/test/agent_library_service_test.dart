@@ -10,6 +10,7 @@ import 'package:comicnotes/features/backup/library_backup.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
 import 'package:comicnotes/features/notes/note_attachments.dart';
 import 'package:comicnotes/features/settings/local_storage_service.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/editorial/online_metadata_client.dart';
 import 'package:comicnotes/features/editorial/online_metadata_match.dart';
 import 'package:comicnotes/features/library/series_related_links_store.dart';
@@ -1059,6 +1060,11 @@ void main() {
       expect(result['state'], 'registered');
       expect(result['sync'], 'notConfigured');
       expect(library.catalog.browseDocument(id)?.edition, 'Deluxe');
+      expect(
+        library.catalog.browseDocument(id)?.publication.type,
+        PublicationType.volume,
+      );
+      expect(library.catalog.browseDocument(id)?.publication.sortOrder, 1);
       final doc = await library.preparations.open(id);
       await checkImage(await doc.readPage(0));
       await doc.close();
@@ -1086,6 +1092,199 @@ void main() {
       expect(library.catalog.browseDocument(id)?.progress, isNull);
     },
   );
+
+  test(
+    'classified Baidu import preserves the approved title and type',
+    () async {
+      library.remote.bytes = remoteArchive(
+        count: 2,
+        comicInfo:
+            '<ComicInfo><Title>文件标题</Title><Number>8</Number>'
+            '<Writer>画集作者</Writer><Publisher>资料出版社</Publisher></ComicInfo>',
+      );
+      final series = Series(id: const SeriesId('existing'), title: '原作系列');
+      library.catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: const PublicationId('existing-volume'),
+            seriesId: series.id,
+            title: '第一卷',
+          ),
+          document: Document(
+            id: const DocumentId('existing-document'),
+            format: DocumentFormat.cbz,
+            pageCount: 1,
+          ),
+        ),
+      );
+      final plan = await library.service.call('preview_imports', {
+        ...library.binding,
+        'defaults': {'seriesId': series.id.value, 'publicationType': 'artbook'},
+        'files': [
+          {'fsid': _fsid, 'title': '经核对的画集', 'sortOrder': 12},
+          {'fsid': _second, 'title': '排序资料', 'volumeNumber': 2},
+        ],
+      });
+      final items = (plan['items'] as List).cast<Map>();
+      expect(
+        items.first['organization'],
+        containsPair('publicationType', 'artbook'),
+      );
+      expect(items.first['organization'], containsPair('volumeNumber', null));
+      expect(items.first['organization'], containsPair('sortOrder', 12));
+      expect(items.last['state'], 'blocked');
+      expect(items.last['code'], 'invalid_arguments');
+      expect(library.catalog.summaryEntries, hasLength(1));
+      expect(library.remote.opens, 0);
+
+      await library.reopen();
+      final request = {'planId': plan['planId'], 'requestId': 'artbook-import'};
+      final committed = await library.service.call('commit_imports', request);
+      final job = await library.waitForJob(committed['jobId']);
+      final result = (job['items'] as List).first as Map;
+      expect(result['state'], 'registered');
+      final id = DocumentId(result['documentId'] as String);
+      final document = await library.preparations.open(id);
+      try {
+        await checkImage(await document.readPage(0));
+      } finally {
+        await document.close();
+      }
+      final entry = library.catalog.browseDocument(id)!;
+      expect(entry.series.id, series.id);
+      expect(entry.series.title, '原作系列');
+      expect(entry.series.author, isNull);
+      expect(entry.publication.title, '经核对的画集');
+      expect(entry.publication.type, PublicationType.artbook);
+      expect(entry.publication.number, isNull);
+      expect(entry.publication.sortOrder, 12);
+      expect(entry.editionPublisher, '资料出版社');
+      expect(
+        (await library.service.call('commit_imports', request))['jobId'],
+        committed['jobId'],
+      );
+      expect(library.catalog.summaryEntries, hasLength(2));
+
+      final repeated = await library.preview(_fsid);
+      final existing = await library.service.call('commit_imports', {
+        'planId': repeated['planId'],
+        'requestId': 'already-artbook',
+      });
+      final repeatedJob = await library.waitForJob(existing['jobId']);
+      final registered = (repeatedJob['items'] as List).single as Map;
+      expect(registered['state'], 'already_registered');
+      expect(registered['documentId'], id.value);
+      expect(
+        library.catalog.browseDocument(id)?.publication.type,
+        PublicationType.artbook,
+      );
+    },
+  );
+
+  test(
+    'explicit CBZ and PDF variants register to one named publication',
+    () async {
+      library.remote.paths[_second] = '/Comics/Inner/Two.pdf';
+      final plan = await library.previewArtbookGroup();
+      final previews = (plan['items'] as List).cast<Map>();
+      expect(previews.map((item) => item['state']), everyElement('ready'));
+      final publicationId = previews.first['organization']['publicationId'];
+      expect(publicationId, isA<String>());
+      expect(previews.last['organization']['publicationId'], publicationId);
+      expect(library.catalog.summaryEntries, isEmpty);
+      expect(library.remote.opens, 0);
+
+      await library.reopen();
+      final request = {
+        'planId': plan['planId'],
+        'requestId': 'artbook-variants',
+      };
+      final committed = await library.service.call('commit_imports', request);
+      final job = await library.waitForJob(committed['jobId']);
+      final results = (job['items'] as List).cast<Map>();
+      expect(results.map((item) => item['state']), everyElement('registered'));
+      expect(
+        results.map((item) => item['publicationId']),
+        everyElement(publicationId),
+      );
+      expect(results.map((item) => item['documentId']).toSet(), hasLength(2));
+      expect(results.map((item) => item['seriesId']).toSet(), hasLength(1));
+      expect(results.map((item) => item['resource']['format']), ['cbz', 'pdf']);
+      expect(results.map((item) => item['resource']['edition']), ['台版', '日版']);
+      final entries = library.catalog.summaryEntries;
+      expect(
+        entries.map((entry) => entry.publication.type),
+        everyElement(PublicationType.artbook),
+      );
+      expect(
+        entries.map((entry) => entry.publication.sortOrder),
+        everyElement(7),
+      );
+      expect(
+        entries.map((entry) => entry.publication.number),
+        everyElement(isNull),
+      );
+      expect(
+        (await library.service.call('commit_imports', request))['jobId'],
+        committed['jobId'],
+      );
+      expect(library.catalog.summaryEntries, hasLength(2));
+    },
+  );
+
+  test(
+    'publication group preview blocks inconsistent or repeated members',
+    () async {
+      final inconsistent = await library.previewArtbookGroup(
+        second: {'title': '不同画集'},
+      );
+      final items = (inconsistent['items'] as List).cast<Map>();
+      expect(items.map((item) => item['state']), everyElement('blocked'));
+      expect(
+        items.map((item) => item['code']),
+        everyElement('publication_group_conflict'),
+      );
+
+      final repeated = await library.previewArtbookGroup(
+        second: {'fsid': _fsid},
+      );
+      expect((repeated['items'] as List).map((item) => item['state']), [
+        'blocked',
+        'skipped',
+      ]);
+      expect(library.catalog.summaryEntries, isEmpty);
+    },
+  );
+
+  test('new registration outside the group blocks untouched members', () async {
+    final group = await library.previewArtbookGroup();
+    final outside = await library.preview(_second);
+    final outsideCommit = await library.service.call('commit_imports', {
+      'planId': outside['planId'],
+      'requestId': 'outside-group',
+    });
+    final outsideJob = await library.waitForJob(outsideCommit['jobId']);
+    final outsideId = (outsideJob['items'] as List).single['documentId'];
+
+    final commit = await library.service.call('commit_imports', {
+      'planId': group['planId'],
+      'requestId': 'stale-group',
+    });
+    final job = await library.waitForJob(commit['jobId']);
+    final items = (job['items'] as List).cast<Map>();
+    expect(items.map((item) => item['state']), everyElement('failed'));
+    expect(
+      items.map((item) => item['code']),
+      everyElement('publication_group_conflict'),
+    );
+    expect(library.catalog.summaryEntries.single.document.id.value, outsideId);
+    final newPreview = await library.previewArtbookGroup();
+    expect(
+      (newPreview['items'] as List).map((item) => item['state']),
+      everyElement('blocked'),
+    );
+  });
 
   test(
     'directory imports keep successful items and reject changed versions',
@@ -1342,6 +1541,9 @@ class _Library {
     final importer = AddRemotePublication(
       catalog: catalog,
       validateFirstPage: checkImage,
+      onPreparedMetadata: (id, fingerprint, info) {
+        fillComicSourceMetadata(catalog, id, fingerprint, info);
+      },
     );
     preparations = RemotePreparationController(
       catalog: catalog,
@@ -1426,6 +1628,27 @@ class _Library {
           {'fsid': fsid, 'newSeriesTitle': 'Synthetic'},
         ],
       });
+
+  Future<Map<String, Object?>> previewArtbookGroup({
+    Map<String, Object?> second = const {},
+  }) => service.call('preview_imports', {
+    ...binding,
+    'defaults': {
+      'newSeriesTitle': '分组作品',
+      'title': '经核对的同一本画集',
+      'publicationType': 'artbook',
+      'sortOrder': 7,
+    },
+    'files': [
+      {'fsid': _fsid, 'publicationGroup': 'artbook', 'edition': '台版'},
+      {
+        'fsid': _second,
+        'publicationGroup': 'artbook',
+        'edition': '日版',
+        ...second,
+      },
+    ],
+  });
 
   Future<Map<String, Object?>> waitForJob(Object? id) async {
     for (var i = 0; i < 200; i++) {

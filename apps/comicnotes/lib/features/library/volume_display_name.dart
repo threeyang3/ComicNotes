@@ -4,17 +4,19 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'edition_tags.dart' show withoutEditionTagSuffix;
 import 'import_title.dart';
 import 'publication_names.dart';
+import 'publication_section.dart';
 
 int? confirmedVolumeNumber(Publication publication) =>
     publication.type == PublicationType.volume ? publication.number : null;
 
-int? volumeNumber(LibraryEntry entry) =>
-    entry.publication.number ??
-    (entry.publication.type == PublicationType.volume &&
-            (entry.document.title == null ||
-                entry.document.title == entry.publication.title)
-        ? ImportTitle.parse(entry.publication.title).number
-        : null);
+int? volumeNumber(LibraryEntry entry) => PublicationSection.main.includes(entry)
+    ? entry.publication.number ??
+          (entry.publication.type == PublicationType.volume &&
+                  (entry.document.title == null ||
+                      entry.document.title == entry.publication.title)
+              ? ImportTitle.parse(entry.publication.title).number
+              : null)
+    : null;
 
 String volumeDisplayName(
   LibraryEntry entry, {

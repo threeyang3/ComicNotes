@@ -120,6 +120,7 @@ class ComicInfo {
     this.title,
     this.series,
     this.number,
+    this.publicationFormat,
     this.writer,
     this.penciller,
     this.translator,
@@ -141,6 +142,9 @@ class ComicInfo {
   final String? title;
   final String? series;
   final String? number;
+
+  /// An explicit ComicInfo Format or Type label, independent of file format.
+  final String? publicationFormat;
   final String? writer;
   final String? penciller;
   final String? translator;

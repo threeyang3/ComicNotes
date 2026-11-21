@@ -40,6 +40,7 @@ import 'dart:ui' as ui;
 import 'dart:io';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
+import 'package:comicnotes_core/comicnotes_core.dart' show PublicationType;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import '../features/sources/sources_controller.dart';
@@ -488,7 +489,16 @@ Future<AppDependencies> openAppDependencies({
   );
   if (!isolated) {
     catalog.onNewSeriesImported = (series) {
-      unawaited(discovery.matchOnFirstImport(series));
+      // A standalone artbook or reference collection has its own metadata.
+      if (catalog
+          .summariesForSeries(series.id)
+          .any(
+            (entry) =>
+                localImportTypeUsesNumber(entry.publication.type) ||
+                entry.publication.type == PublicationType.special,
+          )) {
+        unawaited(discovery.matchOnFirstImport(series));
+      }
     };
   }
   final browsing = SourcesController(

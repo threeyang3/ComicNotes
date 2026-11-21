@@ -93,7 +93,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   final _metadata = <String, Map<String, dynamic>?>{};
   final _ratings = <int, num?>{};
   final _personalTags = <int, List<String>?>{};
-  final _volumeCounts = <SeriesId, int>{};
+  final _volumeCounts = <SeriesId, String>{};
   MediaLibraryFilter get _filter => _viewState.filter;
   set _filter(MediaLibraryFilter value) => _viewState.filter = value;
   late MediaLibraryIndex _index;
@@ -487,11 +487,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final showProgress = _shows(MediaLibraryCardField.readingProgress);
     final count = _volumeCounts.putIfAbsent(
       summary.series.id,
-      () =>
-          seriesVolumeCount(summary, widget.preferences.seriesVolumeCountMode),
+      () => seriesCollectionCountLabel(
+        summary,
+        widget.preferences.seriesVolumeCountMode,
+      ),
     );
     final details = [
-      if (_shows(MediaLibraryCardField.volumeCount)) '馆藏 $count 卷',
+      if (_shows(MediaLibraryCardField.volumeCount)) '馆藏 $count',
       if (_shows(MediaLibraryCardField.year)) '${item.year ?? '年份未标注'}',
     ];
     final canRead = !widget.opening && widget.onRead != null;

@@ -97,17 +97,23 @@ class MemoryLibraryCatalog
       data.onRegistered?.call(result);
       return result;
     }
-    final series = data.seriesId == null
-        ? Series(
-            id: data.newSeriesId ?? SeriesId(generateUuidV4()),
-            title: data.newSeriesTitle!.trim(),
-          )
-        : _entries
-              .where((e) => e.series.id == data.seriesId)
-              .firstOrNull
-              ?.series;
+    final seriesId = data.seriesId ?? data.newSeriesId;
+    final series =
+        (seriesId == null ? null : findSeries(seriesId)) ??
+        (data.seriesId == null
+            ? Series(
+                id: data.newSeriesId ?? SeriesId(generateUuidV4()),
+                title: data.newSeriesTitle!.trim(),
+              )
+            : null);
     if (series == null) throw const RemoteImportException('seriesMissing');
-    final entry = data.entry(series);
+    final publication = data.publicationId == null
+        ? null
+        : _entries
+              .where((entry) => entry.publication.id == data.publicationId)
+              .firstOrNull
+              ?.publication;
+    final entry = data.entry(series, existingPublication: publication);
     beforeCommit();
     final result = RemoteImportResult(entry, created: true);
     data.onRegistered?.call(result);
@@ -317,6 +323,7 @@ class MemoryLibraryCatalog
   void savePublicationTitles(
     Map<PublicationId, PublicationTitleChange> changes, {
     Map<PublicationId, PublicationFullTitleChange> fullTitles = const {},
+    Map<PublicationId, PublicationTypeChange> types = const {},
     bool useAsDisplayTitles = false,
   }) {
     final current = {
@@ -338,12 +345,18 @@ class MemoryLibraryCatalog
         throw StateError('卷名已变化或卷册已移除，请重新打开后再保存。');
       }
     }
+    for (final entry in types.entries) {
+      if (current[entry.key]?.type != entry.value.expectedType) {
+        throw StateError('内容类型已变化或卷册已移除，请重新打开后再保存。');
+      }
+    }
     for (var index = 0; index < _entries.length; index++) {
       final entry = _entries[index];
       final publication = entry.publication;
       final title = titles[publication.id];
       final fullTitle = fullTitles[publication.id];
-      if (title != null || fullTitle != null) {
+      final type = types[publication.id]?.type;
+      if (title != null || fullTitle != null || type != null) {
         _entries[index] = entry._copyWith(
           publication: _publicationWithNames(
             publication,
@@ -352,6 +365,7 @@ class MemoryLibraryCatalog
                 ? publication.fullTitle
                 : normalizePublicationFullTitle(fullTitle.title),
             title == null ? publication.hasDisplayTitle : useAsDisplayTitles,
+            type: type,
           ),
         );
       }
@@ -362,14 +376,15 @@ class MemoryLibraryCatalog
     Publication publication,
     String title,
     String? fullTitle,
-    bool hasDisplayTitle,
-  ) => Publication(
+    bool hasDisplayTitle, {
+    PublicationType? type,
+  }) => Publication(
     id: publication.id,
     seriesId: publication.seriesId,
     title: title,
     fullTitle: fullTitle,
     hasDisplayTitle: hasDisplayTitle,
-    type: publication.type,
+    type: type ?? publication.type,
     number: publication.number,
     sortOrder: publication.sortOrder,
     releaseDate: publication.releaseDate,
