@@ -2,7 +2,7 @@
 
 按系列管理和阅读漫画、用聚合目录跨卷找章节、整理卷册元数据、留下可回源的笔记，或从 Codex 通过 MCP 查询与管理本机书库。
 
-[在线说明网站](https://manjian-reading-notes.threeyang9.chatgpt.site) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
+[在线说明网站](https://threeyang.top/ComicNotes/) · [项目首页](../README.md) · [功能地图](guide/features.md) · [当前开发状态](project-status.md) · [静态网站源码](../website/README.md)
 
 > 本说明描述源码能力。代码基线、集成与验收进度统一见[当前开发状态](project-status.md)；安装、授权和设备支持范围以对应 Release 的提交及随包说明为准。历史截图与检查记录保留各自日期。
 
