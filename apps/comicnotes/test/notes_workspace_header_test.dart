@@ -63,7 +63,12 @@ void main() {
         final title = tester.getRect(find.byKey(_title));
         final count = tester.getRect(find.byKey(_count));
         final search = tester.getRect(find.byKey(_search));
-        final actions = tester.getRect(find.byKey(_actions));
+        final actions = tester.getRect(
+          find.ancestor(
+            of: find.byKey(_actions),
+            matching: find.byType(CNMacControlGroup),
+          ),
+        );
         final header = tester.getRect(find.byKey(_header));
 
         expect(
