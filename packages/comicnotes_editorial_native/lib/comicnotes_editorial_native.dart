@@ -1,11 +1,12 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 
 export 'src/native_translation.dart';
 export 'src/native_epub.dart';
 
-const _ocrEngines = {'apple-vision', 'ml-kit-text-recognition'};
+const _ocrEngines = {'apple-vision', 'ml-kit-text-recognition', 'windows-ocr'};
 
 /// No platform initialization, image decode or worker is performed on creation.
 /// Every operation is explicitly requested by the reader/editor.
@@ -451,10 +452,24 @@ final class OcrResult {
       pixelHeight: _integer(value['pixelHeight'], min: 1, max: maximumEdge),
       languages: _strings(value['languages'], maximum: 1),
       region: _box(value['region']),
-      lines: rawLines.map((line) => OcrLine.fromMap(_map(line))).toList(),
+      lines: [
+        for (final line in rawLines)
+          OcrLine.fromMap(
+            _map(line),
+            windows: value['engine'] == 'windows-ocr',
+          ),
+      ],
     );
   }
 }
+
+// Windows OCR separates individual CJK characters with ASCII spaces even when
+// they are part of the same word. Keep phrase and Latin word separators.
+final _eastAsianWordGap = RegExp(
+  r'(?<=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]) '
+  r'(?=[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])',
+  unicode: true,
+);
 
 final class OcrLine {
   OcrLine({
@@ -463,24 +478,25 @@ final class OcrLine {
     required List<double> box,
   }) : box = List.unmodifiable(box);
   final String text;
-  final double confidence;
+  final double? confidence;
 
   /// Normalized x/y/width/height from the displayed full-page top left.
   final List<double> box;
 
-  factory OcrLine.fromMap(Map<String, Object?> value) {
+  factory OcrLine.fromMap(Map<String, Object?> value, {bool windows = false}) {
     final text = value['text'], confidence = value['confidence'];
     if (text is! String ||
         text.length > 16384 ||
-        confidence is! num ||
-        !confidence.isFinite ||
-        confidence < 0 ||
-        confidence > 1) {
+        (!(windows && confidence == null) &&
+            (confidence is! num ||
+                !confidence.isFinite ||
+                confidence < 0 ||
+                confidence > 1))) {
       throw const FormatException('OCR 文字或置信度无效。');
     }
     return OcrLine(
-      text: text,
-      confidence: confidence.toDouble(),
+      text: windows ? text.replaceAll(_eastAsianWordGap, '') : text,
+      confidence: (confidence as num?)?.toDouble(),
       box: _box(value['box']),
     );
   }
@@ -559,7 +575,8 @@ List<double> _box(Object? value) {
 }
 
 void _path(String value) {
-  if (!value.startsWith('/') ||
+  if ((!value.startsWith('/') &&
+          !(Platform.isWindows && File(value).isAbsolute)) ||
       value.contains('\u0000') ||
       value.length > 32768) {
     throw const FormatException('需要有效的本地文件绝对路径。');

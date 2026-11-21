@@ -6,9 +6,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const vm = require('node:vm');
 
-async function main(android) {
+async function main(platform) {
   const session = '0123456789abcdef0123456789abcdef';
-  const origin = android ? `https://${session}.manjian-epub.invalid` : `manjian-epub://${session}`;
+  const usesHttps = platform !== 'Apple custom-scheme';
+  const origin = usesHttps ? `https://${session}.manjian-epub.invalid` : `manjian-epub://${session}`;
   const packagePath = 'OPS/package.opf';
   const resources = new Map([
     [packagePath, `<?xml version="1.0"?>
@@ -84,8 +85,12 @@ async function main(android) {
     requests.push(name);
     return resources.get(name);
   }
-  if (android) {
-    context.ManjianAndroidEpub = {postMessage: value => events.push(JSON.parse(value))};
+  if (usesHttps) {
+    if (platform === 'Windows WebView2') {
+      context.chrome = {webview:{postMessage: value => events.push(value)}};
+    } else {
+      context.ManjianAndroidEpub = {postMessage: value => events.push(JSON.parse(value))};
+    }
     context.fetch = async (url, options) => {
       assert.equal(options.credentials, 'omit');
       assert.equal(options.redirect, 'error');
@@ -147,10 +152,13 @@ async function main(android) {
     assert.equal(requests.length, count, 'Rejected targets must not request resources');
     assert(!events.some(event => event.kind === 'error'));
     assert(events.some(event => event.kind === 'ready'));
-    console.log(`${android ? 'Android HTTPS' : 'Apple custom-scheme'}: EPUB.js OPF/spine loading, archive href mapping, Unicode/escaped links, settings CFI and origin isolation passed. Rendering was not exercised.`);
+    console.log(`${platform}: EPUB.js OPF/spine loading, archive href mapping, Unicode/escaped links, settings CFI and origin isolation passed. Rendering was not exercised.`);
   } finally {
     context.ManjianEpub.destroy();
   }
 }
 
-main(false).then(() => main(true)).catch(error => { console.error(error); process.exitCode = 1; });
+main('Apple custom-scheme')
+  .then(() => main('Android HTTPS'))
+  .then(() => main('Windows WebView2'))
+  .catch(error => { console.error(error); process.exitCode = 1; });

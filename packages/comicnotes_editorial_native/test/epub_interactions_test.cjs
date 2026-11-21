@@ -50,6 +50,7 @@ async function main() {
   let settings = {flow:'paginated',imageZoom:true,fontFamily:'system'};
   let pendingNote = null;
   let views = [];
+  let escapes = 0;
   function internalUrl(value, base = sections[0].url) {
     const url = new URL(value, base);
     assert.equal(url.protocol, 'manjian-epub:');
@@ -64,6 +65,7 @@ async function main() {
     getColors:() => ({background:'#f5f0e5',foreground:'#302d29',link:'#496b85'}), internalUrl,
     archiveHref:value => internalUrl(value).pathname.slice('/book/'.length),
     emit:(kind,value) => events.push({kind,value}),
+    onEscape:() => escapes++,
     requestResource:async url => { reads.push(url); return pendingNote ? await pendingNote : notes.window.document; }});
   const hostReader = host.document.getElementById('reader');
   Object.defineProperty(hostReader, 'clientHeight', {configurable:true,value:620});
@@ -96,6 +98,14 @@ async function main() {
     click(ref);
     host.document.dispatchEvent(new host.KeyboardEvent('keydown', {key:'Escape',bubbles:true,cancelable:true}));
     assert.equal(popup(), null);
+    assert.equal(escapes, 0, 'Escape closes the book overlay before leaving the reader');
+    const escape = extra => doc.dispatchEvent(new chapter.window.KeyboardEvent('keydown',
+      {key:'Escape',bubbles:true,cancelable:true,...extra}));
+    assert.equal(escape({repeat:true}), true);
+    assert.equal(escape({ctrlKey:true}), true);
+    assert.equal(escapes, 0, 'Held and modified keys do not leave the reader');
+    assert.equal(escape({}), false);
+    assert.equal(escapes, 1, 'Escape in chapter text reaches the native host');
     click(ref); click(popup()); assert.equal(popup(), null);
     checks++;
 

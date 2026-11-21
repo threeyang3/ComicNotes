@@ -139,6 +139,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
     if (widget.androidTablet ||
+        defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.macOS ||
         defaultTargetPlatform == TargetPlatform.iOS) {
       final binding = WidgetsBinding.instance;

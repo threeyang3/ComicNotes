@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -59,20 +60,23 @@ enum ReaderShortcut {
   };
 }
 
-String describeReaderShortcut(SingleActivator binding) => [
-  if (binding.control) 'Ctrl+',
-  if (binding.alt) '⌥',
-  if (binding.shift) '⇧',
-  if (binding.meta) '⌘',
-  switch (binding.trigger) {
-    LogicalKeyboardKey.arrowLeft => '←',
-    LogicalKeyboardKey.arrowRight => '→',
-    LogicalKeyboardKey.arrowUp => '↑',
-    LogicalKeyboardKey.arrowDown => '↓',
-    LogicalKeyboardKey.space => '空格',
-    LogicalKeyboardKey.enter => 'Return',
-    LogicalKeyboardKey.backspace => '⌫',
-    LogicalKeyboardKey.delete => '⌦',
-    _ => binding.trigger.keyLabel,
-  },
-].join();
+String describeReaderShortcut(SingleActivator binding) {
+  final windows = defaultTargetPlatform == TargetPlatform.windows;
+  return [
+    if (binding.control) 'Ctrl+',
+    if (binding.alt) windows ? 'Alt+' : '⌥',
+    if (binding.shift) windows ? 'Shift+' : '⇧',
+    if (binding.meta) windows ? 'Win+' : '⌘',
+    switch (binding.trigger) {
+      LogicalKeyboardKey.arrowLeft => '←',
+      LogicalKeyboardKey.arrowRight => '→',
+      LogicalKeyboardKey.arrowUp => '↑',
+      LogicalKeyboardKey.arrowDown => '↓',
+      LogicalKeyboardKey.space => '空格',
+      LogicalKeyboardKey.enter => windows ? 'Enter' : 'Return',
+      LogicalKeyboardKey.backspace => windows ? 'Backspace' : '⌫',
+      LogicalKeyboardKey.delete => windows ? 'Delete' : '⌦',
+      _ => binding.trigger.keyLabel,
+    },
+  ].join();
+}

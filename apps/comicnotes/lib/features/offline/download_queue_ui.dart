@@ -124,7 +124,7 @@ void finishDownloadEnqueue(
     counts.update(result, (count) => count + 1, ifAbsent: () => 1);
   }
   if (counts.containsKey(DownloadEnqueueResult.added)) queue.start();
-  final mac = Theme.of(context).platform == TargetPlatform.macOS;
+  final mac = CNTheme.usesDesktopControls(context);
   final details = [
     for (final (result, label) in [
       (DownloadEnqueueResult.added, mac ? '已排队' : '新增排队'),

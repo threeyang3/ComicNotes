@@ -648,7 +648,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       key: ValueKey('media-read-${summary.series.id.value}'),
                       tooltip: resume ? '继续阅读' : '打开阅读',
                       onPressed: canRead ? read : null,
-                      style: usesMacLibraryChrome(context)
+                      style: usesDesktopLibraryChrome(context)
                           ? macLibraryIconStyle(
                               context,
                               size: const Size.square(32),

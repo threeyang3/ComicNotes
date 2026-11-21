@@ -17,7 +17,8 @@ import '../automation/agent_credential_store.dart';
 import '../library/series_background_selection.dart';
 import '../reader/epub_reader_state.dart';
 
-/// Same-Mac snapshots. Keychain and replaceable caches are intentionally absent.
+/// Snapshots for the same library directory.
+/// Credentials and disposable caches stay local.
 class LibraryBackup {
   LibraryBackup(this.dataDirectory);
   final String dataDirectory;
@@ -33,6 +34,11 @@ class LibraryBackup {
   static const _settings = [_syncSettings, _agentFlag];
   static final _sha256 = RegExp(r'^[a-f0-9]{64}$');
   static final _backgroundAsset = SeriesBackgroundManifest.assetName;
+  static final _invalidWindowsFilename = RegExp(r'[\x00-\x1f<>:"\\|?*]|[. ]$');
+  static final _windowsDeviceName = RegExp(
+    r'^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\.|$)',
+    caseSensitive: false,
+  );
   static const _files = [
     _databaseFile,
     'reader-preferences.json',
@@ -110,7 +116,11 @@ class LibraryBackup {
       await _copySeriesBackgrounds(stage.path);
       await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
-      final hashes = await _hashes(stage.path);
+      final hashes = _readFiles(
+        await _hashes(stage.path),
+        _v3Folders,
+        includeSettings: true,
+      );
       await File(p.join(stage.path, 'backup.json')).writeAsString(
         jsonEncode({
           'format': _format,
@@ -321,12 +331,12 @@ class LibraryBackup {
       ),
       _ => throw const FormatException('不支持的资料库备份版本'),
     };
-    if (json['dataDirectory'] != p.normalize(p.absolute(dataDirectory))) {
-      throw StateError('仅支持恢复此 Mac、此应用资料目录生成的备份');
+    if (!_matchesDataDirectory(json['dataDirectory'])) {
+      throw StateError('仅支持恢复原应用资料目录生成的备份');
     }
     for (final entry in files.entries) {
       var current = backup;
-      for (final part in p.split(entry.key)) {
+      for (final part in entry.key.split('/')) {
         current = p.join(current, part);
         if (await FileSystemEntity.type(current, followLinks: false) ==
             FileSystemEntityType.link) {
@@ -351,12 +361,12 @@ class LibraryBackup {
       throw const FormatException('无效的备份文件清单');
     }
     final hashes = <String, String>{};
+    final windowsNames = <String>{};
     for (final entry in value.entries) {
       final name = entry.key;
-      final parts = p.split(name);
-      if (p.isAbsolute(name) ||
-          parts.contains('..') ||
-          p.normalize(name) != name ||
+      final parts = name.split('/');
+      if (parts.any(_invalidManifestPart) ||
+          (Platform.isWindows && !windowsNames.add(name.toLowerCase())) ||
           !(_files.contains(name) ||
               (includeSettings && _settings.contains(name)) ||
               (parts.length > 1 &&
@@ -376,6 +386,24 @@ class LibraryBackup {
     return _sortedHashes(hashes);
   }
 
+  bool _matchesDataDirectory(Object? value) =>
+      value is String &&
+      p.isAbsolute(value) &&
+      !p.isRootRelative(value) &&
+      p.equals(value, p.absolute(dataDirectory));
+
+  static bool _invalidManifestPart(String part) =>
+      part.isEmpty ||
+      part == '.' ||
+      part == '..' ||
+      part.contains('\u0000') ||
+      (Platform.isWindows &&
+          (_invalidWindowsFilename.hasMatch(part) ||
+              _windowsDeviceName.hasMatch(part)));
+
+  static String _manifestPath(String root, String name) =>
+      p.joinAll([root, ...name.split('/')]);
+
   /// Copy into app-owned storage now; replace only on next launch, before DB open.
   Future<void> prepareRestore(String backup) async {
     if (await File(_request).exists()) throw StateError('已有待恢复任务，请重启完成或取消');
@@ -387,11 +415,14 @@ class LibraryBackup {
     var ready = false;
     try {
       for (final name in files.keys) {
-        await _copy(p.join(backup, name), p.join(stage.path, name));
+        await _copy(
+          _manifestPath(backup, name),
+          _manifestPath(stage.path, name),
+        );
       }
       await _verifyHashes(stage.path, files);
       await _validateStagedSnapshot(stage.path);
-      // An older backup may contain counters already published by this Mac.
+      // An older backup may contain counters already published by this device.
       // Rotate only the restored writer incarnation, retaining every observed
       // clock and content. The original backup and current library stay intact.
       final stagedFiles = {...files};
@@ -427,7 +458,7 @@ class LibraryBackup {
       final request = {
         'version': _version,
         'id': id,
-        'dataDirectory': dataDirectory,
+        'dataDirectory': p.normalize(p.absolute(dataDirectory)),
         'files': stagedFiles,
       };
       final temp = File('$_request.tmp');
@@ -531,7 +562,7 @@ class LibraryBackup {
     if (request is! Map<String, dynamic> ||
         request['id'] is! String ||
         !RegExp(r'^[a-zA-Z0-9-]{1,64}$').hasMatch(request['id'] as String) ||
-        request['dataDirectory'] != dataDirectory) {
+        !_matchesDataDirectory(request['dataDirectory'])) {
       throw StateError('无效恢复请求');
     }
     final files = switch (request['version']) {
@@ -647,8 +678,8 @@ class LibraryBackup {
       root,
     ).list(recursive: true, followLinks: false)) {
       if (entry is File) {
-        hashes[p.relative(entry.path, from: root)] =
-            (await sha256.bind(entry.openRead()).first).toString();
+        final key = p.split(p.relative(entry.path, from: root)).join('/');
+        hashes[key] = (await sha256.bind(entry.openRead()).first).toString();
       } else if (entry is! Directory) {
         throw StateError('备份不能包含链接');
       }

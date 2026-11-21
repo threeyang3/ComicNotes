@@ -208,9 +208,16 @@ void main() {
           kind: DocumentReplicaKind.managedLocal,
           location: '/应用数据/documents/book.cbz',
         ),
-        originLocations: const ['file:///漫画/作品/01.cbz'],
+        originLocations: [
+          Uri.file(
+            Platform.isWindows ? r'D:\漫画\作品\01.cbz' : '/漫画/作品/01.cbz',
+          ).toString(),
+        ],
       );
-      expect(store.folderForEntry(entry)!.locator, p.normalize('/漫画/作品'));
+      expect(
+        store.folderForEntry(entry)!.locator,
+        p.join(Platform.isWindows ? r'D:\' : '/', '漫画', '作品'),
+      );
       final known = remote('stable-folder');
       store.rememberDocumentFolder(id.value, known);
       expect(store.folderForEntry(entry)!.key, known.key);

@@ -112,7 +112,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    final mac = CNTheme.usesDesktopControls(context);
     final results = _results;
     final selected = _selected;
     final resultHeight = (MediaQuery.sizeOf(context).height - 280)
@@ -230,7 +230,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
 
   Widget _searchStatus(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    final mac = CNTheme.usesDesktopControls(context);
     final error = _error;
     final (title, detail) = switch ((_loading, error, _results)) {
       (true, _, _) => ('正在搜索 Bangumi', null),

@@ -38,3 +38,5 @@ flutter:
       macos:
         pluginClass: ComicNotesEditorialPlugin
         sharedDarwinSource: true
+      windows:
+        pluginClass: ComicNotesEditorialPluginCApi

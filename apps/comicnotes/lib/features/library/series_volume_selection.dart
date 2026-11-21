@@ -110,7 +110,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     return IconButton(
       tooltip: label,
       isSelected: _active,
-      style: usesMacLibraryChrome(context)
+      style: usesDesktopLibraryChrome(context)
           ? macLibraryIconStyle(
               context,
               active: _active,
@@ -153,7 +153,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     };
     final selectionStyle = TextButton.styleFrom(
       foregroundColor: palette.textSecondary,
-      textStyle: const TextStyle(fontSize: 12),
+      textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 12)),
       minimumSize: const Size(0, 28),
       padding: const EdgeInsets.symmetric(horizontal: 6),
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,

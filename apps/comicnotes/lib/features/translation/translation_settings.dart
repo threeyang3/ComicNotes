@@ -3,9 +3,14 @@ import 'dart:io';
 
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_translation/comicnotes_translation.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform;
 import 'package:path/path.dart' as p;
 
 enum ReadingTranslationProvider { apple, online, deepl }
+
+bool get hasNativeReadingTranslation =>
+    defaultTargetPlatform != TargetPlatform.windows;
 
 String get localTranslationName =>
     Platform.isAndroid ? 'Google 本机翻译' : 'Apple 系统翻译（本机）';
@@ -127,7 +132,7 @@ final class TranslationSettingsStore {
     if (source == null) return;
     try {
       if (!source.existsSync()) {
-        _value = const TranslationSettings();
+        _value = TranslationSettings(provider: _defaultProvider);
         loadWarning = null;
         return;
       }
@@ -170,7 +175,7 @@ final class TranslationSettingsStore {
         provider: switch (json['provider']) {
           'online' => ReadingTranslationProvider.online,
           'deepl' when json['version'] == 3 => ReadingTranslationProvider.deepl,
-          _ => ReadingTranslationProvider.apple,
+          _ => _defaultProvider,
         },
         endpoint: endpoint,
         model: model,
@@ -184,9 +189,14 @@ final class TranslationSettingsStore {
     }
   }
 
+  static ReadingTranslationProvider get _defaultProvider =>
+      !hasNativeReadingTranslation
+      ? ReadingTranslationProvider.deepl
+      : ReadingTranslationProvider.apple;
+
   final File? file;
   String? loadWarning;
-  TranslationSettings _value = const TranslationSettings();
+  TranslationSettings _value = TranslationSettings(provider: _defaultProvider);
   TranslationSettings get value => _value;
 
   void save(TranslationSettings value) {

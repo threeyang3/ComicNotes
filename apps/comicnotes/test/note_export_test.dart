@@ -277,8 +277,33 @@ void main() {
       );
       await started.future;
       final otherService = AnnotationExportService(resolveImage: image);
-      final alias = await Link('${root.path}/alias').create(root.path);
+      final alias = Link('${root.path}/alias');
       try {
+        if (Platform.isWindows) {
+          final result = await Process.run(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-NonInteractive',
+              '-Command',
+              r'$ErrorActionPreference = "Stop"; '
+                  r'New-Item -ItemType Junction -Path $env:MANJIAN_TEST_EXPORT_ALIAS '
+                  r'-Target $env:MANJIAN_TEST_EXPORT_DIRECTORY | Out-Null',
+            ],
+            environment: {
+              'MANJIAN_TEST_EXPORT_ALIAS': alias.path,
+              'MANJIAN_TEST_EXPORT_DIRECTORY': root.path,
+            },
+          );
+          expect(
+            result.exitCode,
+            0,
+            reason: '${result.stdout}${result.stderr}',
+          );
+        } else {
+          await alias.create(root.path);
+        }
+        expect(await alias.exists(), isTrue);
         await expectLater(
           otherService.exportIncrementally(
             destination: alias.path,
@@ -289,7 +314,11 @@ void main() {
         );
       } finally {
         resume.complete();
-        await first;
+        try {
+          await first;
+        } finally {
+          if (await alias.exists()) await alias.delete();
+        }
       }
       final result = await otherService.exportIncrementally(
         destination: root.path,

@@ -841,25 +841,108 @@ void main() {
     },
   );
 
-  test('background assets cannot copy an external symbolic link', () async {
+  test('background assets cannot follow an external filesystem link', () async {
     final key = sha256.convert(utf8.encode('wanted-series')).toString();
+    const assetName = '00000000-0000-4000-8000-000000000001.png';
     final directory = Directory('${data.path}/series_backgrounds/$key')
       ..createSync(recursive: true);
-    final outside = File('${root.path}/outside.png')
+    final external = Directory('${root.path}/external')..createSync();
+    final outside = File('${external.path}/$assetName')
       ..writeAsStringSync('outside image');
-    Link(
-      '${directory.path}/00000000-0000-4000-8000-000000000001.png',
-    ).createSync(outside.path);
-    File('${directory.path}/background.json').writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'asset': '00000000-0000-4000-8000-000000000001.png',
-      }),
-    );
+
+    void writeSelection(Directory parent) {
+      File(
+        '${parent.path}/background.json',
+      ).writeAsStringSync(jsonEncode({'version': 1, 'asset': assetName}));
+    }
+
+    final link = Link('${directory.path}/$assetName');
+    try {
+      link.createSync(outside.path);
+      writeSelection(directory);
+    } on FileSystemException catch (error) {
+      if (!Platform.isWindows || error.osError?.errorCode != 1314) rethrow;
+      // Windows junctions keep the escape test meaningful when creating a
+      // symbolic link requires Developer Mode or administrator privileges.
+      directory.deleteSync();
+      writeSelection(external);
+      final result = await Process.run(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          r'$ErrorActionPreference = "Stop"; '
+              r'New-Item -ItemType Junction -Path $env:MANJIAN_TEST_LINK '
+              r'-Target $env:MANJIAN_TEST_LINK_TARGET | Out-Null',
+        ],
+        environment: {
+          'MANJIAN_TEST_LINK': directory.path,
+          'MANJIAN_TEST_LINK_TARGET': external.path,
+        },
+      );
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      expect(
+        await FileSystemEntity.type(directory.path, followLinks: false),
+        FileSystemEntityType.link,
+      );
+    }
     await expectLater(service.create(destination.path), throwsStateError);
     expect(destination.listSync(), isEmpty);
     expect(outside.readAsStringSync(), 'outside image');
     expectLiveLibraryUnchanged();
+  });
+
+  test(
+    'a different source directory cannot restore a library backup',
+    () async {
+      final backup = await service.create(destination.path);
+      final manifestFile = File('$backup/backup.json');
+      final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+      manifest['dataDirectory'] = '${root.path}/different-library';
+      manifestFile.writeAsStringSync(jsonEncode(manifest));
+
+      await expectLater(service.prepareRestore(backup), throwsStateError);
+      expect(service.hasPendingRestore, isFalse);
+      expectLiveLibraryUnchanged();
+    },
+  );
+
+  test('restore rejects noncanonical or aliased backup paths', () async {
+    final backup = await service.create(destination.path);
+    final manifestFile = File('$backup/backup.json');
+    final manifest = jsonDecode(manifestFile.readAsStringSync()) as Map;
+    final files = Map<String, String>.from(manifest['files'] as Map);
+    const recorded = 'documents/book.cbz';
+    for (final path in [
+      '/documents/book.cbz',
+      'documents//book.cbz',
+      'documents/./book.cbz',
+      'documents/../book.cbz',
+      'documents/book.cbz/',
+      if (Platform.isWindows) ...[
+        r'documents\book.cbz',
+        'documents/book.cbz:hidden',
+        'documents/book.cbz.',
+        'documents/book.cbz ',
+        'documents/BOOK.CBZ',
+        'documents/CON.cbz',
+      ],
+    ]) {
+      manifestFile.writeAsStringSync(
+        jsonEncode({
+          ...manifest,
+          'files': {...files, path: files[recorded]!},
+        }),
+      );
+      await expectLater(
+        service.prepareRestore(backup),
+        throwsFormatException,
+        reason: path,
+      );
+      expect(service.hasPendingRestore, isFalse);
+      expectLiveLibraryUnchanged();
+    }
   });
 
   for (final broken in [

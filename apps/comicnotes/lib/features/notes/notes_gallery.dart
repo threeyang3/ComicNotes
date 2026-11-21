@@ -705,7 +705,7 @@ class NotesGalleryState extends State<NotesGallery> {
   Widget _detail({required VoidCallback close, VoidCallback? refresh}) {
     final item = _selected;
     if (item == null) return const SizedBox.shrink();
-    final mac = Theme.of(context).platform == TargetPlatform.macOS;
+    final mac = CNTheme.usesDesktopControls(context);
     Future<void> closeWithGuard() async {
       if (await confirmLeave() && mounted) close();
     }
@@ -1312,7 +1312,7 @@ class NotesGalleryState extends State<NotesGallery> {
   Future<void> _showFullImage(Uint8List bytes) => showDialog<void>(
     context: context,
     builder: (context) {
-      final mac = Theme.of(context).platform == TargetPlatform.macOS;
+      final mac = CNTheme.usesDesktopControls(context);
       final close = IconButton(
         tooltip: '关闭完整图片',
         onPressed: () => Navigator.pop(context),
@@ -2831,7 +2831,7 @@ class NotesGalleryState extends State<NotesGallery> {
     BuildContext context, {
     required bool focused,
   }) {
-    if (Theme.of(context).platform != TargetPlatform.macOS) return null;
+    if (!CNTheme.usesDesktopControls(context)) return null;
     final palette = CNPalette.of(context);
     return OutlineInputBorder(
       borderRadius: CNRadius.pill,

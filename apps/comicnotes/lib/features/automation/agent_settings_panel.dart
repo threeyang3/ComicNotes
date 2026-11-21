@@ -4,6 +4,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 
 import 'agent_settings.dart';
 
@@ -28,7 +29,7 @@ Future<String> _copyConfig(
 ) async {
   final adapter = adapterPath.trim();
   final node = nodeCommand.trim();
-  if (!adapter.startsWith('/') ||
+  if (!p.isAbsolute(adapter) ||
       node.isEmpty ||
       [
         adapter,
@@ -280,7 +281,10 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
                   controller: _adapterPath,
                   decoration: InputDecoration(
                     labelText: '适配器脚本绝对路径',
-                    hintText: _adapterHint,
+                    hintText:
+                        Theme.of(context).platform == TargetPlatform.windows
+                        ? r'D:\…\manjian_mcp\server.mjs'
+                        : _adapterHint,
                     suffixIcon: IconButton(
                       onPressed: _selectAdapter,
                       tooltip: '选择脚本',

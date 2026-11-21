@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -1380,6 +1381,22 @@ class _EditorialDialogState extends State<EditorialDialog> {
           output = await const MethodChannel(
             'comicnotes/android-files',
           ).invokeMethod<String>('exportText', {'name': name, 'text': text});
+        } else if (Platform.isWindows) {
+          final bytes = utf8.encode(text);
+          if (bytes.length > 4 * 1024 * 1024) {
+            throw const FormatException('JSON 超过 4 MiB，请减少单次导出范围。');
+          }
+          final destination = await getSaveLocation(
+            suggestedName: name,
+            acceptedTypeGroups: const [
+              XTypeGroup(label: 'JSON', extensions: ['json']),
+            ],
+          );
+          if (!mounted || _exportCancelled) return;
+          if (destination != null) {
+            await File(destination.path).writeAsBytes(bytes, flush: true);
+            output = destination.path;
+          }
         } else {
           output = await session.native.exportJSON(text, name: name);
         }

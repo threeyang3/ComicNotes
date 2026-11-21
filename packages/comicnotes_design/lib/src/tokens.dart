@@ -1,4 +1,10 @@
-import 'package:flutter/cupertino.dart' show CupertinoIcons, CupertinoThemeData;
+import 'package:flutter/cupertino.dart'
+    show
+        CupertinoIcons,
+        CupertinoTextThemeData,
+        CupertinoThemeData,
+        NoDefaultCupertinoThemeData;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:flutter/material.dart';
 
 abstract final class CNColors {
@@ -182,60 +188,51 @@ abstract final class CNMotion {
 
 abstract final class CNTypography {
   static const display = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 28,
     height: 1.15,
     fontWeight: FontWeight.w700,
     color: CNColors.textPrimary,
   );
   static const titleLarge = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 23,
     height: 1.2,
     fontWeight: FontWeight.w700,
     color: CNColors.textPrimary,
   );
   static const title = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 18,
     height: 1.25,
     fontWeight: FontWeight.w600,
     color: CNColors.textPrimary,
   );
   static const headline = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 15,
     height: 1.3,
     fontWeight: FontWeight.w600,
     color: CNColors.textPrimary,
   );
   static const body = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 14,
     height: 1.4,
     color: CNColors.textPrimary,
   );
   static const bodySecondary = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 13,
     height: 1.35,
     color: CNColors.textSecondary,
   );
   static const label = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 12,
     height: 1.3,
     fontWeight: FontWeight.w500,
     color: CNColors.textSecondary,
   );
   static const caption = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 11,
     height: 1.3,
     color: CNColors.textTertiary,
   );
   static const micro = TextStyle(
-    fontFamily: '.AppleSystemUIFont',
     fontSize: 10,
     height: 1.25,
     color: CNColors.textTertiary,
@@ -243,6 +240,27 @@ abstract final class CNTypography {
 }
 
 abstract final class CNTheme {
+  static bool get _windows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  static String get _fontFamily => _windows ? 'Segoe UI' : '.AppleSystemUIFont';
+  static List<String> get _fontFallback => _windows
+      ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Yu Gothic UI']
+      : const ['PingFang SC'];
+
+  /// Use the workspace font when a control replaces the inherited style.
+  static TextStyle withSystemFont(TextStyle style) => style.copyWith(
+    fontFamily: _fontFamily,
+    fontFamilyFallback: _fontFallback,
+  );
+
+  /// Shared desktop controls, independent of AppKit or Liquid Glass.
+  static bool usesDesktopControls(BuildContext context) =>
+      !kIsWeb &&
+      const {
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }.contains(Theme.of(context).platform);
+
   /// Presentation for the shared touch workspace. Native capabilities still
   /// check the real platform.
   static bool usesTouchLayout(BuildContext context) {
@@ -257,20 +275,23 @@ abstract final class CNTheme {
     filled: true,
     fillColor: dark ? const Color(0xFF232326) : const Color(0xFFF1F1F3),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-    labelStyle: TextStyle(
-      fontFamily: '.AppleSystemUIFont',
-      fontSize: 13,
-      color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+    labelStyle: withSystemFont(
+      TextStyle(
+        fontSize: 13,
+        color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+      ),
     ),
-    floatingLabelStyle: TextStyle(
-      fontFamily: '.AppleSystemUIFont',
-      fontSize: 12,
-      color: dark ? CNColors.accent : const Color(0xFF007AFF),
+    floatingLabelStyle: withSystemFont(
+      TextStyle(
+        fontSize: 12,
+        color: dark ? CNColors.accent : const Color(0xFF007AFF),
+      ),
     ),
-    hintStyle: TextStyle(
-      fontFamily: '.AppleSystemUIFont',
-      fontSize: 13,
-      color: dark ? CNColors.textTertiary : const Color(0xFF74747C),
+    hintStyle: withSystemFont(
+      TextStyle(
+        fontSize: 13,
+        color: dark ? CNColors.textTertiary : const Color(0xFF74747C),
+      ),
     ),
     border: const OutlineInputBorder(
       borderRadius: CNRadius.control,
@@ -308,18 +329,20 @@ abstract final class CNTheme {
         width: .5,
       ),
     ),
-    titleTextStyle: TextStyle(
-      fontFamily: '.AppleSystemUIFont',
-      fontSize: 18,
-      height: 1.3,
-      fontWeight: FontWeight.w600,
-      color: dark ? CNColors.textPrimary : const Color(0xFF202024),
+    titleTextStyle: withSystemFont(
+      TextStyle(
+        fontSize: 18,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+        color: dark ? CNColors.textPrimary : const Color(0xFF202024),
+      ),
     ),
-    contentTextStyle: TextStyle(
-      fontFamily: '.AppleSystemUIFont',
-      fontSize: 13,
-      height: 1.5,
-      color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+    contentTextStyle: withSystemFont(
+      TextStyle(
+        fontSize: 13,
+        height: 1.5,
+        color: dark ? CNColors.textSecondary : const Color(0xFF64646B),
+      ),
     ),
   );
 
@@ -364,17 +387,13 @@ abstract final class CNTheme {
       ),
       inputDecorationTheme: _inputs(false),
       dialogTheme: _dialogs(false),
-      popupMenuTheme: const PopupMenuThemeData(
+      popupMenuTheme: PopupMenuThemeData(
         color: Color(0xF5F8F8FA),
         elevation: 12,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
-        textStyle: TextStyle(
-          fontFamily: '.AppleSystemUIFont',
-          fontSize: 13,
-          color: ink,
-        ),
+        textStyle: withSystemFont(const TextStyle(fontSize: 13, color: ink)),
         surfaceTintColor: Colors.transparent,
       ),
     );
@@ -401,6 +420,17 @@ abstract final class CNTheme {
     );
     final theme = ThemeData(
       brightness: Brightness.dark,
+      fontFamily: _fontFamily,
+      fontFamilyFallback: _fontFallback,
+      cupertinoOverrideTheme: _windows
+          ? NoDefaultCupertinoThemeData(
+              textTheme: CupertinoTextThemeData(
+                textStyle: withSystemFont(
+                  const CupertinoTextThemeData().textStyle,
+                ),
+              ),
+            )
+          : null,
       colorScheme: scheme,
       scaffoldBackgroundColor: CNColors.canvas,
       dividerColor: CNColors.separator,
@@ -422,30 +452,27 @@ abstract final class CNTheme {
         labelMedium: CNTypography.caption,
         labelSmall: CNTypography.micro,
       ),
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: CNColors.canvas,
         foregroundColor: CNColors.textPrimary,
         elevation: 0,
         scrolledUnderElevation: 0,
         surfaceTintColor: Colors.transparent,
-        titleTextStyle: CNTypography.headline,
+        titleTextStyle: withSystemFont(CNTypography.headline),
       ),
       inputDecorationTheme: _inputs(true),
       dialogTheme: _dialogs(true),
-      popupMenuTheme: const PopupMenuThemeData(
+      popupMenuTheme: PopupMenuThemeData(
         color: Color(0xF536373B),
         elevation: 12,
-        shape: RoundedRectangleBorder(
+        shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(14)),
         ),
-        textStyle: TextStyle(
-          fontFamily: '.AppleSystemUIFont',
-          fontSize: 13,
-          color: CNColors.textPrimary,
+        textStyle: withSystemFont(
+          const TextStyle(fontSize: 13, color: CNColors.textPrimary),
         ),
         surfaceTintColor: Colors.transparent,
       ),
-      fontFamily: '.AppleSystemUIFont',
       actionIconTheme: ActionIconThemeData(
         backButtonIconBuilder: (_) => const Icon(CupertinoIcons.chevron_left),
       ),
@@ -466,10 +493,8 @@ abstract final class CNTheme {
         style: FilledButton.styleFrom(
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          textStyle: const TextStyle(
-            fontFamily: '.AppleSystemUIFont',
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
+          textStyle: withSystemFont(
+            const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
           ),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
@@ -480,10 +505,8 @@ abstract final class CNTheme {
         style: TextButton.styleFrom(
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          textStyle: const TextStyle(
-            fontFamily: '.AppleSystemUIFont',
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
+          textStyle: withSystemFont(
+            const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         ),
@@ -492,10 +515,8 @@ abstract final class CNTheme {
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(0, 34),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-          textStyle: const TextStyle(
-            fontFamily: '.AppleSystemUIFont',
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
+          textStyle: withSystemFont(
+            const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
           ),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
         ),
@@ -504,11 +525,9 @@ abstract final class CNTheme {
         style: ButtonStyle(
           visualDensity: VisualDensity.compact,
           minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
-          textStyle: const WidgetStatePropertyAll(
-            TextStyle(
-              fontFamily: '.AppleSystemUIFont',
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
+          textStyle: WidgetStatePropertyAll(
+            withSystemFont(
+              const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
             ),
           ),
           shape: WidgetStatePropertyAll(
@@ -523,10 +542,8 @@ abstract final class CNTheme {
           color: const Color(0xFF45454A),
           borderRadius: BorderRadius.circular(7),
         ),
-        textStyle: const TextStyle(
-          fontFamily: '.AppleSystemUIFont',
-          fontSize: 12,
-          color: Colors.white,
+        textStyle: withSystemFont(
+          const TextStyle(fontSize: 12, color: Colors.white),
         ),
       ),
       snackBarTheme: SnackBarThemeData(
@@ -599,6 +616,7 @@ abstract final class CNTheme {
       popupMenuTheme: base.popupMenuTheme.copyWith(color: tones.panel),
       dialogTheme: base.dialogTheme.copyWith(backgroundColor: tones.panel),
       cupertinoOverrideTheme: CupertinoThemeData(
+        textTheme: base.cupertinoOverrideTheme?.textTheme,
         brightness: base.brightness,
         primaryColor: tones.accent,
         scaffoldBackgroundColor: tones.canvas,

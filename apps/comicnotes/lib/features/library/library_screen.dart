@@ -487,7 +487,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? null
             : _manageOpdsConnections,
         onKindle: _kindleAvailable
-            ? () => showKindleSettings(_kindleMail, parentSettings: true)
+            ? () => showKindleSettings(
+                _kindleMail,
+                parentSettings: true,
+                context: context,
+              )
             : null,
         onICloudDriveSync: _openICloudDriveSync(parentSettings: true),
         onBaiduUpload: _openBaiduUpload(parentSettings: true),
@@ -1716,6 +1720,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             OnlineCatalogService.maybeOf(_catalog) == null
                             ? null
                             : _manageOpdsConnections,
+                        onKindle: _kindleAvailable
+                            ? () => showKindleSettings(
+                                _kindleMail,
+                                context: context,
+                              )
+                            : null,
                         onICloudDriveSync: _openICloudDriveSync(),
                         onBaiduUpload: _openBaiduUpload(),
                         onNutstoreSync: _openNutstoreSync(),
@@ -1730,7 +1740,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLightNovelModule: () =>
                             showLightNovelModulePanel(context, _lightNovels),
                         onFileAssociations:
-                            defaultTargetPlatform == TargetPlatform.iOS
+                            const {
+                              TargetPlatform.iOS,
+                              TargetPlatform.windows,
+                            }.contains(defaultTargetPlatform)
                             ? () => showFileAssociations(context)
                             : null,
                         onBackup: widget.documentsDirectory == null
@@ -2733,7 +2746,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   KindleSendJob? _kindleJob;
   bool _kindleOpening = false, _kindleDialogOpen = false;
   bool get _kindleAvailable =>
-      _useNativeSettings && widget.documentsDirectory != null;
+      (_useNativeSettings || defaultTargetPlatform == TargetPlatform.windows) &&
+      widget.documentsDirectory != null;
 
   Future<void> _showKindleJob(BuildContext location, KindleSendJob job) async {
     if (_kindleDialogOpen) return;
@@ -2803,7 +2817,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await _showKindleJob(location, job);
       }
     } catch (_) {
-      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机钥匙串。');
+      if (mounted) _showMessage('无法打开 Kindle 发送窗口，请检查本机保存的发件设置。');
     } finally {
       _kindleOpening = false;
     }
@@ -4955,7 +4969,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.bangumi:
         _openBangumi();
       case AgentWorkflow.kindleSettings:
-        if (_kindleAvailable) await showKindleSettings(_kindleMail);
+        if (_kindleAvailable) {
+          await showKindleSettings(_kindleMail, context: context);
+        }
       case AgentWorkflow.nutstoreSync:
         await _openNutstoreSync()?.call();
       case AgentWorkflow.icloudSync:
@@ -4973,7 +4989,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.localStorage:
         await _openLocalStorage()?.call();
       case AgentWorkflow.fileAssociations:
-        if (_useNativeSettings) await showFileAssociations(context);
+        if (_useNativeSettings ||
+            defaultTargetPlatform == TargetPlatform.windows) {
+          await showFileAssociations(context);
+        }
       case AgentWorkflow.agentSettings:
         await _openAgentSettings()?.call();
       case AgentWorkflow.editorial:

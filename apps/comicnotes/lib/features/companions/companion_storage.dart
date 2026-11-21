@@ -8,6 +8,7 @@ import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:path/path.dart' as p;
 
+import '../sync/portable_file_folder.dart';
 import 'companion_model.dart';
 
 String companionSourceStamp(SourceStat stat) => companionCanonical([
@@ -41,7 +42,10 @@ final class CompanionTarget {
 
   bool get local => source is LocalStorageSource;
   bool get writable => local
-      ? (Platform.isMacOS || Platform.isLinux || Platform.isIOS)
+      ? (Platform.isMacOS ||
+            Platform.isLinux ||
+            Platform.isIOS ||
+            Platform.isWindows)
       : baidu?.allowUpload == true;
 }
 
@@ -52,8 +56,9 @@ final class CompanionLocation {
 
   /// From the selected comic's provider metadata, NEVER from a JSON payload.
   final String path;
-  String get name => p.posix.basename(path);
-  String get directory => p.posix.dirname(path);
+  p.Context get _paths => target.local ? p.context : p.posix;
+  String get name => _paths.basename(path);
+  String get directory => _paths.dirname(path);
   String get stamp => companionSourceStamp(bookStat);
 }
 
@@ -261,15 +266,22 @@ class DefaultCompanionStorage implements CompanionStorage {
         }
         await _recheck(location, cancellation);
         cancellation.throwIfCancelled();
-        // link publishes atomically and never replaces an existing file.
-        if (!_linkExclusive(file.path, finalPath)) {
+        // Exclusive publication never replaces an existing sidecar.
+        final published = Platform.isWindows
+            ? await PortableFileFolder(location.directory).move(
+                [p.basename(stage.path), p.basename(file.path)],
+                [name],
+                overwrite: false,
+              )
+            : _linkExclusive(file.path, finalPath);
+        if (!published) {
           final existing = await FileSystemEntity.type(
             finalPath,
             followLinks: false,
           );
           if (existing != FileSystemEntityType.file ||
               await _readLocal(finalPath, cancellation) != payload) {
-            throw StateError('无法安全发布外挂资料：目标已存在、只读或不支持硬链接。');
+            throw StateError('无法安全发布外挂资料：目标已存在或无法写入。');
           }
         }
         if (await _readLocal(finalPath, cancellation) != payload) {

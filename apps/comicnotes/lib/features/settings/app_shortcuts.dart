@@ -1,4 +1,5 @@
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
@@ -67,7 +68,12 @@ enum AppShortcut {
       return '→ / ← · Page Down · 空格';
     }
     final keys = bindings(changes);
-    if (reader == null) return ShortcutChord.display(keys.first);
+    if (reader == null) {
+      final key = defaultTargetPlatform == TargetPlatform.windows
+          ? keys.firstWhere((key) => key.control, orElse: () => keys.first)
+          : keys.first;
+      return ShortcutChord.display(key);
+    }
     return keys.map(ShortcutChord.display).join(' · ');
   }
 
@@ -294,11 +300,12 @@ abstract final class ShortcutChord {
 
   static String display(SingleActivator chord) {
     final key = _tokens[chord.trigger];
+    final windows = defaultTargetPlatform == TargetPlatform.windows;
     return [
       if (chord.control) 'Ctrl+',
-      if (chord.alt) '⌥',
-      if (chord.shift) '⇧',
-      if (chord.meta) '⌘',
+      if (chord.alt) windows ? 'Alt+' : '⌥',
+      if (chord.shift) windows ? 'Shift+' : '⇧',
+      if (chord.meta) windows ? 'Win+' : '⌘',
       _specialKeys[key]?.$3 ?? key?.toUpperCase() ?? chord.trigger.keyLabel,
     ].join();
   }

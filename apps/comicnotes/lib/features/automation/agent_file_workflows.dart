@@ -267,6 +267,23 @@ extension _AgentFileOperations on AgentLibraryService {
     _AgentFileJob job,
   ) async {
     final id = entry.document.id;
+    final native = NativeEditorial();
+    if (format == _VolumeExportFormat.nativeCopy) {
+      final capabilities = await native.capabilities();
+      final supported = switch (entry.document.format) {
+        DocumentFormat.cbz => capabilities.cbzCopy,
+        DocumentFormat.pdf => capabilities.pdfCopy,
+        DocumentFormat.epub => capabilities.epubCopy,
+        _ => false,
+      };
+      if (!supported) {
+        throw const AgentToolException(
+          'native_copy_unsupported',
+          'This build cannot write an edited copy of this format. Export editorialJson or a MangaTag sidecar instead.',
+          statusCode: 409,
+        );
+      }
+    }
     final snapshotsOnly = format == _VolumeExportFormat.editorialJson;
     final requiresLocal =
         !snapshotsOnly && format != _VolumeExportFormat.kindleEpub;
@@ -336,7 +353,7 @@ extension _AgentFileOperations on AgentLibraryService {
       final session = EditorialSession(
         catalog: catalog,
         document: document,
-        native: NativeEditorial(),
+        native: native,
         localPath: localPath,
         readable: !snapshotsOnly,
       );

@@ -71,8 +71,21 @@ void main() {
     }
   });
 
-  test('unsupported platforms cannot report a successful copy', () async {
+  test('Windows passes the PNG to the system clipboard', () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    MethodCall? received;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      received = call;
+      return null;
+    });
+    expect(NoteImageClipboard.supported, isTrue);
+    await const NoteImageClipboard().copy(png);
+    expect(received!.method, 'writeImage');
+    expect(received!.arguments, {'png': png});
+  });
+
+  test('unsupported platforms cannot report a successful copy', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     var calls = 0;
     messenger.setMockMethodCallHandler(channel, (_) async {
       calls++;

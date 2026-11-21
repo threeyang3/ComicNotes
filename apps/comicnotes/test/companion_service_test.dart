@@ -5,6 +5,7 @@ import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,6 +20,38 @@ void main() {
     f = await CompanionFixture.create();
     addTearDown(f.close);
   });
+
+  test(
+    'companion target offers the original file of a managed volume',
+    () async {
+      final original = await f.file.copy('${f.root.path}/从此导入.cbz');
+      final entry = f.fixture.catalog.browseDocument(editorialBook)!;
+      f.fixture.catalog.add(
+        LibraryEntry(
+          series: entry.series,
+          publication: entry.publication,
+          document: entry.document,
+          originLocations: [
+            original.path,
+            'relative.cbz',
+            '/__manjian_android_saf__/picked/temporary.cbz',
+          ],
+        ),
+      );
+
+      final targets = f.env.targets(f.session);
+      expect(
+        targets
+            .where((target) => target.origin)
+            .map((target) => target.locator.value),
+        [original.path],
+      );
+      expect(
+        targets.map((target) => target.locator.value),
+        contains(f.file.path),
+      );
+    },
+  );
 
   Future<void> saveEditorial() async {
     f.session.setField(EditorialField.japaneseIsbn, '9780306406157');
@@ -99,6 +132,7 @@ void main() {
       await f.env.publish(f.session, f.remoteTarget, token());
       final payloads = f.storage.files[f.remoteTarget.key]!.values;
       expect(payloads.single, isNot(contains('my private note')));
+      await f.session.document.close();
       await f.file.delete();
       final remoteRead = await f.env.read(f.session, f.remoteTarget, token());
       expect(
@@ -302,6 +336,7 @@ void main() {
         ),
         hasLength(1),
       );
+      await f.session.document.close();
       await f.file.delete();
       await f.env.link(f.session, f.remoteTarget, token());
       expect(

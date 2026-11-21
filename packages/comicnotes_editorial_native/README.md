@@ -10,27 +10,30 @@
 当前应用关闭 Swift Package Manager，沿用其 CocoaPods 构建方式。
 
 Android 由 Flutter 生成的插件注册器接入，使用 Android 8.0（API 26）及以上版本。
+Windows 也由 Flutter 生成注册器。文字 EPUB 按需加载 Microsoft Edge WebView2 Evergreen
+运行时，PDF 和 OCR 使用 Windows 的系统组件。
 
-| 能力 | macOS 12+ | iOS/iPadOS 15+ | Android 8+ |
-| --- | --- | --- | --- |
-| 单页／选区 OCR、文本、置信度、边框 | Apple Vision | Apple Vision | ML Kit 日文、繁体及简体中文 |
-| 库内编辑和章节导航 | 共享应用和数据库实现 | 共用 | 共用 |
-| PDF 本地和分段渲染 | PDFKit、Core Graphics | PDFKit、Core Graphics | 系统 PdfRenderer，通过可寻址描述符按需读取 |
-| 文字 EPUB 重排阅读、选择与复制 | 系统 WebKit | 系统 WebKit | Android 系统 WebView |
-| CBZ、PDF、图片 EPUB 写入新副本 | 支持 | 当前不开放 | 当前不开放 |
-| 整理资料 JSON 另存 | 原生插件 | 原生插件 | 应用的 Android 系统文件选择器，单次最多 4 MiB |
+| 能力 | macOS 12+ | iOS/iPadOS 15+ | Android 8+ | Windows |
+| --- | --- | --- | --- | --- |
+| 单页／选区 OCR | Apple Vision | Apple Vision | ML Kit 日文、繁体及简体中文 | Windows OCR，使用已安装语言 |
+| 库内编辑和章节导航 | 共享应用和数据库实现 | 共用 | 共用 | 共用 |
+| PDF 本地和分段渲染 | PDFKit、Core Graphics | PDFKit、Core Graphics | 系统 PdfRenderer，通过可寻址描述符按需读取 | Windows.Data.Pdf，通过 WinRT 随机读取流接入缓存 |
+| 文字 EPUB 重排阅读、选择与复制 | 系统 WebKit | 系统 WebKit | Android 系统 WebView | Microsoft Edge WebView2 Evergreen |
+| CBZ、PDF、图片 EPUB 写入新副本 | 支持 | 当前不开放 | 当前不开放 | 当前不开放 |
+| 整理资料 JSON 另存 | 原生插件 | 原生插件 | 应用的 Android 系统文件选择器，单次最多 4 MiB | 应用的 Windows 系统文件选择器 |
 
 Android PDF 页面最长边为 2048 像素。远程 PDF 通过系统代理文件描述符与现有 Dart 分段缓存读取。
-PDF 内嵌大纲当前仅由 Apple 本地渲染路径读取，Android 可使用书库内手工或侧车提供的章节。
+PDF 内嵌大纲由 Apple 本地渲染路径读取。Android 和 Windows 可使用书库内手工或侧车提供的章节。
 Android OCR 随包提供日文、中文模型，首次识别即可在本机执行。Android 选区预览的最长边为 3072 像素。
 
 ## 文字 EPUB 原生视图
 
 `NativeEpubView` 通过现有插件注册 `comicnotes/epub-view` 平台视图：macOS 使用
 `AppKitView`，iPadOS 使用 `UiKitView`，Android 使用 `AndroidView`。打开文字 EPUB 时
-创建系统视图，关闭时卸载文档、解除消息处理器并丢弃迟到返回。Android WebView
-使用独立的合成 HTTPS 源，在资源拦截器中直接读取同一 Dart 归档接口。固定版本 EPUB.js
-0.3.93 原始压缩脚本为 223,875 字节，三个平台使用同一套阅读壳和脚本。
+创建系统视图，关闭时卸载文档、解除消息处理器并丢弃迟到返回。Windows 用 Flutter
+插件将 WebView2 限制在正文区域。Android WebView 和 WebView2 使用独立的合成
+HTTPS 源，在资源拦截器中直接读取同一 Dart 归档接口。各端共用 EPUB.js 0.3.93
+阅读壳和脚本。
 
 调用方传入已解码的 OPF `packagePath` 和 `readResource(path)`。后者收到的是
 **仅 URI 解码一次**的归档路径，由文档层核对 manifest 白名单并返回单个资源。
@@ -49,7 +52,7 @@ Android OCR 随包提供日文、中文模型，首次识别即可在本机执�
 同时读取 4 个资源、等待 64 项，每项最多 32 MiB；关闭后不再启动排队读取，并等待
 已开始的读取退出。原生 scheme handler 不再回调 WebKit 已停止的请求。
 书籍 iframe 保留禁止脚本的 sandbox，文档层清理 XHTML/SVG，阅读壳有 CSP。
-WebKit 内容规则和 Android WebView 的拦截器阻止外部图片、CSS、字体等网络请求。
+WebKit 内容规则、Android WebView 和 WebView2 的拦截器阻止外部图片、CSS、字体等网络请求。
 渲染器按章节读取，不遍历全文生成 `locations`，不向 JavaScript 交付整个 ZIP。
 
 `onSelection` 返回文字范围 CFI、章节路径、原文与前后文；应用层据此保存摘录、

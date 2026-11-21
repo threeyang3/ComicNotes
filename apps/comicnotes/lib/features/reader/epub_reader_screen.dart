@@ -417,6 +417,14 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     });
   }
 
+  void _handleEscape() {
+    if (_panel != null) {
+      _togglePanel(_panel!);
+    } else {
+      unawaited(_leave());
+    }
+  }
+
   Future<void> _switchVolume(VoidCallback? action) async {
     if (action == null || _busy) return;
     await _capturePosition();
@@ -532,7 +540,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     );
   }
 
-  Widget _surface() {
+  Widget _surface({required bool visible}) {
     final native = NativeEpubView(
       key: ValueKey('epub-native-$_surfaceVersion'),
       controller: _controller,
@@ -544,6 +552,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       onSelection: _receiveSelection,
       onError: _showError,
       onReady: _markReady,
+      desktopVisible: visible && !_studyUiOpen && _error == null && !_busy,
+      onEscapePressed: _handleEscape,
     );
     return ColoredBox(
       color: _pageColor,
@@ -671,13 +681,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
             _turn(!_publication.rightToLeft),
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
             _turn(_publication.rightToLeft),
-        const SingleActivator(LogicalKeyboardKey.escape): () {
-          if (_panel != null) {
-            _togglePanel(_panel!);
-          } else {
-            unawaited(_leave());
-          }
-        },
+        const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
       },
       child: Focus(
         autofocus: true,
@@ -728,7 +732,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                             index: narrow && _panel != null ? 1 : 0,
                             sizing: StackFit.expand,
                             children: [
-                              _surface(),
+                              _surface(visible: !narrow || _panel == null),
                               if (narrow && _panel != null) _sidePanel(),
                             ],
                           ),

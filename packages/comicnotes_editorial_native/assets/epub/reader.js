@@ -7,7 +7,11 @@
     light: { background: "#ffffff", foreground: "#242424", link: "#315f97" },
     dark: { background: "#202124", foreground: "#e2e0dc", link: "#a6c8ed" }
   };
-  const fontFamilies = {
+  const fontFamilies = window.chrome?.webview ? {
+    system: '"Segoe UI", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Yu Gothic UI", sans-serif',
+    sans: '"Segoe UI", "Microsoft YaHei", "Microsoft JhengHei", "Yu Gothic", sans-serif',
+    serif: 'Georgia, "SimSun", "PMingLiU", "Yu Mincho", serif'
+  } : {
     system: '-apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif',
     sans: '"PingFang SC", "Hiragino Sans", sans-serif',
     serif: '"Songti SC", "Hiragino Mincho ProN", Georgia, serif'
@@ -31,6 +35,8 @@
     if (value !== undefined) message.value = value;
     if (window.ManjianAndroidEpub) {
       window.ManjianAndroidEpub.postMessage(JSON.stringify(message));
+    } else if (window.chrome?.webview) {
+      window.chrome.webview.postMessage(message);
     } else {
       window.webkit.messageHandlers.epubReader.postMessage(message);
     }
@@ -101,7 +107,7 @@
     url.hash = "";
     const extension = url.pathname.split(".").pop().toLowerCase();
     if (readerOrigin.protocol === "https:") {
-      // Android serves the same bounded archive members directly to WebView.
+      // Android and Windows serve bounded archive members directly to the web view.
       // This avoids Base64 copies and large JS bridge messages for illustrations.
       return fetch(url.href, {credentials: "omit", redirect: "error"}).then(async response => {
         if (!response.ok || closed) throw new Error("EPUB resource unavailable");
@@ -255,11 +261,18 @@
     contents.locationOf = (value, ignoreClass) => {
       if (typeof value === "string" && value.startsWith("epubcfi(")) {
         const range = contents.range(value, ignoreClass);
-        if (range?.startContainer.nodeType === Node.TEXT_NODE) {
-          // EPUB.js extends the range on WebKit. Its combined rectangle can
-          // start in the preceding column when the CFI is on a page break.
+        const text = range?.startContainer;
+        if (text?.nodeType === Node.TEXT_NODE) {
+          // One character identifies the new column when a caret at the same
+          // offset still attaches to the end of the preceding column.
           range.collapse(true);
-          const rect = range.getBoundingClientRect();
+          const offset = range.startOffset;
+          if (offset < text.length) {
+            const unit = text.data.charCodeAt(offset);
+            const length = unit >= 0xD800 && unit <= 0xDBFF ? 2 : 1;
+            range.setEnd(text, Math.min(text.length, offset + length));
+          }
+          const rect = range.getClientRects()[0] || range.getBoundingClientRect();
           if (rect.width || rect.height) return { left: rect.left, top: rect.top };
         }
       }
@@ -321,7 +334,8 @@
     interactions = window.ManjianEpubInteractions.create({window, getBook: () => book,
       getRendition: () => rendition, getSettings: () => settings,
       getFontFamily: () => settings.fontFamily === "publisher" ? null : fontFamilies[settings.fontFamily],
-      getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit});
+      getColors: () => palette[settings.theme], internalUrl, archiveHref, requestResource, emit,
+      onEscape: window.chrome?.webview ? () => emit("escape") : null});
     applyTheme();
     rendition.hooks.render.register(locateTextAnchors);
     rendition.hooks.content.register(contentReady);

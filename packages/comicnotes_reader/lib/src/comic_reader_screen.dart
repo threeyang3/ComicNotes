@@ -1044,12 +1044,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _imageClipboard = MethodChannel('comicnotes/image-clipboard');
   bool get _isNativeMacOS =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+  bool get _isWindows =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
+  bool get _desktopReader => _isNativeMacOS || _isWindows;
   bool get _usesTouchLayout => CNTheme.usesTouchLayout(context);
   bool get _usesAndroidSharing =>
       defaultTargetPlatform == TargetPlatform.android && _usesTouchLayout;
   bool get _supportsNativeSharing =>
       !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.macOS ||
+      (_desktopReader ||
           defaultTargetPlatform == TargetPlatform.iOS ||
           _usesAndroidSharing);
 
@@ -3333,7 +3336,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ),
         ),
       );
-      return _isNativeMacOS
+      return _desktopReader
           ? GestureDetector(
               onSecondaryTapUp: (details) =>
                   unawaited(_showClickedPageMenu(details.globalPosition)),
@@ -4423,7 +4426,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         }
       }
       _setFocusMode(false);
-      if (_isNativeMacOS) unawaited(_exitFullscreen());
+      if (_desktopReader) unawaited(_exitFullscreen());
       if (_annotationMode) _cancelTranslationSelection();
       return KeyEventResult.handled;
     }
@@ -4578,7 +4581,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         style: toolbarButton,
         icon: Icon(CupertinoIcons.slider_horizontal_3, size: iconSize),
       ),
-      if (_isNativeMacOS)
+      if (_desktopReader)
         IconButton(
           tooltip: '全屏沉浸',
           onPressed: _volumeBusy ? null : _enterFullscreenFocus,
@@ -4596,6 +4599,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (compact) {
       toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
+        reserveWindowButtons: CNCompactWindowToolbar.available,
         title: heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
@@ -4677,7 +4681,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _reportReadingPause();
     _scheduleControlsHide();
     final current = widget.document.pageAt(_page);
-    final compactToolbar = CNCompactWindowToolbar.available;
+    final compactToolbar = CNCompactWindowToolbar.available || _isWindows;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
     final liveGlass =
@@ -5183,7 +5187,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   bool get _canOpenPageContextMenu =>
       mounted &&
-      _isNativeMacOS &&
+      _desktopReader &&
       _applicationActive &&
       !_readerInteractionBlocked &&
       !_openingPagePending &&
@@ -5298,7 +5302,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   String _pageImageFilename(List<int> pages) {
     final title = String.fromCharCodes(
       (widget.title ?? '')
-          .replaceAll(RegExp(r'[/\\:\x00-\x1f\x7f]'), ' ')
+          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), ' ')
           .trim()
           .runes
           .take(45),
@@ -5319,7 +5323,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     ButtonStyle? toolbarButton,
   ) => CNPopupMenuButton<_ReaderShareAction>(
     key: _shareButtonKey,
-    tooltip: '分享',
+    tooltip: _isWindows ? '导出或复制图片' : '分享',
     enabled: !_volumeBusy && !_sharingPage,
     style: toolbarButton,
     padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
@@ -5328,10 +5332,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       size: toolbarButton == null ? null : 14,
     ),
     itemBuilder: (_) => [
-      _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
-      _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
-      const PopupMenuDivider(height: 8),
-      if (_usesAndroidSharing)
+      if (!_isWindows) ...[
+        _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
+        _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
+        const PopupMenuDivider(height: 8),
+      ],
+      if (_usesAndroidSharing || _isWindows)
         _shareItem(_ReaderShareAction.export, CupertinoIcons.square_arrow_down)
       else
         _shareItem(

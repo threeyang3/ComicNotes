@@ -416,14 +416,8 @@ Future<void> _showHomeSeriesMenu(
   if (context.mounted) command?.run?.call();
 }
 
-TextStyle _text(Color color, double size, [FontWeight? weight]) => TextStyle(
-  fontFamily: '.AppleSystemUIFont',
-  fontFamilyFallback: const ['PingFang SC'],
-  fontSize: size,
-  height: 1.35,
-  fontWeight: weight,
-  color: color,
-);
+TextStyle _text(Color color, double size, [FontWeight? weight]) =>
+    TextStyle(fontSize: size, height: 1.35, fontWeight: weight, color: color);
 
 Color _homeCanvas(CNPalette palette) =>
     Color.lerp(palette.canvas, palette.accent, palette.dark ? .035 : .02)!;

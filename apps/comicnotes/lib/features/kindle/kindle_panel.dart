@@ -12,6 +12,7 @@ import 'kindle_options.dart';
 Future<void> showKindleSettings(
   KindleMail mail, {
   bool parentSettings = false,
+  BuildContext? context,
 }) async {
   KindleMailSettings? saved;
   try {
@@ -19,8 +20,19 @@ Future<void> showKindleSettings(
   } catch (_) {
     throw PlatformException(
       code: 'kindle_keychain',
-      message: '无法读取本机钥匙串中的 Kindle 发件设置。',
+      message: Platform.isWindows
+          ? '无法读取 Windows 本机凭据中的 Kindle 发件设置。'
+          : '无法读取本机钥匙串中的 Kindle 发件设置。',
     );
+  }
+  if (Platform.isWindows) {
+    if (context == null || !context.mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _WindowsKindleSettings(mail: mail, saved: saved),
+    );
+    return;
   }
   var options = saved?.options ?? const KindleOptions();
   var feedback = '';
@@ -187,6 +199,262 @@ Future<void> showKindleSettings(
     },
   );
   await panel.show();
+}
+
+class _WindowsKindleSettings extends StatefulWidget {
+  const _WindowsKindleSettings({required this.mail, required this.saved});
+
+  final KindleMail mail;
+  final KindleMailSettings? saved;
+
+  @override
+  State<_WindowsKindleSettings> createState() => _WindowsKindleSettingsState();
+}
+
+enum _KindleSettingsAction { save, test, remove }
+
+class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
+  late var _saved = widget.saved;
+  late var _options = _saved?.options ?? const KindleOptions();
+  late final _sender = TextEditingController(text: _saved?.sender);
+  late final _recipient = TextEditingController(text: _saved?.recipient);
+  final _authorizationCode = TextEditingController();
+  late final _limit = TextEditingController(
+    text: (_saved?.messageLimitMb ?? 25).toString(),
+  );
+  var _feedback = '';
+  var _error = false;
+  var _busy = false;
+
+  Future<void> _openQqMail() async {
+    try {
+      final opened = await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<bool>('openQQMail');
+      if (opened == true) return;
+    } catch (_) {
+      // Leave the address available for manual opening.
+    }
+    if (mounted) {
+      setState(() {
+        _feedback = '请在浏览器打开 https://mail.qq.com/';
+        _error = false;
+      });
+    }
+  }
+
+  Future<void> _submit(_KindleSettingsAction action) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = false;
+      _feedback = action == _KindleSettingsAction.test ? '正在连接 QQ 邮箱…' : '';
+    });
+    try {
+      if (action == _KindleSettingsAction.remove) {
+        await widget.mail.remove();
+        if (!mounted) return;
+        _sender.clear();
+        _recipient.clear();
+        _authorizationCode.clear();
+        _limit.text = '25';
+        setState(() {
+          _saved = null;
+          _options = const KindleOptions();
+          _feedback = '已清除本机发件设置。';
+        });
+        return;
+      }
+      final draft = KindleMailSettings.fromFields({
+        'sender': _sender.text,
+        'recipient': _recipient.text,
+        'authorizationCode': _authorizationCode.text,
+        'messageLimitMb': _limit.text,
+        ..._options.toFields(),
+      }, saved: _saved);
+      if (action == _KindleSettingsAction.test) {
+        await widget.mail.check(draft);
+      }
+      await widget.mail.save(draft);
+      if (!mounted) return;
+      _authorizationCode.clear();
+      setState(() {
+        _saved = draft;
+        _feedback = action == _KindleSettingsAction.test
+            ? 'QQ 邮箱授权成功，已保存。'
+            : '已加密保存到本机。';
+      });
+    } on KindleMailException catch (failure) {
+      _showError(failure.message);
+    } catch (_) {
+      _showError('操作未完成，请检查 Windows 用户凭据后重试。');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _showError(String message) {
+    if (!mounted) return;
+    setState(() {
+      _error = true;
+      _feedback = message;
+    });
+  }
+
+  @override
+  void dispose() {
+    _sender.dispose();
+    _recipient.dispose();
+    _authorizationCode.dispose();
+    _limit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: CNDialog(
+      title: const Text('发送到 Kindle'),
+      content: SizedBox(
+        width: 500,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
+            const Text(
+              '在 QQ 邮箱网页版开启 IMAP/SMTP 服务并生成授权码。'
+              '在 Amazon 的个人文档设置中认可此发件地址。',
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _busy ? null : _openQqMail,
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('打开 QQ 邮箱网页版'),
+              ),
+            ),
+            _field(_sender, 'QQ 发件邮箱', hint: 'example@qq.com'),
+            _field(_recipient, 'Kindle 收件邮箱', hint: 'example@kindle.com'),
+            _field(
+              _authorizationCode,
+              'QQ 邮箱 SMTP 授权码',
+              hint: _saved == null ? '粘贴 QQ 邮箱生成的授权码' : '留空沿用已保存的授权码',
+              secret: true,
+            ),
+            _field(_limit, '邮件大小上限（MB，含附件编码）', numeric: true),
+            _choice(
+              '页面尺寸',
+              'size',
+              _options.size,
+              KindleSize.values,
+              (size) => size.display,
+              (size) => size.name,
+            ),
+            _choice(
+              '横向双页',
+              'spread',
+              _options.spread,
+              KindleSpread.values,
+              (spread) => spread.label,
+              (spread) => spread.name,
+            ),
+            _choice(
+              '封面',
+              'cover',
+              _options.cover,
+              KindleCover.values,
+              (cover) => cover.label,
+              (cover) => cover.name,
+            ),
+            _choice(
+              '发送方式',
+              'delivery',
+              _options.background,
+              const [false, true],
+              (background) => background ? '后台静默发送' : '发送前确认',
+              (background) => background ? 'background' : 'dialog',
+            ),
+            if (_busy) const LinearProgressIndicator(),
+            if (_feedback.isNotEmpty)
+              Text(
+                _feedback,
+                style: TextStyle(
+                  color: _error
+                      ? Theme.of(context).colorScheme.error
+                      : CNPalette.of(context).textSecondary,
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        if (_saved != null)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : () => _submit(_KindleSettingsAction.remove),
+            child: const Text('清除发件设置'),
+          ),
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+        OutlinedButton(
+          onPressed: _busy ? null : () => _submit(_KindleSettingsAction.test),
+          child: const Text('测试并保存'),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : () => _submit(_KindleSettingsAction.save),
+          child: const Text('保存设置'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    String? hint,
+    bool secret = false,
+    bool numeric = false,
+  }) => TextField(
+    controller: controller,
+    enabled: !_busy,
+    obscureText: secret,
+    autocorrect: false,
+    enableSuggestions: false,
+    keyboardType: numeric ? TextInputType.number : TextInputType.emailAddress,
+    decoration: InputDecoration(labelText: label, hintText: hint),
+  );
+
+  Widget _choice<T>(
+    String label,
+    String key,
+    T value,
+    List<T> values,
+    String Function(T) display,
+    String Function(T) encode,
+  ) => DropdownButtonFormField<T>(
+    key: ValueKey((key, value)),
+    initialValue: value,
+    isExpanded: true,
+    decoration: InputDecoration(labelText: label),
+    items: [
+      for (final item in values)
+        DropdownMenuItem(value: item, child: Text(display(item))),
+    ],
+    onChanged: _busy
+        ? null
+        : (item) {
+            if (item == null) return;
+            setState(() {
+              _options = KindleOptions.fromFields({
+                key: encode(item),
+              }, defaults: _options);
+            });
+          },
+  );
 }
 
 enum KindleSendStage {

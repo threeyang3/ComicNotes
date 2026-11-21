@@ -424,12 +424,13 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     final palette = CNPalette.of(context);
     final preferred = widget.preferredProvider?.call();
     final translations = [
-      (
-        provider: ReadingTranslationProvider.apple,
-        key: 'japanese-ordinary-translate',
-        label: Platform.isAndroid ? '用 Google 翻译' : '普通翻译',
-        callback: widget.translate,
-      ),
+      if (hasNativeReadingTranslation)
+        (
+          provider: ReadingTranslationProvider.apple,
+          key: 'japanese-ordinary-translate',
+          label: Platform.isAndroid ? '用 Google 翻译' : '普通翻译',
+          callback: widget.translate,
+        ),
       if (widget.translateDeepL != null)
         (
           provider: ReadingTranslationProvider.deepl,
@@ -484,7 +485,11 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 ),
               ),
             Text(
-              '${Platform.isAndroid ? '普通翻译由 Google 在本机完成' : '普通翻译使用系统服务'}；'
+              '${!hasNativeReadingTranslation
+                  ? ''
+                  : Platform.isAndroid
+                  ? '普通翻译由 Google 在本机完成。'
+                  : '普通翻译使用系统服务。'}'
               'DeepL 和 AI 翻译仅发送这里的原文；'
               'AI 讲解会发送原文和上下文。均由你点击后执行。',
               style: TextStyle(fontSize: 12, color: palette.textSecondary),
