@@ -8,6 +8,21 @@ import 'edition_tags.dart';
 import 'volume_display_name.dart';
 
 extension ShelfGlyphIcon on ShelfGlyph {
+  String get symbol => switch (this) {
+    ShelfGlyph.list => 'list.bullet',
+    ShelfGlyph.book => 'book',
+    ShelfGlyph.bookmark => 'bookmark',
+    ShelfGlyph.star => 'star',
+    ShelfGlyph.heart => 'heart',
+    ShelfGlyph.leaf => 'leaf',
+    ShelfGlyph.moon => 'moon',
+    ShelfGlyph.bolt => 'bolt',
+    ShelfGlyph.flag => 'flag',
+    ShelfGlyph.folder => 'folder',
+    ShelfGlyph.sparkles => 'sparkles',
+    ShelfGlyph.archive => 'tray',
+  };
+
   IconData get icon => switch (this) {
     ShelfGlyph.list => CupertinoIcons.list_bullet,
     ShelfGlyph.book => CupertinoIcons.book,
@@ -53,7 +68,11 @@ Future<ShelfGlyph?> chooseLibraryShelfIcon(
                 for (final glyph in ShelfGlyph.values)
                   ChoiceChip(
                     key: ValueKey('shelf-icon-${glyph.name}'),
-                    avatar: Icon(glyph.icon, size: 16),
+                    avatar: CNSystemSymbol(
+                      glyph.symbol,
+                      fallback: glyph.icon,
+                      size: 17,
+                    ),
                     label: Text(glyph.label),
                     selected: glyph == selected,
                     showCheckmark: false,
@@ -351,11 +370,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
                 final row = rows[index], entry = row.value.first;
                 final title = Text(
                   widget.singleBooks
-                      ? volumeDisplayName(
-                          entry,
-                          includeSeries: true,
-                          includeVolumeTitle: true,
-                        )
+                      ? singleBookDisplayName(entry)
                       : entry.series.title,
                 );
                 final tags = widget.singleBooks

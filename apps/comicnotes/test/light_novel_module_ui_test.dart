@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
@@ -17,6 +18,7 @@ import 'fixtures/library_navigation.dart';
 const _seriesId = SeriesId('novel-series');
 const _publicationId = PublicationId('novel-v1');
 const _documentId = DocumentId('novel-zh');
+final _unitToggle = find.byKey(const ValueKey('library-unit-toggle'));
 const _anchor = LightNovelTextAnchor(
   documentId: _documentId,
   fingerprint: 'epub-text-v1:zh',
@@ -48,6 +50,7 @@ void main() {
       await tester.tap(novels);
       await tester.pumpAndSettle();
       expect(find.text('启用轻小说模块'), findsOneWidget);
+      expect(_unitToggle, findsNothing);
       expect(store.enabled, isFalse);
       await tester.tap(find.text('设置').first);
       await tester.pumpAndSettle();
@@ -127,6 +130,149 @@ void main() {
     expect(catalog.entries, hasLength(4));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'album and novel single books stay in their media layout and collection',
+    (tester) async {
+      tester.view.physicalSize = const Size(1040, 760);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final store = _store();
+      addTearDown(store.dispose);
+      final catalog = _catalog();
+      final series = catalog.entries.first.series;
+      final artbook = _visualBook(
+        'album',
+        '合成画集',
+        PublicationType.artbook,
+        series: series,
+      );
+      final secondArtbook = _visualBook(
+        'another-album',
+        '概念设计图册',
+        PublicationType.artbook,
+        series: series,
+      );
+      final comic = _visualBook(
+        'comic',
+        '合成漫画',
+        PublicationType.volume,
+        series: series,
+      );
+      catalog
+        ..add(artbook)
+        ..add(secondArtbook)
+        ..add(comic);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: LibraryScreen(
+            catalog: catalog,
+            lightNovelStore: store,
+            openDocument: (_) async => throw StateError('Browsing only'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final screen = find.byType(MediaLibraryScreen);
+      final scroll = find.byKey(const ValueKey('media-library-scroll'));
+      final search = find.byKey(const ValueKey('media-search'));
+      final seriesPoster = find.byKey(
+        ValueKey('media-poster-${series.id.value}'),
+      );
+      final posters = find.descendant(
+        of: scroll,
+        matching: find.byType(CNPosterCard),
+      );
+      final stableControls = [
+        _unitToggle,
+        find.byKey(const ValueKey('media-sort')),
+        find.byKey(const ValueKey('media-toggle-filters')),
+        find.byTooltip('媒体库封面尺寸'),
+        find.byTooltip('卡片显示'),
+        librarySectionManagement,
+        search,
+        find.byKey(const ValueKey('media-category-all')),
+      ];
+
+      List<Rect> layout() =>
+          [...stableControls, posters.first].map(tester.getRect).toList();
+
+      final sections = [
+        ('画集', [artbook.document.id, secondArtbook.document.id]),
+        ('轻小说', [_documentId, const DocumentId('novel-ja')]),
+      ];
+      for (final (section, expectedDocuments) in sections) {
+        await tapLibrarySidebar(tester, section);
+        await tester.pumpAndSettle();
+        expect(seriesPoster, findsOneWidget);
+        expect(posters, findsOneWidget);
+        expect(find.byTooltip('切换到单本').hitTestable(), findsOneWidget);
+        final mediaElement = tester.element(screen);
+        final scrollElement = tester.element(scroll);
+        await tester.enterText(search, series.title);
+        await tester.pumpAndSettle();
+        final seriesLayout = layout();
+
+        await tester.tap(_unitToggle);
+        await tester.pumpAndSettle();
+        expect(screen, findsOneWidget);
+        expect(tester.element(screen), same(mediaElement));
+        expect(tester.element(scroll), same(scrollElement));
+        expect(find.byTooltip('切换到系列').hitTestable(), findsOneWidget);
+        expect(seriesPoster, findsNothing);
+        expect(posters, findsNWidgets(expectedDocuments.length));
+        expect(layout(), seriesLayout);
+        expect(tester.widget<TextField>(search).controller!.text, series.title);
+        for (final entry in catalog.entries) {
+          final id = entry.document.id;
+          final book = find.descendant(
+            of: scroll,
+            matching: find.byKey(ValueKey(id)),
+          );
+          if (expectedDocuments.contains(id)) {
+            final cover = find.descendant(
+              of: book,
+              matching: find.byType(ComicCover),
+            );
+            expect(tester.widget<ComicCover>(cover).document.id, id);
+          } else {
+            expect(book, findsNothing);
+          }
+        }
+        final (query, match) = section == '画集'
+            ? ('概念设计图册', secondArtbook.document.id)
+            : ('测试译者', _documentId);
+        await tester.enterText(search, query);
+        await tester.pumpAndSettle();
+        expect(posters, findsOneWidget);
+        expect(find.byKey(ValueKey(match)), findsOneWidget);
+        await tester.enterText(search, series.title);
+        await tester.pumpAndSettle();
+      }
+
+      for (final (section, expectedDocuments) in sections) {
+        await tapLibrarySidebar(tester, section);
+        await tester.pumpAndSettle();
+        expect(seriesPoster, findsNothing);
+        expect(posters, findsNWidgets(expectedDocuments.length));
+        expect(find.byTooltip('切换到系列').hitTestable(), findsOneWidget);
+        final mediaElement = tester.element(screen);
+        final singleLayout = layout();
+        await tester.tap(_unitToggle);
+        await tester.pumpAndSettle();
+        expect(tester.element(screen), same(mediaElement));
+        expect(seriesPoster, findsOneWidget);
+        expect(posters, findsOneWidget);
+        expect(layout(), singleLayout);
+        expect(find.byTooltip('切换到单本').hitTestable(), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('hiding library sections preserves books and module setup', (
     tester,
@@ -276,6 +422,17 @@ void main() {
         await tester.pageBack();
         await tester.pumpAndSettle();
       }
+      await tester.tap(_unitToggle);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(_documentId)));
+      await tester.pumpAndSettle();
+      final novel = tester.widget<SeriesDetailHeader>(
+        find.byType(SeriesDetailHeader),
+      );
+      expect(
+        novel.summary.documents.map((entry) => entry.document.id),
+        unorderedEquals([_documentId, const DocumentId('novel-ja')]),
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -461,13 +618,18 @@ MemoryLibraryCatalog _catalog() {
   ]);
 }
 
-LibraryEntry _visualBook(String id, String title, PublicationType type) {
-  final series = Series(id: SeriesId(id), title: title);
+LibraryEntry _visualBook(
+  String id,
+  String title,
+  PublicationType type, {
+  Series? series,
+}) {
+  final bookSeries = series ?? Series(id: SeriesId(id), title: title);
   return LibraryEntry(
-    series: series,
+    series: bookSeries,
     publication: Publication(
       id: PublicationId(id),
-      seriesId: series.id,
+      seriesId: bookSeries.id,
       title: title,
       type: type,
     ),

@@ -1115,6 +1115,7 @@ class _SettingsPageState extends State<SettingsPage>
     'arrow.triangle.2.circlepath' => Icons.sync,
     'arrow.clockwise' => Icons.refresh,
     'book' || 'book.closed' => Icons.menu_book_outlined,
+    'text.book.closed' => Icons.book_outlined,
     'arrow.up.right.square' => Icons.open_in_new,
     _ => Icons.tune,
   };

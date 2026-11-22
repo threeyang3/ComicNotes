@@ -12,4 +12,5 @@ class MediaLibraryViewState {
   MediaLibraryFilter filter;
   bool? expanded;
   double scrollOffset;
+  bool singleBooks = false;
 }

@@ -119,6 +119,7 @@ class SeriesVolumeRow extends StatelessWidget {
   Widget _buildCard(BuildContext context, bool showDetails) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
+    final gallery = layout.galleryCoverWidth != null;
     final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final fullTitle = publicationFullName(entry);
     final editions = editionLabelsForEntry(entry);
@@ -202,6 +203,12 @@ class SeriesVolumeRow extends StatelessWidget {
             );
     }
 
+    // Overlay icons keep the cover's shadow tint through IconTheme.
+    Widget actionGlyph(String symbol, IconData icon, {double size = 19}) =>
+        gallery
+        ? Icon(icon, size: size)
+        : CNSystemSymbol(symbol, fallback: icon, size: size);
+
     final canShowDetails =
         !readingOnly &&
         selected == null &&
@@ -226,21 +233,26 @@ class SeriesVolumeRow extends StatelessWidget {
                 covers: covers,
                 onEditEditorial: onEditEditorial,
               ),
-              icon: const Icon(CupertinoIcons.info_circle, size: 16),
+              icon: actionGlyph('info.circle', CupertinoIcons.info_circle),
             ),
           )
         : null;
+    final readActionColor = entry.isRead ? readColor : palette.textSecondary;
     final readAction = IconButton(
       tooltip: toggleReadLabel,
       isSelected: entry.isRead,
       onPressed: onToggleRead,
       style: actionStyle(
-        foregroundColor: entry.isRead
-            ? readColor.withValues(alpha: .64)
-            : palette.textSecondary.withValues(alpha: .62),
+        foregroundColor: gallery
+            ? readActionColor
+            : readActionColor.withValues(alpha: entry.isRead ? .64 : .62),
       ),
-      icon: const Icon(CupertinoIcons.circle, size: 16),
-      selectedIcon: const Icon(CupertinoIcons.circle_filled, size: 14),
+      icon: actionGlyph('circle', CupertinoIcons.circle),
+      selectedIcon: actionGlyph(
+        'circle.fill',
+        CupertinoIcons.circle_filled,
+        size: 17,
+      ),
     );
     final Widget? storageAction;
     if (showUpload && touch) {
@@ -251,7 +263,10 @@ class SeriesVolumeRow extends StatelessWidget {
               tooltip: '上传到百度网盘',
               onPressed: onUpload,
               style: actionStyle(foregroundColor: palette.accent),
-              icon: const Icon(CupertinoIcons.cloud_upload, size: 16),
+              icon: actionGlyph(
+                'icloud.and.arrow.up',
+                CupertinoIcons.cloud_upload,
+              ),
             )
           : Tooltip(
               message: '尚未上传网盘',
@@ -304,14 +319,33 @@ class SeriesVolumeRow extends StatelessWidget {
             ),
           )
         : null;
-    final gallery = layout.galleryCoverWidth != null;
-    Widget? decorateAction(Widget? child) => gallery && child != null
+    final selection = gallery && selectionMark != null
         ? Material(
             color: palette.surfaceElevated.withValues(alpha: .95),
             borderRadius: CNRadius.control,
+            child: selectionMark,
+          )
+        : selectionMark;
+    Widget? coverAction(Widget? child) => gallery && child != null
+        ? IconTheme.merge(
+            data: IconThemeData(
+              shadows: [
+                Shadow(
+                  color: palette.dark
+                      ? const Color(0xCC000000)
+                      : const Color(0xE6FFFFFF),
+                  blurRadius: 2,
+                ),
+              ],
+            ),
             child: child,
           )
         : child;
+    const moreGlyph = CNSystemSymbol(
+      'ellipsis',
+      fallback: CupertinoIcons.ellipsis,
+      size: 20,
+    );
     final trailingActions = readingOnly
         ? VolumeCardActions(
             details: Icon(
@@ -336,26 +370,27 @@ class SeriesVolumeRow extends StatelessWidget {
                       ),
                       child: const SizedBox.square(
                         dimension: 25,
-                        child: Icon(CupertinoIcons.ellipsis, size: 16),
+                        child: moreGlyph,
                       ),
                     )
-                  : const Icon(CupertinoIcons.ellipsis, size: 18),
+                  : moreGlyph,
               itemBuilder: _menuItems,
               onSelected: (command) => command.run?.call(),
             ),
             storage: gallery ? null : storageAction,
-            selection: decorateAction(selectionMark),
+            selection: selection,
           )
         : VolumeCardActions(
             reserveDetails: canShowDetails,
+            onCover: gallery,
             compact: compact,
-            details: decorateAction(metadataAction),
+            details: coverAction(metadataAction),
             readStatus: tinted || onToggleRead == null
                 ? null
-                : decorateAction(readAction),
-            storage: decorateAction(storageAction),
-            local: decorateAction(localMark),
-            selection: decorateAction(selectionMark),
+                : coverAction(readAction),
+            storage: coverAction(storageAction),
+            local: coverAction(localMark),
+            selection: selection,
           );
     final cover = ComicCover(
       title: entry.publication.title,
@@ -734,6 +769,7 @@ class SeriesVolumeRow extends StatelessWidget {
   }) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
+    final actionInset = !touch && selected != null ? 5.0 : 0.0;
     return Semantics(
       label: title,
       checked: selected,
@@ -764,8 +800,8 @@ class SeriesVolumeRow extends StatelessWidget {
                 ),
               if (actions != null)
                 PositionedDirectional(
-                  top: touch ? 0 : 5,
-                  end: touch ? 0 : 5,
+                  top: actionInset,
+                  end: actionInset,
                   bottom: progress == null ? 5 : 9,
                   child: Align(alignment: Alignment.topCenter, child: actions),
                 ),

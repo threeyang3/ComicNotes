@@ -4,6 +4,13 @@ import 'package:flutter/material.dart';
 bool usesDesktopLibraryChrome(BuildContext context) =>
     CNTheme.usesDesktopControls(context);
 
+double libraryBrowseSymbolSize(BuildContext context) =>
+    CNTheme.usesTouchLayout(context)
+    ? 22
+    : usesDesktopLibraryChrome(context)
+    ? 19
+    : 18;
+
 const macLibraryControlRadius = BorderRadius.all(Radius.circular(9));
 const macLibraryControlShape = RoundedRectangleBorder(
   borderRadius: macLibraryControlRadius,

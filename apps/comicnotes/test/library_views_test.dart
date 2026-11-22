@@ -689,15 +689,39 @@ void main() {
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.gallerySmall);
     preferences.setVolumeReadingStyle(VolumeReadingStyle.buttons);
     await tester.pumpAndSettle();
+    final galleryBounds = tester.getRect(galleryCover);
+    final galleryReadButton = inVolume(tw, find.byTooltip('标为未读'));
+    final galleryRead = tester.getRect(galleryReadButton);
     final galleryDownload = tester.getRect(cloudButton);
+    expect(galleryRead.top, closeTo(galleryBounds.top, .5));
+    expect(galleryRead.right, closeTo(galleryBounds.right, .5));
+    expect(galleryDownload.right, closeTo(galleryBounds.right, .5));
+    expect(galleryRead.size, const Size(30, 24));
+    expect(galleryDownload.size, const Size(30, 24));
+    expect(galleryDownload.top - galleryRead.bottom, closeTo(2, .5));
+    expect(galleryReadButton.hitTestable(), findsOneWidget);
+    expect(cloudButton.hitTestable(), findsOneWidget);
+    final coverActions = inVolume(
+      tw,
+      find.byKey(const ValueKey('volume-card-actions')),
+    );
+    expect(
+      find.descendant(
+        of: coverActions,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Material && (widget.color?.a ?? 0) > 0,
+        ),
+      ),
+      findsNothing,
+    );
     await mouse.addPointer(location: tester.getCenter(galleryCover));
     await tester.pumpAndSettle();
     final galleryInfo = tester.getRect(inVolume(tw, find.byTooltip('文件详情')));
-    final galleryRead = tester.getRect(inVolume(tw, find.byTooltip('标为未读')));
     expect(galleryInfo.center.dx, galleryDownload.center.dx);
     expect(galleryRead.center.dx, galleryDownload.center.dx);
-    expect(galleryInfo.bottom, lessThanOrEqualTo(galleryRead.top));
     expect(galleryRead.bottom, lessThanOrEqualTo(galleryDownload.top));
+    expect(galleryDownload.bottom, lessThanOrEqualTo(galleryInfo.top));
+    expect(tester.getRect(galleryReadButton), galleryRead);
     expect(tester.getRect(cloudButton), galleryDownload);
     await mouse.removePointer();
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.compact);

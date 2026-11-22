@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/services.dart';
 
+import 'system_symbol.dart';
+
 /// Slider with non-committing hover/drag preview notifications.
 class CNPreviewSlider extends Slider {
   const CNPreviewSlider({
@@ -73,16 +75,7 @@ abstract final class CNNativeGlass {
     }
     final items = <Map<String, Object?>>[];
     final callbacks = <String, void Function(Object?)>{};
-    String? symbol(Widget? w) {
-      if (w is Padding) return symbol(w.child);
-      if (w is Row) {
-        for (final child in w.children) {
-          final value = symbol(child);
-          if (value != null) return value;
-        }
-        return null;
-      }
-      final icon = w is Icon ? w.icon : null;
+    String? fallbackSymbol(IconData? icon) {
       return {
         CupertinoIcons.chevron_left: 'chevron.left',
         CupertinoIcons.chevron_right: 'chevron.right',
@@ -131,6 +124,23 @@ abstract final class CNNativeGlass {
       }[icon];
     }
 
+    (String?, String?, double?) symbol(Widget? widget) {
+      if (widget is Padding) return symbol(widget.child);
+      if (widget is Row) {
+        for (final child in widget.children) {
+          final value = symbol(child);
+          if (value.$1 != null) return value;
+        }
+      }
+      if (widget is CNSystemSymbol) {
+        return (widget.name, fallbackSymbol(widget.fallback), widget.size);
+      }
+      if (widget is Icon) {
+        return (fallbackSymbol(widget.icon), null, null);
+      }
+      return (null, null, null);
+    }
+
     bool collect(Widget? w) {
       if (w == null) return true;
       if (w is Row) return w.children.every(collect);
@@ -155,12 +165,16 @@ abstract final class CNNativeGlass {
             (w.onPressed ?? () => Navigator.maybePop(context))();
       } else if (w is IconButton) {
         final active = w.isSelected == true;
+        final (name, fallback, size) = symbol(
+          active ? w.selectedIcon ?? w.icon : w.icon,
+        );
         items.add({
           'id': id,
           'kind': 'button',
           'label': w.tooltip ?? '',
-          'symbol':
-              symbol(active ? w.selectedIcon ?? w.icon : w.icon) ?? 'ellipsis',
+          'symbol': name ?? 'ellipsis',
+          if (fallback != null) 'fallbackSymbol': fallback,
+          if (size != null) 'symbolSize': size,
           'enabled': w.onPressed != null,
           'selected': active || w.color != null,
         });

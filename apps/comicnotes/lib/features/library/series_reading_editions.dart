@@ -99,7 +99,11 @@ class SeriesReadingEditionMenu extends StatelessWidget {
         tooltip: '切换阅读版本',
         position: PopupMenuPosition.under,
         style: seriesReadingMenuStyle(context),
-        icon: const Icon(CupertinoIcons.doc_on_doc, size: 15),
+        icon: const CNSystemSymbol(
+          'doc.on.doc',
+          fallback: CupertinoIcons.doc_on_doc,
+          size: 20,
+        ),
         onSelected: (value) => onChanged(value == 'automatic' ? null : value),
         itemBuilder: (_) => [
           CNCheckedMenuItem(

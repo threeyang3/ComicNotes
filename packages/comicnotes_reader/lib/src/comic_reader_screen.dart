@@ -330,6 +330,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _openingPagePending = widget.showOpeningIndicator;
     CNModalActivity.active.addListener(_modalActivityChanged);
     if (_isNativeMacOS) {
+      // Keep the first set of controls available while the reader settles.
+      _focusMode = true;
+      _temporarilyRevealedControls = true;
       CNNativeGlass.systemAllowsGlass.addListener(_readerGlassPolicyChanged);
     }
     _pageReveal = AnimationController(
@@ -423,7 +426,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (oldWidget.onReturnHome != null && widget.onReturnHome == null) {
       _cancelReturnHomeGesture(immediately: true);
     }
-    if (_tapRevealedControls &&
+    if (_temporarilyRevealedControls &&
         oldWidget.controlsAutoHideSeconds != widget.controlsAutoHideSeconds) {
       _cancelControlsHide();
     }
@@ -1158,13 +1161,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   String? _scanningGutter;
   bool _focusMode = false;
   bool _hoverControls = false;
-  bool _tapRevealedControls = false;
+  bool _temporarilyRevealedControls = false;
   bool _pointerAtEdge = false;
   final _hoveredControlRegions = <bool>{};
   final _pointersDown = <int>{};
   Timer? _controlsHideTimer;
   bool get _controlsVisible =>
-      !_focusMode || _hoverControls || _tapRevealedControls;
+      !_focusMode || _hoverControls || _temporarilyRevealedControls;
   bool _sharingPage = false;
   final _shareButtonKey = GlobalKey();
   late final _fullscreen =
@@ -3259,8 +3262,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ),
   ];
 
-  Widget _annotationMenu(ButtonStyle? toolbarButton) {
-    final iconSize = toolbarButton == null ? null : 14.0;
+  Widget _annotationMenu(ButtonStyle? toolbarButton, double iconSize) {
     final accent = _annotationActive ? CNPalette.of(context).accent : null;
     if (widget.createAnnotation == null) {
       return IconButton(
@@ -3270,8 +3272,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             : null,
         color: accent,
         style: toolbarButton,
-        icon: Icon(
-          CupertinoIcons.pencil,
+        icon: CNSystemSymbol(
+          'pencil',
+          fallback: CupertinoIcons.pencil,
           size: iconSize,
           color: toolbarButton == null ? null : accent,
         ),
@@ -3284,7 +3287,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       padding: toolbarButton == null
           ? const EdgeInsets.all(8)
           : EdgeInsets.zero,
-      icon: Icon(CupertinoIcons.pencil, size: iconSize, color: accent),
+      icon: CNSystemSymbol(
+        'pencil',
+        fallback: CupertinoIcons.pencil,
+        size: iconSize,
+        color: accent,
+      ),
       itemBuilder: (_) => _annotationItems(),
       onSelected: _selectCaptureAction,
     );
@@ -3314,7 +3322,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     icon: CNSystemSymbol(
       'ellipsis',
       fallback: CupertinoIcons.ellipsis,
-      size: 17,
+      size: 22,
       color: _annotationActive ? CNPalette.of(context).accent : null,
     ),
     itemBuilder: (_) => [
@@ -4663,7 +4671,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _revealControlsFromTap() {
-    if (!_tapRevealedControls) setState(() => _tapRevealedControls = true);
+    if (!_temporarilyRevealedControls) {
+      setState(() => _temporarilyRevealedControls = true);
+    }
     _cancelControlsHide();
     _scheduleControlsHide();
   }
@@ -4679,7 +4689,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _cancelControlsHide();
       setState(() {
         _focusMode = first.focusMode;
-        _tapRevealedControls = first.revealed;
+        _temporarilyRevealedControls = first.revealed;
         _hoverControls = first.hovered;
       });
       _zoom(_isZoomed ? 1 : 2, anchor: position);
@@ -4690,7 +4700,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       position: position,
       kind: kind,
       focusMode: _focusMode,
-      revealed: _tapRevealedControls,
+      revealed: _temporarilyRevealedControls,
       hovered: _hoverControls,
     );
     _toggleControlsFromTap();
@@ -4764,13 +4774,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _setFocusMode(bool active) {
     _clearRecentControlTap();
-    if (active == _focusMode && !_hoverControls && !_tapRevealedControls)
+    if (active == _focusMode &&
+        !_hoverControls &&
+        !_temporarilyRevealedControls) {
       return;
+    }
     _cancelControlsHide();
     setState(() {
       _focusMode = active;
       _hoverControls = false;
-      _tapRevealedControls = false;
+      _temporarilyRevealedControls = false;
       _hoveredControlRegions.clear();
       _scrubPage = null;
     });
@@ -4796,13 +4809,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _scheduleControlsHide() {
-    if (!_hoverControls && !_tapRevealedControls) return;
+    if (!_hoverControls && !_temporarilyRevealedControls) return;
     if (_controlsHideBlocked) {
       _cancelControlsHide();
       return;
     }
     if (_controlsHideTimer != null) return;
-    final delay = _tapRevealedControls
+    final delay = _temporarilyRevealedControls
         ? Duration(seconds: widget.controlsAutoHideSeconds)
         : const Duration(milliseconds: 350);
     _controlsHideTimer = Timer(delay, () {
@@ -4810,7 +4823,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (!mounted || _controlsHideBlocked) return;
       setState(() {
         _hoverControls = false;
-        _tapRevealedControls = false;
+        _temporarilyRevealedControls = false;
         _scrubPage = null;
       });
     });
@@ -5011,7 +5024,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       case ReaderShortcut.navigator:
         unawaited(_openNavigator());
       case ReaderShortcut.focusMode:
-        _setFocusMode(!_focusMode || _tapRevealedControls);
+        _setFocusMode(!_focusMode || _temporarilyRevealedControls);
       case ReaderShortcut.captureRegion:
         if (widget.createAnnotation != null) {
           _selectCaptureAction(_ReaderCapture.region);
@@ -5098,7 +5111,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             foregroundColor: palette.textPrimary,
           )
         : null;
-    final iconSize = compact ? 14.0 : null;
+    final iconSize = phone ? 22.0 : (compact ? 20.0 : 24.0);
     final heading = Text(
       title,
       maxLines: 1,
@@ -5114,25 +5127,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         tooltip: _navigatorTitle,
         onPressed: _volumeBusy ? null : _openNavigator,
         style: toolbarButton,
-        icon: phone
-            ? const CNSystemSymbol(
-                'list.bullet',
-                fallback: CupertinoIcons.list_bullet,
-                size: 17,
-              )
-            : Icon(CupertinoIcons.list_bullet, size: iconSize),
+        icon: CNSystemSymbol(
+          'list.number',
+          fallback: CupertinoIcons.list_number,
+          size: iconSize,
+        ),
       ),
       IconButton(
         tooltip: '阅读',
         onPressed: _volumeBusy ? null : _openReadingSettings,
         style: toolbarButton,
-        icon: phone
-            ? const CNSystemSymbol(
-                'book',
-                fallback: CupertinoIcons.book,
-                size: 17,
-              )
-            : Icon(CupertinoIcons.book, size: iconSize),
+        icon: CNSystemSymbol(
+          'book',
+          fallback: CupertinoIcons.book,
+          size: iconSize,
+        ),
       ),
       IconButton(
         tooltip: '画面',
@@ -5141,21 +5150,20 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ? null
             : () => _setPictureToolsOpen(!_pictureToolsOpen),
         style: toolbarButton,
-        icon: phone
-            ? const CNSystemSymbol(
-                'slider.horizontal.3',
-                fallback: CupertinoIcons.slider_horizontal_3,
-                size: 17,
-              )
-            : Icon(CupertinoIcons.slider_horizontal_3, size: iconSize),
+        icon: CNSystemSymbol(
+          'sun.max',
+          fallback: CupertinoIcons.sun_max,
+          size: iconSize,
+        ),
       ),
       if (_desktopReader)
         IconButton(
           tooltip: '全屏沉浸',
           onPressed: _volumeBusy ? null : _enterFullscreenFocus,
           style: toolbarButton,
-          icon: Icon(
-            CupertinoIcons.arrow_up_left_arrow_down_right,
+          icon: CNSystemSymbol(
+            'arrow.up.left.and.arrow.down.right',
+            fallback: CupertinoIcons.arrow_up_left_arrow_down_right,
             size: iconSize,
           ),
         ),
@@ -5169,18 +5177,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 ? _openTranslationTools
                 : null,
             style: toolbarButton,
-            icon: Icon(
-              Icons.translate,
-              size: iconSize,
-              semanticLabel: _translationTitle,
+            icon: Semantics(
+              label: _translationTitle,
+              child: CNSystemSymbol(
+                'translate',
+                fallback: Icons.translate,
+                size: iconSize,
+              ),
             ),
           ),
         ),
       if (phone)
         _phoneReaderMenu()
       else ...[
-        _annotationMenu(toolbarButton),
-        if (_supportsNativeSharing) _shareMenu(toolbarButton),
+        _annotationMenu(toolbarButton, iconSize),
+        if (_supportsNativeSharing) _shareMenu(toolbarButton, iconSize),
       ],
       if (!compact && !phone) SizedBox(width: touch ? 4 : 12),
     ];
@@ -5750,7 +5761,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               if (next != null)
                 TextButton.icon(
                   onPressed: _canChangeVolume ? next : null,
-                  icon: const Icon(Icons.arrow_forward, size: 16),
+                  icon: const CNSystemSymbol(
+                    'arrow.right',
+                    fallback: CupertinoIcons.arrow_right,
+                    size: 19,
+                  ),
                   label: const Text('继续阅读下一本'),
                 )
               else if (choose != null)
@@ -5951,7 +5966,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
   }
 
-  Widget _shareMenu(ButtonStyle? toolbarButton) =>
+  Widget _shareMenu(ButtonStyle? toolbarButton, double iconSize) =>
       CNPopupMenuButton<_ReaderShareAction>(
         key: _shareButtonKey,
         tooltip: _isWindows ? '导出或复制图片' : '分享',
@@ -5960,9 +5975,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         padding: toolbarButton == null
             ? const EdgeInsets.all(8)
             : EdgeInsets.zero,
-        icon: Icon(
-          CupertinoIcons.square_arrow_up,
-          size: toolbarButton == null ? null : 14,
+        icon: CNSystemSymbol(
+          'square.and.arrow.up',
+          fallback: CupertinoIcons.square_arrow_up,
+          size: iconSize,
         ),
         itemBuilder: (_) => _shareItems(),
         onSelected: _performShareAction,

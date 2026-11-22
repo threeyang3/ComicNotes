@@ -115,7 +115,7 @@ final settingsSections = <SettingsSection>[
       SettingsItem(
         'showLightNovelSection',
         '显示轻小说分区',
-        'book.fill',
+        'text.book.closed',
         SettingsControl.toggle,
       ),
     ],
@@ -431,7 +431,7 @@ final settingsSections = <SettingsSection>[
       'timer',
       SettingsControl.choice,
       options: {'2': '2 秒', '3': '3 秒', '5': '5 秒', '10': '10 秒'},
-      detail: '点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
+      detail: '在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
     ),
   ]),
   SettingsSection(

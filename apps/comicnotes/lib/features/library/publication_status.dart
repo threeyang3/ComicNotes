@@ -3,8 +3,11 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
+import 'publication_section.dart';
+
 extension LibraryEntryPublicationStatus on LibraryEntry {
-  bool get hasPublicationStatus => publication.type != PublicationType.artbook;
+  bool get hasPublicationStatus =>
+      !PublicationSection.isArtbookOrReference(this);
 }
 
 extension SeriesSummaryPublicationStatus on SeriesSummary {
@@ -110,8 +113,9 @@ class PublicationStatusBadge extends StatelessWidget {
 Widget publicationStatusCover(
   Widget cover,
   PublicationStatus status, {
+  required LibraryEntry coverEntry,
   bool showStatus = true,
-}) => showStatus
+}) => showStatus && coverEntry.hasPublicationStatus
     ? Stack(
         fit: StackFit.expand,
         children: [

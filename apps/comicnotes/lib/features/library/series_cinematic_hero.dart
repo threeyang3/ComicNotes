@@ -238,7 +238,11 @@ class SeriesCinematicHero extends StatelessWidget {
                                       size: const Size.square(32),
                                     )
                                   : CNCompactWindowToolbar.buttonStyle(context),
-                              icon: const Icon(CupertinoIcons.photo, size: 16),
+                              icon: const CNSystemSymbol(
+                                'photo',
+                                fallback: CupertinoIcons.photo,
+                                size: 19,
+                              ),
                             ),
                           ),
                         ),

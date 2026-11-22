@@ -207,7 +207,7 @@ Future<String?> showPhoneLibraryShelves(
       ('媒体库', '所有作品', CupertinoIcons.square_grid_2x2),
       ('全部', '漫画', CupertinoIcons.book),
       if (showArtbooks) ('画集', '画集', CupertinoIcons.photo_on_rectangle),
-      if (showLightNovels) ('轻小说', '轻小说', CupertinoIcons.textformat),
+      if (showLightNovels) ('轻小说', '轻小说', Icons.book_outlined),
       ('欲读清单', '欲读清单', CupertinoIcons.bookmark),
       ('题材标签', '题材标签', CupertinoIcons.tag),
       ('已下载', '已下载', CupertinoIcons.arrow_down_circle),
@@ -232,7 +232,13 @@ Future<String?> showPhoneLibraryShelves(
             ListTile(
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
-              leading: Icon(icon, color: palette.accent),
+              leading: id == '轻小说'
+                  ? CNSystemSymbol(
+                      'text.book.closed',
+                      fallback: icon,
+                      color: palette.accent,
+                    )
+                  : Icon(icon, color: palette.accent),
               title: Text(title),
               selected: selected == id,
               trailing: selected == id

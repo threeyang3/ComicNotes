@@ -134,6 +134,7 @@ class SeriesVolumeActions<T> extends StatelessWidget {
           SeriesVolumeMenuButton<T>(
             key: const ValueKey('series-volume-sort-menu'),
             tooltip: '卷册排序',
+            symbol: 'arrow.up.arrow.down',
             icon: CupertinoIcons.arrow_up_arrow_down,
             itemBuilder: sortItems,
             onSelected: sort,
@@ -144,6 +145,11 @@ class SeriesVolumeActions<T> extends StatelessWidget {
 
   Widget _chaptersButton(BuildContext context, VoidCallback showChapters) {
     const key = ValueKey('series-chapters-action');
+    const glyph = CNSystemSymbol(
+      'list.bullet.rectangle',
+      fallback: CupertinoIcons.list_bullet_below_rectangle,
+      size: 20,
+    );
     final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     // Use a labelled tooltip when the text button would crowd the toolbar.
@@ -157,14 +163,14 @@ class SeriesVolumeActions<T> extends StatelessWidget {
         onPressed: showChapters,
         style: TextButton.styleFrom(
           minimumSize: const Size(0, 32),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 6),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           textStyle: mac ? const TextStyle(fontSize: 13) : null,
           shape: mac ? macLibraryControlShape : null,
           splashFactory: mac ? NoSplash.splashFactory : null,
           foregroundColor: mac ? CNPalette.of(context).textSecondary : null,
         ).copyWith(side: mac ? macLibraryFocusSide(context) : null),
-        icon: const Icon(CupertinoIcons.book, size: 16),
+        icon: glyph,
         label: const Text('聚合目录'),
       );
     }
@@ -177,7 +183,7 @@ class SeriesVolumeActions<T> extends StatelessWidget {
           : touch
           ? seriesVolumeTouchStyle(context)
           : CNCompactWindowToolbar.buttonStyle(context),
-      icon: const Icon(CupertinoIcons.book, size: 17),
+      icon: glyph,
     );
   }
 }
@@ -187,6 +193,7 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
     super.key,
     required this.tooltip,
     required this.icon,
+    this.symbol,
     required this.itemBuilder,
     required this.onSelected,
     this.initialValue,
@@ -194,6 +201,7 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
 
   final String tooltip;
   final IconData icon;
+  final String? symbol;
   final PopupMenuItemBuilder<T> itemBuilder;
   final PopupMenuItemSelected<T> onSelected;
   final T? initialValue;
@@ -220,7 +228,9 @@ class SeriesVolumeMenuButton<T> extends StatelessWidget {
               foregroundColor: palette.textSecondary,
               hoverColor: palette.hover,
             ),
-      icon: Icon(icon, size: 16),
+      icon: symbol == null
+          ? Icon(icon, size: 20)
+          : CNSystemSymbol(symbol!, fallback: icon, size: 20),
       onSelected: onSelected,
       itemBuilder: itemBuilder,
     );

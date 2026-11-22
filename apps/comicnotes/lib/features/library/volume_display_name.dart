@@ -18,6 +18,11 @@ int? volumeNumber(LibraryEntry entry) => PublicationSection.main.includes(entry)
               : null)
     : null;
 
+String singleBookDisplayName(LibraryEntry entry) =>
+    PublicationSection.main.includes(entry)
+    ? volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true)
+    : entry.publication.title;
+
 String volumeDisplayName(
   LibraryEntry entry, {
   bool includeSeries = false,

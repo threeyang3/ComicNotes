@@ -1,4 +1,5 @@
 import 'native_glass.dart';
+import 'system_symbol.dart';
 import 'tokens.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
@@ -491,7 +492,11 @@ class CNCompactWindowToolbar extends StatelessWidget
       tooltip: tooltip,
       style: buttonStyle(context, foregroundColor: foregroundColor),
       onPressed: onBack,
-      icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+      icon: const CNSystemSymbol(
+        'chevron.left',
+        fallback: CupertinoIcons.chevron_left,
+        size: 19,
+      ),
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 8, 18, 0),

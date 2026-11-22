@@ -57,6 +57,60 @@ void main() {
 
   setUpAll(_loadPreviewFonts);
 
+  testWidgets(
+    'resource gallery fills the available desktop width',
+    (tester) async {
+      final fixture = await _mount(tester, ThemeMode.light);
+      fixture.preferences.setSeriesVolumeLayout(
+        SeriesVolumeLayout.galleryLarge,
+      );
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+
+      for (final (viewport, expectedColumns) in [(1460.0, 6), (1060.0, 5)]) {
+        tester.view.physicalSize = Size(viewport, 1000);
+        await tester.pumpAndSettle();
+        final workspace = tester.getRect(find.byType(SeriesWorkspaceShell));
+        final scroll = tester.getRect(
+          find.byKey(const PageStorageKey('series-resources-scroll')),
+        );
+        final overview = tester.getRect(
+          find.byKey(const ValueKey('series-resource-overview')),
+        );
+        final covers = find.byKey(const ValueKey('series-gallery-cover'));
+        final first = tester.getRect(covers.first);
+        final row = [
+          for (var index = 0; index < covers.evaluate().length; index++)
+            if (tester.getTopLeft(covers.at(index)).dy == first.top)
+              tester.getRect(covers.at(index)),
+        ];
+
+        expect(scroll.right, closeTo(workspace.right, .5));
+        expect(
+          overview.left - scroll.left,
+          closeTo(scroll.right - overview.right, .5),
+        );
+        expect(row, hasLength(expectedColumns));
+        expect(first.left, closeTo(overview.left, .5));
+        expect(row.last.right, closeTo(overview.right, .5));
+        expect(first.width, lessThanOrEqualTo(192 * 1.15));
+        expect(tester.takeException(), isNull);
+        await _settleCovers(tester);
+        await _capture(
+          tester,
+          fixture.boundary,
+          'gallery-width-${viewport.toInt()}.png',
+        );
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final (theme, label) in [
     (ThemeMode.dark, 'dark'),
     (ThemeMode.light, 'light'),

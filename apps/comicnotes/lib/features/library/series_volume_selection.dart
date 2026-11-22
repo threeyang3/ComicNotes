@@ -133,13 +133,10 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
             }),
       icon: Semantics(
         label: label,
-        child: Builder(
-          builder: (context) => CustomPaint(
-            size: const Size.square(18),
-            painter: _VolumeSelectionIcon(
-              IconTheme.of(context).color ?? palette.textSecondary,
-            ),
-          ),
+        child: const CNSystemSymbol(
+          'checkmark.square',
+          fallback: CupertinoIcons.checkmark_square,
+          size: 20,
         ),
       ),
     );
@@ -219,7 +216,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                   onPressed: !_busy && queue.isNotEmpty
                       ? () => _perform(onQueue, queue)
                       : null,
-                  icon: const Icon(CupertinoIcons.cloud_download, size: 16),
+                  icon: const CNSystemSymbol(
+                    'icloud.and.arrow.down',
+                    fallback: CupertinoIcons.cloud_download,
+                    size: 16,
+                  ),
                   label: const Text('下载所选'),
                 ),
               if (onRemove != null)
@@ -237,7 +238,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                   onPressed: !_busy && selected.isNotEmpty
                       ? () => _perform(onRename, selected)
                       : null,
-                  icon: const Icon(CupertinoIcons.pencil, size: 17),
+                  icon: const CNSystemSymbol(
+                    'pencil',
+                    fallback: CupertinoIcons.pencil,
+                    size: 19,
+                  ),
                 ),
               if (onCrop != null)
                 IconButton(
@@ -246,7 +251,11 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                   onPressed: !_busy && selected.isNotEmpty
                       ? () => _perform(onCrop, selected)
                       : null,
-                  icon: const Icon(CupertinoIcons.crop, size: 17),
+                  icon: const CNSystemSymbol(
+                    'crop',
+                    fallback: CupertinoIcons.crop,
+                    size: 19,
+                  ),
                 ),
             ],
           ),
@@ -261,38 +270,4 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     actionBar: _active ? _buildActions(context) : null,
     forEntry: _selectionFor,
   ));
-}
-
-class _VolumeSelectionIcon extends CustomPainter {
-  const _VolumeSelectionIcon(this.color);
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final outer = (Offset.zero & size).deflate(1.5);
-    final dashedSquare = Path()
-      ..addRRect(RRect.fromRectAndRadius(outer, const Radius.circular(3)));
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2
-      ..strokeCap = StrokeCap.round;
-    final perimeter = dashedSquare.computeMetrics().single;
-    for (var dash = 0; dash < 12; dash++) {
-      final segment = perimeter.length / 12;
-      canvas.drawPath(
-        perimeter.extractPath(dash * segment, (dash + .53) * segment),
-        stroke,
-      );
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(outer.deflate(3.8), const Radius.circular(1.4)),
-      stroke,
-    );
-  }
-
-  @override
-  bool shouldRepaint(_VolumeSelectionIcon oldDelegate) =>
-      oldDelegate.color != color;
 }

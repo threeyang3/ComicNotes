@@ -70,7 +70,7 @@ class ReaderPhoneToolbar extends StatelessWidget
                           icon: const CNSystemSymbol(
                             'chevron.left',
                             fallback: CupertinoIcons.chevron_left,
-                            size: 17,
+                            size: 22,
                           ),
                         ),
                       ),

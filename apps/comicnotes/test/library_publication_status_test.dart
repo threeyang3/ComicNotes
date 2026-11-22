@@ -2,10 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/library/library_columns.dart';
 import 'package:comicnotes/features/library/library_table.dart';
+import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/publication_status.dart';
+import 'package:comicnotes/features/library/series_detail_header.dart';
+import 'package:comicnotes/features/library/series_cover.dart';
 import 'package:comicnotes/features/library/series_editor.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -192,6 +196,205 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets('artbook artwork never inherits a mixed series cover badge', (
+    tester,
+  ) async {
+    _setViewSize(tester);
+    const artId = 'mixed-artbook';
+    const comicId = 'comic-volume';
+    final mixed = Series(
+      id: const SeriesId('mixed-cover'),
+      title: '山海来信',
+      coverUri: seriesCoverUri(artId),
+      publicationStatus: PublicationStatus.ongoing,
+    );
+    final comic = Series(
+      id: const SeriesId('comic-cover'),
+      title: '静海来信',
+      publicationStatus: PublicationStatus.completed,
+    );
+    final catalog = MemoryLibraryCatalog([
+      _entry(mixed, 'mixed-main'),
+      _entry(mixed, artId, title: '山海画稿', type: PublicationType.artbook),
+      _entry(comic, comicId),
+    ]);
+    await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+    await tester.pumpAndSettle();
+
+    void expectCover(
+      Finder poster,
+      String documentId, {
+      PublicationStatus? status,
+    }) {
+      expect(poster, findsOneWidget);
+      final cover = find.descendant(
+        of: poster,
+        matching: find.byType(ComicCover),
+      );
+      expect(
+        tester.widget<ComicCover>(cover).document.id,
+        DocumentId(documentId),
+      );
+      final badge = find.descendant(
+        of: poster,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is PublicationStatusBadge && widget.onCover,
+        ),
+      );
+      if (status == null) {
+        expect(badge, findsNothing);
+      } else {
+        expect(tester.widget<PublicationStatusBadge>(badge).status, status);
+      }
+    }
+
+    final homeArt = find.byKey(ValueKey('home-recent-added:${mixed.id.value}'));
+    final homeComic = find.byKey(
+      ValueKey('home-recent-added:${comic.id.value}'),
+    );
+    await tester.ensureVisible(homeArt);
+    await tester.pumpAndSettle();
+    expectCover(homeArt, artId);
+    expectCover(homeComic, comicId, status: PublicationStatus.completed);
+
+    final mixedPoster = find.byKey(ValueKey('media-poster-${mixed.id.value}'));
+    final comicPoster = find.byKey(ValueKey('media-poster-${comic.id.value}'));
+    await tapLibraryDestination(tester, '媒体库');
+    await tester.pumpAndSettle();
+    expectCover(mixedPoster, artId);
+    expectCover(comicPoster, comicId, status: PublicationStatus.completed);
+
+    await tapLibrarySidebar(tester, '画集');
+    await tester.pumpAndSettle();
+    expectCover(mixedPoster, artId);
+    await tester.tap(find.byKey(const ValueKey('library-unit-toggle')));
+    await tester.pumpAndSettle();
+    expectCover(find.byKey(const ValueKey(DocumentId(artId))), artId);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'artbook browsing includes references with their original titles and types',
+    (tester) async {
+      _setViewSize(tester);
+      final series = Series(
+        id: const SeriesId('mixed-reference'),
+        title: '山海来信',
+        publicationStatus: PublicationStatus.ongoing,
+      );
+      const mainId = 'reference-main';
+      const galleryBooks = [
+        ('reference-album', '山海画稿', PublicationType.artbook),
+        ('reference-guide', '设定集', PublicationType.fanbook),
+        ('reference-notes', '创作手记', PublicationType.other),
+      ];
+      final catalog = MemoryLibraryCatalog([
+        _entry(series, mainId),
+        for (final (id, title, type) in galleryBooks)
+          _entry(series, id, title: title, type: type),
+      ]);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const ValueKey('library-unit-toggle'));
+      final filter = find.byKey(const ValueKey('media-toggle-filters'));
+      Finder book(String id) => find.byKey(ValueKey(DocumentId(id)));
+      Finder badge(Finder card) => find.descendant(
+        of: card,
+        matching: find.byType(PublicationStatusBadge),
+      );
+      String cardTitle(Finder card) => tester
+          .widget<CNPosterCard>(
+            find.descendant(of: card, matching: find.byType(CNPosterCard)),
+          )
+          .title;
+      Iterable<DocumentId> sectionDocuments() => tester
+          .widget<MediaLibraryScreen>(find.byType(MediaLibraryScreen))
+          .series
+          .single
+          .documents
+          .map((entry) => entry.document.id);
+
+      Future<void> expectNoStatusFilter() async {
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('media-filter-popover')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('media-status-ongoing')),
+          findsNothing,
+        );
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+      }
+
+      await tapLibrarySidebar(tester, '画集');
+      await tester.pumpAndSettle();
+      expect(
+        sectionDocuments(),
+        unorderedEquals(galleryBooks.map((book) => DocumentId(book.$1))),
+      );
+      expect(find.byType(PublicationStatusBadge), findsNothing);
+      await expectNoStatusFilter();
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(book(mainId), findsNothing);
+      for (final (id, title, _) in galleryBooks) {
+        expect(cardTitle(book(id)), title);
+        expect(badge(book(id)), findsNothing);
+      }
+      await expectNoStatusFilter();
+
+      await tester.tap(book('reference-guide'));
+      await tester.pumpAndSettle();
+      final detail = tester.widget<SeriesDetailHeader>(
+        find.byType(SeriesDetailHeader),
+      );
+      expect(
+        detail.summary.documents.map((entry) => entry.document.id),
+        unorderedEquals(galleryBooks.map((book) => DocumentId(book.$1))),
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(librarySectionManagement);
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaLibraryScreen), findsNothing);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(book(mainId), findsNothing);
+      for (final (id, title, _) in galleryBooks) {
+        expect(cardTitle(book(id)), title);
+        expect(badge(book(id)), findsNothing);
+      }
+
+      await tapLibrarySidebar(tester, '漫画');
+      await tester.pumpAndSettle();
+      expect(sectionDocuments(), [const DocumentId(mainId)]);
+      expect(find.byTooltip('切换到单本').hitTestable(), findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(cardTitle(book(mainId)), '山海来信 · 第 1 卷');
+      expect(badge(book(mainId)), findsOneWidget);
+      for (final (id, _, type) in galleryBooks) {
+        expect(book(id), findsNothing);
+        expect(
+          catalog.entries
+              .singleWhere((entry) => entry.document.id.value == id)
+              .publication
+              .type,
+          type,
+        );
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
   );
 
   testWidgets(

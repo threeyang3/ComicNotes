@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:flutter/foundation.dart' show listEquals, setEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
@@ -35,6 +35,9 @@ class MediaLibraryScreen extends StatefulWidget {
     this.extraActions = const [],
     this.showWantedCategory = true,
     this.onRead,
+    this.singleBooks = false,
+    this.bookEditionLabels = const {},
+    this.onShowBookMenu,
     this.onToggleWantToRead,
     this.metadataFor,
     this.personalRatingFor,
@@ -61,6 +64,10 @@ class MediaLibraryScreen extends StatefulWidget {
   final bool showWantedCategory;
   final ValueChanged<SeriesSummary> onShowSeries;
   final ValueChanged<LibraryEntry>? onRead;
+  final bool singleBooks;
+  final Map<DocumentId, String> bookEditionLabels;
+  final Future<void> Function(BuildContext, LibraryEntry, Offset)?
+  onShowBookMenu;
   final ValueChanged<SeriesSummary>? onToggleWantToRead;
   final Map<String, dynamic>? Function(String seriesId)? metadataFor;
   final num? Function(int subjectId)? personalRatingFor;
@@ -159,6 +166,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
     if (metadataChanged ||
         personalChanged ||
+        oldWidget.singleBooks != widget.singleBooks ||
+        !mapEquals(oldWidget.bookEditionLabels, widget.bookEditionLabels) ||
         !_sameSeries(oldWidget.series, widget.series) ||
         oldWidget.preferences.communityTagVisibility !=
             widget.preferences.communityTagVisibility) {
@@ -192,6 +201,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     _metadata.removeWhere((id, _) => !ids.contains(id));
     _index = MediaLibraryIndex(
       widget.series,
+      singleBooks: widget.singleBooks,
+      bookEditionLabels: widget.bookEditionLabels,
       metadataFor: (id) {
         if (!_metadata.containsKey(id)) {
           _metadata[id] = widget.metadataFor?.call(id);
@@ -354,7 +365,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  '${_visible.length} 部作品',
+                                  '${_visible.length} ${widget.singleBooks ? '本' : '部作品'}',
                                   key: const ValueKey('media-result-count'),
                                   style: TextStyle(
                                     color: palette.textSecondary,
@@ -528,6 +539,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
   Widget _poster(MediaLibraryItem item) {
     final summary = item.summary;
+    final book = item.book;
+    final itemId = book?.document.id.value ?? summary.series.id.value;
     final wanted = widget.wantToRead.contains(summary.series.id);
     final toggleWanted = widget.onToggleWantToRead;
     final wantedLabel = wanted ? '移出欲读清单' : '加入欲读清单';
@@ -535,15 +548,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         ? item.rating(preferPersonal: _preferPersonal)
         : null;
     final showProgress = _shows(MediaLibraryCardField.readingProgress);
-    final count = _volumeCounts.putIfAbsent(
-      summary.series.id,
-      () => seriesCollectionCountLabel(
-        summary,
-        widget.preferences.seriesVolumeCountMode,
-      ),
-    );
     final details = [
-      if (_shows(MediaLibraryCardField.volumeCount)) '馆藏 $count',
+      if (_shows(MediaLibraryCardField.volumeCount)) _collectionOrEdition(item),
       if (_shows(MediaLibraryCardField.year)) '${item.year ?? '年份未标注'}',
     ];
     final canRead = !widget.opening && widget.onRead != null;
@@ -551,7 +557,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final progress = item.progress;
     final readButtonSize = Size.square(_readingButtonSize(context));
     final progressLabel = item.completed
-        ? '馆藏已读完'
+        ? book == null
+              ? '馆藏已读完'
+              : '已读完'
         : item.started
         ? progress == null
               ? '阅读中 · 页数未知'
@@ -559,6 +567,11 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         : '未读';
     void read() => widget.onRead?.call(item.readingEntry);
     Future<void> showMenu(Offset point) async {
+      final showBookMenu = widget.onShowBookMenu;
+      if (book != null && showBookMenu != null) {
+        await showBookMenu(context, book, point);
+        return;
+      }
       final command =
           await showLibraryContextMenu<LibraryMenuCommand>(context, point, [
             LibraryMenuCommand(
@@ -588,7 +601,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
 
     return GestureDetector(
-      key: ValueKey('media-poster-${summary.series.id.value}'),
+      key: book == null
+          ? ValueKey('media-poster-$itemId')
+          : ValueKey(book.document.id),
       onSecondaryTapDown: (details) => showMenu(details.globalPosition),
       onLongPressStart: (details) => showMenu(details.globalPosition),
       child: Column(
@@ -636,6 +651,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     title: item.title,
                     seriesCover: item.artworkUri,
                     applyFolderCover:
+                        book != null ||
                         !item.hasPublicationStatus ||
                         summary.series.coverUri == null,
                     cache: widget.covers,
@@ -643,9 +659,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     fit: BoxFit.cover,
                   ),
                   summary.series.publicationStatus,
-                  showStatus:
-                      widget.preferences.showPublicationStatusOnCovers &&
-                      item.hasPublicationStatus,
+                  coverEntry: item.coverEntry,
+                  showStatus: widget.preferences.showPublicationStatusOnCovers,
                 ),
                 if (_shows(MediaLibraryCardField.wantToReadBookmark) &&
                     (wanted || toggleWanted != null))
@@ -653,7 +668,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     top: 0,
                     right: 0,
                     child: _MediaCoverBookmark(
-                      seriesId: summary.series.id,
+                      itemId: itemId,
                       wanted: wanted,
                       label: wantedLabel,
                       onPressed: toggleWanted == null
@@ -687,7 +702,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                             CNProgressBar(
                               value: progress,
                               height: _progressTrackHeight,
-                              semanticLabel: '系列阅读进度',
+                              semanticLabel: book == null ? '系列阅读进度' : '单本阅读进度',
                             ),
                             const SizedBox(height: _progressStatusGap),
                           ],
@@ -707,7 +722,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     const SizedBox(width: 6),
                   if (widget.onRead != null)
                     IconButton(
-                      key: ValueKey('media-read-${summary.series.id.value}'),
+                      key: ValueKey('media-read-$itemId'),
                       tooltip: resume ? '继续阅读' : '打开阅读',
                       onPressed: canRead ? read : null,
                       style: usesDesktopLibraryChrome(context)
@@ -731,6 +746,21 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         ],
       ),
     );
+  }
+
+  String _collectionOrEdition(MediaLibraryItem item) {
+    if (item.book != null) {
+      return item.editionLabel.isEmpty ? '单本' : item.editionLabel;
+    }
+    final summary = item.summary;
+    final count = _volumeCounts.putIfAbsent(
+      summary.series.id,
+      () => seriesCollectionCountLabel(
+        summary,
+        widget.preferences.seriesVolumeCountMode,
+      ),
+    );
+    return '馆藏 $count';
   }
 
   Widget _empty(BuildContext context) {
@@ -774,13 +804,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
 
 class _MediaCoverBookmark extends StatelessWidget {
   const _MediaCoverBookmark({
-    required this.seriesId,
+    required this.itemId,
     required this.wanted,
     required this.label,
     required this.onPressed,
   });
 
-  final SeriesId seriesId;
+  final String itemId;
   final bool wanted;
   final String label;
   final VoidCallback? onPressed;
@@ -807,7 +837,7 @@ class _MediaCoverBookmark extends StatelessWidget {
     return Semantics(
       container: true,
       child: IconButton(
-        key: ValueKey('media-wanted-${seriesId.value}'),
+        key: ValueKey('media-wanted-$itemId'),
         tooltip: label,
         isSelected: wanted,
         onPressed: onPressed,

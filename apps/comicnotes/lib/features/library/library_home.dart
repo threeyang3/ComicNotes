@@ -420,9 +420,8 @@ Widget _homeCover(
         : seriesArtworkUri(summary),
   ),
   summary.series.publicationStatus,
-  showStatus:
-      showStatus &&
-      (reading ? entry.hasPublicationStatus : summary.hasPublicationStatus),
+  coverEntry: entry,
+  showStatus: showStatus,
 );
 
 Future<void> _showHomeSeriesMenu(

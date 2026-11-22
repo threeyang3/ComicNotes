@@ -207,10 +207,8 @@ class _PublicationTile extends StatelessWidget {
                 centerLandscapeInFrame: true,
               ),
               summary.series.publicationStatus,
-              showStatus:
-                  showPublicationStatusOnCovers &&
-                  !artbooks &&
-                  summary.hasPublicationStatus,
+              coverEntry: primary,
+              showStatus: showPublicationStatusOnCovers && !artbooks,
             ),
             batchSelected,
           ),

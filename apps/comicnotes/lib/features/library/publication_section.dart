@@ -20,6 +20,9 @@ enum PublicationSection {
   };
 
   bool includes(LibraryEntry entry) => forType(entry.publication.type) == this;
+
+  static bool isArtbookOrReference(LibraryEntry entry) =>
+      artbook.includes(entry) || reference.includes(entry);
 }
 
 SeriesSummary primarySeriesReadingScope(SeriesSummary summary) {

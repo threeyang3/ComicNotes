@@ -26,7 +26,10 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 
 import '../notes/note_editor.dart';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -61,6 +64,11 @@ import '../search/content_search_store.dart';
 import '../search/content_search_target.dart';
 
 class ReaderLauncher {
+  static const _readerPresentation = MethodChannel(
+    'comicnotes/reader-presentation',
+  );
+  static int _nextPresentationOwner = 0;
+
   const ReaderLauncher({
     required this.catalog,
     required this.annotationStore,
@@ -289,6 +297,7 @@ class ReaderLauncher {
     }
     _ReaderVolume? volume;
     final fullscreen = ReaderFullscreenSession();
+    int? presentationOwner;
     CancellationController? pending;
     var switching = false;
     String? loadingLabel;
@@ -749,6 +758,10 @@ class ReaderLauncher {
       });
       finishLoading();
       final closed = navigator.push<void>(route);
+      if (defaultTargetPlatform == TargetPlatform.macOS) {
+        presentationOwner = ++_nextPresentationOwner;
+        unawaited(_setReaderPresentation(presentationOwner, active: true));
+      }
       onReaderShown?.call();
       await closed;
       if (_isTemporary) await route.completed;
@@ -772,10 +785,29 @@ class ReaderLauncher {
         _message(context, fromStart ? '无法查阅链接指定的单本。$message' : message);
       }
     } finally {
+      if (presentationOwner != null) {
+        await _setReaderPresentation(presentationOwner, active: false);
+      }
       fullscreen.close();
       pending?.cancel();
       finishLoading();
       await volume?.closeIfUnhanded();
+    }
+  }
+
+  static Future<void> _setReaderPresentation(
+    int owner, {
+    required bool active,
+  }) async {
+    try {
+      await _readerPresentation.invokeMethod<void>('setActive', {
+        'owner': owner,
+        'active': active,
+      });
+    } on MissingPluginException {
+      // App embedders without the native macOS window use their own presentation.
+    } on PlatformException catch (error) {
+      debugPrint('Unable to update macOS reader presentation: ${error.code}');
     }
   }
 

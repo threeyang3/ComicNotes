@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-/// Draws an iOS SF Symbol as a template while Flutter owns hit testing and tint.
+/// Draws an Apple SF Symbol as a template while Flutter owns hit testing and tint.
 class CNSystemSymbol extends StatelessWidget {
   const CNSystemSymbol(
     this.name, {
@@ -18,7 +18,7 @@ class CNSystemSymbol extends StatelessWidget {
   final Color? color;
 
   static const _channel = MethodChannel('comicnotes/native-glass');
-  static final _glyphs = <String, Future<Uint8List?>>{};
+  static final _glyphs = <(TargetPlatform, String), Future<Uint8List?>>{};
 
   static Future<Uint8List?> _load(String name) async {
     try {
@@ -33,16 +33,19 @@ class CNSystemSymbol extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icon = Icon(fallback, size: size, color: color);
-    if (kIsWeb || Theme.of(context).platform != TargetPlatform.iOS) {
+    final platform = Theme.of(context).platform;
+    if (kIsWeb ||
+        (platform != TargetPlatform.iOS && platform != TargetPlatform.macOS)) {
       return icon;
     }
     final theme = IconTheme.of(context);
     final extent = size ?? theme.size ?? 24;
     final tint =
         color ?? theme.color ?? Theme.of(context).colorScheme.onSurface;
+    final glyph = (platform, name);
     return FutureBuilder<Uint8List?>(
-      key: ValueKey(name),
-      future: _glyphs.putIfAbsent(name, () => _load(name)),
+      key: ValueKey(glyph),
+      future: _glyphs.putIfAbsent(glyph, () => _load(name)),
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes == null) return icon;

@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
 import '../library/library_window_toolbar.dart';
+import '../library/publication_section.dart';
 import '../library/volume_display_name.dart';
 import 'light_novel_edition_editor.dart';
 import 'light_novel_notes_list.dart';
@@ -58,7 +59,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
       .where(
         (entry) =>
             entry.document.format == DocumentFormat.epub &&
-            entry.publication.type != PublicationType.artbook &&
+            !PublicationSection.isArtbookOrReference(entry) &&
             (widget.isSeriesVisible?.call(entry.series.id) ?? true),
       )
       .toList();
