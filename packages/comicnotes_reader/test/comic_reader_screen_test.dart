@@ -1294,7 +1294,14 @@ void main() {
           await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
           await tester.pumpAndSettle();
 
-          final slider = tester.getRect(find.byType(CNPreviewSlider));
+          // The native gestures can outlast the initial toolbar reveal. Pin
+          // the controls for the slider and annotation interactions below.
+          final sliderFinder = find.byType(CNPreviewSlider);
+          await tester.pump(const Duration(seconds: 3));
+          expect(sliderFinder, findsNothing);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+          await tester.pumpAndSettle();
+          final slider = tester.getRect(sliderFinder);
           final drag = await tester.startGesture(
             Offset(slider.left + 10, slider.center.dy),
           );
@@ -2661,6 +2668,40 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'macOS initial controls hide after inactivity and F pins them',
+    (tester) async {
+      await _setViewport(tester);
+      final document = _TestDocument(8);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            controlsAutoHideSeconds: 5,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toolbar = find.byTooltip('阅读');
+      final dock = find.byType(CNPreviewSlider);
+      expect(toolbar, findsOneWidget);
+      expect(dock, findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+      expect(toolbar, findsOneWidget);
+      expect(dock, findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(toolbar, findsNothing);
+      expect(dock, findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.pump(const Duration(seconds: 6));
+      expect(toolbar, findsOneWidget);
+      expect(dock, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets('center tap auto-hides after the selected inactivity delay', (
     tester,

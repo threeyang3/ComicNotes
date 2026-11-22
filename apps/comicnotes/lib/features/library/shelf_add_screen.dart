@@ -516,13 +516,8 @@ class _ShelfChoice {
   bool get hasPublicationStatus =>
       entries.any((entry) => entry.hasPublicationStatus);
 
-  String title(bool singleBooks) => singleBooks
-      ? volumeDisplayName(
-          entries.single,
-          includeSeries: true,
-          includeVolumeTitle: true,
-        )
-      : series.title;
+  String title(bool singleBooks) =>
+      singleBooks ? singleBookDisplayName(entries.single) : series.title;
 
   String identity(bool singleBooks) => singleBooks
       ? 'book:${entries.single.document.id.value}'

@@ -131,7 +131,7 @@ void main() {
     );
     expect(find.byType(ChoiceChip), findsNothing);
     expect(find.text('版本'), findsNothing);
-    expect(find.byIcon(CupertinoIcons.doc_on_doc), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.tag), findsOneWidget);
     expect(
       tester.getSize(find.byKey(const ValueKey('series-edition-filter-menu'))),
       const Size(32, 32),

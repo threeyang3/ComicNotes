@@ -139,6 +139,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(shelf, findsNothing);
       expect(tester.widget<Text>(title).data, '周末阅读');
+      expect(find.byTooltip('管理书架').hitTestable(), findsOneWidget);
       expect(create, findsNothing);
       await tester.tap(
         toggle,
@@ -160,7 +161,12 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(tester.widget<CNSidebarItem>(shelf).selected, isTrue);
-      expect(find.byTooltip('管理书架'), findsOneWidget);
+      final manage = find.byTooltip('管理书架');
+      expect(manage.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(manage).bottom,
+        lessThanOrEqualTo(tester.getRect(shelf).top),
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -328,6 +334,7 @@ void main() {
       const shelfId = ShelfId('favorite');
       final catalog = MemoryLibraryCatalog([book('a')]);
       catalog.saveShelf(Shelf(id: shelfId, title: 'Favorite'));
+      catalog.saveShelf(Shelf(id: const ShelfId('weekend'), title: 'Weekend'));
       final preferences = AppPreferencesStore()
         ..setShelfIcon(shelfId.value, ShelfGlyph.star);
       addTearDown(preferences.dispose);
@@ -373,9 +380,41 @@ void main() {
         'Favorite',
       );
 
-      await tester.tap(find.byTooltip('管理书架'));
+      final manage = find.byTooltip('管理书架');
+      final weekend = find.descendant(
+        of: rail,
+        matching: find.byTooltip('Weekend'),
+      );
+      final firstShelfBounds = tester.getRect(favorite);
+      final secondShelfBounds = tester.getRect(weekend);
+      final manageBounds = tester.getRect(manage);
+      expect(manageBounds.bottom, lessThanOrEqualTo(firstShelfBounds.top));
+      expect(
+        secondShelfBounds.top - firstShelfBounds.bottom,
+        lessThanOrEqualTo(4),
+      );
+      final menuHeader = find.byWidgetPredicate(
+        (widget) =>
+            widget is PopupMenuItem && !widget.enabled && widget.value == null,
+      );
+      Finder menuTitle(String title) =>
+          find.descendant(of: menuHeader, matching: find.text(title));
+
+      await tester.tap(manage);
       await tester.pumpAndSettle();
+      expect(menuTitle('Favorite'), findsOneWidget);
       expect(find.text('重命名书架'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      await tester.tap(weekend);
+      await tester.pumpAndSettle();
+      expect(tester.getRect(manage), manageBounds);
+      expect(tester.getRect(favorite), firstShelfBounds);
+      expect(tester.getRect(weekend), secondShelfBounds);
+      await tester.tap(manage);
+      await tester.pumpAndSettle();
+      expect(menuTitle('Weekend'), findsOneWidget);
+      expect(menuTitle('Favorite'), findsNothing);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('收起侧栏'));

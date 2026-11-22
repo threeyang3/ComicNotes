@@ -855,8 +855,8 @@ void main() {
     ]) {
       expect(tester.getSize(menu), const Size(32, 32));
     }
-    expect(find.byIcon(CupertinoIcons.doc_on_doc), findsOneWidget);
-    expect(find.byIcon(CupertinoIcons.list_bullet_indent), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.tag), findsOneWidget);
+    expect(find.byIcon(CupertinoIcons.number_square), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.arrow_up_arrow_down), findsOneWidget);
     expect(find.text('1 / 3'), findsNothing);
     await tester.tap(selector);

@@ -50,7 +50,7 @@ List<LibraryEntry> filterLibraryEntries(
     '已下载' => downloaded.contains(entry.document.id),
     '本地导入' => imported.contains(entry.document.id),
     '欲读清单' => wantToRead.contains(entry.series.id),
-    '画集' => PublicationSection.artbook.includes(entry),
+    '画集' => PublicationSection.isArtbookOrReference(entry),
     _ =>
       !filter.startsWith('tag:') ||
           (tagsBySeries[entry.series.id.value]?.contains(filter.substring(4)) ??

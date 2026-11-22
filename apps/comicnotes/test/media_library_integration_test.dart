@@ -1,9 +1,11 @@
 import 'dart:typed_data';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_sidebar.dart';
+import 'package:comicnotes/features/library/media_library_filter.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
@@ -12,6 +14,7 @@ import 'package:comicnotes/features/library/series_volume_rail.dart';
 import 'package:comicnotes/features/library/series_workspace_notes.dart';
 import 'package:comicnotes/features/library/series_workspace_shell.dart';
 import 'package:comicnotes/features/library/shelf_grid.dart';
+import 'package:comicnotes/features/library/single_book_view.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -112,6 +115,162 @@ SeriesEditionFilter _selectedEdition(WidgetTester tester) => tester
     .selected;
 
 void main() {
+  testWidgets(
+    'manga series and individual books share the media layout and controls',
+    (tester) async {
+      _viewport(tester, const Size(840, 720));
+      final previousToolbar = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = previousToolbar);
+      final entries = [_entry(1), _entry(2), _entry(1, edition: '日版')];
+      final catalog = MemoryLibraryCatalog(entries)
+        ..setWantToRead(_seriesId, true);
+      final opened = <DocumentId>[];
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          openDocument: (id) async {
+            opened.add(id);
+            return _Pages(id);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tapLibraryDestination(tester, '漫画');
+      await tester.pumpAndSettle();
+
+      final screen = find.byType(MediaLibraryScreen);
+      final scroll = find.byKey(const ValueKey('media-library-scroll'));
+      final toggle = find.byKey(const ValueKey('library-unit-toggle'));
+      final sort = find.byKey(const ValueKey('media-sort'));
+      final filter = find.byKey(const ValueKey('media-toggle-filters'));
+      final coverSize = find.byTooltip('媒体库封面尺寸');
+      final cardFields = find.byTooltip('卡片显示');
+      final manage = librarySectionManagement;
+      final controls = [toggle, sort, filter, coverSize, cardFields, manage];
+      final search = find.byKey(const ValueKey('media-search'));
+      final all = find.byKey(const ValueKey('media-category-all'));
+      final wanted = find.byKey(const ValueKey('media-category-wanted'));
+      final seriesCard = find.byKey(
+        ValueKey('media-poster-${_seriesId.value}'),
+      );
+      final cards = find.descendant(
+        of: scroll,
+        matching: find.byType(CNPosterCard),
+      );
+      CNSystemSymbol glyph() =>
+          tester.widget<IconButton>(toggle).icon as CNSystemSymbol;
+      final screenState = tester.state(screen);
+      final scrollElement = tester.element(scroll);
+      MediaLibraryFilter currentFilter() =>
+          tester.widget<MediaLibraryScreen>(screen).viewState!.filter;
+      List<Rect> controlBounds() => controls.map(tester.getRect).toList();
+      List<Object> contentBounds() => [
+        tester.getRect(search),
+        tester.getRect(all),
+        tester.getRect(wanted),
+        tester.getRect(cards.first),
+      ];
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('library-window-actions')),
+          matching: toggle,
+        ),
+        findsOneWidget,
+      );
+      expect(seriesCard, findsOneWidget);
+      expect(cards, findsOneWidget);
+      expect(find.byTooltip('切换到单本').hitTestable(), findsOneWidget);
+      expect(glyph().name, 'book');
+      for (final control in controls) {
+        expect(control.hitTestable(), findsOneWidget);
+      }
+      final horizontalOrder = controls.map((item) => tester.getCenter(item).dx);
+      expect(horizontalOrder, orderedEquals(horizontalOrder.toList()..sort()));
+      await _tap(tester, sort);
+      await _tap(tester, find.byKey(const ValueKey('media-sort-title')));
+      await tester.enterText(search, _title);
+      await tester.pumpAndSettle();
+      await _tap(tester, wanted);
+      expect(currentFilter().sort, MediaLibrarySort.title);
+      expect(currentFilter().category, MediaLibraryCategory.wanted);
+      final wideControls = controlBounds();
+      final wideContent = contentBounds();
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(screen, findsOneWidget, reason: 'Keep the same media page');
+      expect(tester.state(screen), same(screenState));
+      expect(tester.element(scroll), same(scrollElement));
+      expect(find.byType(SingleBookView), findsNothing);
+      expect(seriesCard, findsNothing);
+      expect(find.text('3 本'), findsOneWidget);
+      expect(find.byTooltip('切换到系列').hitTestable(), findsOneWidget);
+      expect(glyph().name, 'square.stack');
+      expect(controlBounds(), wideControls);
+      expect(contentBounds(), wideContent);
+      expect(tester.widget<TextField>(search).controller?.text, _title);
+      expect(currentFilter().sort, MediaLibrarySort.title);
+      expect(currentFilter().category, MediaLibraryCategory.wanted);
+      expect(cards, findsNWidgets(entries.length));
+      for (final entry in entries) {
+        final id = entry.document.id;
+        final card = find.descendant(
+          of: scroll,
+          matching: find.byKey(ValueKey(id)),
+        );
+        final cover = find.descendant(
+          of: card,
+          matching: find.byType(ComicCover),
+        );
+        expect(tester.widget<ComicCover>(cover).document.id, id);
+        expect(
+          find.descendant(
+            of: card,
+            matching: find.byKey(ValueKey('media-read-${id.value}')),
+          ),
+          findsOneWidget,
+        );
+      }
+
+      tester.view.physicalSize = const Size(420, 720);
+      await tester.pumpAndSettle();
+      expect(toggle.hitTestable(), findsOneWidget);
+      final narrowControls = controlBounds();
+      final narrowContent = contentBounds();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(tester.state(screen), same(screenState));
+      expect(tester.element(scroll), same(scrollElement));
+      expect(seriesCard, findsOneWidget);
+      expect(cards, findsOneWidget);
+      expect(toggle.hitTestable(), findsOneWidget);
+      expect(controlBounds(), narrowControls);
+      expect(contentBounds(), narrowContent);
+      expect(tester.widget<TextField>(search).controller?.text, _title);
+      expect(currentFilter().category, MediaLibraryCategory.wanted);
+
+      tester.view.physicalSize = const Size(840, 720);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final alternate = entries.last.document.id;
+      await tester.longPress(find.byKey(ValueKey(alternate)));
+      await tester.pumpAndSettle();
+      expect(find.text('单本加入书架'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      await _tap(tester, find.byKey(ValueKey('media-read-${alternate.value}')));
+      expect(opened, [alternate]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets(
     'media browsing keeps the original home and library destinations independent',
     (tester) async {

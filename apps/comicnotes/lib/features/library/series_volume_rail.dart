@@ -175,9 +175,10 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
                       onPressed: leftAvailable
                           ? () => _move(rtl ? 1 : -1)
                           : null,
-                      icon: Icon(
-                        CupertinoIcons.chevron_left,
-                        size: 16,
+                      icon: CNSystemSymbol(
+                        'chevron.left',
+                        fallback: CupertinoIcons.chevron_left,
+                        size: 19,
                         color: leftAvailable ? palette.textSecondary : null,
                       ),
                     ),
@@ -188,9 +189,10 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
                       onPressed: rightAvailable
                           ? () => _move(rtl ? -1 : 1)
                           : null,
-                      icon: Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 16,
+                      icon: CNSystemSymbol(
+                        'chevron.right',
+                        fallback: CupertinoIcons.chevron_right,
+                        size: 19,
                         color: rightAvailable ? palette.textSecondary : null,
                       ),
                     ),

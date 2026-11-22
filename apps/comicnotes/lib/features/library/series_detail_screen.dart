@@ -423,23 +423,18 @@ class SeriesDetailScreen extends StatelessWidget {
         : CNCompactWindowToolbar.buttonStyle(context);
     Widget actionMenu(
       String label,
+      String symbol,
       IconData icon,
       PopupMenuItemBuilder<LibraryMenuCommand> items, {
       bool iconOnly = false,
     }) {
       final labeled = showLabels && !iconOnly && !phone;
-      final glyph = phone
-          ? CNSystemSymbol(
-              switch (icon) {
-                CupertinoIcons.info_circle => 'info.circle',
-                CupertinoIcons.link => 'link',
-                _ => 'ellipsis',
-              },
-              fallback: icon,
-              size: 23,
-              color: palette.textPrimary,
-            )
-          : Icon(icon, size: iPad ? 18 : 16, color: palette.textSecondary);
+      final glyph = CNSystemSymbol(
+        symbol,
+        fallback: icon,
+        size: phone ? 23 : 20,
+        color: phone ? palette.textPrimary : palette.textSecondary,
+      );
       return CNPopupMenuButton<LibraryMenuCommand>(
         tooltip: label,
         icon: labeled ? null : glyph,
@@ -452,7 +447,7 @@ class SeriesDetailScreen extends StatelessWidget {
         child: labeled
             ? Container(
                 constraints: BoxConstraints(minHeight: iPad ? 44 : 30),
-                padding: EdgeInsets.symmetric(horizontal: iPad ? 10 : 8),
+                padding: EdgeInsets.symmetric(horizontal: iPad ? 9 : 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 5,
@@ -607,6 +602,7 @@ class SeriesDetailScreen extends StatelessWidget {
         ? [
             actionMenu(
               '更多操作',
+              'ellipsis',
               CupertinoIcons.ellipsis,
               (menuContext) => [
                 editCommand.item(menuContext),
@@ -671,8 +667,13 @@ class SeriesDetailScreen extends StatelessWidget {
             ),
           ]
         : [
-            actionMenu('作品资料', CupertinoIcons.info_circle, workMenuItems),
-            actionMenu('复制链接', CupertinoIcons.link, linkMenuItems),
+            actionMenu(
+              '作品资料',
+              'info.circle',
+              CupertinoIcons.info_circle,
+              workMenuItems,
+            ),
+            actionMenu('复制链接', 'link', CupertinoIcons.link, linkMenuItems),
           ];
     final workspaceMenu = inlineWorkspaceActions
         ? Material(
@@ -741,7 +742,10 @@ class SeriesDetailScreen extends StatelessWidget {
       };
       return LayoutBuilder(
         builder: (context, constraints) {
-          final width = cinematic
+          final fullWidthGallery =
+              workspace &&
+              preferences.seriesVolumeLayout.galleryCoverWidth != null;
+          final width = cinematic || fullWidthGallery
               ? constraints.maxWidth
               : math.min(
                   constraints.maxWidth,
@@ -931,22 +935,29 @@ class SeriesDetailScreen extends StatelessWidget {
                           case final target?) {
                         final gap = iPad ? 10.0 : 12.0;
                         final targetWidth = iPad ? target * .88 : target;
+                        final extent = constraints.crossAxisExtent;
+                        final maximumCoverWidth = targetWidth * 1.15;
+                        final preferredColumns =
+                            ((extent + gap) / (targetWidth + gap)).floor();
+                        // Add a column when filling the row would stretch
+                        // the selected cover size too far.
+                        final minimumColumns = fullWidthGallery
+                            ? ((extent + gap) / (maximumCoverWidth + gap))
+                                  .ceil()
+                            : 1;
                         final columns = math.max(
-                          1,
-                          ((constraints.crossAxisExtent + gap) /
-                                  (targetWidth + gap))
-                              .floor(),
+                          preferredColumns,
+                          minimumColumns,
                         );
+                        final availableWidth =
+                            (extent - gap * (columns - 1)) / columns;
                         final width = math.min(
-                          targetWidth * 1.15,
-                          (constraints.crossAxisExtent - gap * (columns - 1)) /
-                              columns,
+                          maximumCoverWidth,
+                          availableWidth,
                         );
                         final posterHeight = width / CNLayout.posterAspectRatio;
                         final trailing =
-                            constraints.crossAxisExtent -
-                            width * columns -
-                            gap * (columns - 1);
+                            extent - width * columns - gap * (columns - 1);
                         return SliverPadding(
                           padding: EdgeInsets.only(
                             right: math.max(0, trailing),
@@ -1345,7 +1356,11 @@ class SeriesDetailScreen extends StatelessWidget {
                         ).backButtonTooltip,
                         onPressed: () => Navigator.maybePop(context),
                         style: seriesVolumeTouchStyle(context),
-                        icon: const Icon(CupertinoIcons.chevron_back, size: 18),
+                        icon: const CNSystemSymbol(
+                          'chevron.backward',
+                          fallback: CupertinoIcons.chevron_back,
+                          size: 20,
+                        ),
                       )
                     : null,
                 pageBuilder: (context, page, onSelected) => LayoutBuilder(
@@ -1379,7 +1394,8 @@ class SeriesDetailScreen extends StatelessWidget {
                             ? null
                             : actionMenu(
                                 '资料来源',
-                                CupertinoIcons.ellipsis,
+                                'globe',
+                                CupertinoIcons.globe,
                                 sourceMenuItems,
                               ),
                         coverRefresh: coverRefresh,
@@ -1894,7 +1910,8 @@ class SeriesDetailScreen extends StatelessWidget {
     Widget groupMenu() => SeriesVolumeMenuButton<int>(
       key: const ValueKey('series-group-menu'),
       tooltip: '选择卷册范围',
-      icon: CupertinoIcons.list_bullet_indent,
+      symbol: 'number.square',
+      icon: CupertinoIcons.number_square,
       initialValue: activeGroup,
       onSelected: selectGroup,
       itemBuilder: (_) => [
@@ -2077,7 +2094,8 @@ class SeriesDetailScreen extends StatelessWidget {
     Widget batchTool() => SeriesVolumeMenuButton<LibraryMenuCommand>(
       key: const ValueKey('series-volume-batch-tools'),
       tooltip: '卷册管理',
-      icon: CupertinoIcons.square_stack_3d_up,
+      symbol: 'wrench.and.screwdriver',
+      icon: CupertinoIcons.wrench,
       itemBuilder: (context) => [
         if (metadataCommand != null) metadataCommand.item(context),
         if (metadataCommand != null && batchCommands.isNotEmpty)
@@ -2104,16 +2122,18 @@ class SeriesDetailScreen extends StatelessWidget {
             context,
             appPreferences.toggleSeriesVolumeView,
           ),
-          icon: Icon(
-            gallery
+          icon: CNSystemSymbol(
+            gallery ? 'list.bullet' : 'square.grid.2x2',
+            fallback: gallery
                 ? CupertinoIcons.list_bullet
                 : CupertinoIcons.square_grid_2x2,
-            size: 16,
+            size: 20,
           ),
         ),
         SeriesVolumeMenuButton<Object>(
           key: const ValueKey('series-display-settings'),
           tooltip: '卷册显示设置',
+          symbol: 'slider.horizontal.3',
           icon: CupertinoIcons.slider_horizontal_3,
           onSelected: (value) => _saveDisplaySetting(context, () {
             if (value is SeriesVolumeLayout) {
@@ -2182,7 +2202,11 @@ class SeriesDetailScreen extends StatelessWidget {
             onPressed: activeGroup > 0
                 ? () => selectGroup(activeGroup - 1)
                 : null,
-            icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+            icon: const CNSystemSymbol(
+              'chevron.left',
+              fallback: CupertinoIcons.chevron_left,
+              size: 19,
+            ),
           ),
           IconButton(
             tooltip: '下一组卷册',
@@ -2204,7 +2228,11 @@ class SeriesDetailScreen extends StatelessWidget {
             onPressed: activeGroup < groups.length - 1
                 ? () => selectGroup(activeGroup + 1)
                 : null,
-            icon: const Icon(CupertinoIcons.chevron_right, size: 14),
+            icon: const CNSystemSymbol(
+              'chevron.right',
+              fallback: CupertinoIcons.chevron_right,
+              size: 19,
+            ),
           ),
         ],
       ];
@@ -2346,12 +2374,20 @@ class SeriesDetailScreen extends StatelessWidget {
       position: PopupMenuPosition.under,
       tooltip: '收藏到书架',
       icon: compact
-          ? const Icon(CupertinoIcons.folder_badge_plus, size: 17)
+          ? const CNSystemSymbol(
+              'folder.badge.plus',
+              fallback: CupertinoIcons.folder_badge_plus,
+              size: 19,
+            )
           : Row(
               mainAxisSize: MainAxisSize.min,
-              spacing: CNSpace.xxs,
+              spacing: 2,
               children: [
-                const Icon(CupertinoIcons.folder_badge_plus, size: 15),
+                const CNSystemSymbol(
+                  'folder.badge.plus',
+                  fallback: CupertinoIcons.folder_badge_plus,
+                  size: 19,
+                ),
                 Text(
                   '收藏到书架',
                   style: CNTypography.bodySecondary.copyWith(

@@ -202,7 +202,11 @@ class SeriesEditionFilterMenu extends StatelessWidget {
         child: IconButton(
           key: const ValueKey('series-edition-filter-menu'),
           tooltip: '版本筛选',
-          icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+          icon: const CNSystemSymbol(
+            'tag',
+            fallback: CupertinoIcons.tag,
+            size: 20,
+          ),
           style: usesDesktopLibraryChrome(context)
               ? macLibraryIconStyle(
                   context,

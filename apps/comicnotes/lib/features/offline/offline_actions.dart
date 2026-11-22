@@ -125,11 +125,26 @@ class _OfflineActionsState extends State<OfflineActions> {
     await removeDownloadedCopy(context, model, widget.documentId);
   });
 
+  Widget _compactGlyph(IconData icon, {Color? color}) {
+    if (icon != CupertinoIcons.cloud_download) {
+      return Icon(icon, size: 16, color: color);
+    }
+    if (IconTheme.of(context).shadows?.isNotEmpty == true) {
+      return Icon(icon, size: 19, color: color);
+    }
+    return CNSystemSymbol(
+      'icloud.and.arrow.down',
+      fallback: icon,
+      size: 19,
+      color: color,
+    );
+  }
+
   Widget compactStatus(String label, IconData icon) => Tooltip(
     message: label,
     child: SizedBox.square(
       dimension: 30,
-      child: Icon(icon, size: 16, color: CNPalette.of(context).textSecondary),
+      child: _compactGlyph(icon, color: CNPalette.of(context).textSecondary),
     ),
   );
 
@@ -266,7 +281,7 @@ class _OfflineActionsState extends State<OfflineActions> {
                         Size.square(actionSize),
                       ),
                     ),
-              icon: Icon(actionIcon, size: 16),
+              icon: _compactGlyph(actionIcon),
             )
           else
             compactStatus(

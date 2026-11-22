@@ -285,7 +285,11 @@ class LibraryPageTools extends StatelessWidget {
                         tooltip: '搜索',
                         onPressed: onSearch,
                         style: style,
-                        icon: const Icon(CupertinoIcons.search, size: 21),
+                        icon: const CNSystemSymbol(
+                          'magnifyingglass',
+                          fallback: CupertinoIcons.search,
+                          size: 23,
+                        ),
                       ),
                     ...controls,
                     ...secondary,
@@ -347,7 +351,11 @@ Widget _sidebarButton({
       : '收起侧栏',
   style: style,
   onPressed: onPressed,
-  icon: Icon(CupertinoIcons.sidebar_left, size: iconSize),
+  icon: CNSystemSymbol(
+    'sidebar.left',
+    fallback: CupertinoIcons.sidebar_left,
+    size: iconSize,
+  ),
 );
 
 class LibraryToolbarDestinations {
@@ -366,7 +374,7 @@ class LibraryToolbarDestinations {
   List<Widget> buttons(BuildContext context) {
     final touch = CNTheme.usesTouchLayout(context);
     final current = selected.startsWith('tag:') ? '题材标签' : selected;
-    Widget item(String label, IconData icon) {
+    Widget item(String label, String symbol, IconData icon) {
       final active = current == label;
       return IconButton(
         key: ValueKey('library-destination-$label'),
@@ -380,15 +388,15 @@ class LibraryToolbarDestinations {
                 ),
               )
             : LibraryWindowToolbar.buttonStyle(context, active: active),
-        icon: Icon(icon, size: touch ? 21 : 16),
+        icon: CNSystemSymbol(symbol, fallback: icon, size: touch ? 23 : 19),
       );
     }
 
     return [
-      item('媒体库', CupertinoIcons.square_grid_3x2),
-      item('题材标签', CupertinoIcons.tag),
-      item('阅读统计', CupertinoIcons.chart_bar),
-      if (showSources) item('网盘来源', CupertinoIcons.cloud),
+      item('媒体库', 'books.vertical', CupertinoIcons.rectangle_stack),
+      item('题材标签', 'tag', CupertinoIcons.tag),
+      item('阅读统计', 'chart.bar.xaxis', CupertinoIcons.chart_bar),
+      if (showSources) item('网盘来源', 'icloud', CupertinoIcons.cloud),
     ];
   }
 }
@@ -409,7 +417,9 @@ Widget _importMenu({
   key: const ValueKey('library-import-menu'),
   tooltip: tooltip,
   style: style,
-  icon: icon ?? Icon(CupertinoIcons.plus, size: iconSize),
+  icon:
+      icon ??
+      CNSystemSymbol('plus', fallback: CupertinoIcons.plus, size: iconSize),
   position: position,
   onSelected: (value) {
     switch (value) {
@@ -444,6 +454,37 @@ Widget _importMenu({
   ],
 );
 
+class LibraryUnitButton extends StatelessWidget {
+  const LibraryUnitButton({
+    super.key,
+    required this.singleBooks,
+    required this.onPressed,
+  });
+
+  final bool singleBooks;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final touch = CNTheme.usesTouchLayout(context);
+    return IconButton(
+      key: const ValueKey('library-unit-toggle'),
+      tooltip: singleBooks ? '切换到系列' : '切换到单本',
+      style: touch
+          ? LibraryPageTools.buttonStyle(context)
+          : LibraryWindowToolbar.buttonStyle(context),
+      onPressed: onPressed,
+      icon: CNSystemSymbol(
+        singleBooks ? 'square.stack' : 'book',
+        fallback: singleBooks
+            ? CupertinoIcons.square_stack
+            : CupertinoIcons.book,
+        size: libraryBrowseSymbolSize(context),
+      ),
+    );
+  }
+}
+
 /// Desktop window controls, navigation, import and search.
 class LibraryWindowToolbar extends StatelessWidget
     implements PreferredSizeWidget {
@@ -460,6 +501,7 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onSources,
     this.onSearch,
     this.search,
+    this.unitAction,
     this.actions,
     this.trailing,
     this.destinations,
@@ -472,21 +514,24 @@ class LibraryWindowToolbar extends StatelessWidget
   final VoidCallback? onSources, onOpenLocal;
   final VoidCallback? onSearch;
   final Widget? search, actions, trailing;
+  final LibraryUnitButton? unitAction;
   final LibraryToolbarDestinations? destinations;
   final String importTooltip;
+
+  static const _buttonSize = Size.square(28);
+  static const _unitActionGap = 8.0;
 
   @override
   Size get preferredSize =>
       const Size.fromHeight(CNCompactWindowToolbar.height);
 
   static ButtonStyle buttonStyle(BuildContext context, {bool active = false}) {
-    const size = Size(28, 28);
     return usesDesktopLibraryChrome(context)
-        ? macLibraryIconStyle(context, size: size, active: active)
+        ? macLibraryIconStyle(context, size: _buttonSize, active: active)
         : IconButton.styleFrom(
             foregroundColor: CNPalette.of(context).textSecondary,
-            fixedSize: size,
-            minimumSize: size,
+            fixedSize: _buttonSize,
+            minimumSize: _buttonSize,
             padding: EdgeInsets.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           );
@@ -522,16 +567,26 @@ class LibraryWindowToolbar extends StatelessWidget
             tooltip: '搜索',
             onPressed: onSearch,
             style: style,
-            icon: const Icon(CupertinoIcons.search, size: 16),
+            icon: const CNSystemSymbol(
+              'magnifyingglass',
+              fallback: CupertinoIcons.search,
+              size: 19,
+            ),
           );
-    final rightControls = Row(
+    Widget rightControls(Widget? inlineUnit) => Row(
       key: const ValueKey('library-window-actions'),
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        if (actions != null)
+        if (actions != null || inlineUnit != null)
           actionGroup(
-            Padding(padding: const EdgeInsets.all(2), child: actions!),
+            Padding(
+              padding: const EdgeInsets.all(2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [?inlineUnit, ?actions],
+              ),
+            ),
           ),
         if (destinations != null || searchAction != null || trailing != null)
           actionGroup(
@@ -555,108 +610,125 @@ class LibraryWindowToolbar extends StatelessWidget
       child: SizedBox(
         height: 36,
         child: LayoutBuilder(
-          builder: (context, bounds) => Row(
-            children: [
-              if (CNCompactWindowToolbar.available)
-                const SizedBox(
-                  key: ValueKey('library-native-window-controls-space'),
-                  width: 65,
-                ),
-              actionGroup(
-                Padding(
-                  padding: const EdgeInsets.all(2),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _sidebarButton(
-                        compact: false,
-                        collapsed: collapsed,
-                        onPressed: onToggleSidebar,
-                        style: style,
-                        iconSize: 16,
-                      ),
-                      _importMenu(
-                        tooltip: importTooltip,
-                        onImport: onImport,
-                        onOpenLocal: onOpenLocal,
-                        onImportFolder: onImportFolder,
-                        onAdd: onAdd,
-                        onSources: onSources,
-                        style: style,
-                        iconSize: 17,
-                        position: mac ? PopupMenuPosition.under : null,
-                      ),
-                    ],
+          builder: (context, bounds) {
+            final available =
+                bounds.maxWidth - (CNCompactWindowToolbar.available ? 65 : 0);
+            // Keep the switch outside the scroller when the actions can clip.
+            final pinUnit = unitAction != null && available < 540;
+            final leadingReserve = search != null
+                ? 252.0
+                : pinUnit
+                ? 128.0 + _buttonSize.width + _unitActionGap
+                : 144.0;
+            return Row(
+              children: [
+                if (CNCompactWindowToolbar.available)
+                  const SizedBox(
+                    key: ValueKey('library-native-window-controls-space'),
+                    width: 65,
                   ),
-                ),
-                liveGlass: true,
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: MediaQuery.withClampedTextScaling(
-                  maxScaleFactor: 1.3,
-                  child: LayoutBuilder(
-                    builder: (context, titleBounds) => Row(
-                      spacing: 8,
-                      crossAxisAlignment: CrossAxisAlignment.baseline,
-                      textBaseline: TextBaseline.alphabetic,
+                actionGroup(
+                  Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Flexible(
-                          child: Semantics(
-                            header: true,
-                            child: Text(
-                              title,
-                              key: const ValueKey('library-window-title'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.titleMedium
-                                  ?.copyWith(
-                                    fontSize: 19,
-                                    fontWeight: FontWeight.w700,
-                                    color: palette.textPrimary,
-                                  ),
-                            ),
-                          ),
+                        _sidebarButton(
+                          compact: false,
+                          collapsed: collapsed,
+                          onPressed: onToggleSidebar,
+                          style: style,
+                          iconSize: 19,
                         ),
-                        if (titleBounds.maxWidth >= 144 && countLabel != null)
-                          Text(
-                            countLabel!,
-                            key: const ValueKey('library-window-count'),
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.textSecondary,
-                            ),
-                          ),
+                        _importMenu(
+                          tooltip: importTooltip,
+                          onImport: onImport,
+                          onOpenLocal: onOpenLocal,
+                          onImportFolder: onImportFolder,
+                          onAdd: onAdd,
+                          onSources: onSources,
+                          style: style,
+                          iconSize: 19,
+                          position: mac ? PopupMenuPosition.under : null,
+                        ),
                       ],
                     ),
                   ),
+                  liveGlass: true,
                 ),
-              ),
-              if (search != null)
-                Flexible(
-                  flex: 3,
-                  child: Align(
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 320),
-                      child: search,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.3,
+                    child: LayoutBuilder(
+                      builder: (context, titleBounds) => Row(
+                        spacing: 8,
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Flexible(
+                            child: Semantics(
+                              header: true,
+                              child: Text(
+                                title,
+                                key: const ValueKey('library-window-title'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.titleMedium
+                                    ?.copyWith(
+                                      fontSize: 19,
+                                      fontWeight: FontWeight.w700,
+                                      color: palette.textPrimary,
+                                    ),
+                              ),
+                            ),
+                          ),
+                          if (titleBounds.maxWidth >= 144 && countLabel != null)
+                            Text(
+                              countLabel!,
+                              key: const ValueKey('library-window-count'),
+                              maxLines: 1,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: palette.textSecondary,
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth:
-                      (bounds.maxWidth -
-                              (CNCompactWindowToolbar.available ? 65 : 0) -
-                              (search == null ? 144 : 252))
-                          .clamp(0, bounds.maxWidth)
-                          .toDouble(),
+                if (search != null)
+                  Flexible(
+                    flex: 3,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 320),
+                        child: search,
+                      ),
+                    ),
+                  ),
+                if (pinUnit)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      end: _unitActionGap,
+                    ),
+                    child: actionGroup(unitAction!),
+                  ),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: (available - leadingReserve)
+                        .clamp(0, bounds.maxWidth)
+                        .toDouble(),
+                  ),
+                  child: _WindowToolbarActionsViewport(
+                    child: rightControls(pinUnit ? null : unitAction),
+                  ),
                 ),
-                child: _WindowToolbarActionsViewport(child: rightControls),
-              ),
-            ],
-          ),
+              ],
+            );
+          },
         ),
       ),
     );

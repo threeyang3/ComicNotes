@@ -6,6 +6,38 @@ import ImageIO
 import Photos
 import UniformTypeIdentifiers
 
+enum ManjianSystemSymbol {
+  static func png(_ name: String) -> Data? {
+    let configuration = NSImage.SymbolConfiguration(pointSize: 64, weight: .medium)
+    guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+      .withSymbolConfiguration(configuration) else { return nil }
+    let width = symbol.size.width
+    let height = symbol.size.height
+    guard width > 0, height > 0 else { return nil }
+
+    let pixels = 96
+    let extent = CGFloat(pixels)
+    let scale = extent * 0.92 / max(width, height)
+    let bounds = CGRect(
+      x: (extent - width * scale) / 2,
+      y: (extent - height * scale) / 2,
+      width: width * scale,
+      height: height * scale
+    )
+    guard let bitmap = CGContext(data: nil, width: pixels, height: pixels,
+                                 bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpaceCreateDeviceRGB(),
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    bitmap.clear(CGRect(x: 0, y: 0, width: extent, height: extent))
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
+    symbol.draw(in: bounds)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let image = bitmap.makeImage() else { return nil }
+    return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+  }
+}
+
 // Full-resolution excerpt images for paste targets such as Notes and Eagle.
 // Prepare every representation before replacing any existing pasteboard data.
 private enum ManjianImageClipboard {
@@ -257,6 +289,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var readerBackdropOwners: Set<Int> = []
   private var readerBackdropMaterial: NSVisualEffectView?
   private var opaqueReaderWindowColors: (window: NSColor?, flutter: NSColor, opaque: Bool)?
+  private var readerPresentationOwners: Set<Int> = []
+  private var presentationBeforeReading: NSApplication.PresentationOptions?
+  private var proposedFullscreenPresentation: NSApplication.PresentationOptions?
   private var iCloudDriveSync: ICloudDriveSync?
   private var readerGestures: ManjianReaderGestures?
   private var openListAuthorization: OpenListAuthorizationWindow?
@@ -365,6 +400,22 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       default: result(FlutterMethodNotImplemented)
       }
     }
+    let readerPresentationChannel = FlutterMethodChannel(
+      name: "comicnotes/reader-presentation",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    readerPresentationChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setActive" else { result(FlutterMethodNotImplemented); return }
+      guard let self, let args = call.arguments as? [String: Any],
+            let owner = args["owner"] as? Int, let active = args["active"] as? Bool else {
+        result(FlutterError(code: "invalid_reader_presentation", message: nil, details: nil))
+        return
+      }
+      if active { self.readerPresentationOwners.insert(owner) }
+      else { self.readerPresentationOwners.remove(owner) }
+      self.updateReaderPresentation()
+      result(nil)
+    }
     readerGestures = ManjianReaderGestures(messenger: flutterViewController.engine.binaryMessenger)
     let appearanceChannel = FlutterMethodChannel(name: "comicnotes/appearance", binaryMessenger: flutterViewController.engine.binaryMessenger)
     appearanceChannel.setMethodCallHandler { call, result in
@@ -424,6 +475,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         if #available(macOS 26.0, *) { result(true) } else { result(false) }
       case "systemAllowsGlass":
         result(ManjianGlassPolicy.systemAllowsGlass)
+      case "systemSymbol":
+        let data = (call.arguments as? String).flatMap(ManjianSystemSymbol.png)
+        result(data.map { FlutterStandardTypedData(bytes: $0) })
       case "setEnabled":
         guard let enabled = call.arguments as? Bool else {
           result(FlutterError(code: "invalid_glass_preference", message: nil, details: nil)); return
@@ -907,10 +961,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
   func windowDidBecomeKey(_ notification: Notification) {
     (NSApp.delegate as? AppDelegate)?.hideBackgroundMenu()
+    updateReaderPresentation()
   }
 
   func windowDidResignKey(_ notification: Notification) {
     readerGestures?.cancel()
+    restoreReaderPresentation()
   }
 
   func windowWillBeginSheet(_ notification: Notification) {
@@ -951,6 +1007,39 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
   func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
     window.screen?.visibleFrame ?? defaultFrame
+  }
+
+  private func updateReaderPresentation() {
+    guard fullscreenTransitionTarget == nil else { return }
+    guard isKeyWindow, !readerPresentationOwners.isEmpty else {
+      restoreReaderPresentation()
+      return
+    }
+    guard presentationBeforeReading == nil else { return }
+    let previous = NSApp.presentationOptions
+    let options = readerPresentationOptions(previous)
+    guard options != previous else { return }
+    presentationBeforeReading = previous
+    NSApp.presentationOptions = options
+  }
+
+  private func readerPresentationOptions(
+    _ proposed: NSApplication.PresentationOptions
+  ) -> NSApplication.PresentationOptions {
+    var options = proposed
+    options.remove(.hideMenuBar)
+    options.insert(.autoHideMenuBar)
+    // AppKit requires a Dock hiding mode when the menu bar auto-hides.
+    if !options.contains(.hideDock) {
+      options.insert(.autoHideDock)
+    }
+    return options
+  }
+
+  private func restoreReaderPresentation() {
+    guard let previous = presentationBeforeReading else { return }
+    presentationBeforeReading = nil
+    NSApp.presentationOptions = previous
   }
 
   private func requestReaderFullscreen(_ fullscreen: Bool) -> Bool {
@@ -1004,22 +1093,43 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private func finishFullscreenTransition(_ fullscreen: Bool) {
     toolbar?.isVisible = !fullscreen
     fullscreenTransitionTarget = nil
+    if fullscreen, let proposedFullscreenPresentation {
+      presentationBeforeReading = proposedFullscreenPresentation
+    }
+    proposedFullscreenPresentation = nil
     if let pendingReaderFullscreen, pendingReaderFullscreen != fullscreen {
       // AppKit must finish handling the current transition before another begins.
       DispatchQueue.main.async { [weak self] in self?.applyReaderFullscreenRequest() }
     } else {
       pendingReaderFullscreen = nil
+      updateReaderPresentation()
       readerWindowChannel?.invokeMethod("fullscreenChanged", arguments: fullscreen)
     }
   }
 
+  func window(
+    _ window: NSWindow,
+    willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
+  ) -> NSApplication.PresentationOptions {
+    guard !readerPresentationOwners.isEmpty else { return proposedOptions }
+    let options = readerPresentationOptions(proposedOptions)
+    if options != proposedOptions {
+      proposedFullscreenPresentation = proposedOptions
+    }
+    return options
+  }
+
   func windowWillEnterFullScreen(_ notification: Notification) {
+    restoreReaderPresentation()
     fullscreenTransitionTarget = true
     // Flutter draws the reader controls. The empty window toolbar would
     // otherwise reserve a strip above the content in native fullscreen.
     toolbar?.isVisible = false
   }
-  func windowWillExitFullScreen(_ notification: Notification) { fullscreenTransitionTarget = false }
+  func windowWillExitFullScreen(_ notification: Notification) {
+    restoreReaderPresentation()
+    fullscreenTransitionTarget = false
+  }
   func windowDidEnterFullScreen(_ notification: Notification) { finishFullscreenTransition(true) }
   func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { finishFullscreenTransition(false) }
@@ -1340,7 +1450,11 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
         slider.setContentHuggingPriority(.defaultLow, for: .horizontal)
         view = slider
       } else {
-        let button = NSButton(image: NSImage(systemSymbolName: item["symbol"] as? String ?? "ellipsis", accessibilityDescription: label) ?? NSImage(), target: self, action: #selector(press(_:)))
+        let name = item["symbol"] as? String ?? "ellipsis"
+        let fallback = item["fallbackSymbol"] as? String ?? "ellipsis"
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: label) ??
+          NSImage(systemSymbolName: fallback, accessibilityDescription: label)
+        let button = NSButton(image: image ?? NSImage(), target: self, action: #selector(press(_:)))
         button.identifier = NSUserInterfaceItemIdentifier(id)
         button.toolTip = label
         button.setAccessibilityLabel(label)
@@ -1348,7 +1462,9 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
         button.bezelStyle = .regularSquare
         button.contentTintColor = item["selected"] as? Bool == true ? .controlAccentColor : .labelColor
         button.isEnabled = item["enabled"] as? Bool ?? true
-        button.image = button.image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 15, weight: .regular))
+        let pointSize = item["symbolSize"] as? CGFloat ?? 19
+        button.image = button.image?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: pointSize, weight: .medium))
+        button.imageScaling = .scaleProportionallyDown
         button.widthAnchor.constraint(equalToConstant: 34).isActive = true
         button.heightAnchor.constraint(equalToConstant: 34).isActive = true
         if kind == "menu" {

@@ -247,7 +247,8 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
 
   Widget _volumeButton(
     String tooltip,
-    IconData icon,
+    String symbol,
+    IconData fallback,
     VoidCallback? onPressed, {
     String? title,
   }) => Semantics(
@@ -255,7 +256,7 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
     child: IconButton(
       tooltip: tooltip,
       onPressed: onPressed,
-      icon: Icon(icon, size: 18),
+      icon: CNSystemSymbol(symbol, fallback: fallback, size: 20),
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints.tightFor(width: 34, height: 38),
     ),
@@ -277,13 +278,11 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
               shape: const CircleBorder(),
             )
           : null,
-      icon: widget.compact
-          ? CNSystemSymbol(
-              pointsRight ? 'chevron.right' : 'chevron.left',
-              fallback: glyph,
-              size: 15,
-            )
-          : Icon(glyph),
+      icon: CNSystemSymbol(
+        pointsRight ? 'chevron.right' : 'chevron.left',
+        fallback: glyph,
+        size: widget.compact ? 20 : 24,
+      ),
     );
   }
 
@@ -472,11 +471,13 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                         if (widget.showVolumeControls) ...[
                           _volumeButton(
                             '选择卷册',
-                            CupertinoIcons.collections,
+                            'square.stack',
+                            CupertinoIcons.square_stack,
                             widget.onChooseVolume,
                           ),
                           _volumeButton(
                             '上一卷',
+                            'backward.end',
                             Icons.skip_previous_rounded,
                             widget.onPreviousVolume,
                             title: widget.previousVolumeTitle,
@@ -501,6 +502,7 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                           ),
                           _volumeButton(
                             '下一卷',
+                            'forward.end',
                             Icons.skip_next_rounded,
                             widget.onNextVolume,
                             title: widget.nextVolumeTitle,

@@ -8,6 +8,8 @@ LibraryEntry _entry(
   String id, {
   String? seriesId,
   String? publicationId,
+  String? publicationTitle,
+  String? edition,
   Uri? seriesCover,
   Uri? publicationCover,
   PublicationType type = PublicationType.volume,
@@ -30,7 +32,7 @@ LibraryEntry _entry(
   publication: Publication(
     id: PublicationId(publicationId ?? id),
     seriesId: SeriesId(seriesId ?? id),
-    title: '$id 卷册',
+    title: publicationTitle ?? '$id 卷册',
     type: type,
     releaseDate: releaseDate,
     coverUri: publicationCover,
@@ -41,6 +43,8 @@ LibraryEntry _entry(
     pageCount: pageCount,
     createdAt: DateTime.utc(2026, 1, added),
   ),
+  edition: edition,
+  editionIsManual: edition != null,
   readOverride: readOverride,
   progress: read == null
       ? null
@@ -57,6 +61,105 @@ List<String> _ids(List<MediaLibraryItem> values) => [
 ];
 
 void main() {
+  test('single books select individual editions with shared series facets', () {
+    const series = '远行列车';
+    final reading = _entry(
+      'reading',
+      seriesId: series,
+      publicationId: 'first-volume',
+      publicationTitle: '雪地车站',
+      edition: '日版',
+      status: PublicationStatus.ongoing,
+      read: 2,
+    );
+    final unreadEdition = _entry(
+      'alternate',
+      seriesId: series,
+      publicationId: 'first-volume',
+      publicationTitle: '雪地车站',
+      edition: '台版',
+      status: PublicationStatus.ongoing,
+    );
+    final completed = _entry(
+      'completed',
+      seriesId: series,
+      publicationTitle: '海边车站',
+      edition: '日版',
+      status: PublicationStatus.ongoing,
+      readOverride: true,
+    );
+    final metadataReads = <String>[];
+    final index = MediaLibraryIndex(
+      summarizeSeries([reading, unreadEdition, completed]),
+      singleBooks: true,
+      metadataFor: (id) {
+        metadataReads.add(id);
+        return {
+          'releaseDate': '2018-04-03',
+          'tags': ['旅行'],
+          'aliases': ['慢车札记'],
+          'score': 8.5,
+        };
+      },
+    );
+    final byDocument = {
+      for (final item in index.select(const MediaLibraryFilter()))
+        item.readingEntry.document.id: item,
+    };
+    expect(
+      byDocument.keys,
+      unorderedEquals([
+        reading.document.id,
+        unreadEdition.document.id,
+        completed.document.id,
+      ]),
+    );
+    final readingItem = byDocument[reading.document.id]!;
+    final unreadItem = byDocument[unreadEdition.document.id]!;
+    final completedItem = byDocument[completed.document.id]!;
+    expect(readingItem.progress, reading.progressFraction);
+    expect(readingItem.readAt, reading.progress!.updatedAt);
+    expect(unreadItem.progress, 0);
+    expect(unreadItem.readAt, isNull);
+    expect(completedItem.progress, 1);
+    expect(
+      index.select(
+        const MediaLibraryFilter(category: MediaLibraryCategory.reading),
+      ),
+      [readingItem],
+    );
+    expect(
+      index.select(
+        const MediaLibraryFilter(category: MediaLibraryCategory.unread),
+      ),
+      [unreadItem],
+    );
+    expect(
+      index.select(
+        const MediaLibraryFilter(category: MediaLibraryCategory.completed),
+      ),
+      [completedItem],
+    );
+    expect(index.tagCounts['旅行'], 1);
+    expect(index.yearCounts[2018], 1);
+    final wantedCopies = index.select(
+      const MediaLibraryFilter(
+        category: MediaLibraryCategory.wanted,
+        tag: '旅行',
+        year: 2018,
+        status: PublicationStatus.ongoing,
+        query: '慢车札记',
+      ),
+      wantToRead: {const SeriesId(series)},
+    );
+    expect(wantedCopies, unorderedEquals(byDocument.values));
+    expect(wantedCopies.map((item) => item.rating()), everyElement(8.5));
+    expect(index.select(const MediaLibraryFilter(query: '雪地车站 日版')), [
+      readingItem,
+    ]);
+    expect(metadataReads, [series]);
+  });
+
   test('a scoped album is searchable by album and work titles', () {
     final albumCover = Uri.file('/virtual/album.png');
     final parentCover = Uri.file('/virtual/parent.png');

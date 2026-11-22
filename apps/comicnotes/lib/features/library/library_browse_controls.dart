@@ -29,7 +29,7 @@ class LibraryBrowseActions extends StatelessWidget {
     required this.filterCount,
     required this.onFilter,
     required this.singleBooks,
-    required this.onToggleUnit,
+    this.unitAction,
     required this.onBatch,
     required this.selecting,
     required this.onSort,
@@ -43,7 +43,7 @@ class LibraryBrowseActions extends StatelessWidget {
   final int count;
   final bool listView;
   final bool singleBooks;
-  final VoidCallback onToggleUnit;
+  final Widget? unitAction;
   final VoidCallback? onBatch;
   final bool selecting;
   final LibrarySort sort;
@@ -60,6 +60,7 @@ class LibraryBrowseActions extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final mac = usesDesktopLibraryChrome(context);
+    final iconSize = libraryBrowseSymbolSize(context);
     final button = pageTools != null
         ? LibraryPageTools.buttonStyle(context)
         : LibraryWindowToolbar.buttonStyle(context);
@@ -90,27 +91,19 @@ class LibraryBrowseActions extends StatelessWidget {
     );
     final viewControls = [
       if (!selecting) ...[
-        IconButton(
-          key: const ValueKey('library-unit-toggle'),
-          tooltip: singleBooks ? '切换到系列' : '切换到单本',
-          style: button,
-          onPressed: onToggleUnit,
-          icon: Icon(
-            singleBooks ? CupertinoIcons.square_stack : CupertinoIcons.book,
-            size: 16,
-          ),
-        ),
+        ?unitAction,
         if (onToggleView != null)
           IconButton(
             key: const ValueKey('library-view-toggle'),
             tooltip: listView ? '切换到画廊视图' : '切换到列表视图',
             style: button,
             onPressed: onToggleView,
-            icon: Icon(
-              listView
+            icon: CNSystemSymbol(
+              listView ? 'square.grid.2x2' : 'list.bullet',
+              fallback: listView
                   ? CupertinoIcons.square_grid_2x2
                   : CupertinoIcons.list_bullet,
-              size: 16,
+              size: iconSize,
             ),
           ),
         if (listView)
@@ -119,7 +112,11 @@ class LibraryBrowseActions extends StatelessWidget {
             tooltip: '栏目',
             style: button,
             onPressed: onChooseColumns,
-            icon: const Icon(CupertinoIcons.rectangle_split_3x1, size: 16),
+            icon: CNSystemSymbol(
+              'rectangle.split.3x1',
+              fallback: CupertinoIcons.rectangle_split_3x1,
+              size: iconSize,
+            ),
           ),
         Semantics(
           value: filterCount > 0 ? '$filterCount 个筛选条件' : null,
@@ -138,11 +135,10 @@ class LibraryBrowseActions extends StatelessWidget {
                     foregroundColor: WidgetStatePropertyAll(palette.accent),
                   ),
             onPressed: onFilter,
-            icon: Icon(
-              filterCount == 0
-                  ? CupertinoIcons.line_horizontal_3_decrease_circle
-                  : CupertinoIcons.line_horizontal_3_decrease_circle_fill,
-              size: 17,
+            icon: CNSystemSymbol(
+              'line.3.horizontal.decrease',
+              fallback: CupertinoIcons.line_horizontal_3_decrease,
+              size: iconSize,
             ),
           ),
         ),
@@ -156,8 +152,16 @@ class LibraryBrowseActions extends StatelessWidget {
             : button,
         onPressed: onBatch,
         isSelected: selecting,
-        selectedIcon: const Icon(CupertinoIcons.xmark, size: 16),
-        icon: const Icon(Icons.checklist_rounded, size: 18),
+        selectedIcon: CNSystemSymbol(
+          'xmark',
+          fallback: CupertinoIcons.xmark,
+          size: iconSize,
+        ),
+        icon: CNSystemSymbol(
+          'checklist',
+          fallback: Icons.checklist_rounded,
+          size: iconSize,
+        ),
       ),
       if (!selecting) ...[
         if (onDownloadQueue != null)
@@ -165,7 +169,11 @@ class LibraryBrowseActions extends StatelessWidget {
             tooltip: '下载队列',
             style: button,
             onPressed: onDownloadQueue,
-            icon: const Icon(CupertinoIcons.tray_full, size: 16),
+            icon: CNSystemSymbol(
+              'tray.and.arrow.down',
+              fallback: CupertinoIcons.tray_arrow_down,
+              size: iconSize,
+            ),
           ),
         if (onAddToShelf != null)
           IconButton(
@@ -173,13 +181,23 @@ class LibraryBrowseActions extends StatelessWidget {
             tooltip: '添加作品到此书架',
             style: button,
             onPressed: onAddToShelf,
-            icon: const Icon(CupertinoIcons.bookmark_fill, size: 16),
+            icon: CNSystemSymbol(
+              'bookmark.fill',
+              fallback: CupertinoIcons.bookmark_fill,
+              size: iconSize,
+            ),
           ),
         CNPopupMenuButton<String>(
           tooltip: '书库选项',
           position: mac ? PopupMenuPosition.under : null,
           style: button,
-          icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
+          icon: CNSystemSymbol(
+            listView ? 'arrow.up.arrow.down' : 'slider.horizontal.3',
+            fallback: listView
+                ? CupertinoIcons.arrow_up_arrow_down
+                : CupertinoIcons.slider_horizontal_3,
+            size: iconSize,
+          ),
           onSelected: (value) {
             if (value.startsWith('sort:')) {
               onSort(LibrarySort.values.byName(value.substring(5)));

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'tokens.dart';
 import 'glass.dart';
+import 'system_symbol.dart';
 
 class CNSidebar extends StatelessWidget {
   const CNSidebar({
@@ -94,11 +95,13 @@ class CNSidebarItem extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onTap,
+    this.symbol,
     this.badge,
     this.trailing,
     this.compact = false,
   });
   final IconData icon;
+  final String? symbol;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -118,11 +121,17 @@ class CNSidebarItem extends StatelessWidget {
       onTap();
     }
 
-    final icon = Icon(
-      this.icon,
-      size: touch ? 21 : 17,
-      color: selected ? palette.textPrimary : palette.textSecondary,
-    );
+    final iconSize = touch ? 23.0 : 20.0;
+    final iconColor = selected ? palette.textPrimary : palette.textSecondary;
+    final name = symbol;
+    final icon = name == null
+        ? Icon(this.icon, size: iconSize, color: iconColor)
+        : CNSystemSymbol(
+            name,
+            fallback: this.icon,
+            size: iconSize,
+            color: iconColor,
+          );
     if (compact) {
       final button = Padding(
         padding: const EdgeInsets.only(bottom: 3),
@@ -169,7 +178,7 @@ class CNSidebarItem extends StatelessWidget {
         child: ListTile(
           dense: !touch,
           minTileHeight: touch ? 44 : 32,
-          minLeadingWidth: touch ? 24 : 18,
+          minLeadingWidth: touch ? 24 : 20,
           horizontalTitleGap: 9,
           contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
           visualDensity: touch

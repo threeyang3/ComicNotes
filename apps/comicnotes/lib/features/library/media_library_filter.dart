@@ -2,9 +2,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
 import '../settings/app_preferences.dart' show CommunityTagVisibility;
+import 'edition_tags.dart' show editionLabelsForEntry;
 import 'publication_section.dart';
 import 'publication_status.dart';
 import 'series_cover.dart';
+import 'volume_display_name.dart';
 
 enum MediaLibraryCategory {
   all('全部'),
@@ -80,8 +82,23 @@ class MediaLibraryItem {
     this.publicationDate,
     this.communityRating,
     this.personalRating,
-    this.searchText,
-  ) {
+    this.searchText, {
+    this.book,
+    String? bookEditionLabel,
+  }) : _bookEditionLabel = bookEditionLabel {
+    if (book case final entry?) {
+      addedAt = entry.document.createdAt;
+      completed = entry.isRead;
+      started = completed || entry.isReading;
+      progress = completed
+          ? 1
+          : !started
+          ? 0
+          : entry.document.pageCount <= 0
+          ? null
+          : entry.progressFraction;
+      return;
+    }
     var latestAdded = summary.documents.first.document.createdAt;
     for (final entry in summary.documents) {
       if (entry.document.createdAt.isAfter(latestAdded)) {
@@ -135,6 +152,8 @@ class MediaLibraryItem {
   }
 
   final SeriesSummary summary;
+  final LibraryEntry? book;
+  final String? _bookEditionLabel;
   late final SeriesSummary _reading = primarySeriesReadingScope(summary);
   final Set<String> tags;
   final DateTime? publicationDate;
@@ -143,19 +162,43 @@ class MediaLibraryItem {
   late final DateTime addedAt;
   late final bool completed, started;
   late final double? progress;
-  late final bool hasPublicationStatus = summary.hasPublicationStatus;
-  late final String title =
-      !hasPublicationStatus && summary.publicationCount == 1
-      ? summary.publications.single.publication.title
-      : summary.series.title;
-  late final LibraryEntry coverEntry = seriesCoverEntry(summary);
+  late final bool hasPublicationStatus =
+      book?.hasPublicationStatus ?? summary.hasPublicationStatus;
+  late final String editionLabel =
+      _bookEditionLabel ??
+      switch (book) {
+        final entry? => editionLabelsForEntry(entry).join(' · '),
+        null => '',
+      };
+  late final String title = switch (book) {
+    final entry? => singleBookDisplayName(entry),
+    null when !hasPublicationStatus && summary.publicationCount == 1 =>
+      summary.publications.single.publication.title,
+    null => summary.series.title,
+  };
+  late final String _bookSearchText = switch (book) {
+    final entry? => [
+      title,
+      entry.publication.title,
+      ?entry.document.title,
+      editionLabel,
+    ].join('\n').toLowerCase(),
+    null => '',
+  };
+
+  bool matchesSearchTerm(String term) =>
+      searchText.contains(term) || _bookSearchText.contains(term);
+
+  late final LibraryEntry coverEntry = book ?? seriesCoverEntry(summary);
   late final Uri? artworkUri =
-      hasPublicationStatus && summary.series.coverUri?.scheme == 'file'
+      book == null &&
+          hasPublicationStatus &&
+          summary.series.coverUri?.scheme == 'file'
       ? summary.series.coverUri
       : coverEntry.publication.coverUri;
   late final LibraryEntry readingEntry =
-      _reading.lastRead ?? firstSeriesEntry(_reading);
-  DateTime? get readAt => _reading.lastRead?.progress?.updatedAt;
+      book ?? _reading.lastRead ?? firstSeriesEntry(_reading);
+  DateTime? get readAt => (book ?? _reading.lastRead)?.progress?.updatedAt;
   int? get year => publicationDate?.year;
 
   bool usesPersonalRating(bool preferPersonal) =>
@@ -170,6 +213,8 @@ class MediaLibraryItem {
 class MediaLibraryIndex {
   MediaLibraryIndex(
     Iterable<SeriesSummary> series, {
+    bool singleBooks = false,
+    Map<DocumentId, String> bookEditionLabels = const {},
     Map<String, dynamic>? Function(String seriesId)? metadataFor,
     num? Function(int subjectId)? personalRatingFor,
     List<String>? Function(int subjectId)? personalTagsFor,
@@ -203,37 +248,50 @@ class MediaLibraryIndex {
       final albumDate = summary.hasPublicationStatus
           ? null
           : seriesPublicationDate(null, summary.publications);
-      final item = MediaLibraryItem._(
-        summary,
-        Set.unmodifiable(tags),
-        albumDate ??
-            seriesPublicationDate(
-              metadata?['releaseDate'],
-              summary.publications,
-            ),
-        _rating(metadata?['score']),
-        _rating(subjectId is int ? personalRatingFor?.call(subjectId) : null),
-        [
-          summary.series.title,
-          summary.series.originalTitle ?? '',
-          summary.series.author ?? '',
+      final date =
+          albumDate ??
+          seriesPublicationDate(metadata?['releaseDate'], summary.publications);
+      final communityRating = _rating(metadata?['score']);
+      final personalRating = _rating(
+        subjectId is int ? personalRatingFor?.call(subjectId) : null,
+      );
+      final seriesTags = Set<String>.unmodifiable(tags);
+      final searchText = [
+        summary.series.title,
+        summary.series.originalTitle ?? '',
+        summary.series.author ?? '',
+        if (!singleBooks)
           for (final entry in summary.publications)
             if (!entry.hasPublicationStatus) entry.publication.title,
-          if (metadata?['publisher'] case final String value) value,
-          if (metadata?['aliases'] case final List aliases)
-            ...aliases.whereType<String>(),
-          ...tags,
-        ].join('\n').toLowerCase(),
-      );
-      _items.add(item);
+        if (metadata?['publisher'] case final String value) value,
+        if (metadata?['aliases'] case final List aliases)
+          ...aliases.whereType<String>(),
+        ...tags,
+      ].join('\n').toLowerCase();
+      // These filters describe series, so keep their order in both views.
       if (tags.isEmpty) unlabelledTags++;
       for (final tag in tags) {
         tagCounts.update(tag, (count) => count + 1, ifAbsent: () => 1);
       }
-      if (item.year case final year?) {
+      if (date?.year case final year?) {
         yearCounts.update(year, (count) => count + 1, ifAbsent: () => 1);
       } else {
         unlabelledYears++;
+      }
+      for (final book
+          in singleBooks ? summary.documents : const <LibraryEntry?>[null]) {
+        _items.add(
+          MediaLibraryItem._(
+            summary,
+            seriesTags,
+            date,
+            communityRating,
+            personalRating,
+            searchText,
+            book: book,
+            bookEditionLabel: bookEditionLabels[book?.document.id],
+          ),
+        );
       }
     }
     tags = tagCounts.keys.toList()
@@ -280,7 +338,7 @@ class MediaLibraryIndex {
               (item.hasPublicationStatus &&
                   item.summary.series.publicationStatus == filter.status)) &&
           (filter.year == null || (item.year ?? 0) == filter.year) &&
-          terms.every(item.searchText.contains);
+          terms.every(item.matchesSearchTerm);
     }).toList();
     result.sort((a, b) {
       final compared = switch (filter.sort) {
@@ -298,9 +356,18 @@ class MediaLibraryIndex {
           b.title.toLowerCase(),
         ),
       };
-      return compared != 0
-          ? compared
-          : a.summary.series.id.value.compareTo(b.summary.series.id.value);
+      if (compared != 0) return compared;
+      final series = a.summary.series.id.value.compareTo(
+        b.summary.series.id.value,
+      );
+      final first = a.book, second = b.book;
+      if (series != 0 || first == null || second == null) return series;
+      final order = first.publication.sortOrder.compareTo(
+        second.publication.sortOrder,
+      );
+      return order != 0
+          ? order
+          : first.document.id.value.compareTo(second.document.id.value);
     });
     return result;
   }

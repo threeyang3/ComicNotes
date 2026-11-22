@@ -127,6 +127,8 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import '../reader/reader_launcher.dart';
+import '../light_novel/light_novel_edition_editor.dart'
+    show lightNovelEditionLabel;
 import '../light_novel/light_novel_store.dart';
 import '../light_novel/light_novel_library_page.dart';
 import '../light_novel/light_novel_module_panel.dart';
@@ -160,6 +162,7 @@ import 'series_detail_screen.dart';
 import 'private_series_detail_screen.dart';
 import 'series_detail_snapshot.dart';
 import 'library_browse_controls.dart';
+import 'library_macos_chrome.dart' show libraryBrowseSymbolSize;
 import 'library_series_views.dart';
 import 'series_volume_sort.dart';
 import 'add_publication_dialog.dart';
@@ -574,7 +577,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
   bool get _listView => !widget.iPhone && _appPreferences.value.libraryListView;
-  bool _singleBooks = false;
+  bool _classicSingleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
   String _beforeSearch = '主页';
@@ -649,6 +652,21 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _usesMediaLayout(String section, bool management) =>
       section == '媒体库' ||
       (!management && _manageableMediaSections.contains(section));
+
+  bool get _canToggleMediaUnit =>
+      !_sectionManagement &&
+      switch (_filter) {
+        '全部' || '画集' => true,
+        '轻小说' => _lightNovels.enabled,
+        _ => false,
+      };
+
+  MediaLibraryViewState get _mediaViewState =>
+      _mediaViewStates.putIfAbsent(_filter, MediaLibraryViewState.new);
+
+  bool get _singleBooks => _showsMediaLibrary
+      ? _canToggleMediaUnit && _mediaViewState.singleBooks
+      : _classicSingleBooks;
 
   bool get _showsMediaLibrary => _usesMediaLayout(_filter, _sectionManagement);
 
@@ -1398,10 +1416,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _sort = sort;
         _listSortRevision++;
       }
-      if (value == '欲读清单') _singleBooks = false;
+      if (value == '欲读清单') _classicSingleBooks = false;
       if (_storageShelf) {
         _fileSection = value;
-        _singleBooks = true;
+        _classicSingleBooks = true;
       }
     });
     if (value == '搜索') {
@@ -1421,16 +1439,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
     unawaited(_selectSection(_filter, management: !_sectionManagement));
   }
 
+  void _toggleBrowseUnit() {
+    setState(() {
+      if (_canToggleMediaUnit) {
+        final state = _mediaViewState;
+        state.singleBooks = !state.singleBooks;
+      } else {
+        _classicSingleBooks = !_classicSingleBooks;
+        _tableFilters = const [];
+      }
+    });
+    _noteLibraryAction('changeUnit');
+  }
+
   bool _isAssignedLightNovel(LibraryEntry entry) =>
       entry.document.format == DocumentFormat.epub &&
-      !PublicationSection.artbook.includes(entry) &&
+      !PublicationSection.isArtbookOrReference(entry) &&
       _lightNovels.isLightNovelSeries(entry.series.id);
 
   bool _isLightNovel(LibraryEntry entry) =>
       _lightNovels.enabled && _isAssignedLightNovel(entry);
-
-  bool _isComic(LibraryEntry entry) =>
-      !PublicationSection.artbook.includes(entry) && !_isLightNovel(entry);
 
   bool _sectionIsVisible(String section) => switch (section) {
     _privateSpaceSection => widget.privacy != null,
@@ -1451,17 +1479,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return entries.where(
       (entry) =>
           (preferences.showArtbookSection ||
-              !PublicationSection.artbook.includes(entry)) &&
+              !PublicationSection.isArtbookOrReference(entry)) &&
           (preferences.showLightNovelSection || !_isAssignedLightNovel(entry)),
     );
   }
 
   Iterable<LibraryEntry> _browseSectionEntries(
     String section,
-    Iterable<LibraryEntry> entries,
-  ) => switch (section) {
-    '全部' || '漫画' => _visibleLibraryEntries(entries).where(_isComic),
-    '画集' => entries.where(PublicationSection.artbook.includes),
+    Iterable<LibraryEntry> entries, {
+    bool includeRelatedReferences = false,
+  }) => switch (section) {
+    '全部' || '漫画' => _visibleLibraryEntries(entries).where(
+      (entry) =>
+          !_isLightNovel(entry) &&
+          !PublicationSection.artbook.includes(entry) &&
+          (includeRelatedReferences ||
+              !PublicationSection.reference.includes(entry)),
+    ),
+    '画集' => entries.where(PublicationSection.isArtbookOrReference),
     '轻小说' => entries.where(_isLightNovel),
     '所有作品' => _visibleLibraryEntries(entries),
     _ when section.startsWith('tag:') => _visibleLibraryEntries(entries),
@@ -1792,7 +1827,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
-                ? '返回媒体库浏览'
+                ? '返回浏览'
                 : novelShelf
                 ? '轻小说管理'
                 : '管理视图',
@@ -1800,13 +1835,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
             style: touch
                 ? LibraryPageTools.buttonStyle(context)
                 : LibraryWindowToolbar.buttonStyle(context),
-            icon: Icon(
-              _sectionManagement
-                  ? CupertinoIcons.rectangle_grid_2x2
-                  : novelShelf
-                  ? CupertinoIcons.square_stack
-                  : CupertinoIcons.list_bullet,
-              size: touch ? 22 : 17,
+            icon: CNSystemSymbol(
+              _sectionManagement ? 'photo.on.rectangle' : 'tablecells',
+              fallback: _sectionManagement
+                  ? CupertinoIcons.photo_on_rectangle
+                  : CupertinoIcons.table,
+              size: libraryBrowseSymbolSize(context),
             ),
           )
         : null;
@@ -1888,9 +1922,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
     late final browseCount = _singleBooks
         ? entries.length
         : visibleSeries.length;
+    final unitAction =
+        (browsePage || _canToggleMediaUnit) && batchSelection == null
+        ? LibraryUnitButton(
+            singleBooks: _singleBooks,
+            onPressed: _toggleBrowseUnit,
+          )
+        : null;
     final browseActions = browsePage
         ? LibraryBrowseActions(
             pageTools: pageTools,
+            unitAction: touch ? unitAction : null,
             title: pageTitle,
             count: browseCount,
             onDownloadQueue: _filter == '已下载' && widget.downloadQueue != null
@@ -1906,13 +1948,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 libraryQuickFilterCount(_quickFilters) + _tableFilters.length,
             onFilter: _openLibraryFilters,
             singleBooks: _singleBooks,
-            onToggleUnit: () {
-              setState(() {
-                _singleBooks = !_singleBooks;
-                _tableFilters = const [];
-              });
-              _noteLibraryAction('changeUnit');
-            },
             listView: _listView,
             sort: _sort,
             coverWidth: _coverWidth,
@@ -2067,13 +2102,83 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _ => null,
     };
 
+    late final singleBookView = SingleBookView(
+      showPublicationStatusOnCovers:
+          _appPreferences.value.showPublicationStatusOnCovers,
+      downloadAction: (entry) => _bookDownloadAction(context, entry, storage),
+      onSendToKindle: _kindleAvailable
+          ? (entry) => _sendToKindle(context, entry)
+          : null,
+      onReview: _reviewPublication,
+      onRemark: _remarkPublication,
+      onFolderSettings: _entryFolderSettings,
+      onRenameVolume: _renamePublication,
+      onEditEdition: _editEditionFromList,
+      onEditSeries: (entry) => _editSeriesFromList(
+        entry.series.id,
+        showPublicationStatus: entry.hasPublicationStatus,
+      ),
+      onEditFileMetadata: _catalog is SqliteLibraryCatalog
+          ? (entry) => _editEditorial(context, entry, startInMetadata: true)
+          : null,
+      onEditEditorial: _catalog is SqliteLibraryCatalog
+          ? (entry) => _editEditorial(context, entry)
+          : null,
+      loadFilePaths: _loadFilePaths,
+      onCropCover: _canCropCovers ? (entry) => _cropCover(entry) : null,
+      onResetCover: _resetBookCover,
+      batchSelection: batchSelection,
+      onToggleBatchItem: _toggleBatchItem,
+      openMetadataDocument: widget.openDocument,
+      loadMetadata: _bookMetadata.load,
+      wantToRead: wantToRead,
+      onToggleWantToRead: (entry) => _toggleWantToRead(entry.series.id),
+      downloaded: storage.downloaded,
+      imported: storage.imported,
+      onRemoveDownload: widget.offline == null ? null : _removeDownload,
+      onRemoveLocal: _localRemoval == null ? null : _removeLocal,
+      onPermanentlyDelete: _catalog is SqliteLibraryCatalog
+          ? _permanentlyDelete
+          : null,
+      remoteRelocationAction: _remoteRelocationAction,
+      entries: showsMedia ? const [] : entries,
+      listView: _listView,
+      visibleColumns: _appPreferences.value.visibleSingleBookColumns,
+      columnStyles: _appPreferences.value.singleBookColumnStyles,
+      columnWidths: _appPreferences.value.singleBookColumnWidths,
+      onColumnWidthsChanged: (widths) => _saveListColumnWidths(true, widths),
+      columnOrder: _appPreferences.value.singleBookColumnOrder,
+      previewWidth: _appPreferences.value.libraryPreviewWidth,
+      onPreviewWidthChanged: _saveListPreviewWidth,
+      tableKey: _singleBookTable,
+      tableFilters: _tableFilters,
+      onFilterColumn: _openLibraryFilters,
+      buildRelatedLinks: _buildListRelatedLinks,
+      buildLinkCell: (id) => _buildListRelatedLinks(id, inTable: true),
+      sortResetKey: _listSortRevision,
+      coverWidth: _coverWidth,
+      covers: _covers,
+      fileAvailability: _fileAvailability,
+      onRead: _openEntry,
+      onToggleRead: (entry) {
+        if (_toggleVolumeRead(context, entry)) {
+          setState(() {});
+        }
+      },
+      onShelves: _editBookShelves,
+      onDetails: (entry) => _showSeries(
+        _catalog.seriesSummaries.firstWhere(
+          (s) => s.series.id == entry.series.id,
+        ),
+        mediaScope: novelShelf ? '轻小说' : null,
+      ),
+    );
+
     MediaLibraryScreen buildMediaLibrary({
       MediaLibraryLayoutBuilder? desktopLayout,
     }) {
-      final viewState = _mediaViewStates.putIfAbsent(
-        _filter,
-        MediaLibraryViewState.new,
-      );
+      final singleBooks = _singleBooks;
+      final viewState = _mediaViewState;
       return MediaLibraryScreen(
         key: ValueKey(viewState),
         phone: phone,
@@ -2083,6 +2188,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         emptyState: mediaEmptyState(),
         showWantedCategory: _filter != '欲读清单',
         extraActions: [
+          if (touch) ?unitAction,
           ?managementAction,
           if (novelShelf && _lightNovels.enabled)
             IconButton(
@@ -2091,7 +2197,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
               style: touch
                   ? LibraryPageTools.buttonStyle(context)
                   : LibraryWindowToolbar.buttonStyle(context),
-              icon: Icon(CupertinoIcons.arrow_down_doc, size: touch ? 22 : 17),
+              icon: CNSystemSymbol(
+                'arrow.down.doc',
+                fallback: CupertinoIcons.arrow_down_doc,
+                size: libraryBrowseSymbolSize(context),
+              ),
             ),
         ],
         series: mediaSectionSeries,
@@ -2103,10 +2213,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
         personalRevision: _mediaPersonalRevision,
         preferences: _appPreferences.value,
         covers: _covers,
+        singleBooks: singleBooks,
+        bookEditionLabels: singleBooks && novelShelf
+            ? {
+                for (final summary in mediaSectionSeries)
+                  for (final entry in summary.documents)
+                    entry.document.id: lightNovelEditionLabel(
+                      _lightNovels.editionFor(entry.document.id),
+                    ),
+              }
+            : const {},
+        onShowBookMenu: singleBooks
+            ? (context, entry, position) =>
+                  singleBookView.showBookMenu(context, entry, position)
+            : null,
         onShowSeries: (summary) => _showSeries(
           summary,
           mediaScope: switch (_filter) {
-            '全部' => '漫画',
+            '全部' when !singleBooks => '漫画',
             '轻小说' => '轻小说',
             _ => null,
           },
@@ -2201,7 +2325,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : LibraryWindowToolbar(
                   title: pageTitle,
                   countLabel: mediaCount != null
-                      ? '$mediaCount 部作品'
+                      ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
                       : browsePage
                       ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
                       : null,
@@ -2215,6 +2339,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onSources: openSources,
                   onSearch: showsMedia || search != null ? null : _openSearch,
                   search: search,
+                  unitAction: unitAction,
                   destinations: destinations,
                   actions:
                       mediaActions ??
@@ -2576,118 +2701,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                                 ),
                                         )
                                 : _singleBooks
-                                ? SingleBookView(
-                                    showPublicationStatusOnCovers:
-                                        _appPreferences
-                                            .value
-                                            .showPublicationStatusOnCovers,
-                                    downloadAction: (entry) =>
-                                        _bookDownloadAction(
-                                          context,
-                                          entry,
-                                          storage,
-                                        ),
-                                    onSendToKindle: _kindleAvailable
-                                        ? (entry) =>
-                                              _sendToKindle(context, entry)
-                                        : null,
-                                    onReview: _reviewPublication,
-                                    onRemark: _remarkPublication,
-                                    onFolderSettings: _entryFolderSettings,
-                                    onRenameVolume: _renamePublication,
-                                    onEditEdition: _editEditionFromList,
-                                    onEditSeries: (entry) =>
-                                        _editSeriesFromList(
-                                          entry.series.id,
-                                          showPublicationStatus:
-                                              entry.hasPublicationStatus,
-                                        ),
-                                    onEditFileMetadata:
-                                        _catalog is SqliteLibraryCatalog
-                                        ? (entry) => _editEditorial(
-                                            context,
-                                            entry,
-                                            startInMetadata: true,
-                                          )
-                                        : null,
-                                    onEditEditorial:
-                                        _catalog is SqliteLibraryCatalog
-                                        ? (entry) =>
-                                              _editEditorial(context, entry)
-                                        : null,
-                                    loadFilePaths: _loadFilePaths,
-                                    onCropCover: _canCropCovers
-                                        ? (entry) => _cropCover(entry)
-                                        : null,
-                                    onResetCover: _resetBookCover,
-                                    batchSelection: batchSelection,
-                                    onToggleBatchItem: _toggleBatchItem,
-                                    openMetadataDocument: widget.openDocument,
-                                    loadMetadata: _bookMetadata.load,
-                                    wantToRead: wantToRead,
-                                    onToggleWantToRead: (entry) =>
-                                        _toggleWantToRead(entry.series.id),
-                                    downloaded: storage.downloaded,
-                                    imported: storage.imported,
-                                    onRemoveDownload: widget.offline == null
-                                        ? null
-                                        : _removeDownload,
-                                    onRemoveLocal: _localRemoval == null
-                                        ? null
-                                        : _removeLocal,
-                                    onPermanentlyDelete:
-                                        _catalog is SqliteLibraryCatalog
-                                        ? _permanentlyDelete
-                                        : null,
-                                    remoteRelocationAction:
-                                        _remoteRelocationAction,
-                                    entries: entries,
-                                    listView: _listView,
-                                    visibleColumns: _appPreferences
-                                        .value
-                                        .visibleSingleBookColumns,
-                                    columnStyles: _appPreferences
-                                        .value
-                                        .singleBookColumnStyles,
-                                    columnWidths: _appPreferences
-                                        .value
-                                        .singleBookColumnWidths,
-                                    onColumnWidthsChanged: (widths) =>
-                                        _saveListColumnWidths(true, widths),
-                                    columnOrder: _appPreferences
-                                        .value
-                                        .singleBookColumnOrder,
-                                    previewWidth: _appPreferences
-                                        .value
-                                        .libraryPreviewWidth,
-                                    onPreviewWidthChanged:
-                                        _saveListPreviewWidth,
-                                    tableKey: _singleBookTable,
-                                    tableFilters: _tableFilters,
-                                    onFilterColumn: _openLibraryFilters,
-                                    buildRelatedLinks: _buildListRelatedLinks,
-                                    buildLinkCell: (id) =>
-                                        _buildListRelatedLinks(
-                                          id,
-                                          inTable: true,
-                                        ),
-                                    sortResetKey: _listSortRevision,
-                                    coverWidth: _coverWidth,
-                                    covers: _covers,
-                                    fileAvailability: _fileAvailability,
-                                    onRead: _openEntry,
-                                    onToggleRead: (entry) {
-                                      if (_toggleVolumeRead(context, entry)) {
-                                        setState(() {});
-                                      }
-                                    },
-                                    onShelves: _editBookShelves,
-                                    onDetails: (entry) => _showSeries(
-                                      _catalog.seriesSummaries.firstWhere(
-                                        (s) => s.series.id == entry.series.id,
-                                      ),
-                                    ),
-                                  )
+                                ? singleBookView
                                 : _listView
                                 ? LibrarySeriesList(
                                     artbooks: artbookShelf,
@@ -2824,6 +2838,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }) {
     final allSelected =
         candidates.isNotEmpty && selected.length == candidates.length;
+    final iconSize = libraryBrowseSymbolSize(context);
     return Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -2856,7 +2871,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     _finishSelection();
                   }
                 },
-          icon: const Icon(CupertinoIcons.pencil, size: 18),
+          icon: CNSystemSymbol(
+            'pencil',
+            fallback: CupertinoIcons.pencil,
+            size: iconSize,
+          ),
         ),
         if (_canCropCovers)
           IconButton(
@@ -2869,7 +2888,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       _finishSelection();
                     }
                   },
-            icon: const Icon(CupertinoIcons.crop, size: 18),
+            icon: CNSystemSymbol(
+              'crop',
+              fallback: CupertinoIcons.crop,
+              size: iconSize,
+            ),
           ),
       ],
     );
@@ -3367,7 +3390,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ) {
     if (scope == null) return current;
     final entries = filterLibraryEntries(
-      _browseSectionEntries(scope, current.documents),
+      _browseSectionEntries(
+        scope,
+        current.documents,
+        includeRelatedReferences: true,
+      ),
       scope,
       downloaded: storage.downloaded,
       imported: storage.imported,

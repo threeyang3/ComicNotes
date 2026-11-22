@@ -44,14 +44,19 @@ class LibrarySidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final activeShelf = shelves
+        .where((shelf) => selected == 'shelf:${shelf.id.value}')
+        .firstOrNull;
     Widget item(
       String label,
+      String symbol,
       IconData icon,
       bool active,
       VoidCallback action,
     ) => CNSidebarItem(
       label: label,
       icon: icon,
+      symbol: symbol,
       selected: active,
       onTap: action,
       compact: iconsOnly,
@@ -72,6 +77,7 @@ class LibrarySidebar extends StatelessWidget {
                   children: [
                     item(
                       '主页',
+                      'house',
                       CupertinoIcons.house,
                       selected == '主页' || selected == '搜索',
                       () => onSelected('主页'),
@@ -79,6 +85,7 @@ class LibrarySidebar extends StatelessWidget {
                     const SizedBox(height: 8),
                     item(
                       '漫画',
+                      'book',
                       CupertinoIcons.book,
                       selected == '全部',
                       () => onSelected('全部'),
@@ -86,6 +93,7 @@ class LibrarySidebar extends StatelessWidget {
                     if (showArtbookSection)
                       item(
                         '画集',
+                        'photo.on.rectangle',
                         CupertinoIcons.photo_on_rectangle,
                         selected == '画集',
                         () => onSelected('画集'),
@@ -93,12 +101,14 @@ class LibrarySidebar extends StatelessWidget {
                     if (showLightNovelSection)
                       item(
                         '轻小说',
-                        CupertinoIcons.book_fill,
+                        'text.book.closed',
+                        Icons.book_outlined,
                         selected == '轻小说',
                         () => onSelected('轻小说'),
                       ),
                     item(
                       '欲读清单',
+                      'bookmark',
                       CupertinoIcons.bookmark,
                       selected == '欲读清单',
                       () => onSelected('欲读清单'),
@@ -106,18 +116,20 @@ class LibrarySidebar extends StatelessWidget {
                     const Divider(height: 16, indent: 8, endIndent: 8),
                     item(
                       '文件',
+                      'folder',
                       CupertinoIcons.folder,
                       selected == '已下载' || selected == '本地导入',
                       () => onSelected('文件'),
                     ),
                     item(
                       '笔记',
+                      'note.text',
                       CupertinoIcons.doc_text,
                       selected == '笔记',
                       () => onSelected('笔记'),
                     ),
                     const Divider(height: 20, indent: 8, endIndent: 8),
-                    _shelvesHeading(context),
+                    _shelvesHeading(context, activeShelf),
                     if (shelvesExpanded)
                       for (final shelf in shelves) _shelfItem(context, shelf),
                   ],
@@ -127,6 +139,7 @@ class LibrarySidebar extends StatelessWidget {
           ),
           item(
             '设置',
+            'gearshape',
             CupertinoIcons.gear,
             selected == '设置',
             () => onSelected('设置'),
@@ -136,9 +149,10 @@ class LibrarySidebar extends StatelessWidget {
     );
   }
 
-  Widget _shelvesHeading(BuildContext context) {
+  Widget _shelvesHeading(BuildContext context, Shelf? activeShelf) {
     final palette = CNPalette.of(context);
-    final height = CNTheme.usesTouchLayout(context) ? 44.0 : 30.0;
+    final touch = CNTheme.usesTouchLayout(context);
+    final height = touch ? 44.0 : 30.0;
     final active = !shelvesExpanded && selected.startsWith('shelf:');
     final toggle = Semantics(
       expanded: shelvesExpanded,
@@ -158,7 +172,11 @@ class LibrarySidebar extends StatelessWidget {
         child: iconsOnly
             ? const Tooltip(
                 message: '我的书架',
-                child: Icon(CupertinoIcons.square_stack, size: 17),
+                child: CNSystemSymbol(
+                  'square.stack',
+                  fallback: CupertinoIcons.square_stack,
+                  size: 20,
+                ),
               )
             : Row(
                 spacing: 5,
@@ -184,7 +202,7 @@ class LibrarySidebar extends StatelessWidget {
               ),
       ),
     );
-    return Builder(
+    final heading = Builder(
       builder: (context) {
         Future<void> openMenu([Offset? position]) async {
           final anchor = context.findRenderObject();
@@ -218,60 +236,115 @@ class LibrarySidebar extends StatelessWidget {
         );
       },
     );
+    if (activeShelf == null) return heading;
+
+    final menuSize = Size.square(touch ? 44 : 28);
+    final manage = CNPopupMenuButton<_ShelfRailAction>(
+      tooltip: '管理书架',
+      icon: const CNSystemSymbol(
+        'ellipsis',
+        fallback: CupertinoIcons.ellipsis,
+        size: 18,
+      ),
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: menuSize,
+        minimumSize: menuSize,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: palette.textSecondary,
+      ),
+      itemBuilder: (context) => [
+        PopupMenuItem<_ShelfRailAction>(
+          enabled: false,
+          height: 28,
+          child: Text(
+            activeShelf.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ..._shelfMenuItems(context, activeShelf),
+      ],
+      onSelected: (action) => _runShelfAction(activeShelf, action),
+    );
+    if (iconsOnly) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          heading,
+          Center(child: manage),
+          const SizedBox(height: 3),
+        ],
+      );
+    }
+    return Row(
+      children: [
+        Expanded(child: heading),
+        manage,
+      ],
+    );
+  }
+
+  List<PopupMenuEntry<_ShelfRailAction>> _shelfMenuItems(
+    BuildContext context,
+    Shelf shelf,
+  ) => [
+    libraryContextMenuItem(
+      value: _ShelfRailAction.rename,
+      icon: CupertinoIcons.pencil,
+      label: '重命名书架',
+    ),
+    libraryContextMenuItem(
+      value: _ShelfRailAction.changeIcon,
+      icon: CupertinoIcons.paintbrush,
+      label: '更换书架图标…',
+    ),
+    libraryContextMenuItem(
+      value: _ShelfRailAction.moveUp,
+      enabled: shelves.first.id != shelf.id,
+      icon: CupertinoIcons.arrow_up,
+      label: '上移',
+    ),
+    libraryContextMenuItem(
+      value: _ShelfRailAction.moveDown,
+      enabled: shelves.last.id != shelf.id,
+      icon: CupertinoIcons.arrow_down,
+      label: '下移',
+    ),
+    const PopupMenuDivider(),
+    libraryContextMenuItem(
+      value: _ShelfRailAction.delete,
+      icon: CupertinoIcons.trash,
+      label: '删除书架',
+      foregroundColor: Theme.of(context).colorScheme.error,
+    ),
+  ];
+
+  void _runShelfAction(Shelf shelf, _ShelfRailAction action) {
+    switch (action) {
+      case _ShelfRailAction.rename:
+        onRenameShelf(shelf);
+      case _ShelfRailAction.changeIcon:
+        onChangeShelfIcon(shelf);
+      case _ShelfRailAction.moveUp:
+        onMoveShelf(shelf, -1);
+      case _ShelfRailAction.moveDown:
+        onMoveShelf(shelf, 1);
+      case _ShelfRailAction.delete:
+        onDeleteShelf(shelf);
+    }
   }
 
   Widget _shelfItem(BuildContext context, Shelf shelf) {
     final section = 'shelf:${shelf.id.value}';
-    final active = selected == section;
-    List<PopupMenuEntry<_ShelfRailAction>> menuItems() => [
-      libraryContextMenuItem(
-        value: _ShelfRailAction.rename,
-        icon: CupertinoIcons.pencil,
-        label: '重命名书架',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.changeIcon,
-        icon: CupertinoIcons.paintbrush,
-        label: '更换书架图标…',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.moveUp,
-        enabled: shelves.first.id != shelf.id,
-        icon: CupertinoIcons.arrow_up,
-        label: '上移',
-      ),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.moveDown,
-        enabled: shelves.last.id != shelf.id,
-        icon: CupertinoIcons.arrow_down,
-        label: '下移',
-      ),
-      const PopupMenuDivider(),
-      libraryContextMenuItem(
-        value: _ShelfRailAction.delete,
-        icon: CupertinoIcons.trash,
-        label: '删除书架',
-        foregroundColor: Theme.of(context).colorScheme.error,
-      ),
-    ];
-    void run(_ShelfRailAction action) {
-      switch (action) {
-        case _ShelfRailAction.rename:
-          onRenameShelf(shelf);
-        case _ShelfRailAction.changeIcon:
-          onChangeShelfIcon(shelf);
-        case _ShelfRailAction.moveUp:
-          onMoveShelf(shelf, -1);
-        case _ShelfRailAction.moveDown:
-          onMoveShelf(shelf, 1);
-        case _ShelfRailAction.delete:
-          onDeleteShelf(shelf);
-      }
-    }
-
+    final glyph = shelfIcons[shelf.id.value] ?? ShelfGlyph.list;
     Future<void> showMenuAt(Offset point) async {
-      final action = await showLibraryContextMenu(context, point, menuItems());
-      if (context.mounted && action != null) run(action);
+      final action = await showLibraryContextMenu(
+        context,
+        point,
+        _shelfMenuItems(context, shelf),
+      );
+      if (context.mounted && action != null) _runShelfAction(shelf, action);
     }
 
     return GestureDetector(
@@ -279,24 +352,11 @@ class LibrarySidebar extends StatelessWidget {
       onLongPressStart: (details) => showMenuAt(details.globalPosition),
       child: CNSidebarItem(
         label: shelf.title,
-        icon: (shelfIcons[shelf.id.value] ?? ShelfGlyph.list).icon,
-        selected: active,
+        icon: glyph.icon,
+        symbol: glyph.symbol,
+        selected: selected == section,
         onTap: () => onSelected(section),
         compact: iconsOnly,
-        trailing: active
-            ? CNPopupMenuButton<_ShelfRailAction>(
-                tooltip: '管理书架',
-                icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 14),
-                padding: EdgeInsets.zero,
-                style: IconButton.styleFrom(
-                  fixedSize: const Size.square(28),
-                  minimumSize: const Size.square(28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                itemBuilder: (_) => menuItems(),
-                onSelected: run,
-              )
-            : null,
       ),
     );
   }

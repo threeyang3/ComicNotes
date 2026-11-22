@@ -95,7 +95,7 @@ class EpubReaderScreen extends StatefulWidget {
 }
 
 enum _EpubPanel {
-  contents('目录', CupertinoIcons.list_bullet, 'list.bullet'),
+  contents('目录', CupertinoIcons.list_number, 'list.number'),
   bookmarks('书签', CupertinoIcons.bookmark, 'bookmark'),
   notes('文字笔记', CupertinoIcons.pencil_ellipsis_rectangle, 'note.text'),
   settings('文字与排版', CupertinoIcons.textformat_size, 'textformat.size');
@@ -497,9 +497,11 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     style: style,
     isSelected: _panel == panel,
     onPressed: _busy ? null : () => _togglePanel(panel),
-    icon: phone
-        ? CNSystemSymbol(panel.symbol, fallback: panel.icon, size: 17)
-        : Icon(panel.icon, size: panel == _EpubPanel.settings ? 20 : 19),
+    icon: CNSystemSymbol(
+      panel.symbol,
+      fallback: panel.icon,
+      size: phone ? 22 : 20,
+    ),
   );
 
   Widget _phoneMenu() => CNPopupMenuButton<VoidCallback>(
@@ -507,7 +509,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     icon: const CNSystemSymbol(
       'ellipsis',
       fallback: CupertinoIcons.ellipsis,
-      size: 17,
+      size: 20,
     ),
     padding: EdgeInsets.zero,
     enabled: !_busy,
@@ -584,7 +586,11 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           tooltip: '选择卷册',
           style: style,
           onPressed: _busy ? null : () => _switchVolume(widget.onChooseVolume),
-          icon: const Icon(CupertinoIcons.square_stack, size: 19),
+          icon: const CNSystemSymbol(
+            'square.stack',
+            fallback: CupertinoIcons.square_stack,
+            size: 20,
+          ),
         ),
     ];
     final title = Text(
@@ -676,17 +682,15 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     );
   }
 
-  Widget _pageArrow({required bool phone, required bool pointsRight}) {
+  Widget _pageArrow({required bool pointsRight}) {
     final glyph = pointsRight
         ? CupertinoIcons.chevron_right
         : CupertinoIcons.chevron_left;
-    return phone
-        ? CNSystemSymbol(
-            pointsRight ? 'chevron.right' : 'chevron.left',
-            fallback: glyph,
-            size: 15,
-          )
-        : Icon(glyph, size: 18);
+    return CNSystemSymbol(
+      pointsRight ? 'chevron.right' : 'chevron.left',
+      fallback: glyph,
+      size: 20,
+    );
   }
 
   Widget _footer({required bool phone}) {
@@ -714,7 +718,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
           ? null
           : () => _turn(false),
       style: style,
-      icon: _pageArrow(phone: phone, pointsRight: rightToLeft),
+      icon: _pageArrow(pointsRight: rightToLeft),
     );
     final next = location?.atEnd == true && widget.onNextVolume != null
         ? TextButton(
@@ -727,7 +731,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
                 ? null
                 : () => _turn(true),
             style: style,
-            icon: _pageArrow(phone: phone, pointsRight: !rightToLeft),
+            icon: _pageArrow(pointsRight: !rightToLeft),
           );
     final controls = Row(
       children: [

@@ -802,14 +802,22 @@ class NotesGalleryState extends State<NotesGallery> {
                     children: [
                       IconButton(
                         tooltip: '回到漫画',
-                        icon: const Icon(CupertinoIcons.book, size: 17),
+                        icon: const CNSystemSymbol(
+                          'book',
+                          fallback: CupertinoIcons.book,
+                          size: 19,
+                        ),
                         onPressed: !item.sourceAvailable || _trash
                             ? null
                             : () => _readDetail(refresh),
                       ),
                       IconButton(
                         tooltip: '复制图片',
-                        icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+                        icon: const CNSystemSymbol(
+                          'doc.on.doc',
+                          fallback: CupertinoIcons.doc_on_doc,
+                          size: 19,
+                        ),
                         onPressed:
                             !NoteImageClipboard.supported ||
                                 item.note.kind == AnnotationKind.bookmark ||
@@ -820,7 +828,11 @@ class NotesGalleryState extends State<NotesGallery> {
                       CNPopupMenuButton<_NoteDetailAction>(
                         tooltip: '更多笔记操作',
                         style: actionStyle,
-                        icon: const Icon(CupertinoIcons.ellipsis, size: 17),
+                        icon: const CNSystemSymbol(
+                          'ellipsis',
+                          fallback: CupertinoIcons.ellipsis,
+                          size: 19,
+                        ),
                         onSelected: (action) async {
                           switch (action) {
                             case _NoteDetailAction.copyText:
@@ -868,7 +880,11 @@ class NotesGalleryState extends State<NotesGallery> {
                       ),
                       IconButton(
                         tooltip: _reviewing ? '返回列表' : '关闭详情',
-                        icon: const Icon(CupertinoIcons.xmark, size: 15),
+                        icon: const CNSystemSymbol(
+                          'xmark',
+                          fallback: CupertinoIcons.xmark,
+                          size: 16,
+                        ),
                         onPressed: closeWithGuard,
                       ),
                     ],
@@ -3040,13 +3056,11 @@ class NotesGalleryState extends State<NotesGallery> {
           !_trash && !_exporting && !_maintaining && !_publishing && count > 0,
       icon: inSelection
           ? null
-          : widget.phone
-          ? const CNSystemSymbol(
+          : CNSystemSymbol(
               'square.and.arrow.up',
               fallback: CupertinoIcons.square_arrow_up,
-              size: 22,
-            )
-          : const Icon(CupertinoIcons.square_arrow_up, size: 17),
+              size: CNTheme.usesTouchLayout(context) ? 22 : 19,
+            ),
       onSelected: _export,
       itemBuilder: (_) => [
         if (!compactSheet)
@@ -3088,6 +3102,7 @@ class NotesGalleryState extends State<NotesGallery> {
     required ButtonStyle style,
   }) {
     final palette = CNPalette.of(context);
+    final iconSize = CNTheme.usesTouchLayout(context) ? 22.0 : 19.0;
     return [
       if (!_selectionMode)
         IconButton(
@@ -3095,13 +3110,11 @@ class NotesGalleryState extends State<NotesGallery> {
           tooltip: '选择笔记',
           style: style,
           onPressed: _beginSelection,
-          icon: widget.phone
-              ? const CNSystemSymbol(
-                  'checkmark.circle',
-                  fallback: CupertinoIcons.checkmark_circle,
-                  size: 22,
-                )
-              : const Icon(CupertinoIcons.checkmark_circle, size: 17),
+          icon: CNSystemSymbol(
+            'checklist',
+            fallback: Icons.checklist_rounded,
+            size: iconSize,
+          ),
         ),
       IconButton(
         key: const ValueKey('notes-view-menu'),
@@ -3124,17 +3137,16 @@ class NotesGalleryState extends State<NotesGallery> {
             ? () => setState(() => _wideFiltersOpen = !_wideFiltersOpen)
             : _showFilters,
         isSelected: wideFilters && _wideFiltersOpen,
-        icon: widget.phone
-            ? const CNSystemSymbol(
-                'slider.horizontal.3',
-                fallback: CupertinoIcons.slider_horizontal_3,
-                size: 22,
-              )
-            : const Icon(CupertinoIcons.slider_horizontal_3, size: 17),
-        selectedIcon: Icon(
-          CupertinoIcons.slider_horizontal_3,
+        icon: CNSystemSymbol(
+          'line.3.horizontal.decrease',
+          fallback: CupertinoIcons.line_horizontal_3_decrease,
+          size: iconSize,
+        ),
+        selectedIcon: CNSystemSymbol(
+          'line.3.horizontal.decrease',
+          fallback: CupertinoIcons.line_horizontal_3_decrease,
           color: palette.accent,
-          size: 17,
+          size: iconSize,
         ),
       ),
       if (widget.pageTools == null && !widget.phone)
@@ -3148,31 +3160,22 @@ class NotesGalleryState extends State<NotesGallery> {
         tooltip: _trash ? '返回笔记' : '回收站',
         style: style,
         onPressed: _toggleTrash,
-        icon: widget.phone
-            ? CNSystemSymbol(
-                _trash ? 'chevron.left' : 'trash',
-                fallback: _trash
-                    ? CupertinoIcons.arrow_left
-                    : CupertinoIcons.trash,
-                size: 22,
-              )
-            : Icon(
-                _trash ? CupertinoIcons.arrow_left : CupertinoIcons.trash,
-                size: 17,
-              ),
+        icon: CNSystemSymbol(
+          _trash ? 'chevron.left' : 'trash',
+          fallback: _trash ? CupertinoIcons.chevron_left : CupertinoIcons.trash,
+          size: iconSize,
+        ),
       ),
       if (!_trash && !_selectionMode) _exportMenu(style: style),
       CNPopupMenuButton<_Maintenance>(
         tooltip: _trash ? '回收站管理' : '笔记管理',
         style: style,
         enabled: !_maintaining && !_exporting,
-        icon: widget.phone
-            ? const CNSystemSymbol(
-                'ellipsis',
-                fallback: CupertinoIcons.ellipsis,
-                size: 22,
-              )
-            : const Icon(CupertinoIcons.ellipsis, size: 17),
+        icon: CNSystemSymbol(
+          'ellipsis',
+          fallback: CupertinoIcons.ellipsis,
+          size: iconSize,
+        ),
         onSelected: _maintain,
         itemBuilder: (_) => _trash
             ? const [

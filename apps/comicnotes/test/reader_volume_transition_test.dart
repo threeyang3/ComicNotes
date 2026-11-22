@@ -515,13 +515,20 @@ void main() {
     testWidgets('macOS fullscreen follows the reading route '
         '(system exit: $exitsWithSystemButton)', (tester) async {
       const channel = MethodChannel('comicnotes/reader-window');
+      const presentation = MethodChannel('comicnotes/reader-presentation');
       final messenger = tester.binding.defaultBinaryMessenger;
       final methods = <String>[];
+      final presentationChanges = <MethodCall>[];
       messenger.setMockMethodCallHandler(channel, (call) async {
         methods.add(call.method);
         return true;
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      messenger.setMockMethodCallHandler(presentation, (call) async {
+        presentationChanges.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(presentation, null));
 
       final first = _VolumeDocument('first', 1);
       final second = _VolumeDocument('second', 2);
@@ -535,6 +542,9 @@ void main() {
       await _waitForDocument(tester, second);
       expect(first.closes, 1);
       expect(methods, ['enterFullscreen']);
+      final start = presentationChanges.single;
+      expect(start.method, 'setActive');
+      expect(start.arguments, {'owner': isA<int>(), 'active': true});
 
       if (exitsWithSystemButton) {
         await messenger.handlePlatformMessage(
@@ -552,6 +562,12 @@ void main() {
         'enterFullscreen',
         if (!exitsWithSystemButton) 'exitFullscreen',
       ]);
+      expect(presentationChanges, hasLength(2));
+      expect(presentationChanges.last.method, 'setActive');
+      expect(presentationChanges.last.arguments, {
+        'owner': start.arguments['owner'],
+        'active': false,
+      });
     }, variant: const TargetPlatformVariant({TargetPlatform.macOS}));
   }
 

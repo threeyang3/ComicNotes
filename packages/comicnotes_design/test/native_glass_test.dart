@@ -231,7 +231,11 @@ void main() {
                   IconButton(
                     tooltip: '整页笔记',
                     onPressed: () {},
-                    icon: const Icon(CupertinoIcons.doc_text),
+                    icon: const CNSystemSymbol(
+                      'note.text',
+                      fallback: CupertinoIcons.doc_text,
+                      size: 20,
+                    ),
                   ),
                   IconButton(
                     tooltip: '沉浸阅读',
@@ -268,13 +272,15 @@ void main() {
         [
           'viewfinder',
           'photo.on.rectangle',
-          'doc.text',
+          'note.text',
           'eye',
           'checklist',
           'xmark',
           'square.stack',
         ],
       );
+      expect(items[2]['fallbackSymbol'], 'doc.text');
+      expect(items[2]['symbolSize'], 20);
       expect(items[5]['selected'], isTrue);
       expect(items[6]['enabled'], isFalse);
       view.onPlatformViewCreated!(123);

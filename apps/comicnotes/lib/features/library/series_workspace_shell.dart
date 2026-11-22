@@ -5,13 +5,18 @@ import 'package:flutter/cupertino.dart' show CupertinoSlidingSegmentedControl;
 import 'package:flutter/material.dart';
 
 enum SeriesWorkspacePage {
-  reading('阅读首页', '阅读', CupertinoIcons.book),
-  resources('卷册与资源', '资源', CupertinoIcons.square_stack_3d_up),
-  metadata('作品资料', '资料', CupertinoIcons.info_circle),
-  activity('笔记与记录', '笔记', CupertinoIcons.doc_text);
+  reading('阅读首页', '阅读', 'book', CupertinoIcons.book),
+  resources('卷册与资源', '资源', 'books.vertical', CupertinoIcons.square_stack_3d_up),
+  metadata('作品资料', '资料', 'info.circle', CupertinoIcons.info_circle),
+  activity('笔记与记录', '笔记', 'note.text', CupertinoIcons.doc_text);
 
-  const SeriesWorkspacePage(this.label, this.shortLabel, this.icon);
-  final String label, shortLabel;
+  const SeriesWorkspacePage(
+    this.label,
+    this.shortLabel,
+    this.symbol,
+    this.icon,
+  );
+  final String label, shortLabel, symbol;
   final IconData icon;
 }
 
@@ -120,6 +125,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
         key: ValueKey('series-workspace-page-${page.name}'),
         label: page.label,
         icon: page.icon,
+        symbol: page.symbol,
         compact: compact,
         selected: _selected == page,
         onTap: () => _select(page),
@@ -141,7 +147,11 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
         minimumSize: Size.square(touch ? 44 : 32),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
-      icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
+      icon: const CNSystemSymbol(
+        'sidebar.left',
+        fallback: CupertinoIcons.sidebar_left,
+        size: 20,
+      ),
     );
     final horizontalInset = _collapsed ? CNSpace.xxs : CNSpace.sm;
     final contents = ListView(

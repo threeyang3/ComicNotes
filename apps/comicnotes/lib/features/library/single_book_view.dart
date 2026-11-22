@@ -112,9 +112,6 @@ class SingleBookView extends StatelessWidget {
   final ValueChanged<Object>? onToggleBatchItem;
   final bool showPublicationStatusOnCovers;
 
-  String _title(LibraryEntry entry) =>
-      volumeDisplayName(entry, includeSeries: true, includeVolumeTitle: true);
-
   bool _unavailable(LibraryEntry entry) =>
       fileAvailability(entry) != LibraryFileAvailability.readable;
 
@@ -206,7 +203,7 @@ class SingleBookView extends StatelessWidget {
             ),
           ),
         ),
-        title: _title(entry),
+        title: singleBookDisplayName(entry),
         originalTitle: switch (entry.series.originalTitle?.trim()) {
           final title?
               when title.isNotEmpty && title != entry.series.title.trim() =>
@@ -267,7 +264,7 @@ class SingleBookView extends StatelessWidget {
         itemId: (entry) => entry.document.id,
         batchSelection: batchSelection,
         onToggleBatchItem: onToggleBatchItem,
-        title: _title,
+        title: singleBookDisplayName,
         visibleColumns: visibleColumns,
         columnStyles: columnStyles,
         columnWidths: columnWidths,
@@ -336,7 +333,7 @@ class SingleBookView extends StatelessWidget {
           ),
         ],
         menu: _menu,
-        onContextMenu: _showContextMenu,
+        onContextMenu: showBookMenu,
         preview: (entry) => _preview(context, entry),
         onOpen: onRead,
         onEditMetadata: _canEditMetadata
@@ -359,12 +356,10 @@ class SingleBookView extends StatelessWidget {
         key: ValueKey(entry.document.id),
         behavior: HitTestBehavior.opaque,
         onSecondaryTapDown: selected == null
-            ? (details) =>
-                  _showContextMenu(context, entry, details.globalPosition)
+            ? (details) => showBookMenu(context, entry, details.globalPosition)
             : null,
         onLongPressStart: selected == null
-            ? (details) =>
-                  _showContextMenu(context, entry, details.globalPosition)
+            ? (details) => showBookMenu(context, entry, details.globalPosition)
             : null,
         child: Semantics(
           checked: selected,
@@ -379,12 +374,12 @@ class SingleBookView extends StatelessWidget {
                   cache: covers,
                 ),
                 entry.series.publicationStatus,
-                showStatus:
-                    showPublicationStatusOnCovers && entry.hasPublicationStatus,
+                coverEntry: entry,
+                showStatus: showPublicationStatusOnCovers,
               ),
               selected,
             ),
-            title: _title(entry),
+            title: singleBookDisplayName(entry),
             subtitle: subtitle,
             metadata: editionTags.isEmpty
                 ? null
@@ -429,7 +424,7 @@ class SingleBookView extends StatelessWidget {
     ),
   );
 
-  Future<void> _showContextMenu(
+  Future<void> showBookMenu(
     BuildContext context,
     LibraryEntry entry,
     Offset point,
