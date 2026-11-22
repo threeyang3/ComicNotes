@@ -22,6 +22,14 @@ const _iPadFileOpeningHelp = SettingsItem(
   detail: '在“文件”中打开漫画，或从漫笺导入文件及文件夹。',
   button: '查看方法…',
 );
+const _iPhoneFileOpeningHelp = SettingsItem(
+  'fileAssociations',
+  '在 iPhone 上打开漫画',
+  'doc',
+  SettingsControl.action,
+  detail: '从“文件”打开漫画，或用书库的导入菜单添加文件。',
+  button: '查看方法…',
+);
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({
@@ -30,6 +38,7 @@ class SettingsPage extends StatefulWidget {
     required this.readerPreferences,
     this.pageTools,
     this.showHeading = true,
+    this.phone = false,
     this.onAccounts,
     this.onBangumi,
     this.onDeepLSettings,
@@ -42,6 +51,7 @@ class SettingsPage extends StatefulWidget {
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onPrivacySpace,
     this.onLibraryFolders,
     this.onLightNovelModule,
     this.onFileAssociations,
@@ -52,18 +62,20 @@ class SettingsPage extends StatefulWidget {
     this.onGuideWebsite,
     this.readStatuses,
     this.statusChanges,
-    this.initialCategory = SettingsCategory.general,
+    this.initialCategory,
   });
   final AppPreferencesStore appPreferences;
   final ReaderPreferencesStore readerPreferences;
   final LibraryPageToolsBuilder? pageTools;
   final bool showHeading;
+  final bool phone;
   final VoidCallback? onAccounts, onBangumi, onBackup, onNotes;
   final VoidCallback? onBaiduUpload,
       onNutstoreSync,
       onNutstoreSyncNow,
       onAgentSettings,
-      onLocalStorage;
+      onLocalStorage,
+      onPrivacySpace;
   final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
@@ -72,19 +84,15 @@ class SettingsPage extends StatefulWidget {
   final VoidCallback? onThirdPartyLicenses, onUserGuide, onGuideWebsite;
   final ReadSettingsStatuses? readStatuses;
   final Listenable? statusChanges;
-  final SettingsCategory initialCategory;
+  final SettingsCategory? initialCategory;
   @override
   State<SettingsPage> createState() => _SettingsPageState();
 }
 
 class _SettingsPageState extends State<SettingsPage>
     with SingleTickerProviderStateMixin {
-  late final TabController _tabs = TabController(
-    length: SettingsCategory.values.length,
-    initialIndex: widget.initialCategory.index,
-    animationDuration: Duration.zero,
-    vsync: this,
-  );
+  late final TabController _tabs;
+  late SettingsCategory? _phoneCategory = widget.initialCategory;
   final _search = TextEditingController();
   String? _error;
   double? _brightnessDraft;
@@ -103,6 +111,7 @@ class _SettingsPageState extends State<SettingsPage>
     'nutstoreSyncNow': widget.onNutstoreSyncNow,
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
+    'privacySpace': widget.onPrivacySpace,
     'libraryFolders': widget.onLibraryFolders,
     'lightNovelModule': widget.onLightNovelModule,
     'fileAssociations': widget.onFileAssociations,
@@ -114,10 +123,26 @@ class _SettingsPageState extends State<SettingsPage>
   };
 
   @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(
+      length: SettingsCategory.values.length,
+      initialIndex: (widget.initialCategory ?? SettingsCategory.general).index,
+      animationDuration: Duration.zero,
+      vsync: this,
+    );
+  }
+
+  @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialCategory != widget.initialCategory) {
-      _tabs.index = widget.initialCategory.index;
+      if (widget.phone) {
+        _phoneCategory = widget.initialCategory;
+      } else {
+        _tabs.index =
+            (widget.initialCategory ?? SettingsCategory.general).index;
+      }
       _search.clear();
     }
   }
@@ -146,14 +171,16 @@ class _SettingsPageState extends State<SettingsPage>
     listenable: Listenable.merge([
       widget.appPreferences,
       widget.readerPreferences,
-      _tabs,
+      if (!widget.phone) _tabs,
       ?widget.statusChanges,
     ]),
     builder: (context, _) => LayoutBuilder(
       builder: (context, bounds) {
         final compact = bounds.maxWidth < 560;
         final query = _search.text.trim().toLowerCase();
-        final category = SettingsCategory.values[_tabs.index];
+        final category = widget.phone
+            ? _phoneCategory
+            : SettingsCategory.values[_tabs.index];
         final platform = Theme.of(context).platform;
         final touch = CNTheme.usesTouchLayout(context);
         final statuses =
@@ -163,13 +190,9 @@ class _SettingsPageState extends State<SettingsPage>
         for (final section in settingsSections) {
           if (query.isEmpty && section.category != category) continue;
           final description = _sectionDescription(section, touch: touch);
-          final platformItems = platform == TargetPlatform.iOS
-              ? section.items.map(
-                  (item) => item.id == _iPadFileOpeningHelp.id
-                      ? _iPadFileOpeningHelp
-                      : item,
-                )
-              : section.items;
+          final platformItems = section.items
+              .map((item) => _platformItem(item, platform))
+              .nonNulls;
           final items = platformItems.where((item) {
             if (!item.available ||
                 (item.id == 'liquidGlass' &&
@@ -202,6 +225,14 @@ class _SettingsPageState extends State<SettingsPage>
             visible.add((section, items));
           }
         }
+        if (widget.phone) {
+          return _phonePage(
+            category: category,
+            searching: query.isNotEmpty,
+            visible: visible,
+            statuses: statuses,
+          );
+        }
         final heading = Text(
           '设置',
           style: touch
@@ -230,13 +261,7 @@ class _SettingsPageState extends State<SettingsPage>
                     ),
                   ],
                   SizedBox(height: touch ? 10 : 14),
-                  SettingsSearchField(
-                    controller: _search,
-                    fieldKey: const ValueKey('settings-search'),
-                    onChanged: (_) => setState(() {}),
-                    hint: '搜索设置',
-                    clearLabel: '清除设置搜索',
-                  ),
+                  _searchField(),
                   SizedBox(height: touch ? 6 : 10),
                   TabBar(
                     controller: _tabs,
@@ -286,7 +311,7 @@ class _SettingsPageState extends State<SettingsPage>
                   Expanded(
                     child: SingleChildScrollView(
                       key: PageStorageKey(
-                        'settings-${query.isEmpty ? category.name : 'search'}',
+                        'settings-${query.isEmpty ? category!.name : 'search'}',
                       ),
                       padding: EdgeInsets.symmetric(vertical: touch ? 12 : 16),
                       child: Column(
@@ -318,8 +343,312 @@ class _SettingsPageState extends State<SettingsPage>
     ),
   );
 
+  Widget _searchField() => SettingsSearchField(
+    controller: _search,
+    fieldKey: const ValueKey('settings-search'),
+    onChanged: (_) => setState(() {}),
+    hint: '搜索设置',
+    clearLabel: '清除设置搜索',
+  );
+
+  void _openPhoneCategory(SettingsCategory? category) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _search.clear();
+      _phoneCategory = category;
+      _error = null;
+    });
+  }
+
+  Widget _phonePage({
+    required SettingsCategory? category,
+    required bool searching,
+    required List<(SettingsSection, List<SettingsItem>)> visible,
+    required Map<String, List<SettingsStatus>> statuses,
+  }) {
+    final palette = CNPalette.of(context);
+    return ColoredBox(
+      color: palette.sidebar,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (category != null)
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  start: 20,
+                  top: 6,
+                  bottom: 10,
+                ),
+                child: CNGlassCapsule(
+                  child: TextButton.icon(
+                    key: const ValueKey('phone-settings-back'),
+                    onPressed: () => _openPhoneCategory(null),
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.textPrimary,
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      shape: const StadiumBorder(),
+                    ),
+                    icon: CNSystemSymbol(
+                      'chevron.left',
+                      fallback: CupertinoIcons.chevron_left,
+                      size: 16,
+                    ),
+                    label: const Text('设置'),
+                  ),
+                ),
+              ),
+            ),
+          Expanded(
+            child: SingleChildScrollView(
+              key: PageStorageKey('phone-settings-${category?.name ?? 'menu'}'),
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: EdgeInsets.fromLTRB(
+                20,
+                category == null ? 10 : 0,
+                20,
+                24,
+              ),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 620),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (widget.showHeading)
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            category == null
+                                ? '设置'
+                                : settingsCategoryLabel(category),
+                            style: Theme.of(context).textTheme.headlineLarge
+                                ?.copyWith(
+                                  fontSize: 34,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.2,
+                                ),
+                          ),
+                        ),
+                      if (category == null) ...[
+                        const SizedBox(height: 12),
+                        _searchField(),
+                      ],
+                      const SizedBox(height: 16),
+                      if (_error case final error?)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Text(
+                            error,
+                            key: const ValueKey('settings-error'),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        ),
+                      if (category == null && !searching)
+                        ..._phoneCategoryGroups(palette)
+                      else ...[
+                        if (visible.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text('没有匹配的设置。'),
+                          ),
+                        for (final (section, items) in visible)
+                          _section(
+                            section,
+                            items,
+                            statuses,
+                            searching: searching,
+                            touch: true,
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _phoneGroup(CNPalette palette, Widget child) => Material(
+    color: palette.surfaceElevated,
+    borderRadius: BorderRadius.circular(18),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
+  Widget _phoneDivider(CNPalette palette, {double start = 16}) => Divider(
+    height: .5,
+    thickness: .5,
+    indent: start,
+    endIndent: 16,
+    color: palette.separator,
+  );
+
+  Widget _phoneChevron(CNPalette palette) => CNSystemSymbol(
+    'chevron.right',
+    fallback: CupertinoIcons.chevron_right,
+    size: 13,
+    color: palette.textTertiary,
+  );
+
+  List<Widget> _phoneCategoryGroups(CNPalette palette) => [
+    for (final group in const [
+      [SettingsCategory.general, SettingsCategory.reading],
+      [SettingsCategory.accounts, SettingsCategory.data],
+      [SettingsCategory.shortcuts, SettingsCategory.help],
+    ])
+      Padding(
+        padding: const EdgeInsets.only(bottom: 18),
+        child: _phoneGroup(
+          palette,
+          Column(
+            children: [
+              for (final category in group) ...[
+                if (category != group.first) _phoneDivider(palette, start: 58),
+                ListTile(
+                  key: ValueKey('phone-settings-${category.name}'),
+                  minTileHeight: 56,
+                  minLeadingWidth: 30,
+                  horizontalTitleGap: 12,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  leading: _phoneCategoryIcon(category),
+                  title: Text(
+                    settingsCategoryLabel(category),
+                    style: TextStyle(fontSize: 17, color: palette.textPrimary),
+                  ),
+                  trailing: _phoneChevron(palette),
+                  onTap: () => _openPhoneCategory(category),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+  ];
+
+  Widget _phoneCategoryIcon(SettingsCategory category) {
+    final (symbol, fallback, tint) = switch (category) {
+      SettingsCategory.general => (
+        'gearshape.fill',
+        CupertinoIcons.gear_alt_fill,
+        const Color(0xFF596377),
+      ),
+      SettingsCategory.reading => (
+        'book.fill',
+        CupertinoIcons.book_fill,
+        const Color(0xFF176BBD),
+      ),
+      SettingsCategory.accounts => (
+        'person.crop.circle.fill',
+        CupertinoIcons.person_crop_circle_fill,
+        const Color(0xFF6956AC),
+      ),
+      SettingsCategory.data => (
+        'externaldrive.fill',
+        CupertinoIcons.archivebox_fill,
+        const Color(0xFF2B795B),
+      ),
+      SettingsCategory.shortcuts => (
+        'keyboard',
+        CupertinoIcons.keyboard,
+        const Color(0xFF556C9B),
+      ),
+      SettingsCategory.help => (
+        'questionmark',
+        CupertinoIcons.question,
+        const Color(0xFFAC5C20),
+      ),
+    };
+    return Container(
+      width: 30,
+      height: 30,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: tint,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: CNSystemSymbol(
+        symbol,
+        fallback: fallback,
+        size: 17,
+        color: Colors.white,
+      ),
+    );
+  }
+
+  SettingsItem? _platformItem(SettingsItem item, TargetPlatform platform) {
+    if (item.id == 'fileAssociations' && platform == TargetPlatform.iOS) {
+      return widget.phone ? _iPhoneFileOpeningHelp : _iPadFileOpeningHelp;
+    }
+    if (!widget.phone) return item;
+    if (item.id == 'liquidGlass') {
+      return const SettingsItem(
+        'liquidGlass',
+        '液态玻璃',
+        'rectangle.on.rectangle',
+        SettingsControl.toggle,
+        detail: '在支持的系统上，为导航和阅读控件使用系统玻璃材质。',
+      );
+    }
+    if (const {
+      'sidebarIconsOnly',
+      'homeLayout',
+      'homeCoverWidth',
+    }.contains(item.id)) {
+      return null;
+    }
+    if (item.id == 'startupPage') {
+      return SettingsItem(
+        item.id,
+        item.title,
+        item.symbol,
+        item.control,
+        options: {...item.options, 'home': '在读', 'library': '书库'},
+      );
+    }
+    if (const {
+      'showHomeComicTitles',
+      'homeProgressStyle',
+      'accounts',
+      'icloudDriveSync',
+    }.contains(item.id)) {
+      return SettingsItem(
+        item.id,
+        item.title.replaceFirst('主页', '在读'),
+        item.symbol,
+        item.control,
+        options: item.options,
+        button: item.button,
+        detail: switch (item.id) {
+          'showHomeComicTitles' => '调整「在读」封面书架的作品名显示。',
+          'homeProgressStyle' => '调整「继续阅读」中的进度显示。',
+          'accounts' => '连接账号后，可在「网盘」浏览和导入漫画。',
+          _ => '在设备之间同步书库、阅读进度和图文笔记。',
+        },
+      );
+    }
+    return item;
+  }
+
   String _sectionDescription(SettingsSection section, {required bool touch}) {
     if (!touch) return section.description;
+    if (widget.phone) {
+      switch (section.id) {
+        case 'library':
+          return '';
+        case 'librarySections':
+          return '隐藏分区后，书籍、笔记和阅读进度仍会保留。';
+        case 'pages':
+          return '画面亮度仅调整阅读画面。';
+      }
+    }
     return switch (section.id) {
       'appearance' => '外观立即生效。启动页面在下次打开漫笺时生效。',
       'system' => '深浅色、减少动态效果和高对比度可在系统设置中调整。',
@@ -333,47 +662,100 @@ class _SettingsPageState extends State<SettingsPage>
     Map<String, List<SettingsStatus>> statuses, {
     required bool searching,
     required bool touch,
-  }) => Padding(
-    padding: EdgeInsets.only(bottom: touch ? 14 : 20),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  }) {
+    final description = _sectionDescription(section, touch: touch);
+    final palette = CNPalette.of(context);
+    final group = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            searching
-                ? '${settingsCategoryLabel(section.category)} · ${section.title}'
-                : section.title,
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-        ),
-        Card(
-          margin: EdgeInsets.zero,
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            children: [
-              for (var i = 0; i < items.length; i++) ...[
-                if (i > 0) const Divider(height: 1, indent: 14, endIndent: 14),
-                _item(items[i], statuses[items[i].id]),
-              ],
-              if (section.id == 'system') _systemStatus(),
-            ],
-          ),
-        ),
-        if (section.description.isNotEmpty)
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0)
+            widget.phone
+                ? _phoneDivider(palette)
+                : const Divider(height: 1, indent: 14, endIndent: 14),
+          _item(items[i], statuses[items[i].id]),
+        ],
+        if (section.id == 'system') ...[
+          if (widget.phone && items.isNotEmpty) _phoneDivider(palette),
+          _systemStatus(),
+        ],
+      ],
+    );
+    return Padding(
+      padding: EdgeInsets.only(bottom: widget.phone ? 20 : (touch ? 14 : 20)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
-            child: Text(
-              _sectionDescription(section, touch: touch),
-              style: Theme.of(context).textTheme.bodySmall,
+            padding: EdgeInsetsDirectional.only(
+              start: widget.phone ? 12 : 4,
+              bottom: 8,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text(
+                searching
+                    ? '${settingsCategoryLabel(section.category)} · ${section.title}'
+                    : section.title,
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: widget.phone ? palette.textSecondary : null,
+                ),
+              ),
             ),
           ),
-      ],
-    ),
-  );
+          if (widget.phone)
+            _phoneGroup(palette, group)
+          else
+            Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              child: group,
+            ),
+          if (description.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                widget.phone ? 12 : 4,
+                8,
+                widget.phone ? 12 : 4,
+                0,
+              ),
+              child: Text(
+                description,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   Widget _systemStatus() {
     final media = MediaQuery.of(context);
+    final statuses = [
+      ('系统外观', media.platformBrightness == Brightness.dark ? '深色' : '浅色'),
+      ('减少动态效果', media.disableAnimations ? '开启' : '关闭'),
+      ('高对比度', media.highContrast ? '开启' : '关闭'),
+    ];
+    if (widget.phone) {
+      final palette = CNPalette.of(context);
+      return Column(
+        children: [
+          for (final (label, status) in statuses) ...[
+            if (label != statuses.first.$1) _phoneDivider(palette),
+            MergeSemantics(
+              child: ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                minTileHeight: 44,
+                title: Text(label),
+                trailing: Text(
+                  status,
+                  style: TextStyle(color: palette.textSecondary),
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Align(
@@ -382,15 +764,8 @@ class _SettingsPageState extends State<SettingsPage>
           spacing: 8,
           runSpacing: 4,
           children: [
-            Chip(
-              label: Text(
-                '系统外观：${media.platformBrightness == Brightness.dark ? '深色' : '浅色'}',
-              ),
-            ),
-            Chip(
-              label: Text('减少动态效果：${media.disableAnimations ? '开启' : '关闭'}'),
-            ),
-            Chip(label: Text('高对比度：${media.highContrast ? '开启' : '关闭'}')),
+            for (final (label, status) in statuses)
+              Chip(label: Text('$label：$status')),
           ],
         ),
       ),
@@ -399,6 +774,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Widget _item(SettingsItem item, List<SettingsStatus>? statuses) {
     final touch = CNTheme.usesTouchLayout(context);
+    final palette = CNPalette.of(context);
     if (item.control == SettingsControl.action) {
       final callback = actions[item.id];
       final inline =
@@ -416,7 +792,16 @@ class _SettingsPageState extends State<SettingsPage>
           minTileHeight: touch ? 48 : null,
           enabled: callback != null,
           onTap: callback,
-          leading: Icon(_symbol(item.symbol), size: touch ? 19 : 21),
+          leading: widget.phone
+              ? CNSystemSymbol(
+                  item.symbol,
+                  fallback: _symbol(item.symbol),
+                  size: 19,
+                  color: callback == null
+                      ? palette.textTertiary
+                      : palette.accent,
+                )
+              : Icon(_symbol(item.symbol), size: touch ? 19 : 21),
           title: Wrap(
             spacing: 10,
             runSpacing: 4,
@@ -441,6 +826,8 @@ class _SettingsPageState extends State<SettingsPage>
               : Text(callback == null ? '当前不可用' : item.detail),
           trailing: callback == null
               ? null
+              : widget.phone
+              ? _phoneChevron(palette)
               : bounds.maxWidth < 430
               ? Tooltip(
                   message: item.button,
@@ -484,17 +871,38 @@ class _SettingsPageState extends State<SettingsPage>
               ),
           ],
           child: Container(
-            width: touch ? 166 : 210,
+            width: widget.phone ? 124 : (touch ? 166 : 210),
             constraints: touch ? const BoxConstraints(minHeight: 44) : null,
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.surfaceContainerLow,
-              borderRadius: BorderRadius.circular(7),
-            ),
+            padding: widget.phone
+                ? const EdgeInsets.symmetric(vertical: 8)
+                : const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: widget.phone
+                ? null
+                : BoxDecoration(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(7),
+                  ),
             child: Row(
+              spacing: widget.phone ? 8 : 0,
               children: [
-                Expanded(child: Text(item.options[value] ?? '未设置')),
-                const Icon(Icons.unfold_more, size: 16),
+                Expanded(
+                  child: Text(
+                    item.options[value] ?? '未设置',
+                    textAlign: widget.phone ? TextAlign.end : null,
+                    style: widget.phone
+                        ? TextStyle(color: palette.textSecondary)
+                        : null,
+                  ),
+                ),
+                if (widget.phone)
+                  CNSystemSymbol(
+                    'chevron.up.chevron.down',
+                    fallback: Icons.unfold_more,
+                    size: 12,
+                    color: palette.textTertiary,
+                  )
+                else
+                  const Icon(Icons.unfold_more, size: 16),
               ],
             ),
           ),
@@ -508,7 +916,7 @@ class _SettingsPageState extends State<SettingsPage>
       case SettingsControl.slider:
         final current = _brightnessDraft ?? (value as num).toDouble();
         control = SizedBox(
-          width: touch ? 210 : 240,
+          width: widget.phone ? double.infinity : (touch ? 210 : 240),
           child: Row(
             children: [
               Expanded(
@@ -557,6 +965,7 @@ class _SettingsPageState extends State<SettingsPage>
       case SettingsControl.action:
         throw StateError('Action rendered above');
     }
+    if (widget.phone) return _phoneSetting(item, control);
     final label = Row(
       children: [
         Icon(_symbol(item.symbol), size: 18),
@@ -639,6 +1048,43 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
+  Widget _phoneSetting(SettingsItem item, Widget control) {
+    final label = Text(item.title);
+    final wideControl = item.control == SettingsControl.slider;
+    final stack =
+        wideControl ||
+        (item.control != SettingsControl.toggle &&
+            MediaQuery.textScalerOf(context).scale(16) > 21);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (stack) ...[
+            const SizedBox(height: 6),
+            label,
+            Align(alignment: AlignmentDirectional.centerEnd, child: control),
+          ] else
+            Row(
+              spacing: 12,
+              children: [
+                Expanded(child: label),
+                Semantics(label: item.title, child: control),
+              ],
+            ),
+          if (item.detail.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(
+                item.detail,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   IconData _categoryIcon(SettingsCategory category) => switch (category) {
     SettingsCategory.general => Icons.settings_outlined,
     SettingsCategory.reading => Icons.menu_book_outlined,
@@ -651,6 +1097,7 @@ class _SettingsPageState extends State<SettingsPage>
     'cloud' || 'icloud' => Icons.cloud_outlined,
     'icloud.and.arrow.up' => Icons.cloud_upload_outlined,
     'externaldrive' => Icons.storage_outlined,
+    'lock' => CupertinoIcons.lock,
     'circle.lefthalf.filled' => Icons.contrast,
     'rectangle.on.rectangle' => CupertinoIcons.rectangle_on_rectangle,
     'sidebar.left' => CupertinoIcons.sidebar_left,

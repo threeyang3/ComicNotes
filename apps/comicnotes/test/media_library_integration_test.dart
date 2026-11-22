@@ -19,8 +19,10 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fixtures/library_navigation.dart';
@@ -98,6 +100,13 @@ Future<void> _workspacePage(WidgetTester tester, SeriesWorkspacePage page) =>
 
 Finder _volume(String id) => find.byKey(ValueKey(DocumentId(id)));
 
+Finder _checkedMenuChoice(String label) => find.ancestor(
+  of: find.text(label),
+  matching: find.byWidgetPredicate(
+    (widget) => widget is CNCheckedMenuItem<Object?>,
+  ),
+);
+
 SeriesEditionFilter _selectedEdition(WidgetTester tester) => tester
     .widget<SeriesEditionFilterMenu>(find.byType(SeriesEditionFilterMenu))
     .selected;
@@ -171,7 +180,7 @@ void main() {
         tester,
         find.ancestor(
           of: find.text('特大封面'),
-          matching: find.byType(CheckedPopupMenuItem<double>),
+          matching: find.byType(CNCheckedMenuItem<double>),
         ),
       );
       expect(preferences.value.mediaLibraryCoverWidth, 240);
@@ -208,6 +217,10 @@ void main() {
       await _tap(tester, librarySectionManagement);
       expect(find.byType(MediaLibraryScreen), findsNothing);
       expect(tester.widget<ShelfGrid>(find.byType(ShelfGrid)).coverWidth, 200);
+      await _tap(tester, find.byTooltip('书库选项'));
+      final large = _checkedMenuChoice('大封面');
+      expect(tester.widget<CNCheckedMenuItem<Object?>>(large).checked, isTrue);
+      await _tap(tester, _checkedMenuChoice('大封面'));
       expect(preferences.value.homeLayout, HomeLayout.readingFocus);
       expect(preferences.value.homeCoverWidth, 128);
       expect(preferences.value.libraryCoverWidth, 200);
@@ -218,6 +231,98 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
     },
+  );
+
+  testWidgets(
+    'narrow desktop toolbars reveal page actions and keep navigation reachable',
+    (tester) async {
+      _viewport(tester, const Size(420, 760));
+      final previousToolbar = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      addTearDown(() => CNCompactWindowToolbar.available = previousToolbar);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: MemoryLibraryCatalog([_entry(1)])),
+      );
+      await tester.pumpAndSettle();
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+
+      final sort = find.byKey(const ValueKey('media-sort'));
+      final filter = find.byKey(const ValueKey('media-toggle-filters'));
+      final navigation = libraryDestination('阅读统计');
+      final revealPage = find.byTooltip('显示页面操作');
+      final revealNavigation = find.byTooltip('显示导航');
+      expect(revealPage.hitTestable(), findsOneWidget);
+      expect(navigation.hitTestable(), findsOneWidget);
+      await _tap(tester, revealPage);
+      expect(sort.hitTestable(), findsOneWidget);
+      expect(filter.hitTestable(), findsOneWidget);
+      await _tap(tester, sort);
+      await _tap(tester, find.byKey(const ValueKey('media-sort-title')));
+      expect(filter.hitTestable(), findsOneWidget);
+      await _tap(tester, filter);
+      expect(
+        find.byKey(const ValueKey('media-filter-popover')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('media-filter-popover')), findsNothing);
+      expect(tester.widget<IconButton>(filter).focusNode?.hasFocus, isTrue);
+      await _tap(tester, revealNavigation);
+      expect(navigation.hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(1000, 760);
+      await tester.pumpAndSettle();
+      expect(revealPage, findsNothing);
+      expect(revealNavigation, findsNothing);
+      expect(sort.hitTestable(), findsOneWidget);
+      expect(filter.hitTestable(), findsOneWidget);
+      expect(navigation.hitTestable(), findsOneWidget);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'media filtering counts and clears search and category consistently',
+    (tester) async {
+      _viewport(tester, const Size(1000, 760));
+      final catalog = MemoryLibraryCatalog([_entry(1)])
+        ..setWantToRead(_seriesId, true);
+      await tester.pumpWidget(ComicNotesApp(catalog: catalog));
+      await tester.pumpAndSettle();
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+
+      final search = find.byKey(const ValueKey('media-search'));
+      final filter = find.byKey(const ValueKey('media-toggle-filters'));
+      final touch = defaultTargetPlatform == TargetPlatform.iOS;
+      void expectFilterLabel(String label) {
+        if (touch) {
+          expect(
+            find.descendant(of: filter, matching: find.text(label)),
+            findsOneWidget,
+          );
+        } else {
+          expect(tester.widget<IconButton>(filter).tooltip, label);
+        }
+      }
+
+      await tester.enterText(search, _title);
+      await tester.pumpAndSettle();
+      expectFilterLabel('筛选（1）');
+      await _tap(tester, find.byKey(const ValueKey('media-category-wanted')));
+      expectFilterLabel('筛选（2）');
+
+      if (!touch) await _tap(tester, filter);
+      await _tap(tester, find.byKey(const ValueKey('media-clear-filters')));
+      expect(tester.widget<TextField>(search).controller?.text, isEmpty);
+      expectFilterLabel('筛选');
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets(
@@ -410,6 +515,10 @@ void main() {
       expect(find.byType(SeriesWorkspaceShell), findsNothing);
       expect(find.byType(SeriesCinematicHero), findsNothing);
       expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-reading-rail-menu')),
+        findsNothing,
+      );
       expect(find.byType(SeriesDetailCoverRail), findsOneWidget);
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
       expect(
@@ -455,10 +564,37 @@ void main() {
         const ValueKey('series-publication-section-reference'),
       );
       final edition = find.byKey(const ValueKey('series-reading-edition-menu'));
-      final range = find.byKey(const ValueKey('series-cinematic-page-range'));
-      final menu = find.byKey(const ValueKey('series-group-menu'));
+      final railMenu = find.byKey(const ValueKey('series-reading-rail-menu'));
+      for (final trigger in [edition, railMenu]) {
+        final button = find.descendant(
+          of: trigger,
+          matching: find.byType(IconButton),
+        );
+        expect(tester.getSize(button).height, 28);
+        final style = tester.widget<IconButton>(button).style!;
+        const hovered = {WidgetState.hovered};
+        const focused = {WidgetState.focused};
+        const pressed = {WidgetState.pressed};
+        for (final states in [<WidgetState>{}, hovered, focused, pressed]) {
+          expect(style.backgroundColor?.resolve(states), Colors.transparent);
+        }
+        expect(
+          style.overlayColor?.resolve(hovered),
+          CNPalette.of(tester.element(button)).hover,
+        );
+        for (final states in [<WidgetState>{}, focused, pressed]) {
+          expect(style.overlayColor?.resolve(states), Colors.transparent);
+        }
+        final focusBorder = style.side?.resolve(focused);
+        expect(focusBorder?.color, isNot(Colors.transparent));
+        expect(focusBorder?.width, greaterThan(0));
+      }
+      final range = find.descendant(
+        of: railMenu,
+        matching: find.byKey(const ValueKey('series-cinematic-page-range')),
+      );
       final all = find.widgetWithText(TextButton, '全部卷册');
-      final row = [heading, main, reference, edition, range, menu, all];
+      final row = [heading, main, reference, edition, railMenu, all];
       final headingCenter = tester.getCenter(heading);
       for (var index = 1; index < row.length; index++) {
         expect(tester.getCenter(row[index]).dy, closeTo(headingCenter.dy, 1));
@@ -469,21 +605,114 @@ void main() {
       }
 
       expect(tester.widget<Text>(range).data, '第 1–10 卷');
-      await _tap(tester, menu);
-      await _tap(tester, find.text('第 11–12 卷'));
+      expect(find.byKey(const ValueKey('series-group-menu')), findsNothing);
+      await _tap(tester, railMenu);
+      await _tap(tester, _checkedMenuChoice('第 11–12 卷'));
       expect(tester.widget<Text>(range).data, '第 11–12 卷');
       expect(_volume('台版-11'), findsOneWidget);
       expect(_volume('台版-1'), findsNothing);
 
       tester.view.physicalSize = const Size(420, 920);
       await tester.pumpAndSettle();
-      await _tap(tester, menu);
-      await _tap(tester, find.text('第 1–10 卷'));
+      await _tap(tester, railMenu);
+      await _tap(tester, _checkedMenuChoice('第 1–10 卷'));
       expect(tester.widget<Text>(range).data, '第 1–10 卷');
       await _tap(tester, reference);
       expect(find.text('人物资料'), findsOneWidget);
       expect(_volume('台版-1'), findsNothing);
+      expect(tester.widget<Text>(range).data, '第 1 项');
+      await _tap(tester, railMenu);
+      expect(_checkedMenuChoice('跟随卷册分页'), findsOneWidget);
+      expect(_checkedMenuChoice('第 1 项'), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'reading rail combines size and range independently of resource pagination',
+    (tester) async {
+      _viewport(tester, const Size(1200, 1000));
+      final catalog = MemoryLibraryCatalog([
+        for (var volume = 1; volume <= 27; volume++) _entry(volume),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic)
+        ..setSeriesVolumesPerPage(20);
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      await _tap(tester, find.widgetWithText(CNPosterCard, _title));
+
+      int railCount() => tester
+          .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
+          .itemCount;
+      final railMenu = find.byKey(const ValueKey('series-reading-rail-menu'));
+      final groups = find.byKey(const ValueKey('series-group-menu'));
+      final range = find.descendant(
+        of: railMenu,
+        matching: find.byKey(const ValueKey('series-cinematic-page-range')),
+      );
+      bool isChecked(String label) => tester
+          .widget<CNCheckedMenuItem<Object?>>(_checkedMenuChoice(label))
+          .checked;
+      expect(find.byTooltip('卷册数量与范围'), findsOneWidget);
+      expect(groups, findsNothing);
+      expect(tester.widget<Text>(range).data, '第 1–20 卷');
+      expect(
+        preferences.value.seriesReadingRailSize,
+        SeriesReadingRailSize.followPageSize,
+      );
+      expect(railCount(), 20);
+
+      await _tap(tester, railMenu);
+      expect(isChecked('跟随卷册分页'), isTrue);
+      expect(isChecked('每组 20 卷'), isFalse);
+      expect(isChecked('第 1–20 卷'), isTrue);
+      expect(isChecked('第 21–27 卷'), isFalse);
+      await _tap(tester, _checkedMenuChoice('第 21–27 卷'));
+      expect(railCount(), 7);
+      expect(tester.widget<Text>(range).data, '第 21–27 卷');
+      expect(_volume('台版-21'), findsOneWidget);
+      await _tap(tester, railMenu);
+      expect(isChecked('跟随卷册分页'), isTrue);
+      expect(isChecked('第 21–27 卷'), isTrue);
+      await _tap(tester, _checkedMenuChoice('第 1–20 卷'));
+
+      for (final (label, size, count) in [
+        ('每组 10 卷', SeriesReadingRailSize.ten, 10),
+        ('每组 20 卷', SeriesReadingRailSize.twenty, 20),
+        ('跟随卷册分页', SeriesReadingRailSize.followPageSize, 20),
+        ('全部显示', SeriesReadingRailSize.all, 27),
+      ]) {
+        await _tap(tester, railMenu);
+        await _tap(tester, _checkedMenuChoice(label));
+        expect(preferences.value.seriesReadingRailSize, size);
+        expect(preferences.value.seriesVolumesPerPage, 20);
+        expect(railCount(), count, reason: label);
+        expect(
+          tester.widget<Text>(range).data,
+          size == SeriesReadingRailSize.all ? '全部' : '第 1–$count 卷',
+        );
+      }
+      await _tap(tester, railMenu);
+      expect(isChecked('全部显示'), isTrue);
+      expect(_checkedMenuChoice('第 1–20 卷'), findsNothing);
+      expect(_checkedMenuChoice('第 21–27 卷'), findsNothing);
+      await _tap(tester, _checkedMenuChoice('全部显示'));
+
+      await _tap(tester, find.widgetWithText(TextButton, '全部卷册'));
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(railMenu, findsNothing);
+      await _tap(tester, groups);
+      expect(isChecked('第 1–20 卷'), isTrue);
+      expect(_checkedMenuChoice('每组 20 卷'), findsNothing);
+      await _tap(tester, _checkedMenuChoice('第 21–27 卷'));
+      expect(_volume('台版-21'), findsOneWidget);
+      expect(_volume('台版-1'), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );

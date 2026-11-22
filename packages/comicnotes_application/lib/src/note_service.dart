@@ -198,12 +198,17 @@ class NoteService {
 
   /// Counts refer to active notes. Recycled notes retain their own labels until
   /// restored, and never contribute to normal organization or suggestions.
-  Map<String, int> tagCounts({Iterable<AnnotationKind> kinds = const []}) {
-    final count = store.count(AnnotationQuery(kinds: kinds));
+  Map<String, int> tagCounts({
+    Iterable<AnnotationKind> kinds = const [],
+    AnnotationVisibility visibility = const AnnotationVisibility(),
+  }) {
+    final count = store.count(
+      AnnotationQuery(kinds: kinds, visibility: visibility),
+    );
     if (count == 0) return const {};
     final result = <String, int>{};
     for (final note in store.query(
-      AnnotationQuery(kinds: kinds, limit: count),
+      AnnotationQuery(kinds: kinds, limit: count, visibility: visibility),
     )) {
       for (final tag in note.tags) {
         result.update(tag, (count) => count + 1, ifAbsent: () => 1);
@@ -220,6 +225,7 @@ class NoteService {
     Iterable<String> sources,
     String target, {
     Iterable<AnnotationKind> kinds = const [],
+    AnnotationVisibility visibility = const AnnotationVisibility(),
   }) {
     final from = sources
         .map((tag) => tag.trim())
@@ -234,6 +240,7 @@ class NoteService {
       kinds: kinds,
       tags: from,
       tagMatch: AnnotationTagMatch.any,
+      visibility: visibility,
     );
     final count = store.count(query);
     if (count == 0) return const [];
@@ -242,6 +249,7 @@ class NoteService {
         kinds: kinds,
         tags: from,
         tagMatch: AnnotationTagMatch.any,
+        visibility: visibility,
         limit: count,
       ),
     );

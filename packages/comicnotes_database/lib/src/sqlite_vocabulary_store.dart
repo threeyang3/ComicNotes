@@ -158,6 +158,7 @@ final class SqliteVocabularyStore {
     String query = '',
     int limit = 500,
     int offset = 0,
+    Set<SeriesId> excludedSeries = const {},
   }) {
     if (limit < 1 || limit > 1000 || offset < 0 || query.length > 16000) {
       throw ArgumentError('Invalid vocabulary search limits');
@@ -165,11 +166,32 @@ final class SqliteVocabularyStore {
     final input = query.trim();
     final pattern =
         '%${input.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%';
+    final predicates = [
+      if (input.isNotEmpty)
+        "(term LIKE ? ESCAPE '!' OR reading LIKE ? ESCAPE '!' OR translation LIKE ? ESCAPE '!' OR context LIKE ? ESCAPE '!' OR dictionary_form LIKE ? ESCAPE '!' OR notes LIKE ? ESCAPE '!')",
+      if (excludedSeries.isNotEmpty)
+        '''NOT EXISTS (
+          SELECT 1 FROM publication_documents pd
+          JOIN publications p ON p.id = pd.publication_id
+          WHERE p.series_id IN (SELECT value FROM json_each(?))
+          AND pd.document_id = COALESCE(
+            (SELECT id FROM documents WHERE id = reading_vocabulary.document_id),
+            (SELECT document_id FROM library_synced_aliases
+              WHERE peer_document_id = reading_vocabulary.document_id)
+          )
+        )''',
+    ];
     final rows = database.select(
       '''SELECT * FROM reading_vocabulary
-      ${input.isEmpty ? '' : "WHERE term LIKE ? ESCAPE '!' OR reading LIKE ? ESCAPE '!' OR translation LIKE ? ESCAPE '!' OR context LIKE ? ESCAPE '!' OR dictionary_form LIKE ? ESCAPE '!' OR notes LIKE ? ESCAPE '!'"}
+      ${predicates.isEmpty ? '' : 'WHERE ${predicates.join(' AND ')}'}
       ORDER BY updated_at DESC,id LIMIT ? OFFSET ?''',
-      [if (input.isNotEmpty) ...List.filled(6, pattern), limit, offset],
+      [
+        if (input.isNotEmpty) ...List.filled(6, pattern),
+        if (excludedSeries.isNotEmpty)
+          jsonEncode([for (final id in excludedSeries) id.value]),
+        limit,
+        offset,
+      ],
     );
     return [for (final row in rows) _read(row)];
   }

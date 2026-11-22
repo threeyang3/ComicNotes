@@ -2,6 +2,7 @@ import '../../app/local_error_log.dart';
 import '../../app/third_party_licenses.dart';
 import 'adaptive_library_navigation.dart';
 import 'library_window_toolbar.dart';
+import 'phone_library_navigation.dart';
 import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
 import '../folders/folder_settings.dart';
@@ -102,6 +103,8 @@ import '../upload/baidu_import_upload_panel.dart';
 import '../search/global_search_page.dart';
 import '../search/content_search_store.dart';
 import '../notes/note_attachments.dart';
+import '../privacy/privacy_space_controller.dart';
+import '../privacy/privacy_space_dialogs.dart';
 import '../sources/remote_preparation_controller.dart';
 import '../sources/source_errors.dart';
 import 'series_editor.dart';
@@ -146,12 +149,15 @@ import '../reader/reader_preferences_store.dart';
 import '../sources/sources_controller.dart';
 import '../sources/sources_screen.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, setEquals;
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'series_detail_screen.dart';
+import 'private_series_detail_screen.dart';
 import 'series_detail_snapshot.dart';
 import 'library_browse_controls.dart';
 import 'library_series_views.dart';
@@ -163,6 +169,8 @@ typedef _SeriesReadingTarget = ({
   int? pageIndex,
   Annotation? annotation,
 });
+
+const _privateSpaceSection = '隐私空间';
 
 class LibraryScreen extends StatefulWidget {
   LibraryScreen({
@@ -197,7 +205,9 @@ class LibraryScreen extends StatefulWidget {
     this.portableArchive,
     this.agentSettings,
     this.agentResourceLinks,
+    this.privacy,
     this.buildSeriesRelatedLinks,
+    this.iPhone = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
@@ -217,6 +227,7 @@ class LibraryScreen extends StatefulWidget {
   final PortableLibraryArchive? portableArchive;
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
+  final PrivacySpaceController? privacy;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final String? documentsDirectory;
@@ -233,6 +244,7 @@ class LibraryScreen extends StatefulWidget {
   final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final bool iPhone;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -260,6 +272,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   late final _readerPreferences =
       widget.readerPreferences ??
       ReaderPreferencesStore(
+        defaultSplitWide: widget.iPhone,
         file: widget.documentsDirectory == null
             ? null
             : File(
@@ -319,6 +332,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _bangumi,
     widget.nutstoreSync,
     widget.icloudDriveSync,
+    widget.privacy,
   ]);
 
   Map<String, List<SettingsStatus>> _readSettingsStatuses() => {
@@ -500,6 +514,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onNutstoreSyncNow: _syncNutstoreNow,
         onAgentSettings: _openAgentSettings(parentSettings: true),
         onLocalStorage: _openLocalStorage(parentSettings: true),
+        onPrivacySpace: () => _openPrivacySpaceFromSettings(native: true),
+        canOpenPrivacySpace: () => _hasPrivacySpace,
         onThirdPartyLicenses: () => showThirdPartyLicenses(context),
         onUserGuide: () => showUserGuide(context),
         onGuideWebsite: () => _openGuideWebsite(native: true),
@@ -518,6 +534,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 context,
                 LibraryBackup(p.dirname(widget.documentsDirectory!)),
                 _downloadBusy,
+                privacy: widget.privacy,
                 parentSettings: true,
               ),
         onNotes: () async {
@@ -545,7 +562,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   bool _sectionManagement = false;
   bool _beforeSearchManagement = false;
   static const _manageableMediaSections = {'全部', '画集', '轻小说', '欲读清单'};
-  SettingsCategory _initialSettingsCategory = SettingsCategory.general;
+  SettingsCategory? _initialSettingsCategory;
   LibraryReadingFilter _readingFilter = LibraryReadingFilter.all;
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
@@ -556,7 +573,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _seriesTable = GlobalKey<LibraryTableState<SeriesSummary>>();
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
-  bool get _listView => _appPreferences.value.libraryListView;
+  bool get _listView => !widget.iPhone && _appPreferences.value.libraryListView;
   bool _singleBooks = false;
   Set<Object>? _batchSelection;
   CancellationController? _directoryEditionRequest;
@@ -723,10 +740,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<bool>? _sourceDeparture;
   Future<bool> Function()? _closeReaderForSource;
   Route<_SeriesReadingTarget>? _seriesRoute;
+  SeriesId? _privateDetailSeries;
+  SeriesId? _readerSeries;
+  bool _privacyUpdating = false;
+  bool _privacyWasUnlocked = false;
+  bool _privacyWasUnavailable = false;
+  Future<bool>? _privacyPrompt;
+  Set<SeriesId> _hiddenSeries = const {};
+  OverlayEntry? _privacyShield;
   EpubStudySyncData? _readingData;
   @override
   void initState() {
     super.initState();
+    _privacyWasUnlocked = widget.privacy?.unlocked ?? false;
+    _privacyWasUnavailable = widget.privacy?.unavailable ?? false;
+    _hiddenSeries = widget.privacy?.hiddenSeriesIds.toSet() ?? const {};
+    widget.privacy?.addListener(_privacyChanged);
     if (_catalog case final SqliteLibraryCatalog catalog) {
       if (widget.nutstoreSync != null || widget.icloudDriveSync != null) {
         final data = _readingData = EpubStudySyncData(
@@ -743,7 +772,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _appPreferences.addListener(_publishMenuShortcuts);
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
-      AppStartupPage.library || AppStartupPage.lastRead => '全部',
+      AppStartupPage.library ||
+      AppStartupPage.lastRead => widget.iPhone ? '媒体库' : '全部',
       AppStartupPage.search => '搜索',
       AppStartupPage.notes => '笔记',
     };
@@ -774,6 +804,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted) return;
       if (call.method == 'importComic') {
         Navigator.of(context).popUntil((route) => route.isFirst);
+        _lockPrivacySection();
         await _importCbz();
       } else if (call.method == 'openComic') {
         await _pickLocalToOpen();
@@ -828,7 +859,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       entry = _entryForSource(DocumentId(saved));
     } else {
       // Upgrade existing installations using their already persisted progress.
-      for (final candidate in _catalog.browseEntries) {
+      for (final candidate in _catalog.browseEntries.where(_publicEntry)) {
         final progress = candidate.progress;
         if (progress != null &&
             (entry == null ||
@@ -838,6 +869,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     if (entry == null ||
+        !_publicEntry(entry) ||
         _fileAvailability(entry) != LibraryFileAvailability.readable) {
       return;
     }
@@ -859,6 +891,162 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _openingRequest = null;
     request.cancel();
     if (_opening) setState(() => _openingTitle = null);
+  }
+
+  bool _publicSeries(SeriesId id) {
+    final privacy = widget.privacy;
+    return privacy == null || (!privacy.unavailable && !privacy.isPrivate(id));
+  }
+
+  bool _publicEntry(LibraryEntry entry) => _publicSeries(entry.series.id);
+
+  bool _canOpenSeries(SeriesId id) {
+    final privacy = widget.privacy;
+    if (privacy == null) return true;
+    if (privacy.unavailable) return false;
+    return _publicSeries(id) ||
+        (_filter == _privateSpaceSection && privacy.canOpen(id));
+  }
+
+  void _lockPrivacySection() {
+    if (_filter == _privateSpaceSection) widget.privacy?.lock();
+  }
+
+  bool get _hasPrivacySpace =>
+      widget.privacy?.configured == true || widget.privacy?.unavailable == true;
+
+  Future<void> _openPrivacySpaceFromHome() async {
+    if (_filter != '主页' ||
+        !_hasPrivacySpace ||
+        _opening ||
+        ModalRoute.of(context)?.isCurrent == false) {
+      return;
+    }
+    await _selectSection(_privateSpaceSection);
+  }
+
+  Future<void> _openPrivacySpaceFromSettings({bool native = false}) async {
+    if (!_hasPrivacySpace) return;
+    if (native) {
+      await const MethodChannel(
+        'comicnotes/platform',
+      ).invokeMethod<void>('showLibraryWindow');
+      if (!mounted || !await _returnToLibrary(_privateSpaceSection)) return;
+    }
+    if (mounted) await _selectSection(_privateSpaceSection);
+  }
+
+  Future<bool> _authorizePrivacySpace() async {
+    final privacy = widget.privacy;
+    if (privacy == null) return false;
+    if (privacy.unavailable) {
+      _showMessage('暂时无法读取隐私空间。请稍后重试。');
+      return false;
+    }
+    if (privacy.unlocked) return true;
+    final prompt = _privacyPrompt ??= unlockPrivacySpace(context, privacy);
+    try {
+      return await prompt && mounted && privacy.unlocked;
+    } finally {
+      if (identical(_privacyPrompt, prompt)) _privacyPrompt = null;
+    }
+  }
+
+  Future<void> _setSeriesPrivate(SeriesId id, bool hidden) async {
+    final privacy = widget.privacy;
+    if (privacy == null ||
+        _privacyUpdating ||
+        privacy.isPrivate(id) == hidden) {
+      return;
+    }
+    _privacyUpdating = true;
+    try {
+      if (!await _authorizePrivacySpace() || !mounted) return;
+      if (_catalog.findSeries(id) == null) return;
+      privacy.setHidden(id, hidden);
+    } catch (_) {
+      if (mounted) _showMessage('无法保存隐私空间变更，请重试。');
+    } finally {
+      if (_filter != _privateSpaceSection) privacy.lock();
+      _privacyUpdating = false;
+    }
+  }
+
+  void _privacyChanged() {
+    final privacy = widget.privacy;
+    if (!mounted || privacy == null) return;
+    final hidden = privacy.hiddenSeriesIds.toSet();
+    final lock = _privacyWasUnlocked && !privacy.unlocked;
+    final unavailable = privacy.unavailable && !_privacyWasUnavailable;
+    final newlyHidden =
+        !setEquals(_hiddenSeries, hidden) &&
+        hidden.difference(_hiddenSeries).isNotEmpty;
+    _privacyWasUnlocked = privacy.unlocked;
+    _privacyWasUnavailable = privacy.unavailable;
+    _hiddenSeries = hidden;
+    final leaving =
+        _filter == _privateSpaceSection &&
+        (!privacy.unlocked || privacy.unavailable);
+    final privateDetail = _privateDetailSeries;
+    if (leaving ||
+        unavailable ||
+        (privateDetail != null && !hidden.contains(privateDetail)) ||
+        (newlyHidden && _filter != _privateSpaceSection)) {
+      ++_navigation;
+      _cancelReaderOpening();
+      _dismissProtectedRoutes();
+    } else if (lock &&
+        _readerSeries != null &&
+        !_canOpenSeries(_readerSeries!)) {
+      ++_navigation;
+      _cancelReaderOpening();
+      _dismissProtectedRoutes();
+    }
+    setState(() {
+      if (leaving) _filter = '主页';
+    });
+  }
+
+  void _dismissProtectedRoutes() {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.macOS) {
+      unawaited(_dismissNativePrivacySheets());
+    }
+    final home = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    if (home?.isCurrent != false || _privacyShield != null) return;
+    final shield = _privacyShield = OverlayEntry(
+      opaque: true,
+      builder: (context) => const ColoredBox(color: Colors.black),
+    );
+    navigator.overlay!.insert(shield);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted || !identical(_privacyShield, shield)) return;
+      final transitions = <Future<dynamic>>[];
+      navigator.popUntil((route) {
+        if (identical(route, home) || route.isFirst) return true;
+        if (route is TransitionRoute<dynamic>) transitions.add(route.completed);
+        return false;
+      });
+      await Future.wait(transitions);
+      if (mounted && identical(_privacyShield, shield)) _removePrivacyShield();
+    });
+  }
+
+  Future<void> _dismissNativePrivacySheets() async {
+    try {
+      await const MethodChannel(
+        'comicnotes/privacy-window',
+      ).invokeMethod<void>('dismissSheets');
+    } on MissingPluginException {
+      // Preview hosts do not have AppKit sheets.
+    }
+  }
+
+  void _removePrivacyShield() {
+    final shield = _privacyShield;
+    _privacyShield = null;
+    shield?.remove();
+    shield?.dispose();
   }
 
   void _refreshPreparation() {
@@ -950,6 +1138,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   void dispose() {
+    widget.privacy?.removeListener(_privacyChanged);
+    _removePrivacyShield();
     _openingRequest?.cancel();
     if (_readingData case final data?) {
       if (identical(widget.nutstoreSync?.readingData, data)) {
@@ -1125,6 +1315,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           onPressed: () => Navigator.of(context).push<void>(
                             MaterialPageRoute(
                               builder: (_) => ReadingStatisticsPage(
+                                privacy: widget.privacy,
                                 store: _readingStatistics,
                                 seriesId: id.value,
                                 seriesTitle: summary.series.title,
@@ -1158,6 +1349,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool management = false,
   }) async {
     _cancelStartupRestore();
+    if (value == _privateSpaceSection && _filter == _privateSpaceSection) {
+      return;
+    }
     if (!_sectionIsVisible(value)) {
       value = '主页';
       management = false;
@@ -1171,6 +1365,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!(await _notesKey.currentState?.confirmLeave() ?? true) || !mounted) {
         return;
       }
+    }
+    if (value == _privateSpaceSection) {
+      if (!await _authorizePrivacySpace() || !mounted) return;
+    } else {
+      _lockPrivacySection();
     }
     // Navigation intent is synchronous; disposal happens in a later frame.
     ++_navigation;
@@ -1234,6 +1433,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       !PublicationSection.artbook.includes(entry) && !_isLightNovel(entry);
 
   bool _sectionIsVisible(String section) => switch (section) {
+    _privateSpaceSection => widget.privacy != null,
     '画集' => _appPreferences.value.showArtbookSection,
     '轻小说' => _appPreferences.value.showLightNovelSection,
     _ => true,
@@ -1271,6 +1471,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   Future<void> _openSettings({SettingsCategory? category}) async {
     _cancelStartupRestore();
     if (_managingRemoteFolders) return;
+    _lockPrivacySection();
     if (_useNativeSettings) {
       try {
         if (await _settingsWindow.show(category: category)) return;
@@ -1280,7 +1481,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
     }
     if (!await _returnToLibrary('设置')) return;
-    _initialSettingsCategory = category ?? SettingsCategory.general;
+    _initialSettingsCategory = category;
     await _selectSection('设置', preferNativeSettings: false);
   }
 
@@ -1304,6 +1505,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           body: DownloadQueuePanel(
             queue: queue,
             catalog: _catalog,
+            privacy: widget.privacy,
             showTitle: false,
           ),
         ),
@@ -1315,6 +1517,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _cancelStartupRestore();
     if (!await _returnToLibrary('搜索')) return;
     await _selectSection('搜索');
+  }
+
+  Future<void> _openPhoneShelves() async {
+    final value = await showPhoneLibraryShelves(
+      context,
+      selected: _filter,
+      showArtbooks: _appPreferences.value.showArtbookSection,
+      showLightNovels: _appPreferences.value.showLightNovelSection,
+      shelves: _catalog.shelves,
+    );
+    if (mounted && value != null && value != _filter) {
+      await _selectSection(value);
+    }
   }
 
   Future<bool> _returnToLibrary(String destination) async {
@@ -1369,10 +1584,80 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  Widget _buildPrivacySpace() {
+    final privacy = widget.privacy!;
+    const title = Text(_privateSpaceSection);
+    final compactToolbar =
+        CNCompactWindowToolbar.available && !CNTheme.usesTouchLayout(context);
+    final actions = [
+      privacySpaceLockButton(context, onLock: privacy.lock),
+      const SizedBox(width: CNSpace.xs),
+    ];
+    final series = summarizeSeries(
+      _catalog.browseEntries.where(
+        (entry) => privacy.isPrivate(entry.series.id),
+      ),
+    )..sort((a, b) => a.series.title.compareTo(b.series.title));
+    return PopScope<void>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) privacy.lock();
+      },
+      child: Scaffold(
+        appBar: compactToolbar
+            ? CNCompactWindowToolbar(
+                title: title,
+                onBack: privacy.lock,
+                actions: actions,
+              )
+            : AppBar(
+                title: title,
+                leading: BackButton(onPressed: privacy.lock),
+                actions: actions,
+              ),
+        body: SafeArea(
+          top: false,
+          child: _LibraryOpeningRow(
+            includeStatusBarInset: false,
+            includeSideInsets: false,
+            openingTitle: _openingTitle,
+            onCancel: _cancelReaderOpening,
+            children: [
+              Expanded(
+                child: series.isEmpty
+                    ? const CNEmptyState(
+                        title: '隐私空间还是空的',
+                        description: '在作品详情的操作菜单中选择「移入隐私空间」。',
+                      )
+                    : LibrarySeriesGrid(
+                        coverWidth: _coverWidth,
+                        covers: _covers,
+                        showPublicationStatusOnCovers:
+                            _appPreferences.value.showPublicationStatusOnCovers,
+                        volumeCountMode:
+                            _appPreferences.value.seriesVolumeCountMode,
+                        series: series,
+                        wantToRead: _catalog.wantToReadSeriesIds,
+                        onToggleWantToRead: (summary) =>
+                            _toggleWantToRead(summary.series.id),
+                        onRead: _openSeriesReading,
+                        onOpen: _showSeries,
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_filter == _privateSpaceSection && widget.privacy?.unlocked == true) {
+      return _buildPrivacySpace();
+    }
     // Each destination derives only the catalog data it displays in this build.
-    late final allEntries = _catalog.browseEntries;
+    late final allEntries = _catalog.browseEntries.where(_publicEntry).toList();
     late final visibleEntries = _visibleLibraryEntries(allEntries);
     late final media = _readMediaSnapshot();
     late final storage = LibraryStorage(allEntries, offline: widget.offline);
@@ -1496,11 +1781,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
-    final touch = CNTheme.usesTouchLayout(context);
+    final phone = widget.iPhone;
+    final touch = phone || CNTheme.usesTouchLayout(context);
+    final homePrivacyAccess = _filter == '主页' && _hasPrivacySpace && !_opening;
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final showsMedia = _showsMediaLibrary;
     final novelShelf = _filter == '轻小说';
-    final managementAction = _manageableMediaSections.contains(_filter)
+    final managementAction =
+        !phone && _manageableMediaSections.contains(_filter)
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
@@ -1537,7 +1825,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onClear: _closeSearch,
           )
         : null;
-    final LibraryPageToolsBuilder? pageTools = touch
+    final LibraryPageToolsBuilder? pageTools = phone
+        ? (actions) => PhoneLibraryTools(
+            actions: actions,
+            search: search,
+            onCloseSearch: _closeSearch,
+            onSearch: showsMedia || _filter == '阅读统计' ? null : _openSearch,
+            onShelves: _filter == '主页' || _filter == '阅读统计'
+                ? null
+                : _openPhoneShelves,
+            onStatistics: _filter == '主页' ? () => _selectSection('阅读统计') : null,
+            onImport: _filter == '阅读统计' ? null : importFiles,
+            importTooltip: importTooltip,
+            onOpenLocal: _pickLocalToOpen,
+            onImportFolder: importFolder,
+            onSources: openSources,
+          )
+        : touch
         ? (actions) => LibraryPageTools(
             collapsed: collapsed,
             onToggleSidebar: _toggleSidebar,
@@ -1565,6 +1869,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           '已下载' || '本地导入' => '文件',
           '全部' => '漫画',
           '笔记' => '笔记工作区',
+          '媒体库' when phone => '书库',
           final tag when tag.startsWith('tag:') => tag.substring(4),
           final filter => filter,
         };
@@ -1611,16 +1916,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listView: _listView,
             sort: _sort,
             coverWidth: _coverWidth,
-            onToggleView: () {
-              try {
-                _appPreferences.setLibraryListView(!_listView);
-              } catch (_) {
-                _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
-                return;
-              }
-              setState(() => _tableFilters = const []);
-              _noteLibraryAction('changeView');
-            },
+            onToggleView: phone
+                ? null
+                : () {
+                    try {
+                      _appPreferences.setLibraryListView(!_listView);
+                    } catch (_) {
+                      _showMessage('显示方式未能保存，请检查本机存储权限后重试。');
+                      return;
+                    }
+                    setState(() => _tableFilters = const []);
+                    _noteLibraryAction('changeView');
+                  },
             onChooseColumns: _chooseListColumns,
             onSort: (value) => setState(() {
               _sort = value;
@@ -1678,7 +1985,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             (!hasTagBack && !touch && fileTabs == null && batchActions == null)
         ? null
         : Padding(
-            padding: _listView
+            padding: phone
+                ? const EdgeInsets.fromLTRB(20, 12, 20, 8)
+                : _listView
                 ? const EdgeInsets.fromLTRB(24, 12, 24, 8)
                 : const EdgeInsets.fromLTRB(32, 12, 24, 8),
             child: Column(
@@ -1698,11 +2007,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           );
 
-    late final mediaDocuments = media.series.expand(
+    late final publicMedia = media.series
+        .where((s) => _publicSeries(s.series.id))
+        .toList();
+    late final mediaDocuments = publicMedia.expand(
       (summary) => summary.documents,
     );
     late final visibleMedia = _allLibrarySectionsVisible
-        ? media.series
+        ? publicMedia
         : summarizeSeries(_visibleLibraryEntries(mediaDocuments));
     late final mediaSectionSeries = switch (_filter) {
       '全部' ||
@@ -1764,6 +2076,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
       return MediaLibraryScreen(
         key: ValueKey(viewState),
+        phone: phone,
         viewState: viewState,
         pageTools: pageTools,
         title: pageTitle,
@@ -1802,8 +2115,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
         showHeading: touch,
         desktopLayout: desktopLayout,
-        onCoverWidthChanged: _setMediaCoverWidth,
-        onToggleCardField: _toggleMediaCardField,
+        onCoverWidthChanged: phone ? null : _setMediaCoverWidth,
+        onToggleCardField: phone ? null : _toggleMediaCardField,
         opening: _opening,
       );
     }
@@ -1815,24 +2128,45 @@ class _LibraryScreenState extends State<LibraryScreen> {
           )
         : browseActions;
 
+    final shortcutPreferences = _appPreferences.value.shortcuts;
+    final applicationShortcuts = <SingleActivator, VoidCallback>{
+      for (final binding in AppShortcut.settings.bindings(shortcutPreferences))
+        binding: _openSettings,
+      for (final binding in AppShortcut.search.bindings(shortcutPreferences))
+        binding: _openSearch,
+      for (final binding in AppShortcut.importFiles.bindings(
+        shortcutPreferences,
+      ))
+        binding: importFiles,
+    };
+
     Widget buildShell({
       Widget? mediaContent,
       Widget? mediaActions,
       int? mediaCount,
     }) => CallbackShortcuts(
       bindings: {
-        for (final binding in AppShortcut.settings.bindings(
-          _appPreferences.value.shortcuts,
-        ))
-          binding: _openSettings,
-        for (final binding in AppShortcut.search.bindings(
-          _appPreferences.value.shortcuts,
-        ))
-          binding: _openSearch,
-        for (final binding in AppShortcut.importFiles.bindings(
-          _appPreferences.value.shortcuts,
-        ))
-          binding: importFiles,
+        ...applicationShortcuts,
+        if (homePrivacyAccess)
+          for (final binding in const [
+            SingleActivator(
+              LogicalKeyboardKey.keyP,
+              meta: true,
+              shift: true,
+              includeRepeats: false,
+            ),
+            SingleActivator(
+              LogicalKeyboardKey.keyP,
+              control: true,
+              shift: true,
+              includeRepeats: false,
+            ),
+          ])
+            if (!applicationShortcuts.keys.any(
+              (other) =>
+                  ShortcutChord.encode(other) == ShortcutChord.encode(binding),
+            ))
+              binding: _openPrivacySpaceFromHome,
         if (batchSelection != null)
           const SingleActivator(LogicalKeyboardKey.escape): _finishSelection,
         if (_filter == '搜索')
@@ -1842,6 +2176,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
         autofocus: true,
         debugLabel: 'library-shell',
         child: Scaffold(
+          extendBody: phone && (_filter == '主页' || showsMedia),
+          backgroundColor: phone
+              ? switch (_filter) {
+                  '主页' => libraryHomeCanvas(CNPalette.of(context)),
+                  '设置' => CNPalette.of(context).sidebar,
+                  _ => CNPalette.of(context).canvas,
+                }
+              : null,
+          bottomNavigationBar:
+              phone && MediaQuery.viewInsetsOf(context).bottom == 0
+              ? PhoneLibraryNavigation(
+                  section: _filter == '搜索' ? _beforeSearch : _filter,
+                  showSources: openSources != null,
+                  onSelect: (value) {
+                    if (value == _filter) return;
+                    if (value == '设置') _initialSettingsCategory = null;
+                    _selectSection(value);
+                  },
+                )
+              : null,
           appBar: touch
               ? null
               : LibraryWindowToolbar(
@@ -1903,64 +2257,69 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
           body: _LibraryOpeningRow(
             includeStatusBarInset: touch,
+            includeSideInsets: phone,
             openingTitle: _openingTitle,
             onCancel: _cancelReaderOpening,
             children: [
-              ResizableSidebar(
-                collapsed: _appPreferences.value.sidebarCollapsed,
-                iconsOnly: _appPreferences.value.sidebarIconsOnly,
-                preferencesFile: widget.documentsDirectory == null
-                    ? null
-                    : File(
-                        p.join(
-                          p.dirname(widget.documentsDirectory!),
-                          'sidebar-width.txt',
+              if (!phone)
+                ResizableSidebar(
+                  collapsed: _appPreferences.value.sidebarCollapsed,
+                  iconsOnly: _appPreferences.value.sidebarIconsOnly,
+                  preferencesFile: widget.documentsDirectory == null
+                      ? null
+                      : File(
+                          p.join(
+                            p.dirname(widget.documentsDirectory!),
+                            'sidebar-width.txt',
+                          ),
                         ),
-                      ),
-                builder: (width, iconsOnly) => LibrarySidebar(
-                  width: width,
-                  iconsOnly: iconsOnly,
-                  selected: _filter,
-                  onSelected: _selectSection,
-                  showArtbookSection: _appPreferences.value.showArtbookSection,
-                  showLightNovelSection:
-                      _appPreferences.value.showLightNovelSection,
-                  shelvesExpanded: _appPreferences.value.sidebarShelvesExpanded,
-                  onToggleShelves: _toggleSidebarShelves,
-                  shelves: _catalog.shelves,
-                  shelfIcons: _appPreferences.value.shelfIcons,
-                  onChangeShelfIcon: _changeShelfIcon,
-                  onCreateShelf: () {
-                    AdaptiveLibraryNavigation.maybeOf(
-                      context,
-                    )?.controller.close();
-                    _createShelf();
-                  },
-                  onRenameShelf: (shelf) async {
-                    await renameLibraryShelf(context, _catalog, shelf);
-                    if (mounted) setState(() {});
-                  },
-                  onMoveShelf: (shelf, offset) {
-                    _catalog.moveShelf(shelf.id, offset);
-                    setState(() {});
-                  },
-                  onDeleteShelf: (shelf) {
-                    _catalog.deleteShelf(shelf.id);
-                    setState(() {
-                      if (_filter == 'shelf:${shelf.id.value}') {
-                        _filter = '全部';
-                        _sectionManagement = false;
-                        _batchSelection = null;
-                      }
-                    });
-                  },
+                  builder: (width, iconsOnly) => LibrarySidebar(
+                    width: width,
+                    iconsOnly: iconsOnly,
+                    selected: _filter,
+                    onSelected: _selectSection,
+                    showArtbookSection:
+                        _appPreferences.value.showArtbookSection,
+                    showLightNovelSection:
+                        _appPreferences.value.showLightNovelSection,
+                    shelvesExpanded:
+                        _appPreferences.value.sidebarShelvesExpanded,
+                    onToggleShelves: _toggleSidebarShelves,
+                    shelves: _catalog.shelves,
+                    shelfIcons: _appPreferences.value.shelfIcons,
+                    onChangeShelfIcon: _changeShelfIcon,
+                    onCreateShelf: () {
+                      AdaptiveLibraryNavigation.maybeOf(
+                        context,
+                      )?.controller.close();
+                      _createShelf();
+                    },
+                    onRenameShelf: (shelf) async {
+                      await renameLibraryShelf(context, _catalog, shelf);
+                      if (mounted) setState(() {});
+                    },
+                    onMoveShelf: (shelf, offset) {
+                      _catalog.moveShelf(shelf.id, offset);
+                      setState(() {});
+                    },
+                    onDeleteShelf: (shelf) {
+                      _catalog.deleteShelf(shelf.id);
+                      setState(() {
+                        if (_filter == 'shelf:${shelf.id.value}') {
+                          _filter = '全部';
+                          _sectionManagement = false;
+                          _batchSelection = null;
+                        }
+                      });
+                    },
+                  ),
                 ),
-              ),
               Expanded(
                 child: _filter == '设置'
                     ? SettingsPage(
+                        phone: phone,
                         showHeading: touch,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         initialCategory: _initialSettingsCategory,
                         appPreferences: _appPreferences,
                         readerPreferences: _readerPreferences,
@@ -1986,6 +2345,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onNutstoreSyncNow: _syncNutstoreNow,
                         onAgentSettings: _openAgentSettings(),
                         onLocalStorage: _openLocalStorage(),
+                        onPrivacySpace: _hasPrivacySpace
+                            ? _openPrivacySpaceFromSettings
+                            : null,
                         onThirdPartyLicenses: () =>
                             showThirdPartyLicenses(context),
                         onUserGuide: () => showUserGuide(context),
@@ -1998,7 +2360,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                               TargetPlatform.iOS,
                               TargetPlatform.windows,
                             }.contains(defaultTargetPlatform)
-                            ? () => showFileAssociations(context)
+                            ? () => showFileAssociations(context, phone: phone)
                             : null,
                         onBackup: widget.documentsDirectory == null
                             ? null
@@ -2008,6 +2370,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                   p.dirname(widget.documentsDirectory!),
                                 ),
                                 _downloadBusy,
+                                privacy: widget.privacy,
                               ),
                         onNotes: () => _selectSection('笔记'),
                       )
@@ -2017,6 +2380,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? LightNovelLibraryPage(
                         catalog: _catalog,
                         store: _lightNovels,
+                        isSeriesVisible: _publicSeries,
                         covers: _covers,
                         pageTools: pageTools,
                         showHeading: touch,
@@ -2036,17 +2400,23 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '阅读统计'
                     ? ReadingStatisticsPage(
+                        privacy: widget.privacy,
                         showHeading: touch,
                         store: _readingStatistics,
                         pageTools: pageTools,
                       )
                     : _filter == '主页'
                     ? LibraryHome(
+                        phone: phone,
                         showHeading: touch,
                         pageTools: pageTools,
                         series: summarizeSeries(visibleEntries),
-                        layout: _appPreferences.value.homeLayout,
-                        coverWidth: _appPreferences.value.homeCoverWidth,
+                        layout: phone
+                            ? HomeLayout.readingFocus
+                            : _appPreferences.value.homeLayout,
+                        coverWidth: phone
+                            ? 124
+                            : _appPreferences.value.homeCoverWidth,
                         showComicTitles:
                             _appPreferences.value.showHomeComicTitles,
                         progressStyle: _appPreferences.value.homeProgressStyle,
@@ -2061,6 +2431,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _toggleWantToRead(summary.series.id),
                         onShowLibrary: () => _selectSection('媒体库'),
                         onImport: importFiles,
+                        onBrowseSources: openSources,
+                        onTitleLongPress: touch && homePrivacyAccess
+                            ? _openPrivacySpaceFromHome
+                            : null,
                         onShowWantToRead: () => _selectSection('欲读清单'),
                         onShowReading: () => _selectSection(
                           '所有作品',
@@ -2075,6 +2449,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '搜索'
                     ? GlobalSearchPage(
+                        privacy: widget.privacy,
                         pageTools: pageTools,
                         catalog: _catalog,
                         store: widget.annotationStore,
@@ -2089,11 +2464,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '笔记'
                     ? NotesGallery(
+                        privacy: widget.privacy,
+                        phone: phone,
                         showHeading: touch,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? _openVocabulary
                             : null,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         key: _notesKey,
                         syncRevision:
                             _nutstoreNotesRevision +
@@ -2122,8 +2499,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )
                     : _filter == '网盘来源' && widget.sources != null
                     ? SourcesScreen(
+                        privacy: widget.privacy,
+                        phone: phone,
                         showHeading: touch,
-                        pageTools: pageTools,
+                        pageTools: phone ? null : pageTools,
                         controller: widget.sources!,
                         onOnlineCatalogs:
                             OnlineCatalogService.maybeOf(_catalog) == null
@@ -2392,6 +2771,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     final shell = buildShell();
+    if (phone) {
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: CNPalette.of(context).dark
+            ? SystemUiOverlayStyle.light
+            : SystemUiOverlayStyle.dark,
+        child: shell,
+      );
+    }
     if (Theme.of(context).platform != TargetPlatform.android || !touch) {
       return shell;
     }
@@ -2566,7 +2953,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         builder: (_) => ShelfAddScreen(
           catalog: _catalog,
           shelf: shelf,
-          entries: _catalog.browseEntries,
+          entries: _catalog.browseEntries.where(_publicEntry).toList(),
           singleBooks: _singleBooks,
           publicationFilter: _publicationFilter,
           readingFilter: _readingFilter,
@@ -2742,7 +3129,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       authors: libraryAuthorOptions(
         _browseSectionEntries(
           _filter,
-          _catalog.browseEntries,
+          _catalog.browseEntries.where(_publicEntry),
         ).map((entry) => entry.series),
       ),
       columns: fields,
@@ -3416,9 +3803,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String? mediaScope,
     SeriesWorkspacePage initialPage = SeriesWorkspacePage.reading,
   }) async {
+    final seriesId = summary.series.id;
+    if (!_canOpenSeries(seriesId)) return;
+    final privateWorkspace = !_publicSeries(seriesId);
+    bool canPresent() =>
+        _canOpenSeries(seriesId) && _publicSeries(seriesId) != privateWorkspace;
     _cancelStartupRestore();
     final navigation = ++_navigation;
-    final storageScope = fullSeries
+    final storageScope = fullSeries || privateWorkspace
         ? null
         : mediaScope ?? (_storageShelf || _filter == '画集' ? _filter : null);
     final editionScope = (
@@ -3451,14 +3843,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
     unawaited(backgroundLoaded);
     final catalog = _catalog;
     final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
+    DocumentId? privateVolumeGroupAnchor;
+
+    void removeFromPrivacySpace() {
+      if (canPresent()) unawaited(_setSeriesPrivate(seriesId, false));
+    }
 
     _cancelReaderOpening();
-    final route = PageRouteBuilder<_SeriesReadingTarget>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, animation, secondaryAnimation) => StatefulBuilder(
+    final route = _seriesPageRoute<_SeriesReadingTarget>(
+      builder: (context) => StatefulBuilder(
         builder: (context, refresh) => ListenableBuilder(
           listenable: Listenable.merge([
+            widget.privacy,
             widget.preparations,
             widget.sources?.discovery,
             _storageRevision,
@@ -3466,6 +3862,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
             snapshot,
           ]),
           builder: (context, _) {
+            if (!canPresent()) {
+              return const ColoredBox(color: Colors.black);
+            }
             final (summary: fullSummary, :storage, :shelves, :seriesShelves) =
                 snapshot.read();
             final currentSummary = _seriesForView(
@@ -3510,9 +3909,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : null;
             }
 
+            final volumeSort = privateWorkspace
+                ? SeriesVolumeSort.numberAscending
+                : _volumeSort;
             final groupKey = (
               summary.series.id,
-              _volumeSort,
+              volumeSort,
               storageScope,
               storageScope == null ? null : _readingFilter,
               editionFilter,
@@ -3522,12 +3924,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               int? pageIndex,
               Annotation? annotation,
             }) async {
+              if (!canPresent()) return;
               if (_shouldShowFileLocations(entry) &&
                   !await _showFileLocations(entry)) {
                 return;
               }
               if (!context.mounted ||
-                  ModalRoute.of(context)?.isCurrent != true) {
+                  ModalRoute.of(context)?.isCurrent != true ||
+                  !canPresent()) {
                 return;
               }
               Navigator.of(context).pop((
@@ -3537,10 +3941,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ));
             }
 
+            if (privateWorkspace &&
+                _appPreferences.value.seriesDetailStyle ==
+                    SeriesDetailStyle.classic) {
+              return PrivateSeriesDetailScreen(
+                summary: fullSummary,
+                covers: _covers,
+                fileAvailability: _fileAvailability,
+                descriptionPosition:
+                    _appPreferences.value.seriesDescriptionPosition,
+                readingStyle: _appPreferences.value.volumeReadingStyle,
+                onOpen: open,
+                onRemoveFromPrivacySpace: removeFromPrivacySpace,
+                onLock: widget.privacy!.lock,
+              );
+            }
+
             Future<void> openChapters(
               LibraryEntry? entry, {
               SeriesSummary? readingScope,
             }) async {
+              if (!canPresent()) return;
               final preparations = widget.preparations;
               final cancellable = preparations?.openRawCancellable;
               final selected = await showSeriesChapters(
@@ -3567,6 +3988,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return SeriesDetailScreen(
+              phone: widget.iPhone,
+              onLockPrivacySpace: privateWorkspace
+                  ? widget.privacy!.lock
+                  : null,
+              onRemoveFromPrivacySpace: privateWorkspace
+                  ? removeFromPrivacySpace
+                  : null,
               initialPage: initialPage,
               annotationStore: widget.annotationStore,
               annotationChanges: _seriesNotesRevision,
@@ -3587,7 +4015,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ),
               downloadAction: (entry) =>
                   _bookDownloadAction(context, entry, storage),
-              onSendToKindle: _kindleAvailable
+              onSendToKindle: !privateWorkspace && _kindleAvailable
                   ? (entry) => _sendToKindle(context, entry)
                   : null,
               onReviewVolume: _reviewPublication,
@@ -3696,13 +4124,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
               wantToRead: _catalog.wantToReadSeriesIds.contains(
                 summary.series.id,
               ),
+              onMoveToPrivacySpace: privateWorkspace || widget.privacy == null
+                  ? null
+                  : () => _setSeriesPrivate(summary.series.id, true),
               onToggleWantToRead: () {
                 _toggleWantToRead(summary.series.id);
                 refresh(() {});
               },
               storageScope: storageScope,
               storage: storage,
-              onUpload: widget.baiduImportUpload == null
+              onUpload: privateWorkspace || widget.baiduImportUpload == null
                   ? null
                   : (entry, replica) =>
                         _uploadImportedVolume(context, entry, replica),
@@ -3724,11 +4155,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 summary.series.id,
               ),
               appPreferences: _appPreferences,
-              sort: _volumeSort,
-              onSort: (value) => refresh(() => _volumeSort = value),
-              volumeGroupAnchor: _volumeGroupAnchors[groupKey],
-              onVolumeGroupChanged: (anchor) =>
-                  refresh(() => _volumeGroupAnchors[groupKey] = anchor),
+              sort: volumeSort,
+              onSort: (value) {
+                if (!privateWorkspace) refresh(() => _volumeSort = value);
+              },
+              volumeGroupAnchor: privateWorkspace
+                  ? privateVolumeGroupAnchor
+                  : _volumeGroupAnchors[groupKey],
+              onVolumeGroupChanged: (anchor) => refresh(() {
+                if (privateWorkspace) {
+                  privateVolumeGroupAnchor = anchor;
+                } else {
+                  _volumeGroupAnchors[groupKey] = anchor;
+                }
+              }),
               editionFilter: editionFilter,
               hiddenVersionPublications: hiddenVersionPublications,
               onEditionFilterChanged: (filter) =>
@@ -3802,12 +4242,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         refresh(() {});
                       }
                     },
-              onMove: (entry) async {
-                if (await moveToSeries(context, _catalog, entry) &&
-                    context.mounted) {
-                  Navigator.of(context).pop();
-                }
-              },
+              onMove: privateWorkspace
+                  ? null
+                  : (entry) async {
+                      if (await moveToSeries(
+                            context,
+                            _catalog,
+                            entry,
+                            isSeriesVisible: _publicSeries,
+                          ) &&
+                          context.mounted) {
+                        Navigator.of(context).pop();
+                      }
+                    },
               covers: _covers,
               coverRefresh: coverRefresh,
               repairingCovers: repairingCovers,
@@ -3933,6 +4380,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       ),
     );
     _seriesRoute = route;
+    _privateDetailSeries = privateWorkspace ? seriesId : null;
     _SeriesReadingTarget? selected;
     try {
       selected = await Navigator.of(context).push(route);
@@ -3941,9 +4389,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
       backgroundClosed = true;
       backgroundSelection.dispose();
       unawaited(backgrounds?.dispose());
-      if (identical(_seriesRoute, route)) _seriesRoute = null;
+      if (identical(_seriesRoute, route)) {
+        _seriesRoute = null;
+        _privateDetailSeries = null;
+      }
     }
-    if (selected != null && mounted && navigation == _navigation) {
+    if (selected != null &&
+        mounted &&
+        navigation == _navigation &&
+        canPresent()) {
       await _openEntry(
         selected.entry,
         targetAnnotation: selected.annotation,
@@ -3954,6 +4408,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     if (mounted) setState(() {});
+  }
+
+  PageRoute<T> _seriesPageRoute<T>({required WidgetBuilder builder}) {
+    if (widget.iPhone) {
+      return CupertinoPageRoute<T>(builder: builder);
+    }
+    return PageRouteBuilder<T>(
+      transitionDuration: Duration.zero,
+      reverseTransitionDuration: Duration.zero,
+      pageBuilder: (context, _, _) => builder(context),
+    );
   }
 
   Future<void> _createShelf({
@@ -4285,6 +4750,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       final files = selection.paths.where(isLocalComicPath).toList();
       if (folder != null || files.length > 1) {
         if (await _leaveForSource() && mounted) {
+          _lockPrivacySection();
           await _importBatch(
             folder: folder,
             files: files,
@@ -4306,6 +4772,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           !mounted) {
         return null;
       }
+      _lockPrivacySection();
       final shown = Completer<void>();
       if (openMode == LocalOpenMode.readOnly) {
         final closed = _openTemporaryLocal(
@@ -4490,13 +4957,25 @@ class _LibraryScreenState extends State<LibraryScreen> {
         mode: mode,
         selectionLease: selectionLease,
         reviewDuplicate: reattachTo == null
-            ? (review) async => mounted
-                  ? reviewLocalDuplicate(
-                      context,
-                      review,
-                      readAfterImport: readAfterImport,
-                    )
-                  : null
+            ? (review) async {
+                if (!mounted) return null;
+                final visible = review.matches
+                    .where((match) => _publicEntry(match.entry))
+                    .toList();
+                if (visible.isEmpty) {
+                  return const LocalDuplicateDecision.importAsNew();
+                }
+                return reviewLocalDuplicate(
+                  context,
+                  LocalDuplicateReview(
+                    path: review.path,
+                    title: review.title,
+                    matches: visible,
+                    publicationType: review.publicationType,
+                  ),
+                  readAfterImport: readAfterImport,
+                );
+              }
             : null,
       );
     } on SourceException catch (error) {
@@ -4505,6 +4984,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     _rememberImportedFolders(importer);
     if (!mounted) return result;
+    if (!_publicEntry(result.entry) &&
+        !_canOpenSeries(result.entry.series.id)) {
+      _showMessage('无法在此处打开所选文件。');
+      return null;
+    }
     if (reattachTo == null) _selectSection('全部');
     _refreshStorage();
     String? message;
@@ -4801,6 +5285,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       MaterialPageRoute<void>(
         builder: (_) => OnlineCatalogScreen(
           service: online,
+          isSeriesVisible: _publicSeries,
           onDownloads: _openDownloadQueue,
           onOpenCollection: (documentId) async {
             if (!online.store.isInCollection(documentId)) return;
@@ -4841,6 +5326,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
   ReaderLauncher _readerLauncher() {
     final preparations = widget.preparations;
     return ReaderLauncher(
+      privacy: widget.privacy,
+      iPhone: widget.iPhone,
       lightNovels: _lightNovels,
       contentSearch: widget.contentSearch,
       preferences: _readerPreferences,
@@ -4937,6 +5424,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool restoreAtStartup = false,
     VoidCallback? onReaderShown,
   }) async {
+    if (!_canOpenSeries(entry.series.id)) return;
     if (!restoreAtStartup) _cancelStartupRestore();
     final unsupported = DocumentCapabilities.all.unavailableReason(
       entry.document.format,
@@ -4946,11 +5434,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
       return;
     }
     if (_shouldShowFileLocations(entry)) {
-      if (!await _showFileLocations(entry) || !mounted) return;
+      if (!await _showFileLocations(entry) ||
+          !mounted ||
+          !_canOpenSeries(entry.series.id)) {
+        return;
+      }
     }
     final navigation = ++_navigation;
     _cancelReaderOpening();
     final request = _openingRequest = CancellationController();
+    _readerSeries = entry.series.id;
     if (restoreAtStartup) _startupRestoreNavigation = navigation;
     Future<bool> Function()? closeForSource;
     DocumentId? catalogNewVersion;
@@ -5138,6 +5631,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       isCurrent: () =>
           mounted &&
           navigation == _navigation &&
+          _canOpenSeries(entry.series.id) &&
           (_startupRestoreNavigation != navigation ||
               ModalRoute.of(context)?.isCurrent == true),
       onLoading: (loading) {
@@ -5152,6 +5646,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     if (identical(_closeReaderForSource, closeForSource)) {
       _closeReaderForSource = null;
+      _readerSeries = null;
     }
     if (mounted) setState(() {});
     // Finish releasing the old reader/preparation before opening the explicitly
@@ -5201,6 +5696,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         uri = link.uri;
         switch (link) {
           case SeriesResourceLink(:final seriesId):
+            if (!_publicSeries(seriesId)) {
+              _showMessage('当前漫笺资料库中找不到链接对应的作品。');
+              return;
+            }
             final summary = _catalog.seriesSummaries
                 .where((summary) => summary.series.id == seriesId)
                 .firstOrNull;
@@ -5247,6 +5746,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         navigation != _navigation) {
       return;
     }
+    _lockPrivacySection();
     final opening = open();
     _activeSource = (uri: uri, request: request, navigation: _navigation);
     try {
@@ -5256,8 +5756,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
-  LibraryEntry? _entryForSource(DocumentId id) =>
-      _catalog.browseDocument(_catalog.resolveDocumentAlias(id) ?? id);
+  LibraryEntry? _entryForSource(DocumentId id) {
+    final entry = _catalog.browseDocument(
+      _catalog.resolveDocumentAlias(id) ?? id,
+    );
+    return entry != null && _publicEntry(entry) ? entry : null;
+  }
 
   Future<void> _openAgentWorkflow(Uri uri) async {
     final workflow = AgentWorkflow.values
@@ -5272,6 +5776,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _showMessage('当前书库找不到指定卷册。');
       return;
     }
+    _lockPrivacySection();
     final section = switch (workflow) {
       AgentWorkflow.home => '主页',
       AgentWorkflow.library => '所有作品',
@@ -5324,6 +5829,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             context,
             LibraryBackup(p.dirname(directory)),
             _downloadBusy,
+            privacy: widget.privacy,
           );
         }
       case AgentWorkflow.localStorage:
@@ -5331,7 +5837,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       case AgentWorkflow.fileAssociations:
         if (_useNativeSettings ||
             defaultTargetPlatform == TargetPlatform.windows) {
-          await showFileAssociations(context);
+          await showFileAssociations(context, phone: widget.iPhone);
         }
       case AgentWorkflow.agentSettings:
         await _openAgentSettings()?.call();
@@ -5483,12 +5989,14 @@ class _LibraryOpeningRow extends StatelessWidget {
     required this.onCancel,
     required this.children,
     required this.includeStatusBarInset,
+    this.includeSideInsets = false,
   });
 
   final String? openingTitle;
   final VoidCallback onCancel;
   final List<Widget> children;
   final bool includeStatusBarInset;
+  final bool includeSideInsets;
 
   @override
   Widget build(BuildContext context) {
@@ -5501,7 +6009,12 @@ class _LibraryOpeningRow extends StatelessWidget {
       ],
     );
     return includeStatusBarInset
-        ? SafeArea(bottom: false, left: false, right: false, child: workspace)
+        ? SafeArea(
+            bottom: false,
+            left: includeSideInsets,
+            right: includeSideInsets,
+            child: workspace,
+          )
         : workspace;
   }
 }

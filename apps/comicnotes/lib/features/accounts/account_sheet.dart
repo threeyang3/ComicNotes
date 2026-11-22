@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'account_model.dart';
@@ -71,10 +72,12 @@ class AccountSheet extends StatefulWidget {
     required this.model,
     this.cloud,
     this.reconnectSource,
+    this.phone = false,
   });
   final AccountModel model;
   final CloudAccounts? cloud;
   final SourceId? reconnectSource;
+  final bool phone;
   @override
   State<AccountSheet> createState() => _AccountSheetState();
 }
@@ -168,6 +171,7 @@ class _AccountSheetState extends State<AccountSheet> {
         kind: kind,
         model: widget.cloud!,
         reconnectSource: widget.reconnectSource,
+        phone: widget.phone,
       );
     }
     if (_provider == _AccountProvider.baidu) return _buildBaidu(context);
@@ -188,19 +192,35 @@ class _AccountSheetState extends State<AccountSheet> {
         const SelectableText(_p115Platform),
         TextButton.icon(
           onPressed: () => _copySetupLink(_p115Platform),
-          icon: const Icon(Icons.content_copy, size: 16),
+          icon: _phoneSymbol(
+            'doc.on.doc',
+            CupertinoIcons.doc_on_doc,
+            Icons.content_copy,
+          ),
           label: const Text('复制开放平台地址'),
         ),
         const SelectableText(_p115Docs),
         TextButton.icon(
           onPressed: () => _copySetupLink(_p115Docs),
-          icon: const Icon(Icons.content_copy, size: 16),
+          icon: _phoneSymbol(
+            'doc.on.doc',
+            CupertinoIcons.doc_on_doc,
+            Icons.content_copy,
+          ),
           label: const Text('复制开放文档地址'),
         ),
         if (_feedback.isNotEmpty) Text(_feedback),
       ],
     );
   }
+
+  Widget _phoneSymbol(
+    String symbol,
+    IconData phoneIcon,
+    IconData regularIcon,
+  ) => widget.phone
+      ? CNSystemSymbol(symbol, fallback: phoneIcon, size: 16)
+      : Icon(regularIcon, size: 16);
 
   Widget _buildBaidu(BuildContext context) {
     final m = widget.model;
@@ -243,7 +263,11 @@ class _AccountSheetState extends State<AccountSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。'),
+                Text(
+                  widget.phone
+                      ? '打开百度网页并输入授权码，也可以用另一台设备扫描二维码。'
+                      : '用手机扫描二维码，在百度页面确认授权。漫笺会自动完成连接。',
+                ),
                 const SizedBox(height: 12),
                 if (!expired && m.authorizationQr != null)
                   Center(
@@ -291,10 +315,17 @@ class _AccountSheetState extends State<AccountSheet> {
                     ),
                     TextButton.icon(
                       onPressed: expired ? null : () => _copyCode(auth),
-                      icon: Icon(
-                        _copiedCode == auth.code ? Icons.check : Icons.copy,
-                        size: 16,
-                      ),
+                      icon: _copiedCode == auth.code
+                          ? _phoneSymbol(
+                              'checkmark',
+                              CupertinoIcons.checkmark,
+                              Icons.check,
+                            )
+                          : _phoneSymbol(
+                              'doc.on.doc',
+                              CupertinoIcons.doc_on_doc,
+                              Icons.copy,
+                            ),
                       label: Text(
                         _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
                       ),
@@ -326,12 +357,17 @@ class _AccountSheetState extends State<AccountSheet> {
                   : '百度账号 ID：${row.accountId}',
               status: row.status,
               avatar: row.avatarUrl,
+              phone: widget.phone,
               actions: [
                 TextButton.icon(
                   onPressed: m.canReconnect(row.id) && !m.busy
                       ? () => m.connect(sourceId: row.id)
                       : null,
-                  icon: const Icon(Icons.refresh, size: 16),
+                  icon: _phoneSymbol(
+                    'arrow.clockwise',
+                    CupertinoIcons.arrow_clockwise,
+                    Icons.refresh,
+                  ),
                   label: const Text('重新授权'),
                 ),
                 if (m.canUpgradeAuthorization(row.id))
@@ -343,7 +379,11 @@ class _AccountSheetState extends State<AccountSheet> {
                   ),
                 TextButton.icon(
                   onPressed: m.busy ? null : () => m.disconnect(row.id),
-                  icon: const Icon(Icons.link_off, size: 16),
+                  icon: _phoneSymbol(
+                    'xmark.circle',
+                    CupertinoIcons.xmark_circle,
+                    Icons.link_off,
+                  ),
                   label: const Text('断开连接'),
                 ),
               ],
@@ -359,7 +399,7 @@ class _AccountSheetState extends State<AccountSheet> {
             if (general)
               FilledButton.icon(
                 onPressed: m.canAuthorize && !m.busy ? m.connect : null,
-                icon: const Icon(Icons.add, size: 16),
+                icon: _phoneSymbol('plus', CupertinoIcons.plus, Icons.add),
                 label: Text(rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
               ),
             if (general && m.canQuickAuthorize && m.canUsePersonalAuthorization)
@@ -385,10 +425,114 @@ class _AccountSheetState extends State<AccountSheet> {
     );
   }
 
+  Widget _buildPhone(BuildContext context) {
+    final theme = Theme.of(context);
+    final palette = CNPalette.of(context);
+    final groupedBackground = Color.lerp(palette.canvas, palette.sidebar, .55);
+    return Scaffold(
+      backgroundColor: groupedBackground,
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        centerTitle: true,
+        backgroundColor: groupedBackground,
+        title: const Text(
+          '网盘账号',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: CNGlassCapsule(
+                child: TextButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  style: TextButton.styleFrom(minimumSize: const Size(68, 44)),
+                  icon: const CNSystemSymbol(
+                    'checkmark',
+                    fallback: CupertinoIcons.checkmark,
+                    size: 15,
+                  ),
+                  label: const Text('完成'),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.reconnectSource == null) ...[
+                CNPopupMenuButton<_AccountProvider>(
+                  enabled: widget.cloud?.busy != true,
+                  tooltip: '选择网盘服务',
+                  initialValue: _provider,
+                  onSelected: _select,
+                  itemBuilder: (_) => [
+                    for (final provider in _AccountProvider.values)
+                      if (provider.available(widget.cloud))
+                        CheckedPopupMenuItem(
+                          key: ValueKey('account-tab-${provider.id}'),
+                          value: provider,
+                          checked: _provider == provider,
+                          child: Text(provider.label),
+                        ),
+                  ],
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: palette.surfaceElevated,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: palette.separator, width: .5),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        children: [
+                          CloudProviderMark(providerId: _provider.id, size: 29),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(
+                              _provider.label,
+                              style: theme.textTheme.titleMedium,
+                            ),
+                          ),
+                          CNSystemSymbol(
+                            'chevron.up.chevron.down',
+                            fallback: CupertinoIcons.chevron_up_chevron_down,
+                            size: 14,
+                            color: palette.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+              KeyedSubtree(
+                key: ValueKey(_provider),
+                child: _buildProvider(context),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([widget.model, widget.cloud]),
     builder: (context, _) {
+      if (widget.phone) return _buildPhone(context);
       return CNDialog(
         maxWidth: 620,
         scrollable: false,
@@ -513,9 +657,24 @@ Future<void> showAccountPanel(
   CloudAccounts? cloud,
   SourceId? reconnectSource,
   bool parentSettings = false,
+  bool phone = false,
 }) async {
   final general = reconnectSource == null;
   if (!general && (model.busy || cloud?.busy == true)) return;
+  if (phone) {
+    await Navigator.of(context).push<void>(
+      CupertinoPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => AccountSheet(
+          model: model,
+          cloud: cloud,
+          reconnectSource: reconnectSource,
+          phone: true,
+        ),
+      ),
+    );
+    return;
+  }
   if (!CNNativeForms.available) {
     await showDialog<void>(
       context: context,

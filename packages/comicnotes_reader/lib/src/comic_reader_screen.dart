@@ -28,6 +28,7 @@ import 'reader_opening_indicator.dart';
 import 'reader_page_cache.dart';
 import 'reader_page_curl.dart';
 import 'reader_page_rotation.dart';
+import 'reader_phone_toolbar.dart';
 import 'reader_page_slide.dart';
 import 'reader_preferences.dart';
 import 'reader_preview_cache.dart';
@@ -94,6 +95,7 @@ class ComicReaderScreen extends StatefulWidget {
     super.key,
     required this.document,
     this.initialPage = 0,
+    this.initialSplitHalfFromLeft,
     this.sourceAnnotation,
     this.lookupOnly = false,
     this.onContinueReading,
@@ -106,6 +108,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onCancelOpening,
     this.openPageClock,
     this.onProgressChanged,
+    this.onReadingPositionChanged,
     this.annotations = const [],
     this.navigatorAnnotations,
     this.onNavigateToAnnotation,
@@ -146,7 +149,11 @@ class ComicReaderScreen extends StatefulWidget {
     this.onReturnHome,
     this.onReadingPausedChanged,
     this.fullscreenSession,
-  });
+  }) : assert(
+         initialSplitHalfFromLeft == null ||
+             initialSplitHalfFromLeft == 0 ||
+             initialSplitHalfFromLeft == 1,
+       );
 
   final ReaderPreferences preferences;
 
@@ -183,6 +190,10 @@ class ComicReaderScreen extends StatefulWidget {
   final String? title;
   final String? subtitle;
   final int initialPage;
+
+  /// The displayed half of [initialPage] to resume when it is split.
+  /// Zero is the physical left half and one is the physical right half.
+  final int? initialSplitHalfFromLeft;
   final Annotation? sourceAnnotation;
   final bool lookupOnly;
   final ValueChanged<int>? onContinueReading;
@@ -202,6 +213,13 @@ class ComicReaderScreen extends StatefulWidget {
   /// Reports the current page anchor and whether its visible group contains
   /// the last page, including the first frame of normal reading.
   final void Function(int pageIndex, bool completed)? onProgressChanged;
+
+  /// Reports a committed reading position, including turns within a split page.
+  /// The half is physical left (0), physical right (1), or null for an unsplit
+  /// page. A split-capable page is reported once its geometry is known.
+  /// Completion follows [onProgressChanged] at the source-page level.
+  final void Function(int pageIndex, bool completed, int? splitHalfFromLeft)?
+  onReadingPositionChanged;
   final List<Annotation> annotations;
 
   /// Reads current bookmarks and notes across the series when navigation opens.
@@ -323,6 +341,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _transform.addListener(_onZoomChanged);
     WidgetsBinding.instance.addObserver(this);
     _applyPreferences(widget.preferences);
+    if (widget.initialSplitHalfFromLeft case final halfFromLeft?
+        when _usesSplitWidePages && widget.sourceAnnotation == null) {
+      _splitHalf = _firstSplitHalfIsLeft ? halfFromLeft : 1 - halfFromLeft;
+    }
+    _currentPageIsSplit = _isSplitPage(_page);
     if (widget.onPageFrameReady != null) {
       _pageTiming = (
         fromPage: null,
@@ -355,6 +378,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _page,
       _pagesFor(_page).contains(widget.document.pageCount - 1),
     );
+    _reportReadingPosition(_page);
   }
 
   @override
@@ -581,6 +605,39 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool get _sourceCentered =>
       widget.sourceAnnotation != null || widget.lookupOnly;
 
+  int? _pendingReadingPositionPage;
+
+  void _reportReadingPosition(int page) {
+    if (widget.onReadingPositionChanged == null ||
+        _lookupOnly ||
+        _leavingReader) {
+      return;
+    }
+    _pendingReadingPositionPage = page;
+    _publishPendingReadingPosition();
+  }
+
+  void _publishPendingReadingPosition() {
+    final callback = widget.onReadingPositionChanged;
+    final page = _pendingReadingPositionPage;
+    if (!mounted ||
+        callback == null ||
+        page != _page ||
+        _lookupOnly ||
+        _leavingReader) {
+      return;
+    }
+    // Unknown geometry is not a confirmed full page. Wait so a saved half
+    // survives page decoding and a preview cannot replace the committed half.
+    if (_usesSplitWidePages && !_sourceAspectRatios.containsKey(_page)) return;
+    _pendingReadingPositionPage = null;
+    callback(
+      _page,
+      _pagesFor(_page).contains(widget.document.pageCount - 1),
+      _currentPageIsSplit ? _splitHalfFromLeft(_splitHalf) : null,
+    );
+  }
+
   void _continueReading() {
     setState(() => _lookupOnly = false);
     if (widget.onContinueReading case final callback?) {
@@ -592,6 +649,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _page,
       _pagesFor(_page).contains(widget.document.pageCount - 1),
     );
+    _reportReadingPosition(_page);
     _focusNode.requestFocus();
   }
 
@@ -606,6 +664,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       page,
       _pagesFor(page).contains(widget.document.pageCount - 1),
     );
+    _reportReadingPosition(page);
   }
 
   Future<void> _capture(
@@ -978,21 +1037,25 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     required bool liveGlass,
     required double toolbarInset,
   }) {
+    final phone = _usesPhoneControls;
+    final canvasContent = phone
+        ? SafeArea(top: false, bottom: false, child: content)
+        : content;
     // Keep the matte beneath the viewport, outside of page-turn snapshots.
-    final canvas = _isNativeMacOS
+    final canvas = _isNativeMacOS || phone
         ? ColoredBox(
             key: const ValueKey('reader-canvas-glass'),
             color: _readerWindowBackdropActive
                 ? _readerBackground.withValues(alpha: .40)
                 : _readerBackground,
-            child: content,
+            child: canvasContent,
           )
         : CNLiquidGlass(
             key: const ValueKey('reader-canvas-glass'),
             radius: 0,
             enabled: liveGlass,
             fallbackDecoration: BoxDecoration(color: _readerBackground),
-            child: content,
+            child: canvasContent,
           );
     final reader = _dockPictureTools(canvas, toolbarInset: toolbarInset);
     final draft = _draft;
@@ -1053,7 +1116,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _doublePage = false;
   bool _splitWidePages = false;
   bool _swapSplitHalves = false;
-  bool _currentPageIsWide = false;
+  bool _currentPageIsSplit = false;
   int _splitHalf = 0;
   late final _pageRotations = Map<PageId, ReaderPageRotation>.of(
     widget.pageRotations,
@@ -1114,6 +1177,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   bool get _desktopReader => _isNativeMacOS || _isWindows;
   bool get _usesTouchLayout => CNTheme.usesTouchLayout(context);
+  bool get _usesPhoneControls =>
+      Theme.of(context).platform == TargetPlatform.iOS &&
+      MediaQuery.sizeOf(context).shortestSide < 600;
   bool get _usesAndroidSharing =>
       defaultTargetPlatform == TargetPlatform.android && _usesTouchLayout;
   bool get _supportsNativeSharing =>
@@ -1171,11 +1237,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
   }
 
+  bool get _usesSplitWidePages =>
+      _splitWidePages && !_usesSpreads && _layout != ReaderLayout.continuous;
+
   bool _isSplitPage(int page) =>
-      _splitWidePages &&
-      !_usesSpreads &&
-      _layout != ReaderLayout.continuous &&
-      _rotationFor(page).isWide;
+      _usesSplitWidePages && _rotationFor(page).isWide;
 
   bool _updateStandalonePage(int page, bool wide) {
     if (_standalonePages.contains(page) == wide) return false;
@@ -1769,22 +1835,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (anchor != null) _page = anchor.page;
       if (_layout == ReaderLayout.continuous) {
         if (!wasContinuous) _continuousOrigin = _page;
-        _currentPageIsWide = false;
+        _currentPageIsSplit = false;
       } else {
         if (anchor != null) {
           _splitHalf = _halfForSourcePoint(anchor.page, anchor.point);
         }
-        _currentPageIsWide = _isSplitPage(_page);
+        _currentPageIsSplit = _isSplitPage(_page);
         if (_paging != oldPaging) _resetPageController();
       }
       _scrubPage = null;
     });
-    if (_lookupOnly && _page != previousPage) {
-      widget.onLookupPageChanged?.call();
+    if (_page != previousPage) {
+      _pendingReadingPositionPage = null;
+      if (_lookupOnly) widget.onLookupPageChanged?.call();
     }
     if (savePreferences) _savePreferences();
     _pageCache.focus(_pagesFor(_page));
     _updateReadAheadPause();
+    _publishPendingReadingPosition();
   }
 
   RenderBox? get _viewportBox {
@@ -2766,7 +2834,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   '宽页分半阅读',
                   _splitWidePages,
                   (value) => change(() => _splitWidePages = value),
-                  subtitle: _usesSpreads ? '切换到单页后生效' : null,
+                  subtitle: _usesSpreads ? '双页模式整页显示，切回单页后应用此设置' : null,
                 ),
                 if (_splitWidePages)
                   _controlSwitch(
@@ -3175,14 +3243,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
   }
 
+  bool get _annotationActive =>
+      _annotationMode && !_translationSelection && !_translationPickPage;
+
+  List<PopupMenuEntry<_ReaderCapture>> _annotationItems() => [
+    for (final action in _ReaderCapture.values)
+      if ((action != _ReaderCapture.cancel || _annotationMode) &&
+          (action != _ReaderCapture.point ||
+              widget.createPointAnnotation != null) &&
+          (action != _ReaderCapture.spread || _showsSpreadCapture))
+        CNCheckedMenuItem(
+          value: action,
+          checked: _annotationActive && action == _selectionCapture,
+          child: _shortcutCaption(action.label, action.shortcut),
+        ),
+  ];
+
   Widget _annotationMenu(ButtonStyle? toolbarButton) {
     final iconSize = toolbarButton == null ? null : 14.0;
-    final annotationActive =
-        _annotationMode && !_translationSelection && !_translationPickPage;
-    final accent = annotationActive ? CNPalette.of(context).accent : null;
+    final accent = _annotationActive ? CNPalette.of(context).accent : null;
     if (widget.createAnnotation == null) {
       return IconButton(
-        tooltip: annotationActive ? '退出批注模式' : '选择区域添加批注',
+        tooltip: _annotationActive ? '退出批注模式' : '选择区域添加批注',
         onPressed: _canCapture
             ? () => _toggleAnnotationSelection(_ReaderCapture.region)
             : null,
@@ -3203,21 +3285,89 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           ? const EdgeInsets.all(8)
           : EdgeInsets.zero,
       icon: Icon(CupertinoIcons.pencil, size: iconSize, color: accent),
-      itemBuilder: (_) => [
-        for (final action in _ReaderCapture.values)
-          if ((action != _ReaderCapture.cancel || _annotationMode) &&
-              (action != _ReaderCapture.point ||
-                  widget.createPointAnnotation != null) &&
-              (action != _ReaderCapture.spread || _showsSpreadCapture))
-            CNCheckedMenuItem(
-              value: action,
-              checked: annotationActive && action == _selectionCapture,
-              child: _shortcutCaption(action.label, action.shortcut),
-            ),
-      ],
+      itemBuilder: (_) => _annotationItems(),
       onSelected: _selectCaptureAction,
     );
   }
+
+  Future<void> _openPhoneCaptureMenu() async {
+    if (!_canCapture || _leavingReader) return;
+    if (widget.createAnnotation == null) {
+      _toggleAnnotationSelection(_ReaderCapture.region);
+      return;
+    }
+    final action = await cnShowMenu<_ReaderCapture>(
+      context: context,
+      semanticLabel: '笔记与书签',
+      items: _annotationItems(),
+    );
+    if (mounted && !_leavingReader && action != null) {
+      _selectCaptureAction(action);
+    }
+  }
+
+  Widget _phoneReaderMenu() => CNPopupMenuButton<VoidCallback>(
+    key: _shareButtonKey,
+    tooltip: '更多阅读操作',
+    enabled: !_volumeBusy && !_leavingReader,
+    padding: EdgeInsets.zero,
+    icon: CNSystemSymbol(
+      'ellipsis',
+      fallback: CupertinoIcons.ellipsis,
+      size: 17,
+      color: _annotationActive ? CNPalette.of(context).accent : null,
+    ),
+    itemBuilder: (_) => [
+      PopupMenuItem(
+        enabled: _canCapture,
+        value: _openPhoneCaptureMenu,
+        child: Text(
+          widget.createAnnotation != null
+              ? '笔记与书签…'
+              : _annotationActive
+              ? '退出批注模式'
+              : '选择区域添加批注',
+        ),
+      ),
+      if (widget.onTranslate != null)
+        PopupMenuItem(
+          enabled: _canCapture,
+          value: _openTranslationTools,
+          child: const Text('日文阅读辅助…'),
+        ),
+      if (_supportsNativeSharing)
+        PopupMenuItem(
+          enabled: !_sharingPage,
+          value: _openPhoneShareMenu,
+          child: const Text('分享与导出…'),
+        ),
+      if (widget.onChooseVolume != null ||
+          widget.onPreviousVolume != null ||
+          widget.onNextVolume != null)
+        const PopupMenuDivider(height: 8),
+      if (widget.onChooseVolume case final choose?)
+        PopupMenuItem(
+          enabled: _canChangeVolume,
+          value: choose,
+          child: const Text('选择卷册…'),
+        ),
+      if (widget.onPreviousVolume case final previous?)
+        PopupMenuItem(
+          enabled: _canChangeVolume,
+          value: previous,
+          child: const Text('上一卷'),
+        ),
+      if (widget.onNextVolume case final next?)
+        PopupMenuItem(
+          enabled: _canChangeVolume,
+          value: next,
+          child: const Text('下一卷'),
+        ),
+    ],
+    onSelected: (action) {
+      if (!_volumeBusy && !_leavingReader) action();
+    },
+  );
 
   Offset _trackpadPan = Offset.zero;
   bool _trackpadCanTurn = false;
@@ -3694,6 +3844,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     bool preserveDragCandidate = false,
   }) {
     if (page < 0 || page >= widget.document.pageCount || page == _page) return;
+    _pendingReadingPositionPage = null;
     _translationGeneration++;
     final previousPage = _page;
     final previousPosition = _positionForPage(previousPage);
@@ -3738,7 +3889,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _zoomScale = 1;
       _transform.value = Matrix4.identity();
       _splitHalf = initialSplitHalf;
-      _currentPageIsWide = _isSplitPage(page);
+      _currentPageIsSplit = _isSplitPage(page);
       if (_layout == ReaderLayout.continuous) _continuousOrigin = page;
     });
     if (_pageController.hasClients) {
@@ -3787,10 +3938,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_volumeBusy || _leavingReader) return;
     _settleInteractiveTurn();
     if (_showingVolumeEnd) return;
-    if (_splitWidePages && _currentPageIsWide && _splitHalf == 0) {
+    if (_currentPageIsSplit && _splitHalf == 0) {
       _forgetAnchor();
       _startSplitTurn(1);
       setState(() => _splitHalf = 1);
+      if (!_canCancelOpening) _reportReadingPosition(_page);
       return;
     }
     if (_atLastStep) {
@@ -3804,17 +3956,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_volumeBusy || _leavingReader) return;
     _settleInteractiveTurn();
     if (_showingVolumeEnd) return;
-    if (_splitWidePages && _currentPageIsWide && _splitHalf == 1) {
+    if (_currentPageIsSplit && _splitHalf == 1) {
       _forgetAnchor();
       _startSplitTurn(-1);
       setState(() => _splitHalf = 0);
+      if (!_canCancelOpening) _reportReadingPosition(_page);
       return;
     }
     final previous = _positionForPage(_page) - 1;
     if (previous < 0) return;
     _setPage(
       _pageAtPosition(previous),
-      initialSplitHalf: _splitWidePages && !_usesSpreads ? 1 : 0,
+      initialSplitHalf: _usesSplitWidePages ? 1 : 0,
       animate: true,
     );
   }
@@ -4079,7 +4232,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   ({int page, int half})? _dragDestination(bool forward) {
-    if (_splitWidePages && !_usesSpreads && _currentPageIsWide) {
+    if (_currentPageIsSplit) {
       if (forward && _splitHalf == 0) return (page: _page, half: 1);
       if (!forward && _splitHalf == 1) return (page: _page, half: 0);
     }
@@ -4087,7 +4240,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (position < 0 || position >= _displayCount) return null;
     return (
       page: _pageAtPosition(position),
-      half: !forward && _splitWidePages && !_usesSpreads ? 1 : 0,
+      half: !forward && _usesSplitWidePages ? 1 : 0,
     );
   }
 
@@ -4222,6 +4375,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _releasePageTurn();
         _splitHalf = destination.half;
       });
+      if (!_canCancelOpening) _reportReadingPosition(_page);
       return;
     }
     // No progress or onPageChanged was emitted for the preview. Commit once.
@@ -4455,11 +4609,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   int _positionForPage(int page) => _layoutEngine.positionForPage(page);
 
   bool get _atFirstStep =>
-      _positionForPage(_page) == 0 && (!_currentPageIsWide || _splitHalf == 0);
+      _positionForPage(_page) == 0 && (!_currentPageIsSplit || _splitHalf == 0);
 
   bool get _atLastStep =>
       _positionForPage(_page) == _displayCount - 1 &&
-      (!_currentPageIsWide || _splitHalf == 1);
+      (!_currentPageIsSplit || _splitHalf == 1);
 
   bool get _canTapForFocusMode =>
       !_annotationMode && _canCapture && !_leavingReader;
@@ -4934,6 +5088,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     String title,
     bool compact, {
     required bool liveGlass,
+    required bool phone,
   }) {
     final palette = CNPalette.of(context);
     final touch = _usesTouchLayout;
@@ -4959,13 +5114,25 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         tooltip: _navigatorTitle,
         onPressed: _volumeBusy ? null : _openNavigator,
         style: toolbarButton,
-        icon: Icon(CupertinoIcons.list_bullet, size: iconSize),
+        icon: phone
+            ? const CNSystemSymbol(
+                'list.bullet',
+                fallback: CupertinoIcons.list_bullet,
+                size: 17,
+              )
+            : Icon(CupertinoIcons.list_bullet, size: iconSize),
       ),
       IconButton(
         tooltip: '阅读',
         onPressed: _volumeBusy ? null : _openReadingSettings,
         style: toolbarButton,
-        icon: Icon(CupertinoIcons.book, size: iconSize),
+        icon: phone
+            ? const CNSystemSymbol(
+                'book',
+                fallback: CupertinoIcons.book,
+                size: 17,
+              )
+            : Icon(CupertinoIcons.book, size: iconSize),
       ),
       IconButton(
         tooltip: '画面',
@@ -4974,7 +5141,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ? null
             : () => _setPictureToolsOpen(!_pictureToolsOpen),
         style: toolbarButton,
-        icon: Icon(CupertinoIcons.slider_horizontal_3, size: iconSize),
+        icon: phone
+            ? const CNSystemSymbol(
+                'slider.horizontal.3',
+                fallback: CupertinoIcons.slider_horizontal_3,
+                size: 17,
+              )
+            : Icon(CupertinoIcons.slider_horizontal_3, size: iconSize),
       ),
       if (_desktopReader)
         IconButton(
@@ -4986,7 +5159,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             size: iconSize,
           ),
         ),
-      if (widget.onTranslate != null)
+      if (!phone && widget.onTranslate != null)
         Tooltip(
           message: _translationTitle,
           excludeFromSemantics: true,
@@ -5003,12 +5176,50 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ),
           ),
         ),
-      _annotationMenu(toolbarButton),
-      if (_supportsNativeSharing) _shareMenu(toolbarButton),
-      if (!compact) SizedBox(width: touch ? 4 : 12),
+      if (phone)
+        _phoneReaderMenu()
+      else ...[
+        _annotationMenu(toolbarButton),
+        if (_supportsNativeSharing) _shareMenu(toolbarButton),
+      ],
+      if (!compact && !phone) SizedBox(width: touch ? 4 : 12),
     ];
+    final titleWithSubtitle = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: touch
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.center,
+      children: [
+        heading,
+        if (widget.subtitle case final String subtitle
+            when subtitle.isNotEmpty) ...[
+          SizedBox(height: touch ? 1 : 3),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11, color: palette.textSecondary),
+          ),
+        ],
+      ],
+    );
     final PreferredSizeWidget toolbar;
-    if (compact) {
+    if (phone) {
+      toolbar = ReaderPhoneToolbar(
+        title: titleWithSubtitle,
+        onBack: _closeReader,
+        actions: actions,
+        height: math.max(
+          52,
+          MediaQuery.textScalerOf(
+                context,
+              ).scale(widget.subtitle?.isNotEmpty == true ? 30 : 18) +
+              8,
+        ),
+        backgroundColor: Colors.transparent,
+        glass: liveGlass,
+      );
+    } else if (compact) {
       toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
         reserveWindowButtons: CNCompactWindowToolbar.available,
@@ -5044,25 +5255,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         foregroundColor: palette.textPrimary,
         titleSpacing: touch ? 6 : 20,
         centerTitle: !touch,
-        title: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: touch
-              ? CrossAxisAlignment.start
-              : CrossAxisAlignment.center,
-          children: [
-            heading,
-            if (widget.subtitle case final String subtitle
-                when subtitle.isNotEmpty) ...[
-              SizedBox(height: touch ? 1 : 3),
-              Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 11, color: palette.textSecondary),
-              ),
-            ],
-          ],
-        ),
+        title: titleWithSubtitle,
         actions: actions,
       );
       toolbar = touch
@@ -5094,6 +5287,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _scheduleControlsHide();
     final current = widget.document.pageAt(_page);
     final compactToolbar = CNCompactWindowToolbar.available || _isWindows;
+    final phone = _usesPhoneControls;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
     final liveGlass =
@@ -5103,6 +5297,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             widget.title ?? current.name,
             compactToolbar,
             liveGlass: liveGlass,
+            phone: phone,
           )
         : null;
     // Keep the picture controls stationary during immersive reading toggles.
@@ -5140,7 +5335,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       child: _readerMouseRegion(
         Scaffold(
           extendBodyBehindAppBar: true,
-          backgroundColor: prefersGlass ? Colors.transparent : background,
+          backgroundColor: prefersGlass && !phone
+              ? Colors.transparent
+              : background,
           appBar: _controlsVisible ? toolbar : null,
           body: _readerBody(
             liveGlass: liveGlass,
@@ -5297,17 +5494,25 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                     top: 0,
                     left: 0,
                     right: 0,
-                    height: compactToolbar || _usesTouchLayout ? 64 : 100,
+                    height: phone && toolbar != null
+                        ? MediaQuery.paddingOf(context).top +
+                              toolbar.preferredSize.height +
+                              16
+                        : (compactToolbar || _usesTouchLayout ? 64 : 100),
                     child: IgnorePointer(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            stops: compactToolbar ? const [0, .42, 1] : null,
+                            stops: phone
+                                ? const [0, .83, 1]
+                                : (compactToolbar ? const [0, .42, 1] : null),
                             colors: [
                               background.withValues(alpha: .92),
-                              if (compactToolbar)
+                              if (phone)
+                                background.withValues(alpha: .94)
+                              else if (compactToolbar)
                                 background.withValues(alpha: .78),
                               background.withValues(alpha: 0),
                             ],
@@ -5335,8 +5540,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                           if (_translationEnabled && widget.onTranslate != null)
                             _translationQuickTools(),
                           ReaderPageScrubber(
+                            compact: phone,
                             glass:
-                                liveGlass && _layout != ReaderLayout.continuous,
+                                liveGlass &&
+                                (phone || _layout != ReaderLayout.continuous),
                             previews: _previewCache,
                             rotationFor: (page) =>
                                 _rotationFor(page).quarterTurns,
@@ -5345,13 +5552,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                 ? _pageLabel
                                 : '${_scrubPage! + 1} / ${widget.document.pageCount}',
                             doublePage: _usesSpreads,
-                            splitWidePages: _splitWidePages,
+                            splitWidePages: _usesSplitWidePages,
                             rightToLeft:
                                 _direction == ComicReadingDirection.rightToLeft,
                             showVolumeControls:
-                                widget.onPreviousVolume != null ||
-                                widget.onNextVolume != null ||
-                                widget.onChooseVolume != null,
+                                !phone &&
+                                (widget.onPreviousVolume != null ||
+                                    widget.onNextVolume != null ||
+                                    widget.onChooseVolume != null),
                             onPreviousVolume: _canChangeVolume
                                 ? widget.onPreviousVolume
                                 : null,
@@ -5743,35 +5951,47 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (saved == true) _shareMessage('已导出页面图片。', CNNoticeKind.success);
   }
 
-  Widget _shareMenu(
-    ButtonStyle? toolbarButton,
-  ) => CNPopupMenuButton<_ReaderShareAction>(
-    key: _shareButtonKey,
-    tooltip: _isWindows ? '导出或复制图片' : '分享',
-    enabled: !_volumeBusy && !_sharingPage,
-    style: toolbarButton,
-    padding: toolbarButton == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
-    icon: Icon(
-      CupertinoIcons.square_arrow_up,
-      size: toolbarButton == null ? null : 14,
-    ),
-    itemBuilder: (_) => [
-      if (!_isWindows) ...[
-        _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
-        _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
-        const PopupMenuDivider(height: 8),
-      ],
-      if (_usesAndroidSharing || _isWindows)
-        _shareItem(_ReaderShareAction.export, CupertinoIcons.square_arrow_down)
-      else
-        _shareItem(
-          _ReaderShareAction.photos,
-          CupertinoIcons.photo_on_rectangle,
+  Widget _shareMenu(ButtonStyle? toolbarButton) =>
+      CNPopupMenuButton<_ReaderShareAction>(
+        key: _shareButtonKey,
+        tooltip: _isWindows ? '导出或复制图片' : '分享',
+        enabled: !_volumeBusy && !_sharingPage,
+        style: toolbarButton,
+        padding: toolbarButton == null
+            ? const EdgeInsets.all(8)
+            : EdgeInsets.zero,
+        icon: Icon(
+          CupertinoIcons.square_arrow_up,
+          size: toolbarButton == null ? null : 14,
         ),
-      _shareItem(_ReaderShareAction.copy, CupertinoIcons.doc_on_doc),
+        itemBuilder: (_) => _shareItems(),
+        onSelected: _performShareAction,
+      );
+
+  List<PopupMenuEntry<_ReaderShareAction>> _shareItems() => [
+    if (!_isWindows) ...[
+      _shareItem(_ReaderShareAction.image, CupertinoIcons.square_arrow_up),
+      _shareItem(_ReaderShareAction.notes, CupertinoIcons.doc_text),
+      const PopupMenuDivider(height: 8),
     ],
-    onSelected: _performShareAction,
-  );
+    if (_usesAndroidSharing || _isWindows)
+      _shareItem(_ReaderShareAction.export, CupertinoIcons.square_arrow_down)
+    else
+      _shareItem(_ReaderShareAction.photos, CupertinoIcons.photo_on_rectangle),
+    _shareItem(_ReaderShareAction.copy, CupertinoIcons.doc_on_doc),
+  ];
+
+  Future<void> _openPhoneShareMenu() async {
+    if (_volumeBusy || _sharingPage || _leavingReader) return;
+    final action = await cnShowMenu<_ReaderShareAction>(
+      context: context,
+      semanticLabel: '分享与导出',
+      items: _shareItems(),
+    );
+    if (mounted && !_leavingReader && action != null) {
+      await _performShareAction(action);
+    }
+  }
 
   PopupMenuItem<_ReaderShareAction> _shareItem(
     _ReaderShareAction action,
@@ -6026,6 +6246,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _sourceHighlightTimer = null;
     _sourceRevealGeneration++;
     _revealingSource = false;
+    _pendingReadingPositionPage = null;
     _setPage(page, initialSplitHalf: half, recordProgress: false);
     if (focus != null) _forgetAnchor();
     setState(() {
@@ -6080,11 +6301,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final note = _highlightedSource;
     final pageId = _pageIdAt(page);
     final target = _highlightedSourcePage == pageId;
-    final activeSplit =
-        split &&
-        _splitWidePages &&
-        !_usesSpreads &&
-        _layout != ReaderLayout.continuous;
+    final activeSplit = split && _usesSplitWidePages;
     if (activeSplit && !_sourceAspectRatios.containsKey(page)) {
       return const SizedBox.shrink();
     }
@@ -6192,7 +6409,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final pages = _pagesFor(_page);
     final first = pages.reduce((a, b) => a < b ? a : b);
     final last = pages.reduce((a, b) => a > b ? a : b);
-    if (_splitWidePages && _currentPageIsWide && pages.length == 1) {
+    if (_currentPageIsSplit && pages.length == 1) {
       return '${pages.first + 1}${_splitHalf == 0 ? 'a' : 'b'} / ${widget.document.pageCount}';
     }
     return pages.length == 1
@@ -6499,17 +6716,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ),
             fit: _fit.boxFit,
             crop: crops[index],
-            split: _usesSplitProjection(pages.length),
+            split: _usesSplitWidePages && pages.length == 1,
           ),
         ),
     ];
   }
-
-  bool _usesSplitProjection(int pageCount) =>
-      _splitWidePages &&
-      !_usesSpreads &&
-      pageCount == 1 &&
-      _layout != ReaderLayout.continuous;
 
   ReaderViewportDecode _viewportDecode(
     int page,
@@ -6706,7 +6917,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     );
     final changedSpread = _standalonePages.contains(page) != rotation.isWide;
     final currentPaged = page == _page && _layout != ReaderLayout.continuous;
-    final split = _splitWidePages && !_usesSpreads && rotation.isWide;
+    final split = _usesSplitWidePages && rotation.isWide;
     final source = _highlightedSource;
     final pageId = _pageIdAt(page);
     final sourcePage = source != null && _highlightedSourcePage == pageId;
@@ -6717,14 +6928,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         !(_gutterMode != ReaderGutterMode.off &&
             firstDetection &&
             (rotation.isWide || _pagesFor(_page).contains(page))) &&
-        !(currentPaged && _currentPageIsWide != split) &&
+        !(currentPaged && _currentPageIsSplit != split) &&
         !firstSourceDetection)
       return;
     if (changedSpread && _usesSpreads) _preservePosition();
     setState(() {
       _updateStandalonePage(page, rotation.isWide);
       if (changedSpread && _usesSpreads) _resetPageController();
-      if (currentPaged) _currentPageIsWide = split;
+      if (currentPaged) _currentPageIsSplit = split;
       if (currentPaged && !split) _splitHalf = 0;
       if (currentPaged &&
           split &&
@@ -6740,6 +6951,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _pageCache.focus(_pagesFor(_page));
       _updateReadAheadPause();
     }
+    if (currentPaged) _publishPendingReadingPosition();
   }
 
   Widget _pageVisual(
@@ -6973,7 +7185,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _volumeEnd(),
             SizedBox(
               height:
-                  ReaderPageScrubber.overlayHeight +
+                  ReaderPageScrubber.overlayHeight(
+                    compact: _usesPhoneControls,
+                  ) +
                   MediaQuery.paddingOf(context).bottom,
             ),
           ],

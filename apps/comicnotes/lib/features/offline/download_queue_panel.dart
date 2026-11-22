@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../library/edition_tags.dart';
 import '../library/library_macos_chrome.dart';
 import '../library/volume_display_name.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'download_queue.dart';
 import 'download_queue_ui.dart';
 
@@ -16,36 +17,50 @@ class DownloadQueuePanel extends StatelessWidget {
     required this.queue,
     required this.catalog,
     this.showTitle = true,
+    this.privacy,
   });
 
   final DownloadQueue queue;
   final LibraryCatalog catalog;
   final bool showTitle;
+  final PrivacySpaceController? privacy;
 
   @override
   Widget build(BuildContext context) {
     // iPad keeps this panel mounted while hidden. Resolve summaries in each row
     // builder so an empty queue does not read the library.
     return ListenableBuilder(
-      listenable: queue,
+      listenable: Listenable.merge([queue, privacy]),
       builder: (context, _) => _contents(context),
     );
   }
 
   Widget _contents(BuildContext context) {
-    final items = queue.items;
+    final allItems = queue.items;
+    final scope = privacy;
+    final filtered =
+        scope != null &&
+        (scope.unavailable || scope.hiddenSeriesIds.isNotEmpty);
+    final items = filtered
+        ? allItems.where((item) {
+            final entry = catalog.browseDocument(item.documentId);
+            return entry != null && !scope.isPrivate(entry.series.id);
+          }).toList()
+        : allItems;
+    final complete = items.length == allItems.length;
     final waiting = [
       for (final item in items)
         if (item.state == DownloadQueueState.waiting) item.documentId,
     ];
-    final canClear = items.any((item) => item.finished);
-    final recoverable = queue.recoverableCount;
-    final active = queue.active;
+    final canClear = complete && items.any((item) => item.finished);
+    final recoverable = complete ? queue.recoverableCount : 0;
+    final active = items.where((item) => item == queue.active).firstOrNull;
+    final running = complete ? queue.running : active != null;
     final stateText = switch ((
-      queue.running,
+      running,
       active != null,
       waiting.isNotEmpty,
-      queue.blockedByReading,
+      complete && queue.blockedByReading,
     )) {
       (false, true, _, _) => '当前任务完成后停止',
       (false, false, _, _) => '队列已停止',
@@ -53,16 +68,17 @@ class DownloadQueuePanel extends StatelessWidget {
       (true, true, _, _) => activeDownloadLabel(
         activeDownloadStatus(queue, active!),
       ),
-      (true, false, true, _) when queue.blockedByAccounts => '等待来源账号恢复',
+      (true, false, true, _) when complete && queue.blockedByAccounts =>
+        '等待来源账号恢复',
       _ => '无活动下载',
     };
     final actions = Wrap(
       spacing: 8,
       runSpacing: 4,
       children: [
-        if (queue.running)
+        if (complete && queue.running)
           OutlinedButton(onPressed: queue.stop, child: const Text('停止后续任务'))
-        else
+        else if (complete)
           FilledButton(
             onPressed: waiting.isEmpty && queue.problem != 'queueStorage'
                 ? null
@@ -102,7 +118,7 @@ class DownloadQueuePanel extends StatelessWidget {
                 const SizedBox(height: 4),
               ],
               Text('$stateText · ${waiting.length} 个文件等待'),
-              if (queue.problem case final reason?)
+              if ((complete ? queue.problem : null) case final reason?)
                 Text(
                   downloadQueueReason(reason),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
@@ -134,8 +150,9 @@ class DownloadQueuePanel extends StatelessWidget {
                       queue: queue,
                       item: item,
                       entry: catalog.browseDocument(item.documentId),
-                      canMoveUp: waitingIndex > 0,
+                      canMoveUp: complete && waitingIndex > 0,
                       canMoveDown:
+                          complete &&
                           waitingIndex >= 0 &&
                           waitingIndex < waiting.length - 1,
                     );

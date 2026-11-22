@@ -129,7 +129,18 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final translationAction = find.bySemanticsLabel('翻译');
+        final phone = platform == TargetPlatform.iOS;
+        final entry = phone ? '更多阅读操作' : '翻译';
+        expect(find.byTooltip(entry).hitTestable(), findsOneWidget);
+        expect(_quickTools, findsNothing);
+        if (phone) {
+          expect(find.byTooltip('翻译'), findsNothing);
+          await tester.tap(find.byTooltip(entry));
+          await tester.pumpAndSettle();
+        }
+        final translationAction = find.bySemanticsLabel(
+          phone ? '日文阅读辅助…' : '翻译',
+        );
         expect(translationAction, findsOneWidget);
         expect(
           tester
@@ -138,16 +149,15 @@ void main() {
               .hasAction(SemanticsAction.tap),
           isTrue,
         );
-        expect(find.byTooltip('翻译').hitTestable(), findsOneWidget);
-        expect(_quickTools, findsNothing);
-        await _openTools(tester);
+        await tester.tap(translationAction);
+        await tester.pumpAndSettle();
         expect(requests, isEmpty);
         await tester.tap(find.text('翻译当前页（原始整页）'));
         await tester.pumpAndSettle();
         expect(requests.single.wholePage, isTrue);
         expect(requests.single.pageIndex, 0);
         expect(document.reads, [0]);
-        expect(find.byTooltip('翻译').hitTestable(), findsOneWidget);
+        expect(find.byTooltip(entry).hitTestable(), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

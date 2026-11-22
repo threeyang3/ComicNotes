@@ -13,6 +13,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'dart:async';
 import 'package:path/path.dart' as p;
@@ -32,6 +33,8 @@ import '../features/translation/translation_settings_scope.dart';
 import '../features/reading_stats/reading_statistics_store.dart';
 import '../features/reviews/personal_review_store.dart';
 import '../features/search/content_search_store.dart';
+import '../features/privacy/privacy_space_controller.dart';
+import '../features/privacy/privacy_space_scope.dart';
 import '../features/sync/reading_progress_sync.dart';
 import '../features/sync/icloud_drive_sync.dart';
 import '../features/sync/portable_library_archive.dart';
@@ -62,6 +65,7 @@ class ComicNotesApp extends StatefulWidget {
     this.readingStatistics,
     this.personalReviews,
     this.contentSearch,
+    this.privacy,
     this.readingProgressSync,
     this.baiduImportUpload,
     this.nutstoreSync,
@@ -71,6 +75,7 @@ class ComicNotesApp extends StatefulWidget {
     this.agentSettings,
     this.agentResourceLinks,
     this.buildSeriesRelatedLinks,
+    this.iPhone = false,
     this.androidTablet = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -96,6 +101,7 @@ class ComicNotesApp extends StatefulWidget {
   final ReadingStatisticsStore? readingStatistics;
   final PersonalReviewStore? personalReviews;
   final ContentSearchStore? contentSearch;
+  final PrivacySpaceController? privacy;
   final ReadingProgressSyncController? readingProgressSync;
   final BaiduImportUploadController? baiduImportUpload;
   final NutstoreSyncController? nutstoreSync;
@@ -105,6 +111,7 @@ class ComicNotesApp extends StatefulWidget {
   final AgentSettings? agentSettings;
   final Stream<Uri>? agentResourceLinks;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final bool iPhone;
   final bool androidTablet;
 
   @override
@@ -119,10 +126,16 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   late final _appPreferences =
       widget.appPreferences ??
-      AppPreferencesStore(file: _preferenceFile('app-preferences.json'));
+      AppPreferencesStore(
+        file: _preferenceFile('app-preferences.json'),
+        defaultLiquidGlass: widget.iPhone,
+      );
   late final _readerPreferences =
       widget.readerPreferences ??
-      ReaderPreferencesStore(file: _preferenceFile('reader-preferences.json'));
+      ReaderPreferencesStore(
+        file: _preferenceFile('reader-preferences.json'),
+        defaultSplitWide: widget.iPhone,
+      );
   late final _translationSettings = TranslationSettingsStore.forPreferencesFile(
     _readerPreferences.file,
   );
@@ -132,12 +145,19 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   ThemeMode? _nativeTheme;
   bool? _nativeLiquidGlass;
   bool _windowHidden = false;
+  static const _privacyWindow = MethodChannel('comicnotes/privacy-window');
 
   @override
   void initState() {
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
     _syncNativeAppearance();
+    if (widget.privacy != null &&
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      _privacyWindow.setMethodCallHandler((call) async {
+        if (call.method == 'lock') widget.privacy?.lock();
+      });
+    }
     if (widget.androidTablet ||
         defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.macOS ||
@@ -152,6 +172,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      widget.privacy?.lock();
+    }
     if (state == AppLifecycleState.detached) return;
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
@@ -216,6 +241,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    if (widget.privacy != null &&
+        defaultTargetPlatform == TargetPlatform.macOS) {
+      _privacyWindow.setMethodCallHandler(null);
+    }
     _appPreferences.removeListener(_syncNativeAppearance);
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.readerPreferences == null) _readerPreferences.dispose();
@@ -281,20 +310,28 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                 catalog: widget.catalog,
                 openDocument: _open,
                 onChanged: _editorialChanged,
-                child: child ?? const SizedBox.shrink(),
+                child: widget.privacy == null
+                    ? child ?? const SizedBox.shrink()
+                    : PrivacySpaceScope(
+                        privacy: widget.privacy!,
+                        catalog: widget.catalog,
+                        child: child ?? const SizedBox.shrink(),
+                      ),
               ),
             ),
           ),
         ),
         home: Builder(
-          builder: (context) => AdaptiveLibraryFrame(
-            child: LibraryScreen(
+          builder: (context) {
+            final workspace = LibraryScreen(
+              iPhone: widget.iPhone,
               onAccounts: widget.accounts == null
                   ? null
                   : () => showAccountPanel(
                       context,
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
+                      phone: widget.iPhone,
                     ),
               onSettingsAccounts: widget.accounts == null
                   ? null
@@ -303,6 +340,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       parentSettings: true,
+                      phone: widget.iPhone,
                     ),
               onReconnectSource: widget.accounts == null
                   ? null
@@ -311,6 +349,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       reconnectSource: sourceId,
+                      phone: widget.iPhone,
                     ),
               catalog: widget.catalog,
               annotationStore: widget.annotationStore,
@@ -333,6 +372,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               appPreferences: _appPreferences,
               readerPreferences: _readerPreferences,
               contentSearch: widget.contentSearch,
+              privacy: widget.privacy,
               readingStatistics: widget.readingStatistics,
               personalReviews: widget.personalReviews,
               readingProgressSync: widget.readingProgressSync,
@@ -344,8 +384,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               agentSettings: widget.agentSettings,
               agentResourceLinks: widget.agentResourceLinks,
               buildSeriesRelatedLinks: widget.buildSeriesRelatedLinks,
-            ),
-          ),
+            );
+            return widget.iPhone
+                ? workspace
+                : AdaptiveLibraryFrame(child: workspace);
+          },
         ),
       ),
     ),

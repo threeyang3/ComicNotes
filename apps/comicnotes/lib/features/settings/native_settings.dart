@@ -31,6 +31,8 @@ class NativeSettingsController with WidgetsBindingObserver {
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onPrivacySpace,
+    this.canOpenPrivacySpace,
     this.onLibraryFolders,
     this.onLightNovelModule,
     this.onFileAssociations,
@@ -61,7 +63,9 @@ class NativeSettingsController with WidgetsBindingObserver {
       onNutstoreSync,
       onNutstoreSyncNow,
       onAgentSettings,
-      onLocalStorage;
+      onLocalStorage,
+      onPrivacySpace;
+  final bool Function()? canOpenPrivacySpace;
   final NativeSettingsAction? onFileAssociations,
       onICloudDriveSync,
       onLibraryFolders;
@@ -98,6 +102,7 @@ class NativeSettingsController with WidgetsBindingObserver {
     'nutstoreSyncNow': onNutstoreSyncNow,
     'agentSettings': onAgentSettings,
     'localStorage': onLocalStorage,
+    'privacySpace': canOpenPrivacySpace?.call() == true ? onPrivacySpace : null,
     'libraryFolders': onLibraryFolders,
     'lightNovelModule': onLightNovelModule,
     'fileAssociations': onFileAssociations,

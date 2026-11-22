@@ -407,8 +407,8 @@ void main() {
           } else {
             expect(title.top, closeTo(cover.top, 1));
             expect(title.left, greaterThan(cover.right));
-            expect(original.left, greaterThan(title.right));
-            expect(original.top, lessThan(title.bottom));
+            expect(original.left, closeTo(title.left, 1));
+            expect(original.top, greaterThanOrEqualTo(title.bottom));
             expect(resources.left, greaterThan(rail.right));
             expect(cover.width, closeTo(208, 1));
             expect(score.left, lessThan(cover.right));

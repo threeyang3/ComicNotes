@@ -459,6 +459,151 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'phone wide-page split resumes after using double-page mode',
+    (tester) async {
+      _viewport(tester);
+      tester.view.physicalSize = const Size(375, 812);
+      final document = _Document([(180, 90), (90, 120), (90, 120)]);
+      final region = NormalizedRect(.7, .2, .9, .6);
+      final note = _note(document, 0, region);
+      final progress = <(int, bool)>[];
+      final preferences = <ReaderPreferences>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            annotations: [note],
+            preferences: const ReaderPreferences(
+              direction: 'leftToRight',
+              splitWide: true,
+            ),
+            onPreferencesChanged: preferences.add,
+            onProgressChanged: (page, completed) =>
+                progress.add((page, completed)),
+          ),
+        ),
+      );
+      await _settleImages(tester);
+      expect(find.text('1a / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('下一页'));
+      await _settleImages(tester);
+      expect(find.text('1b / 3'), findsOneWidget);
+      expect(_visibleRegion(tester).left, closeTo(.4, .0001));
+
+      await _choose(tester, '阅读', '双页');
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(_visibleRegion(tester).toJson(), region.toJson());
+      expect(preferences.last.doublePage, isTrue);
+      expect(preferences.last.splitWide, isTrue);
+
+      await _choose(tester, '阅读', '单页');
+      expect(find.text('1b / 3'), findsOneWidget);
+      expect(_visibleRegion(tester).left, closeTo(.4, .0001));
+      expect(preferences.last.doublePage, isFalse);
+      expect(preferences.last.splitWide, isTrue);
+      expect(progress, [(0, false)]);
+
+      await _choose(tester, '阅读', '双页');
+      await tester.tap(find.byTooltip('下一页'));
+      await _settleImages(tester);
+      expect(find.text('2-3 / 3'), findsOneWidget);
+      await tester.tap(find.byTooltip('上一页'));
+      await _settleImages(tester);
+      expect(find.text('1 / 3'), findsOneWidget);
+      expect(_visibleRegion(tester).toJson(), region.toJson());
+      expect(progress, [(0, false), (1, true), (0, false)]);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  for (final (swap, rightLabel) in [(false, '1a'), (true, '1b')]) {
+    testWidgets('RTL resumes the physical right half (swapped: $swap)', (
+      tester,
+    ) async {
+      _viewport(tester);
+      final document = _Document([(180, 90), (90, 120)]);
+      final note = _note(document, 0, NormalizedRect(.7, .2, .9, .6));
+      final positions = <(int, bool, int?)>[];
+      final progress = <(int, bool)>[];
+      final pages = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: document,
+            initialSplitHalfFromLeft: 1,
+            annotations: [note],
+            preferences: ReaderPreferences(
+              direction: 'rightToLeft',
+              splitWide: true,
+              swapSplitHalves: swap,
+            ),
+            onReadingPositionChanged: (page, completed, half) =>
+                positions.add((page, completed, half)),
+            onProgressChanged: (page, completed) =>
+                progress.add((page, completed)),
+            onPageChanged: pages.add,
+          ),
+        ),
+      );
+      await _settleImages(tester);
+      expect(find.text('$rightLabel / 2'), findsOneWidget);
+      expect(_visibleRegion(tester).left, closeTo(.4, .0001));
+      expect(positions, [(0, false, 1)]);
+
+      await tester.tap(find.byTooltip(swap ? '上一页' : '下一页'));
+      await _settleImages(tester);
+      expect(positions, [(0, false, 1), (0, false, 0)]);
+      await tester.sendKeyEvent(
+        swap ? LogicalKeyboardKey.arrowLeft : LogicalKeyboardKey.arrowRight,
+      );
+      await _settleImages(tester);
+      expect(positions, [(0, false, 1), (0, false, 0), (0, false, 1)]);
+      expect(progress, [(0, false)]);
+      expect(pages, isEmpty);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await _settleImages(tester);
+      expect(positions.last, (1, true, null));
+      expect(positions, hasLength(4));
+      expect(progress, [(0, false), (1, true)]);
+      expect(pages, [1]);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('source lookup saves its displayed half only when continued', (
+    tester,
+  ) async {
+    _viewport(tester);
+    final document = _Document([(180, 90), (90, 120)]);
+    final note = _note(document, 0, NormalizedRect(.7, .2, .9, .6));
+    final positions = <(int, bool, int?)>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ComicReaderScreen(
+          document: document,
+          sourceAnnotation: note,
+          lookupOnly: true,
+          initialSplitHalfFromLeft: 0,
+          preferences: const ReaderPreferences(
+            direction: 'leftToRight',
+            splitWide: true,
+          ),
+          onReadingPositionChanged: (page, completed, half) =>
+              positions.add((page, completed, half)),
+        ),
+      ),
+    );
+    await _settleImages(tester);
+    expect(find.text('1b / 2'), findsOneWidget);
+    expect(positions, isEmpty);
+    await tester.tap(find.text('继续阅读'));
+    await _settleImages(tester);
+    expect(positions, [(0, false, 1)]);
+  });
+
   testWidgets('full-page preview preserves lookup, zoom, split and draft', (
     tester,
   ) async {

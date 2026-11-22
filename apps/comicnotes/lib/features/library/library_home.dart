@@ -36,6 +36,9 @@ class LibraryHome extends StatelessWidget {
     required this.onShowReading,
     required this.onShowRecentAdded,
     this.onImport,
+    this.onBrowseSources,
+    this.onTitleLongPress,
+    this.phone = false,
     this.layout = HomeLayout.coverShelves,
     this.pageTools,
     this.showHeading = true,
@@ -55,6 +58,9 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded;
   final VoidCallback? onImport;
+  final VoidCallback? onBrowseSources;
+  final VoidCallback? onTitleLongPress;
+  final bool phone;
   final HomeLayout layout;
   final LibraryPageToolsBuilder? pageTools;
   final bool showHeading;
@@ -68,7 +74,7 @@ class LibraryHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox.expand(
     child: ColoredBox(
-      color: _homeCanvas(CNPalette.of(context)),
+      color: libraryHomeCanvas(CNPalette.of(context)),
       child: FocusTraversalGroup(
         child: LayoutBuilder(
           builder: (context, constraints) => _home(
@@ -182,18 +188,20 @@ class LibraryHome extends StatelessWidget {
             ),
         ],
       ),
-      _HomeSection(
-        id: 'want-to-read',
-        inset: compact ? 0 : inset,
-        coverWidth: coverWidth,
-        title: '欲读清单',
-        onShowAll: wanted.isEmpty ? null : onShowWantToRead,
-        compact: compact,
-        empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
-        children: [
-          for (final summary in wanted.take(8)) poster(summary, 'want-to-read'),
-        ],
-      ),
+      if (!phone || wanted.isNotEmpty)
+        _HomeSection(
+          id: 'want-to-read',
+          inset: compact ? 0 : inset,
+          coverWidth: coverWidth,
+          title: '欲读清单',
+          onShowAll: wanted.isEmpty ? null : onShowWantToRead,
+          compact: compact,
+          empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
+          children: [
+            for (final summary in wanted.take(8))
+              poster(summary, 'want-to-read'),
+          ],
+        ),
       _HomeSection(
         id: 'recent-added',
         inset: compact ? 0 : inset,
@@ -218,17 +226,25 @@ class LibraryHome extends StatelessWidget {
     );
     final scroller = SingleChildScrollView(
       key: const ValueKey('library-home-scroll'),
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: EdgeInsets.only(
+        bottom: 24 + (phone ? MediaQuery.paddingOf(context).bottom : 0),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (pageTools == null)
             if (showHeading) heading else const SizedBox(height: 12),
           if (available.isEmpty)
-            Padding(
-              padding: EdgeInsets.symmetric(horizontal: inset),
-              child: _EmptyHome(onImport: onImport),
-            )
+            if (phone)
+              _PhoneEmptyHome(
+                onImport: onImport,
+                onBrowseSources: onBrowseSources,
+              )
+            else
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: inset),
+                child: _EmptyHome(onImport: onImport),
+              )
           else if (compact)
             Padding(
               padding: EdgeInsets.symmetric(horizontal: inset),
@@ -258,18 +274,28 @@ class LibraryHome extends StatelessWidget {
   }
 
   Widget _heading(CNPalette palette) {
-    final title = Semantics(
+    final label = Semantics(
       header: true,
       child: Text(
-        '主页',
+        phone ? '在读' : '主页',
         key: const ValueKey('home-title'),
         style: _text(
           palette.textPrimary,
-          30,
+          phone ? 34 : 30,
           FontWeight.w700,
         ).copyWith(height: 1.25),
       ),
     );
+    final title = onTitleLongPress == null
+        ? label
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onLongPress: onTitleLongPress,
+              child: label,
+            ),
+          );
     if (pageTools case final buildTools?) {
       return LibraryPageHeading(heading: title, buildTools: buildTools);
     }
@@ -284,6 +310,7 @@ class LibraryHome extends StatelessWidget {
     final entry = feature.entry;
     return HomeReadingFeature(
       key: ValueKey('home-reading-feature:${summary.series.id.value}'),
+      phone: phone,
       cover: _homeCover(
         entry,
         summary: summary,
@@ -427,7 +454,7 @@ Future<void> _showHomeSeriesMenu(
 TextStyle _text(Color color, double size, [FontWeight? weight]) =>
     TextStyle(fontSize: size, height: 1.35, fontWeight: weight, color: color);
 
-Color _homeCanvas(CNPalette palette) =>
+Color libraryHomeCanvas(CNPalette palette) =>
     Color.lerp(palette.canvas, palette.accent, palette.dark ? .035 : .02)!;
 
 class _EmptyHome extends StatelessWidget {
@@ -467,6 +494,159 @@ class _EmptyHome extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PhoneEmptyHome extends StatelessWidget {
+  const _PhoneEmptyHome({this.onImport, this.onBrowseSources});
+
+  final VoidCallback? onImport, onBrowseSources;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 38, 24, 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 316),
+          child: Column(
+            children: [
+              const _PhoneBookArtwork(),
+              const SizedBox(height: 18),
+              Text(
+                '添加第一本漫画',
+                textAlign: TextAlign.center,
+                style: _text(palette.textPrimary, 27, FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '从本机或网盘导入，自动保存进度。',
+                textAlign: TextAlign.center,
+                style: _text(palette.textSecondary, 15),
+              ),
+              const SizedBox(height: 24),
+              if (onImport != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: onImport,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: palette.accent,
+                      foregroundColor: Theme.of(context).colorScheme.onPrimary,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 12,
+                        horizontal: 18,
+                      ),
+                      minimumSize: const Size(0, 50),
+                      textStyle: CNTheme.withSystemFont(
+                        const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    icon: const CNSystemSymbol(
+                      'folder',
+                      fallback: CupertinoIcons.folder,
+                      size: 23,
+                    ),
+                    label: const Text('导入本地文件'),
+                  ),
+                ),
+              if (onBrowseSources != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 7),
+                  child: TextButton.icon(
+                    onPressed: onBrowseSources,
+                    style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+                    icon: const CNSystemSymbol(
+                      'icloud',
+                      fallback: CupertinoIcons.cloud,
+                      size: 21,
+                    ),
+                    label: const Text('浏览网盘'),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PhoneBookArtwork extends StatelessWidget {
+  const _PhoneBookArtwork();
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 184,
+        height: 140,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned(
+              left: 30,
+              top: 26,
+              child: Transform.rotate(
+                angle: -.23,
+                child: _cover(
+                  Color.lerp(palette.canvas, palette.accent, .18)!,
+                  palette.accent.withValues(alpha: .20),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 67,
+              top: 9,
+              child: Transform.rotate(
+                angle: .15,
+                child: _cover(
+                  Color.lerp(palette.surfaceElevated, palette.accent, .07)!,
+                  palette.accent.withValues(alpha: .15),
+                  symbol: CNSystemSymbol(
+                    'book',
+                    fallback: CupertinoIcons.book,
+                    size: 48,
+                    color: palette.accent,
+                  ),
+                  shadow: palette.accent.withValues(
+                    alpha: palette.dark ? .15 : .16,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _cover(Color color, Color border, {Widget? symbol, Color? shadow}) =>
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          border: Border.all(color: border, width: .8),
+          borderRadius: const BorderRadiusDirectional.only(
+            topStart: Radius.circular(9),
+            bottomStart: Radius.circular(9),
+            topEnd: Radius.circular(15),
+            bottomEnd: Radius.circular(15),
+          ),
+          boxShadow: [
+            if (shadow != null)
+              BoxShadow(
+                color: shadow,
+                blurRadius: 18,
+                offset: const Offset(0, 8),
+              ),
+          ],
+        ),
+        child: SizedBox(width: 86, height: 110, child: Center(child: symbol)),
+      );
 }
 
 class _SectionHint extends StatelessWidget {
@@ -540,7 +720,7 @@ class _HomeSectionState extends State<_HomeSection> {
           : MaterialType.transparency,
       color: widget.highlighted
           ? Color.lerp(
-              _homeCanvas(palette),
+              libraryHomeCanvas(palette),
               palette.accent,
               palette.dark ? .08 : .04,
             )

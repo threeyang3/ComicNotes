@@ -1,8 +1,11 @@
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes/features/settings/file_associations.dart';
 import 'package:comicnotes/features/settings/native_settings.dart';
 import 'package:comicnotes/features/settings/settings_catalog.dart';
+import 'package:comicnotes/features/settings/settings_category.dart';
 import 'package:comicnotes/features/settings/settings_page.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -137,6 +140,115 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('iPhone settings open categories and update reading defaults', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(375, 667));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final app = AppPreferencesStore();
+    final reader = ReaderPreferencesStore(defaultSplitWide: true);
+    addTearDown(app.dispose);
+    addTearDown(reader.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: CNTheme.light().copyWith(platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: SettingsPage(
+            appPreferences: app,
+            readerPreferences: reader,
+            phone: true,
+          ),
+        ),
+      ),
+    );
+    final search = find.byKey(const ValueKey('settings-search'));
+    expect(find.byType(TabBar), findsNothing);
+    expect(search, findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('phone-settings-reading')));
+    await tester.pumpAndSettle();
+    expect(search, findsNothing);
+    final back = find.byKey(const ValueKey('phone-settings-back'));
+    expect(
+      find.ancestor(of: back, matching: find.byType(CNGlassCapsule)),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('setting-fit')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('适合宽度'));
+    await tester.pumpAndSettle();
+    expect(reader.defaults.fit, 'width');
+    final doublePage = find.byKey(const ValueKey('setting-double-page'));
+    final splitWide = find.byKey(const ValueKey('setting-split-wide'));
+    expect(tester.widget<Switch>(doublePage).value, isFalse);
+    expect(tester.widget<Switch>(splitWide).value, isTrue);
+    await tester.ensureVisible(doublePage);
+    await tester.tap(doublePage);
+    await tester.pumpAndSettle();
+    expect(reader.defaults.doublePage, isTrue);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(search, findsOneWidget);
+    await tester.enterText(search, '页面适应');
+    await tester.pumpAndSettle();
+    expect(find.text('适合宽度'), findsOneWidget);
+    await tester.tap(find.byTooltip('清除设置搜索'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('phone-settings-reading')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'iPhone settings allow category links and show iPhone Files help',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(375, 667));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final app = AppPreferencesStore();
+      final reader = ReaderPreferencesStore();
+      addTearDown(app.dispose);
+      addTearDown(reader.dispose);
+      var accountActions = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.iOS),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => SettingsPage(
+                appPreferences: app,
+                readerPreferences: reader,
+                phone: true,
+                initialCategory: SettingsCategory.accounts,
+                onAccounts: () => accountActions++,
+                onFileAssociations: () =>
+                    showFileAssociations(context, phone: true),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('网盘账号'));
+      expect(accountActions, 1);
+      await tester.tap(find.byKey(const ValueKey('phone-settings-back')));
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('settings-search'));
+      await tester.enterText(search, 'iPhone');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('在 iPhone 上打开漫画'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(CNDialog),
+          matching: find.text('在 iPhone 上打开漫画'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('共享 → 漫笺'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final width in [390.0, 1000.0]) {
     testWidgets('settings search and external changes fit ${width.toInt()}px', (

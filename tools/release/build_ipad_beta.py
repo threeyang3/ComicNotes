@@ -127,12 +127,17 @@ def build_ipa(repo, output):
         'BAIDU_CLIENT_ID', 'BAIDU_CLIENT_SECRET', 'BAIDU_SCOPE',
     ):
         env.pop(key, None)
-    subprocess.run(
-        [flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub',
-         '--target', 'lib/main.dart', f'--build-name={version}', f'--build-number={build}',
-         '--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true'],
-        cwd=app_root, env=env, check=True,
-    )
+    # The regular Runner supports iPhone and iPad. This preview remains iPad-only.
+    with tempfile.TemporaryDirectory(prefix='manjian-ipad-build-') as temporary:
+        config = Path(temporary) / 'iPadPreview.xcconfig'
+        config.write_text('TARGETED_DEVICE_FAMILY = 2\n', encoding='utf-8')
+        env['XCODE_XCCONFIG_FILE'] = str(config)
+        subprocess.run(
+            [flutter, 'build', 'ios', '--release', '--no-codesign', '--no-pub',
+             '--target', 'lib/main.dart', f'--build-name={version}', f'--build-number={build}',
+             '--dart-define=MANJIAN_IPAD_PRIVATE_TEST=true'],
+            cwd=app_root, env=env, check=True,
+        )
     if clean_head(repo) != commit:
         raise RuntimeError('HEAD changed during the build.')
 

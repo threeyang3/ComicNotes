@@ -42,10 +42,12 @@ class OnlineCatalogScreen extends StatefulWidget {
     required this.onRead,
     this.onDownloads,
     this.onOpenCollection,
+    this.isSeriesVisible,
   });
   final OnlineCatalogService service;
   final Future<void> Function(CatalogReadRequest) onRead;
   final VoidCallback? onDownloads;
+  final bool Function(SeriesId)? isSeriesVisible;
 
   /// Opens the selected reading version's confirmed collection destination.
   /// This local management action remains available when its source is offline.
@@ -134,7 +136,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
         service: widget.service,
         connection: connection,
         initial: entry,
+        coverModel: saved ? null : _model,
         canOpenCollection: widget.onOpenCollection != null,
+        isSeriesVisible: widget.isSeriesVisible,
         loadDetails: saved
             ? null
             : (entry, token) => _model.details(entry, cancellation: token),
@@ -169,24 +173,44 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     }
   }
 
+  PreferredSizeWidget _toolbar(BuildContext context) {
+    final compact =
+        CNCompactWindowToolbar.available && Navigator.canPop(context);
+    final actions = [
+      if (widget.onDownloads != null)
+        IconButton(
+          tooltip: '下载队列',
+          onPressed: widget.onDownloads,
+          style: compact ? CNCompactWindowToolbar.buttonStyle(context) : null,
+          icon: const Icon(CupertinoIcons.tray_arrow_down, size: 18),
+        ),
+      TextButton.icon(
+        onPressed: () => _connect(),
+        style: compact
+            ? TextButton.styleFrom(
+                foregroundColor: CNPalette.of(context).textPrimary,
+                minimumSize: const Size(0, 30),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )
+            : null,
+        icon: Icon(CupertinoIcons.plus, size: compact ? 14 : 18),
+        label: const Text('添加连接'),
+      ),
+    ];
+    const title = Text('在线书库', maxLines: 1, overflow: TextOverflow.ellipsis);
+    return compact
+        ? CNCompactWindowToolbar(
+            onBack: () => Navigator.maybePop(context),
+            title: title,
+            actions: actions,
+          )
+        : AppBar(title: title, actions: actions);
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('在线书库'),
-      actions: [
-        if (widget.onDownloads != null)
-          IconButton(
-            tooltip: '下载队列',
-            onPressed: widget.onDownloads,
-            icon: const Icon(Icons.downloading_outlined),
-          ),
-        TextButton.icon(
-          onPressed: () => _connect(),
-          icon: const Icon(Icons.add),
-          label: const Text('添加连接'),
-        ),
-      ],
-    ),
+    appBar: _toolbar(context),
     body: AnimatedBuilder(
       animation: _model,
       builder: (context, _) {
@@ -195,6 +219,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             .where((c) => c.id == _model.connection?.id)
             .firstOrNull;
         final browsing = _model.view == OnlineCatalogView.browse;
+        final touch = CNTheme.usesTouchLayout(context);
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
           child: Column(
@@ -205,21 +230,27 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 runSpacing: 12,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  SegmentedButton<OnlineCatalogView>(
+                  CNSegmentedButton<OnlineCatalogView>(
                     showSelectedIcon: false,
-                    segments: const [
-                      ButtonSegment(
-                        value: OnlineCatalogView.browse,
-                        label: Text('目录'),
-                      ),
-                      ButtonSegment(
-                        value: OnlineCatalogView.favorites,
-                        label: Text('外部收藏'),
-                      ),
-                      ButtonSegment(
-                        value: OnlineCatalogView.recent,
-                        label: Text('最近阅读'),
-                      ),
+                    segments: [
+                      for (final (view, label) in const [
+                        (OnlineCatalogView.browse, '目录'),
+                        (OnlineCatalogView.favorites, '外部收藏'),
+                        (OnlineCatalogView.recent, '最近阅读'),
+                      ])
+                        ButtonSegment(
+                          value: view,
+                          label: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              minHeight: touch ? 34 : 0,
+                            ),
+                            child: Align(
+                              widthFactor: 1,
+                              heightFactor: 1,
+                              child: Text(label, maxLines: 1),
+                            ),
+                          ),
+                        ),
                     ],
                     selected: {_model.view},
                     onSelectionChanged: (value) {
@@ -236,7 +267,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   if (connections.isNotEmpty)
                     SizedBox(
                       width: 240,
-                      child: DropdownButtonFormField<String>(
+                      child: CNDropdownButtonFormField<String>(
                         key: ValueKey('catalog-connection-${selected?.id}'),
                         initialValue: selected?.id,
                         isExpanded: true,
@@ -349,7 +380,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
               Expanded(
                 child: connections.isEmpty && browsing
                     ? _CatalogEmpty(
-                        icon: Icons.public,
+                        icon: CupertinoIcons.globe,
                         title: '从在线书库开始',
                         message: '添加 OPDS 1.2 连接后，可以浏览目录、按页阅读或按需下载。',
                         action: TextButton(
@@ -380,7 +411,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     final entries = _model.entries;
     if (entries.isEmpty && !_model.loading) {
       return const _CatalogEmpty(
-        icon: Icons.menu_book,
+        icon: CupertinoIcons.book,
         title: '暂无条目',
         message: '可切换连接、返回目录或调整筛选。',
       );
@@ -440,7 +471,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     final saved = _model.saved;
     if (saved.isEmpty) {
       return _CatalogEmpty(
-        icon: Icons.bookmark_border,
+        icon: CupertinoIcons.bookmark,
         title: _model.view == OnlineCatalogView.favorites
             ? '还没有外部收藏'
             : '还没有在线阅读记录',
@@ -482,13 +513,17 @@ class _CatalogEntryDialog extends StatefulWidget {
     required this.service,
     required this.connection,
     required this.initial,
+    this.coverModel,
     this.loadDetails,
     this.canOpenCollection = false,
+    this.isSeriesVisible,
   });
   final OnlineCatalogService service;
   final CatalogConnection connection;
   final CatalogEntry initial;
+  final OnlineCatalogController? coverModel;
   final bool canOpenCollection;
+  final bool Function(SeriesId)? isSeriesVisible;
   final Future<CatalogEntry> Function(CatalogEntry, CancellationToken)?
   loadDetails;
   @override
@@ -667,7 +702,12 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
   Future<void> _promote() => _action(() async {
     final resource = _selectedResource ?? await _prepare();
     if (!mounted) return;
-    await showCatalogPromotionDialog(context, service, resource);
+    await showCatalogPromotionDialog(
+      context,
+      service,
+      resource,
+      isSeriesVisible: widget.isSeriesVisible,
+    );
   });
 
   void _openCollection() {
@@ -776,8 +816,85 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     }
   });
 
+  Widget _header(String title, {required bool inCollection}) {
+    final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
+    final coverSize = touch ? const Size(66, 96) : const Size(76, 110);
+    final coverUri = _entry.thumbnailUri ?? _entry.imageUri;
+    final coverModel = widget.coverModel;
+    final placeholder = ColoredBox(
+      color: palette.hover,
+      child: Center(
+        child: Icon(CupertinoIcons.book, color: palette.textTertiary, size: 22),
+      ),
+    );
+    final secondary = CNTypography.bodySecondary.copyWith(
+      color: palette.textSecondary,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        CNDetailArtwork(
+          child: coverUri != null && coverModel != null
+              ? CatalogEntryCover(
+                  key: ValueKey((coverUri, coverModel.coverGeneration)),
+                  model: coverModel,
+                  entry: _entry,
+                  size: coverSize,
+                  placeholder: placeholder,
+                )
+              : SizedBox.fromSize(size: coverSize, child: placeholder),
+        ),
+        const SizedBox(width: CNSpace.md),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: CNTypography.titleLarge.copyWith(
+                    color: palette.textPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: CNSpace.xs),
+              Text(
+                '${connection.name} · ${inCollection ? '已加入馆藏' : '外部条目'}',
+                style: secondary,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (_entry.authors.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: CNSpace.xxs),
+                  child: Text(
+                    _entry.authors.join('、'),
+                    style: secondary,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final secondary = CNTypography.bodySecondary.copyWith(
+      color: palette.textSecondary,
+    );
+    final quietAction = TextButton.styleFrom(
+      foregroundColor: palette.textSecondary,
+    );
     final choices = service.choices(_entry);
     final selected = _choice;
     final resources = _resources;
@@ -799,26 +916,18 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
     final saved = _saved;
     final title = saved?.title ?? _entry.title;
     final summary = saved?.summary ?? _entry.summary;
+    final progress = selectedResource == null
+        ? null
+        : service.store.progressForDocument(selectedResource.documentId);
     return PopScope(
       canPop: !_busy,
       child: CNDialog(
         maxWidth: 640,
-        title: Text(title, maxLines: 3, overflow: TextOverflow.ellipsis),
+        title: _header(title, inCollection: inCollection),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('${connection.name} · ${inCollection ? '已加入馆藏' : '外部条目'}'),
-            if (_entry.authors.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(_entry.authors.join('、')),
-              ),
-            if (summary?.trim().isNotEmpty == true)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: SelectableText(summary!),
-              ),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
@@ -827,7 +936,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
             if (choices.length > 1 || (choices.isNotEmpty && selected == null))
               Padding(
                 padding: const EdgeInsets.only(top: 16),
-                child: DropdownButtonFormField<String>(
+                child: CNDropdownButtonFormField<String>(
                   initialValue: selected?.resourceKey,
                   isExpanded: true,
                   key: ValueKey('catalog-format-${selected?.resourceKey}'),
@@ -850,8 +959,19 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
             const SizedBox(height: 12),
             if (selectedResource != null && resources.length > 1)
               Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text('已保留版本：${catalogVersionLabel(selectedResource)}'),
+                padding: const EdgeInsets.only(bottom: CNSpace.xs),
+                child: Text(
+                  '已保留版本：${catalogVersionLabel(selectedResource)}',
+                  style: secondary,
+                ),
+              ),
+            if (progress != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: CNSpace.xs),
+                child: Text(
+                  '读到第 ${progress.pageIndex + 1} 页',
+                  style: secondary,
+                ),
               ),
             Text(
               offline
@@ -863,19 +983,14 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   : selected != null
                   ? '先尝试有校验的分段读取。需要完整下载时会另行确认；文字 EPUB 不在本轮支持范围。'
                   : '此条目没有可直接读取的漫画入口。购买、借阅、样章或无法区分的同格式多版本会保留为书目。',
+              style: secondary,
             ),
             if (_entry.pse?.lastReadIndex case final int page
                 when page > 0 && selected?.format == DocumentFormat.remotePages)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
-                  onPressed:
-                      canRead &&
-                          (selectedResource == null ||
-                              service.store.progressForDocument(
-                                    selectedResource.documentId,
-                                  ) ==
-                                  null)
+                  onPressed: canRead && progress == null
                       ? () => _read(serverPosition: true)
                       : null,
                   child: Text('从服务器记录的第 ${page + 1} 页开始'),
@@ -924,15 +1039,19 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   onPressed: _busy || _loading || (!connected && saved == null)
                       ? null
                       : _favorite,
+                  style: saved?.favorite == true
+                      ? TextButton.styleFrom(foregroundColor: palette.accent)
+                      : quietAction,
                   icon: Icon(
                     saved?.favorite == true
-                        ? Icons.bookmark
-                        : Icons.bookmark_border,
+                        ? CupertinoIcons.bookmark_solid
+                        : CupertinoIcons.bookmark,
                     size: 18,
                   ),
                   label: Text(saved?.favorite == true ? '取消收藏' : '收藏'),
                 ),
                 TextButton(
+                  style: quietAction,
                   onPressed:
                       (inCollection && !canRead) ||
                           _busy ||
@@ -947,6 +1066,7 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 if (selected?.format != DocumentFormat.remotePages &&
                     selected != null)
                   TextButton(
+                    style: quietAction,
                     onPressed:
                         _busy ||
                             _loading ||
@@ -959,7 +1079,10 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                   ),
                 CNPopupMenuButton<String>(
                   tooltip: '更多条目操作',
-                  icon: const Icon(Icons.more_horiz, size: 18),
+                  icon: const Icon(CupertinoIcons.ellipsis, size: 18),
+                  style: IconButton.styleFrom(
+                    foregroundColor: palette.textSecondary,
+                  ),
                   enabled: !_busy && !_loading,
                   itemBuilder: (_) => [
                     if (inCollection && widget.canOpenCollection)
@@ -1003,6 +1126,15 @@ class _CatalogEntryDialogState extends State<_CatalogEntryDialog> {
                 ),
               ],
             ),
+            if (summary?.trim().isNotEmpty == true) ...[
+              const SizedBox(height: CNSpace.xs),
+              Divider(height: 1, thickness: .5, color: palette.separator),
+              const SizedBox(height: CNSpace.md),
+              SelectableText(
+                summary!,
+                style: CNTypography.body.copyWith(color: palette.textPrimary),
+              ),
+            ],
           ],
         ),
         actions: [
@@ -1031,9 +1163,13 @@ class CatalogEntryCover extends StatefulWidget {
     super.key,
     required this.model,
     required this.entry,
+    this.size = const Size(52, 76),
+    this.placeholder,
   });
   final OnlineCatalogController model;
   final CatalogEntry entry;
+  final Size size;
+  final Widget? placeholder;
   @override
   State<CatalogEntryCover> createState() => _CatalogEntryCoverState();
 }
@@ -1047,22 +1183,22 @@ class _CatalogEntryCoverState extends State<CatalogEntryCover> {
   }
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 52,
-    height: 76,
+  Widget build(BuildContext context) => SizedBox.fromSize(
+    size: widget.size,
     child: ClipRRect(
       borderRadius: BorderRadius.circular(4),
       child: FutureBuilder<Uint8List?>(
         future: _request.future,
         builder: (context, snapshot) => snapshot.data == null
-            ? _TextCover(title: widget.entry.title)
+            ? widget.placeholder ?? _TextCover(title: widget.entry.title)
             : Image.memory(
                 snapshot.data!,
                 fit: BoxFit.cover,
                 cacheWidth: 160,
                 cacheHeight: 240,
+                excludeFromSemantics: widget.placeholder != null,
                 errorBuilder: (_, _, _) =>
-                    _TextCover(title: widget.entry.title),
+                    widget.placeholder ?? _TextCover(title: widget.entry.title),
               ),
       ),
     ),
@@ -1108,19 +1244,12 @@ class _CatalogEmpty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Center(
     child: SingleChildScrollView(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 40, color: CNPalette.of(context).textSecondary),
-            const SizedBox(height: 16),
-            Text(title, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            Text(message, textAlign: TextAlign.center),
-            if (action != null) ...[const SizedBox(height: 12), action!],
-          ],
-        ),
+      padding: const EdgeInsets.all(24),
+      child: CNEmptyState(
+        title: title,
+        description: message,
+        icon: Icon(icon, size: 32, color: CNPalette.of(context).textTertiary),
+        primaryAction: action,
       ),
     ),
   );

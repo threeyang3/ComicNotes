@@ -29,8 +29,8 @@ import 'package:flutter/material.dart';
 import 'series_volume_layout.dart';
 
 class SeriesVolumeRow extends StatelessWidget {
-  final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
-  final Future<ComicInfo?> Function(DocumentId) loadMetadata;
+  final Future<ComicDocument> Function(DocumentId)? openMetadataDocument;
+  final Future<ComicInfo?> Function(DocumentId)? loadMetadata;
   final Future<List<BookFilePath>> Function()? loadFilePaths;
   const SeriesVolumeRow({
     super.key,
@@ -39,14 +39,15 @@ class SeriesVolumeRow extends StatelessWidget {
     this.adaptiveGalleryCaption = false,
     this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
+    this.readingOnly = false,
     this.hasHiddenPublicationVersions = false,
     this.onSendToKindle,
     this.onDownload,
     this.onReview,
     this.onRemark,
     this.onFolderSettings,
-    required this.openMetadataDocument,
-    required this.loadMetadata,
+    this.openMetadataDocument,
+    this.loadMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
     this.onEditEditorial,
@@ -62,10 +63,10 @@ class SeriesVolumeRow extends StatelessWidget {
     this.selected,
     this.onToggleSelection,
     this.onShowChapters,
-    required this.onBookShelves,
-    required this.onToggleRead,
-    required this.onEdition,
-    required this.onMove,
+    this.onBookShelves,
+    this.onToggleRead,
+    this.onEdition,
+    this.onMove,
     this.imported = false,
     this.downloaded = false,
     this.showUpload = false,
@@ -82,6 +83,7 @@ class SeriesVolumeRow extends StatelessWidget {
   final bool adaptiveGalleryCaption;
   final bool highlightCover;
   final VolumeReadingStyle readingStyle;
+  final bool readingOnly;
   final VoidCallback? onRenameVolume;
   final VoidCallback? onEditEditorial;
   final VoidCallback? onReview, onSendToKindle, onDownload;
@@ -97,11 +99,11 @@ class SeriesVolumeRow extends StatelessWidget {
   final bool? selected;
   final VoidCallback? onToggleSelection;
   final VoidCallback? onShowChapters;
-  final VoidCallback onBookShelves;
-  final VoidCallback onToggleRead;
-  final VoidCallback onEdition;
+  final VoidCallback? onBookShelves;
+  final VoidCallback? onToggleRead;
+  final VoidCallback? onEdition;
   final bool hasHiddenPublicationVersions;
-  final VoidCallback onMove;
+  final VoidCallback? onMove;
   final bool imported;
   final bool downloaded;
   final bool showUpload;
@@ -154,7 +156,7 @@ class SeriesVolumeRow extends StatelessWidget {
         ? '未读 · $pageCount $pageUnit'
         : '未读 · 页数未知';
     final details = [
-      if (touch || tinted) readingStatus,
+      if (touch || tinted || readingOnly) readingStatus,
       if (touch && !unavailable && (imported || downloaded)) '离线可读',
       if (currentPage == null && pageCount > 0) '$pageCount $pageUnit',
     ].join(' · ');
@@ -200,7 +202,12 @@ class SeriesVolumeRow extends StatelessWidget {
             );
     }
 
-    final canShowDetails = selected == null && canShowBookMetadata(entry);
+    final canShowDetails =
+        !readingOnly &&
+        selected == null &&
+        openMetadataDocument != null &&
+        loadMetadata != null &&
+        canShowBookMetadata(entry);
     final metadataAction = !touch && showDetails && canShowDetails
         ? SizedBox.square(
             dimension: detailsSize.width,
@@ -213,8 +220,8 @@ class SeriesVolumeRow extends StatelessWidget {
               onPressed: () => showBookMetadata(
                 context,
                 entry,
-                openDocument: openMetadataDocument,
-                loadMetadata: loadMetadata,
+                openDocument: openMetadataDocument!,
+                loadMetadata: loadMetadata!,
                 loadFilePaths: loadFilePaths,
                 covers: covers,
                 onEditEditorial: onEditEditorial,
@@ -305,7 +312,15 @@ class SeriesVolumeRow extends StatelessWidget {
             child: child,
           )
         : child;
-    final trailingActions = touch
+    final trailingActions = readingOnly
+        ? VolumeCardActions(
+            details: Icon(
+              CupertinoIcons.chevron_right,
+              size: 14,
+              color: palette.textTertiary,
+            ),
+          )
+        : touch
         ? VolumeCardActions(
             horizontal: true,
             details: CNPopupMenuButton<LibraryMenuCommand>(
@@ -335,7 +350,9 @@ class SeriesVolumeRow extends StatelessWidget {
             reserveDetails: canShowDetails,
             compact: compact,
             details: decorateAction(metadataAction),
-            readStatus: tinted ? null : decorateAction(readAction),
+            readStatus: tinted || onToggleRead == null
+                ? null
+                : decorateAction(readAction),
             storage: decorateAction(storageAction),
             local: decorateAction(localMark),
             selection: decorateAction(selectionMark),
@@ -623,7 +640,7 @@ class SeriesVolumeRow extends StatelessWidget {
               );
             },
           );
-    if (selected != null) return card;
+    if (selected != null || readingOnly) return card;
 
     Future<void> openMenu(Offset position) async {
       final command = await showLibraryContextMenu(
@@ -791,24 +808,26 @@ class SeriesVolumeRow extends StatelessWidget {
           (readable ? LibraryBookAction.read : LibraryBookAction.status):
               onOpen,
         LibraryBookAction.chapters: ?onShowChapters,
-        LibraryBookAction.toggleRead: onToggleRead,
-        LibraryBookAction.shelf: onBookShelves,
-        if (canShowBookMetadata(entry))
+        LibraryBookAction.toggleRead: ?onToggleRead,
+        LibraryBookAction.shelf: ?onBookShelves,
+        if (openMetadataDocument != null &&
+            loadMetadata != null &&
+            canShowBookMetadata(entry))
           LibraryBookAction.details: () => showBookMetadata(
             context,
             entry,
-            openDocument: openMetadataDocument,
+            openDocument: openMetadataDocument!,
             onEditEditorial: onEditEditorial,
-            loadMetadata: loadMetadata,
+            loadMetadata: loadMetadata!,
             loadFilePaths: loadFilePaths,
             covers: covers,
           ),
         LibraryBookAction.download: ?onDownload,
         if (readable && onSendToKindle != null)
           LibraryBookAction.kindle: onSendToKindle!,
-        LibraryBookAction.edition: onEdition,
+        LibraryBookAction.edition: ?onEdition,
         LibraryBookAction.rename: ?onRenameVolume,
-        LibraryBookAction.move: onMove,
+        LibraryBookAction.move: ?onMove,
         LibraryBookAction.crop: ?onCropCover,
         if (entry.publication.coverUri != null && onResetCover != null)
           LibraryBookAction.resetCover: onResetCover!,

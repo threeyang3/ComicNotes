@@ -34,14 +34,21 @@ class _SeriesResourceOverviewPanelState
             .firstOrNull ??
         overview.editions.first;
     final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
     final localColor = palette.dark
         ? const Color(0xFFA0DECB)
         : const Color(0xFF1B6956);
     final chooseEdition = overview.editions.length > 1;
     final scopeLabel = selected.edition ?? '版本未标记';
-    return Padding(
+    return Container(
       key: const ValueKey('series-resource-overview'),
-      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      margin: const EdgeInsets.only(top: CNSpace.xs),
+      padding: const EdgeInsets.symmetric(horizontal: CNSpace.sm),
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        borderRadius: const BorderRadius.all(Radius.circular(12)),
+        border: Border.all(color: palette.separator, width: .5),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -57,9 +64,10 @@ class _SeriesResourceOverviewPanelState
                 key: const ValueKey('resource-summary-toggle'),
                 style: TextButton.styleFrom(
                   foregroundColor: palette.textSecondary,
-                  minimumSize: const Size(0, 32),
+                  minimumSize: Size(0, touch ? 44 : 36),
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.standard,
                 ),
                 onPressed: () => setState(() => _expanded = !_expanded),
                 child: Tooltip(
@@ -72,11 +80,7 @@ class _SeriesResourceOverviewPanelState
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
-                        Icon(
-                          Icons.layers_outlined,
-                          size: 15,
-                          color: palette.accent,
-                        ),
+                        Icon(CupertinoIcons.square_stack_3d_up, size: 16),
                         const SizedBox(width: 6),
                         const Text('已入库', style: TextStyle(fontSize: 12)),
                         Text(
@@ -101,8 +105,10 @@ class _SeriesResourceOverviewPanelState
                         ),
                         const SizedBox(width: 4),
                         Icon(
-                          _expanded ? Icons.expand_less : Icons.expand_more,
-                          size: 16,
+                          _expanded
+                              ? CupertinoIcons.chevron_up
+                              : CupertinoIcons.chevron_down,
+                          size: 10,
                         ),
                       ],
                     ),
@@ -125,7 +131,8 @@ class _SeriesResourceOverviewPanelState
                             : EditionTags(edition: scope.edition),
                       ),
                   ],
-                  child: Padding(
+                  child: Container(
+                    constraints: BoxConstraints(minHeight: touch ? 44 : 32),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 4,
                       vertical: 6,
@@ -145,7 +152,8 @@ class _SeriesResourceOverviewPanelState
                           Flexible(
                             child: EditionTags(edition: selected.edition),
                           ),
-                        const Icon(Icons.arrow_drop_down, size: 15),
+                        const SizedBox(width: CNSpace.xxs),
+                        const Icon(CupertinoIcons.chevron_down, size: 9),
                       ],
                     ),
                   ),

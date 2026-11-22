@@ -6,9 +6,10 @@ extension _AgentAnnotations on AgentLibraryService {
     final limit = _integer(args, 'limit', min: 1, max: 100) ?? 30;
     final offset = _integer(args, 'offset', min: 0, max: 1000000) ?? 0;
     _checkLibrary(args);
-    if (catalog.browseDocument(documentId) == null) throw _missing('document');
+    if (_publicDocument(documentId) == null) throw _missing('document');
     final notes = annotations.query(
       AnnotationQuery(
+        visibility: _annotationVisibility,
         documentIds: [documentId],
         limit: limit + 1,
         offset: offset,
@@ -52,6 +53,7 @@ extension _AgentAnnotations on AgentLibraryService {
     final documentId = _text(args, 'documentId', max: 256);
     final notes = annotations.query(
       AnnotationQuery(
+        visibility: _annotationVisibility,
         text: _text(args, 'query', max: 300, allowEmpty: true) ?? '',
         documentIds: documentId == null ? null : [DocumentId(documentId)],
         deletion:
@@ -93,6 +95,7 @@ extension _AgentAnnotations on AgentLibraryService {
       annotations
           .query(
             AnnotationQuery(
+              visibility: _annotationVisibility,
               annotationIds: [id],
               deletion: AnnotationDeletion.all,
               limit: 1,
@@ -221,9 +224,10 @@ extension _AgentAnnotations on AgentLibraryService {
   _Json _listAnnotationTags(_Json args) {
     _checkLibrary(args);
     final (offset, limit) = _page(args);
-    final counts = NoteService(
-      annotations,
-    ).tagCounts(kinds: [?_enumArg(args, 'kind', AnnotationKind.values)]);
+    final counts = NoteService(annotations).tagCounts(
+      kinds: [?_enumArg(args, 'kind', AnnotationKind.values)],
+      visibility: _annotationVisibility,
+    );
     final names = counts.keys.toList()..sort();
     return {
       'items': [
@@ -249,6 +253,7 @@ extension _AgentAnnotations on AgentLibraryService {
       sources,
       target,
       kinds: [?_enumArg(args, 'kind', AnnotationKind.values)],
+      visibility: _annotationVisibility,
     );
     if (notes.isNotEmpty) onAnnotationsChanged?.call();
     return {'target': target, 'changedCount': notes.length};

@@ -4,13 +4,14 @@ import '../features/library/series_related_links_bar.dart';
 import 'app_dependencies.dart';
 import 'comicnotes_app.dart';
 
-/// Both hosts use one workspace and the same models, readers and account UI.
-/// Desktop automation is not advertised as an iPad background service.
+/// All hosts use the same library, readers and account services.
 Widget buildComicNotesWorkspace(
   AppDependencies dependencies, {
   bool iPad = false,
+  bool iPhone = false,
   bool androidTablet = false,
 }) => ComicNotesApp(
+  iPhone: iPhone,
   androidTablet: androidTablet,
   catalog: dependencies.catalog,
   appPreferences: dependencies.appPreferences,
@@ -18,6 +19,7 @@ Widget buildComicNotesWorkspace(
   readingStatistics: dependencies.readingStatistics,
   personalReviews: dependencies.personalReviews,
   contentSearch: dependencies.contentSearch,
+  privacy: dependencies.privacy,
   accounts: dependencies.accounts,
   cloudAccounts: dependencies.accounts.cloud,
   readingProgressSync: dependencies.readingProgressSync,
@@ -26,8 +28,10 @@ Widget buildComicNotesWorkspace(
   icloudDriveSync: dependencies.icloudDriveSync,
   libraryFolders: dependencies.libraryFolders,
   portableArchive: dependencies.portableArchive,
-  agentSettings: iPad || androidTablet ? null : dependencies.agentSettings,
-  agentResourceLinks: iPad || androidTablet
+  agentSettings: iPad || iPhone || androidTablet
+      ? null
+      : dependencies.agentSettings,
+  agentResourceLinks: iPad || iPhone || androidTablet
       ? null
       : dependencies.agentResourceLinks,
   annotationStore: dependencies.annotationStore,

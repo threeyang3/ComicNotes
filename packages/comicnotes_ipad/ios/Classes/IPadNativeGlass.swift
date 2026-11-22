@@ -25,6 +25,9 @@ final class IPadNativeGlass: NSObject, @preconcurrency FlutterPlatformViewFactor
         result(self.available)
       case "systemAllowsGlass":
         result(self.systemAllowsGlass)
+      case "systemSymbol":
+        let name = call.arguments as? String
+        result(name.flatMap(self.systemSymbol))
       case "setEnabled":
         guard let enabled = call.arguments as? Bool else {
           result(FlutterError(code: "invalid_glass_preference", message: nil, details: nil))
@@ -48,7 +51,27 @@ final class IPadNativeGlass: NSObject, @preconcurrency FlutterPlatformViewFactor
 
   private var available: Bool {
     guard #available(iOS 26.0, *) else { return false }
-    return UIDevice.current.userInterfaceIdiom == .pad
+    let device = UIDevice.current.userInterfaceIdiom
+    return device == .pad || device == .phone
+  }
+
+  private func systemSymbol(_ name: String) -> FlutterStandardTypedData? {
+    let configuration = UIImage.SymbolConfiguration(pointSize: 25, weight: .medium)
+    guard let image = UIImage(systemName: name, withConfiguration: configuration)
+    else { return nil }
+    let extent: CGFloat = 30
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 3
+    let renderer = UIGraphicsImageRenderer(
+      size: CGSize(width: extent, height: extent), format: format)
+    let scale = min(1, 28 / max(image.size.width, image.size.height))
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    let bounds = CGRect(
+      x: (extent - size.width) / 2, y: (extent - size.height) / 2,
+      width: size.width, height: size.height)
+    return FlutterStandardTypedData(bytes: renderer.pngData { _ in
+      image.withTintColor(.black, renderingMode: .alwaysOriginal).draw(in: bounds)
+    })
   }
 
   private var systemAllowsGlass: Bool {

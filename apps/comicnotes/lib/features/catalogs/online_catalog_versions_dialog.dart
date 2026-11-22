@@ -89,55 +89,102 @@ class _CatalogVersionsDialogState extends State<_CatalogVersionsDialog> {
   });
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: const Text('已保留的阅读版本'),
-    scrollable: false,
-    content: SizedBox(
-      width: 520,
-      height: (MediaQuery.sizeOf(context).height * .5).clamp(120.0, 380.0),
-      child: ListView.separated(
-        key: ValueKey(_offset),
-        itemCount: _resources.length,
-        separatorBuilder: (_, _) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final resource = _resources[index];
-          final offline = widget.service.hasOfflineCopy(resource.documentId);
-          final progress = widget.service.store.progressForDocument(
-            resource.documentId,
-          );
-          final current = _latest[resource.resourceKey] == resource.documentId;
-          return ListTile(
-            key: ValueKey('retained-${resource.documentId.value}'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(catalogVersionLabel(resource)),
-            subtitle: Text(
-              [
-                offline
-                    ? '离线可读'
-                    : current
-                    ? '当前来源版本'
-                    : '旧版本 · 记录保留',
-                if (progress != null) '读到第 ${progress.pageIndex + 1} 页',
-                if (resource.pageCount > 0) '共 ${resource.pageCount} 页',
-              ].join(' · '),
-            ),
-            trailing: resource.documentId == widget.selected
-                ? const Icon(Icons.check, size: 18)
-                : null,
-            onTap: () => Navigator.pop(context, resource),
-          );
-        },
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final secondary = CNTypography.bodySecondary.copyWith(
+      color: palette.textSecondary,
+    );
+    return CNDialog(
+      title: Text(
+        '已保留的阅读版本',
+        style: CNTypography.title.copyWith(color: palette.textPrimary),
       ),
-    ),
-    actions: [
-      if (_offset > 0)
-        TextButton(onPressed: () => _page(-1), child: const Text('上一页')),
-      if (_more)
-        TextButton(onPressed: () => _page(1), child: const Text('下一页')),
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('关闭'),
+      scrollable: false,
+      content: Container(
+        width: 520,
+        constraints: BoxConstraints(
+          maxHeight: (MediaQuery.sizeOf(context).height * .5).clamp(
+            120.0,
+            380.0,
+          ),
+        ),
+        child: ListView.separated(
+          key: ValueKey(_offset),
+          shrinkWrap: true,
+          itemCount: _resources.length,
+          separatorBuilder: (_, _) =>
+              Divider(height: 1, thickness: .5, color: palette.separator),
+          itemBuilder: (context, index) {
+            final resource = _resources[index];
+            final offline = widget.service.hasOfflineCopy(resource.documentId);
+            final progress = widget.service.store.progressForDocument(
+              resource.documentId,
+            );
+            final current =
+                _latest[resource.resourceKey] == resource.documentId;
+            final selected = resource.documentId == widget.selected;
+            return ListTile(
+              key: ValueKey('retained-${resource.documentId.value}'),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: CNSpace.xxs,
+              ),
+              minVerticalPadding: CNSpace.xs,
+              minLeadingWidth: 18,
+              leading: Icon(
+                offline ? CupertinoIcons.arrow_down_circle : CupertinoIcons.doc,
+                color: palette.textTertiary,
+                size: 18,
+              ),
+              title: Text(
+                catalogVersionLabel(resource),
+                style: CNTypography.headline.copyWith(
+                  color: palette.textPrimary,
+                ),
+              ),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: CNSpace.xxs),
+                child: Wrap(
+                  spacing: CNSpace.sm,
+                  runSpacing: CNSpace.xxs,
+                  children: [
+                    Text(
+                      offline
+                          ? '离线可读'
+                          : current
+                          ? '当前来源版本'
+                          : '旧版本 · 记录保留',
+                      style: secondary,
+                    ),
+                    if (progress != null)
+                      Text('读到第 ${progress.pageIndex + 1} 页', style: secondary),
+                    if (resource.pageCount > 0)
+                      Text('共 ${resource.pageCount} 页', style: secondary),
+                  ],
+                ),
+              ),
+              selected: selected,
+              trailing: selected
+                  ? Icon(
+                      CupertinoIcons.check_mark,
+                      size: 16,
+                      color: palette.accent,
+                    )
+                  : null,
+              onTap: () => Navigator.pop(context, resource),
+            );
+          },
+        ),
       ),
-    ],
-  );
+      actions: [
+        if (_offset > 0)
+          TextButton(onPressed: () => _page(-1), child: const Text('上一页')),
+        if (_more)
+          TextButton(onPressed: () => _page(1), child: const Text('下一页')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('关闭'),
+        ),
+      ],
+    );
+  }
 }

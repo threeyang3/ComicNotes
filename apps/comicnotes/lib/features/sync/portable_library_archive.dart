@@ -11,7 +11,9 @@ import '../../platform/library_folder_locations.dart';
 import '../discovery/discovery_store.dart';
 import '../library/series_related_links_store.dart';
 import '../notes/note_attachments.dart';
+import '../notes/note_workspace_sources.dart';
 import '../notes/portable_notes.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'library_sync_codec.dart';
 import 'portable_file_folder.dart';
 
@@ -26,13 +28,15 @@ class PortableLibraryArchive extends ChangeNotifier {
     required SeriesRelatedLinksStore links,
     required DiscoveryStore discovery,
     required LibraryFolderLocations folders,
+    PrivacySpaceController? privacy,
   }) : _localDirectory = localDirectory,
        _catalog = catalog,
        _notes = notes,
        _attachments = attachments,
        _links = links,
        _discovery = discovery,
-       _folders = folders;
+       _folders = folders,
+       _privacy = privacy;
 
   final Directory _localDirectory;
   final SqliteLibraryCatalog _catalog;
@@ -41,6 +45,7 @@ class PortableLibraryArchive extends ChangeNotifier {
   final SeriesRelatedLinksStore _links;
   final DiscoveryStore _discovery;
   final LibraryFolderLocations _folders;
+  final PrivacySpaceController? _privacy;
   Timer? _timer;
   Future<void> _pending = Future<void>.value();
   bool _disposed = false;
@@ -101,7 +106,9 @@ class PortableLibraryArchive extends ChangeNotifier {
       if (_disposed || stillAuthorized?.call() == false) return;
       String? issue;
       try {
-        issue = await task();
+        issue = _privacy?.unavailable == true
+            ? '隐私设置暂不可用，可读资料文件未更新。'
+            : await task();
       } on Object catch (error) {
         debugPrint(
           'Unable to update portable library files: ${error.runtimeType}',
@@ -124,20 +131,39 @@ class PortableLibraryArchive extends ChangeNotifier {
     SyncFolderAccess folder,
     String filename,
   ) async {
-    final entries = _catalog.exportLibraryEntries(includeSynced: true).toList();
-    final series = _catalog.readSeriesMetadata(includeCatalogOnly: false);
+    final allEntries = _catalog
+        .exportLibraryEntries(includeSynced: true)
+        .toList();
+    final entries = [
+      for (final entry in allEntries)
+        if (_privacy?.isPrivate(entry.series.id) != true) entry,
+    ];
+    final privateDocuments = {
+      for (final entry in allEntries)
+        if (_privacy?.isPrivate(entry.series.id) == true) entry.document.id,
+    };
+    final series = _catalog
+        .readSeriesMetadata(includeCatalogOnly: false)
+        .where((work) => _privacy?.isPrivate(work.id) != true);
     final publicationsWithoutDocuments = _catalog
-        .readPublicationsWithoutDocuments(includeCatalogOnly: false);
-    final progress = _catalog.readDocumentProgress(
-      includeCatalogDocuments: false,
-    );
+        .readPublicationsWithoutDocuments(includeCatalogOnly: false)
+        .where(
+          (publication) => _privacy?.isPrivate(publication.seriesId) != true,
+        );
+    final progress = _catalog
+        .readDocumentProgress(includeCatalogDocuments: false)
+        .where(
+          (entry) => !privateDocuments.contains(entry.progress.documentId),
+        );
     final documents = {for (final entry in entries) entry.document.id: entry};
     final volumes = encodeLibraryEntries(entries);
     for (final row in volumes) {
       row.remove('locations');
       row.remove('baiduUpload');
     }
-    final chapters = _catalog.exportChapterDirectories();
+    final chapters = _catalog.exportChapterDirectories().where(
+      (chapter) => !privateDocuments.contains(chapter.documentId),
+    );
     await _writeJson(folder, '书库', filename, {
       'schemaVersion': 1,
       'series': [
@@ -209,9 +235,19 @@ class PortableLibraryArchive extends ChangeNotifier {
     );
     var externalEdits = 0;
     var pending = 0;
-    for (final state in _notes.readAllForSync()) {
-      if (state.note.deletedAt != null) continue;
+    final states = _notes.readAllForSync().toList();
+    final visibility = annotationVisibilityFor(
+      _privacy,
+      _catalog,
+      _notes,
+      sourceNotes: states.map((state) => state.note),
+    );
+    for (final state in states) {
+      if (state.note.deletedAt != null || !visibility.includes(state.note)) {
+        continue;
+      }
       final book = _catalog.browseDocument(state.note.documentId);
+      if (book != null && _privacy?.isPrivate(book.series.id) == true) continue;
       final result = await writer.write(
         state.note,
         edition: book?.edition,

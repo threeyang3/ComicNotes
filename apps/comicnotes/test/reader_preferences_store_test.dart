@@ -8,6 +8,170 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 
 void main() {
   test(
+    'a split resume half matches the exact document progress after restart',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'reader-split-resume-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      final time = DateTime.utc(2026, 11, 22, 11, 30, 12, 345, 678);
+      const page = PageId('spread');
+      void save(String document, int? half) => store.saveSplitResumeHalf(
+        document,
+        fingerprint: 'verified-edition',
+        pageId: page,
+        progressUpdatedAt: time,
+        halfFromLeft: half,
+      );
+
+      save('book', null);
+      expect(await file.exists(), isFalse);
+      save('book', 1);
+      save('book', 0);
+      save('another-book', 1);
+
+      final reopened = ReaderPreferencesStore(file: file);
+      addTearDown(reopened.dispose);
+      int? resume({
+        String document = 'book',
+        String fingerprint = 'verified-edition',
+        PageId pageId = page,
+        DateTime? updatedAt,
+      }) => reopened.splitResumeHalf(
+        document,
+        fingerprint: fingerprint,
+        pageId: pageId,
+        progressUpdatedAt: updatedAt ?? time,
+      );
+
+      expect(resume(updatedAt: time.toLocal()), 0);
+      expect(resume(document: 'another-book'), 1);
+      expect(resume(document: 'unknown'), isNull);
+      expect(resume(fingerprint: 'revised-edition'), isNull);
+      expect(resume(pageId: const PageId('different-spread')), isNull);
+      expect(
+        resume(updatedAt: time.add(const Duration(microseconds: 1))),
+        isNull,
+      );
+
+      reopened.saveSplitResumeHalf(
+        'book',
+        fingerprint: 'revised-edition',
+        pageId: const PageId('different-spread'),
+        progressUpdatedAt: time,
+        halfFromLeft: null,
+      );
+      expect(resume(), isNull);
+      expect(resume(document: 'another-book'), 1);
+      final reset = ReaderPreferencesStore(file: file);
+      addTearDown(reset.dispose);
+      expect(
+        reset.splitResumeHalf(
+          'book',
+          fingerprint: 'verified-edition',
+          pageId: page,
+          progressUpdatedAt: time,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  test(
+    'malformed split resume entries preserve valid records and preferences',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'reader-split-resume-invalid-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final time = DateTime.utc(2026);
+      final record = {
+        'fingerprint': 'verified-edition',
+        'pageId': 'spread',
+        'progressMicros': time.microsecondsSinceEpoch,
+        'halfFromLeft': 1,
+      };
+      final file = File('${directory.path}/preferences.json');
+      await file.writeAsString(
+        jsonEncode({
+          'defaults': const ReaderPreferences(fit: 'width').toJson(),
+          'series': {},
+          'splitResumeHalves': {
+            'valid': record,
+            'bad-half': {...record, 'halfFromLeft': 2},
+            'bad-time': {...record, 'progressMicros': 'invalid'},
+            'no-page': {...record, 'pageId': ''},
+            'no-fingerprint': {...record, 'fingerprint': ''},
+            'not-an-object': 1,
+          },
+        }),
+      );
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      int? resume(String id) => store.splitResumeHalf(
+        id,
+        fingerprint: 'verified-edition',
+        pageId: const PageId('spread'),
+        progressUpdatedAt: time,
+      );
+
+      expect(store.defaults.fit, 'width');
+      expect(resume('valid'), 1);
+      for (final id in [
+        'bad-half',
+        'bad-time',
+        'no-page',
+        'no-fingerprint',
+        'not-an-object',
+      ]) {
+        expect(resume(id), isNull, reason: id);
+      }
+    },
+  );
+
+  test(
+    'split resume writing validates halves and commits only after persistence',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'reader-split-resume-write-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      final time = DateTime.utc(2026);
+      var notifications = 0;
+      store.addListener(() => notifications++);
+      void save(int half) => store.saveSplitResumeHalf(
+        'book',
+        fingerprint: 'verified-edition',
+        pageId: const PageId('spread'),
+        progressUpdatedAt: time,
+        halfFromLeft: half,
+      );
+
+      expect(() => save(2), throwsRangeError);
+      save(0);
+      await Directory('${file.path}.tmp').create();
+      expect(() => save(0), returnsNormally);
+      expect(() => save(1), throwsA(isA<FileSystemException>()));
+      expect(
+        store.splitResumeHalf(
+          'book',
+          fingerprint: 'verified-edition',
+          pageId: const PageId('spread'),
+          progressUpdatedAt: time,
+        ),
+        0,
+      );
+      expect(notifications, 0);
+    },
+  );
+
+  test(
     'annotation default and explicit series scope survive reload and reset',
     () {
       final dir = Directory.systemTemp.createTempSync(
@@ -332,6 +496,54 @@ void main() {
       fromCustom.forSeries('single', automatic: automatic).layout,
       'horizontal',
     );
+  });
+
+  test('phone defaults split wide pages and yield to saved choices', () async {
+    final dir = await Directory.systemTemp.createTemp('phone-reader-settings-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/preferences.json');
+    const stock = ReaderPreferences();
+    const automatic = ReaderPreferences(direction: 'rightToLeft');
+    await file.writeAsString(
+      jsonEncode({
+        'version': 1,
+        'defaults': stock.toJson(),
+        'series': {'unsplit': stock.toJson()},
+      }),
+    );
+
+    ReaderPreferencesStore openPhoneStore() {
+      final store = ReaderPreferencesStore(file: file, defaultSplitWide: true);
+      addTearDown(store.dispose);
+      return store;
+    }
+
+    final phone = openPhoneStore();
+    expect(phone.defaults.doublePage, isFalse);
+    expect(phone.defaults.splitWide, isTrue);
+    expect(phone.forSeries('new').splitWide, isTrue);
+    expect(
+      phone.forSeries('new', automatic: automatic).toJson(),
+      automatic.toJson(),
+    );
+    expect(phone.forSeries('unsplit').splitWide, isFalse);
+
+    phone.rememberLastRead('unsplit');
+    final reopened = openPhoneStore();
+    expect(reopened.defaults.splitWide, isTrue);
+    expect(
+      reopened.forSeries('new', automatic: automatic).direction,
+      'rightToLeft',
+    );
+
+    reopened.setDefaults(const ReaderPreferences(doublePage: true));
+    final withCustomDefaults = openPhoneStore();
+    expect(withCustomDefaults.defaults.splitWide, isFalse);
+    expect(
+      withCustomDefaults.forSeries('new', automatic: automatic).doublePage,
+      isTrue,
+    );
+    expect(withCustomDefaults.forSeries('unsplit').doublePage, isFalse);
   });
 
   test('changing global reading defaults keeps existing series overrides', () {

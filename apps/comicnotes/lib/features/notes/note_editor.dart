@@ -26,6 +26,21 @@ List<String> parseNoteTags(String value) => value
     .toSet()
     .toList();
 
+Widget notePreviewFrame(
+  BuildContext context, {
+  required double height,
+  required Widget child,
+}) => ClipRRect(
+  borderRadius: BorderRadius.circular(8),
+  child: ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerLow,
+    child: Padding(
+      padding: const EdgeInsets.all(8),
+      child: SizedBox(height: height, child: child),
+    ),
+  ),
+);
+
 /// Shared explicit-save editor. The draft's source is immutable while reading.
 class NoteComposer extends StatefulWidget {
   const NoteComposer({
@@ -47,7 +62,9 @@ class NoteComposer extends StatefulWidget {
   final ValueChanged<Annotation> onSaved;
   final List<String> recentTags;
   final Widget? preview;
-  final double previewHeight;
+
+  /// Null lets the preview size itself when it switches between states.
+  final double? previewHeight;
   final String? source;
 
   @override
@@ -166,21 +183,12 @@ class NoteComposerState extends State<NoteComposer> {
                     ),
                   ),
                 ],
-                if (widget.preview != null) ...[
+                if (widget.preview case final preview?) ...[
                   const SizedBox(height: 16),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: ColoredBox(
-                      color: Theme.of(context).colorScheme.surfaceContainerLow,
-                      child: Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: SizedBox(
-                          height: widget.previewHeight,
-                          child: widget.preview,
-                        ),
-                      ),
-                    ),
-                  ),
+                  if (widget.previewHeight case final height?)
+                    notePreviewFrame(context, height: height, child: preview)
+                  else
+                    preview,
                 ],
                 const SizedBox(height: 20),
                 _NoteTitleField(controller: _title, enabled: !_saving),

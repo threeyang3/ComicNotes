@@ -358,12 +358,15 @@ class SqliteLibraryCatalog
     int limit,
     int offset, {
     SeriesId? seriesId,
+    Set<SeriesId> excludedSeries = const {},
   }) {
     final term = query.trim();
     return _readEntries(
       loadPages: false,
       filters: [
         if (seriesId != null) 's.id = ?',
+        if (excludedSeries.isNotEmpty)
+          's.id NOT IN (SELECT value FROM json_each(?))',
         if (term.isNotEmpty)
           '''(
         instr(lower(s.title), lower(?)) > 0 OR
@@ -378,6 +381,8 @@ class SqliteLibraryCatalog
       ],
       parameters: [
         if (seriesId != null) seriesId.value,
+        if (excludedSeries.isNotEmpty)
+          jsonEncode(excludedSeries.map((id) => id.value).toList()),
         if (term.isNotEmpty) ...List.filled(8, term),
       ],
       limit: limit,

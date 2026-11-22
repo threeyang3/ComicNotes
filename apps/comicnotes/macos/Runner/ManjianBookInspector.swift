@@ -48,6 +48,8 @@ final class ManjianBookInspector: NSObject {
   private let coverPlaceholder = NSImageView()
   private let identity = NSStackView()
   private let details = NSStackView()
+  private let posterSize = NSSize(width: 86, height: 129)
+  private let pageInset: CGFloat = 22
   private let preparation: String?
   private var renderedIdentity: [String] = []
   private var renderedEditionTags: [InspectorEditionTag] = []
@@ -76,7 +78,8 @@ final class ManjianBookInspector: NSObject {
     let root = NSView()
     panel.contentView = root
     let heading = NSTextField(labelWithString: panel.title)
-    heading.font = .systemFont(ofSize: 13, weight: .semibold)
+    heading.font = .systemFont(ofSize: 12, weight: .semibold)
+    heading.textColor = .secondaryLabelColor
     heading.translatesAutoresizingMaskIntoConstraints = false
     root.addSubview(heading)
 
@@ -91,7 +94,7 @@ final class ManjianBookInspector: NSObject {
     let content = NSStackView()
     content.orientation = .vertical
     content.alignment = .leading
-    content.spacing = 16
+    content.spacing = 20
     content.translatesAutoresizingMaskIntoConstraints = false
     document.addSubview(content)
 
@@ -144,8 +147,8 @@ final class ManjianBookInspector: NSObject {
       done.widthAnchor.constraint(greaterThanOrEqualToConstant: 64),
       document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
       content.topAnchor.constraint(equalTo: document.topAnchor, constant: 2),
-      content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 22),
-      content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -22),
+      content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: pageInset),
+      content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -pageInset),
       content.bottomAnchor.constraint(equalTo: document.bottomAnchor, constant: -16),
       hero.widthAnchor.constraint(equalTo: content.widthAnchor),
       details.widthAnchor.constraint(equalTo: content.widthAnchor),
@@ -164,9 +167,12 @@ final class ManjianBookInspector: NSObject {
     poster.borderWidth = 0.5
     poster.borderColor = .separatorColor
     poster.fillColor = .controlBackgroundColor
-    poster.cornerRadius = 5
+    poster.cornerRadius = 10
     poster.contentViewMargins = .zero
     let backing = NSView()
+    backing.wantsLayer = true
+    backing.layer?.cornerRadius = 9
+    backing.layer?.masksToBounds = true
     poster.contentView = backing
 
     coverPlaceholder.image = NSImage(systemSymbolName: "book.closed", accessibilityDescription: nil)
@@ -184,13 +190,14 @@ final class ManjianBookInspector: NSObject {
 
     identity.orientation = .vertical
     identity.alignment = .leading
-    identity.spacing = 4
+    identity.spacing = 6
     identity.setHuggingPriority(.defaultLow, for: .horizontal)
     hero.addArrangedSubview(identity)
     NSLayoutConstraint.activate([
-      poster.widthAnchor.constraint(equalToConstant: 72),
-      poster.heightAnchor.constraint(equalToConstant: 108),
-      identity.widthAnchor.constraint(equalTo: hero.widthAnchor, constant: -72 - hero.spacing),
+      poster.widthAnchor.constraint(equalToConstant: posterSize.width),
+      poster.heightAnchor.constraint(equalToConstant: posterSize.height),
+      identity.widthAnchor.constraint(
+        equalTo: hero.widthAnchor, constant: -posterSize.width - hero.spacing),
       coverPlaceholder.centerXAnchor.constraint(equalTo: backing.centerXAnchor),
       coverPlaceholder.centerYAnchor.constraint(equalTo: backing.centerYAnchor),
       cover.leadingAnchor.constraint(equalTo: backing.leadingAnchor, constant: 1),
@@ -216,7 +223,7 @@ final class ManjianBookInspector: NSObject {
       renderedEditionTags = editionTags
       clear(identity)
       let titleLabel = valueLabel(title)
-      titleLabel.font = .systemFont(ofSize: 21, weight: .semibold)
+      titleLabel.font = .systemFont(ofSize: 23, weight: .semibold)
       append(titleLabel, to: identity)
       cover.setAccessibilityLabel("\(title)封面")
       for subtitle in subtitles { append(valueLabel(subtitle, color: .secondaryLabelColor), to: identity) }
@@ -227,7 +234,8 @@ final class ManjianBookInspector: NSObject {
       }
       if !editionTags.isEmpty {
         let width = identity.bounds.width > 0
-          ? identity.bounds.width : panel.contentLayoutRect.width - 132
+          ? identity.bounds.width
+          : panel.contentLayoutRect.width - pageInset * 2 - posterSize.width - 16
         append(InspectorEditionTags(editionTags, initialWidth: width), to: identity)
       }
       if let preparation { append(valueLabel(preparation, color: .secondaryLabelColor), to: identity) }

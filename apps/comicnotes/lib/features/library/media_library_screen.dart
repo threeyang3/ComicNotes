@@ -46,6 +46,7 @@ class MediaLibraryScreen extends StatefulWidget {
     this.pageTools,
     this.desktopLayout,
     this.showHeading = true,
+    this.phone = false,
     this.opening = false,
     this.onCoverWidthChanged,
     this.onToggleCardField,
@@ -71,6 +72,7 @@ class MediaLibraryScreen extends StatefulWidget {
   final LibraryPageToolsBuilder? pageTools;
   final MediaLibraryLayoutBuilder? desktopLayout;
   final bool showHeading;
+  final bool phone;
   final bool opening;
   final ValueChanged<double>? onCoverWidthChanged;
   final ValueChanged<MediaLibraryCardField>? onToggleCardField;
@@ -274,7 +276,14 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       color: palette.canvas,
       child: LayoutBuilder(
         builder: (context, constraints) {
-          final inset = constraints.maxWidth < 520 ? 18.0 : 32.0;
+          final inset = widget.phone
+              ? 20.0
+              : constraints.maxWidth < 520
+              ? 18.0
+              : 32.0;
+          final bottomInset = widget.phone
+              ? MediaQuery.paddingOf(context).bottom
+              : 0.0;
           final expanded = _expanded ?? false;
           final grid = _grid(constraints.maxWidth, inset, context);
           final showHeading = desktopLayout == null && widget.showHeading;
@@ -282,7 +291,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             widget.title,
             key: const ValueKey('media-library-title'),
             style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              fontSize: 28,
+              fontSize: widget.phone ? 34 : 28,
               fontWeight: FontWeight.w700,
               color: palette.textPrimary,
             ),
@@ -367,7 +376,10 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                     if (_visible.isEmpty)
                       SliverFillRemaining(
                         hasScrollBody: false,
-                        child: _empty(context),
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: bottomInset),
+                          child: _empty(context),
+                        ),
                       )
                     else
                       SliverPadding(
@@ -375,7 +387,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           inset,
                           desktopLayout == null ? 8 : 14,
                           inset,
-                          32,
+                          32 + bottomInset,
                         ),
                         sliver: SliverGrid(
                           gridDelegate:
@@ -460,10 +472,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     double inset,
     BuildContext context,
   ) {
-    final preferred = widget.preferences.mediaLibraryCoverWidth.clamp(
-      104.0,
-      240.0,
-    );
+    final preferred = widget.phone
+        ? 112.0
+        : widget.preferences.mediaLibraryCoverWidth.clamp(104.0, 240.0);
     final available = math.max(1.0, viewport - inset * 2);
     final gap = viewport < 520 ? 14.0 : 20.0;
     final columns = math.max(
@@ -838,10 +849,10 @@ class MediaLibraryCoverMenu extends StatelessWidget {
     onSelected: onChanged,
     itemBuilder: (_) => [
       for (final (index, option) in AppPreferences.libraryCoverWidths.indexed)
-        CheckedPopupMenuItem<double>(
+        CNCheckedMenuItem<double>(
           value: option,
           checked: width == option,
-          child: Text(const ['小封面', '中封面', '大封面', '特大封面'][index]),
+          child: Text(libraryCoverSizeLabels[index]),
         ),
     ],
   );

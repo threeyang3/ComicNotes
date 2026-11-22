@@ -5,6 +5,7 @@ export 'src/widgets.dart';
 
 export 'package:flutter/cupertino.dart' show CupertinoIcons;
 export 'src/glass.dart';
+export 'src/system_symbol.dart';
 
 export 'src/native_glass.dart';
 

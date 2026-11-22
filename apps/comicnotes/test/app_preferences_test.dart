@@ -55,6 +55,7 @@ void main() {
     preferences.setHomeLayout(HomeLayout.readingFocus);
     preferences.setSeriesDetailStyle(SeriesDetailStyle.cinematic);
     preferences.setSeriesVolumesPerPage(50);
+    preferences.setSeriesReadingRailSize(SeriesReadingRailSize.twenty);
     preferences.setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
     preferences.setSeriesCinematicVolumeLayout(SeriesVolumeLayout.gallerySmall);
     preferences.setSeriesVolumeCaptionLayout(
@@ -116,6 +117,7 @@ void main() {
     expect(reopened.value.homeLayout, HomeLayout.readingFocus);
     expect(reopened.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reopened.value.seriesVolumesPerPage, 50);
+    expect(reopened.value.seriesReadingRailSize, SeriesReadingRailSize.twenty);
     expect(reopened.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(
       reopened.value.seriesCinematicVolumeLayout,
@@ -185,6 +187,7 @@ void main() {
     expect(reset.value.homeLayout, HomeLayout.readingFocus);
     expect(reset.value.seriesDetailStyle, SeriesDetailStyle.cinematic);
     expect(reset.value.seriesVolumesPerPage, 50);
+    expect(reset.value.seriesReadingRailSize, SeriesReadingRailSize.twenty);
     expect(reset.value.seriesVolumeLayout, SeriesVolumeLayout.comfortable);
     expect(
       reset.value.seriesCinematicVolumeLayout,
@@ -231,6 +234,8 @@ void main() {
       '{"seriesCinematicVolumeLayout":"future-layout"}',
       '{"seriesCinematicVolumeLayout":"compact"}',
       '{"seriesCinematicVolumeLayout":false}',
+      '{"seriesReadingRailSize":"future-size"}',
+      '{"seriesReadingRailSize":20}',
       '{"liquidGlass":"true"}',
       '{"libraryListView":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
@@ -254,6 +259,10 @@ void main() {
       expect(preferences.value.homeLayout, HomeLayout.coverShelves);
       expect(preferences.value.seriesDetailStyle, SeriesDetailStyle.classic);
       expect(preferences.value.seriesVolumesPerPage, 10);
+      expect(
+        preferences.value.seriesReadingRailSize,
+        SeriesReadingRailSize.followPageSize,
+      );
       expect(preferences.value.seriesVolumeLayout, SeriesVolumeLayout.adaptive);
       expect(
         preferences.value.seriesCinematicVolumeLayout,
@@ -433,6 +442,36 @@ void main() {
       );
     },
   );
+
+  test('reading rail limits can follow or override the detail page size', () {
+    final legacy = AppPreferences.fromJson({'seriesVolumesPerPage': 50});
+    expect(
+      legacy.seriesReadingRailSize.volumeLimit(legacy.seriesVolumesPerPage),
+      50,
+    );
+    final preferences = AppPreferencesStore();
+    addTearDown(preferences.dispose);
+    preferences.applySettings(legacy);
+    var notifications = 0;
+    preferences.addListener(() => notifications++);
+    for (final (size, limit) in [
+      (SeriesReadingRailSize.ten, 10),
+      (SeriesReadingRailSize.twenty, 20),
+      (SeriesReadingRailSize.all, null),
+      (SeriesReadingRailSize.followPageSize, 50),
+    ]) {
+      preferences.setSeriesReadingRailSize(size);
+      preferences.setSeriesReadingRailSize(size);
+      final saved = AppPreferences.fromJson(preferences.value.toJson());
+      expect(saved.seriesReadingRailSize, size);
+      expect(
+        saved.seriesReadingRailSize.volumeLimit(saved.seriesVolumesPerPage),
+        limit,
+      );
+      expect(saved.seriesVolumesPerPage, 50);
+    }
+    expect(notifications, 4);
+  });
 
   test('reading-home captions default to aligned for existing preferences', () {
     for (final value in [null, false, 'future-layout']) {

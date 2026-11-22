@@ -105,6 +105,7 @@ void main() {
       name: 'double page with a separate cover',
       preferences: const ReaderPreferences(
         doublePage: true,
+        splitWide: true,
         direction: 'leftToRight',
       ),
       paired: true,
@@ -130,6 +131,7 @@ void main() {
       preferences: const ReaderPreferences(
         layout: 'continuous',
         doublePage: true,
+        splitWide: true,
       ),
       paired: false,
     ),
@@ -140,14 +142,18 @@ void main() {
         _viewport(tester);
         final pages = <int>[];
         final progress = <(int, bool)>[];
+        final positions = <(int, bool, int?)>[];
         await tester.pumpWidget(
           MaterialApp(
             home: ComicReaderScreen(
               document: _Document(),
+              initialSplitHalfFromLeft: 1,
               preferences: mode.preferences,
               onPageChanged: pages.add,
               onProgressChanged: (page, completed) =>
                   progress.add((page, completed)),
+              onReadingPositionChanged: (page, completed, half) =>
+                  positions.add((page, completed, half)),
             ),
           ),
         );
@@ -167,6 +173,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(progress.last, (mode.paired ? 0 : 1, false));
         expect(pages, progress.skip(1).map((event) => event.$1).toList());
+        expect(positions, [
+          for (final (page, completed) in progress) (page, completed, null),
+        ]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },

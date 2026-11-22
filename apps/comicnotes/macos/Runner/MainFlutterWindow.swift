@@ -253,6 +253,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
   private var readerWindowChannel: FlutterMethodChannel?
+  private var privacyWindowChannel: FlutterMethodChannel?
   private var readerBackdropOwners: Set<Int> = []
   private var readerBackdropMaterial: NSVisualEffectView?
   private var opaqueReaderWindowColors: (window: NSColor?, flutter: NSColor, opaque: Bool)?
@@ -342,6 +343,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     }
     let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     self.readerWindowChannel = readerWindowChannel
+    privacyWindowChannel = FlutterMethodChannel(name: "comicnotes/privacy-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
+    privacyWindowChannel?.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "dismissSheets" else { result(FlutterMethodNotImplemented); return }
+      self?.dismissLibrarySheets()
+      result(nil)
+    }
     readerWindowChannel.setMethodCallHandler { [weak self] call, result in
       switch call.method {
       case "enterFullscreen": result(self?.requestReaderFullscreen(true) ?? false)
@@ -877,9 +884,25 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     // Keep the live Flutter view, including the open reader or editor.
+    privacyWindowChannel?.invokeMethod("lock", arguments: nil)
     orderOut(nil)
     (NSApp.delegate as? AppDelegate)?.showBackgroundMenu()
     return false
+  }
+
+  private func dismissLibrarySheets() {
+    let roots: [NSWindow?] = [self, livePanel?.window]
+    for root in roots {
+      var sheets: [(NSWindow, NSWindow)] = []
+      var parent = root
+      while let window = parent, let sheet = window.attachedSheet {
+        sheets.append((window, sheet))
+        parent = sheet
+      }
+      for (window, sheet) in sheets.reversed() {
+        window.endSheet(sheet, returnCode: .cancel)
+      }
+    }
   }
 
   func windowDidBecomeKey(_ notification: Notification) {

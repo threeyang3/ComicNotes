@@ -5,7 +5,15 @@ import 'package:flutter/material.dart';
 
 import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
+import '../privacy/privacy_space_controller.dart';
 import 'reading_statistics_store.dart';
+
+ReadingStatisticsVisibility _statisticsVisibility(
+  PrivacySpaceController? privacy,
+) => ReadingStatisticsVisibility(
+  excludedSeries: privacy?.hiddenSeriesIds ?? const {},
+  hideAll: privacy?.unavailable ?? false,
+);
 
 PreferredSizeWidget _statisticsAppBar(
   BuildContext context, {
@@ -69,6 +77,7 @@ class ReadingStatisticsPage extends StatefulWidget {
     this.initialAnchor,
     this.pageTools,
     this.showHeading = true,
+    this.privacy,
   });
 
   final ReadingStatisticsStore store;
@@ -77,6 +86,7 @@ class ReadingStatisticsPage extends StatefulWidget {
   final ReadingStatisticsPeriod initialPeriod;
   final LibraryPageToolsBuilder? pageTools;
   final bool showHeading;
+  final PrivacySpaceController? privacy;
 
   @override
   State<ReadingStatisticsPage> createState() => _ReadingStatisticsPageState();
@@ -96,12 +106,30 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
         store: widget.store,
         day: day,
         seriesId: widget.seriesId,
+        privacy: widget.privacy,
       ),
     ),
   );
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: Listenable.merge([widget.store, widget.privacy]),
+    builder: (context, _) {
+      final visibility = _statisticsVisibility(widget.privacy);
+      if (widget.seriesId case final id? when !visibility.includes(id)) {
+        return Scaffold(
+          appBar: _statisticsAppBar(context, title: '阅读统计'),
+          body: const Center(child: Text('没有可查看的阅读记录。')),
+        );
+      }
+      return _statisticsPage(context, visibility);
+    },
+  );
+
+  Widget _statisticsPage(
+    BuildContext context,
+    ReadingStatisticsVisibility visibility,
+  ) => Scaffold(
     appBar: widget.pageTools != null || !widget.showHeading
         ? null
         : _statisticsAppBar(
@@ -109,26 +137,31 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             title: _title,
             actions: [_helpAction(context)],
           ),
-    body: AnimatedBuilder(
-      animation: widget.store,
-      builder: (context, _) {
+    body: Builder(
+      builder: (context) {
         final now = widget.now ?? DateTime.now();
         final summary = widget.store.summary(
           now: now,
           seriesId: widget.seriesId,
+          visibility: visibility,
         );
         final range = _period.range(_anchor);
         final buckets = widget.store.buckets(
           _period,
           _anchor,
           seriesId: widget.seriesId,
+          visibility: visibility,
         );
         final selectedTotal = buckets.fold(
           0,
           (sum, item) => sum + item.milliseconds,
         );
         final series = widget.seriesId == null
-            ? widget.store.seriesTotals(from: range.start, before: range.end)
+            ? widget.store.seriesTotals(
+                from: range.start,
+                before: range.end,
+                visibility: visibility,
+              )
             : const <ReadingSeriesTime>[];
         final currentStart = _period.range(now).start;
         final canAdvance =
@@ -228,6 +261,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                                 : widget.store.volumesForDay(
                                     _anchor,
                                     seriesId: widget.seriesId,
+                                    visibility: visibility,
                                   ),
                             onSeriesSelected: _showSeries,
                           )
@@ -308,6 +342,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                   year: _activityYear,
                   today: now,
                   seriesId: widget.seriesId,
+                  visibility: visibility,
                   onYearChanged: (year) => setState(() => _activityYear = year),
                   onDaySelected: _showDay,
                 ),
@@ -363,6 +398,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
         now: widget.now,
         initialPeriod: _period,
         initialAnchor: _anchor,
+        privacy: widget.privacy,
       ),
     ),
   );
@@ -397,45 +433,75 @@ class _StatisticsPeriodTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
     return LayoutBuilder(
       builder: (context, constraints) => SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: SizedBox(
-          width: math.max(280.0, constraints.maxWidth),
-          child: SegmentedButton<ReadingStatisticsPeriod>(
-            key: const ValueKey('reading-period-tabs'),
-            segments: [
-              for (final value in ReadingStatisticsPeriod.values)
-                ButtonSegment(
-                  value: value,
-                  label: Text(value.label),
-                  tooltip: value == ReadingStatisticsPeriod.all
-                      ? '累计阅读统计'
-                      : '按${value.label}查看阅读统计',
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: math.max(280, constraints.maxWidth),
+          ),
+          child: IntrinsicWidth(
+            child: CNSegmentedButton<ReadingStatisticsPeriod>(
+              key: const ValueKey('reading-period-tabs'),
+              segments: [
+                for (final value in ReadingStatisticsPeriod.values)
+                  ButtonSegment(
+                    value: value,
+                    label: _label(value, touch: touch),
+                  ),
+              ],
+              selected: {period},
+              onSelectionChanged: (selection) => onChanged(selection.single),
+              showSelectedIcon: false,
+              style: ButtonStyle(
+                minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
+                padding: const WidgetStatePropertyAll(
+                  EdgeInsets.symmetric(horizontal: CNSpace.sm),
                 ),
-            ],
-            selected: {period},
-            onSelectionChanged: (selection) => onChanged(selection.single),
-            showSelectedIcon: false,
-            expandedInsets: EdgeInsets.zero,
-            style: ButtonStyle(
-              minimumSize: const WidgetStatePropertyAll(Size(0, 44)),
-              padding: const WidgetStatePropertyAll(
-                EdgeInsets.symmetric(horizontal: 12),
-              ),
-              side: const WidgetStatePropertyAll(BorderSide.none),
-              backgroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? colors.primaryContainer
-                    : colors.surfaceContainerHighest,
-              ),
-              foregroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.selected)
-                    ? colors.onPrimaryContainer
-                    : colors.onSurfaceVariant,
+                shape: const WidgetStatePropertyAll(
+                  RoundedRectangleBorder(borderRadius: CNRadius.control),
+                ),
+                side: const WidgetStatePropertyAll(BorderSide.none),
+                backgroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected)
+                      ? palette.selected
+                      : palette.sidebar,
+                ),
+                foregroundColor: WidgetStateProperty.resolveWith(
+                  (states) => states.contains(WidgetState.selected)
+                      ? palette.textPrimary
+                      : palette.textSecondary,
+                ),
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _label(ReadingStatisticsPeriod value, {required bool touch}) {
+    final description = value == ReadingStatisticsPeriod.all
+        ? '累计阅读统计'
+        : '按${value.label}查看阅读统计';
+    return ConstrainedBox(
+      // The shared Cupertino control adds 16×10 pt around the label.
+      constraints: BoxConstraints(
+        minWidth: touch ? 28 : 0,
+        minHeight: touch ? 34 : 0,
+      ),
+      child: Align(
+        widthFactor: 1,
+        heightFactor: 1,
+        child: Tooltip(
+          message: description,
+          excludeFromSemantics: true,
+          child: Semantics(
+            label: description,
+            excludeSemantics: true,
+            child: Text(value.label, maxLines: 1),
           ),
         ),
       ),
@@ -653,18 +719,24 @@ class _YearActivity extends StatelessWidget {
     required this.onYearChanged,
     required this.onDaySelected,
     this.seriesId,
+    required this.visibility,
   });
 
   final ReadingStatisticsStore store;
   final int year;
   final DateTime today;
   final String? seriesId;
+  final ReadingStatisticsVisibility visibility;
   final ValueChanged<int> onYearChanged;
   final ValueChanged<DateTime> onDaySelected;
 
   @override
   Widget build(BuildContext context) {
-    final days = store.dailyBuckets(year, seriesId: seriesId);
+    final days = store.dailyBuckets(
+      year,
+      seriesId: seriesId,
+      visibility: visibility,
+    );
     final maximum = days.fold(
       1,
       (value, day) => math.max(value, day.milliseconds),
@@ -845,18 +917,24 @@ class _ReadingDayPage extends StatelessWidget {
     required this.store,
     required this.day,
     this.seriesId,
+    this.privacy,
   });
   final ReadingStatisticsStore store;
   final DateTime day;
   final String? seriesId;
+  final PrivacySpaceController? privacy;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: _statisticsAppBar(context, title: '${readingLocalDay(day)} · 阅读明细'),
     body: AnimatedBuilder(
-      animation: store,
+      animation: Listenable.merge([store, privacy]),
       builder: (context, _) {
-        final volumes = store.volumesForDay(day, seriesId: seriesId);
+        final volumes = store.volumesForDay(
+          day,
+          seriesId: seriesId,
+          visibility: _statisticsVisibility(privacy),
+        );
         if (volumes.isEmpty) return const Center(child: Text('这一天没有阅读记录。'));
         final groups = <String, List<ReadingVolumeTime>>{};
         final totals = <String, int>{};
@@ -889,35 +967,92 @@ class _ReadingDayPage extends StatelessWidget {
           ],
         ];
         final total = totals.values.fold(0, (sum, value) => sum + value);
+        final palette = CNPalette.of(context);
+        final secondary = CNTypography.bodySecondary.copyWith(
+          color: palette.textSecondary,
+        );
+        final seriesStyle = CNTypography.headline.copyWith(
+          color: palette.textPrimary,
+        );
+        final volumeStyle = CNTypography.body.copyWith(
+          color: palette.textPrimary,
+        );
         return Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1000),
+            constraints: const BoxConstraints(maxWidth: 760),
             child: ListView.builder(
               padding: const EdgeInsets.all(20),
               itemCount: rows.length + 1,
               itemBuilder: (context, index) {
                 if (index == 0) {
                   return Padding(
-                    padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(
-                      '当天阅读 ${formatReadingTime(total)} · ${volumes.length} 卷',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    padding: const EdgeInsets.only(bottom: CNSpace.lg),
+                    child: Semantics(
+                      header: true,
+                      child: Text.rich(
+                        TextSpan(
+                          text: '当天阅读 ',
+                          children: [
+                            TextSpan(
+                              text: formatReadingTime(total),
+                              style: CNTypography.titleLarge.copyWith(
+                                color: palette.textPrimary,
+                              ),
+                            ),
+                            TextSpan(text: ' · ${volumes.length} 卷'),
+                          ],
+                        ),
+                        style: secondary,
+                      ),
                     ),
                   );
                 }
                 final row = rows[index - 1];
-                return ListTile(
-                  contentPadding: EdgeInsets.only(left: row.isSeries ? 0 : 16),
-                  title: Text(
-                    row.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: row.isSeries
-                        ? Theme.of(context).textTheme.titleMedium
+                final title = Text(
+                  row.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: row.isSeries ? seriesStyle : volumeStyle,
+                );
+                return DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: row.isSeries
+                        ? Border(
+                            top: BorderSide(
+                              color: palette.separator,
+                              width: .6,
+                            ),
+                          )
                         : null,
                   ),
-                  trailing: Text(formatReadingTime(row.milliseconds)),
+                  child: Padding(
+                    padding: EdgeInsetsDirectional.fromSTEB(
+                      row.isSeries ? 0 : CNSpace.md,
+                      row.isSeries ? CNSpace.sm : CNSpace.xs,
+                      0,
+                      CNSpace.xs,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: CNSpace.sm,
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: row.isSeries
+                              ? Semantics(header: true, child: title)
+                              : title,
+                        ),
+                        Expanded(
+                          child: Text(
+                            formatReadingTime(row.milliseconds),
+                            textAlign: TextAlign.end,
+                            style: row.isSeries ? seriesStyle : secondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
               },
             ),

@@ -11,6 +11,7 @@ Uint8List remoteArchive({
   int count = 12,
   bool badImage = false,
   bool empty = false,
+  bool wideFirstPage = false,
   String? comicInfo,
 }) {
   final zip = Archive();
@@ -24,7 +25,10 @@ Uint8List remoteArchive({
   }
   final random = Random(42);
   for (var i = 0; i < count; i++) {
-    final image = img.Image(width: 256, height: 256);
+    final image = img.Image(
+      width: i == 0 && wideFirstPage ? 512 : 256,
+      height: 256,
+    );
     for (final pixel in image) {
       pixel.setRgb(
         random.nextInt(256),

@@ -374,7 +374,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('书库选项'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('封面尺寸：小'));
+    await tester.tap(find.text('小封面'));
     await tester.pumpAndSettle();
 
     final card = find.byType(CNPosterCard);
@@ -856,7 +856,7 @@ void main() {
       expect(find.text('切换列表'), findsNothing);
       await tester.tap(
         find.ancestor(
-          of: find.text('封面尺寸：大'),
+          of: find.text('大封面'),
           matching: find.byWidgetPredicate(
             (widget) => widget is CNCheckedMenuItem,
           ),

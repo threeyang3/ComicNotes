@@ -1,5 +1,5 @@
 import 'package:comicnotes_core/comicnotes_core.dart'
-    show normalizeDocumentEdition;
+    show SeriesId, normalizeDocumentEdition;
 import 'package:comicnotes_application/comicnotes_application.dart'
     show remoteDocumentFormat;
 import 'package:flutter/material.dart';
@@ -7,6 +7,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import '../library/edition_tags.dart';
 import '../library/import_title.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
 import 'discovery_store.dart';
@@ -21,17 +22,22 @@ class DiscoveryScreen extends StatefulWidget {
     this.initialRoot,
     this.onOpenSeries,
     this.onManageAccounts,
+    this.privacy,
   });
   final ComicDiscovery controller;
   final String? initialRoot;
   final ValueChanged<String>? onOpenSeries;
   final VoidCallback? onManageAccounts;
+  final PrivacySpaceController? privacy;
   @override
   State<DiscoveryScreen> createState() => _DiscoveryScreenState();
 }
 
 class _DiscoveryScreenState extends State<DiscoveryScreen> {
   ComicDiscovery get model => widget.controller;
+  bool _visibleSeries(String? id) =>
+      id == null || widget.privacy?.isPrivate(SeriesId(id)) != true;
+
   String? selected;
   _ScanView _view = _ScanView.pending;
   @override
@@ -111,7 +117,10 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     bool single = false,
   }) async {
     final first = items.first;
-    final targets = model.catalog.seriesSummaries;
+    if (!_visibleSeries(first.target)) return;
+    final targets = model.catalog.seriesSummaries
+        .where((summary) => _visibleSeries(summary.series.id.value))
+        .toList();
     final target = targets.any((s) => s.series.id.value == first.target)
         ? first.target
         : '';
@@ -150,6 +159,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     if (result == null ||
         !mounted ||
         model.busy ||
+        !_visibleSeries(
+          result['target'] == '' ? null : result['target'] as String?,
+        ) ||
         (result['name'] as String).trim().isEmpty) {
       return;
     }
@@ -176,7 +188,9 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
         return;
       }
     }
-    for (final item in items.where((i) => i.pending)) {
+    for (final item in items.where(
+      (i) => i.pending && _visibleSeries(i.target),
+    )) {
       item.data['series'] = (result['name'] as String).trim();
       item.data['target'] = result['target'] == '' ? null : result['target'];
       item.data['assignmentManual'] = true;
@@ -210,9 +224,17 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     model.changed();
   }
 
+  void _selectRoot(String? id) {
+    if (id == null) return;
+    setState(() {
+      selected = id;
+      _view = _ScanView.pending;
+    });
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: model,
+    animation: Listenable.merge([model, widget.privacy]),
     builder: (context, _) {
       final roots = model.store.roots;
       final root = roots.where((r) => r.id == selected).firstOrNull;
@@ -237,50 +259,93 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
                 actions: actions,
               )
             : AppBar(title: const Text('漫画目录'), actions: actions),
-        body: Row(
-          children: [
-            SizedBox(
-              width: 250,
-              child: ListView(
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: Text('保存的目录 · 手动更新'),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final narrow = constraints.maxWidth < 620;
+            const createHint = '在网盘目录菜单中选择「添加为漫画目录」。';
+            return Flex(
+              direction: narrow ? Axis.vertical : Axis.horizontal,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (narrow)
+                  Padding(
+                    padding: const EdgeInsets.all(CNSpace.md),
+                    child: roots.isEmpty
+                        ? const Text(createHint)
+                        : CNDropdownButtonFormField<String>(
+                            key: ValueKey(('discovery-root', root?.id)),
+                            initialValue: root?.id,
+                            hint: const Text('选择一个漫画目录'),
+                            decoration: const InputDecoration(
+                              labelText: '保存的目录',
+                            ),
+                            isExpanded: true,
+                            items: [
+                              for (final directory in roots)
+                                DropdownMenuItem(
+                                  value: directory.id,
+                                  child: Text(
+                                    '${directory.name} · ${directory.status}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: _selectRoot,
+                          ),
+                  )
+                else
+                  SizedBox(
+                    width: 250,
+                    child: ListView(
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Text('保存的目录 · 手动更新'),
+                        ),
+                        for (final r in roots)
+                          ListTile(
+                            selected: r.id == selected,
+                            leading: const Icon(CupertinoIcons.folder),
+                            title: Text(r.name),
+                            subtitle: Text(r.status),
+                            onTap: () => _selectRoot(r.id),
+                          ),
+                        if (roots.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(20),
+                            child: Text(createHint),
+                          ),
+                      ],
+                    ),
                   ),
-                  for (final r in roots)
-                    ListTile(
-                      selected: r.id == selected,
-                      leading: const Icon(CupertinoIcons.folder),
-                      title: Text(r.name),
-                      subtitle: Text(r.status),
-                      onTap: () => setState(() {
-                        selected = r.id;
-                        _view = _ScanView.pending;
-                      }),
-                    ),
-                  if (roots.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(20),
-                      child: Text('在网盘目录菜单中选择「添加为漫画目录」。'),
-                    ),
-                ],
-              ),
-            ),
-            const VerticalDivider(width: 1),
-            Expanded(
-              child: root == null
-                  ? const Center(child: Text('选择一个漫画目录'))
-                  : _results(root),
-            ),
-          ],
+                if (narrow)
+                  const Divider(height: 1)
+                else
+                  const VerticalDivider(width: 1),
+                Expanded(
+                  child: root == null
+                      ? const Center(child: Text('选择一个漫画目录'))
+                      : _results(root),
+                ),
+              ],
+            );
+          },
         ),
       );
     },
   );
 
   Widget _results(ComicRoot root) {
-    final files = model.items(root.id);
-    final report = model.store.scanReport(root.id);
+    final items = model.items(root.id);
+    final files = widget.privacy?.unavailable == true
+        ? const <ScanItem>[]
+        : items.where((item) => _visibleSeries(item.target)).toList();
+    // Scan diagnostics keep original filenames without a series identity.
+    final report =
+        widget.privacy?.unavailable == true || files.length < items.length
+        ? null
+        : model.store.scanReport(root.id);
     final candidates = <String, List<ScanItem>>{};
     final conflicts = <String, List<ScanItem>>{};
     final changed = <ScanItem>[];
@@ -318,7 +383,8 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
     }
     final seriesTitles = {
       for (final summary in model.catalog.seriesSummaries)
-        summary.series.id.value: summary.series.title,
+        if (_visibleSeries(summary.series.id.value))
+          summary.series.id.value: summary.series.title,
     };
     final hasResults =
         candidates.isNotEmpty ||
@@ -531,76 +597,131 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
   ) {
     final key = model.groupKey(root.id, title);
     final candidates = model.candidates[key] ?? [];
-    final selected = model.selectedMetadata[key];
-    return Card(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      child: ExpansionTile(
-        key: ValueKey((root.id, _view, items.first.state, title)),
-        initiallyExpanded: true,
-        title: Text(title),
-        subtitle: Text(
-          '${items.length} 个文件${selected == null ? '' : ' · ${selected.title}'}',
+    final match = model.selectedMetadata[key];
+    final palette = CNPalette.of(context);
+    final divider = BorderSide(color: palette.separator, width: .5);
+    final rule = Divider(height: 1, thickness: .5, color: palette.separator);
+    final quietAction = TextButton.styleFrom(
+      foregroundColor: palette.textSecondary,
+    );
+    return ExpansionTile(
+      key: ValueKey((root.id, _view, items.first.state, title)),
+      initiallyExpanded: true,
+      tilePadding: const EdgeInsets.symmetric(vertical: CNSpace.xs),
+      shape: Border(bottom: divider),
+      collapsedShape: Border(bottom: divider),
+      iconColor: palette.textSecondary,
+      collapsedIconColor: palette.textSecondary,
+      leading: _groupCover(match?.thumbnail),
+      title: Text(
+        title,
+        style: CNTypography.title.copyWith(color: palette.textPrimary),
+      ),
+      subtitle: Text(
+        '${items.length} 个文件${match == null ? '' : ' · ${match.title}'}',
+        style: CNTypography.bodySecondary.copyWith(
+          color: palette.textSecondary,
         ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-        children: [
-          Wrap(
-            spacing: 8,
-            children: [
-              TextButton(
-                onPressed: model.busy ? null : () => edit(root, items),
-                child: const Text('修改分组 / 选择已有系列'),
-              ),
-              TextButton(
-                onPressed: model.busy ? null : () => search(root, title),
-                child: const Text('查找 Bangumi 作品'),
-              ),
-              Builder(
-                builder: (context) => TextButton(
-                  onPressed: () => ExpansibleController.of(context).collapse(),
-                  child: const Text('暂不处理'),
-                ),
-              ),
-            ],
-          ),
-          if (model.matchingErrors[key] case final message?) Text(message),
-          for (final candidate in candidates)
-            BangumiCandidateRow(
-              candidate: candidate,
-              selected: selected?.id == candidate.id,
-              onSelected: model.busy
-                  ? null
-                  : () {
-                      model.selectedMetadata[key] = candidate;
-                      model.changed();
-                    },
+      ),
+      childrenPadding: const EdgeInsets.only(bottom: CNSpace.md),
+      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton(
+              style: quietAction,
+              onPressed: model.busy ? null : () => edit(root, items),
+              child: const Text('修改分组 / 选择已有系列'),
             ),
-          ListTile(
-            title: const Text('暂不匹配，直接入库'),
-            trailing: selected == null
-                ? const Icon(CupertinoIcons.checkmark_circle_fill)
-                : const Icon(CupertinoIcons.circle),
-            onTap: model.busy
+            TextButton(
+              style: quietAction,
+              onPressed: model.busy ? null : () => search(root, title),
+              child: const Text('查找 Bangumi 作品'),
+            ),
+            Builder(
+              builder: (context) => TextButton(
+                style: quietAction,
+                onPressed: () => ExpansibleController.of(context).collapse(),
+                child: const Text('暂不处理'),
+              ),
+            ),
+          ],
+        ),
+        if (model.matchingErrors[key] case final message?)
+          Text(
+            message,
+            style: CNTypography.bodySecondary.copyWith(
+              color: palette.textSecondary,
+            ),
+          ),
+        for (final candidate in candidates) ...[
+          rule,
+          BangumiCandidateRow(
+            candidate: candidate,
+            selected: match?.id == candidate.id,
+            onSelected: model.busy
                 ? null
                 : () {
-                    model.selectedMetadata.remove(key);
+                    model.selectedMetadata[key] = candidate;
                     model.changed();
                   },
           ),
-          for (final item in items) _item(root, item, seriesTitles),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: model.busy
-                  ? null
-                  : () => model.confirm(
-                      root,
-                      title,
-                      locators: items.map((item) => item.locator).toSet(),
-                    ),
-              child: const Text('确认本组并加入书库'),
-            ),
-          ),
         ],
+        rule,
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
+          title: const Text('暂不匹配，直接入库'),
+          trailing: match == null
+              ? const Icon(CupertinoIcons.checkmark_circle_fill)
+              : const Icon(CupertinoIcons.circle),
+          onTap: model.busy
+              ? null
+              : () {
+                  model.selectedMetadata.remove(key);
+                  model.changed();
+                },
+        ),
+        for (final item in items) ...[rule, _item(root, item, seriesTitles)],
+        const SizedBox(height: CNSpace.xs),
+        Align(
+          alignment: Alignment.centerRight,
+          child: FilledButton(
+            onPressed: model.busy
+                ? null
+                : () => model.confirm(
+                    root,
+                    title,
+                    locators: items.map((item) => item.locator).toSet(),
+                  ),
+            child: const Text('确认本组并加入书库'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _groupCover(String? thumbnail) {
+    final palette = CNPalette.of(context);
+    final placeholder = ColoredBox(
+      color: palette.hover,
+      child: Center(
+        child: Icon(CupertinoIcons.book, color: palette.textTertiary, size: 16),
+      ),
+    );
+    return CNDetailArtwork(
+      child: SizedBox(
+        width: 40,
+        height: 54,
+        child: thumbnail == null
+            ? placeholder
+            : Image.network(
+                thumbnail,
+                fit: BoxFit.cover,
+                cacheWidth: 92,
+                excludeFromSemantics: true,
+                errorBuilder: (_, _, _) => placeholder,
+              ),
       ),
     );
   }

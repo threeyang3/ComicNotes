@@ -7,6 +7,8 @@ import 'library_macos_chrome.dart';
 /// Inserts the iPad shell actions into a page's own functional toolbar.
 typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
 
+const libraryCoverSizeLabels = ['小封面', '中封面', '大封面', '特大封面'];
+
 class LibraryPageHeading extends StatefulWidget {
   const LibraryPageHeading({
     super.key,
@@ -31,13 +33,19 @@ class _LibraryPageHeadingState extends State<LibraryPageHeading> {
     builder: (context, constraints) {
       const headingSpace = 124.0;
       final toolbar = widget.buildTools(widget.actions);
-      final toolWidth = toolbar is LibraryPageTools ? toolbar._idealWidth : 0.0;
+      final toolWidth = switch (toolbar) {
+        LibraryPageTools() => toolbar._idealWidth,
+        PhoneLibraryTools() => toolbar._idealWidth,
+        _ => 0.0,
+      };
       // Keep open popup menus attached when the toolbar moves to a new row.
       final tools = KeyedSubtree(key: _toolsKey, child: toolbar);
       if (constraints.maxWidth >= headingSpace + toolWidth) {
         return Row(
           spacing: 16,
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: toolbar is PhoneLibraryTools
+              ? CrossAxisAlignment.center
+              : CrossAxisAlignment.end,
           children: [
             Expanded(child: widget.heading),
             ConstrainedBox(
@@ -59,6 +67,126 @@ class _LibraryPageHeadingState extends State<LibraryPageHeading> {
       );
     },
   );
+}
+
+/// Phone destinations live in the tab bar. Page controls stay by their title.
+class PhoneLibraryTools extends StatelessWidget {
+  const PhoneLibraryTools({
+    super.key,
+    this.onSearch,
+    this.onShelves,
+    this.onStatistics,
+    this.onImport,
+    this.onOpenLocal,
+    this.onImportFolder,
+    this.onSources,
+    this.onCloseSearch,
+    this.search,
+    required this.actions,
+    this.importTooltip = '导入漫画',
+  });
+
+  final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
+  final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
+  final Widget? search;
+  final List<Widget> actions;
+  final String importTooltip;
+
+  double get _idealWidth =>
+      8 +
+      44.0 *
+          (actions.length +
+              [onSearch, onShelves, onStatistics, onImport].nonNulls.length);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final style = LibraryPageTools.buttonStyle(
+      context,
+    ).copyWith(foregroundColor: WidgetStatePropertyAll(palette.textPrimary));
+    if (search case final field?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 10,
+        children: [
+          Row(
+            spacing: 4,
+            children: [
+              Expanded(child: field),
+              TextButton(onPressed: onCloseSearch, child: const Text('取消')),
+            ],
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Wrap(children: actions),
+          ),
+        ],
+      );
+    }
+    return CNGlassCapsule(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+        child: Wrap(
+          alignment: WrapAlignment.end,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...actions,
+            if (onStatistics != null)
+              IconButton(
+                tooltip: '阅读统计',
+                style: style,
+                onPressed: onStatistics,
+                icon: const CNSystemSymbol(
+                  'chart.bar.xaxis',
+                  fallback: CupertinoIcons.chart_bar,
+                  size: 23,
+                ),
+              ),
+            if (onShelves != null)
+              IconButton(
+                tooltip: '书库分类',
+                style: style,
+                onPressed: onShelves,
+                icon: const CNSystemSymbol(
+                  'square.grid.2x2',
+                  fallback: CupertinoIcons.square_grid_2x2,
+                  size: 23,
+                ),
+              ),
+            if (onSearch != null)
+              IconButton(
+                key: const ValueKey('library-search-button'),
+                tooltip: '搜索',
+                style: style,
+                onPressed: onSearch,
+                icon: const CNSystemSymbol(
+                  'magnifyingglass',
+                  fallback: CupertinoIcons.search,
+                  size: 23,
+                ),
+              ),
+            if (onImport case final importFiles?)
+              _importMenu(
+                tooltip: importTooltip,
+                onImport: importFiles,
+                onOpenLocal: onOpenLocal,
+                onImportFolder: onImportFolder,
+                onSources: onSources,
+                style: style,
+                iconSize: 23,
+                icon: CNSystemSymbol(
+                  'plus',
+                  fallback: CupertinoIcons.plus,
+                  size: 25,
+                  color: palette.accent,
+                ),
+                position: PopupMenuPosition.under,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class LibraryPageTools extends StatelessWidget {
@@ -269,18 +397,19 @@ Widget _importMenu({
   required String tooltip,
   required VoidCallback onImport,
   VoidCallback? onOpenLocal,
-  required VoidCallback onImportFolder,
-  required VoidCallback onAdd,
+  VoidCallback? onImportFolder,
+  VoidCallback? onAdd,
   required VoidCallback? onSources,
   VoidCallback? onReceiveFromComputer,
   required ButtonStyle style,
   required double iconSize,
+  Widget? icon,
   PopupMenuPosition? position,
 }) => CNPopupMenuButton<String>(
   key: const ValueKey('library-import-menu'),
   tooltip: tooltip,
   style: style,
-  icon: Icon(CupertinoIcons.plus, size: iconSize),
+  icon: icon ?? Icon(CupertinoIcons.plus, size: iconSize),
   position: position,
   onSelected: (value) {
     switch (value) {
@@ -289,11 +418,11 @@ Widget _importMenu({
       case 'local':
         onImport();
       case 'folder':
-        onImportFolder();
+        onImportFolder?.call();
       case 'computer':
         onReceiveFromComputer?.call();
       case 'record':
-        onAdd();
+        onAdd?.call();
       case 'cloud':
         onSources?.call();
     }
@@ -302,13 +431,16 @@ Widget _importMenu({
     if (onOpenLocal != null)
       const PopupMenuItem(value: 'openLocal', child: Text('打开本地漫画…')),
     const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
-    const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
+    if (onImportFolder != null)
+      const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
     if (onReceiveFromComputer != null)
       const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
     if (onSources != null)
       const PopupMenuItem(value: 'cloud', child: Text('从网盘添加…')),
-    const PopupMenuDivider(),
-    const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
+    if (onAdd != null) ...[
+      const PopupMenuDivider(),
+      const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
+    ],
   ],
 );
 
@@ -521,11 +653,7 @@ class LibraryWindowToolbar extends StatelessWidget
                           .clamp(0, bounds.maxWidth)
                           .toDouble(),
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  reverse: true,
-                  child: rightControls,
-                ),
+                child: _WindowToolbarActionsViewport(child: rightControls),
               ),
             ],
           ),
@@ -533,4 +661,104 @@ class LibraryWindowToolbar extends StatelessWidget
       ),
     );
   }
+}
+
+class _WindowToolbarActionsViewport extends StatefulWidget {
+  const _WindowToolbarActionsViewport({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_WindowToolbarActionsViewport> createState() =>
+      _WindowToolbarActionsViewportState();
+}
+
+class _WindowToolbarActionsViewportState
+    extends State<_WindowToolbarActionsViewport> {
+  final _scroll = ScrollController();
+  double _contentWidth = 0;
+  bool _showingPageActions = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateVisibleEnd);
+  }
+
+  bool _atPageActions(ScrollMetrics metrics) =>
+      metrics.maxScrollExtent > 0 &&
+      metrics.pixels >= metrics.maxScrollExtent / 2;
+
+  void _updateVisibleEnd() {
+    final showingPageActions = _atPageActions(_scroll.position);
+    if (_showingPageActions != showingPageActions) {
+      setState(() => _showingPageActions = showingPageActions);
+    }
+  }
+
+  bool _readMetrics(ScrollMetricsNotification notification) {
+    final metrics = notification.metrics;
+    final width = metrics.viewportDimension + metrics.maxScrollExtent;
+    final showingPageActions = _atPageActions(metrics);
+    if ((_contentWidth - width).abs() > .5 ||
+        _showingPageActions != showingPageActions) {
+      setState(() {
+        _contentWidth = width;
+        _showingPageActions = showingPageActions;
+      });
+    }
+    return false;
+  }
+
+  void _toggleVisibleEnd() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_showingPageActions ? 0 : _scroll.position.maxScrollExtent);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Keep room for both the scroll toggle and one standard toolbar action.
+      final overflowing =
+          constraints.maxWidth >= 56 &&
+          _contentWidth > constraints.maxWidth + .5;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (overflowing)
+            IconButton(
+              key: const ValueKey('library-window-action-scroll-toggle'),
+              tooltip: _showingPageActions ? '显示导航' : '显示页面操作',
+              style: LibraryWindowToolbar.buttonStyle(context),
+              onPressed: _toggleVisibleEnd,
+              icon: Icon(
+                _showingPageActions ==
+                        (Directionality.of(context) == TextDirection.ltr)
+                    ? CupertinoIcons.chevron_right
+                    : CupertinoIcons.chevron_left,
+                size: 14,
+              ),
+            ),
+          Flexible(
+            key: const ValueKey('library-window-action-scroll-content'),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _readMetrics,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: widget.child,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }

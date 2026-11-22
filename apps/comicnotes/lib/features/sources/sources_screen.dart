@@ -10,6 +10,7 @@ import '../library/library_window_toolbar.dart'
 import '../library/volume_display_name.dart';
 import '../folders/folder_settings_scope.dart';
 import '../folders/folder_settings_editor.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart'
     show remoteDocumentFormat;
 import 'package:flutter/material.dart';
@@ -19,6 +20,8 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'sources_controller.dart';
 import 'source_errors.dart';
+
+part 'sources_phone.dart';
 
 class SourcesScreen extends StatefulWidget {
   const SourcesScreen({
@@ -31,6 +34,8 @@ class SourcesScreen extends StatefulWidget {
     this.pageTools,
     this.showHeading = true,
     this.capabilities = DocumentCapabilities.all,
+    this.phone = false,
+    this.privacy,
   });
   final SourcesController controller;
   final VoidCallback? onSettings;
@@ -40,6 +45,8 @@ class SourcesScreen extends StatefulWidget {
   final LibraryPageToolsBuilder? pageTools;
   final bool showHeading;
   final DocumentCapabilities capabilities;
+  final bool phone;
+  final PrivacySpaceController? privacy;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
 }
@@ -51,6 +58,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   final _search = TextEditingController();
   final _sourceScroll = ScrollController();
   final _selected = <SourceLocator>{};
+  bool _phoneSelecting = false;
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -60,8 +68,13 @@ class _SourcesScreenState extends State<SourcesScreen> {
   void _navigate() {
     ++_navigation;
     _selected.clear();
+    _phoneSelecting = false;
     _query = '';
     _search.clear();
+    if (widget.phone) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      if (_sourceScroll.hasClients) _sourceScroll.jumpTo(0);
+    }
   }
 
   List<SourceEntry> get _visible => model.entries
@@ -69,22 +82,48 @@ class _SourcesScreenState extends State<SourcesScreen> {
         (entry) =>
             (entry.kind == SourceEntryKind.directory ||
                 remoteDocumentFormat(entry.name) != null) &&
+            _isPublicSourceEntry(entry) &&
             (model.quarkSearchQuery == _query.trim() ||
                 entry.name.toLowerCase().contains(_query.toLowerCase())),
       )
       .toList();
+
+  bool _isPublicSourceEntry(SourceEntry entry) {
+    final privacy = widget.privacy;
+    if (privacy == null || entry.kind != SourceEntryKind.file) return true;
+    if (privacy.unavailable) return false;
+    if (privacy.hiddenSeriesIds.isEmpty) return true;
+    try {
+      final match = model.existing(entry);
+      return match == null || !privacy.isPrivate(match.series.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool _selectable(SourceEntry entry) {
     final format = remoteDocumentFormat(entry.name);
     return entry.kind == SourceEntryKind.file &&
         format != null &&
+        _isPublicSourceEntry(entry) &&
         widget.capabilities.supports(format);
   }
 
   Future<_AddDraft?> _showRemoteDraft(_AddRemoteDialog dialog) async {
-    if (!CNNativeForms.available) {
+    if (widget.phone) {
+      return showModalBottomSheet<_AddDraft>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        backgroundColor: CNPalette.of(context).surfaceElevated,
+        builder: (_) => dialog,
+      );
+    }
+    if (!CNNativeForms.available || widget.privacy?.configured == true) {
       return showDialog<_AddDraft>(context: context, builder: (_) => dialog);
     }
-    final matches = dialog.catalog.seriesSummaries
+    final matches = dialog.publicSeries
         .where((s) => s.series.title.trim() == dialog.suggestedSeries.trim())
         .toList();
     final selected = matches.length == 1 ? matches.single.series.id.value : '';
@@ -110,7 +149,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           'value': selected,
           'options': [
             {'value': '', 'label': '新建系列'},
-            for (final s in dialog.catalog.seriesSummaries)
+            for (final s in dialog.publicSeries)
               {'value': s.series.id.value, 'label': s.series.title},
           ],
         },
@@ -191,11 +230,16 @@ class _SourcesScreenState extends State<SourcesScreen> {
         suggestedSeries: suggestedSeries,
         count: books.length,
         folderName: folderName,
+        phone: widget.phone,
+        privacy: widget.privacy,
       ),
     );
     if (draft == null ||
         !mounted ||
         navigation != _navigation ||
+        books.any((book) => !_isPublicSourceEntry(book.$1)) ||
+        (draft.series != null &&
+            widget.privacy?.isPrivate(draft.series!) == true) ||
         !identical(binding, model.browsingBinding)) {
       return;
     }
@@ -216,6 +260,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       for (final item in results) {
         if (item.result != null) _selected.remove(item.file.locator);
       }
+      if (_selected.isEmpty) _phoneSelecting = false;
     });
     final added = results.where((r) => r.result?.created == true).length;
     final existing = results.where((r) => r.result?.created == false).length;
@@ -288,14 +333,19 @@ class _SourcesScreenState extends State<SourcesScreen> {
         books: [(entry, hint)],
         catalog: model.catalog,
         suggestedSeries: hint.series,
+        phone: widget.phone,
+        privacy: widget.privacy,
       ),
     );
     if (draft == null ||
         !mounted ||
         navigation != _navigation ||
+        (draft.series != null &&
+            widget.privacy?.isPrivate(draft.series!) == true) ||
         !identical(binding, model.browsingBinding)) {
       return;
     }
+    if (!_isPublicSourceEntry(entry)) return;
     final result = await model.add(
       entry,
       preferences: FolderSettingsScope.maybeOf(context)?.store,
@@ -309,7 +359,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
         result == null) {
       return;
     }
-    widget.onShow(result.entry);
+    if (widget.privacy?.isPrivate(result.entry.series.id) != true) {
+      widget.onShow(result.entry);
+    }
   }
 
   static const _pageInsets = EdgeInsets.fromLTRB(24, 20, 24, 12);
@@ -321,7 +373,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   );
 
   Widget _buildBrowser({required bool compact}) => AnimatedBuilder(
-    animation: model,
+    animation: Listenable.merge([model, widget.privacy]),
     builder: (context, _) {
       final directoryReady = model.state == DirectoryState.ready;
       if (_selected.isNotEmpty &&
@@ -335,9 +387,14 @@ class _SourcesScreenState extends State<SourcesScreen> {
       final selectable = visible.where(_selectable).toList();
       final sources = model.sources;
       final hasDirectoryBinding = model.browsingBinding != null;
-      final manageAccountOnError =
-          !hasDirectoryBinding ||
-          (model.directoryNeedsAuthorization && widget.onSettings != null);
+      final empty = _directoryEmptyState(
+        visible,
+        palette,
+        hasSources: sources.isNotEmpty,
+      );
+      if (widget.phone) {
+        return _phoneBrowser(sources, visible, selectable, palette, empty);
+      }
       const heading = Text(
         '网盘来源',
         style: TextStyle(
@@ -370,32 +427,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
               ),
               const PopupMenuItem(value: 'manage', child: Text('管理漫画目录')),
             ],
-            onSelected: (action) {
-              if (!context.mounted) return;
-              final discovery = model.discovery!;
-              String? root;
-              if (action == 'add') {
-                final binding = model.browsingBinding;
-                if (binding == null || model.path.isEmpty) return;
-                root = discovery
-                    .add(
-                      binding.source.id.value,
-                      model.path.last.locator.value,
-                      model.path.last.name,
-                    )
-                    .id;
-              }
-              Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => DiscoveryScreen(
-                    controller: discovery,
-                    initialRoot: root,
-                    onOpenSeries: widget.onOpenSeries,
-                    onManageAccounts: widget.onSettings,
-                  ),
-                ),
-              );
-            },
+            onSelected: (action) => _openDiscovery(add: action == 'add'),
           ),
         if (sources.isNotEmpty && widget.onSettings != null)
           IconButton(
@@ -467,31 +499,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 _tableHeader(palette, compact: compact),
               ],
             ],
-            if (model.adding)
-              Column(
-                children: [
-                  const LinearProgressIndicator(minHeight: 2),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          model.scanningFolder
-                              ? '正在查找文件夹中的漫画…'
-                              : model.batchTotal == 0
-                              ? '正在加入书库…'
-                              : '正在导入 ${model.batchCompleted + 1} / ${model.batchTotal} · ${model.importingName ?? ''}',
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: model.cancelAdd,
-                        child: const Text('取消添加'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+            if (model.adding) _importProgress(),
             if (model.error case final message?
                 when model.state != DirectoryState.error)
               Padding(
@@ -499,82 +507,18 @@ class _SourcesScreenState extends State<SourcesScreen> {
                 child: Text(message, style: const TextStyle(fontSize: 13)),
               ),
             Expanded(
-              child: switch (model.state) {
-                DirectoryState.loading => const Center(
-                  child: SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+              child:
+                  empty ??
+                  ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    itemCount: visible.length,
+                    itemBuilder: (context, index) => _fileRow(
+                      visible[index],
+                      index,
+                      palette,
+                      compact: compact,
+                    ),
                   ),
-                ),
-                DirectoryState.empty => const CNEmptyState(
-                  title: '空目录',
-                  icon: Icon(CupertinoIcons.folder, size: 32),
-                ),
-                DirectoryState.idle => CNEmptyState(
-                  title: model.restoring
-                      ? '正在恢复来源，请稍候…'
-                      : sources.isEmpty
-                      ? '尚无网盘来源'
-                      : '选择一个来源',
-                  description: !model.restoring && sources.isEmpty
-                      ? '连接网盘账号后即可浏览漫画。'
-                      : null,
-                  icon: Icon(
-                    CupertinoIcons.cloud,
-                    size: 32,
-                    color: palette.textTertiary,
-                  ),
-                  primaryAction:
-                      sources.isEmpty &&
-                          !model.restoring &&
-                          widget.onSettings != null
-                      ? FilledButton.icon(
-                          onPressed: widget.onSettings,
-                          icon: const Icon(CupertinoIcons.plus, size: 16),
-                          label: const Text('连接网盘账号'),
-                        )
-                      : null,
-                ),
-                DirectoryState.error => CNEmptyState(
-                  title: '无法打开网盘来源',
-                  description: model.error?.isNotEmpty == true
-                      ? model.error
-                      : null,
-                  icon: Icon(
-                    CupertinoIcons.exclamationmark_circle,
-                    size: 32,
-                    color: palette.textTertiary,
-                  ),
-                  primaryAction:
-                      hasDirectoryBinding || widget.onSettings != null
-                      ? TextButton(
-                          onPressed: manageAccountOnError
-                              ? widget.onSettings
-                              : model.refresh,
-                          child: Text(manageAccountOnError ? '管理网盘账号' : '重试'),
-                        )
-                      : null,
-                ),
-                DirectoryState.ready =>
-                  visible.isEmpty
-                      ? CNEmptyState(
-                          title: _query.isEmpty ? '此目录没有漫画' : '没有匹配的文件',
-                          description: _query.isEmpty
-                              ? '可以返回上一级浏览其他文件夹。'
-                              : '试试其他名称。',
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.symmetric(vertical: 4),
-                          itemCount: visible.length,
-                          itemBuilder: (context, index) => _fileRow(
-                            visible[index],
-                            index,
-                            palette,
-                            compact: compact,
-                          ),
-                        ),
-              },
             ),
             if (hasDirectoryBinding)
               Container(
@@ -620,11 +564,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
                           TextButton(
                             onPressed: model.adding
                                 ? null
-                                : () => setState(
-                                    () => _selected.addAll(
-                                      selectable.map((e) => e.locator),
-                                    ),
-                                  ),
+                                : () => _selectAll(selectable),
                             child: const Text(
                               '选择可导入漫画',
                               style: TextStyle(fontSize: 12),
@@ -668,6 +608,140 @@ class _SourcesScreenState extends State<SourcesScreen> {
       );
     },
   );
+
+  Widget? _directoryEmptyState(
+    List<SourceEntry> visible,
+    CNPalette palette, {
+    required bool hasSources,
+  }) {
+    final hasDirectoryBinding = model.browsingBinding != null;
+    final manageAccountOnError =
+        !hasDirectoryBinding ||
+        (model.directoryNeedsAuthorization && widget.onSettings != null);
+    return switch (model.state) {
+      DirectoryState.loading => const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      ),
+      DirectoryState.empty => CNEmptyState(
+        title: '空目录',
+        icon: widget.phone
+            ? _phoneEmptyIcon('folder', CupertinoIcons.folder, palette.accent)
+            : const Icon(CupertinoIcons.folder, size: 32),
+      ),
+      DirectoryState.idle => CNEmptyState(
+        title: model.restoring
+            ? '正在恢复来源，请稍候…'
+            : !hasSources
+            ? '尚无网盘来源'
+            : '选择一个来源',
+        description: !model.restoring && !hasSources ? '连接网盘账号后即可浏览漫画。' : null,
+        icon: widget.phone
+            ? _phoneEmptyIcon('icloud', CupertinoIcons.cloud, palette.accent)
+            : Icon(CupertinoIcons.cloud, size: 32, color: palette.textTertiary),
+        primaryAction:
+            !hasSources && !model.restoring && widget.onSettings != null
+            ? FilledButton.icon(
+                onPressed: widget.onSettings,
+                icon: widget.phone
+                    ? const CNSystemSymbol(
+                        'plus',
+                        fallback: CupertinoIcons.plus,
+                        size: 15,
+                      )
+                    : const Icon(CupertinoIcons.plus, size: 16),
+                label: const Text('连接网盘账号'),
+              )
+            : null,
+      ),
+      DirectoryState.error => CNEmptyState(
+        title: '无法打开网盘来源',
+        description: model.error?.isNotEmpty == true ? model.error : null,
+        icon: widget.phone
+            ? _phoneEmptyIcon(
+                'exclamationmark.circle',
+                CupertinoIcons.exclamationmark_circle,
+                palette.textSecondary,
+              )
+            : Icon(
+                CupertinoIcons.exclamationmark_circle,
+                size: 32,
+                color: palette.textTertiary,
+              ),
+        primaryAction: hasDirectoryBinding || widget.onSettings != null
+            ? TextButton(
+                onPressed: manageAccountOnError
+                    ? widget.onSettings
+                    : model.refresh,
+                child: Text(manageAccountOnError ? '管理网盘账号' : '重试'),
+              )
+            : null,
+      ),
+      DirectoryState.ready when visible.isEmpty => CNEmptyState(
+        title: _query.isEmpty ? '此目录没有漫画' : '没有匹配的文件',
+        description: _query.isEmpty ? '可以返回上一级浏览其他文件夹。' : '试试其他名称。',
+      ),
+      DirectoryState.ready => null,
+    };
+  }
+
+  void _openDiscovery({bool add = false}) {
+    if (!mounted || model.discovery == null) return;
+    final discovery = model.discovery!;
+    String? root;
+    if (add) {
+      final binding = model.browsingBinding;
+      if (binding == null || model.path.isEmpty) return;
+      final folder = model.path.last;
+      root = discovery
+          .add(binding.source.id.value, folder.locator.value, folder.name)
+          .id;
+    }
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DiscoveryScreen(
+          controller: discovery,
+          initialRoot: root,
+          onOpenSeries: widget.onOpenSeries,
+          onManageAccounts: widget.onSettings,
+          privacy: widget.privacy,
+        ),
+      ),
+    );
+  }
+
+  Widget _importProgress() => Column(
+    children: [
+      const LinearProgressIndicator(minHeight: 2),
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              model.scanningFolder
+                  ? '正在查找文件夹中的漫画…'
+                  : model.batchTotal == 0
+                  ? '正在加入书库…'
+                  : '正在导入 ${model.batchCompleted + 1} / ${model.batchTotal} · ${model.importingName ?? ''}',
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          TextButton(onPressed: model.cancelAdd, child: const Text('取消添加')),
+        ],
+      ),
+    ],
+  );
+
+  void _selectAll(Iterable<SourceEntry> entries) =>
+      setState(() => _selected.addAll(entries.map((entry) => entry.locator)));
+
+  void _togglePhoneSelectionMode() => setState(() {
+    _phoneSelecting = !_phoneSelecting;
+    _selected.clear();
+  });
 
   Widget _sourcePicker(List<BrowseSourceInfo> sources, CNPalette palette) =>
       Scrollbar(
@@ -852,7 +926,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           ),
       ],
     );
-    final search = _directorySearch(palette);
+    final search = _directorySearch();
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -868,52 +942,31 @@ class _SourcesScreenState extends State<SourcesScreen> {
     );
   }
 
-  Widget _directorySearch(CNPalette palette) => TextField(
+  Widget _directorySearch() => TextField(
     controller: _search,
-    enabled: model.browsingBinding != null,
-    style: const TextStyle(fontSize: 13),
-    decoration: InputDecoration(
-      hintText: model.canSearchQuark ? '筛选目录，回车搜全盘' : '搜索当前目录',
-      hintStyle: TextStyle(fontSize: 13, color: palette.textTertiary),
-      prefixIcon: Icon(
-        CupertinoIcons.search,
-        size: 16,
-        color: palette.textSecondary,
-      ),
-      prefixIconConstraints: const BoxConstraints(minWidth: 34),
-      suffixIcon: _query.isEmpty
+    enabled: model.browsingBinding != null && (!widget.phone || !model.adding),
+    textInputAction: widget.phone && model.canSearchQuark
+        ? TextInputAction.search
+        : null,
+    style: TextStyle(fontSize: widget.phone ? 15 : 13),
+    decoration: cnSearchDecoration(
+      context,
+      compact: !widget.phone,
+      hint: model.canSearchQuark
+          ? (widget.phone ? '筛选目录，轻点搜索查全盘' : '筛选目录，回车搜全盘')
+          : '搜索当前目录',
+      onClear: _query.isEmpty
           ? null
-          : IconButton(
-              tooltip: '清除搜索',
-              padding: EdgeInsets.zero,
-              icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 15),
-              onPressed: () {
-                setState(() {
-                  _query = '';
-                  _search.clear();
-                  _selected.clear();
-                });
-                if (model.quarkSearchQuery != null) {
-                  unawaited(model.searchQuark(''));
-                }
-              },
-            ),
-      suffixIconConstraints: const BoxConstraints.tightFor(
-        width: 34,
-        height: 34,
-      ),
-      isDense: true,
-      filled: true,
-      fillColor: palette.hover,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
-      enabledBorder: const OutlineInputBorder(
-        borderRadius: CNRadius.surface,
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: CNRadius.surface,
-        borderSide: BorderSide(color: palette.accent),
-      ),
+          : () {
+              setState(() {
+                _query = '';
+                _search.clear();
+                _selected.clear();
+              });
+              if (model.quarkSearchQuery != null) {
+                unawaited(model.searchQuark(''));
+              }
+            },
     ),
     onChanged: (value) => setState(() => _query = value),
     onSubmitted: model.canSearchQuark && !model.adding
@@ -980,7 +1033,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
             model.enter(entry);
           }
         : saved != null
-        ? () => widget.onShow(saved)
+        ? () {
+            if (widget.privacy?.isPrivate(saved.series.id) != true) {
+              widget.onShow(saved);
+            }
+          }
         : supported
         ? () => _add(entry)
         : null;
@@ -996,6 +1053,31 @@ class _SourcesScreenState extends State<SourcesScreen> {
         : saved != null
         ? '已入库'
         : null;
+    if (widget.phone) {
+      final detail = [
+        if (format != null && !directory) format.name.toUpperCase(),
+        ?size,
+        ?(unavailable ?? issue ?? status),
+        ?date,
+      ].join('  ·  ');
+      final canSelect = supported && enabled;
+      void select() => setState(() {
+        _phoneSelecting = true;
+        if (!_selected.remove(entry.locator)) _selected.add(entry.locator);
+      });
+      return _phoneFileRow(
+        entry,
+        palette,
+        separated: index > 0,
+        detail: detail,
+        directory: directory,
+        saved: saved != null,
+        selected: selected,
+        enabled: enabled,
+        action: action,
+        select: canSelect ? select : null,
+      );
+    }
     final metadata = [
       if (compact) ...[?size, ?status],
       ?date,
@@ -1220,12 +1302,19 @@ class _AddRemoteDialog extends StatefulWidget {
     required this.suggestedSeries,
     this.count,
     this.folderName,
+    this.phone = false,
+    this.privacy,
   });
   final List<(SourceEntry, ImportTitle)> books;
   final LibraryCatalog catalog;
   final String suggestedSeries;
   final int? count;
   final String? folderName;
+  final bool phone;
+  final PrivacySpaceController? privacy;
+  Iterable<SeriesSummary> get publicSeries => catalog.seriesSummaries.where(
+    (summary) => privacy?.isPrivate(summary.series.id) != true,
+  );
   String? get folderMessage =>
       folderName == null ? null : '来自「$folderName」，包含子文件夹中的漫画。';
   String get initialVolumeTitle => books.first.$2.withEdition(null).publication;
@@ -1242,10 +1331,19 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   @override
   void initState() {
     super.initState();
-    final matches = widget.catalog.seriesSummaries
+    widget.privacy?.addListener(_privacyChanged);
+    final matches = widget.publicSeries
         .where((s) => s.series.title.trim() == widget.suggestedSeries.trim())
         .toList();
     if (matches.length == 1) _selected = matches.single.series.id;
+  }
+
+  void _privacyChanged() {
+    setState(() {
+      if (_selected case final id? when widget.privacy?.isPrivate(id) == true) {
+        _selected = null;
+      }
+    });
   }
 
   void _submit() {
@@ -1261,105 +1359,164 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   void dispose() {
     _title.dispose();
     _series.dispose();
+    widget.privacy?.removeListener(_privacyChanged);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final selectedSeries = widget.catalog.seriesSummaries
+    final selectedSeries = widget.publicSeries
         .where((s) => s.series.id == _selected)
         .firstOrNull
         ?.series
         .title;
     final previewSeries = selectedSeries ?? _series.text.trim();
     final editedTitle = widget.count == null ? _title.text : null;
-    return CNDialog(
-      title: Text(widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画'),
-      content: SizedBox(
-        width: 420,
-        child: SingleChildScrollView(
-          child: Form(
-            key: _form,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (widget.folderMessage case final message?) ...[
-                  Text(message),
-                  const SizedBox(height: 8),
-                ],
-                const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
-                const SizedBox(height: 20),
-                CNDropdownButtonFormField<SeriesId>(
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: '目标系列'),
-                  initialValue: _selected,
-                  items: [
-                    const DropdownMenuItem(value: null, child: Text('新建系列')),
-                    for (final summary in widget.catalog.seriesSummaries)
-                      DropdownMenuItem(
-                        value: summary.series.id,
-                        child: Text(
-                          summary.series.title,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (id) => setState(() => _selected = id),
+    final title = widget.count == null ? '加入资料库' : '导入 ${widget.count} 本漫画';
+    final form = Form(
+      key: _form,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.folderMessage case final message?) ...[
+            Text(message),
+            const SizedBox(height: 8),
+          ],
+          const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
+          const SizedBox(height: 20),
+          CNDropdownButtonFormField<SeriesId>(
+            key: ValueKey(_selected),
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: '目标系列'),
+            initialValue: _selected,
+            items: [
+              const DropdownMenuItem(value: null, child: Text('新建系列')),
+              for (final summary in widget.publicSeries)
+                DropdownMenuItem(
+                  value: summary.series.id,
+                  child: Text(
+                    summary.series.title,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                if (_selected == null) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _series,
-                    decoration: const InputDecoration(labelText: '新系列标题'),
-                    onChanged: (_) => setState(() {}),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? '请填写标题' : null,
-                  ),
-                ],
-                if (widget.count == null) ...[
-                  const SizedBox(height: 16),
-                  TextFormField(
-                    controller: _title,
-                    autofocus: true,
-                    decoration: const InputDecoration(labelText: '卷册标题'),
-                    onChanged: (_) => setState(() {}),
-                    validator: (v) =>
-                        v == null || v.trim().isEmpty ? '请填写标题' : null,
-                    onFieldSubmitted: (_) => _submit(),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                for (final (file, hint) in widget.books.take(3))
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      _previewTitle(
-                        previewSeries,
-                        hint,
-                        editedTitle: editedTitle,
-                      ),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      _previewDetails(file, hint, editedTitle: editedTitle),
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                if (widget.books.length > 3)
-                  Text('另有 ${widget.books.length - 3} 本'),
-              ],
+            ],
+            onChanged: (id) => setState(() => _selected = id),
+          ),
+          if (_selected == null) ...[
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _series,
+              decoration: const InputDecoration(labelText: '新系列标题'),
+              onChanged: (_) => setState(() {}),
+              validator: (v) => v == null || v.trim().isEmpty ? '请填写标题' : null,
             ),
+          ],
+          if (widget.count == null) ...[
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _title,
+              autofocus: !widget.phone,
+              decoration: const InputDecoration(labelText: '卷册标题'),
+              onChanged: (_) => setState(() {}),
+              validator: (v) => v == null || v.trim().isEmpty ? '请填写标题' : null,
+              onFieldSubmitted: (_) => _submit(),
+            ),
+          ],
+          const SizedBox(height: 16),
+          for (final (file, hint) in widget.books.take(3))
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                _previewTitle(previewSeries, hint, editedTitle: editedTitle),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                _previewDetails(file, hint, editedTitle: editedTitle),
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          if (widget.books.length > 3) Text('另有 ${widget.books.length - 3} 本'),
+        ],
+      ),
+    );
+    final submit = FilledButton(onPressed: _submit, child: const Text('加入书库'));
+    if (widget.phone) {
+      final palette = CNPalette.of(context);
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: SafeArea(
+          top: false,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final pinActions = constraints.maxHeight >= 200;
+              final body = Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: form,
+              );
+              final content = Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                        CNGlassCapsule(
+                          child: IconButton(
+                            tooltip: '取消',
+                            onPressed: () => Navigator.pop(context),
+                            style: _phoneSourceIconButtonStyle,
+                            icon: const CNSystemSymbol(
+                              'xmark',
+                              fallback: CupertinoIcons.xmark,
+                              size: 16,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (pinActions)
+                    Flexible(child: SingleChildScrollView(child: body))
+                  else
+                    body,
+                  Divider(height: .5, thickness: .5, color: palette.separator),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
+                    child: SizedBox(height: 48, child: submit),
+                  ),
+                ],
+              );
+              return pinActions
+                  ? content
+                  : SingleChildScrollView(child: content);
+            },
           ),
         ),
-      ),
+      );
+    }
+    return CNDialog(
+      title: Text(title),
+      content: SizedBox(width: 420, child: SingleChildScrollView(child: form)),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('取消'),
         ),
-        FilledButton(onPressed: _submit, child: const Text('加入书库')),
+        submit,
       ],
     );
   }

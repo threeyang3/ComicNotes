@@ -258,18 +258,28 @@ class _ConnectionDialogState extends State<_ConnectionDialog> {
 Future<bool> showCatalogPromotionDialog(
   BuildContext context,
   OnlineCatalogService service,
-  CatalogResource resource,
-) async =>
+  CatalogResource resource, {
+  bool Function(SeriesId)? isSeriesVisible,
+}) async =>
     await showDialog<bool>(
       context: context,
-      builder: (_) => _PromotionDialog(service: service, resource: resource),
+      builder: (_) => _PromotionDialog(
+        service: service,
+        resource: resource,
+        isSeriesVisible: isSeriesVisible,
+      ),
     ) ??
     false;
 
 class _PromotionDialog extends StatefulWidget {
-  const _PromotionDialog({required this.service, required this.resource});
+  const _PromotionDialog({
+    required this.service,
+    required this.resource,
+    this.isSeriesVisible,
+  });
   final OnlineCatalogService service;
   final CatalogResource resource;
+  final bool Function(SeriesId)? isSeriesVisible;
   @override
   State<_PromotionDialog> createState() => _PromotionDialogState();
 }
@@ -279,7 +289,11 @@ class _PromotionDialogState extends State<_PromotionDialog> {
     widget.resource.connectionId,
     widget.resource.entryId,
   )!;
-  late final _series = widget.service.catalog.seriesSummaries;
+  late final _series = widget.service.catalog.seriesSummaries
+      .where(
+        (summary) => widget.isSeriesVisible?.call(summary.series.id) ?? true,
+      )
+      .toList();
   late final _newTitle = TextEditingController(text: _saved.title);
   late final _publicationTitle = TextEditingController(text: _saved.title);
   SeriesId? _seriesId;
@@ -293,6 +307,11 @@ class _PromotionDialogState extends State<_PromotionDialog> {
   }
 
   void _commit() {
+    if (_seriesId case final id?
+        when widget.isSeriesVisible?.call(id) == false) {
+      setState(() => _error = '请重新选择馆藏作品。');
+      return;
+    }
     try {
       widget.service.store.promote(
         widget.resource.documentId,

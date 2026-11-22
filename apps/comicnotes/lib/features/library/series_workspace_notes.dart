@@ -180,7 +180,12 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final iconStyle = CNTheme.usesTouchLayout(context)
+    final touch = CNTheme.usesTouchLayout(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final dividerColor = highContrast
+        ? palette.textSecondary
+        : palette.separator;
+    final iconStyle = touch
         ? seriesVolumeTouchStyle(context)
         : CNCompactWindowToolbar.buttonStyle(context);
     return Column(
@@ -200,6 +205,10 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
               TextButton(
                 key: const ValueKey('series-notes-show-all'),
                 onPressed: widget.onShowAll,
+                style: TextButton.styleFrom(
+                  minimumSize: Size(0, touch ? 44 : 32),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 child: const Text('查看全部'),
               ),
             IconButton(
@@ -212,39 +221,82 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
           ],
         ),
         if (!widget.compact) ...[
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: CNSegmentedButton<bool>(
-              key: const ValueKey('series-notes-kind'),
-              segments: const [
-                ButtonSegment(value: false, label: Text('笔记')),
-                ButtonSegment(value: true, label: Text('书签')),
-              ],
-              selected: {_bookmarks},
-              showSelectedIcon: false,
-              onSelectionChanged: (values) {
-                if (values.first != _bookmarks) {
-                  _change(() => _bookmarks = values.first);
-                }
-              },
-            ),
+          const SizedBox(height: CNSpace.xs),
+          LayoutBuilder(
+            builder: (context, bounds) {
+              final scale = (MediaQuery.textScalerOf(context).scale(13) / 13)
+                  .clamp(1.0, double.infinity);
+              final kindWidth = (140 * scale).clamp(0.0, bounds.maxWidth);
+              final searchWidth = bounds.maxWidth >= 480 * scale
+                  ? bounds.maxWidth - kindWidth - CNSpace.sm
+                  : bounds.maxWidth;
+              return Wrap(
+                spacing: CNSpace.sm,
+                runSpacing: CNSpace.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: kindWidth,
+                    child: CNSegmentedButton<bool>(
+                      key: const ValueKey('series-notes-kind'),
+                      segments: [
+                        for (final (value, label) in [
+                          (false, '笔记'),
+                          (true, '书签'),
+                        ])
+                          ButtonSegment(
+                            value: value,
+                            label: ConstrainedBox(
+                              constraints: BoxConstraints(
+                                minHeight: touch ? 34 : 0,
+                              ),
+                              child: Align(
+                                alignment: Alignment.center,
+                                heightFactor: 1,
+                                widthFactor: 1,
+                                child: Text(label),
+                              ),
+                            ),
+                          ),
+                      ],
+                      selected: {_bookmarks},
+                      showSelectedIcon: false,
+                      onSelectionChanged: (values) {
+                        if (values.first != _bookmarks) {
+                          _change(() => _bookmarks = values.first);
+                        }
+                      },
+                    ),
+                  ),
+                  SizedBox(
+                    width: searchWidth,
+                    child: ValueListenableBuilder(
+                      valueListenable: _search,
+                      builder: (context, value, _) => TextField(
+                        key: const ValueKey('series-notes-search'),
+                        controller: _search,
+                        onChanged: _searchChanged,
+                        textInputAction: TextInputAction.search,
+                        maxLength: 256,
+                        decoration: cnSearchDecoration(
+                          context,
+                          hint: '搜索这部作品的笔记或标签',
+                          onClear: value.text.isEmpty
+                              ? null
+                              : () {
+                                  _search.clear();
+                                  _searchChanged('');
+                                },
+                        ).copyWith(counterText: ''),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey('series-notes-search'),
-            controller: _search,
-            onChanged: _searchChanged,
-            textInputAction: TextInputAction.search,
-            maxLength: 256,
-            decoration: const InputDecoration(
-              hintText: '搜索这部作品的笔记或标签',
-              counterText: '',
-              prefixIcon: Icon(CupertinoIcons.search, size: 17),
-            ),
-          ),
-          const SizedBox(height: 12),
         ],
+        const SizedBox(height: CNSpace.sm),
         if (_failed)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
@@ -270,16 +322,37 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             ),
           )
         else
-          for (final note in _items)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: _NoteRow(
-                key: ValueKey('series-note-${note.id.value}'),
-                note: note,
-                compact: widget.compact,
-                onPressed: () => widget.onOpen(note),
-              ),
+          Material(
+            color: Color.lerp(palette.canvas, palette.sidebar, .42),
+            shape: RoundedRectangleBorder(
+              borderRadius: CNRadius.surface,
+              side: highContrast
+                  ? BorderSide(color: dividerColor)
+                  : BorderSide.none,
             ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final (index, note) in _items.indexed) ...[
+                  if (index != 0)
+                    Divider(
+                      height: 1,
+                      thickness: 1,
+                      indent: 40,
+                      endIndent: CNSpace.sm,
+                      color: dividerColor,
+                    ),
+                  _NoteRow(
+                    key: ValueKey('series-note-${note.id.value}'),
+                    note: note,
+                    compact: widget.compact,
+                    onPressed: () => widget.onOpen(note),
+                  ),
+                ],
+              ],
+            ),
+          ),
         if (!widget.compact && !_failed && (_page > 0 || _hasMore))
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -336,6 +409,8 @@ class _NoteRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
+    final highContrast = MediaQuery.highContrastOf(context);
     final date = note.updatedAt.toLocal();
     final title = note.title.trim();
     final body = note.body.trim();
@@ -343,17 +418,17 @@ class _NoteRow extends StatelessWidget {
     final position = note.pageIndex == null
         ? '原阅读页'
         : '第 ${note.pageIndex! + 1} 页';
-    return Material(
-      color: palette.surfaceElevated,
-      shape: RoundedRectangleBorder(
-        borderRadius: CNRadius.item,
-        side: BorderSide(color: palette.separator),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onPressed,
+    return InkWell(
+      onTap: onPressed,
+      hoverColor: palette.hover,
+      focusColor: palette.accent.withValues(alpha: highContrast ? .35 : .18),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: touch ? 44 : 36),
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(
+            horizontal: CNSpace.sm,
+            vertical: 10,
+          ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -381,6 +456,7 @@ class _NoteRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: CNTypography.body.copyWith(
                         color: palette.textPrimary,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                     if (title.isNotEmpty && body.isNotEmpty) ...[
@@ -394,7 +470,7 @@ class _NoteRow extends StatelessWidget {
                         ),
                       ),
                     ],
-                    const SizedBox(height: 7),
+                    const SizedBox(height: 5),
                     Text(
                       [
                         if (publication.isNotEmpty) publication,

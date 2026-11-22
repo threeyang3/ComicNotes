@@ -8,6 +8,7 @@ import 'package:comicnotes/features/accounts/account_sheet.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes/platform/openlist_web_authorization.dart';
 import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
@@ -121,6 +122,63 @@ Future<void> _selectTab(WidgetTester tester, String id) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets(
+    'iPhone account route supports provider switching and a keyboard',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetViewInsets);
+      final accounts = _configuredNutstore();
+      final model = UiModel()..authorization = null;
+      addTearDown(model.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.dark().copyWith(platform: TargetPlatform.iOS),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showAccountPanel(
+                  context,
+                  model,
+                  cloud: accounts.cloud,
+                  phone: true,
+                ),
+                child: const Text('打开网盘账号'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开网盘账号'));
+      await tester.pumpAndSettle();
+      expect(find.text('网盘账号'), findsOneWidget);
+      await tester.tap(find.byTooltip('选择网盘服务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('坚果云'));
+      await tester.pumpAndSettle();
+      expect(find.text('测试坚果云'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('选择网盘服务'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('WebDAV'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('添加账号'));
+      await tester.pumpAndSettle();
+      final address = find.widgetWithText(TextFormField, '服务器地址');
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(address);
+      await tester.enterText(address, 'https://example.test/dav/');
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(find.text('打开网盘账号'), findsOneWidget);
+    },
+  );
+
   test('C20 Release/Profile gate never reads process environment', () {
     final transport = HttpBaiduHttpTransport();
     addTearDown(transport.dispose);
