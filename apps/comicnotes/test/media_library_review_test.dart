@@ -193,7 +193,7 @@ void main() {
         expect(tester.takeException(), isNull);
         await _tap(tester, _key('media-toggle-filters'));
         expect(_key('media-tag-冒险'), findsNothing);
-        expect(find.text('筛选 (2)'), findsOneWidget);
+        expect(find.text('筛选（2）'), findsOneWidget);
         expect(state.expanded, isFalse);
         expect(tester.takeException(), isNull);
       },

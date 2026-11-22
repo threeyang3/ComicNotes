@@ -1,6 +1,7 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../settings/app_preferences.dart';
 import 'library_macos_chrome.dart';
 import 'library_window_toolbar.dart';
 import 'shelf_filter.dart';
@@ -196,16 +197,12 @@ class LibraryBrowseActions extends StatelessWidget {
               ),
             if (!listView) ...[
               const PopupMenuDivider(height: 8),
-              for (final size in <double, String>{
-                128: '小',
-                160: '中',
-                200: '大',
-                240: '特大',
-              }.entries)
+              for (final (index, size)
+                  in AppPreferences.libraryCoverWidths.indexed)
                 CNCheckedMenuItem(
-                  value: 'size:${size.key}',
-                  checked: coverWidth == size.key,
-                  child: Text('封面尺寸：${size.value}'),
+                  value: 'size:$size',
+                  checked: coverWidth == size,
+                  child: Text(libraryCoverSizeLabels[index]),
                 ),
             ],
           ],

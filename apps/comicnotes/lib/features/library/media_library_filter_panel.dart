@@ -9,6 +9,8 @@ import 'library_window_toolbar.dart';
 import 'media_library_filter.dart';
 import 'publication_status.dart';
 
+String _filterLabel(int count) => count == 0 ? '筛选' : '筛选（$count）';
+
 /// Bounded filter controls; searching and selection never access a source.
 class MediaLibraryFilterPanel extends StatelessWidget {
   const MediaLibraryFilterPanel({
@@ -41,41 +43,28 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     final controlHeight = touch ? 44.0 : 38.0;
     final height =
         controlHeight + MediaQuery.textScalerOf(context).scale(13) - 13;
-    final facetCount = [filter.tag, filter.status, filter.year].nonNulls.length;
+    final filterCount = filter.conditionCount;
     final searchField = TextField(
       key: const ValueKey('media-search'),
       controller: search,
       maxLength: 256,
       onChanged: (value) => onChanged(filter.copyWith(query: value)),
       style: const TextStyle(fontSize: 13),
-      decoration: InputDecoration(
-        hintText: '搜索标题、作者或题材',
-        counterText: '',
-        isDense: true,
-        constraints: BoxConstraints(minHeight: height),
-        contentPadding: const EdgeInsets.symmetric(vertical: 9),
-        prefixIconConstraints: BoxConstraints.tightFor(
-          width: 36,
-          height: height,
-        ),
-        prefixIcon: const Icon(CupertinoIcons.search, size: 16),
-        suffixIconConstraints: BoxConstraints.tightFor(
-          width: 36,
-          height: height,
-        ),
-        suffixIcon: filter.query.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除搜索',
-                onPressed: () {
-                  search.clear();
-                  onChanged(filter.copyWith(query: ''));
-                },
-                icon: const Icon(CupertinoIcons.clear_circled_solid, size: 16),
-              ),
-        filled: true,
-        fillColor: palette.surfaceElevated,
-      ),
+      decoration:
+          cnSearchDecoration(
+            context,
+            hint: '搜索标题、作者或题材',
+            compact: true,
+            onClear: filter.query.isEmpty
+                ? null
+                : () {
+                    search.clear();
+                    onChanged(filter.copyWith(query: ''));
+                  },
+          ).copyWith(
+            counterText: '',
+            constraints: BoxConstraints(minHeight: height),
+          ),
     );
     final sort = MediaLibrarySortMenu(
       key: const ValueKey('media-sort'),
@@ -88,14 +77,14 @@ class MediaLibraryFilterPanel extends StatelessWidget {
       key: const ValueKey('media-toggle-filters'),
       onPressed: onToggleExpanded,
       icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 16),
-      label: Text(facetCount == 0 ? '筛选' : '筛选 ($facetCount)'),
+      label: Text(_filterLabel(filterCount)),
       style: TextButton.styleFrom(
         minimumSize: Size(0, height),
         padding: const EdgeInsets.symmetric(horizontal: 10),
-        foregroundColor: expanded || facetCount > 0
+        foregroundColor: expanded || filterCount > 0
             ? palette.accent
             : palette.textPrimary,
-        backgroundColor: expanded ? palette.selected : null,
+        backgroundColor: expanded || filterCount > 0 ? palette.selected : null,
         shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 13)),
@@ -260,14 +249,26 @@ class MediaLibraryFilterPopover extends StatefulWidget {
 class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
   final _menu = MenuController();
   final _buttonFocus = FocusNode(debugLabel: 'Media library filters');
+  final _popoverFocus = FocusScopeNode(
+    debugLabel: 'Media library filter popover',
+  );
+
+  void _focusPopover() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _menu.isOpen) _popoverFocus.requestScopeFocus();
+    });
+  }
 
   void _dismiss() {
     _menu.close();
-    _buttonFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_menu.isOpen) _buttonFocus.requestFocus();
+    });
   }
 
   @override
   void dispose() {
+    _popoverFocus.dispose();
     _buttonFocus.dispose();
     super.dispose();
   }
@@ -275,12 +276,14 @@ class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
   @override
   Widget build(BuildContext context) => RawMenuAnchor(
     controller: _menu,
+    childFocusNode: _buttonFocus,
+    onOpen: _focusPopover,
     builder: (context, controller, child) {
       final count = widget.filter.conditionCount;
       return IconButton(
         key: const ValueKey('media-toggle-filters'),
         focusNode: _buttonFocus,
-        tooltip: count > 0 ? '筛选（$count）' : '筛选',
+        tooltip: _filterLabel(count),
         isSelected: controller.isOpen,
         style: LibraryWindowToolbar.buttonStyle(
           context,
@@ -321,7 +324,7 @@ class _MediaLibraryFilterPopoverState extends State<MediaLibraryFilterPopover> {
               const SingleActivator(LogicalKeyboardKey.escape): _dismiss,
             },
             child: FocusScope(
-              autofocus: true,
+              node: _popoverFocus,
               child: Material(
                 key: const ValueKey('media-filter-popover'),
                 color: palette.surfaceElevated,

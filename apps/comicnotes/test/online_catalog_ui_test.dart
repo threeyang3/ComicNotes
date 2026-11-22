@@ -325,7 +325,14 @@ void main() {
       final oldVersion = find.byKey(
         ValueKey('retained-${original.documentId.value}'),
       );
-      await tester.ensureVisible(oldVersion);
+      await tester.scrollUntilVisible(
+        oldVersion,
+        88,
+        scrollable: find.descendant(
+          of: find.byType(CNDialog).last,
+          matching: find.byType(Scrollable),
+        ),
+      );
       await tester.pumpAndSettle();
       await tester.tap(oldVersion);
       await tester.pumpAndSettle();

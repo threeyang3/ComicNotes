@@ -1,7 +1,9 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../settings/app_preferences.dart';
 import 'library_macos_chrome.dart';
+import 'series_volume_groups.dart';
 
 ButtonStyle seriesVolumeTouchStyle(BuildContext context, {Color? foreground}) =>
     CNCompactWindowToolbar.buttonStyle(
@@ -12,6 +14,101 @@ ButtonStyle seriesVolumeTouchStyle(BuildContext context, {Color? foreground}) =>
       fixedSize: const WidgetStatePropertyAll(Size.square(44)),
     );
 
+ButtonStyle seriesReadingMenuStyle(BuildContext context) {
+  final palette = CNPalette.of(context);
+  final size = CNTheme.usesTouchLayout(context) ? 44.0 : 28.0;
+  return IconButton.styleFrom(
+    minimumSize: Size.square(size),
+    padding: const EdgeInsets.symmetric(horizontal: CNSpace.xxs),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    visualDensity: VisualDensity.standard,
+    foregroundColor: palette.textSecondary,
+    backgroundColor: Colors.transparent,
+    shape: const RoundedRectangleBorder(borderRadius: CNRadius.card),
+    splashFactory: NoSplash.splashFactory,
+  ).copyWith(
+    overlayColor: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.hovered)
+          ? palette.hover
+          : Colors.transparent,
+    ),
+    side: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.focused)
+          ? BorderSide(color: palette.accent)
+          : BorderSide.none,
+    ),
+  );
+}
+
+class SeriesReadingRailMenu extends StatelessWidget {
+  const SeriesReadingRailMenu({
+    super.key,
+    required this.size,
+    required this.groups,
+    required this.activeGroup,
+    required this.onSizeSelected,
+    required this.onGroupSelected,
+  });
+
+  final SeriesReadingRailSize size;
+  final List<SeriesVolumeGroup> groups;
+  final int activeGroup;
+  final ValueChanged<SeriesReadingRailSize> onSizeSelected;
+  final ValueChanged<int> onGroupSelected;
+
+  static String _label(SeriesReadingRailSize size) => switch (size) {
+    SeriesReadingRailSize.followPageSize => '跟随卷册分页',
+    SeriesReadingRailSize.ten => '每组 10 卷',
+    SeriesReadingRailSize.twenty => '每组 20 卷',
+    SeriesReadingRailSize.all => '全部显示',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return CNPopupMenuButton<VoidCallback>(
+      tooltip: '卷册数量与范围',
+      position: PopupMenuPosition.under,
+      style: seriesReadingMenuStyle(context),
+      onSelected: (select) => select(),
+      itemBuilder: (_) => [
+        for (final option in SeriesReadingRailSize.values)
+          CNCheckedMenuItem(
+            value: () => onSizeSelected(option),
+            checked: option == size,
+            child: Text(_label(option)),
+          ),
+        if (groups.length > 1) ...[
+          const PopupMenuDivider(),
+          for (final (index, group) in groups.indexed)
+            CNCheckedMenuItem(
+              value: () => onGroupSelected(index),
+              checked: index == activeGroup,
+              child: Text(group.label),
+            ),
+        ],
+      ],
+      icon: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 3,
+        children: [
+          Flexible(
+            child: Text(
+              groups.isEmpty ? '全部' : groups[activeGroup].label,
+              key: const ValueKey('series-cinematic-page-range'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: CNTypography.caption.copyWith(
+                color: CNPalette.of(context).textSecondary,
+              ),
+            ),
+          ),
+          const Icon(CupertinoIcons.chevron_down, size: 8),
+        ],
+      ),
+    );
+  }
+}
+
 class SeriesVolumeActions<T> extends StatelessWidget {
   const SeriesVolumeActions({
     super.key,
@@ -21,26 +118,26 @@ class SeriesVolumeActions<T> extends StatelessWidget {
   });
 
   final PopupMenuItemBuilder<T> sortItems;
-  final PopupMenuItemSelected<T> onSort;
+  final PopupMenuItemSelected<T>? onSort;
   final VoidCallback? onShowChapters;
 
   @override
   Widget build(BuildContext context) {
     final showChapters = onShowChapters;
+    final sort = onSort;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (showChapters != null) ...[
-          _chaptersButton(context, showChapters),
-          const SizedBox(width: 4),
-        ],
-        SeriesVolumeMenuButton<T>(
-          key: const ValueKey('series-volume-sort-menu'),
-          tooltip: '卷册排序',
-          icon: CupertinoIcons.arrow_up_arrow_down,
-          itemBuilder: sortItems,
-          onSelected: onSort,
-        ),
+        if (showChapters != null) _chaptersButton(context, showChapters),
+        if (showChapters != null && sort != null) const SizedBox(width: 4),
+        if (sort != null)
+          SeriesVolumeMenuButton<T>(
+            key: const ValueKey('series-volume-sort-menu'),
+            tooltip: '卷册排序',
+            icon: CupertinoIcons.arrow_up_arrow_down,
+            itemBuilder: sortItems,
+            onSelected: sort,
+          ),
       ],
     );
   }

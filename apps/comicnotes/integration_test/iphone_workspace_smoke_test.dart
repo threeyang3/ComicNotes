@@ -162,9 +162,14 @@ void main() {
           find.descendant(of: backdrop, matching: find.byType(ComicCover)),
           findsOne,
         );
+        final artwork = find.descendant(
+          of: detail,
+          matching: find.byKey(const ValueKey('series-cinematic-artwork')),
+        );
+        expect(artwork, findsOne);
         expect(
-          find.byKey(const ValueKey('series-cinematic-artwork')),
-          findsNothing,
+          find.descendant(of: artwork, matching: find.byType(ComicCover)),
+          findsOne,
         );
         final intro = find.descendant(
           of: detail,

@@ -250,9 +250,14 @@ Future<bool> editSeries(
 Future<bool> moveToSeries(
   BuildContext context,
   LibraryCatalog catalog,
-  LibraryEntry entry,
-) async {
-  final choices = catalog.seriesSummaries.map((s) => s.series).toList();
+  LibraryEntry entry, {
+  bool Function(SeriesId)? isSeriesVisible,
+}) async {
+  if (isSeriesVisible?.call(entry.series.id) == false) return false;
+  final choices = catalog.seriesSummaries
+      .map((s) => s.series)
+      .where((series) => isSeriesVisible?.call(series.id) ?? true)
+      .toList();
   final counts = <String, int>{};
   for (final series in choices) {
     counts.update(series.title, (count) => count + 1, ifAbsent: () => 1);
@@ -293,6 +298,10 @@ Future<bool> moveToSeries(
             title: values['name'] as String,
           )
         : choices.firstWhere((s) => s.id.value == id);
+    if (isSeriesVisible?.call(entry.series.id) == false ||
+        (id.isNotEmpty && isSeriesVisible?.call(target.id) == false)) {
+      return false;
+    }
     catalog.movePublication(entry.publication.id, target);
     return true;
   }
@@ -357,6 +366,12 @@ Future<bool> moveToSeries(
                       title: name.text.trim(),
                     )
                   : choices.firstWhere((s) => s.id.value == selected);
+              if (isSeriesVisible?.call(entry.series.id) == false ||
+                  (selected.isNotEmpty &&
+                      isSeriesVisible?.call(target.id) == false)) {
+                Navigator.pop(context, false);
+                return;
+              }
               catalog.movePublication(entry.publication.id, target);
               Navigator.pop(context, true);
             },

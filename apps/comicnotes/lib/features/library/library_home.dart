@@ -37,6 +37,7 @@ class LibraryHome extends StatelessWidget {
     required this.onShowRecentAdded,
     this.onImport,
     this.onBrowseSources,
+    this.onTitleLongPress,
     this.phone = false,
     this.layout = HomeLayout.coverShelves,
     this.pageTools,
@@ -58,6 +59,7 @@ class LibraryHome extends StatelessWidget {
   final VoidCallback onShowRecentAdded;
   final VoidCallback? onImport;
   final VoidCallback? onBrowseSources;
+  final VoidCallback? onTitleLongPress;
   final bool phone;
   final HomeLayout layout;
   final LibraryPageToolsBuilder? pageTools;
@@ -272,7 +274,7 @@ class LibraryHome extends StatelessWidget {
   }
 
   Widget _heading(CNPalette palette) {
-    final title = Semantics(
+    final label = Semantics(
       header: true,
       child: Text(
         phone ? '在读' : '主页',
@@ -284,6 +286,16 @@ class LibraryHome extends StatelessWidget {
         ).copyWith(height: 1.25),
       ),
     );
+    final title = onTitleLongPress == null
+        ? label
+        : Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: GestureDetector(
+              excludeFromSemantics: true,
+              onLongPress: onTitleLongPress,
+              child: label,
+            ),
+          );
     if (pageTools case final buildTools?) {
       return LibraryPageHeading(heading: title, buildTools: buildTools);
     }

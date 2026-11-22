@@ -117,17 +117,26 @@ class NoteBackup {
   static const _manifest = 'notes-backup.json';
   static const _format = 'manjian-notes-backup';
 
-  List<Annotation> _allNotes() {
-    final query = AnnotationQuery(deletion: AnnotationDeletion.all);
+  List<Annotation> _allNotes([
+    AnnotationVisibility visibility = const AnnotationVisibility(),
+  ]) {
+    final query = AnnotationQuery(
+      deletion: AnnotationDeletion.all,
+      visibility: visibility,
+    );
     return store.query(
       AnnotationQuery(
         deletion: AnnotationDeletion.all,
+        visibility: visibility,
         limit: store.count(query).clamp(1, 1 << 30),
       ),
     );
   }
 
-  Future<NoteBackupResult> create(String destination) async {
+  Future<NoteBackupResult> create(
+    String destination, {
+    AnnotationVisibility Function()? readVisibility,
+  }) async {
     final root = Directory(destination).absolute;
     if (!await root.exists()) throw StateError('备份目标目录不存在');
     final managed = p.normalize(p.absolute(attachments.directory));
@@ -138,7 +147,9 @@ class NoteBackup {
       for (final entry in catalog?.entries ?? <LibraryEntry>[])
         entry.document.id: entry,
     };
-    final notes = _allNotes();
+    final notes = _allNotes(
+      readVisibility?.call() ?? const AnnotationVisibility(),
+    );
     final exported = <Annotation>[];
     final stage = await root.createTemp('.manjian-notes-backup-');
     var published = false;
@@ -213,6 +224,10 @@ class NoteBackup {
         }),
         flush: true,
       );
+      final visibility = readVisibility?.call();
+      if (visibility != null && !notes.every(visibility.includes)) {
+        throw StateError('笔记可见范围有变化，请重试备份');
+      }
       final output = p.join(root.path, 'Manjian-notes-${generateUuidV4()}');
       await stage.rename(output);
       published = true;

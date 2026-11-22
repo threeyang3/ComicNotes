@@ -849,10 +849,10 @@ class MediaLibraryCoverMenu extends StatelessWidget {
     onSelected: onChanged,
     itemBuilder: (_) => [
       for (final (index, option) in AppPreferences.libraryCoverWidths.indexed)
-        CheckedPopupMenuItem<double>(
+        CNCheckedMenuItem<double>(
           value: option,
           checked: width == option,
-          child: Text(const ['小封面', '中封面', '大封面', '特大封面'][index]),
+          child: Text(libraryCoverSizeLabels[index]),
         ),
     ],
   );

@@ -44,7 +44,9 @@ import '../notes/note_export_service.dart';
 import '../notes/note_html_export_service.dart';
 import '../notes/note_previews.dart' show resolveNoteExportImage;
 import '../notes/note_source_link.dart';
+import '../notes/note_workspace_sources.dart' show annotationVisibilityFor;
 import '../offline/download_queue.dart';
+import '../privacy/privacy_space_controller.dart';
 import '../reading_stats/reading_statistics_store.dart';
 import '../reader/reader_preferences_store.dart';
 import '../reviews/personal_review.dart';
@@ -175,6 +177,7 @@ class AgentLibraryService {
     this.onAnnotationsChanged,
     this.fileWorkflows,
     this.localStorage,
+    this.privacy,
     PersonalReviewStore? personalReviews,
     ReadingStatisticsStore? readingStatistics,
   }) : personalReviews = personalReviews ?? PersonalReviewStore(database),
@@ -212,6 +215,7 @@ class AgentLibraryService {
   final void Function()? onAnnotationsChanged;
   final AgentFileWorkflows? fileWorkflows;
   final LocalStorageService? localStorage;
+  final PrivacySpaceController? privacy;
   final _fileJobs = <String, _AgentFileJob>{};
   late final String _libraryId;
   final _running = <String, CancellationController>{};
@@ -232,7 +236,62 @@ class AgentLibraryService {
   Future<Map<String, Object?>> call(
     String tool,
     Map<String, Object?> args,
-  ) async => switch (tool) {
+  ) async {
+    final scope = privacy;
+    if (scope != null &&
+        (scope.unavailable || scope.hiddenSeriesIds.isNotEmpty) &&
+        !_publicTools.contains(tool)) {
+      // Batch jobs may replay captured plans, emit file archives or return
+      // provider paths. An unlocked window never authorizes those MCP calls.
+      throw const AgentToolException(
+        'privacy_scope_unavailable',
+        'This operation requires access to the complete Manjian library.',
+        statusCode: 403,
+      );
+    }
+    return _call(tool, args);
+  }
+
+  static const _publicTools = {
+    'get_library_info',
+    'list_sources',
+    'search_library',
+    'get_series',
+    'list_annotations',
+    'get_personal_review',
+    'get_reading_statistics',
+    'open_resource',
+    'list_shelves',
+    'get_document',
+    'list_document_pages',
+    'search_annotations',
+    'get_annotation',
+    'create_annotation',
+    'change_annotation',
+    'set_reading_progress',
+    'save_personal_review',
+    'get_library_remark',
+    'save_library_remark',
+    'list_downloads',
+    'get_sync_status',
+    'sync_now',
+    'list_annotation_tags',
+    'merge_annotation_tags',
+    'get_preferences',
+    'set_preferences',
+  };
+
+  bool _seriesIsPublic(SeriesId id) => privacy?.isPrivate(id) != true;
+
+  LibraryEntry? _publicDocument(DocumentId id) {
+    final entry = catalog.browseDocument(id);
+    return entry == null || !_seriesIsPublic(entry.series.id) ? null : entry;
+  }
+
+  AnnotationVisibility get _annotationVisibility =>
+      annotationVisibilityFor(privacy, catalog, annotations);
+
+  Future<_Json> _call(String tool, _Json args) async => switch (tool) {
     'get_library_info' => {
       'apiVersion': 1,
       'capabilityVersion': 5,
@@ -340,7 +399,14 @@ class AgentLibraryService {
     final query = _text(args, 'query', max: 300, allowEmpty: true) ?? '';
     final limit = _integer(args, 'limit', min: 1, max: 100) ?? 30;
     final offset = _integer(args, 'offset', min: 0, max: 1000000) ?? 0;
-    final result = catalog.searchSummaries(query, limit + 1, offset);
+    final result = privacy?.unavailable == true
+        ? const <LibraryEntry>[]
+        : catalog.searchSummaries(
+            query,
+            limit + 1,
+            offset,
+            excludedSeries: privacy?.hiddenSeriesIds ?? const {},
+          );
     final page = result.take(limit);
     final storage = LibraryStorage(page, offline: downloadQueue.offline);
     return {
@@ -351,6 +417,7 @@ class AgentLibraryService {
 
   _Json _getSeries(_Json args) {
     final id = SeriesId(_requiredText(args, 'seriesId'));
+    if (!_seriesIsPublic(id)) throw _missing('series');
     final series = catalog.findSeries(id);
     if (series == null) throw _missing('series');
     final entries = catalog.summariesForSeries(id);
@@ -423,6 +490,7 @@ class AgentLibraryService {
       _ => throw _invalid('targetType must be publication or series.'),
     };
     final id = _requiredText(args, 'targetId', max: 256);
+    _requirePublicWork(kind.name, id);
     try {
       return ReviewTarget(kind: kind, id: id);
     } on FormatException {
@@ -443,8 +511,18 @@ class AgentLibraryService {
   _Json _getReadingStatistics(_Json args) {
     _checkLibrary(args);
     final seriesId = _text(args, 'seriesId', max: 256);
+    if (seriesId != null && !_seriesIsPublic(SeriesId(seriesId))) {
+      throw _missing('series');
+    }
     final now = DateTime.now();
-    final summary = readingStatistics.summary(now: now, seriesId: seriesId);
+    final summary = readingStatistics.summary(
+      now: now,
+      seriesId: seriesId,
+      visibility: ReadingStatisticsVisibility(
+        excludedSeries: privacy?.hiddenSeriesIds ?? const {},
+        hideAll: privacy?.unavailable ?? false,
+      ),
+    );
     return {
       'libraryId': _libraryId,
       'seriesId': seriesId,
@@ -523,18 +601,20 @@ class AgentLibraryService {
     final Uri uri;
     if (seriesId != null) {
       final id = SeriesId(seriesId);
-      if (catalog.findSeries(id) == null) throw _missing('series');
+      if (!_seriesIsPublic(id) || catalog.findSeries(id) == null) {
+        throw _missing('series');
+      }
       uri = SeriesResourceLink(id).uri;
     } else if (annotationId != null) {
       final note = _noteById(AnnotationId(annotationId));
       if (note.deletedAt != null) throw _missing('annotation');
-      if (catalog.browseDocument(note.documentId) == null) {
+      if (_publicDocument(note.documentId) == null) {
         throw _missing('document');
       }
       uri = NoteSourceLink.fromAnnotation(note).uri;
     } else {
       final id = DocumentId(documentId!);
-      if (catalog.browseDocument(id) == null) throw _missing('document');
+      if (_publicDocument(id) == null) throw _missing('document');
       uri = DocumentResourceLink(id).uri;
     }
     await openResource(uri);

@@ -218,6 +218,7 @@ class SqliteAnnotationStore implements AnnotationStore {
   }
 
   String _where(AnnotationQuery query, List<Object?> parameters) {
+    if (query.visibility.hideAll) return '0';
     final conditions = <String>[];
     switch (query.deletion) {
       case AnnotationDeletion.active:
@@ -249,6 +250,21 @@ class SqliteAnnotationStore implements AnnotationStore {
     if (query.annotationIds case final ids?) {
       inValues('a.id', ids.map((id) => id.value));
     }
+    void exclude(String column, Iterable<ValueId> ids) {
+      if (ids.isEmpty) return;
+      conditions.add(
+        "(COALESCE($column, '') NOT IN (SELECT value FROM json_each(?)))",
+      );
+      parameters.add(jsonEncode(ids.map((id) => id.value).toList()));
+    }
+
+    final visibility = query.visibility;
+    exclude('a.document_id', visibility.hiddenDocuments);
+    exclude('a.publication_id', visibility.hiddenPublications);
+    exclude(
+      "json_extract(a.source_json, '\$.seriesId')",
+      visibility.hiddenSeries,
+    );
     if (query.pageId case final page?) {
       conditions.add(_onCapturedPage);
       parameters.addAll([page.value, page.value, page.value]);
@@ -316,10 +332,14 @@ class SqliteAnnotationStore implements AnnotationStore {
   List<String> recentTags({
     int limit = 24,
     Iterable<AnnotationKind> kinds = const [],
+    AnnotationVisibility visibility = const AnnotationVisibility(),
   }) {
     if (limit < 0) throw ArgumentError.value(limit, 'limit');
     final parameters = <Object?>[];
-    final where = _where(AnnotationQuery(kinds: kinds), parameters);
+    final where = _where(
+      AnnotationQuery(kinds: kinds, visibility: visibility),
+      parameters,
+    );
     return _database
         .select(
           '''SELECT t.tag FROM annotation_tags t

@@ -113,7 +113,7 @@ extension _PhoneSources on _SourcesScreenState {
                             palette,
                             canSelect: selectable.isNotEmpty,
                           ),
-                          _directorySearch(palette),
+                          _directorySearch(),
                           if (model.quarkSearchQuery case final query?)
                             Padding(
                               padding: const EdgeInsets.only(top: 8),

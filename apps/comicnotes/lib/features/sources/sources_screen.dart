@@ -10,6 +10,7 @@ import '../library/library_window_toolbar.dart'
 import '../library/volume_display_name.dart';
 import '../folders/folder_settings_scope.dart';
 import '../folders/folder_settings_editor.dart';
+import '../privacy/privacy_space_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart'
     show remoteDocumentFormat;
 import 'package:flutter/material.dart';
@@ -34,6 +35,7 @@ class SourcesScreen extends StatefulWidget {
     this.showHeading = true,
     this.capabilities = DocumentCapabilities.all,
     this.phone = false,
+    this.privacy,
   });
   final SourcesController controller;
   final VoidCallback? onSettings;
@@ -44,6 +46,7 @@ class SourcesScreen extends StatefulWidget {
   final bool showHeading;
   final DocumentCapabilities capabilities;
   final bool phone;
+  final PrivacySpaceController? privacy;
   @override
   State<SourcesScreen> createState() => _SourcesScreenState();
 }
@@ -79,14 +82,30 @@ class _SourcesScreenState extends State<SourcesScreen> {
         (entry) =>
             (entry.kind == SourceEntryKind.directory ||
                 remoteDocumentFormat(entry.name) != null) &&
+            _isPublicSourceEntry(entry) &&
             (model.quarkSearchQuery == _query.trim() ||
                 entry.name.toLowerCase().contains(_query.toLowerCase())),
       )
       .toList();
+
+  bool _isPublicSourceEntry(SourceEntry entry) {
+    final privacy = widget.privacy;
+    if (privacy == null || entry.kind != SourceEntryKind.file) return true;
+    if (privacy.unavailable) return false;
+    if (privacy.hiddenSeriesIds.isEmpty) return true;
+    try {
+      final match = model.existing(entry);
+      return match == null || !privacy.isPrivate(match.series.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool _selectable(SourceEntry entry) {
     final format = remoteDocumentFormat(entry.name);
     return entry.kind == SourceEntryKind.file &&
         format != null &&
+        _isPublicSourceEntry(entry) &&
         widget.capabilities.supports(format);
   }
 
@@ -101,10 +120,10 @@ class _SourcesScreenState extends State<SourcesScreen> {
         builder: (_) => dialog,
       );
     }
-    if (!CNNativeForms.available) {
+    if (!CNNativeForms.available || widget.privacy?.configured == true) {
       return showDialog<_AddDraft>(context: context, builder: (_) => dialog);
     }
-    final matches = dialog.catalog.seriesSummaries
+    final matches = dialog.publicSeries
         .where((s) => s.series.title.trim() == dialog.suggestedSeries.trim())
         .toList();
     final selected = matches.length == 1 ? matches.single.series.id.value : '';
@@ -130,7 +149,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           'value': selected,
           'options': [
             {'value': '', 'label': '新建系列'},
-            for (final s in dialog.catalog.seriesSummaries)
+            for (final s in dialog.publicSeries)
               {'value': s.series.id.value, 'label': s.series.title},
           ],
         },
@@ -212,11 +231,15 @@ class _SourcesScreenState extends State<SourcesScreen> {
         count: books.length,
         folderName: folderName,
         phone: widget.phone,
+        privacy: widget.privacy,
       ),
     );
     if (draft == null ||
         !mounted ||
         navigation != _navigation ||
+        books.any((book) => !_isPublicSourceEntry(book.$1)) ||
+        (draft.series != null &&
+            widget.privacy?.isPrivate(draft.series!) == true) ||
         !identical(binding, model.browsingBinding)) {
       return;
     }
@@ -311,14 +334,18 @@ class _SourcesScreenState extends State<SourcesScreen> {
         catalog: model.catalog,
         suggestedSeries: hint.series,
         phone: widget.phone,
+        privacy: widget.privacy,
       ),
     );
     if (draft == null ||
         !mounted ||
         navigation != _navigation ||
+        (draft.series != null &&
+            widget.privacy?.isPrivate(draft.series!) == true) ||
         !identical(binding, model.browsingBinding)) {
       return;
     }
+    if (!_isPublicSourceEntry(entry)) return;
     final result = await model.add(
       entry,
       preferences: FolderSettingsScope.maybeOf(context)?.store,
@@ -332,7 +359,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
         result == null) {
       return;
     }
-    widget.onShow(result.entry);
+    if (widget.privacy?.isPrivate(result.entry.series.id) != true) {
+      widget.onShow(result.entry);
+    }
   }
 
   static const _pageInsets = EdgeInsets.fromLTRB(24, 20, 24, 12);
@@ -344,7 +373,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
   );
 
   Widget _buildBrowser({required bool compact}) => AnimatedBuilder(
-    animation: model,
+    animation: Listenable.merge([model, widget.privacy]),
     builder: (context, _) {
       final directoryReady = model.state == DirectoryState.ready;
       if (_selected.isNotEmpty &&
@@ -678,6 +707,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           initialRoot: root,
           onOpenSeries: widget.onOpenSeries,
           onManageAccounts: widget.onSettings,
+          privacy: widget.privacy,
         ),
       ),
     );
@@ -896,7 +926,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
           ),
       ],
     );
-    final search = _directorySearch(palette);
+    final search = _directorySearch();
     if (compact) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -912,73 +942,31 @@ class _SourcesScreenState extends State<SourcesScreen> {
     );
   }
 
-  Widget _directorySearch(CNPalette palette) => TextField(
+  Widget _directorySearch() => TextField(
     controller: _search,
     enabled: model.browsingBinding != null && (!widget.phone || !model.adding),
     textInputAction: widget.phone && model.canSearchQuark
         ? TextInputAction.search
         : null,
     style: TextStyle(fontSize: widget.phone ? 15 : 13),
-    decoration: InputDecoration(
-      hintText: model.canSearchQuark
+    decoration: cnSearchDecoration(
+      context,
+      compact: !widget.phone,
+      hint: model.canSearchQuark
           ? (widget.phone ? '筛选目录，轻点搜索查全盘' : '筛选目录，回车搜全盘')
           : '搜索当前目录',
-      hintStyle: TextStyle(fontSize: 13, color: palette.textTertiary),
-      prefixIcon: widget.phone
-          ? CNSystemSymbol(
-              'magnifyingglass',
-              fallback: CupertinoIcons.search,
-              size: 16,
-              color: palette.textSecondary,
-            )
-          : Icon(CupertinoIcons.search, size: 16, color: palette.textSecondary),
-      prefixIconConstraints: BoxConstraints(minWidth: widget.phone ? 40 : 34),
-      suffixIcon: _query.isEmpty
+      onClear: _query.isEmpty
           ? null
-          : IconButton(
-              tooltip: '清除搜索',
-              padding: EdgeInsets.zero,
-              icon: widget.phone
-                  ? const CNSystemSymbol(
-                      'xmark.circle.fill',
-                      fallback: CupertinoIcons.xmark_circle_fill,
-                      size: 16,
-                    )
-                  : const Icon(CupertinoIcons.xmark_circle_fill, size: 15),
-              onPressed: () {
-                setState(() {
-                  _query = '';
-                  _search.clear();
-                  _selected.clear();
-                });
-                if (model.quarkSearchQuery != null) {
-                  unawaited(model.searchQuark(''));
-                }
-              },
-            ),
-      suffixIconConstraints: BoxConstraints.tightFor(
-        width: widget.phone ? 44 : 34,
-        height: widget.phone ? 44 : 34,
-      ),
-      isDense: true,
-      filled: true,
-      fillColor: widget.phone ? palette.sidebar : palette.hover,
-      contentPadding: EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: widget.phone ? 13 : 9,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: widget.phone
-            ? const BorderRadius.all(Radius.circular(14))
-            : CNRadius.surface,
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: widget.phone
-            ? const BorderRadius.all(Radius.circular(14))
-            : CNRadius.surface,
-        borderSide: BorderSide(color: palette.accent),
-      ),
+          : () {
+              setState(() {
+                _query = '';
+                _search.clear();
+                _selected.clear();
+              });
+              if (model.quarkSearchQuery != null) {
+                unawaited(model.searchQuark(''));
+              }
+            },
     ),
     onChanged: (value) => setState(() => _query = value),
     onSubmitted: model.canSearchQuark && !model.adding
@@ -1045,7 +1033,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
             model.enter(entry);
           }
         : saved != null
-        ? () => widget.onShow(saved)
+        ? () {
+            if (widget.privacy?.isPrivate(saved.series.id) != true) {
+              widget.onShow(saved);
+            }
+          }
         : supported
         ? () => _add(entry)
         : null;
@@ -1311,6 +1303,7 @@ class _AddRemoteDialog extends StatefulWidget {
     this.count,
     this.folderName,
     this.phone = false,
+    this.privacy,
   });
   final List<(SourceEntry, ImportTitle)> books;
   final LibraryCatalog catalog;
@@ -1318,6 +1311,10 @@ class _AddRemoteDialog extends StatefulWidget {
   final int? count;
   final String? folderName;
   final bool phone;
+  final PrivacySpaceController? privacy;
+  Iterable<SeriesSummary> get publicSeries => catalog.seriesSummaries.where(
+    (summary) => privacy?.isPrivate(summary.series.id) != true,
+  );
   String? get folderMessage =>
       folderName == null ? null : '来自「$folderName」，包含子文件夹中的漫画。';
   String get initialVolumeTitle => books.first.$2.withEdition(null).publication;
@@ -1334,10 +1331,19 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   @override
   void initState() {
     super.initState();
-    final matches = widget.catalog.seriesSummaries
+    widget.privacy?.addListener(_privacyChanged);
+    final matches = widget.publicSeries
         .where((s) => s.series.title.trim() == widget.suggestedSeries.trim())
         .toList();
     if (matches.length == 1) _selected = matches.single.series.id;
+  }
+
+  void _privacyChanged() {
+    setState(() {
+      if (_selected case final id? when widget.privacy?.isPrivate(id) == true) {
+        _selected = null;
+      }
+    });
   }
 
   void _submit() {
@@ -1353,12 +1359,13 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
   void dispose() {
     _title.dispose();
     _series.dispose();
+    widget.privacy?.removeListener(_privacyChanged);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final selectedSeries = widget.catalog.seriesSummaries
+    final selectedSeries = widget.publicSeries
         .where((s) => s.series.id == _selected)
         .firstOrNull
         ?.series
@@ -1378,12 +1385,13 @@ class _AddRemoteDialogState extends State<_AddRemoteDialog> {
           const Text('加入书库后后台准备页数和封面，打开时优先加载。在线阅读需要联网。'),
           const SizedBox(height: 20),
           CNDropdownButtonFormField<SeriesId>(
+            key: ValueKey(_selected),
             isExpanded: true,
             decoration: const InputDecoration(labelText: '目标系列'),
             initialValue: _selected,
             items: [
               const DropdownMenuItem(value: null, child: Text('新建系列')),
-              for (final summary in widget.catalog.seriesSummaries)
+              for (final summary in widget.publicSeries)
                 DropdownMenuItem(
                   value: summary.series.id,
                   child: Text(

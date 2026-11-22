@@ -54,6 +54,8 @@ import '../platform/ipad_original_files.dart';
 import '../platform/keychain_credential_store.dart';
 import '../platform/library_folder_locations.dart';
 import '../platform/openlist_web_authorization.dart';
+import '../features/privacy/privacy_space_controller.dart';
+import '../features/privacy/private_library_store.dart';
 
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -85,6 +87,7 @@ class AppDependencies {
     this.portableArchive,
     this.personalData,
     this.contentSearch,
+    required this.privacy,
     required this.seriesRelatedLinks,
     required this.seriesLinkIcons,
     required this.agent,
@@ -115,6 +118,7 @@ class AppDependencies {
   final PortableLibraryArchive? portableArchive;
   final PersonalDataSyncData? personalData;
   final ContentSearchStore? contentSearch;
+  final PrivacySpaceController privacy;
   final SeriesRelatedLinksStore seriesRelatedLinks;
   final SeriesLinkIcons seriesLinkIcons;
   final AgentLibraryService agent;
@@ -191,6 +195,10 @@ Future<AppDependencies> openAppDependencies({
   if (!isolated) {
     await LibraryBackup(directory.path).applyPendingRestore();
   }
+  final privateLibrary = PrivateLibraryStore(
+    file: File(p.join(directory.path, PrivateLibraryStore.fileName)),
+  );
+  final privacy = PrivacySpaceController(store: privateLibrary);
   final database = !isolated && Platform.isMacOS
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
@@ -290,12 +298,14 @@ Future<AppDependencies> openAppDependencies({
           links: seriesRelatedLinks,
           discovery: discoveryStore,
           folders: libraryFolders,
+          privacy: privacy,
         );
   if (portableArchive != null) {
     libraryFolders!.addListener(() {
       if (!libraryFolders.busy) portableArchive.scheduleLocal();
     });
     portableArchive.scheduleLocal();
+    privateLibrary.addListener(portableArchive.scheduleLocal);
   }
   final notesSync = NotesSyncData(
     store: annotationStore,
@@ -338,6 +348,8 @@ Future<AppDependencies> openAppDependencies({
 
   nutstoreSync.attachPersonalData(personalData);
   icloudDriveSync?.attachPersonalData(personalData);
+  nutstoreSync.attachPrivateLibrary(privateLibrary);
+  icloudDriveSync?.attachPrivateLibrary(privateLibrary);
 
   if (icloudDriveSync != null || portableArchive != null) {
     annotationStore.onChanged = scheduleSync;
@@ -581,6 +593,7 @@ Future<AppDependencies> openAppDependencies({
   }
 
   final agent = AgentLibraryService(
+    privacy: privacy,
     personalReviews: personalReviews,
     readingStatistics: readingStatistics,
     catalog: catalog,
@@ -668,6 +681,7 @@ Future<AppDependencies> openAppDependencies({
     portableArchive: portableArchive,
     personalData: personalData,
     contentSearch: contentSearch,
+    privacy: privacy,
     seriesRelatedLinks: seriesRelatedLinks,
     seriesLinkIcons: SeriesLinkIcons(
       Directory(cachePath(StorageCacheKind.linkIcons)),

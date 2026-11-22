@@ -8,6 +8,7 @@ import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../privacy/private_library_store.dart';
 import 'notes_sync_data.dart';
 import 'personal_data_sync_data.dart';
 import 'epub_study_sync_data.dart';
@@ -90,6 +91,9 @@ class ICloudDriveSyncController extends ChangeNotifier {
   PersonalDataSyncData? get personalData => _engine.personalData;
   void attachPersonalData(PersonalDataSyncData? data) =>
       _engine.attachPersonalData(data);
+
+  void attachPrivateLibrary(PrivateLibraryStore? data) =>
+      _engine.attachPrivateLibrary(data);
 
   Future<void> restore() async {
     if (blockedByNutstore || !await _engine.settings.exists() || _disposed) {

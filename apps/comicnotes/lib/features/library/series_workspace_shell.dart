@@ -89,6 +89,7 @@ class SeriesWorkspaceShell extends StatefulWidget {
     this.backButton,
     this.phoneTitle,
     this.phoneTrailing,
+    this.phoneWideTrailing = false,
   });
 
   final SeriesWorkspacePage initialPage;
@@ -96,6 +97,7 @@ class SeriesWorkspaceShell extends StatefulWidget {
   final Widget? backButton;
   final String? phoneTitle;
   final Widget? phoneTrailing;
+  final bool phoneWideTrailing;
 
   @override
   State<SeriesWorkspaceShell> createState() => _SeriesWorkspaceShellState();
@@ -127,6 +129,9 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
   Widget _sidebar(BuildContext context) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
+    final separator = MediaQuery.highContrastOf(context)
+        ? palette.textSecondary
+        : palette.separator;
     final toggle = IconButton(
       key: const ValueKey('series-workspace-sidebar-toggle'),
       tooltip: _collapsed ? '展开作品侧栏' : '收起作品侧栏',
@@ -138,9 +143,13 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
       ),
       icon: const Icon(CupertinoIcons.sidebar_left, size: 17),
     );
+    final horizontalInset = _collapsed ? CNSpace.xxs : CNSpace.sm;
     final contents = ListView(
       primary: false,
-      padding: EdgeInsets.zero,
+      padding: EdgeInsets.symmetric(
+        horizontal: horizontalInset,
+        vertical: CNSpace.sm,
+      ),
       children: [
         if (!_collapsed && widget.backButton != null)
           Row(
@@ -158,29 +167,20 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
         ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: CNSpace.xs),
-          child: Divider(height: 1, color: palette.separator),
+          child: Divider(height: 1, thickness: 1, color: separator),
         ),
         ..._tabs(compact: _collapsed),
       ],
     );
-    const key = ValueKey('series-workspace-sidebar');
-    if (!_collapsed) return CNSidebar(key: key, child: contents);
-
     return SizedBox(
-      key: key,
-      width: _collapsedWidth,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: palette.sidebar,
-            borderRadius: CNRadius.control,
-          ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: contents,
-          ),
+      key: const ValueKey('series-workspace-sidebar'),
+      width: _collapsed ? _collapsedWidth : CNLayout.sidebarWidth,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color.lerp(palette.canvas, palette.sidebar, .55),
+          border: BorderDirectional(end: BorderSide(color: separator)),
         ),
+        child: contents,
       ),
     );
   }
@@ -254,6 +254,29 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
 
   Widget _phoneNavigation(BuildContext context, String title) {
     final palette = CNPalette.of(context);
+    final back = CNGlassCapsule(
+      child: IconButton(
+        tooltip: '返回',
+        onPressed: () => Navigator.maybePop(context),
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          visualDensity: VisualDensity.standard,
+          padding: EdgeInsets.zero,
+        ),
+        icon: const CNSystemSymbol(
+          'chevron.left',
+          fallback: CupertinoIcons.chevron_left,
+          size: 20,
+        ),
+      ),
+    );
+    final titleText = Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      textAlign: TextAlign.center,
+      style: CNTypography.title.copyWith(color: palette.textPrimary),
+    );
     return Material(
       color: palette.canvas,
       child: Padding(
@@ -266,45 +289,28 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
                 48,
                 MediaQuery.textScalerOf(context).scale(18) + 10,
               ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      CNGlassCapsule(
-                        child: IconButton(
-                          tooltip: '返回',
-                          onPressed: () => Navigator.maybePop(context),
-                          style: IconButton.styleFrom(
-                            fixedSize: const Size.square(44),
-                            visualDensity: VisualDensity.standard,
-                            padding: EdgeInsets.zero,
-                          ),
-                          icon: const CNSystemSymbol(
-                            'chevron.left',
-                            fallback: CupertinoIcons.chevron_left,
-                            size: 20,
-                          ),
+              child: widget.phoneWideTrailing
+                  ? Row(
+                      spacing: CNSpace.xs,
+                      children: [
+                        back,
+                        Expanded(child: titleText),
+                        ?widget.phoneTrailing,
+                      ],
+                    )
+                  : Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [back, ?widget.phoneTrailing],
                         ),
-                      ),
-                      ?widget.phoneTrailing,
-                    ],
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 52),
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: CNTypography.title.copyWith(
-                        color: palette.textPrimary,
-                      ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 52),
+                          child: titleText,
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
             ),
             CupertinoSlidingSegmentedControl<SeriesWorkspacePage>(
               groupValue: _selected,
@@ -315,15 +321,20 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
               },
               children: {
                 for (final page in SeriesWorkspacePage.values)
-                  page: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 7),
-                    child: Text(
-                      page.shortLabel,
-                      key: ValueKey('series-workspace-page-${page.name}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: CNTypography.body.copyWith(
-                        color: palette.textPrimary,
+                  page: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    child: Align(
+                      alignment: Alignment.center,
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        page.shortLabel,
+                        key: ValueKey('series-workspace-page-${page.name}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: CNTypography.body.copyWith(
+                          color: palette.textPrimary,
+                        ),
                       ),
                     ),
                   ),

@@ -16,17 +16,20 @@ import '../light_novel/light_novel_store.dart';
 import '../automation/agent_credential_store.dart';
 import '../library/series_background_selection.dart';
 import '../reader/epub_reader_state.dart';
+import '../privacy/private_library_store.dart';
 
 /// Snapshots for the same library directory.
 /// Credentials and disposable caches stay local.
 class LibraryBackup {
-  LibraryBackup(this.dataDirectory);
+  LibraryBackup(this.dataDirectory, {this.allowProtectedAccess});
   final String dataDirectory;
+  final bool Function()? allowProtectedAccess;
   String get _parent => p.dirname(dataDirectory);
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
   static const _format = 'manjian-library-backup';
   static const _version = 3;
+  static const _privacyVersion = 4;
   static const _databaseFile = 'comicnotes.sqlite';
   static const _syncSettings = 'nutstore-sync.json';
   static const _agentFlag = 'agent-enabled';
@@ -59,7 +62,24 @@ class LibraryBackup {
   ];
   static const _v3Folders = [..._v2Folders, _backgrounds];
 
+  static File _privacyFile(String root) =>
+      File(p.join(root, PrivateLibraryStore.fileName));
+
+  void _requireProtectedAccess() {
+    final store = PrivateLibraryStore(file: _privacyFile(dataDirectory));
+    try {
+      if (store.unavailable) throw StateError('无法读取隐私空间设置');
+      if (store.hiddenSeriesIds.isNotEmpty &&
+          allowProtectedAccess?.call() != true) {
+        throw StateError('请先解锁隐私空间，再操作完整资料库');
+      }
+    } finally {
+      store.dispose();
+    }
+  }
+
   Future<String> create(String destination) async {
+    _requireProtectedAccess();
     if (p.equals(p.normalize(destination), p.normalize(dataDirectory)) ||
         p.isWithin(dataDirectory, destination)) {
       throw StateError('请选择应用数据目录之外的备份位置');
@@ -116,15 +136,24 @@ class LibraryBackup {
       await _copySeriesBackgrounds(stage.path);
       await _copyAutomationSettings(stage.path);
       await _copyReferencedMetadataCovers(targetPath, stage.path);
+      _requireProtectedAccess();
+      final includePrivacy = await _privacyFile(dataDirectory).exists();
+      if (includePrivacy) {
+        await _copy(
+          _privacyFile(dataDirectory).path,
+          _privacyFile(stage.path).path,
+        );
+      }
       final hashes = _readFiles(
         await _hashes(stage.path),
         _v3Folders,
         includeSettings: true,
+        includePrivacy: includePrivacy,
       );
       await File(p.join(stage.path, 'backup.json')).writeAsString(
         jsonEncode({
           'format': _format,
-          'version': _version,
+          'version': includePrivacy ? _privacyVersion : _version,
           'dataDirectory': p.normalize(p.absolute(dataDirectory)),
           'createdAt': DateTime.now().toUtc().toIso8601String(),
           'files': hashes,
@@ -133,6 +162,7 @@ class LibraryBackup {
         flush: true,
       );
       final output = p.join(destination, 'Manjian-backup-${generateUuidV4()}');
+      _requireProtectedAccess();
       await stage.rename(output);
       published = true;
       return output;
@@ -329,6 +359,12 @@ class LibraryBackup {
         _v3Folders,
         includeSettings: true,
       ),
+      int v when v == _privacyVersion => _readFiles(
+        json['files'],
+        _v3Folders,
+        includeSettings: true,
+        includePrivacy: true,
+      ),
       _ => throw const FormatException('不支持的资料库备份版本'),
     };
     if (!_matchesDataDirectory(json['dataDirectory'])) {
@@ -348,6 +384,14 @@ class LibraryBackup {
         throw StateError('备份文件校验失败');
       }
     }
+    if (files.containsKey(PrivateLibraryStore.fileName)) {
+      final privacy = PrivateLibraryStore(file: _privacyFile(backup));
+      try {
+        if (privacy.unavailable) throw StateError('备份中的隐私空间设置无法读取');
+      } finally {
+        privacy.dispose();
+      }
+    }
     _validateSnapshot(backup);
     return {...json, 'files': files};
   }
@@ -356,8 +400,11 @@ class LibraryBackup {
     Object? value,
     List<String> folders, {
     bool includeSettings = false,
+    bool includePrivacy = false,
   }) {
-    if (value is! Map<String, dynamic> || !value.containsKey(_databaseFile)) {
+    if (value is! Map<String, dynamic> ||
+        !value.containsKey(_databaseFile) ||
+        (includePrivacy && !value.containsKey(PrivateLibraryStore.fileName))) {
       throw const FormatException('无效的备份文件清单');
     }
     final hashes = <String, String>{};
@@ -369,6 +416,7 @@ class LibraryBackup {
           (Platform.isWindows && !windowsNames.add(name.toLowerCase())) ||
           !(_files.contains(name) ||
               (includeSettings && _settings.contains(name)) ||
+              (includePrivacy && name == PrivateLibraryStore.fileName) ||
               (parts.length > 1 &&
                   folders.contains(parts.first) &&
                   (parts.first != _backgrounds ||
@@ -406,6 +454,7 @@ class LibraryBackup {
 
   /// Copy into app-owned storage now; replace only on next launch, before DB open.
   Future<void> prepareRestore(String backup) async {
+    _requireProtectedAccess();
     if (await File(_request).exists()) throw StateError('已有待恢复任务，请重启完成或取消');
     final manifest = await inspect(backup);
     final files = manifest['files'] as Map<String, String>;
@@ -455,15 +504,23 @@ class LibraryBackup {
         }
       }
       await _verifyHashes(stage.path, stagedFiles);
+      _requireProtectedAccess();
       final request = {
-        'version': _version,
+        'version': stagedFiles.containsKey(PrivateLibraryStore.fileName)
+            ? _privacyVersion
+            : _version,
         'id': id,
         'dataDirectory': p.normalize(p.absolute(dataDirectory)),
         'files': stagedFiles,
       };
       final temp = File('$_request.tmp');
-      await temp.writeAsString(jsonEncode(request), flush: true);
-      await temp.rename(_request);
+      try {
+        await temp.writeAsString(jsonEncode(request), flush: true);
+        _requireProtectedAccess();
+        await temp.rename(_request);
+      } finally {
+        if (await temp.exists()) await temp.delete();
+      }
       ready = true;
     } finally {
       if (!ready && await stage.exists()) await stage.delete(recursive: true);
@@ -552,6 +609,17 @@ class LibraryBackup {
         File(p.join(previous.path, AgentCredentialStore.referenceFileName)),
         File(p.join(current.path, AgentCredentialStore.referenceFileName)),
       );
+      final previousFile = _privacyFile(previous.path);
+      if (await previousFile.exists()) {
+        final live = PrivateLibraryStore(file: previousFile);
+        final restored = PrivateLibraryStore(file: _privacyFile(current.path));
+        try {
+          restored.merge(live);
+        } finally {
+          live.dispose();
+          restored.dispose();
+        }
+      }
     }
     await File(_request).delete();
     return previous.path;
@@ -573,6 +641,12 @@ class LibraryBackup {
         request['files'],
         _v3Folders,
         includeSettings: true,
+      ),
+      int v when v == _privacyVersion => _readFiles(
+        request['files'],
+        _v3Folders,
+        includeSettings: true,
+        includePrivacy: true,
       ),
       _ => throw const FormatException('不支持的恢复请求版本'),
     };

@@ -37,7 +37,11 @@ class SeriesBackdrop extends StatelessWidget {
     final automatic = coverImage == null
         ? const SizedBox.shrink()
         : phone
-        ? _PhoneCoverArtwork(cover: coverImage, dark: palette.dark)
+        ? _PhoneCoverArtwork(
+            cover: coverImage,
+            dark: palette.dark,
+            strength: artworkOpening > 0 ? 1 : .30,
+          )
         : FittedBox(
             fit: BoxFit.cover,
             clipBehavior: Clip.hardEdge,
@@ -56,8 +60,15 @@ class SeriesBackdrop extends StatelessWidget {
       ),
       SeriesBackgroundMode.gradient => const SizedBox.shrink(),
     };
-    final textWash = palette.dark ? .84 : .89;
-    final artworkWash = palette.dark ? .10 : .18;
+    final ambient = selection.mode == SeriesBackgroundMode.automatic;
+    final textWash = ambient
+        ? (palette.dark ? .88 : .92)
+        : palette.dark
+        ? .84
+        : .89;
+    final artworkWash = ambient
+        ? (palette.dark ? .24 : .29)
+        : (palette.dark ? .10 : .18);
     // Keep the wash stronger when text occupies most of the viewport.
     final edgeWash = Color.lerp(
       canvas.withValues(alpha: textWash),
@@ -149,10 +160,15 @@ class SeriesBackdrop extends StatelessWidget {
 
 /// Keep the fitted cover's own bounds so the feather follows the image edges.
 class _PhoneCoverArtwork extends StatelessWidget {
-  const _PhoneCoverArtwork({required this.cover, required this.dark});
+  const _PhoneCoverArtwork({
+    required this.cover,
+    required this.dark,
+    required this.strength,
+  });
 
   final Widget cover;
   final bool dark;
+  final double strength;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -189,9 +205,9 @@ class _PhoneCoverArtwork extends StatelessWidget {
                 stops: const [0, .045, .24, .52, 1],
                 colors: [
                   Colors.transparent,
-                  Colors.white.withValues(alpha: dark ? .87 : .96),
-                  Colors.white.withValues(alpha: dark ? .34 : .56),
-                  Colors.white.withValues(alpha: dark ? .17 : .33),
+                  Colors.white.withValues(alpha: (dark ? .87 : .96) * strength),
+                  Colors.white.withValues(alpha: (dark ? .34 : .56) * strength),
+                  Colors.white.withValues(alpha: (dark ? .17 : .33) * strength),
                   Colors.transparent,
                 ],
               ).createShader(bounds),

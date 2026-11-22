@@ -5,6 +5,8 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../privacy/privacy_space_scope.dart';
+
 Future<void> showVocabularyDialog(
   BuildContext context, {
   required SqliteVocabularyStore store,
@@ -46,10 +48,18 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   @override
   void initState() {
     super.initState();
-    _load();
     _changes = widget.store.personalData?.changes.listen((change) {
       if (mounted && change.kinds.contains('vocabulary')) _load();
     });
+  }
+
+  PrivacySpaceScope? _privacy;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _privacy = PrivacySpaceScope.maybeOf(context);
+    _load();
   }
 
   @override
@@ -61,11 +71,15 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
 
   void _load({bool more = false}) {
     try {
-      final page = widget.store.list(
-        query: _search.text,
-        limit: _pageSize + 1,
-        offset: more ? _entries.length : 0,
-      );
+      final privacy = _privacy?.privacy;
+      final page = privacy?.unavailable == true
+          ? const <VocabularyEntry>[]
+          : widget.store.list(
+              query: _search.text,
+              limit: _pageSize + 1,
+              offset: more ? _entries.length : 0,
+              excludedSeries: privacy?.hiddenSeriesIds ?? const {},
+            );
       setState(() {
         _entries = [if (more) ..._entries, ...page.take(_pageSize)];
         _hasMore = page.length > _pageSize;
@@ -80,12 +94,27 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _VocabularyEditor(store: widget.store, entry: entry),
+      builder: (context) =>
+          PrivacySpaceScope.maybeOf(
+                context,
+              )?.isPublicDocument(entry.documentId) ==
+              false
+          ? CNDialog(
+              title: const Text('词条暂不可用'),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('关闭'),
+                ),
+              ],
+            )
+          : _VocabularyEditor(store: widget.store, entry: entry),
     );
     if (mounted) _load();
   }
 
   Future<void> _copy(VocabularyEntry entry) async {
+    if (_privacy?.isPublicDocument(entry.documentId) == false) return;
     try {
       await Clipboard.setData(ClipboardData(text: entry.term));
       if (mounted) {
@@ -100,6 +129,7 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   }
 
   void _openSource(VocabularyEntry entry) {
+    if (_privacy?.isPublicDocument(entry.documentId) == false) return;
     try {
       final saved = widget.store.get(entry.id);
       if (saved?.textSource == null || saved?.documentId == null) {

@@ -167,6 +167,10 @@ void main() {
     );
     final title = find.text('有一段比较长的作品标题');
     final more = find.byTooltip('更多操作');
+    final tabs = find.byType(
+      CupertinoSlidingSegmentedControl<SeriesWorkspacePage>,
+    );
+    expect(tester.getSize(tabs).height, greaterThanOrEqualTo(44));
     expect(find.byTooltip('返回'), findsOneWidget);
     expect(
       tester.getRect(title).right,

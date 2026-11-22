@@ -61,27 +61,16 @@ void main() {
               of: find.widgetWithText(FilledButton, '继续阅读'),
               matching: position,
             ),
-            findsOneWidget,
+            findsNothing,
           );
           expect(
             tester.getTopLeft(position).dy,
-            greaterThanOrEqualTo(tester.getBottomLeft(resume).dy),
+            greaterThanOrEqualTo(tester.getBottomLeft(primary).dy),
           );
-          if (narrow) {
-            expect(
-              tester.getTopLeft(original).dy,
-              greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
-            );
-          } else {
-            expect(
-              tester.getTopLeft(original).dx,
-              greaterThan(tester.getTopRight(title).dx),
-            );
-            expect(
-              tester.getTopLeft(original).dy,
-              lessThan(tester.getBottomLeft(title).dy),
-            );
-          }
+          expect(
+            tester.getTopLeft(original).dy,
+            greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
+          );
           expect(find.text('加入欲读'), narrow ? findsNothing : findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.tap(narrow ? add : find.text('加入欲读'));

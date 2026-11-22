@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import 'tokens.dart';
@@ -644,6 +645,85 @@ class CNProgressBar extends StatelessWidget {
         color: CNPalette.of(context).accent,
       ),
     ),
+  );
+}
+
+/// The foreground cover used in a detail header, with a quiet edge on light
+/// covers and enough separation from an artwork backdrop in either theme.
+class CNDetailArtwork extends StatelessWidget {
+  const CNDetailArtwork({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    const radius = BorderRadius.all(Radius.circular(12));
+    final palette = CNPalette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: palette.dark ? .28 : .14),
+            offset: const Offset(0, 5),
+            blurRadius: 16,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(color: palette.separator, width: .5),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+InputDecoration cnSearchDecoration(
+  BuildContext context, {
+  required String hint,
+  VoidCallback? onClear,
+  String clearLabel = '清除搜索',
+  bool compact = false,
+}) {
+  final dense = compact && !CNTheme.usesTouchLayout(context);
+  final controlSize = dense ? 32.0 : 44.0;
+  final palette = CNPalette.of(context);
+  return InputDecoration(
+    hintText: hint,
+    hintMaxLines: 1,
+    isDense: true,
+    contentPadding: EdgeInsets.symmetric(
+      horizontal: dense ? CNSpace.xs : CNSpace.sm,
+      vertical: dense ? 5 : 10,
+    ),
+    prefixIconConstraints: BoxConstraints.tightFor(
+      width: dense ? controlSize : 40,
+      height: controlSize,
+    ),
+    prefixIcon: Icon(
+      CupertinoIcons.search,
+      color: palette.textSecondary,
+      size: dense ? 15 : 18,
+    ),
+    suffixIconConstraints: BoxConstraints.tightFor(
+      width: controlSize,
+      height: controlSize,
+    ),
+    suffixIcon: onClear == null
+        ? null
+        : IconButton(
+            tooltip: clearLabel,
+            padding: EdgeInsets.zero,
+            onPressed: onClear,
+            icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 16),
+          ),
   );
 }
 

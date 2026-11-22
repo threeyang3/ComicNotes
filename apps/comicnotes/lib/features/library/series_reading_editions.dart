@@ -6,6 +6,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import 'edition_tags.dart';
+import 'series_volume_actions.dart' show seriesReadingMenuStyle;
 
 /// A reading scope, not a new identity or a replacement for any source file.
 /// Every registered file and special publication in this edition is retained.
@@ -88,45 +89,34 @@ class SeriesReadingEditionMenu extends StatelessWidget {
   final ValueChanged<String?> onChanged;
 
   @override
-  Widget build(BuildContext context) => CNPopupMenuButton<String>(
-    key: const ValueKey('series-reading-edition-menu'),
-    tooltip: '切换阅读版本',
-    enabled: editions.isNotEmpty,
-    position: PopupMenuPosition.under,
-    onSelected: (value) => onChanged(value == 'automatic' ? null : value),
-    itemBuilder: (_) => [
-      CNCheckedMenuItem(
-        value: 'automatic',
-        checked: preferredKey == null,
-        child: const Text('自动选择（优先台版）'),
-      ),
-      const PopupMenuDivider(),
-      for (final edition in editions)
-        CNCheckedMenuItem(
-          key: ValueKey('series-reading-edition-${edition.key}'),
-          value: edition.key,
-          checked: preferredKey == edition.key,
-          child: Text('${edition.label} · ${edition.documents.length} 个文件'),
-        ),
-    ],
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(CupertinoIcons.doc_on_doc, size: 16),
-          const SizedBox(width: 6),
-          Flexible(
-            child: Text(
-              selected?.label ?? '暂无阅读版本',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+  Widget build(BuildContext context) {
+    if (editions.isEmpty) return const SizedBox.shrink();
+
+    return Semantics(
+      value: selected?.label,
+      child: CNPopupMenuButton<String>(
+        key: const ValueKey('series-reading-edition-menu'),
+        tooltip: '切换阅读版本',
+        position: PopupMenuPosition.under,
+        style: seriesReadingMenuStyle(context),
+        icon: const Icon(CupertinoIcons.doc_on_doc, size: 15),
+        onSelected: (value) => onChanged(value == 'automatic' ? null : value),
+        itemBuilder: (_) => [
+          CNCheckedMenuItem(
+            value: 'automatic',
+            checked: preferredKey == null,
+            child: const Text('自动选择（优先台版）'),
           ),
-          const SizedBox(width: 4),
-          const Icon(CupertinoIcons.chevron_down, size: 11),
+          const PopupMenuDivider(),
+          for (final edition in editions)
+            CNCheckedMenuItem(
+              key: ValueKey('series-reading-edition-${edition.key}'),
+              value: edition.key,
+              checked: preferredKey == edition.key,
+              child: Text('${edition.label} · ${edition.documents.length} 个文件'),
+            ),
         ],
       ),
-    ),
-  );
+    );
+  }
 }

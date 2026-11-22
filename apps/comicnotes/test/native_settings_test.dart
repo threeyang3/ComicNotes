@@ -650,6 +650,39 @@ void main() {
     expect(notes, 1);
   });
 
+  test('native data settings reveal hidden works after setup', () async {
+    final configured = ValueNotifier(false);
+    addTearDown(configured.dispose);
+    var opened = 0;
+    controller = NativeSettingsController(
+      appPreferences: app,
+      readerPreferences: reader,
+      statusChanges: configured,
+      onPrivacySpace: () => opened++,
+      canOpenPrivacySpace: () => configured.value,
+    );
+    await controller!.show(category: SettingsCategory.data);
+    expect(
+      (calls.single.arguments as Map)['actions'],
+      isNot(contains('privacySpace')),
+    );
+    await expectLater(
+      native('action', {'id': 'privacySpace'}),
+      throwsA(isA<PlatformException>()),
+    );
+    expect(opened, 0);
+
+    configured.value = true;
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.last.method, 'update');
+    expect(
+      (calls.last.arguments as Map)['actions'],
+      containsPair('privacySpace', true),
+    );
+    await native('action', {'id': 'privacySpace'});
+    expect(opened, 1);
+  });
+
   test('account and data shortcuts request their tabs for that show', () async {
     controller = NativeSettingsController(
       appPreferences: app,

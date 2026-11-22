@@ -174,10 +174,12 @@ class SeriesCinematicHero extends StatelessWidget {
         final minimumControlHeight = onManageCover == null
             ? 0.0
             : (touch ? 44.0 : 32.0) + CNSpace.xxs * 2;
-        final gap = inset;
+        final gap = width < 720 ? CNSpace.md : CNSpace.xxl;
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final compactSideBySide = width >= 388 && width < 720 && scale <= 1.15;
         final sideBySide =
-            available - artworkWidth - gap >= 280 * math.max(1.0, scale);
+            available - artworkWidth - gap >=
+            (compactSideBySide ? 236 : 280 * math.max(1.0, scale));
         final hasArtwork = showArtwork && summary.publications.isNotEmpty;
         final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
         final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
@@ -201,8 +203,7 @@ class SeriesCinematicHero extends StatelessWidget {
                   ),
                   child: Stack(
                     children: [
-                      ClipRRect(
-                        borderRadius: CNRadius.card,
+                      CNDetailArtwork(
                         child: ExcludeSemantics(
                           child: ComicCover(
                             key: ValueKey((summary.series.id, coverRefresh)),
@@ -247,15 +248,15 @@ class SeriesCinematicHero extends StatelessWidget {
               )
             : null;
 
-        Widget information() => Column(
+        Widget information({bool includeSynopsis = true}) => Column(
           key: const ValueKey('series-cinematic-content'),
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             header,
-            if (synopsis case final value?) ...[
+            if (includeSynopsis && synopsis != null) ...[
               const SizedBox(height: CNSpace.md),
-              value,
+              synopsis!,
             ],
           ],
         );
@@ -263,20 +264,34 @@ class SeriesCinematicHero extends StatelessWidget {
         final content = artwork == null
             ? information()
             : sideBySide
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  artwork,
-                  SizedBox(width: gap),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.topLeft,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: informationWidth),
-                        child: information(),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      artwork,
+                      SizedBox(width: gap),
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: informationWidth,
+                            ),
+                            child: information(
+                              includeSynopsis: !compactSideBySide,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
+                  if (synopsis case final description?
+                      when compactSideBySide) ...[
+                    const SizedBox(height: CNSpace.md),
+                    description,
+                  ],
                 ],
               )
             : Column(
@@ -303,9 +318,9 @@ class SeriesCinematicHero extends StatelessWidget {
         return Padding(
           padding: EdgeInsetsDirectional.fromSTEB(
             inset,
-            CNSpace.lg,
+            width < 720 ? CNSpace.lg : CNSpace.xxl,
             inset + trailingInset,
-            CNSpace.lg,
+            width < 720 ? CNSpace.lg : CNSpace.xl,
           ),
           child: content,
         );

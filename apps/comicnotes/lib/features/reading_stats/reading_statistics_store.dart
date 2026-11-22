@@ -52,6 +52,23 @@ class ReadingTimeSummary {
   final int today, week, month, year, total;
 }
 
+class ReadingStatisticsVisibility {
+  const ReadingStatisticsVisibility({
+    this.excludedSeries = const {},
+    this.hideAll = false,
+  });
+
+  final Set<SeriesId> excludedSeries;
+  final bool hideAll;
+
+  bool includes(String seriesId) =>
+      !hideAll && !excludedSeries.contains(SeriesId(seriesId));
+
+  String? get _excludedIds => excludedSeries.isEmpty
+      ? null
+      : jsonEncode(excludedSeries.map((id) => id.value).toList());
+}
+
 enum ReadingStatisticsPeriod {
   day('日'),
   week('周'),
@@ -452,7 +469,12 @@ class ReadingStatisticsStore extends ChangeNotifier {
   int totalMilliseconds({String? seriesId}) =>
       summary(seriesId: seriesId).total;
 
-  ReadingTimeSummary summary({DateTime? now, String? seriesId}) {
+  ReadingTimeSummary summary({
+    DateTime? now,
+    String? seriesId,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
+  }) {
     final date = now ?? DateTime.now();
     final today = readingLocalDay(date);
     final week = readingLocalDay(
@@ -465,6 +487,13 @@ class ReadingStatisticsStore extends ChangeNotifier {
     );
     final db = database;
     if (db != null) {
+      final excluded = visibility._excludedIds;
+      final conditions = [
+        if (seriesId != null) 'series_id=?',
+        if (excluded != null)
+          'series_id NOT IN (SELECT value FROM json_each(?))',
+        if (visibility.hideAll) '0',
+      ];
       final row = db
           .select(
             '''
@@ -473,9 +502,19 @@ class ReadingStatisticsStore extends ChangeNotifier {
           COALESCE(SUM(CASE WHEN local_day>=? AND local_day<? THEN elapsed_milliseconds ELSE 0 END),0) AS week,
           COALESCE(SUM(CASE WHEN local_day>=? AND local_day<? THEN elapsed_milliseconds ELSE 0 END),0) AS month,
           COALESCE(SUM(CASE WHEN local_day>=? AND local_day<? THEN elapsed_milliseconds ELSE 0 END),0) AS year
-        FROM reading_time_sessions ${seriesId == null ? '' : 'WHERE series_id=?'}
+        FROM reading_time_sessions ${conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}'}
       ''',
-            [today, week, tomorrow, month, tomorrow, year, tomorrow, ?seriesId],
+            [
+              today,
+              week,
+              tomorrow,
+              month,
+              tomorrow,
+              year,
+              tomorrow,
+              ?seriesId,
+              ?excluded,
+            ],
           )
           .single;
       return ReadingTimeSummary(
@@ -488,7 +527,10 @@ class ReadingStatisticsStore extends ChangeNotifier {
     }
     var d = 0, w = 0, m = 0, y = 0, total = 0;
     for (final session in _memory.values) {
-      if (seriesId != null && session.target.seriesId != seriesId) continue;
+      if (!visibility.includes(session.target.seriesId) ||
+          (seriesId != null && session.target.seriesId != seriesId)) {
+        continue;
+      }
       final value = session.elapsedMilliseconds;
       total += value;
       if (session.localDay == today) d += value;
@@ -510,6 +552,8 @@ class ReadingStatisticsStore extends ChangeNotifier {
     ReadingStatisticsPeriod period,
     DateTime anchor, {
     String? seriesId,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
   }) {
     final range = period.range(anchor);
     final start = range.start == null ? null : readingLocalDay(range.start!);
@@ -524,6 +568,7 @@ class ReadingStatisticsStore extends ChangeNotifier {
       start: start,
       end: end,
       seriesId: seriesId,
+      visibility: visibility,
     );
     final keys = switch (period) {
       ReadingStatisticsPeriod.all => totals.keys.toList()..sort(),
@@ -545,7 +590,12 @@ class ReadingStatisticsStore extends ChangeNotifier {
 
   /// One aggregate query for an entire local calendar year, including empty
   /// days. Month charts and the heatmap use the same stored day boundaries.
-  List<ReadingTimeBucket> dailyBuckets(int year, {String? seriesId}) {
+  List<ReadingTimeBucket> dailyBuckets(
+    int year, {
+    String? seriesId,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
+  }) {
     final start = DateTime(year);
     final end = DateTime(year + 1);
     final totals = _bucketTotals(
@@ -553,6 +603,7 @@ class ReadingStatisticsStore extends ChangeNotifier {
       start: readingLocalDay(start),
       end: readingLocalDay(end),
       seriesId: seriesId,
+      visibility: visibility,
     );
     return [
       for (
@@ -572,13 +623,18 @@ class ReadingStatisticsStore extends ChangeNotifier {
     String? start,
     String? end,
     String? seriesId,
+    required ReadingStatisticsVisibility visibility,
   }) {
     final totals = <String, int>{};
     final db = database;
     if (db != null) {
+      final excluded = visibility._excludedIds;
       final where = [
         if (seriesId != null) 'series_id=?',
         if (start != null) 'local_day>=? AND local_day<?',
+        if (excluded != null)
+          'series_id NOT IN (SELECT value FROM json_each(?))',
+        if (visibility.hideAll) '0',
       ];
       for (final row in db.select(
         '''
@@ -591,13 +647,17 @@ class ReadingStatisticsStore extends ChangeNotifier {
         [
           ?seriesId,
           if (start != null) ...[start, end],
+          ?excluded,
         ],
       )) {
         totals[row['bucket'] as String] = row['elapsed'] as int;
       }
     } else {
       for (final session in _memory.values) {
-        if (seriesId != null && session.target.seriesId != seriesId) continue;
+        if (!visibility.includes(session.target.seriesId) ||
+            (seriesId != null && session.target.seriesId != seriesId)) {
+          continue;
+        }
         if (start != null &&
             (session.localDay.compareTo(start) < 0 ||
                 session.localDay.compareTo(end!) >= 0)) {
@@ -616,10 +676,23 @@ class ReadingStatisticsStore extends ChangeNotifier {
 
   /// Daily detail is grouped by the volume's publication identity. Reading two
   /// file editions of the same volume contributes to the same volume total.
-  List<ReadingVolumeTime> volumesForDay(DateTime day, {String? seriesId}) {
+  List<ReadingVolumeTime> volumesForDay(
+    DateTime day, {
+    String? seriesId,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
+  }) {
     final key = readingLocalDay(day);
     final db = database;
     if (db != null) {
+      final excluded = visibility._excludedIds;
+      final where = [
+        'local_day=?',
+        if (seriesId != null) 'series_id=?',
+        if (excluded != null)
+          'series_id NOT IN (SELECT value FROM json_each(?))',
+        if (visibility.hideAll) '0',
+      ];
       return [
         for (final row in db.select(
           '''
@@ -634,11 +707,11 @@ class ReadingStatisticsStore extends ChangeNotifier {
                 ORDER BY updated_at DESC,session_id DESC
               ) AS position
             FROM reading_time_sessions
-            WHERE local_day=? ${seriesId == null ? '' : 'AND series_id=?'}
+            WHERE ${where.join(' AND ')}
           ) WHERE position=1
           ORDER BY elapsed DESC,series_id,publication_id
           ''',
-          [key, ?seriesId],
+          [key, ?seriesId, ?excluded],
         ))
           ReadingVolumeTime(
             seriesId: row['series_id'] as String,
@@ -653,6 +726,7 @@ class ReadingStatisticsStore extends ChangeNotifier {
     final latest = <(String, String), ReadingTimeSession>{};
     for (final session in _memory.values) {
       if (session.localDay != key ||
+          !visibility.includes(session.target.seriesId) ||
           (seriesId != null && session.target.seriesId != seriesId)) {
         continue;
       }
@@ -690,14 +764,20 @@ class ReadingStatisticsStore extends ChangeNotifier {
     DateTime? from,
     DateTime? before,
     int limit = 50,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
   }) {
     final start = from == null ? null : readingLocalDay(from);
     final end = before == null ? null : readingLocalDay(before);
     final db = database;
     if (db != null) {
+      final excluded = visibility._excludedIds;
       final where = [
         if (start != null) 'local_day>=?',
         if (end != null) 'local_day<?',
+        if (excluded != null)
+          'series_id NOT IN (SELECT value FROM json_each(?))',
+        if (visibility.hideAll) '0',
       ];
       return [
         for (final row in db.select(
@@ -710,7 +790,7 @@ class ReadingStatisticsStore extends ChangeNotifier {
           ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'}
           GROUP BY times.series_id ORDER BY elapsed DESC,times.series_id LIMIT ?
         ''',
-          [?start, ?end, limit],
+          [?start, ?end, ?excluded, limit],
         ))
           ReadingSeriesTime(
             row['series_id'] as String,
@@ -722,7 +802,8 @@ class ReadingStatisticsStore extends ChangeNotifier {
     final values = <String, int>{};
     final latest = <String, ReadingTimeSession>{};
     for (final row in _memory.values) {
-      if ((start != null && row.localDay.compareTo(start) < 0) ||
+      if (!visibility.includes(row.target.seriesId) ||
+          (start != null && row.localDay.compareTo(start) < 0) ||
           (end != null && row.localDay.compareTo(end) >= 0)) {
         continue;
       }

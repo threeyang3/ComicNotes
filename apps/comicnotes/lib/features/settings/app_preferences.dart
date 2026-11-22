@@ -66,6 +66,20 @@ enum SeriesDetailStyle {
   final String label;
 }
 
+enum SeriesReadingRailSize {
+  followPageSize,
+  ten,
+  twenty,
+  all;
+
+  int? volumeLimit(int pageSize) => switch (this) {
+    followPageSize => pageSize,
+    ten => 10,
+    twenty => 20,
+    all => null,
+  };
+}
+
 enum SeriesVolumeLayout {
   adaptive('双列卡片'),
   comfortable('单列卡片'),
@@ -157,6 +171,7 @@ class AppPreferences {
     this.seriesDetailStyle = SeriesDetailStyle.classic,
     this.seriesReadingEditions = const {},
     this.seriesVolumesPerPage = 10,
+    this.seriesReadingRailSize = SeriesReadingRailSize.followPageSize,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
     SeriesVolumeLayout seriesCinematicVolumeLayout =
         SeriesVolumeLayout.galleryLarge,
@@ -219,6 +234,7 @@ class AppPreferences {
   final SeriesDetailStyle seriesDetailStyle;
   final Map<String, String> seriesReadingEditions;
   final int seriesVolumesPerPage;
+  final SeriesReadingRailSize seriesReadingRailSize;
   final SeriesVolumeLayout seriesVolumeLayout;
   final SeriesVolumeLayout seriesCinematicVolumeLayout;
   final SeriesVolumeCaptionLayout seriesVolumeCaptionLayout;
@@ -269,6 +285,7 @@ class AppPreferences {
     SeriesDetailStyle? seriesDetailStyle,
     Map<String, String>? seriesReadingEditions,
     int? seriesVolumesPerPage,
+    SeriesReadingRailSize? seriesReadingRailSize,
     SeriesVolumeLayout? seriesVolumeLayout,
     SeriesVolumeLayout? seriesCinematicVolumeLayout,
     SeriesVolumeCaptionLayout? seriesVolumeCaptionLayout,
@@ -318,6 +335,7 @@ class AppPreferences {
     seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
     seriesReadingEditions: seriesReadingEditions ?? this.seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
+    seriesReadingRailSize: seriesReadingRailSize ?? this.seriesReadingRailSize,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
     seriesCinematicVolumeLayout:
         seriesCinematicVolumeLayout ?? this.seriesCinematicVolumeLayout,
@@ -385,6 +403,7 @@ class AppPreferences {
     seriesDetailStyle: seriesDetailStyle,
     seriesReadingEditions: seriesReadingEditions,
     seriesVolumesPerPage: seriesVolumesPerPage,
+    seriesReadingRailSize: seriesReadingRailSize,
     seriesVolumeLayout: seriesVolumeLayout,
     seriesCinematicVolumeLayout: seriesCinematicVolumeLayout,
     seriesVolumeCaptionLayout: seriesVolumeCaptionLayout,
@@ -500,6 +519,11 @@ class AppPreferences {
         ? SeriesVolumeCountMode.largestEdition
         : SeriesVolumeCountMode.allEditions,
     seriesVolumesPerPage: _readPageSize(json['seriesVolumesPerPage']),
+    seriesReadingRailSize:
+        SeriesReadingRailSize.values
+            .where((value) => value.name == json['seriesReadingRailSize'])
+            .firstOrNull ??
+        SeriesReadingRailSize.followPageSize,
     seriesDetailStyle:
         SeriesDetailStyle.values
             .where((value) => value.name == json['seriesDetailStyle'])
@@ -750,6 +774,7 @@ class AppPreferences {
     if (seriesReadingEditions.isNotEmpty)
       'seriesReadingEditions': seriesReadingEditions,
     'seriesVolumesPerPage': seriesVolumesPerPage,
+    'seriesReadingRailSize': seriesReadingRailSize.name,
     'seriesVolumeLayout': seriesVolumeLayout.name,
     'seriesCinematicVolumeLayout': seriesCinematicVolumeLayout.name,
     'seriesVolumeCaptionLayout': seriesVolumeCaptionLayout.name,
@@ -898,6 +923,8 @@ class AppPreferencesStore extends ChangeNotifier {
   void setSeriesVolumesPerPage(int value) => _save(
     _value.copyWith(seriesVolumesPerPage: AppPreferences._readPageSize(value)),
   );
+  void setSeriesReadingRailSize(SeriesReadingRailSize value) =>
+      _save(_value.copyWith(seriesReadingRailSize: value));
   void setSeriesVolumeLayout(SeriesVolumeLayout value) {
     final current = _value.seriesVolumeLayout;
     final switchingView =
@@ -1019,6 +1046,7 @@ class AppPreferencesStore extends ChangeNotifier {
         next.homeProgressStyle == _value.homeProgressStyle &&
         next.seriesVolumeCountMode == _value.seriesVolumeCountMode &&
         next.seriesVolumesPerPage == _value.seriesVolumesPerPage &&
+        next.seriesReadingRailSize == _value.seriesReadingRailSize &&
         next.seriesDetailStyle == _value.seriesDetailStyle &&
         mapEquals(next.seriesReadingEditions, _value.seriesReadingEditions) &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&

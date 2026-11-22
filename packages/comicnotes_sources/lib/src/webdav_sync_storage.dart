@@ -62,6 +62,9 @@ final class WebDavSyncStorage {
   static final _personalDataManifestName = RegExp(
     r'^manjian-personal-data-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
   );
+  static final _privateLibraryManifestName = RegExp(
+    r'^manjian-private-library-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\.json$',
+  );
   static final _imageHash = RegExp(r'^[a-f0-9]{64}$');
 
   static bool isPersonalDataObjectId(String id) =>
@@ -153,6 +156,7 @@ final class WebDavSyncStorage {
       List<String> pan115,
       List<String> readingData,
       List<String> personalData,
+      List<String> privateLibrary,
     })
   >
   listSyncManifests({CancellationToken? cancellation}) async {
@@ -190,6 +194,9 @@ final class WebDavSyncStorage {
       pan115: names.where(_pan115ManifestName.hasMatch).toList(),
       readingData: names.where(_readingDataManifestName.hasMatch).toList(),
       personalData: names.where(_personalDataManifestName.hasMatch).toList(),
+      privateLibrary: names
+          .where(_privateLibraryManifestName.hasMatch)
+          .toList(),
     );
   }
 
@@ -205,6 +212,28 @@ final class WebDavSyncStorage {
     CancellationToken? cancellation,
   }) async => _writeManifest(
     _checkManifest(name, _manifestName),
+    bytes,
+    replaceExisting: replaceExisting,
+    cancellation: cancellation,
+  );
+
+  Future<Uint8List?> readPrivateLibraryManifest(
+    String name, {
+    CancellationToken? cancellation,
+  }) => _readManifestPayload(
+    _checkManifest(name, _privateLibraryManifestName),
+    cancellation,
+  );
+
+  // Keep a replaceable manifest in the incremental folder too. Immutable
+  // delta bases would retain prior PIN and recovery verifiers after a reset.
+  Future<void> writePrivateLibraryManifest(
+    String name,
+    Uint8List bytes, {
+    bool replaceExisting = false,
+    CancellationToken? cancellation,
+  }) => _writeManifestPayload(
+    _checkManifest(name, _privateLibraryManifestName),
     bytes,
     replaceExisting: replaceExisting,
     cancellation: cancellation,

@@ -9,6 +9,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/foundation.dart';
 
+import '../privacy/private_library_store.dart';
 import 'library_sync_codec.dart';
 import 'epub_study_sync_data.dart';
 import 'notes_sync_data.dart';
@@ -168,6 +169,25 @@ class NutstoreSyncController extends ChangeNotifier {
   void _readingDataChanged() {
     if (_disposed) return;
     notifyListeners();
+    schedule();
+  }
+
+  PrivateLibraryStore? _privateLibrary;
+  int? _lastPrivateLibraryRevision;
+
+  void attachPrivateLibrary(PrivateLibraryStore? data) {
+    if (_disposed || identical(data, _privateLibrary)) return;
+    _privateLibrary?.removeListener(_privateLibraryChanged);
+    _privateLibrary = data;
+    _lastPrivateLibraryRevision = data?.localRevision;
+    data?.addListener(_privateLibraryChanged);
+    if (data != null) schedule();
+  }
+
+  void _privateLibraryChanged() {
+    final revision = _privateLibrary?.localRevision;
+    if (_disposed || _lastPrivateLibraryRevision == revision) return;
+    _lastPrivateLibraryRevision = revision;
     schedule();
   }
 
@@ -733,6 +753,27 @@ class NutstoreSyncController extends ChangeNotifier {
       token,
     );
     token.throwIfCancelled();
+    final privateLibrary = _privateLibrary;
+    final privateName = 'manjian-private-library-$device.json';
+    final ownPrivacy = privateLibrary == null
+        ? null
+        : await _mergePrivateLibrary(
+            privateLibrary,
+            store,
+            privateName,
+            names.privateLibrary,
+            snapshotsByName.keys,
+            token,
+          );
+    if (privateLibrary != null) {
+      privateLibrary.linkVerifiedSeries(
+        _privateSeriesLinks(
+          privateLibrary.hiddenSeriesIds,
+          snapshots,
+          catalog.organizationDocumentAliases(),
+        ),
+      );
+    }
 
     Future<Uint8List?> fetchAsset(String digest) async =>
         await store.readImage(digest, cancellation: token) ??
@@ -803,6 +844,15 @@ class NutstoreSyncController extends ChangeNotifier {
               portableReferences: remoteReferences,
             );
       final aliases = catalog.organizationDocumentAliases();
+      // Document deduplication proves the previous local identity. The
+      // organization merge may subsequently reassign its publication.
+      final privateLinks = privateLibrary == null
+          ? const <(SeriesId, SeriesId)>{}
+          : _privateSeriesLinks(
+              privateLibrary.hiddenSeriesIds,
+              snapshots,
+              aliases,
+            );
       final exclusions = {
         for (final snapshot in snapshots)
           snapshot: {
@@ -859,6 +909,16 @@ class NutstoreSyncController extends ChangeNotifier {
           catalog.exportLibraryDeletions(),
         ),
       );
+      if (privateLibrary != null) {
+        privateLibrary.linkVerifiedSeries({
+          ...privateLinks,
+          ..._privateSeriesLinks(
+            privateLibrary.hiddenSeriesIds,
+            snapshots,
+            aliases,
+          ),
+        });
+      }
       return (
         reading: reading,
         accounts: exportSourceSyncConfigs(accounts),
@@ -917,6 +977,15 @@ class NutstoreSyncController extends ChangeNotifier {
         'reading': jsonDecode(result.reading),
         'accounts': result.accounts,
       });
+      if (privateLibrary != null) {
+        await _publishPrivateLibrary(
+          privateLibrary,
+          store,
+          privateName,
+          ownPrivacy,
+          token,
+        );
+      }
       if (text != ownText) {
         _NutstoreSnapshot.decode(text);
         await store.writeManifest(
@@ -1150,6 +1219,118 @@ class NutstoreSyncController extends ChangeNotifier {
         chapterSyncComplete &&
         remarkSyncComplete;
   }
+
+  Set<(SeriesId, SeriesId)> _privateSeriesLinks(
+    Set<SeriesId> hidden,
+    Iterable<_NutstoreSnapshot> snapshots,
+    Map<String, String> aliases,
+  ) {
+    if (hidden.isEmpty) return const {};
+    final localSeries = <String, SeriesId?>{};
+    final links = <(SeriesId, SeriesId)>{};
+    for (final snapshot in snapshots) {
+      for (final entry in snapshot.library) {
+        final peer = entry.series.id;
+        final document = entry.document.id.value;
+        final aliasedDocument = aliases[document];
+        if (aliasedDocument == null && !hidden.contains(peer)) continue;
+        final local = aliasedDocument ?? document;
+        final series = localSeries.putIfAbsent(
+          local,
+          () => catalog.summaryForDocument(DocumentId(local))?.series.id,
+        );
+        if (series == null || series == peer) continue;
+        if (aliasedDocument == null &&
+            !series.value.startsWith('sync-series-')) {
+          continue;
+        }
+        if (!catalog.acceptsOrganizationDocument(entry.document, aliases)) {
+          continue;
+        }
+        links.add((peer, series));
+      }
+    }
+    return links;
+  }
+
+  Future<Uint8List?> _mergePrivateLibrary(
+    PrivateLibraryStore privacy,
+    WebDavSyncStorage store,
+    String ownName,
+    List<String> listed,
+    Iterable<String> libraryNames,
+    CancellationToken token,
+  ) async {
+    if (privacy.unavailable) {
+      throw const FormatException('Local privacy state is unavailable');
+    }
+    Uint8List? own;
+    final incoming = <PrivateLibrarySnapshot>[];
+    // Check the source devices directly as well as the directory listing.
+    // Folder providers may advertise a newly written file one listing late.
+    final expected = listed.toSet();
+    for (final name in {
+      ...expected,
+      ownName,
+      for (final name in libraryNames)
+        name.replaceFirst(_libraryManifestPrefix, 'manjian-private-library-'),
+    }) {
+      final bytes = await store.readPrivateLibraryManifest(
+        name,
+        cancellation: token,
+      );
+      if (bytes == null) {
+        if (expected.contains(name)) {
+          throw const FormatException(
+            'Could not read a listed privacy snapshot',
+          );
+        }
+        continue;
+      }
+      incoming.add(PrivateLibrarySnapshot.decode(bytes));
+      if (name == ownName) own = bytes;
+    }
+    token.throwIfCancelled();
+    _requirePrivateLibrary(privacy);
+    // Apply by stable series ID before notes and books become visible locally.
+    privacy.mergeSnapshots(incoming);
+    return own;
+  }
+
+  Future<void> _publishPrivateLibrary(
+    PrivateLibraryStore privacy,
+    WebDavSyncStorage store,
+    String ownName,
+    Uint8List? own,
+    CancellationToken token,
+  ) async {
+    while (true) {
+      token.throwIfCancelled();
+      _requirePrivateLibrary(privacy);
+      final revision = privacy.localRevision;
+      final snapshot = privacy.snapshot;
+      if (snapshot.isEmpty) return;
+      final outgoing = snapshot.encode();
+      if (!listEquals(own, outgoing)) {
+        await store.writePrivateLibraryManifest(
+          ownName,
+          outgoing,
+          replaceExisting: own != null,
+          cancellation: token,
+        );
+        own = outgoing;
+      }
+      if (revision == privacy.localRevision) return;
+    }
+  }
+
+  void _requirePrivateLibrary(PrivateLibraryStore privacy) {
+    if (_disposed || !identical(privacy, _privateLibrary)) {
+      throw StateError('Privacy store changed during sync');
+    }
+  }
+
+  static final _libraryManifestPrefix = RegExp(r'^manjian-(?:progress-)?');
 
   Future<bool> _exchangeReadingData(
     WebDavSyncStorage store,
@@ -1563,6 +1744,8 @@ class NutstoreSyncController extends ChangeNotifier {
     _disposed = true;
     _syncStorage = null;
     _readingData?.removeListener(_readingDataChanged);
+    _privateLibrary?.removeListener(_privateLibraryChanged);
+    _privateLibrary = null;
     unawaited(_personalDataChanges?.cancel());
     _readingData = null;
     _operation?.cancel();

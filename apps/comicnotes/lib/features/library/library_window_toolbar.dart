@@ -7,6 +7,8 @@ import 'library_macos_chrome.dart';
 /// Inserts the iPad shell actions into a page's own functional toolbar.
 typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
 
+const libraryCoverSizeLabels = ['小封面', '中封面', '大封面', '特大封面'];
+
 class LibraryPageHeading extends StatefulWidget {
   const LibraryPageHeading({
     super.key,
@@ -651,11 +653,7 @@ class LibraryWindowToolbar extends StatelessWidget
                           .clamp(0, bounds.maxWidth)
                           .toDouble(),
                 ),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  reverse: true,
-                  child: rightControls,
-                ),
+                child: _WindowToolbarActionsViewport(child: rightControls),
               ),
             ],
           ),
@@ -663,4 +661,104 @@ class LibraryWindowToolbar extends StatelessWidget
       ),
     );
   }
+}
+
+class _WindowToolbarActionsViewport extends StatefulWidget {
+  const _WindowToolbarActionsViewport({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_WindowToolbarActionsViewport> createState() =>
+      _WindowToolbarActionsViewportState();
+}
+
+class _WindowToolbarActionsViewportState
+    extends State<_WindowToolbarActionsViewport> {
+  final _scroll = ScrollController();
+  double _contentWidth = 0;
+  bool _showingPageActions = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_updateVisibleEnd);
+  }
+
+  bool _atPageActions(ScrollMetrics metrics) =>
+      metrics.maxScrollExtent > 0 &&
+      metrics.pixels >= metrics.maxScrollExtent / 2;
+
+  void _updateVisibleEnd() {
+    final showingPageActions = _atPageActions(_scroll.position);
+    if (_showingPageActions != showingPageActions) {
+      setState(() => _showingPageActions = showingPageActions);
+    }
+  }
+
+  bool _readMetrics(ScrollMetricsNotification notification) {
+    final metrics = notification.metrics;
+    final width = metrics.viewportDimension + metrics.maxScrollExtent;
+    final showingPageActions = _atPageActions(metrics);
+    if ((_contentWidth - width).abs() > .5 ||
+        _showingPageActions != showingPageActions) {
+      setState(() {
+        _contentWidth = width;
+        _showingPageActions = showingPageActions;
+      });
+    }
+    return false;
+  }
+
+  void _toggleVisibleEnd() {
+    if (!_scroll.hasClients) return;
+    _scroll.jumpTo(_showingPageActions ? 0 : _scroll.position.maxScrollExtent);
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      // Keep room for both the scroll toggle and one standard toolbar action.
+      final overflowing =
+          constraints.maxWidth >= 56 &&
+          _contentWidth > constraints.maxWidth + .5;
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (overflowing)
+            IconButton(
+              key: const ValueKey('library-window-action-scroll-toggle'),
+              tooltip: _showingPageActions ? '显示导航' : '显示页面操作',
+              style: LibraryWindowToolbar.buttonStyle(context),
+              onPressed: _toggleVisibleEnd,
+              icon: Icon(
+                _showingPageActions ==
+                        (Directionality.of(context) == TextDirection.ltr)
+                    ? CupertinoIcons.chevron_right
+                    : CupertinoIcons.chevron_left,
+                size: 14,
+              ),
+            ),
+          Flexible(
+            key: const ValueKey('library-window-action-scroll-content'),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _readMetrics,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                reverse: true,
+                child: widget.child,
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }

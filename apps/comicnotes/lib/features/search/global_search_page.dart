@@ -15,6 +15,8 @@ import '../covers/cover_cache.dart';
 import '../library/edition_tags.dart';
 import '../library/publication_names.dart';
 import '../notes/note_editor.dart' show noteTitle;
+import '../notes/note_workspace_sources.dart' show annotationVisibilityFor;
+import '../privacy/privacy_space_controller.dart';
 import 'global_search_controller.dart';
 import 'content_search_store.dart';
 
@@ -92,32 +94,12 @@ class GlobalSearchField extends StatelessWidget {
       onTap: onTap,
       onChanged: onChanged,
       onSubmitted: onSubmitted,
-      decoration: InputDecoration(
-        hintText: '搜索书库与笔记',
-        hintMaxLines: 1,
-        isDense: compact ? true : null,
-        contentPadding: compact
-            ? const EdgeInsets.symmetric(horizontal: 8, vertical: 5)
-            : null,
-        prefixIconConstraints: compact
-            ? const BoxConstraints.tightFor(width: 32, height: 32)
-            : null,
-        suffixIconConstraints: compact
-            ? const BoxConstraints.tightFor(width: 30, height: 30)
-            : CNTheme.usesTouchLayout(context)
-            ? const BoxConstraints.tightFor(width: 44, height: 44)
-            : null,
-        prefixIcon: Icon(CupertinoIcons.search, size: compact ? 15 : 18),
-        suffixIcon: value.text.isEmpty && onClear == null
-            ? null
-            : IconButton(
-                tooltip: value.text.isEmpty ? '退出搜索' : '清除搜索',
-                onPressed: onClear ?? controller.clear,
-                style: compact
-                    ? CNCompactWindowToolbar.buttonStyle(context)
-                    : null,
-                icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 17),
-              ),
+      decoration: cnSearchDecoration(
+        context,
+        hint: '搜索书库与笔记',
+        compact: compact,
+        clearLabel: value.text.isEmpty ? '退出搜索' : '清除搜索',
+        onClear: value.text.isEmpty ? onClear : onClear ?? controller.clear,
       ),
     ),
   );
@@ -137,6 +119,7 @@ class GlobalSearchPage extends StatefulWidget {
     this.tagsBySeries = const {},
     this.embedded = false,
     this.pageTools,
+    this.privacy,
   });
 
   final LibraryCatalog catalog;
@@ -150,6 +133,7 @@ class GlobalSearchPage extends StatefulWidget {
   final Future<void> Function(ContentSearchHit)? onOpenContent;
   final bool embedded;
   final Widget Function(List<Widget> actions)? pageTools;
+  final PrivacySpaceController? privacy;
 
   @override
   State<GlobalSearchPage> createState() => _GlobalSearchPageState();
@@ -162,6 +146,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   );
   Timer? _debounce;
   Map<DocumentId, LibraryEntry> _entries = {};
+  AnnotationVisibility _noteVisibility = const AnnotationVisibility();
   LibraryBrowseObserver? _catalogObserver;
   int? _entriesRevision;
   Map<String, String> _validDocuments = const {};
@@ -183,6 +168,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     super.initState();
     widget.controller.addListener(_changed);
     widget.contentSearch?.addListener(_contentChanged);
+    widget.privacy?.addListener(_privacyChanged);
     _scroll.addListener(_rememberPosition);
     _observeCatalog();
     _reload();
@@ -206,6 +192,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       oldWidget.contentSearch?.removeListener(_contentChanged);
       widget.contentSearch?.addListener(_contentChanged);
       _coverage = null;
+    }
+    if (oldWidget.privacy != widget.privacy) {
+      oldWidget.privacy?.removeListener(_privacyChanged);
+      widget.privacy?.addListener(_privacyChanged);
+      _entriesRevision = null;
     }
     if (oldWidget.catalog != widget.catalog) {
       _entries = {};
@@ -231,6 +222,20 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _reload();
   }
 
+  void _privacyChanged() {
+    _entriesRevision = null;
+    // Drop cached rows immediately, including when a reader covers this page.
+    _entries = {};
+    _noteVisibility = const AnnotationVisibility(hideAll: true);
+    _identitiesDirty = true;
+    _books = [];
+    _notes = [];
+    _noteCount = 0;
+    _contentResults = const ContentSearchResults(0, []);
+    _coverage = null;
+    _reload();
+  }
+
   void _refreshEntries() {
     final observer = _catalogObserver;
     if (observer?.transactionActive == true) {
@@ -241,10 +246,18 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     if (observer != null && _entriesRevision == observer.entriesRevision) {
       return;
     }
+    final entries = widget.catalog.browseEntries;
     _entries = {
-      for (final entry in widget.catalog.browseEntries)
-        entry.document.id: entry,
+      for (final entry in entries)
+        if (widget.privacy?.isPrivate(entry.series.id) != true)
+          entry.document.id: entry,
     };
+    _noteVisibility = annotationVisibilityFor(
+      widget.privacy,
+      widget.catalog,
+      widget.store,
+      entries: entries,
+    );
     _entriesRevision = observer?.entriesRevision;
     _identitiesDirty = true;
   }
@@ -337,6 +350,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         };
         AnnotationQuery noteQuery({int offset = 0}) => AnnotationQuery(
           text: query,
+          visibility: _noteVisibility,
           sourceMatchDocumentIds: sourceMatches,
           offset: offset,
           limit: _pageSize,
@@ -402,6 +416,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     _debounce?.cancel();
     widget.controller.removeListener(_changed);
     widget.contentSearch?.removeListener(_contentChanged);
+    widget.privacy?.removeListener(_privacyChanged);
     _catalogObserver?.dispose();
     _scroll
       ..removeListener(_rememberPosition)
@@ -661,7 +676,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           '${hit.fingerprint.length <= 24 ? hit.fingerprint : '${hit.fingerprint.substring(0, 10)}…${hit.fingerprint.substring(hit.fingerprint.length - 10)}'}',
       detail: hit.snippet,
       onTap: _opening == null && entry != null && widget.onOpenContent != null
-          ? () => _open('content:${hit.id}', () => widget.onOpenContent!(hit))
+          ? () {
+              if (widget.privacy?.isPrivate(entry.series.id) != true) {
+                _open('content:${hit.id}', () => widget.onOpenContent!(hit));
+              }
+            }
           : null,
     );
   }
@@ -706,10 +725,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     ].join(' · '),
     editionLabels: editionLabelsForEntry(entry),
     onTap: _opening == null
-        ? () => _open(
-            'book:${entry.document.id.value}',
-            () => widget.onOpenBook(entry),
-          )
+        ? () => _open('book:${entry.document.id.value}', () async {
+            if (widget.privacy?.isPrivate(entry.series.id) != true) {
+              await widget.onOpenBook(entry);
+            }
+          })
         : null,
   );
 
@@ -736,7 +756,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
           ? note.body
           : note.tags.join('、'),
       onTap: _opening == null
-          ? () => _open('note:${note.id.value}', () => widget.onOpenNote(note))
+          ? () {
+              if (_noteVisibility.includes(note)) {
+                _open('note:${note.id.value}', () => widget.onOpenNote(note));
+              }
+            }
           : null,
     );
   }
@@ -841,26 +865,11 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
   }) => Center(
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 34, color: CNPalette.of(context).textTertiary),
-          const SizedBox(height: 16),
-          Text(
-            text,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          if (detail != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              detail,
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ],
-          if (action != null) ...[const SizedBox(height: 12), action],
-        ],
+      child: CNEmptyState(
+        icon: Icon(icon, size: 34, color: CNPalette.of(context).textTertiary),
+        title: text,
+        description: detail,
+        action: action,
       ),
     ),
   );

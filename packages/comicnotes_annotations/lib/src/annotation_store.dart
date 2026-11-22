@@ -21,6 +21,7 @@ abstract interface class AnnotationStore {
   List<String> recentTags({
     int limit = 24,
     Iterable<AnnotationKind> kinds = const [],
+    AnnotationVisibility visibility = const AnnotationVisibility(),
   });
   void save(Annotation annotation);
   void saveAll(Iterable<Annotation> annotations);
@@ -91,9 +92,10 @@ class MemoryAnnotationStore implements AnnotationStore {
   List<String> recentTags({
     int limit = 24,
     Iterable<AnnotationKind> kinds = const [],
+    AnnotationVisibility visibility = const AnnotationVisibility(),
   }) {
     if (limit < 0) throw ArgumentError.value(limit, 'limit');
-    final filter = AnnotationQuery(kinds: kinds);
+    final filter = AnnotationQuery(kinds: kinds, visibility: visibility);
     final recent = <String, DateTime>{};
     for (final note in _annotations) {
       if (!filter.matches(note)) continue;

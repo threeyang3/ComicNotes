@@ -51,6 +51,7 @@ class SettingsPage extends StatefulWidget {
     this.onNutstoreSyncNow,
     this.onAgentSettings,
     this.onLocalStorage,
+    this.onPrivacySpace,
     this.onLibraryFolders,
     this.onLightNovelModule,
     this.onFileAssociations,
@@ -73,7 +74,8 @@ class SettingsPage extends StatefulWidget {
       onNutstoreSync,
       onNutstoreSyncNow,
       onAgentSettings,
-      onLocalStorage;
+      onLocalStorage,
+      onPrivacySpace;
   final VoidCallback? onFileAssociations, onICloudDriveSync, onLibraryFolders;
   final VoidCallback? onDeepLSettings,
       onAiTranslationSettings,
@@ -109,6 +111,7 @@ class _SettingsPageState extends State<SettingsPage>
     'nutstoreSyncNow': widget.onNutstoreSyncNow,
     'agentSettings': widget.onAgentSettings,
     'localStorage': widget.onLocalStorage,
+    'privacySpace': widget.onPrivacySpace,
     'libraryFolders': widget.onLibraryFolders,
     'lightNovelModule': widget.onLightNovelModule,
     'fileAssociations': widget.onFileAssociations,
@@ -348,64 +351,6 @@ class _SettingsPageState extends State<SettingsPage>
     clearLabel: '清除设置搜索',
   );
 
-  Widget _phoneSearchField(CNPalette palette) {
-    final border = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(14),
-      borderSide: BorderSide.none,
-    );
-    return TextField(
-      key: const ValueKey('settings-search'),
-      controller: _search,
-      onChanged: (_) => setState(() {}),
-      textInputAction: TextInputAction.search,
-      decoration: InputDecoration(
-        hintText: '搜索设置',
-        hintStyle: TextStyle(color: palette.textSecondary),
-        filled: true,
-        fillColor: Color.alphaBlend(
-          palette.textPrimary.withValues(alpha: .07),
-          palette.sidebar,
-        ),
-        isDense: true,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 10,
-        ),
-        border: border,
-        enabledBorder: border,
-        focusedBorder: border.copyWith(
-          borderSide: BorderSide(color: palette.accent),
-        ),
-        prefixIconConstraints: const BoxConstraints(
-          minWidth: 44,
-          minHeight: 44,
-        ),
-        prefixIcon: Center(
-          widthFactor: 1,
-          heightFactor: 1,
-          child: CNSystemSymbol(
-            'magnifyingglass',
-            fallback: CupertinoIcons.search,
-            size: 16,
-            color: palette.textSecondary,
-          ),
-        ),
-        suffixIcon: _search.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: '清除设置搜索',
-                onPressed: () => setState(_search.clear),
-                icon: CNSystemSymbol(
-                  'xmark.circle.fill',
-                  fallback: CupertinoIcons.xmark_circle_fill,
-                  size: 17,
-                  color: palette.textSecondary,
-                ),
-              ),
-      ),
-    );
-  }
-
   void _openPhoneCategory(SettingsCategory? category) {
     FocusScope.of(context).unfocus();
     setState(() {
@@ -489,7 +434,7 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                       if (category == null) ...[
                         const SizedBox(height: 12),
-                        _phoneSearchField(palette),
+                        _searchField(),
                       ],
                       const SizedBox(height: 16),
                       if (_error case final error?)
@@ -1152,6 +1097,7 @@ class _SettingsPageState extends State<SettingsPage>
     'cloud' || 'icloud' => Icons.cloud_outlined,
     'icloud.and.arrow.up' => Icons.cloud_upload_outlined,
     'externaldrive' => Icons.storage_outlined,
+    'lock' => CupertinoIcons.lock,
     'circle.lefthalf.filled' => Icons.contrast,
     'rectangle.on.rectangle' => CupertinoIcons.rectangle_on_rectangle,
     'sidebar.left' => CupertinoIcons.sidebar_left,

@@ -1,8 +1,49 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+import '../privacy/privacy_space_controller.dart';
 import 'note_sources.dart';
+
+AnnotationVisibility annotationVisibilityFor(
+  PrivacySpaceController? privacy,
+  LibraryCatalog catalog,
+  AnnotationStore store, {
+  Iterable<LibraryEntry>? entries,
+  Iterable<Annotation>? sourceNotes,
+}) {
+  if (privacy == null) return const AnnotationVisibility();
+  if (privacy.unavailable) return const AnnotationVisibility(hideAll: true);
+  final series = privacy.hiddenSeriesIds;
+  if (series.isEmpty) return const AnnotationVisibility();
+  final hidden = (entries ?? catalog.browseEntries).where(
+    (entry) => series.contains(entry.series.id),
+  );
+  final documents = <DocumentId>{for (final entry in hidden) entry.document.id};
+  final publications = <PublicationId>{
+    for (final entry in hidden) entry.publication.id,
+  };
+  if (catalog is SqliteLibraryCatalog) {
+    for (final alias in catalog.organizationDocumentAliases().entries) {
+      final peer = DocumentId(alias.key);
+      if (documents.contains(DocumentId(alias.value)) &&
+          documents.contains(catalog.resolveDocumentAlias(peer))) {
+        documents.add(peer);
+      }
+    }
+  } else if (catalog is LibraryDocumentAliases) {
+    for (final note in sourceNotes ?? store.sourceRepresentatives()) {
+      final alias = catalog.resolveDocumentAlias(note.documentId);
+      if (documents.contains(alias)) documents.add(note.documentId);
+    }
+  }
+  return AnnotationVisibility(
+    hiddenSeries: series,
+    hiddenPublications: publications,
+    hiddenDocuments: documents,
+  );
+}
 
 /// Library entries and captured source identities used by the notes workspace.
 final class NoteWorkspaceSources {
@@ -10,19 +51,37 @@ final class NoteWorkspaceSources {
     LibraryCatalog catalog,
     AnnotationStore store, {
     required Iterable<AnnotationKind> kinds,
-  }) : _registered = {
-         for (final entry in catalog.browseEntries) entry.document.id: entry,
-       } {
+    PrivacySpaceController? privacy,
+  }) {
+    final catalogEntries = catalog.browseEntries;
+    final notes = store.sourceRepresentatives(kinds: kinds);
+    visibility = annotationVisibilityFor(
+      privacy,
+      catalog,
+      store,
+      entries: catalogEntries,
+      sourceNotes: notes,
+    );
+    _registered = {
+      for (final entry in catalogEntries)
+        if (privacy?.isPrivate(entry.series.id) != true)
+          entry.document.id: entry,
+    };
     _series = _registered.map((id, entry) => MapEntry(id, entry.series.id));
     _publications = _registered.map(
       (id, entry) => MapEntry(id, entry.publication.id),
     );
-    for (final note in store.sourceRepresentatives(kinds: kinds)) {
+    for (final note in notes) {
+      if (!visibility.includes(note)) continue;
       // A retained online document can be readable without belonging to the
       // formal collection. Resolve only documents actually referenced by notes.
       if (note.documentId.value.startsWith('opds-') &&
           !_registered.containsKey(note.documentId)) {
         final retained = catalog.browseDocument(note.documentId);
+        if (retained != null &&
+            privacy?.isPrivate(retained.series.id) == true) {
+          continue;
+        }
         if (retained != null) {
           _registered[note.documentId] = retained;
           _series[note.documentId] = retained.series.id;
@@ -50,7 +109,8 @@ final class NoteWorkspaceSources {
     entries = List.unmodifiable(ordered);
   }
 
-  final Map<DocumentId, LibraryEntry> _registered;
+  late final AnnotationVisibility visibility;
+  late final Map<DocumentId, LibraryEntry> _registered;
   final _captured = <DocumentId, LibraryEntry>{};
   late final Map<DocumentId, ValueId> _series, _publications;
   late final List<LibraryEntry> entries;

@@ -40,7 +40,7 @@ class SeriesDetailHeader extends StatelessWidget {
 
   static double actionHeight(BuildContext context) =>
       usesDesktopLibraryChrome(context)
-      ? 36
+      ? 38
       : CNTheme.usesTouchLayout(context)
       ? 44
       : 42;
@@ -93,24 +93,23 @@ class SeriesDetailHeader extends StatelessWidget {
               foregroundColor: wantToRead
                   ? palette.accent
                   : palette.textSecondary,
-              backgroundColor: mac
-                  ? (wantToRead
-                        ? palette.selected
-                        : macLibraryControlGroup(context).color)
-                  : palette.hover.withValues(alpha: .6),
+              backgroundColor: wantToRead
+                  ? palette.selected
+                  : Colors.transparent,
               minimumSize: Size(0, actionHeight(context)),
               padding: const EdgeInsets.symmetric(horizontal: 10),
               textStyle: mac ? const TextStyle(fontSize: 13) : null,
-              shape: mac ? macLibraryControlShape : const StadiumBorder(),
+              shape: const StadiumBorder(),
               splashFactory: mac ? NoSplash.splashFactory : null,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               visualDensity: VisualDensity.standard,
             ).copyWith(
+              overlayColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    states.contains(WidgetState.hovered) ? palette.hover : null,
+              ),
               side: mac
-                  ? macLibraryFocusSide(
-                      context,
-                      idle: BorderSide(color: palette.separator, width: .5),
-                    )
+                  ? macLibraryFocusSide(context, idle: BorderSide.none)
                   : null,
             ),
         child: Row(
@@ -133,7 +132,6 @@ class SeriesDetailHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
@@ -170,7 +168,6 @@ class SeriesDetailHeader extends StatelessWidget {
                     : onContinue == null
                     ? '开始阅读'
                     : '继续阅读',
-                position: position,
                 unavailable: unavailable,
               );
         final secondaryActions = [
@@ -192,40 +189,41 @@ class SeriesDetailHeader extends StatelessWidget {
               onLongPressStart: onContextMenu == null
                   ? null
                   : (details) => onContextMenu!(details.globalPosition),
-              child: Wrap(
-                spacing: 12,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: CNSpace.xxs,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text(
-                      series.title,
-                      style: TextStyle(
-                        fontSize:
-                            headlineSize ??
-                            (touch
-                                ? (compact ? 22 : 26)
-                                : (compact ? 24 : (mac ? 28 : 30))),
-                        height: 1.18,
-                        fontWeight: FontWeight.w700,
-                        color: palette.textPrimary,
+                  Wrap(
+                    spacing: CNSpace.sm,
+                    runSpacing: CNSpace.xxs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Semantics(
+                        header: true,
+                        child: Text(
+                          series.title,
+                          style: CNTypography.display.copyWith(
+                            fontSize: headlineSize ?? (compact ? 27 : 34),
+                            color: palette.textPrimary,
+                          ),
+                        ),
                       ),
-                    ),
+                      if (summary.hasPublicationStatus)
+                        PublicationStatusBadge(
+                          status: series.publicationStatus,
+                          key: const ValueKey(
+                            'series-publication-status-label',
+                          ),
+                        ),
+                    ],
                   ),
                   if (originalTitle.isNotEmpty &&
                       originalTitle != series.title.trim())
                     Text(
                       originalTitle,
-                      style: TextStyle(
-                        fontSize: compact ? 12 : 14,
+                      style: CNTypography.bodySecondary.copyWith(
                         color: palette.textSecondary,
                       ),
-                    ),
-                  if (summary.hasPublicationStatus)
-                    PublicationStatusBadge(
-                      status: series.publicationStatus,
-                      key: const ValueKey('series-publication-status-label'),
                     ),
                 ],
               ),
@@ -241,7 +239,7 @@ class SeriesDetailHeader extends StatelessWidget {
                   seriesId: summary.series.id.value,
                 ),
               ),
-            SizedBox(height: touch ? 8 : 10),
+            const SizedBox(height: CNSpace.sm),
             if (metadataSummary case final metadata?) ...[
               metadata,
               const SizedBox(height: 10),
@@ -250,7 +248,9 @@ class SeriesDetailHeader extends StatelessWidget {
               description,
               const SizedBox(height: 14),
             ],
-            if (compactActions && constraints.maxWidth >= 260)
+            if (compactActions &&
+                constraints.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(260))
               Row(
                 spacing: 8,
                 children: [
@@ -265,9 +265,30 @@ class SeriesDetailHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [?readingAction, ...secondaryActions],
               ),
-            if (readingContext case final details?) ...[
-              const SizedBox(height: 10),
-              details,
+            if (readingAction != null || readingContext != null) ...[
+              const SizedBox(height: CNSpace.xs),
+              Wrap(
+                spacing: CNSpace.sm,
+                runSpacing: CNSpace.xxs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (readingAction != null)
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: reading,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: Text(
+                          position,
+                          style: CNTypography.caption.copyWith(
+                            color: palette.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ?readingContext,
+                ],
+              ),
             ],
           ],
         );
@@ -280,12 +301,11 @@ class _SeriesReadingAction extends StatelessWidget {
   const _SeriesReadingAction({
     required this.onPressed,
     required this.label,
-    required this.position,
     required this.unavailable,
   });
 
   final VoidCallback onPressed;
-  final String label, position;
+  final String label;
   final bool unavailable;
 
   @override
@@ -297,11 +317,9 @@ class _SeriesReadingAction extends StatelessWidget {
         Size(0, SeriesDetailHeader.actionHeight(context)),
       ),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        EdgeInsets.symmetric(horizontal: CNSpace.md, vertical: 8),
       ),
-      shape: WidgetStatePropertyAll(
-        mac ? macLibraryControlShape : const StadiumBorder(),
-      ),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
       side: mac
           ? macLibraryFocusSide(
               context,
@@ -318,49 +336,20 @@ class _SeriesReadingAction extends StatelessWidget {
       tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       visualDensity: VisualDensity.standard,
     );
-    final color = unavailable
-        ? CNPalette.of(context).textSecondary
-        : Theme.of(context).colorScheme.onPrimary.withValues(alpha: .85);
     final content = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(
-          mac
-              ? (unavailable ? CupertinoIcons.info_circle : CupertinoIcons.book)
-              : (unavailable ? Icons.info_outline : Icons.menu_book_rounded),
+          unavailable ? CupertinoIcons.info_circle : CupertinoIcons.book,
           size: 17,
         ),
-        const SizedBox(width: 7),
+        const SizedBox(width: CNSpace.xs),
         Flexible(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontWeight: FontWeight.w600,
-                  height: 1.2,
-                ),
-              ),
-              Tooltip(
-                message: position,
-                excludeFromSemantics: true,
-                child: Text(
-                  position,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11,
-                    height: 1.2,
-                    fontWeight: FontWeight.w400,
-                    color: color,
-                  ),
-                ),
-              ),
-            ],
+          child: Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ),
       ],
@@ -466,8 +455,7 @@ class SeriesDetailCoverRail extends StatelessWidget {
             width: coverWidth,
             child: Stack(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
+                CNDetailArtwork(
                   child: ComicCover(
                     title: series.title,
                     seriesCover: seriesArtworkUri(summary),

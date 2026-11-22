@@ -184,7 +184,7 @@ extension _AgentWorkflows on AgentLibraryService {
 
   LibraryEntry _document(_Json args) {
     final id = DocumentId(_requiredText(args, 'documentId', max: 256));
-    return catalog.browseDocument(id) ?? (throw _missing('document'));
+    return _publicDocument(id) ?? (throw _missing('document'));
   }
 
   _Json _listShelves(_Json args) {
@@ -330,7 +330,25 @@ extension _AgentWorkflows on AgentLibraryService {
     return _getPersonalReview(args);
   }
 
+  void _requirePublicWork(String kind, String id) {
+    final scope = privacy;
+    if (scope == null ||
+        (!scope.unavailable && scope.hiddenSeriesIds.isEmpty)) {
+      return;
+    }
+    final seriesId = kind == 'series'
+        ? id
+        : database.select('SELECT series_id FROM publications WHERE id=?', [
+                id,
+              ]).firstOrNull?['series_id']
+              as String?;
+    if (seriesId == null || !_seriesIsPublic(SeriesId(seriesId))) {
+      throw _missing(kind);
+    }
+  }
+
   void _requireWork(String kind, String id) {
+    _requirePublicWork(kind, id);
     final table = kind == 'series' ? 'series' : 'publications';
     if (database.select('SELECT 1 FROM $table WHERE id=?', [id]).isEmpty) {
       throw _missing(kind);
@@ -631,20 +649,30 @@ extension _AgentWorkflows on AgentLibraryService {
   _Json _downloads(_Json args) {
     _checkLibrary(args);
     final (offset, limit) = _page(args);
-    final items = downloadQueue.items;
+    final allItems = downloadQueue.items;
+    final scope = privacy;
+    final protect =
+        scope != null &&
+        (scope.unavailable || scope.hiddenSeriesIds.isNotEmpty);
+    final items = protect
+        ? allItems
+              .where((item) => _publicDocument(item.documentId) != null)
+              .toList()
+        : allItems;
+    final includeQueueState = items.length == allItems.length;
     return {
       'libraryId': _libraryId,
-      'running': downloadQueue.running,
-      'problem': downloadQueue.problem,
-      'blockedByReading': downloadQueue.blockedByReading,
-      'blockedByAccounts': downloadQueue.blockedByAccounts,
+      'running': includeQueueState && downloadQueue.running,
+      'problem': includeQueueState ? downloadQueue.problem : null,
+      'blockedByReading': includeQueueState && downloadQueue.blockedByReading,
+      'blockedByAccounts': includeQueueState && downloadQueue.blockedByAccounts,
       'items': [
-        for (final item in items.skip(offset).take(limit))
+        for (final (index, item) in items.skip(offset).take(limit).indexed)
           {
             'documentId': item.documentId.value,
             'sourceId': item.sourceId?.value,
             'replicaId': item.sourceReplicaId?.value,
-            'position': item.position,
+            'position': includeQueueState ? item.position : offset + index,
             'state': item.state.name,
             'reason': item.reason,
           },

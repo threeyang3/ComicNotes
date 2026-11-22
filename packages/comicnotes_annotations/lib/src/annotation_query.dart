@@ -8,6 +8,27 @@ enum AnnotationSort { updatedAt, createdAt, readingOrder }
 
 enum AnnotationDeletion { active, deleted, all }
 
+/// The library identities to omit from public annotation queries.
+class AnnotationVisibility {
+  const AnnotationVisibility({
+    this.hiddenSeries = const {},
+    this.hiddenPublications = const {},
+    this.hiddenDocuments = const {},
+    this.hideAll = false,
+  });
+
+  final Set<SeriesId> hiddenSeries;
+  final Set<PublicationId> hiddenPublications;
+  final Set<DocumentId> hiddenDocuments;
+  final bool hideAll;
+
+  bool includes(Annotation note) =>
+      !hideAll &&
+      !hiddenDocuments.contains(note.documentId) &&
+      !hiddenPublications.contains(note.publicationId) &&
+      !hiddenSeries.contains(note.source?.seriesId);
+}
+
 /// A store-level workspace query. An empty document/annotation selection matches
 /// nothing; null means unrestricted. Source title matches are resolved by the
 /// catalog and OR-ed with body/tag text matches before pagination.
@@ -18,6 +39,7 @@ class AnnotationQuery {
     this.pageId,
     this.deletion = AnnotationDeletion.active,
     this.reviewStatus,
+    this.visibility = const AnnotationVisibility(),
     Iterable<AnnotationKind> kinds = const [],
     Iterable<String> tags = const [],
     this.tagMatch = AnnotationTagMatch.all,
@@ -46,6 +68,7 @@ class AnnotationQuery {
   final PageId? pageId;
   final AnnotationDeletion deletion;
   final AnnotationReviewStatus? reviewStatus;
+  final AnnotationVisibility visibility;
   final Set<AnnotationKind> kinds;
   final Set<String> tags;
   final AnnotationTagMatch tagMatch;
@@ -56,6 +79,7 @@ class AnnotationQuery {
   final int offset, limit;
 
   bool matches(Annotation note) {
+    if (!visibility.includes(note)) return false;
     if (deletion == AnnotationDeletion.active && note.deletedAt != null) {
       return false;
     }

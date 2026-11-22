@@ -282,8 +282,13 @@ class _ObservedStore extends ReadingStatisticsStore {
   int dayQueries = 0;
 
   @override
-  List<ReadingVolumeTime> volumesForDay(DateTime day, {String? seriesId}) {
+  List<ReadingVolumeTime> volumesForDay(
+    DateTime day, {
+    String? seriesId,
+    ReadingStatisticsVisibility visibility =
+        const ReadingStatisticsVisibility(),
+  }) {
     dayQueries++;
-    return super.volumesForDay(day, seriesId: seriesId);
+    return super.volumesForDay(day, seriesId: seriesId, visibility: visibility);
   }
 }

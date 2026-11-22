@@ -121,7 +121,7 @@ VoidCallback? bookFileLocationsAction(
           ),
         ),
         actions: [
-          TextButton(
+          FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('完成'),
           ),
@@ -201,7 +201,7 @@ Future<void> showBookMetadata(
             onPressed: () => Navigator.pop(context, true),
             child: const Text('编辑章节与资料…'),
           ),
-        TextButton(
+        FilledButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('完成'),
         ),
@@ -647,6 +647,9 @@ class _BookIdentity extends StatelessWidget {
     final secondary = CNTypography.bodySecondary.copyWith(
       color: palette.textSecondary,
     );
+    final volumeStyle = CNTypography.headline.copyWith(
+      color: palette.textPrimary,
+    );
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxWidth < 320;
@@ -683,7 +686,12 @@ class _BookIdentity extends StatelessWidget {
                         (compact ? CNTypography.title : CNTypography.titleLarge)
                             .copyWith(color: palette.textPrimary),
                   ),
-                  for (final line in [?volumeTitle, ?original, ?author])
+                  if (volumeTitle case final title?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: CNSpace.xxs),
+                      child: SelectableText(title, style: volumeStyle),
+                    ),
+                  for (final line in [?original, ?author])
                     Padding(
                       padding: const EdgeInsets.only(top: CNSpace.xxs),
                       child: SelectableText(line, style: secondary),
@@ -696,21 +704,14 @@ class _BookIdentity extends StatelessWidget {
                         runSpacing: 4,
                         children: [
                           for (final badge in badges)
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: palette.sidebar,
-                                borderRadius: CNRadius.card,
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: CNSpace.xxs,
                               ),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: CNSpace.xs,
-                                  vertical: CNSpace.xxs,
-                                ),
-                                child: Text(
-                                  badge,
-                                  style: CNTypography.label.copyWith(
-                                    color: palette.textPrimary,
-                                  ),
+                              child: Text(
+                                badge,
+                                style: CNTypography.label.copyWith(
+                                  color: palette.textSecondary,
                                 ),
                               ),
                             ),
@@ -737,46 +738,57 @@ class _MetadataSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final values = section.values;
-    final wideValues = section.wideValues;
+    final fields = [...section.values, ...section.wideValues];
     final body = section.body;
-    if (values.isEmpty &&
-        wideValues.isEmpty &&
-        body == null &&
-        footer == null) {
+    if (fields.isEmpty && body == null && footer == null) {
       return const SizedBox.shrink();
     }
     final palette = CNPalette.of(context);
-    final valueStyle = CNTypography.bodySecondary.copyWith(
-      color: palette.textPrimary,
+    final labelStyle = CNTypography.bodySecondary.copyWith(
+      color: palette.textSecondary,
     );
-    Widget field(String label, String value) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: CNTypography.label.copyWith(color: palette.textSecondary),
-        ),
-        const SizedBox(height: 2),
-        SelectableText(value, style: valueStyle),
-      ],
+    final valueStyle = CNTypography.body.copyWith(color: palette.textPrimary);
+    final separator = Divider(
+      height: 1,
+      thickness: .6,
+      color: palette.separator,
     );
-    final grid = LayoutBuilder(
+    final rows = LayoutBuilder(
       builder: (context, constraints) {
-        final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-        final count = (constraints.maxWidth / (152 * scale)).floor().clamp(
-          1,
-          3,
-        );
-        final width = (constraints.maxWidth - CNSpace.md * (count - 1)) / count;
-        return Wrap(
-          spacing: CNSpace.md,
-          runSpacing: CNSpace.sm,
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final aligned = constraints.maxWidth >= 300 * math.max(1.0, scale);
+        final labelWidth = math.min(132 * scale, constraints.maxWidth * .34);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final (label, value) in values)
-              SizedBox(width: width, child: field(label, value)),
-            for (final (label, value) in wideValues)
-              SizedBox(width: constraints.maxWidth, child: field(label, value)),
+            for (final (index, (label, value)) in fields.indexed) ...[
+              if (index > 0) separator,
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: aligned
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: CNSpace.md,
+                        children: [
+                          SizedBox(
+                            width: labelWidth,
+                            child: Text(label, style: labelStyle),
+                          ),
+                          Expanded(
+                            child: SelectableText(value, style: valueStyle),
+                          ),
+                        ],
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(label, style: labelStyle),
+                          SelectableText(value, style: valueStyle),
+                        ],
+                      ),
+              ),
+            ],
           ],
         );
       },
@@ -789,16 +801,20 @@ class _MetadataSection extends StatelessWidget {
       ),
     );
     return Padding(
-      padding: const EdgeInsets.only(top: CNSpace.lg),
+      padding: const EdgeInsets.only(top: CNSpace.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Divider(height: 1, color: palette.separator),
+          separator,
           const SizedBox(height: CNSpace.sm),
           heading,
-          const SizedBox(height: CNSpace.sm),
-          if (values.isNotEmpty || wideValues.isNotEmpty) grid,
-          if (body != null) SelectableText(body, style: valueStyle),
+          if (fields.isNotEmpty) ...[const SizedBox(height: CNSpace.xxs), rows],
+          if (body != null)
+            Padding(
+              padding: const EdgeInsets.only(top: CNSpace.xs),
+              child: SelectableText(body, style: valueStyle),
+            ),
+          if (fields.isNotEmpty && footer != null) separator,
           ?footer,
         ],
       ),
@@ -815,6 +831,14 @@ class _BookPaths extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final actionStyle = CNTheme.usesTouchLayout(context)
+        ? IconButton.styleFrom(
+            foregroundColor: palette.textSecondary,
+            minimumSize: const Size.square(44),
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.standard,
+          )
+        : CNCompactWindowToolbar.buttonStyle(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -849,6 +873,7 @@ class _BookPaths extends StatelessWidget {
                     p.isAbsolute(path.path))
                   IconButton(
                     tooltip: '在文件资源管理器中打开位置',
+                    style: actionStyle,
                     icon: const Icon(CupertinoIcons.folder_open, size: 17),
                     onPressed: () async {
                       final opened =
@@ -866,6 +891,7 @@ class _BookPaths extends StatelessWidget {
                   ),
                 IconButton(
                   tooltip: '复制路径',
+                  style: actionStyle,
                   onPressed: () =>
                       Clipboard.setData(ClipboardData(text: path.path)),
                   icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),

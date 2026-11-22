@@ -382,6 +382,7 @@ void main() {
       final selected = editions.last;
       await tester.pumpWidget(
         MaterialApp(
+          theme: CNTheme.light(),
           home: Scaffold(
             body: SizedBox(
               width: 240,
@@ -395,10 +396,26 @@ void main() {
           ),
         ),
       );
-      await _tap(
-        tester,
-        find.byKey(const ValueKey('series-reading-edition-menu')),
+      final trigger = find.byKey(const ValueKey('series-reading-edition-menu'));
+      expect(find.byTooltip('切换阅读版本'), findsOneWidget);
+      expect(
+        find.descendant(of: trigger, matching: find.byType(Text)),
+        findsNothing,
       );
+      expect(
+        find.descendant(of: trigger, matching: find.byType(Icon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: trigger,
+          matching: find.byIcon(CupertinoIcons.doc_on_doc),
+        ),
+        findsOneWidget,
+      );
+      await _tap(tester, trigger);
+      expect(find.text('${selected.label} · 1 个文件'), findsOneWidget);
+      expect(find.text('自动选择（优先台版）'), findsOneWidget);
       final items = tester.widgetList<CNCheckedMenuItem<String>>(
         find.byType(CNCheckedMenuItem<String>),
       );

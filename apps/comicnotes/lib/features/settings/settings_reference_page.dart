@@ -25,21 +25,16 @@ class SettingsSearchField extends StatelessWidget {
     controller: controller,
     onChanged: onChanged,
     textInputAction: TextInputAction.search,
-    decoration: InputDecoration(
-      hintText: hint,
-      prefixIcon: const Icon(Icons.search, size: 19),
-      isDense: true,
-      border: const OutlineInputBorder(borderRadius: CNRadius.control),
-      suffixIcon: controller.text.isEmpty
+    decoration: cnSearchDecoration(
+      context,
+      hint: hint,
+      clearLabel: clearLabel,
+      onClear: controller.text.isEmpty
           ? null
-          : IconButton(
-              tooltip: clearLabel,
-              icon: const Icon(Icons.close),
-              onPressed: () {
-                controller.clear();
-                onChanged('');
-              },
-            ),
+          : () {
+              controller.clear();
+              onChanged('');
+            },
     ),
   );
 }

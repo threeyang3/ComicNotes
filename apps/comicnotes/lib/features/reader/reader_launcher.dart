@@ -15,6 +15,8 @@ import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import '../notes/note_export_service.dart';
 import '../notes/note_capture_prompt.dart';
 import '../notes/note_sources.dart';
+import '../notes/note_workspace_sources.dart';
+import '../privacy/privacy_space_controller.dart';
 
 import 'dart:async';
 import 'dart:io';
@@ -71,6 +73,7 @@ class ReaderLauncher {
     this.readingStatistics,
     this.lightNovels,
     this.contentSearch,
+    this.privacy,
     this.iPhone = false,
   }) : _isTemporary = false;
 
@@ -88,6 +91,7 @@ class ReaderLauncher {
        readingStatistics = null,
        lightNovels = null,
        contentSearch = null,
+       privacy = null,
        _isTemporary = true;
 
   final bool _isTemporary;
@@ -98,6 +102,7 @@ class ReaderLauncher {
   final ReadingStatisticsStore? readingStatistics;
   final LightNovelStore? lightNovels;
   final ContentSearchStore? contentSearch;
+  final PrivacySpaceController? privacy;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -263,11 +268,12 @@ class ReaderLauncher {
       targetPageIndex == null ||
           (!fromStart && targetAnnotation == null && targetPageId == null),
     );
+    final entry = _entry(id);
     bool active() =>
         context.mounted &&
         !(openingCancellation?.token.isCancelled ?? false) &&
-        (isCurrent?.call() ?? true);
-    final entry = _entry(id);
+        (isCurrent?.call() ?? true) &&
+        (entry == null || privacy?.canOpen(entry.series.id) != false);
     if (entry == null) {
       if (active() && targetTextAnchor != null) {
         _message(context, '原书已不在当前资料库中，收藏的文字和笔记仍然保留。');
@@ -773,7 +779,12 @@ class ReaderLauncher {
     }
   }
 
-  LibraryEntry? _entry(DocumentId id) => catalog.browseDocument(id);
+  LibraryEntry? _entry(DocumentId id) {
+    final entry = catalog.browseDocument(id);
+    return entry != null && privacy?.canOpen(entry.series.id) != false
+        ? entry
+        : null;
+  }
 
   List<LibraryEntry> _seriesEntries(SeriesId seriesId) {
     final library = catalog;
@@ -1793,7 +1804,13 @@ class ReaderLauncher {
                   onSave: saveAnnotation,
                   onCancel: onCancel,
                   onSaved: onSaved,
-                  recentTags: annotationStore.recentTags(),
+                  recentTags: annotationStore.recentTags(
+                    visibility: annotationVisibilityFor(
+                      privacy,
+                      catalog,
+                      annotationStore,
+                    ),
+                  ),
                   source: [
                     entry.series.title,
                     entry.publication.title,
