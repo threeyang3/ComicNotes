@@ -223,7 +223,13 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                   child: _loading
                       ? const Center(child: CircularProgressIndicator())
                       : image == null || _loadError != null
-                      ? const Center(child: Icon(Icons.broken_image_outlined))
+                      ? const Center(
+                          child: CNSystemSymbol(
+                            'photo',
+                            fallback: CupertinoIcons.photo,
+                            size: 24,
+                          ),
+                        )
                       : CoverCropPreview(
                           image: image,
                           crop: _crop,
@@ -299,8 +305,12 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                     onPressed: !ready
                         ? null
                         : () => setState(() => _showOriginal = !_showOriginal),
-                    icon: Icon(
-                      _showOriginal ? Icons.crop : Icons.image_outlined,
+                    icon: CNSystemSymbol(
+                      _showOriginal ? 'crop' : 'photo',
+                      fallback: _showOriginal
+                          ? CupertinoIcons.crop
+                          : CupertinoIcons.photo,
+                      size: 16,
                     ),
                     label: Text(_showOriginal ? '返回选区' : '查看原图'),
                   ),
@@ -309,7 +319,11 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                     onPressed: !ready
                         ? null
                         : () => setState(() => _resetSelection(image)),
-                    icon: const Icon(Icons.restart_alt),
+                    icon: const CNSystemSymbol(
+                      'arrow.counterclockwise',
+                      fallback: CupertinoIcons.refresh,
+                      size: 16,
+                    ),
                     label: const Text('重置选区'),
                   ),
                 ],
@@ -337,7 +351,11 @@ class _CoverCropDialogState extends State<CoverCropDialog> {
                     dimension: 16,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
-                : const Icon(Icons.check),
+                : const CNSystemSymbol(
+                    'checkmark',
+                    fallback: CupertinoIcons.checkmark,
+                    size: 16,
+                  ),
             label: Text(
               _saving
                   ? '正在保存…'

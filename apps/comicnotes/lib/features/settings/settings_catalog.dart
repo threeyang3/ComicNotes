@@ -70,10 +70,12 @@ Map<String, String> _skinPreviewMessage(CNSkin skin) {
     'lightSidebar': hex(light.sidebar),
     'lightPanel': hex(light.surfaceElevated),
     'lightAccent': hex(light.accent),
+    'lightSelected': hex(light.selected),
     'darkCanvas': hex(dark.canvas),
     'darkSidebar': hex(dark.sidebar),
     'darkPanel': hex(dark.surfaceElevated),
     'darkAccent': hex(dark.accent),
+    'darkSelected': hex(dark.selected),
   };
 }
 
@@ -164,6 +166,11 @@ final settingsSections = <SettingsSection>[
           'graphite': '石墨',
           'lagoon': '青瓷',
           'persimmon': '柿红',
+          'indigo': '群青',
+          'matcha': '抹茶',
+          'amber': '琥珀',
+          'sakura': '樱雪',
+          'ocean': '星海',
         },
       ),
       SettingsItem(
@@ -326,12 +333,8 @@ final settingsSections = <SettingsSection>[
         'rectangle.grid.1x2',
         SettingsControl.choice,
         options: {
-          'adaptive': '双列卡片',
-          'comfortable': '单列卡片',
-          'compact': '紧凑列表',
-          'gallerySmall': '画廊 · 小封面',
-          'galleryMedium': '画廊 · 中封面',
-          'galleryLarge': '画廊 · 大封面',
+          for (final layout in SeriesVolumeLayout.values)
+            layout.name: layout.label,
         },
         detail: '用于经典详情及「卷册与资源」；阅读首页的卷册封面尺寸单独保存。',
       ),
@@ -367,7 +370,7 @@ final settingsSections = <SettingsSection>[
         detail: '位置用于经典详情；沉浸详情的资源概览集中在「卷册与资源」。',
       ),
     ],
-    description: '按卷号排序时，同卷的相邻版本尽量放在同一页；双列卡片在窄窗口自动变为单列。',
+    description: '「卷册与资源」的自适应卡片随可用宽度显示一至四列。按卷号排序时，同卷的相邻版本尽量放在同一页。',
   ),
   SettingsSection('about', SettingsCategory.general, '关于', [
     SettingsItem(

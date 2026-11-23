@@ -77,11 +77,30 @@ void main() {
       'custom',
     ]);
     expect(matching(combination), ['color']);
+    final inverse = combination.inverted();
+    expect(inverse, isNot(combination));
+    expect(inverse.inverted(), combination);
+    expect(matching(inverse), [
+      'taiwan',
+      'japan',
+      'legacy',
+      'cleared',
+      'unknown',
+      'custom',
+    ]);
     expect(matching(SeriesEditionFilter.byTags(['4K'])), ['legacy']);
     expect(matching(const SeriesEditionFilter.untagged()), [
       'cleared',
       'unknown',
     ]);
+    expect(matching(const SeriesEditionFilter.untagged().inverted()), [
+      'taiwan',
+      'japan',
+      'color',
+      'legacy',
+      'custom',
+    ]);
+    expect(const SeriesEditionFilter.all().inverted().isAll, isTrue);
 
     final selected = SeriesEditionFilter.byTags(['港版', '4K']);
     final missing = seriesEditionOptions(
@@ -101,6 +120,75 @@ void main() {
       isEmpty,
     );
   });
+
+  testWidgets(
+    'resource filter inverts the applied combination and restores it',
+    (tester) async {
+      final catalog = MemoryLibraryCatalog([
+        _entry('taiwan', 1, edition: '台版'),
+        _entry('color', 2, edition: '台版 · 彩版'),
+        _entry('japan', 3, edition: '日版'),
+        _entry('unknown', 4),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      await _open(tester, catalog, preferences: preferences);
+      await tester.tap(
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(const ValueKey('series-edition-invert'));
+      final condition = SeriesEditionFilter.byTags(['台版', '彩版']);
+      expect(toggle, findsNothing);
+      await _openFilter(tester);
+      await tester.tap(_tagOption('台版'));
+      await tester.pumpAndSettle();
+      await tester.tap(_tagOption('彩版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(_row('color'), findsOneWidget);
+      expect(_row('taiwan'), findsNothing);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey(condition.inverted())), findsOneWidget);
+      expect(_row('color'), findsNothing);
+      for (final id in ['taiwan', 'japan', 'unknown']) {
+        expect(_row(id), findsOneWidget);
+      }
+
+      await _openFilter(tester);
+      final inverseOption = find.byKey(
+        const ValueKey('series-edition-draft-invert'),
+      );
+      expect(tester.widget<CheckboxListTile>(inverseOption).value, isTrue);
+      await tester.tap(find.text('应用'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey(condition.inverted())), findsOneWidget);
+
+      await tester.tap(find.byTooltip('多选'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全选筛选结果'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 3 项'), findsOneWidget);
+      await tester.tap(find.text('反选'));
+      await tester.pumpAndSettle();
+      expect(find.text('已选 0 项'), findsOneWidget);
+
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.byKey(ValueKey(condition)), findsOneWidget);
+      expect(_row('color'), findsOneWidget);
+      expect(_row('unknown'), findsNothing);
+      expect(find.byTooltip('退出多选'), findsNothing);
+      expect(catalog.entries, hasLength(4));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('version selector matches the icon-only volume tools', (
     tester,

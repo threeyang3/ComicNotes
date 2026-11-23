@@ -193,7 +193,12 @@ void main() {
         expect(tester.takeException(), isNull);
         await _tap(tester, _key('media-toggle-filters'));
         expect(_key('media-tag-冒险'), findsNothing);
-        expect(find.text('筛选（2）'), findsOneWidget);
+        final filter = find.byTooltip('筛选（2）');
+        expect(filter.hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(of: filter, matching: find.text('2')),
+          findsOneWidget,
+        );
         expect(state.expanded, isFalse);
         expect(tester.takeException(), isNull);
       },

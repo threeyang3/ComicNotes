@@ -385,108 +385,146 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     final palette = CNPalette.of(context);
     final secondary = TextStyle(fontSize: 13, color: palette.textSecondary);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  volumeDisplayName(entry, includeVolumeTitle: true),
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
+      padding: const EdgeInsets.only(bottom: 10),
+      child: CNSurfaceCard(
+        padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    volumeDisplayName(entry, includeVolumeTitle: true),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              if (variants.length > 1)
-                CNPopupMenuButton<LibraryEntry>(
-                  tooltip: '选择目录文件',
-                  initialValue: entry,
-                  onSelected: (selected) {
-                    if (selected.document.id == id) return;
-                    setState(() => _files[index] = selected);
-                    _load();
-                  },
-                  itemBuilder: (_) => [
-                    for (final variant in variants)
-                      CNCheckedMenuItem(
-                        value: variant,
-                        checked: variant.document.id == id,
-                        child: Text(readerVolumeDetails(variant)),
+                if (variants.length > 1)
+                  CNPopupMenuButton<LibraryEntry>(
+                    tooltip: '选择目录文件',
+                    initialValue: entry,
+                    onSelected: (selected) {
+                      if (selected.document.id == id) return;
+                      setState(() => _files[index] = selected);
+                      _load();
+                    },
+                    itemBuilder: (_) => [
+                      for (final variant in variants)
+                        CNCheckedMenuItem(
+                          value: variant,
+                          checked: variant.document.id == id,
+                          child: Text(readerVolumeDetails(variant)),
+                        ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
                       ),
-                  ],
+                      decoration: BoxDecoration(
+                        color: palette.surfaceElevated,
+                        border: Border.all(
+                          color: palette.separator.withValues(alpha: .6),
+                          width: .5,
+                        ),
+                        borderRadius: CNRadius.control,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 4,
+                        children: [
+                          CNSystemSymbol(
+                            'doc.on.doc',
+                            fallback: CupertinoIcons.doc_on_doc,
+                            size: 13,
+                            color: palette.textSecondary,
+                          ),
+                          Icon(
+                            CupertinoIcons.chevron_down,
+                            size: 10,
+                            color: palette.textSecondary,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            Divider(
+              height: 14,
+              thickness: .5,
+              color: palette.separator.withValues(alpha: .55),
+            ),
+            if (chapters != null && chapters.isNotEmpty)
+              for (final chapter in chapters)
+                InkWell(
+                  borderRadius: CNRadius.control,
+                  onTap: () {
+                    if (ModalRoute.of(context)?.isCurrent != true) return;
+                    _request?.cancel();
+                    Navigator.of(
+                      context,
+                    ).pop((entry: entry, pageIndex: chapter.pageIndex));
+                  },
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
-                      vertical: 8,
+                      vertical: 6,
                     ),
-                    child: Text('目录文件 ▾', style: secondary),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text(chapter.title)),
+                        const SizedBox(width: 12),
+                        Semantics(
+                          label: '第 ${chapter.pageIndex + 1} 页',
+                          excludeSemantics: true,
+                          child: Text(
+                            'P.${chapter.pageIndex + 1}',
+                            style: secondary,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(
+                          CupertinoIcons.chevron_right,
+                          size: 12,
+                          color: palette.textTertiary,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-            ],
-          ),
-          Divider(height: 12, color: palette.separator),
-          if (chapters != null && chapters.isNotEmpty)
-            for (final chapter in chapters)
-              InkWell(
-                borderRadius: CNRadius.control,
-                onTap: () {
-                  if (ModalRoute.of(context)?.isCurrent != true) return;
-                  _request?.cancel();
-                  Navigator.of(
-                    context,
-                  ).pop((entry: entry, pageIndex: chapter.pageIndex));
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 6,
+                )
+            else if (_errors[id] case final error?)
+              Row(
+                children: [
+                  Expanded(child: Text(error, style: secondary)),
+                  TextButton(
+                    onPressed: () {
+                      _errors.remove(id);
+                      _load();
+                    },
+                    child: const Text('重试'),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(child: Text(chapter.title)),
-                      const SizedBox(width: 12),
-                      Text('第 ${chapter.pageIndex + 1} 页', style: secondary),
-                      const SizedBox(width: 8),
-                      Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 12,
-                        color: palette.textSecondary,
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               )
-          else if (_errors[id] case final error?)
-            Row(
-              children: [
-                Expanded(child: Text(error, style: secondary)),
-                TextButton(
-                  onPressed: () {
-                    _errors.remove(id);
-                    _load();
-                  },
-                  child: const Text('重试'),
+            else
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  chapters != null
+                      ? '此卷没有章节目录'
+                      : !supportsSeriesChapters(entry)
+                      ? '此文件格式暂不支持目录预览'
+                      : _loading == id
+                      ? '正在读取目录…'
+                      : '等待读取目录',
+                  style: secondary,
                 ),
-              ],
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Text(
-                chapters != null
-                    ? '此卷没有章节目录'
-                    : !supportsSeriesChapters(entry)
-                    ? '此文件格式暂不支持目录预览'
-                    : _loading == id
-                    ? '正在读取目录…'
-                    : '等待读取目录',
-                style: secondary,
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

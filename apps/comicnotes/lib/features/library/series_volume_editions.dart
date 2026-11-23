@@ -18,31 +18,49 @@ class SeriesEditionFilter {
         Set.unmodifiable(tags.toSet().toList()..sort()),
         isUntagged: false,
       );
-  const SeriesEditionFilter._(this.tags, {required this.isUntagged});
+  const SeriesEditionFilter._(
+    this.tags, {
+    required this.isUntagged,
+    this.isInverted = false,
+  });
 
   final Set<String> tags;
   final bool isUntagged;
+  final bool isInverted;
   bool get isAll => !isUntagged && tags.isEmpty;
-  String get label => isUntagged
-      ? '未标注'
-      : isAll
-      ? '全部版本'
-      : tags.join(' · ');
+  String get label {
+    if (isAll) return '全部版本';
+    final condition = isUntagged ? '未标注' : tags.join(' · ');
+    return isInverted ? '排除 $condition' : condition;
+  }
+
+  SeriesEditionFilter inverted() => isAll
+      ? this
+      : SeriesEditionFilter._(
+          tags,
+          isUntagged: isUntagged,
+          isInverted: !isInverted,
+        );
 
   bool matches(LibraryEntry entry) {
     if (isAll) return true;
     final labels = editionLabelsForEntry(entry);
-    return isUntagged ? labels.isEmpty : tags.every(labels.contains);
+    final matchesCondition = isUntagged
+        ? labels.isEmpty
+        : tags.every(labels.contains);
+    return matchesCondition != isInverted;
   }
 
   @override
   bool operator ==(Object other) =>
       other is SeriesEditionFilter &&
       other.isUntagged == isUntagged &&
+      other.isInverted == isInverted &&
       setEquals(other.tags, tags);
 
   @override
-  int get hashCode => Object.hash(isUntagged, Object.hashAllUnordered(tags));
+  int get hashCode =>
+      Object.hash(isUntagged, isInverted, Object.hashAllUnordered(tags));
 }
 
 class SeriesEditionOption {
@@ -105,6 +123,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   Future<void> _choose(BuildContext context) async {
     final tags = selected.tags.toSet();
     var untagged = selected.isUntagged;
+    var inverted = selected.isInverted;
     final result = await showDialog<SeriesEditionFilter>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -117,7 +136,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text('同时勾选多个标签时，只显示符合全部标签的卷册。'),
+                const Text('多选标签时按全部标签匹配，反选会显示其余卷册。'),
                 const SizedBox(height: 8),
                 if (options.isEmpty) const Text('暂无版本标签。'),
                 for (final option in options)
@@ -152,8 +171,20 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                         untagged = checked == true;
                         if (untagged) tags.clear();
                       }
+                      if (tags.isEmpty && !untagged) inverted = false;
                     }),
                   ),
+                CheckboxListTile(
+                  key: const ValueKey('series-edition-draft-invert'),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('排除匹配的卷册'),
+                  value: inverted,
+                  onChanged: tags.isEmpty && !untagged
+                      ? null
+                      : (checked) => update(() => inverted = checked == true),
+                ),
               ],
             ),
           ),
@@ -164,6 +195,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
                   : () => update(() {
                       tags.clear();
                       untagged = false;
+                      inverted = false;
                     }),
               child: const Text('清除筛选'),
             ),
@@ -172,12 +204,12 @@ class SeriesEditionFilterMenu extends StatelessWidget {
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(
-                context,
-                untagged
+              onPressed: () {
+                final filter = untagged
                     ? const SeriesEditionFilter.untagged()
-                    : SeriesEditionFilter.byTags(tags),
-              ),
+                    : SeriesEditionFilter.byTags(tags);
+                Navigator.pop(context, inverted ? filter.inverted() : filter);
+              },
               child: const Text('应用'),
             ),
           ],

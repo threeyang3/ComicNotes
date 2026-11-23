@@ -3,7 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:comicnotes_core/comicnotes_core.dart';
-
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -311,7 +311,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                         unawaited(_loadPage());
                       }
                     : null,
-                icon: const Icon(Icons.chevron_left),
+                icon: const CNSystemSymbol(
+                  'chevron.left',
+                  fallback: CupertinoIcons.chevron_left,
+                  size: 16,
+                ),
               ),
               Text('第 ${_page + 1} / ${widget.session.document.pageCount} 页'),
               IconButton(
@@ -325,9 +329,13 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                         unawaited(_loadPage());
                       }
                     : null,
-                icon: const Icon(Icons.chevron_right),
+                icon: const CNSystemSymbol(
+                  'chevron.right',
+                  fallback: CupertinoIcons.chevron_right,
+                  size: 16,
+                ),
               ),
-              DropdownButton<String>(
+              CNDropdownButton<String>(
                 value: _language,
                 hint: const Text('请选择识别语言'),
                 items: [
@@ -343,7 +351,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
               ),
               IconButton(
                 tooltip: '顺时针旋转',
-                icon: const Icon(Icons.rotate_right),
+                icon: const CNSystemSymbol(
+                  'rotate.right',
+                  fallback: CupertinoIcons.rotate_right,
+                  size: 17,
+                ),
                 onPressed: _recognizing
                     ? null
                     : () => setState(() {
@@ -369,7 +381,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                         _recognizing
                     ? null
                     : _recognize,
-                icon: const Icon(Icons.document_scanner_outlined),
+                icon: const CNSystemSymbol(
+                  'doc.text.viewfinder',
+                  fallback: CupertinoIcons.viewfinder,
+                  size: 16,
+                ),
                 label: const Text('识别选区'),
               ),
               if (_recognizing)
@@ -442,7 +458,11 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                                   : () => Clipboard.setData(
                                       ClipboardData(text: result.text),
                                     ),
-                              icon: const Icon(Icons.copy, size: 18),
+                              icon: const CNSystemSymbol(
+                                'doc.on.doc',
+                                fallback: CupertinoIcons.doc_on_doc,
+                                size: 16,
+                              ),
                               label: const Text('复制文字'),
                             ),
                             TextButton(
@@ -472,9 +492,10 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                                   context,
                                   store: widget.session.catalog.vocabulary,
                                 ),
-                                icon: const Icon(
-                                  Icons.bookmarks_outlined,
-                                  size: 18,
+                                icon: const CNSystemSymbol(
+                                  'book',
+                                  fallback: CupertinoIcons.book,
+                                  size: 16,
                                 ),
                                 label: const Text('生词本'),
                               ),

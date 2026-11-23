@@ -771,7 +771,7 @@ void main() {
       await tester.pump();
       await pumpReal(tester);
       expect(catalog.entries, hasLength(1));
-      expect(find.text('Remote Series'), findsWidgets);
+      expect(seriesDetailTitle('Remote Series'), findsOneWidget);
       expect(find.widgetWithText(ListTile, 'Remote Volume'), findsOneWidget);
       final entry = catalog.entries.single;
       expect(entry.progress, isNull);

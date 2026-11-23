@@ -105,10 +105,9 @@ void main() {
         find.byKey(const ValueKey('note-title')),
         '雨夜中的告别',
       );
-      await tester.ensureVisible(find.byTooltip('整理状态'));
-      await tester.tap(find.byTooltip('整理状态'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('已整理').last);
+      final reviewStatus = find.byTooltip('待整理（点击标为已整理）');
+      await tester.ensureVisible(reviewStatus);
+      await tester.tap(reviewStatus);
       await tester.pumpAndSettle();
       expect(key.currentState!.isDirty, isTrue);
       await tester.tap(find.text('保存'));
@@ -121,6 +120,60 @@ void main() {
       expect(noteTitle(saved!), '雨夜中的告别');
     },
   );
+
+  testWidgets('save actions return after reverting text and review edits', (
+    tester,
+  ) async {
+    final key = GlobalKey<NoteComposerState>();
+    Annotation? saved;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteComposer(
+            key: key,
+            note: draft(),
+            collapseActionsWhenClean: true,
+            onSave: (note) async => saved = note,
+            onCancel: () {},
+            onSaved: (_) {},
+          ),
+        ),
+      ),
+    );
+    final title = find.byKey(const ValueKey('note-title'));
+    final save = find.text('保存');
+    expect(save, findsNothing);
+    await tester.enterText(title, '草稿');
+    await tester.pumpAndSettle();
+    expect(save, findsOneWidget);
+
+    final inbox = find.byTooltip('待整理（点击标为已整理）');
+    await tester.ensureVisible(inbox);
+    await tester.tap(inbox);
+    await tester.pumpAndSettle();
+    await tester.enterText(title, '');
+    await tester.pumpAndSettle();
+    expect(save, findsOneWidget);
+    final organized = find.byTooltip('已整理（点击切回待整理）');
+    await tester.ensureVisible(organized);
+    await tester.tap(organized);
+    await tester.pumpAndSettle();
+    expect(save, findsNothing);
+
+    await tester.enterText(title, '新的草稿');
+    await tester.pumpAndSettle();
+    expect(save, findsOneWidget);
+    key.currentState!.discardChanges();
+    await tester.pumpAndSettle();
+    expect(save, findsNothing);
+
+    await tester.enterText(title, '重新编辑');
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saved!.title, '重新编辑');
+    expect(saved!.reviewStatus, AnnotationReviewStatus.inbox);
+  });
 
   test('empty title falls back to body, then kind', () {
     expect(noteTitle(draft()), '画面收藏');

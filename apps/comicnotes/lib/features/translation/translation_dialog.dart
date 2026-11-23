@@ -366,7 +366,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
         CNPopupMenuButton<String>(
           tooltip: '阅读辅助操作',
           enabled: !session.busy,
-          icon: const Icon(Icons.more_horiz),
+          icon: const CNSystemSymbol(
+            'ellipsis',
+            fallback: CupertinoIcons.ellipsis,
+            size: 18,
+          ),
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'settings', child: Text('AI 服务与提示词…')),
             const PopupMenuItem(value: 'deepl', child: Text('DeepL 设置…')),
@@ -403,7 +407,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             child: TextButton.icon(
               key: const ValueKey('translation-continue-selection'),
               onPressed: request.isCurrent() ? _continueSelection : null,
-              icon: const Icon(Icons.crop_free, size: 17),
+              icon: const CNSystemSymbol(
+                'viewfinder',
+                fallback: CupertinoIcons.viewfinder,
+                size: 16,
+              ),
               label: const Text('继续框选'),
             ),
           ),
@@ -427,7 +435,12 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(Icons.translate, size: 36, color: palette.textTertiary),
+          CNSystemSymbol(
+            'translate',
+            fallback: CupertinoIcons.globe,
+            size: 36,
+            color: palette.textTertiary,
+          ),
           const SizedBox(height: 12),
           Text(
             session.busy ? '结果将在这里显示' : _stageLabel,
@@ -476,7 +489,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                 onPressed: session.busy
                     ? null
                     : () => _close(entry.block.region),
-                icon: const Icon(Icons.my_location, size: 15),
+                icon: const CNSystemSymbol(
+                  'scope',
+                  fallback: CupertinoIcons.scope,
+                  size: 15,
+                ),
                 label: const Text('定位原文'),
               ),
               TextButton(
@@ -495,11 +512,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             ],
           ),
           if (session.correctionHasConflict(entry.block.id))
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
               child: Text(
                 '此条有并发修订，请在同步设置核对保留的版本后再编辑。',
-                style: TextStyle(fontSize: 12, color: CNColors.warning),
+                style: TextStyle(fontSize: 12, color: palette.warning),
               ),
             ),
           if (entry.translationIsStale)
@@ -511,7 +528,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                     : entry.translationCorrection != null
                     ? '原文已修改，请核对人工译文；重译结果显示在下方。'
                     : '原文已修改，旧译文需要更新。',
-                style: const TextStyle(fontSize: 12, color: CNColors.warning),
+                style: TextStyle(fontSize: 12, color: palette.warning),
               ),
             ),
           LayoutBuilder(
@@ -617,7 +634,11 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               IconButton(
                 tooltip: '复制$title',
                 onPressed: onCopy,
-                icon: const Icon(Icons.copy_outlined, size: 16),
+                icon: const CNSystemSymbol(
+                  'doc.on.doc',
+                  fallback: CupertinoIcons.doc_on_doc,
+                  size: 15,
+                ),
               ),
               TextButton(
                 onPressed: session.busy || !editable ? null : onEdit,

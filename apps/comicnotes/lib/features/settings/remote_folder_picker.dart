@@ -302,11 +302,12 @@ class _FolderPicker {
                         ))
                           TextButton.icon(
                             onPressed: action.run,
-                            icon: Icon(
-                              action.id == 'up'
-                                  ? Icons.arrow_upward_rounded
-                                  : Icons.arrow_back_rounded,
-                              size: 17,
+                            icon: CNSystemSymbol(
+                              action.id == 'up' ? 'arrow.up' : 'chevron.left',
+                              fallback: action.id == 'up'
+                                  ? CupertinoIcons.arrow_up
+                                  : CupertinoIcons.chevron_left,
+                              size: 15,
                             ),
                             label: Text(action.label),
                           ),
@@ -315,7 +316,7 @@ class _FolderPicker {
                     DecoratedBox(
                       decoration: BoxDecoration(
                         color: colors.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: CNRadius.control,
                       ),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
@@ -324,10 +325,11 @@ class _FolderPicker {
                         ),
                         child: Row(
                           children: [
-                            Icon(
-                              Icons.folder_open_outlined,
+                            CNSystemSymbol(
+                              'folder',
+                              fallback: CupertinoIcons.folder_open,
                               color: colors.primary,
-                              size: 19,
+                              size: 18,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
@@ -392,8 +394,13 @@ class _FolderPicker {
                             key: ValueKey(browser.path.lastOrNull?.locator),
                             primary: false,
                             itemCount: items.length,
-                            separatorBuilder: (_, _) =>
-                                const Divider(height: 1),
+                            separatorBuilder: (_, _) => Divider(
+                              height: 1,
+                              thickness: .5,
+                              color: CNPalette.of(
+                                context,
+                              ).separator.withValues(alpha: .55),
+                            ),
                             itemBuilder: (context, index) {
                               final action = items[index];
                               return ListTile(
@@ -401,19 +408,24 @@ class _FolderPicker {
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 10,
                                 ),
-                                leading: Icon(
-                                  browsing
-                                      ? Icons.folder_outlined
-                                      : Icons.cloud_outlined,
+                                leading: CNSystemSymbol(
+                                  browsing ? 'folder' : 'cloud',
+                                  fallback: browsing
+                                      ? CupertinoIcons.folder
+                                      : CupertinoIcons.cloud,
                                   color: colors.primary,
+                                  size: 18,
                                 ),
                                 title: Text(
                                   action.label,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                trailing: const Icon(
-                                  Icons.chevron_right_rounded,
+                                trailing: CNSystemSymbol(
+                                  'chevron.right',
+                                  fallback: CupertinoIcons.chevron_right,
+                                  size: 13,
+                                  color: CNPalette.of(context).textTertiary,
                                 ),
                                 onTap: action.run,
                               );
@@ -429,7 +441,11 @@ class _FolderPicker {
                   onPressed: chosen?.binding.source is WebDavStorageSource
                       ? () => _createFolder(context)
                       : null,
-                  icon: const Icon(Icons.create_new_folder_outlined, size: 19),
+                  icon: const CNSystemSymbol(
+                    'folder.badge.plus',
+                    fallback: CupertinoIcons.folder_badge_plus,
+                    size: 17,
+                  ),
                   label: const Text('新建文件夹…'),
                 ),
               TextButton(

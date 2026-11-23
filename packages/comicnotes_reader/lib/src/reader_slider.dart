@@ -478,7 +478,7 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                           _volumeButton(
                             '上一卷',
                             'backward.end',
-                            Icons.skip_previous_rounded,
+                            CupertinoIcons.backward_end,
                             widget.onPreviousVolume,
                             title: widget.previousVolumeTitle,
                           ),
@@ -503,7 +503,7 @@ class _ReaderPageScrubberState extends State<ReaderPageScrubber> {
                           _volumeButton(
                             '下一卷',
                             'forward.end',
-                            Icons.skip_next_rounded,
+                            CupertinoIcons.forward_end,
                             widget.onNextVolume,
                             title: widget.nextVolumeTitle,
                           ),

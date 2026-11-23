@@ -101,54 +101,51 @@ class _ModuleDialogState extends State<_ModuleDialog> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
-    builder: (context, _) => AlertDialog(
+    builder: (context, _) => CNDialog(
+      maxWidth: 460,
       title: const Text('轻小说模块'),
-      content: SizedBox(
-        width: 460,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(_moduleDescription),
-              const SizedBox(height: 16),
-              const Text(_installationDescription),
-              const SizedBox(height: 16),
-              Text(_moduleStatus(widget.store)),
-              if (widget.store.loadError != null) ...[
-                const SizedBox(height: 12),
-                const Text('模块资料未能读取，已暂停写入以保留原文件。请检查或恢复完整备份。'),
-              ],
-              if (_error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  _error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-              ],
-              const SizedBox(height: 20),
-              FilledButton.icon(
-                onPressed: widget.store.loadError != null
-                    ? null
-                    : () =>
-                          _change(widget.store.enabled ? 'disable' : 'enable'),
-                icon: Icon(
-                  widget.store.enabled
-                      ? Icons.pause
-                      : Icons.auto_stories_outlined,
-                ),
-                label: Text(widget.store.enabled ? '停用模块' : '启用轻小说模块'),
-              ),
-              if (widget.store.installed)
-                TextButton(
-                  onPressed: widget.store.loadError != null
-                      ? null
-                      : () => _change('uninstall'),
-                  child: const Text('移除模块入口，保留资料'),
-                ),
-            ],
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(_moduleDescription),
+          const SizedBox(height: 16),
+          const Text(_installationDescription),
+          const SizedBox(height: 16),
+          Text(_moduleStatus(widget.store)),
+          if (widget.store.loadError != null) ...[
+            const SizedBox(height: 12),
+            const Text('模块资料未能读取，已暂停写入以保留原文件。请检查或恢复完整备份。'),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            onPressed: widget.store.loadError != null
+                ? null
+                : () => _change(widget.store.enabled ? 'disable' : 'enable'),
+            icon: CNSystemSymbol(
+              widget.store.enabled ? 'pause' : 'books.vertical',
+              fallback: widget.store.enabled
+                  ? CupertinoIcons.pause
+                  : CupertinoIcons.book,
+              size: 16,
+            ),
+            label: Text(widget.store.enabled ? '停用模块' : '启用轻小说模块'),
           ),
-        ),
+          if (widget.store.installed)
+            TextButton(
+              onPressed: widget.store.loadError != null
+                  ? null
+                  : () => _change('uninstall'),
+              child: const Text('移除模块入口，保留资料'),
+            ),
+        ],
       ),
       actions: [
         TextButton(

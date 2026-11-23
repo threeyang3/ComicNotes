@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -124,7 +125,8 @@ class _EditionDialogState extends State<_EditionDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
+    maxWidth: 460,
     title: const Text('轻小说版本信息'),
     content: SizedBox(
       width: 460,
@@ -141,7 +143,7 @@ class _EditionDialogState extends State<_EditionDialog> {
             const SizedBox(height: 12),
             const Text('版本信息归属于当前文件。同一卷的其他译本可分别填写。'),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
+            CNDropdownButtonFormField<String>(
               initialValue: _language.text,
               decoration: const InputDecoration(labelText: '正文语言'),
               items: [
@@ -161,7 +163,7 @@ class _EditionDialogState extends State<_EditionDialog> {
               },
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<LightNovelEditionKind>(
+            CNDropdownButtonFormField<LightNovelEditionKind>(
               initialValue: _kind,
               decoration: const InputDecoration(labelText: '译本类型'),
               items: [

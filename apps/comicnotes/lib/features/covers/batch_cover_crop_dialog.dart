@@ -363,7 +363,11 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                               _index--;
                               _requestPreview();
                             },
-                      icon: const Icon(Icons.chevron_left),
+                      icon: const CNSystemSymbol(
+                        'chevron.left',
+                        fallback: CupertinoIcons.chevron_left,
+                        size: 16,
+                      ),
                     ),
                     Expanded(
                       child: Text(
@@ -382,7 +386,11 @@ class _BatchCoverCropDialogState extends State<_BatchCoverCropDialog> {
                               _index++;
                               _requestPreview();
                             },
-                      icon: const Icon(Icons.chevron_right),
+                      icon: const CNSystemSymbol(
+                        'chevron.right',
+                        fallback: CupertinoIcons.chevron_right,
+                        size: 16,
+                      ),
                     ),
                   ],
                 ),

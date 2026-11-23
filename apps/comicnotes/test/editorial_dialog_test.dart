@@ -371,7 +371,7 @@ void main() {
       final native = _OcrNative(text: 'Chapter Two');
       await _openEditor(tester, _session(fixture, native));
       await _openOcr(tester);
-      await tester.tap(find.byType(DropdownButton<String>));
+      await tester.tap(find.byType(CNDropdownButton<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('en-US').last);
       await tester.pumpAndSettle();
@@ -403,7 +403,9 @@ void main() {
       expect(find.byType(RawImage), findsOneWidget);
       expect(
         tester
-            .widget<DropdownButton<String>>(find.byType(DropdownButton<String>))
+            .widget<CNDropdownButton<String>>(
+              find.byType(CNDropdownButton<String>),
+            )
             .value,
         'ja-JP',
       );

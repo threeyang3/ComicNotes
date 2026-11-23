@@ -17,7 +17,7 @@ class NotePopup<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const radius = BorderRadius.all(Radius.circular(6));
+    const radius = CNRadius.control;
     final field = Container(
       height: 32,
       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -88,15 +88,15 @@ InputDecoration noteFieldDecoration(
   contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
   hintStyle: TextStyle(fontSize: 12, color: CNPalette.of(context).textTertiary),
   border: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(6),
+    borderRadius: CNRadius.control,
     borderSide: BorderSide(color: CNPalette.of(context).separator),
   ),
   enabledBorder: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(6),
+    borderRadius: CNRadius.control,
     borderSide: BorderSide(color: CNPalette.of(context).separator),
   ),
   focusedBorder: OutlineInputBorder(
-    borderRadius: BorderRadius.circular(6),
+    borderRadius: CNRadius.control,
     borderSide: BorderSide(color: CNPalette.of(context).accent, width: 1.5),
   ),
 );
@@ -104,13 +104,13 @@ InputDecoration noteFieldDecoration(
 ButtonStyle notePrimaryButtonStyle() => FilledButton.styleFrom(
   minimumSize: const Size(68, 30),
   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+  shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
 );
 
 ButtonStyle noteSecondaryButtonStyle() => TextButton.styleFrom(
   minimumSize: const Size(60, 30),
   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+  shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
 );
 
 /// Rich-content sheets share the same hierarchy as the AppKit forms: a clear

@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,18 @@ Finder libraryDestination(String label) =>
 
 Finder librarySidebarItem(String label) =>
     find.widgetWithText(CNSidebarItem, label);
+
+Finder seriesDetailTitle(String title) => find.descendant(
+  of: find.byType(SeriesDetailHeader),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Text &&
+        (widget.data ??
+                widget.textSpan?.toPlainText(includePlaceholders: false)) ==
+            title,
+    description: 'series detail title "$title"',
+  ),
+);
 
 Future<void> tapLibraryDestination(WidgetTester tester, String label) async {
   switch (label) {

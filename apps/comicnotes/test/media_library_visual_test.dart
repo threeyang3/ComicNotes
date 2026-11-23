@@ -14,6 +14,7 @@ import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
+import 'package:comicnotes/features/library/series_volume_row.dart';
 import 'package:comicnotes/features/library/series_workspace_metadata.dart';
 import 'package:comicnotes/features/library/series_workspace_notes.dart';
 import 'package:comicnotes/features/library/series_workspace_shell.dart';
@@ -111,6 +112,110 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
+  testWidgets(
+    'resource cards reflow from one to four columns and center single layouts',
+    (tester) async {
+      final fixture = await _mount(tester, ThemeMode.light);
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+
+      final pane = find.byKey(const ValueKey('series-detail-scrollbar'));
+      final scroll = find.byKey(
+        const PageStorageKey('series-resources-scroll'),
+      );
+      final overview = find.byKey(const ValueKey('series-resource-overview'));
+      final rows = find.byType(SeriesVolumeRow);
+
+      void expectColumns(int columns) {
+        expect(tester.getRect(scroll), tester.getRect(pane));
+        final first = tester.getRect(rows.first);
+        final firstRow = [
+          for (var index = 0; index < rows.evaluate().length; index++)
+            if (tester.getRect(rows.at(index)).top == first.top)
+              tester.getRect(rows.at(index)),
+        ];
+        expect(firstRow, hasLength(columns));
+        final overviewBounds = tester.getRect(overview);
+        expect(first.left, closeTo(overviewBounds.left, .5));
+        expect(firstRow.last.right, closeTo(overviewBounds.right, .5));
+        for (final card in firstRow) {
+          expect(card.width, closeTo(first.width, .5));
+        }
+      }
+
+      for (final (width, columns) in [
+        (480.0, 1),
+        (900.0, 2),
+        (1200.0, 3),
+        (1460.0, 4),
+      ]) {
+        tester.view.physicalSize = Size(width, 1000);
+        await tester.pumpAndSettle();
+        expectColumns(columns);
+      }
+      final first = tester.getRect(rows.first);
+      final ninth = tester.getRect(rows.at(8));
+      final tenth = tester.getRect(rows.at(9));
+      expect(ninth.left, closeTo(first.left, .5));
+      expect(tenth.top, closeTo(ninth.top, .5));
+      expect(tenth.width, closeTo(first.width, .5));
+
+      await _tap(tester, find.byTooltip('多选'));
+      final selectedId = tester
+          .widget<SeriesVolumeRow>(rows.at(3))
+          .entry
+          .document
+          .id;
+      final selectedRow = find.byKey(ValueKey(selectedId));
+      await _tap(tester, selectedRow);
+      expect(find.text('已选 1 项'), findsOneWidget);
+      tester.view.physicalSize = const Size(900, 1000);
+      await tester.pumpAndSettle();
+      expectColumns(2);
+      expect(find.text('已选 1 项'), findsOneWidget);
+      expect(
+        tester
+            .widget<SeriesVolumeRow>(
+              find.descendant(of: selectedRow, matching: rows),
+            )
+            .selected,
+        isTrue,
+      );
+      await _tap(tester, find.byTooltip('退出多选'));
+
+      tester.view.physicalSize = const Size(1460, 1000);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expectColumns(2);
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      await tester.pumpAndSettle();
+      final paneBounds = tester.getRect(pane);
+
+      for (final layout in [
+        SeriesVolumeLayout.comfortable,
+        SeriesVolumeLayout.compact,
+      ]) {
+        fixture.preferences.setSeriesVolumeLayout(layout);
+        await tester.pumpAndSettle();
+        final scrollBounds = tester.getRect(scroll);
+        expect(scrollBounds.width, lessThan(paneBounds.width));
+        expect(scrollBounds.center.dx, closeTo(paneBounds.center.dx, .5));
+        expect(
+          tester.getTopLeft(rows.at(1)).dy,
+          greaterThan(tester.getTopLeft(rows.at(0)).dy),
+        );
+      }
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   for (final (theme, label) in [
     (ThemeMode.dark, 'dark'),
     (ThemeMode.light, 'light'),
@@ -181,7 +286,7 @@ void main() {
         expect(
           find.descendant(
             of: find.byType(SeriesDetailHeader),
-            matching: find.textContaining('第 84 / 180 页'),
+            matching: find.textContaining(RegExp(r'(^| · )84 / 180$')),
           ),
           findsOneWidget,
         );
@@ -194,7 +299,11 @@ void main() {
         expect(find.text('9.2'), findsOneWidget);
         expect(find.text('社区评分'), findsNothing);
         expect(find.text('2026 年'), findsOneWidget);
-        expect(find.textContaining('上次阅读'), findsOneWidget);
+        final date = DateTime.utc(2026, 11, 18).toLocal();
+        final lastRead = tester.widget<Text>(
+          find.textContaining('${date.month}/${date.day} '),
+        );
+        expect(lastRead.semanticsLabel, startsWith('上次阅读 '));
         expect(find.byTooltip('复制链接'), findsNothing);
         expect(find.byTooltip('更多操作'), findsOneWidget);
         expect(

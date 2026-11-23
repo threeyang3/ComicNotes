@@ -456,27 +456,32 @@ void main() {
       final search = find.byKey(const ValueKey('media-search'));
       final filter = find.byKey(const ValueKey('media-toggle-filters'));
       final touch = defaultTargetPlatform == TargetPlatform.iOS;
-      void expectFilterLabel(String label) {
+      void expectFilterCount(int count) {
+        final label = count == 0 ? '筛选' : '筛选（$count）';
+        expect(tester.widget<IconButton>(filter).tooltip, label);
         if (touch) {
-          expect(
-            find.descendant(of: filter, matching: find.text(label)),
-            findsOneWidget,
+          final badge = find.descendant(
+            of: filter,
+            matching: find.byType(Badge),
           );
-        } else {
-          expect(tester.widget<IconButton>(filter).tooltip, label);
+          expect(tester.widget<Badge>(badge).isLabelVisible, count != 0);
+          expect(
+            find.descendant(of: badge, matching: find.text('$count')),
+            count == 0 ? findsNothing : findsOneWidget,
+          );
         }
       }
 
       await tester.enterText(search, _title);
       await tester.pumpAndSettle();
-      expectFilterLabel('筛选（1）');
+      expectFilterCount(1);
       await _tap(tester, find.byKey(const ValueKey('media-category-wanted')));
-      expectFilterLabel('筛选（2）');
+      expectFilterCount(2);
 
       if (!touch) await _tap(tester, filter);
       await _tap(tester, find.byKey(const ValueKey('media-clear-filters')));
       expect(tester.widget<TextField>(search).controller?.text, isEmpty);
-      expectFilterLabel('筛选');
+      expectFilterCount(0);
     },
     variant: const TargetPlatformVariant({
       TargetPlatform.macOS,
@@ -572,7 +577,7 @@ void main() {
       expect(find.byTooltip('多选'), findsNothing);
       expect(find.byKey(const ValueKey('series-notes-search')), findsNothing);
       expect(find.byKey(const ValueKey('series-volume-tools')), findsNothing);
-      expect(find.text('全部卷册'), findsOneWidget);
+      expect(find.byTooltip('全部卷册'), findsOneWidget);
       await _tap(tester, find.byTooltip('更多操作'));
       await _tap(tester, find.text('画廊 · 小封面'));
       expect(
@@ -587,7 +592,7 @@ void main() {
         104,
       );
 
-      await _tap(tester, find.text('全部卷册'));
+      await _tap(tester, find.byTooltip('全部卷册'));
       expect(find.byType(SeriesCinematicHero), findsNothing);
       expect(find.byType(SeriesVolumeRail), findsNothing);
       expect(find.byType(SeriesWorkspaceNotes), findsNothing);
@@ -752,7 +757,7 @@ void main() {
         of: railMenu,
         matching: find.byKey(const ValueKey('series-cinematic-page-range')),
       );
-      final all = find.widgetWithText(TextButton, '全部卷册');
+      final all = find.byTooltip('全部卷册');
       final row = [heading, main, reference, edition, railMenu, all];
       final headingCenter = tester.getCenter(heading);
       for (var index = 1; index < row.length; index++) {
@@ -863,7 +868,7 @@ void main() {
       expect(_checkedMenuChoice('第 21–27 卷'), findsNothing);
       await _tap(tester, _checkedMenuChoice('全部显示'));
 
-      await _tap(tester, find.widgetWithText(TextButton, '全部卷册'));
+      await _tap(tester, find.byTooltip('全部卷册'));
       expect(find.byType(SeriesVolumeRail), findsNothing);
       expect(railMenu, findsNothing);
       await _tap(tester, groups);
@@ -944,7 +949,7 @@ void main() {
       await _tap(tester, find.byTooltip('向左浏览卷册'));
       expect(railScroll.position.pixels, 0);
 
-      await _tap(tester, find.text('全部卷册'));
+      await _tap(tester, find.byTooltip('全部卷册'));
       await _tap(tester, find.byTooltip('下一组卷册'));
       await _workspacePage(tester, SeriesWorkspacePage.reading);
       expect(title(11), findsOneWidget);
@@ -1176,7 +1181,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(SeriesDetailHeader),
-          matching: find.textContaining('第 8 / 20 页'),
+          matching: find.textContaining(RegExp(r'(?:^| · )8 / 20$')),
         ),
         findsOneWidget,
       );

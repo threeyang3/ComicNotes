@@ -26,49 +26,62 @@ class SeriesCredits extends StatelessWidget {
     this.author,
     this.publisher,
     this.onBrowseAuthor,
+    this.trailing,
+    this.bottomPadding = CNSpace.xxs,
   });
 
   final String? author, publisher;
   final ValueChanged<String>? onBrowseAuthor;
+  final Widget? trailing;
+  final double bottomPadding;
 
   @override
   Widget build(BuildContext context) {
     final author = this.author?.trim() ?? '';
     final publisher = this.publisher?.trim() ?? '';
-    if (author.isEmpty && publisher.isEmpty) return const SizedBox.shrink();
+    if (author.isEmpty && publisher.isEmpty && trailing == null) {
+      return const SizedBox.shrink();
+    }
     final authorCredit = _SeriesCredit.author(author);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: CNSpace.xxs),
-      child: Wrap(
-        spacing: CNSpace.xs,
-        runSpacing: CNSpace.xxs,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          if (author.isNotEmpty)
-            KeyedSubtree(
-              key: const ValueKey('series-author'),
-              child: onBrowseAuthor == null
-                  ? authorCredit
-                  : TextButton(
-                      key: const ValueKey('series-author-link'),
-                      onPressed: () => onBrowseAuthor!(author),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 3),
-                        minimumSize: const Size(0, 26),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        alignment: Alignment.centerLeft,
+    final content = Wrap(
+      spacing: CNSpace.sm,
+      runSpacing: CNSpace.xxs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (author.isNotEmpty)
+          KeyedSubtree(
+            key: const ValueKey('series-author'),
+            child: onBrowseAuthor == null
+                ? authorCredit
+                : TextButton(
+                    key: const ValueKey('series-author-link'),
+                    onPressed: () => onBrowseAuthor!(author),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 2,
+                        vertical: 2,
                       ),
-                      child: authorCredit,
+                      minimumSize: const Size(0, 24),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      alignment: Alignment.centerLeft,
                     ),
-            ),
-          if (publisher.isNotEmpty)
-            KeyedSubtree(
-              key: const ValueKey('series-publisher'),
-              child: _SeriesCredit.publisher(publisher),
-            ),
-        ],
-      ),
+                    child: authorCredit,
+                  ),
+          ),
+        if (publisher.isNotEmpty)
+          KeyedSubtree(
+            key: const ValueKey('series-publisher'),
+            child: _SeriesCredit.publisher(publisher),
+          ),
+        ?trailing,
+      ],
     );
+    return bottomPadding == 0
+        ? content
+        : Padding(
+            padding: EdgeInsets.only(bottom: bottomPadding),
+            child: content,
+          );
   }
 }
 
@@ -95,7 +108,7 @@ class _SeriesCredit extends StatelessWidget {
       excludeFromSemantics: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Container(
             width: 20,
@@ -113,12 +126,13 @@ class _SeriesCredit extends StatelessWidget {
               color: _emphasized ? palette.accent : palette.textSecondary,
             ),
           ),
-          const SizedBox(width: CNSpace.xxs),
+          const SizedBox(width: 5),
           Flexible(
             child: Text(
               value,
               semanticsLabel: '$_label，$value',
               style: CNTypography.bodySecondary.copyWith(
+                height: 1.25,
                 color: _emphasized
                     ? palette.textPrimary
                     : palette.textSecondary,
@@ -337,38 +351,44 @@ class SeriesMetadataPanel extends StatelessWidget {
           ? null
           : Row(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Icon(Icons.star_rounded, color: gold, size: 15),
+                Icon(CupertinoIcons.star_fill, color: gold, size: 13),
                 const SizedBox(width: 4),
                 Text(
                   ratingValue,
                   semanticsLabel: summaryOnly
                       ? '评分 $ratingValue'
                       : '${usePersonal ? '我的评分' : '社区评分'} $ratingValue',
-                  style: TextStyle(fontWeight: FontWeight.w600, color: gold),
+                  style: CNTypography.bodySecondary.copyWith(
+                    height: 1.25,
+                    fontWeight: FontWeight.w600,
+                    color: gold,
+                  ),
                 ),
                 if (canChoose)
                   Icon(
-                    Icons.expand_more_rounded,
-                    size: 14,
+                    CupertinoIcons.chevron_down,
+                    size: 13,
                     color: palette.textSecondary,
                   ),
               ],
             );
       final publisher = data == null ? null : SeriesMetadata(data).publisher;
+      if (summaryOnly) {
+        return SeriesCredits(
+          author: author,
+          publisher: publisher,
+          onBrowseAuthor: onBrowseAuthor,
+          trailing: rating,
+          bottomPadding: 0,
+        );
+      }
       final credits = SeriesCredits(
         author: author,
         publisher: publisher,
         onBrowseAuthor: onBrowseAuthor,
       );
-      if (summaryOnly) {
-        return Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [credits, ?rating],
-        );
-      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -392,7 +412,7 @@ class SeriesMetadataPanel extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     alignment: Alignment.centerLeft,
                   ),
-                  icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                  icon: const Icon(CupertinoIcons.sparkles, size: 15),
                   label: Text(SeriesMetadataAction.match.label),
                 )
               else ...[

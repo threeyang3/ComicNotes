@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
@@ -539,7 +540,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(book.series.title));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('系列封面'));
+    final coverAction = find.byTooltip('系列封面');
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: tester.getCenter(coverAction));
+    try {
+      await tester.pumpAndSettle();
+      expect(coverAction.hitTestable(), findsOneWidget);
+      await tester.tap(coverAction);
+    } finally {
+      await mouse.removePointer();
+    }
     await tester.pumpAndSettle();
     await tester.tap(find.text('选择系列封面…'));
     await tester.pumpAndSettle();

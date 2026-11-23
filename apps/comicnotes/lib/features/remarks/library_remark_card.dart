@@ -122,29 +122,30 @@ class _LibraryRemarkCardState extends State<LibraryRemarkCard> {
         ),
       );
     }
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              widget.target.label,
-              style: Theme.of(context).textTheme.titleSmall,
+    return CNSurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.target.label,
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 8),
+          if (remark.isEmpty)
+            const Text('记录缺漏、整理说明或待办。')
+          else
+            SelectableText(remark),
+          TextButton.icon(
+            icon: const CNSystemSymbol(
+              'square.and.pencil',
+              fallback: CupertinoIcons.square_pencil,
+              size: 16,
             ),
-            const SizedBox(height: 8),
-            if (remark.isEmpty)
-              const Text('记录缺漏、整理说明或待办。')
-            else
-              SelectableText(remark),
-            TextButton.icon(
-              icon: const Icon(CupertinoIcons.square_pencil, size: 18),
-              label: Text(remark.isEmpty ? '添加备注' : '编辑备注'),
-              onPressed: _edit,
-            ),
-          ],
-        ),
+            label: Text(remark.isEmpty ? '添加备注' : '编辑备注'),
+            onPressed: _edit,
+          ),
+        ],
       ),
     );
   }

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart';
@@ -152,7 +153,7 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
             onPressed: _index == 0
                 ? null
                 : () => widget.onChanged(sizes[_index - 1]),
-            icon: const Icon(Icons.remove, size: 14),
+            icon: const Icon(CupertinoIcons.minus, size: 13),
           ),
           Expanded(
             child: SliderTheme(
@@ -186,7 +187,7 @@ class _NoteThumbnailScaleState extends State<NoteThumbnailScale> {
             onPressed: _index == sizes.length - 1
                 ? null
                 : () => widget.onChanged(sizes[_index + 1]),
-            icon: const Icon(Icons.add, size: 14),
+            icon: const Icon(CupertinoIcons.plus, size: 13),
           ),
         ],
       ),

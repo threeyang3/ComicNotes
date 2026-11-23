@@ -268,6 +268,22 @@ class _SettingsPageState extends State<SettingsPage>
                     onTap: (_) {
                       if (_search.text.isNotEmpty) setState(_search.clear);
                     },
+                    dividerColor: CNPalette.of(
+                      context,
+                    ).separator.withValues(alpha: .55),
+                    dividerHeight: .5,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicatorPadding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 4,
+                    ),
+                    indicator: BoxDecoration(
+                      color: CNPalette.of(context).selected,
+                      borderRadius: CNRadius.control,
+                    ),
+                    splashBorderRadius: CNRadius.control,
+                    labelColor: CNPalette.of(context).textPrimary,
+                    unselectedLabelColor: CNPalette.of(context).textSecondary,
                     labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                     tabs: [
                       for (final value in SettingsCategory.values)
@@ -671,7 +687,13 @@ class _SettingsPageState extends State<SettingsPage>
           if (i > 0)
             widget.phone
                 ? _phoneDivider(palette)
-                : const Divider(height: 1, indent: 14, endIndent: 14),
+                : Divider(
+                    height: 1,
+                    thickness: .5,
+                    indent: 14,
+                    endIndent: 14,
+                    color: palette.separator.withValues(alpha: .55),
+                  ),
           _item(items[i], statuses[items[i].id]),
         ],
         if (section.id == 'system') ...[
@@ -705,10 +727,9 @@ class _SettingsPageState extends State<SettingsPage>
           if (widget.phone)
             _phoneGroup(palette, group)
           else
-            Card(
-              margin: EdgeInsets.zero,
-              clipBehavior: Clip.antiAlias,
-              child: group,
+            CNSurfaceCard(
+              padding: EdgeInsets.zero,
+              child: ClipRRect(borderRadius: CNRadius.surface, child: group),
             ),
           if (description.isNotEmpty)
             Padding(
@@ -762,10 +783,13 @@ class _SettingsPageState extends State<SettingsPage>
         alignment: Alignment.centerLeft,
         child: Wrap(
           spacing: 8,
-          runSpacing: 4,
+          runSpacing: 6,
           children: [
             for (final (label, status) in statuses)
-              Chip(label: Text('$label：$status')),
+              CNBadge(
+                label: '$label：$status',
+                color: CNPalette.of(context).textSecondary,
+              ),
           ],
         ),
       ),
@@ -792,16 +816,16 @@ class _SettingsPageState extends State<SettingsPage>
           minTileHeight: touch ? 48 : null,
           enabled: callback != null,
           onTap: callback,
-          leading: widget.phone
-              ? CNSystemSymbol(
-                  item.symbol,
-                  fallback: _symbol(item.symbol),
-                  size: 19,
-                  color: callback == null
-                      ? palette.textTertiary
-                      : palette.accent,
-                )
-              : Icon(_symbol(item.symbol), size: touch ? 19 : 21),
+          leading: CNSystemSymbol(
+            item.symbol,
+            fallback: _symbol(item.symbol),
+            size: widget.phone ? 19 : (touch ? 18 : 19),
+            color: callback == null
+                ? palette.textTertiary
+                : widget.phone
+                ? palette.accent
+                : palette.textSecondary,
+          ),
           title: Wrap(
             spacing: 10,
             runSpacing: 4,
@@ -831,7 +855,12 @@ class _SettingsPageState extends State<SettingsPage>
               : bounds.maxWidth < 430
               ? Tooltip(
                   message: item.button,
-                  child: const Icon(Icons.chevron_right),
+                  child: CNSystemSymbol(
+                    'chevron.right',
+                    fallback: CupertinoIcons.chevron_right,
+                    size: 14,
+                    color: palette.textTertiary,
+                  ),
                 )
               : Text(
                   item.button,
@@ -894,15 +923,12 @@ class _SettingsPageState extends State<SettingsPage>
                         : null,
                   ),
                 ),
-                if (widget.phone)
-                  CNSystemSymbol(
-                    'chevron.up.chevron.down',
-                    fallback: Icons.unfold_more,
-                    size: 12,
-                    color: palette.textTertiary,
-                  )
-                else
-                  const Icon(Icons.unfold_more, size: 16),
+                CNSystemSymbol(
+                  'chevron.up.chevron.down',
+                  fallback: CupertinoIcons.chevron_up_chevron_down,
+                  size: widget.phone ? 12 : 14,
+                  color: palette.textTertiary,
+                ),
               ],
             ),
           ),
@@ -968,7 +994,12 @@ class _SettingsPageState extends State<SettingsPage>
     if (widget.phone) return _phoneSetting(item, control);
     final label = Row(
       children: [
-        Icon(_symbol(item.symbol), size: 18),
+        CNSystemSymbol(
+          item.symbol,
+          fallback: _symbol(item.symbol),
+          size: 17,
+          color: palette.textSecondary,
+        ),
         const SizedBox(width: 10),
         Expanded(
           child: item.detail.isEmpty
@@ -1002,8 +1033,12 @@ class _SettingsPageState extends State<SettingsPage>
               : libraryVisualSettings.contains(item.id)
               ? LibrarySettingPreview(item.id, value)
               : null;
+          final Widget? skinSwatches = item.id == 'skin'
+              ? _skinSwatchGrid(item, value as String)
+              : null;
+          final Widget rowContent;
           if (preview != null && bounds.maxWidth >= 450) {
-            return Row(
+            rowContent = Row(
               spacing: touch ? 10 : 12,
               children: [
                 Expanded(child: label),
@@ -1011,37 +1046,45 @@ class _SettingsPageState extends State<SettingsPage>
                 preview,
               ],
             );
-          }
-          final setting =
-              bounds.maxWidth < 380 && item.control != SettingsControl.toggle
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    label,
-                    const SizedBox(height: 8),
-                    Align(alignment: Alignment.centerRight, child: control),
-                  ],
-                )
-              : Row(
-                  children: [
-                    Expanded(child: label),
-                    const SizedBox(width: 12),
-                    Flexible(
-                      child: Align(
-                        alignment: Alignment.centerRight,
-                        child: control,
+          } else {
+            final setting =
+                bounds.maxWidth < 380 && item.control != SettingsControl.toggle
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      label,
+                      const SizedBox(height: 8),
+                      Align(alignment: Alignment.centerRight, child: control),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: label),
+                      const SizedBox(width: 12),
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: control,
+                        ),
                       ),
-                    ),
-                  ],
-                );
-          if (preview == null) return setting;
+                    ],
+                  );
+            rowContent = preview == null
+                ? setting
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 10,
+                    children: [
+                      setting,
+                      Align(alignment: Alignment.centerRight, child: preview),
+                    ],
+                  );
+          }
+          if (skinSwatches == null) return rowContent;
           return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 10,
-            children: [
-              setting,
-              Align(alignment: Alignment.centerRight, child: preview),
-            ],
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [rowContent, skinSwatches],
           );
         },
       ),
@@ -1072,6 +1115,11 @@ class _SettingsPageState extends State<SettingsPage>
                 Semantics(label: item.title, child: control),
               ],
             ),
+          if (item.id == 'skin')
+            Padding(
+              padding: const EdgeInsets.only(top: 8, bottom: 4),
+              child: _skinSwatchGrid(item, settings.value(item.id) as String),
+            ),
           if (item.detail.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
@@ -1085,39 +1133,126 @@ class _SettingsPageState extends State<SettingsPage>
     );
   }
 
+  Widget _skinSwatchGrid(SettingsItem item, String currentValue) {
+    final activePalette = CNPalette.of(context);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        for (final entry in item.options.entries)
+          Builder(
+            builder: (context) {
+              final skin = CNSkin.values.byName(entry.key);
+              final preview = CNPalette.forSkin(skin, dark: activePalette.dark);
+              final selected = entry.key == currentValue;
+              return InkWell(
+                onTap: () => _change(item.id, entry.key),
+                borderRadius: BorderRadius.circular(10),
+                child: AnimatedContainer(
+                  duration: CNMotion.fast,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? activePalette.selected
+                        : activePalette.canvas,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: selected
+                          ? activePalette.accent
+                          : activePalette.separator.withValues(alpha: .8),
+                      width: selected ? 1.5 : .6,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 7,
+                    children: [
+                      Container(
+                        width: 20,
+                        height: 14,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: preview.canvas,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(
+                            color: preview.separator,
+                            width: .6,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Container(width: 6, color: preview.sidebar),
+                            Expanded(
+                              child: Center(
+                                child: Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: preview.accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        entry.value,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: activePalette.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+      ],
+    );
+  }
+
   IconData _categoryIcon(SettingsCategory category) => switch (category) {
-    SettingsCategory.general => Icons.settings_outlined,
-    SettingsCategory.reading => Icons.menu_book_outlined,
-    SettingsCategory.accounts => Icons.person_outline,
-    SettingsCategory.data => Icons.storage_outlined,
-    SettingsCategory.shortcuts => Icons.keyboard_outlined,
-    SettingsCategory.help => Icons.help_outline,
+    SettingsCategory.general => CupertinoIcons.gear_alt,
+    SettingsCategory.reading => CupertinoIcons.book,
+    SettingsCategory.accounts => CupertinoIcons.person,
+    SettingsCategory.data => CupertinoIcons.archivebox,
+    SettingsCategory.shortcuts => CupertinoIcons.keyboard,
+    SettingsCategory.help => CupertinoIcons.question_circle,
   };
   IconData _symbol(String symbol) => switch (symbol) {
-    'cloud' || 'icloud' => Icons.cloud_outlined,
-    'icloud.and.arrow.up' => Icons.cloud_upload_outlined,
-    'externaldrive' => Icons.storage_outlined,
+    'cloud' || 'icloud' => CupertinoIcons.cloud,
+    'icloud.and.arrow.up' => CupertinoIcons.cloud_upload,
+    'externaldrive' => CupertinoIcons.archivebox,
     'lock' => CupertinoIcons.lock,
-    'circle.lefthalf.filled' => Icons.contrast,
+    'circle.lefthalf.filled' => CupertinoIcons.circle_lefthalf_fill,
     'rectangle.on.rectangle' => CupertinoIcons.rectangle_on_rectangle,
     'sidebar.left' => CupertinoIcons.sidebar_left,
-    'timer' => Icons.timer_outlined,
-    'house' => Icons.home_outlined,
-    'star' => Icons.star_border,
-    'tag' => Icons.label_outline,
-    'textformat' => Icons.title,
-    'chart.bar' => Icons.bar_chart,
-    'archivebox' => Icons.archive_outlined,
-    'sun.max' => Icons.brightness_6_outlined,
-    'rectangle.dashed' => Icons.border_outer,
-    'command' => Icons.terminal,
-    'keyboard' => Icons.keyboard_outlined,
-    'arrow.triangle.2.circlepath' => Icons.sync,
-    'arrow.clockwise' => Icons.refresh,
-    'book' || 'book.closed' => Icons.menu_book_outlined,
-    'text.book.closed' => Icons.book_outlined,
-    'arrow.up.right.square' => Icons.open_in_new,
-    _ => Icons.tune,
+    'timer' => CupertinoIcons.timer,
+    'house' => CupertinoIcons.house,
+    'star' => CupertinoIcons.star,
+    'tag' => CupertinoIcons.tag,
+    'textformat' => CupertinoIcons.textformat,
+    'chart.bar' => CupertinoIcons.chart_bar,
+    'archivebox' => CupertinoIcons.archivebox,
+    'sun.max' => CupertinoIcons.sun_max,
+    'rectangle.dashed' => CupertinoIcons.rectangle,
+    'command' => CupertinoIcons.command,
+    'keyboard' => CupertinoIcons.keyboard,
+    'arrow.triangle.2.circlepath' => CupertinoIcons.arrow_2_circlepath,
+    'arrow.clockwise' => CupertinoIcons.arrow_clockwise,
+    'book' || 'book.closed' => CupertinoIcons.book,
+    'text.book.closed' => CupertinoIcons.doc_text,
+    'arrow.up.right.square' => CupertinoIcons.arrow_up_right_square,
+    _ => CupertinoIcons.slider_horizontal_3,
   };
   String _legacyKey(String id) =>
       const {

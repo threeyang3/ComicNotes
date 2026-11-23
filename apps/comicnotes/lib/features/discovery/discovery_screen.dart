@@ -243,7 +243,11 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           IconButton(
             tooltip: '管理网盘账号',
             onPressed: model.busy ? null : widget.onManageAccounts,
-            icon: const Icon(Icons.manage_accounts_outlined),
+            icon: const CNSystemSymbol(
+              'person.crop.circle',
+              fallback: CupertinoIcons.person_crop_circle,
+              size: 18,
+            ),
           ),
         if (model.busy)
           TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
@@ -502,51 +506,45 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
 
   Widget _report(ScanReport? report, int pendingCount, int newPendingCount) {
     final theme = Theme.of(context);
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('最近扫描结果', style: theme.textTheme.titleMedium),
-            const SizedBox(height: 4),
-            if (report == null)
-              Text(
-                pendingCount == 0
-                    ? '暂无扫描结果。'
-                    : '暂无本次变化记录，仍有 $pendingCount 项待处理。',
-              )
-            else ...[
-              if (report.baseline) const Text('首次扫描 · 建立目录记录'),
-              Text(_scanSummary(report, pendingCount, newPendingCount)),
-              Text(
-                '最近扫描：${_date(report.startedAt)} · ${_outcome(report.outcome)}',
+    return CNSurfaceCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('最近扫描结果', style: theme.textTheme.titleMedium),
+          const SizedBox(height: 4),
+          if (report == null)
+            Text(
+              pendingCount == 0 ? '暂无扫描结果。' : '暂无本次变化记录，仍有 $pendingCount 项待处理。',
+            )
+          else ...[
+            if (report.baseline) const Text('首次扫描 · 建立目录记录'),
+            Text(_scanSummary(report, pendingCount, newPendingCount)),
+            Text(
+              '最近扫描：${_date(report.startedAt)} · ${_outcome(report.outcome)}',
+            ),
+            if (report.lastCompleteAt case final complete?)
+              Text('最近完整扫描：${_date(complete)}'),
+            if (report.outcome != ScanOutcome.complete &&
+                report.outcome != ScanOutcome.running)
+              const Text('目录未完成扫描，本次未判定新增缺失。'),
+            if (report.matchingFailures > 0)
+              Text('部分作品资料匹配未完成（${report.matchingFailures} 项）。'),
+            if (report.followUpInterrupted) const Text('扫描后的资料匹配或登记已中断。'),
+            if (report.issues.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                shape: const Border(),
+                collapsedShape: const Border(),
+                title: Text('查看扫描问题（${report.issues.length}）'),
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final issue in report.issues)
+                    Align(alignment: Alignment.centerLeft, child: Text(issue)),
+                ],
               ),
-              if (report.lastCompleteAt case final complete?)
-                Text('最近完整扫描：${_date(complete)}'),
-              if (report.outcome != ScanOutcome.complete &&
-                  report.outcome != ScanOutcome.running)
-                const Text('目录未完成扫描，本次未判定新增缺失。'),
-              if (report.matchingFailures > 0)
-                Text('部分作品资料匹配未完成（${report.matchingFailures} 项）。'),
-              if (report.followUpInterrupted) const Text('扫描后的资料匹配或登记已中断。'),
-              if (report.issues.isNotEmpty)
-                ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  title: Text('查看扫描问题（${report.issues.length}）'),
-                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    for (final issue in report.issues)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(issue),
-                      ),
-                  ],
-                ),
-            ],
           ],
-        ),
+        ],
       ),
     );
   }

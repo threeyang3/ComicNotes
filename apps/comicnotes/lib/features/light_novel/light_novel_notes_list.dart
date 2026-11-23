@@ -38,20 +38,32 @@ class LightNovelNotesList extends StatelessWidget {
       store.removeNote(note.id);
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('笔记未能删除，请重试。')));
+          const CNNotice(title: '笔记未能删除，请重试。', kind: CNNoticeKind.error),
+          replaceCurrent: true,
+        );
       }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
     if (notes.isEmpty) {
       return Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
-          child: Text(emptyMessage, textAlign: TextAlign.center),
+          child: CNEmptyState(
+            icon: CNSystemSymbol(
+              'note.text',
+              fallback: CupertinoIcons.doc_text,
+              size: 36,
+              color: palette.textTertiary,
+            ),
+            title: '暂无文字笔记',
+            description: emptyMessage,
+          ),
         ),
       );
     }
@@ -63,105 +75,134 @@ class LightNovelNotesList extends StatelessWidget {
         final note = notes[index];
         final sourceAvailable = canRead(note);
         final label = labelFor?.call(note) ?? note.anchor.chapterTitle;
-        return Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (label.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Text(
-                      label,
-                      style: Theme.of(context).textTheme.labelMedium,
+        return CNSurfaceCard(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (label.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Text(
+                    label,
+                    style: CNTypography.bodySecondary.copyWith(
+                      color: palette.textSecondary,
+                      fontWeight: FontWeight.w500,
                     ),
                   ),
-                if (note.anchor.quote.isNotEmpty)
-                  Container(
-                    padding: const EdgeInsets.only(left: 12),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        left: BorderSide(
-                          width: 3,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                      ),
-                    ),
-                    child: SelectableText(note.anchor.quote),
-                  ),
-                if (note.body.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: SelectableText(note.body),
-                  ),
-                if (note.tags.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final tag in note.tags)
-                          Chip(
-                            label: Text(tag),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                      ],
-                    ),
-                  ),
-                if (!sourceAvailable)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 10),
-                    child: Text(
-                      '原文件暂不可用或版本已变化，摘录仍保留。',
-                      style: TextStyle(fontSize: 12),
-                    ),
-                  ),
-                const SizedBox(height: 8),
-                Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  children: [
-                    TextButton.icon(
-                      onPressed: sourceAvailable ? () => onRead(note) : null,
-                      icon: const Icon(Icons.menu_book_outlined, size: 16),
-                      label: const Text('回到原文'),
-                    ),
-                    IconButton(
-                      tooltip: '复制摘录与笔记',
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(
-                          text: [
-                            label,
-                            note.anchor.quote,
-                            note.body,
-                            if (note.tags.isNotEmpty)
-                              note.tags.map((tag) => '#$tag').join(' '),
-                          ].where((text) => text.isNotEmpty).join('\n\n'),
-                        ),
-                      ),
-                      icon: const Icon(Icons.copy_outlined, size: 18),
-                    ),
-                    IconButton(
-                      tooltip: '编辑文字笔记',
-                      onPressed: store.enabled
-                          ? () => editLightNovelNote(context, store, note)
-                          : null,
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                    ),
-                    IconButton(
-                      tooltip: '删除文字笔记',
-                      onPressed: store.enabled
-                          ? () => _remove(context, note)
-                          : null,
-                      icon: const Icon(Icons.delete_outline, size: 18),
-                    ),
-                  ],
                 ),
-              ],
-            ),
+              if (note.anchor.quote.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.only(left: 12),
+                  decoration: BoxDecoration(
+                    border: Border(
+                      left: BorderSide(width: 2.5, color: palette.accent),
+                    ),
+                  ),
+                  child: SelectableText(
+                    note.anchor.quote,
+                    style: CNTypography.body.copyWith(
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+              if (note.body.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: SelectableText(
+                    note.body,
+                    style: CNTypography.body.copyWith(
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+              if (note.tags.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final tag in note.tags) CNBadge(label: tag),
+                    ],
+                  ),
+                ),
+              if (!sourceAvailable)
+                Padding(
+                  padding: const EdgeInsets.only(top: 10),
+                  child: Text(
+                    '原文件暂不可用或版本已变化，摘录仍保留。',
+                    style: CNTypography.caption.copyWith(
+                      color: palette.textTertiary,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.end,
+                children: [
+                  TextButton.icon(
+                    onPressed: sourceAvailable ? () => onRead(note) : null,
+                    icon: const CNSystemSymbol(
+                      'book',
+                      fallback: CupertinoIcons.book,
+                      size: 15,
+                    ),
+                    label: const Text('回到原文'),
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    children: [
+                      IconButton(
+                        tooltip: '复制摘录与笔记',
+                        onPressed: () => Clipboard.setData(
+                          ClipboardData(
+                            text: [
+                              label,
+                              note.anchor.quote,
+                              note.body,
+                              if (note.tags.isNotEmpty)
+                                note.tags.map((tag) => '#$tag').join(' '),
+                            ].where((text) => text.isNotEmpty).join('\n\n'),
+                          ),
+                        ),
+                        icon: CNSystemSymbol(
+                          'doc.on.doc',
+                          fallback: CupertinoIcons.doc_on_doc,
+                          size: 16,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '编辑文字笔记',
+                        onPressed: store.enabled
+                            ? () => editLightNovelNote(context, store, note)
+                            : null,
+                        icon: CNSystemSymbol(
+                          'pencil',
+                          fallback: CupertinoIcons.pencil,
+                          size: 16,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '删除文字笔记',
+                        onPressed: store.enabled
+                            ? () => _remove(context, note)
+                            : null,
+                        icon: CNSystemSymbol(
+                          'trash',
+                          fallback: CupertinoIcons.trash,
+                          size: 16,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ],
           ),
         );
       },

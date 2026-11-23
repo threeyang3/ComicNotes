@@ -145,6 +145,7 @@ void main() {
       find.byKey(const ValueKey('note-body')),
       'Edited note',
     );
+    await tester.pump();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('关闭详情'));

@@ -168,7 +168,7 @@ class _OnlineTranslationSettingsDialogState
             if (widget.loadWarning case final warning?) ...[
               Text(
                 warning,
-                style: const TextStyle(fontSize: 12, color: CNColors.warning),
+                style: TextStyle(fontSize: 12, color: palette.warning),
               ),
               const SizedBox(height: 10),
             ],
@@ -192,7 +192,7 @@ class _OnlineTranslationSettingsDialogState
                         _model.text = DeepSeekPreset.model;
                         _error = null;
                       }),
-                icon: const Icon(Icons.auto_awesome_outlined, size: 17),
+                icon: const Icon(CupertinoIcons.sparkles, size: 16),
                 label: const Text('使用 DeepSeek 预设'),
               ),
             ),

@@ -151,7 +151,7 @@ void main() {
               .map((row) => row.entry.document.id.value),
           ['art-1', 'art-alt', 'other-art'],
         );
-        expect(_headerPage('第 4 / 20 页'), findsOneWidget);
+        expect(_headerPage('4 / 20'), findsOneWidget);
 
         if (style == SeriesDetailStyle.cinematic) {
           await _tap(
@@ -228,7 +228,7 @@ void main() {
         find.byKey(const ValueKey('series-publication-sections')),
         findsNothing,
       );
-      expect(_headerPage('第 5 / 20 页'), findsOneWidget);
+      expect(_headerPage('5 / 20'), findsOneWidget);
       await _chooseEdition(tester, entries, '日版');
       final japaneseKey = seriesReadingEditions(
         entries,
@@ -236,7 +236,7 @@ void main() {
       expect(preferences.value.seriesReadingEditions, {
         _seriesId.value: japaneseKey,
       });
-      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+      expect(_headerPage('10 / 20'), findsOneWidget);
       expect(_row('jp-1'), findsOneWidget);
       expect(_row('tw-1'), findsNothing);
       expect(find.text('馆藏 1 卷'), findsOneWidget);
@@ -261,7 +261,7 @@ void main() {
       );
       expect(_row('jp-1'), findsOneWidget);
       expect(_row('tw-1'), findsNothing);
-      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+      expect(_headerPage('10 / 20'), findsOneWidget);
 
       await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
       expect(opened, [const DocumentId('jp-1')]);
@@ -358,7 +358,7 @@ void main() {
         find.byKey(const ValueKey('series-reading-edition-fallback')),
         findsNothing,
       );
-      expect(_headerPage('第 10 / 20 页'), findsOneWidget);
+      expect(_headerPage('10 / 20'), findsOneWidget);
       await _tap(
         tester,
         find.byKey(const ValueKey('series-reading-edition-menu')),
@@ -573,9 +573,14 @@ LibraryEntry _entry(
 Finder _row(String id) => find.byKey(ValueKey(DocumentId(id)));
 Finder _section(String name) =>
     find.byKey(ValueKey('series-publication-section-$name'));
-Finder _headerPage(String text) => find.descendant(
+Finder _headerPage(String position) => find.descendant(
   of: find.byType(SeriesDetailHeader),
-  matching: find.textContaining(text),
+  matching: find.textContaining(
+    RegExp(
+      '(^| · )${RegExp.escape(position)}'
+      r'$',
+    ),
+  ),
 );
 void _viewport(WidgetTester tester, Size size) {
   tester.view.physicalSize = size;

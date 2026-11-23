@@ -344,7 +344,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
         children: [
           const Text('保留当前阅读版本、进度和笔记。只确认归属，不替换已有文件或已整理的资料。'),
           const SizedBox(height: 16),
-          DropdownButtonFormField<SeriesId?>(
+          CNDropdownButtonFormField<SeriesId?>(
             initialValue: _seriesId,
             isExpanded: true,
             decoration: const InputDecoration(labelText: '作品'),
@@ -375,7 +375,7 @@ class _PromotionDialogState extends State<_PromotionDialog> {
               decoration: const InputDecoration(labelText: '作品名称'),
             ),
           if (selected != null)
-            DropdownButtonFormField<PublicationId?>(
+            CNDropdownButtonFormField<PublicationId?>(
               key: ValueKey(_seriesId),
               initialValue: _publicationId,
               isExpanded: true,

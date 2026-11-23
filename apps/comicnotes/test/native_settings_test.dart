@@ -193,6 +193,16 @@ void main() {
     expect(first['seriesDetailStyle'], 'classic');
     expect(first['seriesVolumesPerPage'], 10);
     expect(first['seriesVolumeLayout'], 'adaptive');
+    final seriesSettings = (first['sections'] as List).cast<Map>().singleWhere(
+      (section) => section['id'] == 'series',
+    );
+    final volumeLayout = (seriesSettings['items'] as List)
+        .cast<Map>()
+        .singleWhere((item) => item['id'] == 'seriesVolumeLayout');
+    final adaptiveOption = (volumeLayout['options'] as List)
+        .cast<Map>()
+        .singleWhere((option) => option['value'] == 'adaptive');
+    expect(adaptiveOption['label'], '自适应卡片');
     expect(first['seriesDescriptionPosition'], 'aboveVolumes');
     expect(first['seriesResourceOverviewPosition'], 'aboveVolumes');
     expect((first['reader'] as Map)['fit'], 'page');
@@ -347,8 +357,8 @@ void main() {
             as List;
     final lagoon = options.singleWhere((item) => item['value'] == 'lagoon');
     expect(lagoon['label'], '青瓷');
-    expect(lagoon['lightCanvas'], 'eaf5f3');
-    expect(lagoon['darkCanvas'], '172729');
+    expect(lagoon['lightCanvas'], 'eef7f6');
+    expect(lagoon['darkCanvas'], '122124');
     final librarySection = (saved['sections'] as List).singleWhere(
       (section) => section['id'] == 'library',
     );

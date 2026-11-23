@@ -321,7 +321,7 @@ void main() {
       await tester.pumpAndSettle();
       pending.complete(link);
       await tester.pumpAndSettle();
-      expect(find.text('Renamed work'), findsOneWidget);
+      expect(seriesDetailTitle('Renamed work'), findsOneWidget);
       expect(find.byKey(ValueKey(original.document.id)), findsOneWidget);
       expect(
         find.byKey(const ValueKey(DocumentId('other-document'))),

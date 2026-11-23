@@ -47,12 +47,9 @@ void main() {
         );
         final chapterButton = find.byKey(chaptersAction);
         expect(chapterButton, findsOneWidget);
-        if (width < 1100) {
-          expect(find.byTooltip('聚合目录'), findsOneWidget);
-        } else {
-          expect(find.text('聚合目录'), findsOneWidget);
-        }
-        await tester.tap(chapterButton);
+        final chapterAction = find.byTooltip('聚合目录');
+        expect(chapterAction.hitTestable(), findsOneWidget);
+        await tester.tap(chapterAction);
         await tester.pumpAndSettle();
         expect(chapterRequests, 1);
         expect(sorts, isEmpty);

@@ -330,7 +330,11 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
               alignment: Alignment.centerLeft,
               child: TextButton.icon(
                 onPressed: _busy ? null : _openQqMail,
-                icon: const Icon(Icons.open_in_new),
+                icon: const CNSystemSymbol(
+                  'arrow.up.right.square',
+                  fallback: CupertinoIcons.arrow_up_right_square,
+                  size: 16,
+                ),
                 label: const Text('打开 QQ 邮箱网页版'),
               ),
             ),
@@ -435,7 +439,7 @@ class _WindowsKindleSettingsState extends State<_WindowsKindleSettings> {
     List<T> values,
     String Function(T) display,
     String Function(T) encode,
-  ) => DropdownButtonFormField<T>(
+  ) => CNDropdownButtonFormField<T>(
     key: ValueKey((key, value)),
     initialValue: value,
     isExpanded: true,
@@ -784,7 +788,7 @@ class _KindleSendDialogState extends State<_KindleSendDialog> {
     children: [
       SizedBox(width: 66, child: Text(label)),
       Expanded(
-        child: DropdownButton<T>(
+        child: CNDropdownButton<T>(
           isExpanded: true,
           value: value,
           items: [

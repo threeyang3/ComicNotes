@@ -3,8 +3,9 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fixtures/library_navigation.dart';
 
 void main() {
   for (final dark in [false, true]) {
@@ -43,12 +44,16 @@ void main() {
           await tester.pumpAndSettle();
           final add = find.byTooltip('加入欲读清单');
           final resume = find.text('继续阅读');
-          final position = find.textContaining('第 2 / 3 页');
-          final title = find.text(summary.series.title);
+          final position = find.textContaining(RegExp(r'(^| · )2 / 3$'));
+          final title = seriesDetailTitle(summary.series.title);
           final original = find.text(summary.series.originalTitle!);
           expect(add.hitTestable(), findsOneWidget);
           expect(resume.hitTestable(), findsOneWidget);
           expect(position.hitTestable(), findsOneWidget);
+          expect(
+            tester.widget<Text>(position).semanticsLabel,
+            endsWith('第 2 / 3 页'),
+          );
           final primary = find.widgetWithText(FilledButton, '继续阅读');
           for (final action in [add, find.byTooltip('收藏到书架')]) {
             expect(
@@ -71,14 +76,13 @@ void main() {
             tester.getTopLeft(original).dy,
             greaterThanOrEqualTo(tester.getBottomLeft(title).dy),
           );
-          expect(find.text('加入欲读'), narrow ? findsNothing : findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.tap(narrow ? add : find.text('加入欲读'));
+          await tester.tap(add);
           await tester.pumpAndSettle();
           expect(wanted, isTrue);
           expect(toggles, 1);
-          expect(find.byTooltip('移出欲读清单').hitTestable(), findsOneWidget);
-          expect(find.text('已在欲读'), narrow ? findsNothing : findsOneWidget);
+          final remove = find.byTooltip('移出欲读清单');
+          expect(remove.hitTestable(), findsOneWidget);
           await tester.tap(position);
           await tester.pumpAndSettle();
           expect(reads, 1);
@@ -88,9 +92,7 @@ void main() {
             1,
             reason: 'Continuing never changes the manual wishlist',
           );
-          await tester.tap(
-            narrow ? find.byTooltip('移出欲读清单') : find.text('已在欲读'),
-          );
+          await tester.tap(remove);
           await tester.pumpAndSettle();
           expect(wanted, isFalse);
           expect(toggles, 2);
@@ -103,19 +105,9 @@ void main() {
   }
 
   testWidgets(
-    'compact native wishlist button has a selected bookmark and manual action',
+    'compact macOS wishlist button has a selected bookmark and manual action',
     (tester) async {
       _viewport(tester, 340);
-      CNNativeGlass.available = true;
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(
-        SystemChannels.platform_views,
-        (_) async => null,
-      );
-      addTearDown(() {
-        CNNativeGlass.available = false;
-        messenger.setMockMethodCallHandler(SystemChannels.platform_views, null);
-      });
       var toggles = 0;
       await tester.pumpWidget(
         MaterialApp(
@@ -133,21 +125,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final view = tester.widget<AppKitView>(find.byType(AppKitView));
-      final button =
-          ((view.creationParams as Map)['items'] as List).single as Map;
-      expect(button['label'], '移出欲读清单');
-      expect(button['symbol'], 'bookmark');
-      expect(button['selected'], isTrue);
-      expect(tester.getSize(find.byType(AppKitView)), const Size(34, 34));
-      view.onPlatformViewCreated!(831);
-      await messenger.handlePlatformMessage(
-        'comicnotes/native-glass/831',
-        const StandardMethodCodec().encodeMethodCall(
-          MethodCall('action', {'id': button['id']}),
-        ),
-        (_) {},
+      final action = find.byTooltip('移出欲读清单');
+      final buttonFinder = find.ancestor(
+        of: action,
+        matching: find.byType(IconButton),
       );
+      final button = tester.widget<IconButton>(buttonFinder);
+      expect(button.isSelected, isTrue);
+      expect((button.icon as CNSystemSymbol).name, 'bookmark.fill');
+      expect(tester.getSize(buttonFinder), const Size.square(38));
+      expect(action.hitTestable(), findsOneWidget);
+      await tester.tap(action);
       await tester.pump();
       expect(toggles, 1);
       expect(tester.takeException(), isNull);

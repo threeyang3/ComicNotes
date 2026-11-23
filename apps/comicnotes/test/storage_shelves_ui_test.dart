@@ -197,10 +197,12 @@ void main() {
       expect(overview.fileCount, 2);
       expect(overview.localFileCount, 1);
       final resourceBar = find.byType(SeriesResourceOverviewPanel);
-      expect(
-        find.descendant(of: resourceBar, matching: find.text('2 个文件')),
-        findsOneWidget,
-      );
+      for (final label in ['已入库 2 个文件', '本机可读 1 个文件']) {
+        expect(
+          find.descendant(of: resourceBar, matching: find.byTooltip(label)),
+          findsOneWidget,
+        );
+      }
       expect(find.text('仅显示「已下载」中的文件'), findsOneWidget);
       expect(
         find.byKey(const ValueKey(DocumentId('undownloaded-document'))),

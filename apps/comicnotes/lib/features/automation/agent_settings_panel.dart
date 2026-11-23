@@ -288,7 +288,7 @@ class _AgentSettingsPanelState extends State<_AgentSettingsPanel> {
                     suffixIcon: IconButton(
                       onPressed: _selectAdapter,
                       tooltip: '选择脚本',
-                      icon: const Icon(Icons.folder_open_outlined),
+                      icon: const Icon(CupertinoIcons.folder_open, size: 18),
                     ),
                   ),
                 ),

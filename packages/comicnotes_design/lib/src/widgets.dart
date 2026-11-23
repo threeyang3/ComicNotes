@@ -289,7 +289,7 @@ class CNPosterPlaceholder extends StatelessWidget {
       child: !showTitle
           ? Center(
               child: Icon(
-                Icons.auto_stories_outlined,
+                CupertinoIcons.book,
                 size: 24,
                 color: Colors.white.withValues(alpha: .5),
               ),
@@ -431,11 +431,11 @@ class _CNPosterCardState extends State<CNPosterCard> {
               child: DecoratedBox(
                 key: const ValueKey('poster-cover-highlight'),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(3),
+                  borderRadius: CNRadius.card,
                   border: Border.all(
                     color: CNPalette.of(
                       context,
-                    ).accent.withValues(alpha: _focused ? 1 : .7),
+                    ).accent.withValues(alpha: _focused ? 1 : .75),
                     width: _focused ? 2 : 1.5,
                   ),
                 ),
@@ -449,6 +449,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
   @override
   Widget build(BuildContext context) {
     final card = widget;
+    final palette = CNPalette.of(context);
     final cover =
         card.cover ??
         CNPosterPlaceholder(
@@ -460,7 +461,7 @@ class _CNPosterCardState extends State<CNPosterCard> {
       fontSize: 12,
       height: 1.35,
       fontWeight: FontWeight.w500,
-      color: CNPalette.of(context).textPrimary,
+      color: palette.textPrimary,
     );
     final title = Text(
       card.title,
@@ -473,11 +474,38 @@ class _CNPosterCardState extends State<CNPosterCard> {
       children: [
         AspectRatio(
           aspectRatio: CNLayout.posterAspectRatio,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(3),
-            child: card.onTap != null || card.revealTitleOnCover
-                ? _interactiveCover(cover, titleStyle)
-                : cover,
+          child: AnimatedContainer(
+            duration: CNMotion.fast,
+            decoration: BoxDecoration(
+              borderRadius: CNRadius.card,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(
+                    alpha: _coverHovered
+                        ? (palette.dark ? .32 : .16)
+                        : (palette.dark ? .18 : .08),
+                  ),
+                  blurRadius: _coverHovered ? 14 : 6,
+                  offset: Offset(0, _coverHovered ? 5 : 2),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: CNRadius.card,
+              child: DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: CNRadius.card,
+                  border: Border.all(
+                    color: palette.separator.withValues(alpha: .45),
+                    width: .5,
+                  ),
+                ),
+                child: card.onTap != null || card.revealTitleOnCover
+                    ? _interactiveCover(cover, titleStyle)
+                    : cover,
+              ),
+            ),
           ),
         ),
         if (card.showTitle && !card.revealTitleOnCover) ...[
@@ -600,7 +628,7 @@ class CNMediaRow extends StatelessWidget {
         (status != null
             ? CNBadge(label: status!)
             : (showsDisclosureIndicator ?? onTap != null)
-            ? const Icon(Icons.chevron_right, size: 18)
+            ? const Icon(CupertinoIcons.chevron_right, size: 16)
             : null),
     onTap: onTap,
   );
@@ -841,4 +869,107 @@ class CNSectionHeader extends StatelessWidget {
       ],
     ),
   );
+}
+
+class CNSurfaceCard extends StatelessWidget {
+  const CNSurfaceCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.color,
+    this.borderRadius = CNRadius.surface,
+    this.showBorder = true,
+  });
+
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final Color? color;
+  final BorderRadius borderRadius;
+  final bool showBorder;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color ?? palette.sidebar.withValues(alpha: .48),
+        borderRadius: borderRadius,
+        border: showBorder
+            ? Border.all(
+                color: palette.separator.withValues(alpha: .55),
+                width: .5,
+              )
+            : null,
+      ),
+      child: Padding(
+        padding: padding,
+        child: Material(type: MaterialType.transparency, child: child),
+      ),
+    );
+  }
+}
+
+class CNIconToggle extends StatelessWidget {
+  const CNIconToggle({
+    super.key,
+    required this.symbol,
+    required this.fallback,
+    required this.tooltip,
+    required this.selected,
+    required this.onPressed,
+    this.size = 18,
+    this.semanticLabel,
+    this.compact = false,
+  });
+
+  final String symbol;
+  final IconData fallback;
+  final String tooltip;
+  final bool selected;
+  final VoidCallback? onPressed;
+  final double size;
+  final String? semanticLabel;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
+    final dimension = touch ? 44.0 : (compact ? 28.0 : 32.0);
+    return Semantics(
+      button: true,
+      toggled: selected,
+      label: semanticLabel ?? tooltip,
+      child: Tooltip(
+        message: tooltip,
+        excludeFromSemantics: true,
+        child: Material(
+          color: selected
+              ? palette.accent.withValues(alpha: .16)
+              : Colors.transparent,
+          borderRadius: CNRadius.control,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: CNRadius.control,
+            hoverColor: palette.hover,
+            child: SizedBox.square(
+              dimension: dimension,
+              child: Center(
+                child: CNSystemSymbol(
+                  symbol,
+                  fallback: fallback,
+                  size: size,
+                  color: onPressed == null
+                      ? palette.textTertiary
+                      : selected
+                      ? palette.accent
+                      : palette.textPrimary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

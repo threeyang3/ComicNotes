@@ -146,7 +146,7 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (widget.loadWarning case final warning?) ...[
-              Text(warning, style: const TextStyle(color: CNColors.warning)),
+              Text(warning, style: TextStyle(color: palette.warning)),
               const SizedBox(height: 10),
             ],
             Text(

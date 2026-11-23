@@ -107,7 +107,11 @@ Widget shelfSelectionCover(Widget cover, bool? selected) {
                   border: Border.all(color: Colors.white, width: 1.5),
                 ),
                 child: selected
-                    ? const Icon(Icons.check, color: Colors.white, size: 16)
+                    ? const Icon(
+                        CupertinoIcons.check_mark,
+                        color: Colors.white,
+                        size: 15,
+                      )
                     : null,
               ),
             ),

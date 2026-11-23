@@ -161,12 +161,17 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
               key: const ValueKey('vocabulary-search'),
               controller: _search,
               maxLength: 2000,
-              decoration: const InputDecoration(
-                labelText: '搜索词句、读音、释义或笔记',
-                prefixIcon: Icon(Icons.search),
-                border: OutlineInputBorder(),
-                counterText: '',
-              ),
+              decoration: cnSearchDecoration(
+                context,
+                hint: '搜索词句、读音、释义或笔记',
+                compact: true,
+                onClear: _search.text.isEmpty
+                    ? null
+                    : () {
+                        _search.clear();
+                        _load();
+                      },
+              ).copyWith(counterText: ''),
               onChanged: (_) => _load(),
             ),
             const SizedBox(height: 10),
@@ -198,7 +203,11 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                     : ListView.separated(
                         key: const ValueKey('vocabulary-list'),
                         itemCount: _entries.length + (_hasMore ? 1 : 0),
-                        separatorBuilder: (_, _) => const Divider(height: 1),
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          thickness: .5,
+                          color: palette.separator.withValues(alpha: .55),
+                        ),
                         itemBuilder: (_, index) {
                           if (index == _entries.length) {
                             return TextButton(
@@ -272,17 +281,19 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     ),
                                     tooltip: '回到 EPUB 原文',
                                     onPressed: () => _openSource(entry),
-                                    icon: const Icon(
-                                      Icons.menu_book_outlined,
-                                      size: 18,
+                                    icon: const CNSystemSymbol(
+                                      'book',
+                                      fallback: CupertinoIcons.book,
+                                      size: 16,
                                     ),
                                   ),
                                 IconButton(
                                   tooltip: '复制词句',
                                   onPressed: () => unawaited(_copy(entry)),
-                                  icon: const Icon(
-                                    Icons.copy_outlined,
-                                    size: 18,
+                                  icon: const CNSystemSymbol(
+                                    'doc.on.doc',
+                                    fallback: CupertinoIcons.doc_on_doc,
+                                    size: 16,
                                   ),
                                 ),
                               ],

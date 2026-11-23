@@ -493,6 +493,7 @@ class SeriesDetailScreen extends StatelessWidget {
         metadataSummary: cinematic
             ? _readingMetadata(context, readingSummary, primarySection)
             : null,
+        showPublicationStatusInTitle: !cinematic,
         iconOnlySecondaryActions: cinematic,
         synopsis: cinematic && !phone ? readingSynopsis() : null,
         readingContext: cinematic
@@ -672,8 +673,15 @@ class SeriesDetailScreen extends StatelessWidget {
               'info.circle',
               CupertinoIcons.info_circle,
               workMenuItems,
+              iconOnly: true,
             ),
-            actionMenu('复制链接', 'link', CupertinoIcons.link, linkMenuItems),
+            actionMenu(
+              '复制链接',
+              'link',
+              CupertinoIcons.link,
+              linkMenuItems,
+              iconOnly: true,
+            ),
           ];
     final workspaceMenu = inlineWorkspaceActions
         ? Material(
@@ -745,7 +753,12 @@ class SeriesDetailScreen extends StatelessWidget {
           final fullWidthGallery =
               workspace &&
               preferences.seriesVolumeLayout.galleryCoverWidth != null;
-          final width = cinematic || fullWidthGallery
+          final fullWidthResources =
+              fullWidthGallery ||
+              (workspace &&
+                  preferences.seriesVolumeLayout ==
+                      SeriesVolumeLayout.adaptive);
+          final width = cinematic || fullWidthResources
               ? constraints.maxWidth
               : math.min(
                   constraints.maxWidth,
@@ -864,6 +877,8 @@ class SeriesDetailScreen extends StatelessWidget {
                           Text(
                             readingHome || summary.documents.isEmpty
                                 ? '这部作品暂无登记文件。'
+                                : editionFilter.isInverted
+                                ? '反选后暂无卷册。'
                                 : editionFilter.tags.length > 1
                                 ? '没有同时符合所选标签的卷册。'
                                 : '「${editionFilter.label}」中暂无文件。',
@@ -988,13 +1003,32 @@ class SeriesDetailScreen extends StatelessWidget {
                           ),
                         );
                       }
-                      // Leave room for the cover and status in each cell.
+                      const columnGap = 12.0;
+                      final extent = constraints.crossAxisExtent;
+                      final textScale = math.max(
+                        1.0,
+                        MediaQuery.textScalerOf(context).scale(14) / 14,
+                      );
+                      final fittingColumns =
+                          ((extent + columnGap) / (320 * textScale + columnGap))
+                              .floor();
+                      // Keep two cards in smaller windows while allowing more
+                      // room per card when adding a third or fourth column.
                       final columns =
                           preferences.seriesVolumeLayout ==
-                                  SeriesVolumeLayout.adaptive &&
-                              constraints.crossAxisExtent >= 510
-                          ? 2
+                              SeriesVolumeLayout.adaptive
+                          ? math.min(
+                              4,
+                              math.max(
+                                fittingColumns,
+                                extent >= 510 * textScale ? 2 : 1,
+                              ),
+                            )
                           : 1;
+                      final columnGaps = {
+                        for (var column = 1; column < columns; column++)
+                          2 * column - 1: const FixedColumnWidth(columnGap),
+                      };
                       Widget tile(int index) => _volumeTile(
                         context,
                         visibleDocuments[index],
@@ -1016,20 +1050,27 @@ class SeriesDetailScreen extends StatelessWidget {
                           final first = row * columns;
                           if (columns == 1) return tile(first);
                           return Table(
-                            key: _VolumePairKey(
+                            key: _VolumeRowKey(
                               visibleDocuments[first].document.id,
                             ),
-                            columnWidths: const {1: FixedColumnWidth(12)},
+                            columnWidths: columnGaps,
                             defaultVerticalAlignment:
                                 TableCellVerticalAlignment.intrinsicHeight,
                             children: [
                               TableRow(
                                 children: [
-                                  tile(first),
-                                  const SizedBox.shrink(),
-                                  first + 1 < visibleDocuments.length
-                                      ? tile(first + 1)
-                                      : const SizedBox.shrink(),
+                                  for (
+                                    var column = 0;
+                                    column < columns;
+                                    column++
+                                  ) ...[
+                                    if (column > 0) const SizedBox.shrink(),
+                                    if (first + column <
+                                        visibleDocuments.length)
+                                      tile(first + column)
+                                    else
+                                      const SizedBox.shrink(),
+                                  ],
                                 ],
                               ),
                             ],
@@ -1044,7 +1085,7 @@ class SeriesDetailScreen extends StatelessWidget {
           if (workspace && !readingHome) {
             return _SeriesDetailScrollView(
               builder: (scrollController) => Align(
-                alignment: AlignmentDirectional.topStart,
+                alignment: Alignment.topCenter,
                 child: SizedBox(
                   width: width,
                   child: CustomScrollView(
@@ -1695,12 +1736,18 @@ class SeriesDetailScreen extends StatelessWidget {
             author: summary.series.author,
             onBrowseAuthor: onBrowseAuthor,
           ),
-        if (facts.isNotEmpty)
+        if (facts.isNotEmpty || summary.hasPublicationStatus)
           Wrap(
             key: const ValueKey('series-reading-facts'),
-            spacing: 14,
+            spacing: 10,
             runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (summary.hasPublicationStatus)
+                PublicationStatusBadge(
+                  status: summary.series.publicationStatus,
+                  key: const ValueKey('series-publication-status-label'),
+                ),
               for (final fact in facts)
                 Text(
                   fact,
@@ -1737,9 +1784,7 @@ class SeriesDetailScreen extends StatelessWidget {
       alwaysUse24HourFormat: true,
     );
     final editionLabel = edition?.isUnlabelled == false ? edition?.label : null;
-    final label =
-        '上次阅读 ${date.month} 月 ${date.day} 日 $time'
-        '${editionLabel == null ? '' : ' · $editionLabel'}';
+    final editionSuffix = editionLabel == null ? '' : ' · $editionLabel';
     final color = CNPalette.of(context).textSecondary;
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -1748,7 +1793,9 @@ class SeriesDetailScreen extends StatelessWidget {
         Icon(CupertinoIcons.clock, size: 13, color: color),
         Flexible(
           child: Text(
-            label,
+            '${date.month}/${date.day} $time$editionSuffix',
+            semanticsLabel:
+                '上次阅读 ${date.month} 月 ${date.day} 日 $time$editionSuffix',
             style: CNTypography.caption.copyWith(color: color),
           ),
         ),
@@ -1760,9 +1807,14 @@ class SeriesDetailScreen extends StatelessWidget {
     try {
       save();
     } catch (_) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('显示设置未能保存，请检查本机存储权限后重试。')));
+        const CNNotice(
+          title: '显示设置未能保存，请检查本机存储权限后重试。',
+          kind: CNNoticeKind.error,
+        ),
+        replaceCurrent: true,
+      );
     }
   }
 
@@ -1872,17 +1924,10 @@ class SeriesDetailScreen extends StatelessWidget {
     if (layout.galleryCoverWidth != null) {
       return KeyedSubtree(key: ValueKey(id), child: row);
     }
-    return Stack(
+    return Padding(
       key: ValueKey(id),
-      children: [
-        Padding(padding: const EdgeInsets.only(top: 1), child: row),
-        PositionedDirectional(
-          start: 0,
-          end: 0,
-          top: 0,
-          child: Divider(height: 1, color: CNPalette.of(context).separator),
-        ),
-      ],
+      padding: const EdgeInsets.only(bottom: 6),
+      child: row,
     );
   }
 
@@ -1979,14 +2024,21 @@ class SeriesDetailScreen extends StatelessWidget {
       );
       final resourcesButton = onManageResources == null
           ? null
-          : TextButton(
+          : IconButton(
+              key: const ValueKey('series-reading-all-volumes'),
+              tooltip: '全部卷册',
               onPressed: onManageResources,
-              style: TextButton.styleFrom(
-                foregroundColor: palette.accent,
-                minimumSize: Size(0, touch ? 44 : 32),
-                padding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
+              style: mac
+                  ? macLibraryIconStyle(context, size: const Size.square(28))
+                  : touch
+                  ? seriesVolumeTouchStyle(context)
+                  : CNCompactWindowToolbar.buttonStyle(context),
+              icon: CNSystemSymbol(
+                'square.grid.2x2',
+                fallback: CupertinoIcons.square_grid_2x2,
+                size: 16,
+                color: palette.textSecondary,
               ),
-              child: const Text('全部卷册'),
             );
       return Padding(
         padding: const EdgeInsets.only(bottom: 10),
@@ -2259,22 +2311,35 @@ class SeriesDetailScreen extends StatelessWidget {
         runSpacing: mac ? 4 : gap,
         children: [
           if (mac) ...[
-            for (final items in [
-              displayControls,
-              pagingControls,
+            for (final (index, items) in [
               if (actions != null) [actions],
-            ])
+              pagingControls,
+              displayControls,
+            ].indexed) ...[
+              if (index > 0)
+                Container(
+                  width: 1,
+                  height: 16,
+                  color: palette.separator.withValues(alpha: .55),
+                ),
               Row(mainAxisSize: MainAxisSize.min, children: items),
+            ],
           ] else ...[
-            ...displayControls,
-            ...pagingControls,
             ?actions,
+            ...pagingControls,
+            ...displayControls,
           ],
         ],
       );
       return mac ? CNMacControlGroup(radius: 13, child: tools) : tools;
     }
 
+    final filterActionStyle = TextButton.styleFrom(
+      minimumSize: Size(0, touch ? 44 : 26),
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 11)),
+    );
     return Padding(
       padding: const EdgeInsets.only(top: CNSpace.md, bottom: CNSpace.xs),
       child: Column(
@@ -2339,22 +2404,29 @@ class SeriesDetailScreen extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (editionFilter.isInverted)
+                    Text(
+                      '排除',
+                      style: CNTypography.caption.copyWith(
+                        color: palette.textSecondary,
+                      ),
+                    ),
                   if (editionFilter.isUntagged)
                     const EditionTag(label: '未标注')
                   else
                     for (final label in editionFilter.tags)
                       EditionTag(label: label),
                   TextButton(
+                    key: const ValueKey('series-edition-invert'),
+                    onPressed: () =>
+                        onEditionFilterChanged(editionFilter.inverted()),
+                    style: filterActionStyle,
+                    child: Text(editionFilter.isInverted ? '取消反选' : '反选版本'),
+                  ),
+                  TextButton(
                     onPressed: () =>
                         onEditionFilterChanged(const SeriesEditionFilter.all()),
-                    style: TextButton.styleFrom(
-                      minimumSize: Size(0, touch ? 44 : 26),
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      textStyle: CNTheme.withSystemFont(
-                        const TextStyle(fontSize: 11),
-                      ),
-                    ),
+                    style: filterActionStyle,
                     child: const Text('清除筛选'),
                   ),
                 ],
@@ -2368,45 +2440,24 @@ class SeriesDetailScreen extends StatelessWidget {
 
   Widget _shelfMenu(BuildContext context, {required bool compact}) {
     final palette = CNPalette.of(context);
-    final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
+    final inShelf = seriesShelves.isNotEmpty;
     return CNPopupMenuButton<VoidCallback>(
       position: PopupMenuPosition.under,
-      tooltip: '收藏到书架',
-      icon: compact
-          ? const CNSystemSymbol(
-              'folder.badge.plus',
-              fallback: CupertinoIcons.folder_badge_plus,
-              size: 19,
-            )
-          : Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 2,
-              children: [
-                const CNSystemSymbol(
-                  'folder.badge.plus',
-                  fallback: CupertinoIcons.folder_badge_plus,
-                  size: 19,
-                ),
-                Text(
-                  '收藏到书架',
-                  style: CNTypography.bodySecondary.copyWith(
-                    color: palette.textSecondary,
-                  ),
-                ),
-                const Icon(CupertinoIcons.chevron_down, size: 8),
-              ],
-            ),
-      style: compact
-          ? (mac
-                ? macLibraryIconStyle(context)
-                : touch
-                ? seriesVolumeTouchStyle(context)
-                : CNCompactWindowToolbar.buttonStyle(context))
-          : seriesReadingMenuStyle(context),
-      borderRadius: mac
-          ? BorderRadius.circular(macLibraryGroupRadius)
-          : CNRadius.pill,
+      tooltip: inShelf ? '已收藏到书架（点击管理）' : '收藏到书架',
+      icon: CNSystemSymbol(
+        inShelf ? 'books.vertical.fill' : 'books.vertical',
+        fallback: inShelf
+            ? CupertinoIcons.collections_solid
+            : CupertinoIcons.collections,
+        size: 18,
+        color: inShelf ? palette.accent : palette.textSecondary,
+      ),
+      style: SeriesDetailHeader.secondaryIconActionStyle(
+        context,
+        active: inShelf,
+      ),
+      borderRadius: CNRadius.pill,
       onSelected: (action) => action(),
       itemBuilder: (context) => [
         for (final shelf in shelves)
@@ -2511,6 +2562,6 @@ class _SeriesDetailScrollViewState extends State<_SeriesDetailScrollView> {
   }
 }
 
-class _VolumePairKey extends ValueKey<DocumentId> {
-  const _VolumePairKey(super.value);
+class _VolumeRowKey extends ValueKey<DocumentId> {
+  const _VolumeRowKey(super.value);
 }

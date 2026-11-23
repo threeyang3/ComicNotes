@@ -282,7 +282,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
           ),
           TextButton.icon(
             onPressed: _generateSequence,
-            icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+            icon: const Icon(CupertinoIcons.wand_stars, size: 16),
             label: const Text('生成预览'),
           ),
         ],
@@ -307,7 +307,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
           Tooltip(
             message: '显示名称用于书库。全名留空时使用原始文件名。生成后可逐项修改。',
             child: Icon(
-              Icons.info_outline,
+              CupertinoIcons.info,
               size: 17,
               color: palette.textSecondary,
             ),
@@ -332,7 +332,7 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
               children: [
                 TextButton.icon(
                   onPressed: _generateFromFilenames,
-                  icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+                  icon: const Icon(CupertinoIcons.wand_stars, size: 16),
                   label: const Text('按文件名生成'),
                 ),
                 IconButton(
@@ -348,7 +348,10 @@ class _BatchTitleEditorState extends State<_BatchTitleEditor> {
                       _filenameResult = null;
                     });
                   },
-                  icon: const Icon(Icons.restore, size: 18),
+                  icon: const Icon(
+                    CupertinoIcons.arrow_counterclockwise,
+                    size: 16,
+                  ),
                 ),
               ],
             ),

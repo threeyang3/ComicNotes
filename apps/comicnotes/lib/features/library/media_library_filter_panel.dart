@@ -73,21 +73,32 @@ class MediaLibraryFilterPanel extends StatelessWidget {
       onChanged: onChanged,
       labelHeight: height,
     );
-    final facets = TextButton.icon(
+    final facets = IconButton(
       key: const ValueKey('media-toggle-filters'),
+      tooltip: _filterLabel(filterCount),
+      isSelected: expanded || filterCount > 0,
       onPressed: onToggleExpanded,
-      icon: const Icon(CupertinoIcons.slider_horizontal_3, size: 16),
-      label: Text(_filterLabel(filterCount)),
-      style: TextButton.styleFrom(
-        minimumSize: Size(0, height),
-        padding: const EdgeInsets.symmetric(horizontal: 10),
+      style: IconButton.styleFrom(
+        minimumSize: Size.square(height),
+        fixedSize: Size.square(height),
+        padding: EdgeInsets.zero,
         foregroundColor: expanded || filterCount > 0
             ? palette.accent
-            : palette.textPrimary,
+            : palette.textSecondary,
         backgroundColor: expanded || filterCount > 0 ? palette.selected : null,
         shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        textStyle: CNTheme.withSystemFont(const TextStyle(fontSize: 13)),
+      ),
+      icon: Badge(
+        isLabelVisible: filterCount > 0,
+        label: Text('$filterCount'),
+        backgroundColor: palette.accent,
+        textColor: Theme.of(context).colorScheme.onPrimary,
+        child: const CNSystemSymbol(
+          'slider.horizontal.3',
+          fallback: CupertinoIcons.slider_horizontal_3,
+          size: 17,
+        ),
       ),
     );
     return Column(
@@ -124,21 +135,32 @@ class MediaLibraryFilterPanel extends StatelessWidget {
               );
             },
           ),
-        Wrap(
-          spacing: 4,
-          runSpacing: 4,
-          children: [
-            for (final category in MediaLibraryCategory.values)
-              if (showWantedCategory || category != MediaLibraryCategory.wanted)
-                _MediaOption(
-                  key: ValueKey('media-category-${category.name}'),
-                  label: category.label,
-                  selected: filter.category == category,
-                  prominent: true,
-                  onPressed: () =>
-                      onChanged(filter.copyWith(category: category)),
-                ),
-          ],
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: Container(
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              color: palette.sidebar,
+              borderRadius: CNRadius.control,
+            ),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                for (final category in MediaLibraryCategory.values)
+                  if (showWantedCategory ||
+                      category != MediaLibraryCategory.wanted)
+                    _MediaOption(
+                      key: ValueKey('media-category-${category.name}'),
+                      label: category.label,
+                      selected: filter.category == category,
+                      prominent: true,
+                      onPressed: () =>
+                          onChanged(filter.copyWith(category: category)),
+                    ),
+              ],
+            ),
+          ),
         ),
         if (showInlineControls && expanded)
           MediaLibraryFacets(
@@ -146,7 +168,6 @@ class MediaLibraryFilterPanel extends StatelessWidget {
             filter: filter,
             onChanged: onChanged,
           ),
-        Divider(height: 1, color: palette.separator),
       ],
     );
   }
@@ -177,11 +198,26 @@ class MediaLibrarySortMenu extends StatelessWidget {
     final palette = CNPalette.of(context);
     final height = labelHeight;
     return CNPopupMenuButton<MediaLibrarySort>(
-      tooltip: height == null ? '排序方式：${_label(filter.sort)}' : '排序方式',
-      style: style,
-      icon: height == null
-          ? const Icon(CupertinoIcons.arrow_up_arrow_down, size: 16)
-          : null,
+      tooltip: '排序方式：${_label(filter.sort)}',
+      style:
+          style ??
+          (height == null
+              ? null
+              : IconButton.styleFrom(
+                  minimumSize: Size.square(height),
+                  fixedSize: Size.square(height),
+                  padding: EdgeInsets.zero,
+                  foregroundColor: palette.textSecondary,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: CNRadius.control,
+                  ),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                )),
+      icon: const CNSystemSymbol(
+        'arrow.up.arrow.down',
+        fallback: CupertinoIcons.arrow_up_arrow_down,
+        size: 17,
+      ),
       position: PopupMenuPosition.under,
       borderRadius: CNRadius.control,
       onSelected: (value) => onChanged(filter.copyWith(sort: value)),
@@ -194,34 +230,6 @@ class MediaLibrarySortMenu extends StatelessWidget {
             child: Text(_label(option)),
           ),
       ],
-      child: height == null
-          ? null
-          : ConstrainedBox(
-              constraints: BoxConstraints(minHeight: height),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  spacing: 6,
-                  children: [
-                    Icon(
-                      CupertinoIcons.arrow_up_arrow_down,
-                      size: 14,
-                      color: palette.textSecondary,
-                    ),
-                    Text(
-                      _label(filter.sort),
-                      style: const TextStyle(fontSize: 13),
-                    ),
-                    Icon(
-                      CupertinoIcons.chevron_down,
-                      size: 10,
-                      color: palette.textSecondary,
-                    ),
-                  ],
-                ),
-              ),
-            ),
     );
   }
 }

@@ -486,7 +486,10 @@ void main() {
       isNull,
     );
     final copies = tester.widgetList<IconButton>(
-      find.widgetWithIcon(IconButton, Icons.copy_outlined),
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is IconButton && (widget.tooltip?.startsWith('复制') ?? false),
+      ),
     );
     expect(copies, hasLength(2));
     expect(copies.every((button) => button.onPressed != null), isTrue);

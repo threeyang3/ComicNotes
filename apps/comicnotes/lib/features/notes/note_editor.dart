@@ -54,6 +54,7 @@ class NoteComposer extends StatefulWidget {
     this.preview,
     this.previewHeight = 200,
     this.source,
+    this.collapseActionsWhenClean = false,
   });
   final Annotation note;
   final Future<void> Function(Annotation) onSave;
@@ -66,6 +67,7 @@ class NoteComposer extends StatefulWidget {
   /// Null lets the preview size itself when it switches between states.
   final double? previewHeight;
   final String? source;
+  final bool collapseActionsWhenClean;
 
   @override
   State<NoteComposer> createState() => NoteComposerState();
@@ -75,10 +77,12 @@ class NoteComposerState extends State<NoteComposer> {
   late final _title = TextEditingController(text: widget.note.title);
   late final _body = TextEditingController(text: widget.note.body);
   late final _tags = TextEditingController(text: widget.note.tags.join(', '));
+  late final _draftFields = Listenable.merge([_title, _body, _tags]);
   late var _reviewStatus = widget.note.reviewStatus;
   bool _saving = false;
   bool get isSaving => _saving;
   String? _error;
+
   bool get isDirty =>
       _title.text != widget.note.title ||
       _reviewStatus != widget.note.reviewStatus ||
@@ -162,46 +166,26 @@ class NoteComposerState extends State<NoteComposer> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  noteTitle(widget.note),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    height: 1.4,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
                 if (widget.source != null) ...[
-                  const SizedBox(height: 8),
                   SelectableText(
                     widget.source!,
                     style: TextStyle(
                       fontSize: 12,
-                      height: 1.5,
+                      height: 1.45,
                       color: CNPalette.of(context).textSecondary,
                     ),
                   ),
+                  const SizedBox(height: 12),
                 ],
                 if (widget.preview case final preview?) ...[
-                  const SizedBox(height: 16),
                   if (widget.previewHeight case final height?)
                     notePreviewFrame(context, height: height, child: preview)
                   else
                     preview,
+                  const SizedBox(height: 16),
                 ],
-                const SizedBox(height: 20),
                 _NoteTitleField(controller: _title, enabled: !_saving),
-                const SizedBox(height: 16),
-                Text(
-                  '感想',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: CNPalette.of(context).textSecondary,
-                  ),
-                ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 10),
                 TextField(
                   key: const ValueKey('note-body'),
                   controller: _body,
@@ -211,16 +195,16 @@ class NoteComposerState extends State<NoteComposer> {
                   style: const TextStyle(fontSize: 13, height: 1.6),
                   decoration: noteFieldDecoration(
                     context,
-                    hintText: '可以只收藏画面，稍后再整理',
+                    hintText: '写下想法或留白稍后整理…',
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 NoteTagField(
                   controller: _tags,
                   suggestions: widget.recentTags,
                   enabled: !_saving,
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 IgnorePointer(
                   ignoring: _saving,
                   child: NoteReviewStatusField(
@@ -241,32 +225,48 @@ class NoteComposerState extends State<NoteComposer> {
             ),
           ),
         ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
+        ListenableBuilder(
+          listenable: _draftFields,
+          builder: (context, child) =>
+              !widget.collapseActionsWhenClean || isDirty || _saving
+              ? child!
+              : const SizedBox.shrink(),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              TextButton(
-                style: noteSecondaryButtonStyle(),
-                onPressed: _saving
-                    ? null
-                    : () async {
-                        final confirmed =
-                            await (widget.onConfirmCancel?.call() ??
-                                confirmDiscard());
-                        if (confirmed && mounted) {
-                          widget.onCancel();
-                        }
-                      },
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                style: notePrimaryButtonStyle(),
-                onPressed: _saving ? null : save,
-                child: Text(_saving ? '正在保存…' : '保存'),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      style: noteSecondaryButtonStyle(),
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              final confirmed =
+                                  await (widget.onConfirmCancel?.call() ??
+                                      confirmDiscard());
+                              if (confirmed && mounted) {
+                                widget.onCancel();
+                              }
+                            },
+                      child: const Text('取消'),
+                    ),
+                    FilledButton(
+                      style: notePrimaryButtonStyle(),
+                      onPressed: _saving ? null : save,
+                      child: Text(_saving ? '正在保存…' : '保存'),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -282,27 +282,35 @@ class _NoteTitleField extends StatelessWidget {
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Text(
-        '标题（可选）',
-        style: TextStyle(
-          fontSize: 12,
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return TextField(
+      key: const ValueKey('note-title'),
+      controller: controller,
+      enabled: enabled,
+      style: TextStyle(
+        fontSize: 16,
+        fontWeight: FontWeight.w600,
+        color: palette.textPrimary,
+      ),
+      decoration: InputDecoration(
+        hintText: '添加标题…',
+        hintStyle: TextStyle(
+          fontSize: 16,
           fontWeight: FontWeight.w500,
-          color: CNPalette.of(context).textSecondary,
+          color: palette.textTertiary,
+        ),
+        isDense: true,
+        filled: false,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: UnderlineInputBorder(
+          borderSide: BorderSide(color: palette.accent, width: 1.2),
         ),
       ),
-      const SizedBox(height: 6),
-      TextField(
-        key: const ValueKey('note-title'),
-        controller: controller,
-        enabled: enabled,
-        style: const TextStyle(fontSize: 13),
-        decoration: noteFieldDecoration(context, hintText: '为画面起一个名字'),
-      ),
-    ],
-  );
+    );
+  }
 }
 
 class NoteReviewStatusField extends StatelessWidget {
@@ -315,15 +323,68 @@ class NoteReviewStatusField extends StatelessWidget {
   final ValueChanged<AnnotationReviewStatus> onChanged;
 
   @override
-  Widget build(BuildContext context) => NotePopup<AnnotationReviewStatus>(
-    label: '整理状态',
-    value: value,
-    options: const {
-      AnnotationReviewStatus.inbox: '待整理',
-      AnnotationReviewStatus.organized: '已整理',
-    },
-    onSelected: onChanged,
-  );
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final organized = value == AnnotationReviewStatus.organized;
+    final activeColor = organized ? palette.success : palette.textSecondary;
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Tooltip(
+        message: organized ? '已整理（点击切回待整理）' : '待整理（点击标为已整理）',
+        child: Semantics(
+          button: true,
+          toggled: organized,
+          label: organized ? '已整理' : '待整理',
+          child: InkWell(
+            onTap: () => onChanged(
+              organized
+                  ? AnnotationReviewStatus.inbox
+                  : AnnotationReviewStatus.organized,
+            ),
+            borderRadius: CNRadius.pill,
+            child: AnimatedContainer(
+              duration: CNMotion.fast,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: organized
+                    ? palette.success.withValues(alpha: .14)
+                    : palette.sidebar,
+                borderRadius: CNRadius.pill,
+                border: Border.all(
+                  color: organized
+                      ? palette.success.withValues(alpha: .45)
+                      : palette.separator.withValues(alpha: .6),
+                  width: .5,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: [
+                  CNSystemSymbol(
+                    organized ? 'checkmark.circle.fill' : 'tray',
+                    fallback: organized
+                        ? CupertinoIcons.checkmark_circle_fill
+                        : CupertinoIcons.tray,
+                    size: 14,
+                    color: activeColor,
+                  ),
+                  Text(
+                    organized ? '已整理' : '待整理',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: activeColor,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class NoteTagField extends StatelessWidget {
@@ -363,28 +424,69 @@ class NoteTagField extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            '标签（可选）',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: CNPalette.of(context).textSecondary,
-            ),
-          ),
-          const SizedBox(height: 6),
           TextField(
             key: const ValueKey('note-tags'),
             controller: controller,
             enabled: enabled,
             style: const TextStyle(fontSize: 13),
-            decoration: noteFieldDecoration(context, hintText: '输入标签，用逗号分隔'),
+            decoration: noteFieldDecoration(
+              context,
+              hintText: '标签，逗号分隔…',
+              prefixIcon: Icon(
+                CupertinoIcons.number,
+                size: 14,
+                color: CNPalette.of(context).textTertiary,
+              ),
+            ),
           ),
+          if (selected.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final tag in selected)
+                  InputChip(
+                    label: Text(tag, style: const TextStyle(fontSize: 11.5)),
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 2,
+                      vertical: 0,
+                    ),
+                    deleteIcon: const Icon(CupertinoIcons.xmark, size: 11),
+                    deleteButtonTooltipMessage: '移除标签 $tag',
+                    onDeleted: !enabled
+                        ? null
+                        : () {
+                            final remaining = selected
+                                .where((t) => t != tag)
+                                .toList();
+                            controller.text = remaining.join(', ');
+                            controller.selection = TextSelection.collapsed(
+                              offset: controller.text.length,
+                            );
+                          },
+                    side: BorderSide(
+                      color: CNPalette.of(
+                        context,
+                      ).accent.withValues(alpha: .35),
+                      width: .5,
+                    ),
+                    shape: const StadiumBorder(),
+                    backgroundColor: CNPalette.of(
+                      context,
+                    ).accent.withValues(alpha: .10),
+                    labelStyle: TextStyle(
+                      color: CNPalette.of(context).accent,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+              ],
+            ),
+          ],
           if (matching.isNotEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              fragment.isEmpty ? '最近标签 · 点击添加' : '匹配标签 · 点击补全',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
             Wrap(
               spacing: 6,
               runSpacing: 6,

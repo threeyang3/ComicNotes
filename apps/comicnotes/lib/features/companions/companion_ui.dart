@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
@@ -31,12 +32,17 @@ class CompanionPolicyNotice extends StatelessWidget {
   const CompanionPolicyNotice({super.key});
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: EdgeInsets.zero,
-    color: Theme.of(context).colorScheme.surfaceContainerLow,
+  Widget build(BuildContext context) => CNSurfaceCard(
+    padding: EdgeInsets.zero,
     child: const ExpansionTile(
       dense: true,
-      leading: Icon(Icons.data_saver_on_outlined),
+      shape: Border(),
+      collapsedShape: Border(),
+      leading: CNSystemSymbol(
+        'checkmark.shield',
+        fallback: CupertinoIcons.checkmark_shield,
+        size: 18,
+      ),
       title: Text('有界抽样核验'),
       subtitle: Text(companionProbeNotice),
       childrenPadding: EdgeInsets.fromLTRB(16, 0, 16, 14),

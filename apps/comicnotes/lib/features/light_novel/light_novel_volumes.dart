@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
@@ -99,44 +100,56 @@ Future<ReaderVolumeSelection?> showLightNovelVolumePicker(
   ];
   return showDialog<ReaderVolumeSelection>(
     context: context,
-    builder: (context) => AlertDialog(
-      title: Text(title),
-      content: SizedBox(
-        width: 480,
-        height: (MediaQuery.sizeOf(context).height * .6).clamp(120, 480),
-        child: ListView.separated(
-          itemCount: choices.length,
-          separatorBuilder: (_, _) => const Divider(height: 1),
-          itemBuilder: (context, index) {
-            final choice = choices[index];
-            final isCurrent = choice.entry.document.id == current.document.id;
-            return ListTile(
-              selected: isCurrent,
-              title: Text(
-                volumeDisplayName(choice.entry, includeVolumeTitle: true),
-              ),
-              subtitle: Text(
-                [
-                  lightNovelEditionLabel(
-                    store.editionFor(choice.entry.document.id),
-                  ),
-                  choice.entry.document.originalFilename ??
-                      choice.entry.document.title ??
-                      choice.entry.publication.title,
-                ].join('\n'),
-              ),
-              trailing: isCurrent ? const Text('当前阅读') : null,
-              onTap: isCurrent ? null : () => Navigator.pop(context, choice),
-            );
-          },
+    builder: (context) {
+      final palette = CNPalette.of(context);
+      return CNDialog(
+        maxWidth: 480,
+        scrollable: false,
+        title: Text(title),
+        content: SizedBox(
+          width: 480,
+          height: (MediaQuery.sizeOf(context).height * .6).clamp(120, 480),
+          child: ListView.separated(
+            itemCount: choices.length,
+            separatorBuilder: (_, _) => Divider(
+              height: 1,
+              thickness: .5,
+              color: palette.separator.withValues(alpha: .55),
+            ),
+            itemBuilder: (context, index) {
+              final choice = choices[index];
+              final isCurrent = choice.entry.document.id == current.document.id;
+              return ListTile(
+                shape: const RoundedRectangleBorder(
+                  borderRadius: CNRadius.control,
+                ),
+                selected: isCurrent,
+                title: Text(
+                  volumeDisplayName(choice.entry, includeVolumeTitle: true),
+                ),
+                subtitle: Text(
+                  [
+                    lightNovelEditionLabel(
+                      store.editionFor(choice.entry.document.id),
+                    ),
+                    choice.entry.document.originalFilename ??
+                        choice.entry.document.title ??
+                        choice.entry.publication.title,
+                  ].join('\n'),
+                ),
+                trailing: isCurrent ? const CNBadge(label: '当前阅读') : null,
+                onTap: isCurrent ? null : () => Navigator.pop(context, choice),
+              );
+            },
+          ),
         ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消换卷'),
-        ),
-      ],
-    ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消换卷'),
+          ),
+        ],
+      );
+    },
   );
 }

@@ -130,7 +130,7 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
               children: [
                 IconButton(
                   tooltip: '上一级',
-                  icon: const Icon(Icons.arrow_back),
+                  icon: const Icon(CupertinoIcons.chevron_left, size: 18),
                   onPressed: _stack.isEmpty || _request != null
                       ? null
                       : () => _load(_source!, _stack.removeLast()),
@@ -156,7 +156,9 @@ class _CompanionCloudPickerState extends State<CompanionCloudPicker> {
                         final folder = file.kind == SourceEntryKind.directory;
                         return ListTile(
                           leading: Icon(
-                            folder ? Icons.folder_outlined : Icons.menu_book,
+                            folder
+                                ? CupertinoIcons.folder
+                                : CupertinoIcons.book,
                           ),
                           title: Text(
                             file.name,

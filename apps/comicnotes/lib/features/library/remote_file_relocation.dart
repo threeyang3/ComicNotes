@@ -115,9 +115,14 @@ Future<bool> offerLocalQuarkVolumeRecovery(
   if (result == _IndexedRelocationResult.fallback &&
       context.mounted &&
       isCurrent()) {
-    ScaffoldMessenger.of(
+    cnShowNotice(
       context,
-    ).showSnackBar(const SnackBar(content: Text('未能核验到原卷册，请检查选中的夸克来源和原文件。')));
+      const CNNotice(
+        title: '未能核验到原卷册，请检查选中的夸克来源和原文件。',
+        kind: CNNoticeKind.warning,
+      ),
+      replaceCurrent: true,
+    );
   }
   return result == _IndexedRelocationResult.applied;
 }
@@ -371,9 +376,11 @@ Future<bool> _chooseRemoteFileRelocation(
   );
   if (folder == null || !context.mounted || !isCurrent()) return false;
   if (!identical(folder.binding.source, binding.source)) {
-    ScaffoldMessenger.of(
+    cnShowNotice(
       context,
-    ).showSnackBar(SnackBar(content: Text('$provider连接已更新，请重试。')));
+      CNNotice(title: '$provider连接已更新，请重试。', kind: CNNoticeKind.warning),
+      replaceCurrent: true,
+    );
     return false;
   }
   return await showDialog<bool>(
@@ -946,7 +953,7 @@ class _RemoteRelocationDialogState extends State<_RemoteRelocationDialog> {
                     final file = _files![index];
                     return ListTile(
                       dense: true,
-                      leading: const Icon(Icons.description_outlined),
+                      leading: const Icon(CupertinoIcons.doc_text, size: 18),
                       title: Text(
                         file.name,
                         maxLines: 1,

@@ -138,7 +138,11 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
               onPressed: _selectedText.isEmpty
                   ? null
                   : () => unawaited(_copySelection()),
-              icon: const Icon(Icons.copy_outlined, size: 15),
+              icon: const CNSystemSymbol(
+                'doc.on.doc',
+                fallback: CupertinoIcons.doc_on_doc,
+                size: 14,
+              ),
               label: const Text('复制所选'),
             ),
             TextButton.icon(
@@ -146,7 +150,11 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
               onPressed: !_enabled || _actionText.trim().isEmpty
                   ? null
                   : () => unawaited(_open(widget.onLookup, _actionText)),
-              icon: const Icon(Icons.search, size: 16),
+              icon: const CNSystemSymbol(
+                'magnifyingglass',
+                fallback: CupertinoIcons.search,
+                size: 15,
+              ),
               label: const Text('查询词句'),
             ),
             TextButton.icon(
@@ -154,7 +162,11 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
               onPressed: !_enabled || _actionText.trim().isEmpty
                   ? null
                   : () => unawaited(_open(widget.onAddVocabulary, _actionText)),
-              icon: const Icon(Icons.bookmark_add_outlined, size: 16),
+              icon: const CNSystemSymbol(
+                'bookmark',
+                fallback: CupertinoIcons.bookmark,
+                size: 15,
+              ),
               label: const Text('加入生词本'),
             ),
           ],
@@ -179,7 +191,11 @@ class _JapaneseSelectableTextState extends State<JapaneseSelectableText> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  const Icon(Icons.expand_more, size: 14),
+                  Icon(
+                    CupertinoIcons.chevron_down,
+                    size: 11,
+                    color: CNPalette.of(context).textSecondary,
+                  ),
                 ],
               ),
             ),

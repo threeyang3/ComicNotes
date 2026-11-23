@@ -131,7 +131,7 @@ Future<String?> _chooseNote(
                           dense: true,
                           selected: selected == file,
                           leading: const Icon(
-                            Icons.description_outlined,
+                            CupertinoIcons.doc_text,
                             size: 18,
                           ),
                           title: Text(
@@ -139,7 +139,7 @@ Future<String?> _chooseNote(
                             overflow: TextOverflow.ellipsis,
                           ),
                           trailing: selected == file
-                              ? const Icon(Icons.check, size: 17)
+                              ? const Icon(CupertinoIcons.check_mark, size: 15)
                               : null,
                           onTap: () => refresh(() => selected = file),
                         );

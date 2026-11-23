@@ -52,9 +52,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ReadingStatisticsPage), findsOneWidget);
       expect(find.text('今日'), findsOneWidget);
-      final timeSummary = find
-          .ancestor(of: find.text('今日'), matching: find.byType(Wrap))
-          .first;
+      final timeSummary = find.byKey(const ValueKey('reading-metrics-summary'));
       expect(
         find.descendant(of: timeSummary, matching: find.text('累计')),
         findsOneWidget,

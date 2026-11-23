@@ -1401,10 +1401,10 @@ Future<void> _openPublicationSource(BuildContext context, Uri uri) async {
   }
   await Clipboard.setData(ClipboardData(text: uri.toString()));
   if (!context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    const SnackBar(
-      content: CNNotice(title: '已复制原文链接。', kind: CNNoticeKind.success),
-    ),
+  cnShowNotice(
+    context,
+    const CNNotice(title: '已复制原文链接。', kind: CNNoticeKind.success),
+    replaceCurrent: true,
   );
 }
 

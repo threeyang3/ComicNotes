@@ -117,7 +117,11 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                 message: editTooltip,
                 child: TextButton.icon(
                   onPressed: _edit,
-                  icon: const Icon(Icons.star_outline_rounded, size: 15),
+                  icon: const CNSystemSymbol(
+                    'star',
+                    fallback: CupertinoIcons.star,
+                    size: 14,
+                  ),
                   label: Text(personalRatingLabel(rating)),
                   style: TextButton.styleFrom(
                     foregroundColor: palette.textSecondary,
@@ -147,7 +151,11 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
                 tooltip: '核对评价冲突',
                 onPressed: _showConflicts,
                 style: CNCompactWindowToolbar.buttonStyle(context),
-                icon: const Icon(Icons.compare_arrows_rounded, size: 16),
+                icon: const CNSystemSymbol(
+                  'arrow.left.arrow.right',
+                  fallback: CupertinoIcons.arrow_right_arrow_left,
+                  size: 15,
+                ),
               ),
           ],
         ),
@@ -306,113 +314,130 @@ class _PersonalReviewCardState extends State<PersonalReviewCard> {
       if (widget.compact) {
         return _compactReview(review, hasSources: sources.isNotEmpty);
       }
-      return Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Text(
-                    widget.target.kind == ReviewTargetKind.series
-                        ? '我的系列评价'
-                        : '我的单本评价',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  Text(personalRatingLabel(hasReview ? review?.rating : null)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                hasReview && review!.comment.isNotEmpty
-                    ? review.comment
-                    : '记录读后的感受，也可以只评分或只写短评。',
-                maxLines: 4,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  TextButton.icon(
-                    onPressed: _edit,
-                    icon: const Icon(Icons.rate_review_outlined, size: 18),
-                    label: Text(hasReview ? '编辑我的评价' : '写评价'),
-                  ),
-                  if (widget.store.conflictFor(widget.target)
-                      case final conflict?)
-                    TextButton.icon(
-                      onPressed: _showConflicts,
-                      icon: const Icon(Icons.compare_arrows_rounded, size: 18),
-                      label: Text('核对评价冲突（${conflict.candidates.length}）'),
-                    ),
-                  if (widget.loadBangumi != null)
-                    TextButton.icon(
-                      onPressed: _loading ? null : _loadBangumi,
-                      icon: _loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.cloud_download_outlined, size: 18),
-                      label: Text(_loading ? '读取中…' : '读取 Bangumi 我的评价'),
-                    ),
-                ],
-              ),
-              if (_message != null) ...[
-                const SizedBox(height: 4),
-                Text(_message!, style: Theme.of(context).textTheme.bodySmall),
-              ],
-              for (final source in sources) ...[
-                const Divider(height: 24),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${source.provider.label} 来源副本 · 账号 ${source.accountScope}\n'
-                        '${switch (source.entityType) {
-                          'subject' => '条目',
-                          'work' => '作品',
-                          _ => '系列',
-                        }} ${source.entityId}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: '解除评价来源关联',
-                      onPressed: () => _unlink(source),
-                      icon: const Icon(Icons.link_off, size: 18),
-                    ),
-                  ],
+      return CNSurfaceCard(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  widget.target.kind == ReviewTargetKind.series
+                      ? '我的系列评价'
+                      : '我的单本评价',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
-                if (widget.store.sourceSnapshot(widget.target, source)
-                    case final snapshot?) ...[
-                  _snapshotText(snapshot, maxLines: 4),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton(
-                      onPressed:
-                          snapshot.deleted ||
-                              snapshot.hasRating ||
-                              snapshot.hasComment
-                          ? () => _adopt(snapshot)
-                          : null,
-                      child: const Text('采纳为我的评价'),
+                Text(personalRatingLabel(hasReview ? review?.rating : null)),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              hasReview && review!.comment.isNotEmpty
+                  ? review.comment
+                  : '记录读后的感受，也可以只评分或只写短评。',
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  onPressed: _edit,
+                  icon: const CNSystemSymbol(
+                    'square.and.pencil',
+                    fallback: CupertinoIcons.square_pencil,
+                    size: 16,
+                  ),
+                  label: Text(hasReview ? '编辑我的评价' : '写评价'),
+                ),
+                if (widget.store.conflictFor(widget.target)
+                    case final conflict?)
+                  TextButton.icon(
+                    onPressed: _showConflicts,
+                    icon: const CNSystemSymbol(
+                      'arrow.left.arrow.right',
+                      fallback: CupertinoIcons.arrow_right_arrow_left,
+                      size: 16,
+                    ),
+                    label: Text('核对评价冲突（${conflict.candidates.length}）'),
+                  ),
+                if (widget.loadBangumi != null)
+                  TextButton.icon(
+                    onPressed: _loading ? null : _loadBangumi,
+                    icon: _loading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const CNSystemSymbol(
+                            'icloud.and.arrow.down',
+                            fallback: CupertinoIcons.cloud_download,
+                            size: 16,
+                          ),
+                    label: Text(_loading ? '读取中…' : '读取 Bangumi 我的评价'),
+                  ),
+              ],
+            ),
+            if (_message != null) ...[
+              const SizedBox(height: 4),
+              Text(_message!, style: Theme.of(context).textTheme.bodySmall),
+            ],
+            for (final source in sources) ...[
+              Divider(
+                height: 24,
+                thickness: .5,
+                color: CNPalette.of(context).separator.withValues(alpha: .55),
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${source.provider.label} 来源副本 · 账号 ${source.accountScope}\n'
+                      '${switch (source.entityType) {
+                        'subject' => '条目',
+                        'work' => '作品',
+                        _ => '系列',
+                      }} ${source.entityId}',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
-                ] else
-                  const Text('尚未读取来源评价。'),
-              ],
+                  IconButton(
+                    tooltip: '解除评价来源关联',
+                    onPressed: () => _unlink(source),
+                    icon: const CNSystemSymbol(
+                      'link.badge.minus',
+                      fallback: CupertinoIcons.link,
+                      size: 16,
+                    ),
+                  ),
+                ],
+              ),
+              if (widget.store.sourceSnapshot(widget.target, source)
+                  case final snapshot?) ...[
+                _snapshotText(snapshot, maxLines: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed:
+                        snapshot.deleted ||
+                            snapshot.hasRating ||
+                            snapshot.hasComment
+                        ? () => _adopt(snapshot)
+                        : null,
+                    child: const Text('采纳为我的评价'),
+                  ),
+                ),
+              ] else
+                const Text('尚未读取来源评价。'),
             ],
-          ),
+          ],
         ),
       );
     },

@@ -113,7 +113,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
 
   void _notice(String text) {
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+      cnShowNotice(context, CNNotice(title: text), replaceCurrent: true);
     }
   }
 
@@ -300,7 +300,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   if (selected != null)
                     CNPopupMenuButton<String>(
                       tooltip: '连接设置',
-                      icon: const Icon(Icons.more_horiz),
+                      icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                       onSelected: _connectionAction,
                       itemBuilder: (_) => const [
                         PopupMenuItem(value: 'rename', child: Text('修改名称')),
@@ -322,7 +322,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                       onPressed: _model.canGoBack && !_model.loading
                           ? _model.back
                           : null,
-                      icon: const Icon(Icons.arrow_back),
+                      icon: const Icon(CupertinoIcons.chevron_left, size: 18),
                     ),
                     Expanded(
                       child: TextField(
@@ -339,7 +339,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                                 ? '搜索服务器'
                                 : '筛选当前目录',
                             onPressed: () => _model.search(_search.text),
-                            icon: const Icon(Icons.search),
+                            icon: const Icon(CupertinoIcons.search, size: 18),
                           ),
                         ),
                       ),
@@ -347,7 +347,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     IconButton(
                       tooltip: '刷新当前目录',
                       onPressed: _model.loading ? null : _model.refresh,
-                      icon: const Icon(Icons.refresh),
+                      icon: const Icon(
+                        CupertinoIcons.arrow_clockwise,
+                        size: 18,
+                      ),
                     ),
                   ],
                 ),
@@ -434,7 +437,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             horizontal: 4,
           ),
           leading: navigation
-              ? const SizedBox(width: 52, child: Icon(Icons.folder_outlined))
+              ? const SizedBox(
+                  width: 52,
+                  child: Icon(CupertinoIcons.folder, size: 22),
+                )
               : CatalogEntryCover(
                   key: ValueKey('${_model.coverGeneration}:${entry.id}'),
                   model: _model,
@@ -460,7 +466,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
           onTap: () => _showEntry(_model.connection!, entry),
         );
       },
@@ -498,7 +504,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
           subtitle: Text(
             '${connection?.name ?? '原在线书库'} · ${widget.service.store.isConnected(item.connectionId) ? '外部记录' : '连接已断开 · 记录保留'}',
           ),
-          trailing: const Icon(Icons.chevron_right),
+          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
           onTap: connection == null
               ? null
               : () => _showEntry(connection, item.entry, saved: true),

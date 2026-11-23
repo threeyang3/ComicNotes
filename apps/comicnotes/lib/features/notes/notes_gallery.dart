@@ -800,6 +800,7 @@ class NotesGalleryState extends State<NotesGallery> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      _healthStatusButton(item, refresh, actionStyle),
                       IconButton(
                         tooltip: '回到漫画',
                         icon: const CNSystemSymbol(
@@ -903,6 +904,7 @@ class NotesGalleryState extends State<NotesGallery> {
               : NoteComposer(
                   key: _editorKey,
                   note: item.note,
+                  collapseActionsWhenClean: true,
                   recentTags: _recentTags,
                   source: '${item.entry.series.title}\n${_caption(item)}',
                   preview: item.note.kind == AnnotationKind.bookmark
@@ -1060,89 +1062,196 @@ class NotesGalleryState extends State<NotesGallery> {
         capturedFingerprint: item.note.source?.fingerprint,
       );
 
-  Widget _healthPanel(
+  List<String> _healthWarnings(NoteSourceHealth health) => [
+    if (health.attachment.state != NoteAttachmentState.healthy &&
+        health.attachment.state != NoteAttachmentState.notRequired)
+      health.attachmentLabel,
+    if (health.sourceState != NoteSourceState.notChecked &&
+        health.sourceState != NoteSourceState.verified)
+      health.sourceLabel,
+  ];
+
+  Widget _healthStatusButton(
     NoteGalleryItem item,
     VoidCallback? refresh,
+    ButtonStyle actionStyle,
   ) => FutureBuilder<NoteSourceHealth>(
-    key: ValueKey(item.note.id),
+    key: ValueKey(('health-btn', item.note.id)),
     future: _selectedHealth,
     builder: (context, snapshot) {
       final health = snapshot.data;
       if (health == null) return const SizedBox.shrink();
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${health.attachmentLabel} · ${health.sourceLabel}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (item.sourceAvailable &&
-                health.sourceState == NoteSourceState.notChecked)
-              TextButton(
-                onPressed: () {
-                  setState(() => _selectedHealth = _thumbnails.inspect(item));
-                  refresh?.call();
-                },
-                child: const Text('检查原作版本与页面'),
-              ),
-            if (health.capturedFingerprint != null ||
-                health.currentFingerprint != null)
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('来源版本', style: TextStyle(fontSize: 12)),
-                children: [
-                  SelectableText(
-                    '收藏时：${health.capturedFingerprint ?? '未记录'}\n当前：${health.currentFingerprint ?? '未验证'}',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ),
-            if (health.canRepair && !_trash)
-              TextButton(
-                key: const ValueKey('repair-note-attachment'),
-                onPressed: _repairing
-                    ? null
-                    : () async {
-                        if (!await _discard() || !mounted) return;
-                        setState(() => _repairing = true);
-                        refresh?.call();
-                        try {
-                          await _thumbnails.repair(item);
-                          if (mounted) {
-                            if (_selected?.note.id == item.note.id) {
-                              setState(() {
-                                _selectedHealth = _thumbnails.inspect(item);
-                                _loadDetailImage(item);
-                              });
-                            }
-                            _message(
-                              '已从验证过的原始页面修复图片',
-                              kind: CNNoticeKind.success,
-                            );
-                          }
-                        } catch (_) {
-                          if (mounted) {
-                            _message(
-                              '无法修复。需要收藏时的原作版本与精确页面，原附件已保留。',
-                              kind: CNNoticeKind.error,
-                            );
-                          }
-                        } finally {
-                          if (mounted) {
-                            setState(() => _repairing = false);
-                            refresh?.call();
-                          }
-                        }
-                      },
-                child: Text(_repairing ? '正在修复…' : '从原作修复附件'),
-              ),
-          ],
+      final palette = CNPalette.of(context);
+      final needsAttention = _healthWarnings(health).isNotEmpty;
+      final verified =
+          health.sourceState == NoteSourceState.verified && !needsAttention;
+      final color = needsAttention
+          ? palette.warning
+          : verified
+          ? palette.success
+          : palette.textTertiary;
+      return IconButton(
+        key: const ValueKey('note-health-status-button'),
+        tooltip: '${health.attachmentLabel} · ${health.sourceLabel}',
+        style: actionStyle,
+        onPressed: () => _showHealthDialog(item, health, refresh),
+        icon: CNSystemSymbol(
+          needsAttention
+              ? 'exclamationmark.shield.fill'
+              : verified
+              ? 'checkmark.shield.fill'
+              : 'shield',
+          fallback: needsAttention
+              ? CupertinoIcons.exclamationmark_shield_fill
+              : verified
+              ? CupertinoIcons.checkmark_shield_fill
+              : CupertinoIcons.shield,
+          size: 18,
+          color: color,
         ),
       );
     },
   );
+
+  Future<void> _showHealthDialog(
+    NoteGalleryItem item,
+    NoteSourceHealth health,
+    VoidCallback? refresh,
+  ) => showDialog<void>(
+    context: context,
+    builder: (dialogContext) => CNDialog(
+      title: const Text('附件与来源校验'),
+      maxWidth: 420,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Text(
+            '${health.attachmentLabel} · ${health.sourceLabel}',
+            style: Theme.of(dialogContext).textTheme.bodyMedium,
+          ),
+          if (health.capturedFingerprint != null ||
+              health.currentFingerprint != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: CNPalette.of(dialogContext).sidebar,
+                borderRadius: CNRadius.control,
+              ),
+              child: SelectableText(
+                '收藏时：${health.capturedFingerprint ?? '未记录'}\n当前：${health.currentFingerprint ?? '未验证'}',
+                style: const TextStyle(fontSize: 11, height: 1.5),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        if (item.sourceAvailable &&
+            health.sourceState == NoteSourceState.notChecked)
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              setState(() => _selectedHealth = _thumbnails.inspect(item));
+              refresh?.call();
+            },
+            child: const Text('检查原作版本与页面'),
+          ),
+        if (health.canRepair && !_trash)
+          FilledButton(
+            onPressed: _repairing
+                ? null
+                : () {
+                    Navigator.pop(dialogContext);
+                    unawaited(_repairNoteAttachment(item, refresh));
+                  },
+            child: Text(_repairing ? '正在修复…' : '从原作修复附件'),
+          ),
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('关闭'),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _repairNoteAttachment(
+    NoteGalleryItem item,
+    VoidCallback? refresh,
+  ) async {
+    if (!await _discard() || !mounted) return;
+    setState(() => _repairing = true);
+    refresh?.call();
+    try {
+      await _thumbnails.repair(item);
+      if (mounted) {
+        if (_selected?.note.id == item.note.id) {
+          setState(() {
+            _selectedHealth = _thumbnails.inspect(item);
+            _loadDetailImage(item);
+          });
+        }
+        _message('已从验证过的原始页面修复图片', kind: CNNoticeKind.success);
+      }
+    } catch (_) {
+      if (mounted) {
+        _message('无法修复。需要收藏时的原作版本与精确页面，原附件已保留。', kind: CNNoticeKind.error);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _repairing = false);
+        refresh?.call();
+      }
+    }
+  }
+
+  Widget _healthPanel(NoteGalleryItem item, VoidCallback? refresh) =>
+      FutureBuilder<NoteSourceHealth>(
+        key: ValueKey(item.note.id),
+        future: _selectedHealth,
+        builder: (context, snapshot) {
+          final health = snapshot.data;
+          if (health == null) return const SizedBox.shrink();
+          final warnings = _healthWarnings(health);
+          if (warnings.isEmpty) return const SizedBox.shrink();
+          final warning = CNPalette.of(context).warning;
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: warning.withValues(alpha: .12),
+                borderRadius: CNRadius.control,
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    CupertinoIcons.exclamationmark_triangle_fill,
+                    size: 14,
+                    color: warning,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      warnings.join(' · '),
+                      style: TextStyle(fontSize: 12, color: warning),
+                    ),
+                  ),
+                  if (health.canRepair && !_trash)
+                    TextButton(
+                      key: const ValueKey('repair-note-attachment'),
+                      onPressed: _repairing
+                          ? null
+                          : () => _repairNoteAttachment(item, refresh),
+                      child: Text(_repairing ? '正在修复…' : '修复'),
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      );
 
   Widget _trashDetail(
     NoteGalleryItem item,
@@ -1359,7 +1468,7 @@ class NotesGalleryState extends State<NotesGallery> {
     double? framedHeight,
   }) {
     if (item.note.kind == AnnotationKind.bookmark) {
-      return const Center(child: Icon(Icons.bookmark_outline, size: 32));
+      return const Center(child: Icon(CupertinoIcons.bookmark, size: 32));
     }
     return FutureBuilder<Uint8List?>(
       future: full ? _detailImage : _thumbnails.load(item),
@@ -1430,9 +1539,7 @@ class NotesGalleryState extends State<NotesGallery> {
         tooltip: '关闭完整图片',
         onPressed: () => Navigator.pop(context),
         style: mac ? CNCompactWindowToolbar.buttonStyle(context) : null,
-        icon: mac
-            ? const Icon(CupertinoIcons.xmark, size: 14)
-            : const Icon(Icons.close),
+        icon: Icon(CupertinoIcons.xmark, size: mac ? 14 : 18),
       );
       return Dialog(
         child: SizedBox(
@@ -2247,7 +2354,7 @@ class NotesGalleryState extends State<NotesGallery> {
               IconButton(
                 tooltip: '上一页结果',
                 onPressed: _page == 0 ? null : () => _changePage(-1),
-                icon: const Icon(Icons.chevron_left),
+                icon: const Icon(CupertinoIcons.chevron_left, size: 18),
               ),
               Text('${_page + 1} / ${(_total / _pageSize).ceil()}'),
               IconButton(
@@ -2255,7 +2362,7 @@ class NotesGalleryState extends State<NotesGallery> {
                 onPressed: (_page + 1) * _pageSize >= _total
                     ? null
                     : () => _changePage(1),
-                icon: const Icon(Icons.chevron_right),
+                icon: const Icon(CupertinoIcons.chevron_right, size: 18),
               ),
             ],
           ),
@@ -3112,7 +3219,7 @@ class NotesGalleryState extends State<NotesGallery> {
           onPressed: _beginSelection,
           icon: CNSystemSymbol(
             'checklist',
-            fallback: Icons.checklist_rounded,
+            fallback: CupertinoIcons.checkmark_square,
             size: iconSize,
           ),
         ),

@@ -131,39 +131,34 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
 
   Widget _seriesGrid(List<SeriesSummary> series) {
     if (series.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+      return Padding(
+        padding: const EdgeInsets.all(28),
+        child: CNEmptyState(
+          icon: CNSystemSymbol(
+            'books.vertical',
+            fallback: CupertinoIcons.book,
+            size: 40,
+            color: CNPalette.of(context).textTertiary,
+          ),
+          title: _query.isEmpty ? '把轻小说加入书架' : '没有匹配的系列',
+          description: '导入 EPUB，或选择书库中已有的系列。每一卷可以保存多个译本与修订版。',
+          primaryAction: Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
             children: [
-              const Icon(Icons.auto_stories_outlined, size: 42),
-              const SizedBox(height: 16),
-              Text(
-                _query.isEmpty ? '把轻小说加入书架' : '没有匹配的系列',
-                style: Theme.of(context).textTheme.titleLarge,
+              FilledButton.icon(
+                onPressed: widget.onImport,
+                icon: const CNSystemSymbol(
+                  'plus',
+                  fallback: CupertinoIcons.add,
+                  size: 16,
+                ),
+                label: const Text('导入 EPUB'),
               ),
-              const SizedBox(height: 12),
-              const Text(
-                '导入 EPUB，或选择书库中已有的系列。每一卷可以保存多个译本与修订版。',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 20),
-              Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: widget.onImport,
-                    icon: const Icon(Icons.add),
-                    label: const Text('导入 EPUB'),
-                  ),
-                  OutlinedButton(
-                    onPressed: _manageSeries,
-                    child: const Text('从书库添加系列'),
-                  ),
-                ],
+              OutlinedButton(
+                onPressed: _manageSeries,
+                child: const Text('从书库添加系列'),
               ),
             ],
           ),
@@ -232,7 +227,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
     final cover = series.lastRead ?? series.publications.first;
     final author = series.series.author?.trim() ?? '';
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: CNSpace.lg),
@@ -258,14 +253,32 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: CNSpace.xxs,
                   children: [
-                    Semantics(
-                      header: true,
-                      child: Text(
-                        series.series.title,
-                        style: CNTypography.titleLarge.copyWith(
-                          color: palette.textPrimary,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              series.series.title,
+                              style: CNTypography.titleLarge.copyWith(
+                                color: palette.textPrimary,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
+                        if (widget.onShowBookDetails case final show?)
+                          IconButton(
+                            tooltip: '书目资料与文件管理',
+                            onPressed: () => show(series),
+                            icon: CNSystemSymbol(
+                              'info.circle',
+                              fallback: CupertinoIcons.info_circle,
+                              size: 18,
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                      ],
                     ),
                     if (author.isNotEmpty)
                       Text(
@@ -274,12 +287,6 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                           color: palette.textSecondary,
                         ),
                       ),
-                    if (widget.onShowBookDetails case final show?)
-                      TextButton.icon(
-                        onPressed: () => show(series),
-                        icon: const Icon(CupertinoIcons.info_circle, size: 16),
-                        label: const Text('书目资料与文件管理'),
-                      ),
                   ],
                 ),
               ),
@@ -287,107 +294,136 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
           ),
         ),
         for (final entries in visible)
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Divider(height: 1, thickness: .6, color: palette.separator),
-              Padding(
-                padding: const EdgeInsets.only(top: CNSpace.sm),
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    volumeDisplayName(entries.first, includeVolumeTitle: true),
-                    style: CNTypography.headline.copyWith(
-                      color: palette.textPrimary,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: CNSurfaceCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      volumeDisplayName(
+                        entries.first,
+                        includeVolumeTitle: true,
+                      ),
+                      style: CNTypography.headline.copyWith(
+                        color: palette.textPrimary,
+                      ),
                     ),
                   ),
-                ),
-              ),
-              for (final (index, entry) in entries.indexed) ...[
-                if (index > 0)
-                  Divider(
-                    height: 1,
-                    thickness: .6,
-                    indent: 48 + CNSpace.sm,
-                    color: palette.separator,
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: CNSpace.sm),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: CNSpace.sm,
-                    children: [
-                      SizedBox(
-                        width: 48,
-                        height: 72,
-                        child: ComicCover(
-                          document: entry.document,
-                          title: entry.publication.title,
-                          cache: widget.covers,
-                          seriesCover: entry.publication.coverUri,
-                          centerInFrame: true,
-                        ),
+                  const SizedBox(height: CNSpace.xs),
+                  for (final (index, entry) in entries.indexed) ...[
+                    if (index > 0)
+                      Divider(
+                        height: 16,
+                        thickness: .5,
+                        indent: 48 + CNSpace.sm,
+                        color: palette.separator.withValues(alpha: .55),
                       ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              lightNovelEditionLabel(
-                                widget.store.editionFor(entry.document.id),
-                              ),
-                              style: CNTypography.body.copyWith(
-                                color: palette.textPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(
-                              entry.document.originalFilename ??
-                                  entry.document.title ??
-                                  entry.publication.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: CNTypography.bodySecondary.copyWith(
-                                color: palette.textSecondary,
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: CNSpace.sm,
+                        children: [
+                          SizedBox(
+                            width: 48,
+                            height: 72,
+                            child: ClipRRect(
+                              borderRadius: CNRadius.card,
+                              child: ComicCover(
+                                document: entry.document,
+                                title: entry.publication.title,
+                                cache: widget.covers,
+                                seriesCover: entry.publication.coverUri,
+                                centerInFrame: true,
                               ),
                             ),
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                FilledButton.tonal(
-                                  onPressed: () => widget.onRead(entry),
-                                  child: Text(
-                                    entry.hasResumePosition ? '继续阅读' : '阅读',
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        lightNovelEditionLabel(
+                                          widget.store.editionFor(
+                                            entry.document.id,
+                                          ),
+                                        ),
+                                        style: CNTypography.body.copyWith(
+                                          color: palette.textPrimary,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    if (entry.isRead)
+                                      const CNBadge(label: '已读'),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  entry.document.originalFilename ??
+                                      entry.document.title ??
+                                      entry.publication.title,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: CNTypography.bodySecondary.copyWith(
+                                    color: palette.textSecondary,
                                   ),
                                 ),
-                                TextButton(
-                                  onPressed: () => editLightNovelEdition(
-                                    context,
-                                    widget.store,
-                                    entry,
-                                  ),
-                                  child: const Text('版本信息'),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    FilledButton.tonal(
+                                      onPressed: () => widget.onRead(entry),
+                                      child: Text(
+                                        entry.hasResumePosition ? '继续阅读' : '阅读',
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: '版本信息',
+                                      onPressed: () => editLightNovelEdition(
+                                        context,
+                                        widget.store,
+                                        entry,
+                                      ),
+                                      icon: CNSystemSymbol(
+                                        'tag',
+                                        fallback: CupertinoIcons.tag,
+                                        size: 16,
+                                        color: palette.textSecondary,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                if (entry.isRead)
-                                  const Padding(
-                                    padding: EdgeInsets.all(8),
-                                    child: Text('已读'),
-                                  ),
                               ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ),
-              ],
-            ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         if (visible.isEmpty)
-          const Padding(padding: EdgeInsets.all(28), child: Text('没有匹配的卷册。')),
+          Padding(
+            padding: const EdgeInsets.all(28),
+            child: Text(
+              '没有匹配的卷册。',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: palette.textSecondary),
+            ),
+          ),
       ],
     );
   }
@@ -396,6 +432,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.store,
     builder: (context, _) {
+      final palette = CNPalette.of(context);
       if (!widget.store.enabled) {
         final tools = widget.pageTools;
         return Column(
@@ -419,7 +456,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   icon: Icon(
                     CupertinoIcons.book_fill,
                     size: 38,
-                    color: CNPalette.of(context).accent,
+                    color: palette.accent,
                   ),
                   title: '开启轻小说书架',
                   description: '启用后可导入 EPUB、管理译本并保存文字笔记。',
@@ -455,17 +492,29 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
         IconButton(
           tooltip: '导入 EPUB',
           onPressed: widget.onImport,
-          icon: const Icon(Icons.add),
+          icon: const CNSystemSymbol(
+            'plus',
+            fallback: CupertinoIcons.add,
+            size: 18,
+          ),
         ),
         IconButton(
           tooltip: '管理轻小说系列',
           onPressed: _manageSeries,
-          icon: const Icon(Icons.playlist_add),
+          icon: const CNSystemSymbol(
+            'text.badge.plus',
+            fallback: CupertinoIcons.text_badge_plus,
+            size: 18,
+          ),
         ),
         IconButton(
           tooltip: '轻小说模块设置',
           onPressed: widget.onManageModule,
-          icon: const Icon(Icons.tune),
+          icon: const CNSystemSymbol(
+            'slider.horizontal.3',
+            fallback: CupertinoIcons.slider_horizontal_3,
+            size: 18,
+          ),
         ),
       ];
       final heading = Row(
@@ -477,7 +526,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                 _selected = null;
                 _query = '';
               }),
-              icon: const Icon(Icons.arrow_back),
+              icon: const CNSystemSymbol(
+                'chevron.left',
+                fallback: CupertinoIcons.chevron_left,
+                size: 18,
+              ),
             ),
           Expanded(
             child: Text(
@@ -487,7 +540,7 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
               style: series == null || _notes
                   ? Theme.of(context).textTheme.headlineSmall
                   : CNTypography.headline.copyWith(
-                      color: CNPalette.of(context).textSecondary,
+                      color: palette.textSecondary,
                     ),
             ),
           ),
@@ -524,7 +577,8 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
               runSpacing: 10,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                SegmentedButton<bool>(
+                CNSegmentedButton<bool>(
+                  showSelectedIcon: false,
                   segments: [
                     ButtonSegment(
                       value: false,
@@ -539,11 +593,16 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                   }),
                 ),
                 if (widget.onOpenVocabulary != null)
-                  TextButton.icon(
+                  IconButton(
                     key: const ValueKey('novel-vocabulary'),
+                    tooltip: '日语生词本',
                     onPressed: widget.onOpenVocabulary,
-                    icon: const Icon(Icons.book_outlined, size: 18),
-                    label: const Text('日语生词本'),
+                    icon: CNSystemSymbol(
+                      'character.book.closed',
+                      fallback: CupertinoIcons.book,
+                      size: 18,
+                      color: palette.textSecondary,
+                    ),
                   ),
                 SizedBox(
                   width: 220,
@@ -551,10 +610,10 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
                     key: ValueKey(
                       'novel-search-${series?.series.id.value}-$_notes',
                     ),
-                    decoration: InputDecoration(
-                      isDense: true,
-                      prefixIcon: const Icon(Icons.search, size: 20),
-                      hintText: _notes ? '搜索摘录、笔记和标签' : '搜索系列或版本',
+                    decoration: cnSearchDecoration(
+                      context,
+                      hint: _notes ? '搜索摘录、笔记和标签' : '搜索系列或版本',
+                      compact: true,
                     ),
                     onChanged: (value) => setState(() => _query = value),
                   ),
@@ -563,7 +622,11 @@ class _LightNovelLibraryPageState extends State<LightNovelLibraryPage> {
               ],
             ),
           ),
-          const Divider(height: 1),
+          Divider(
+            height: 1,
+            thickness: .5,
+            color: palette.separator.withValues(alpha: .6),
+          ),
           Expanded(
             child: _notes
                 ? _notesView(series)
@@ -601,13 +664,16 @@ class _SeriesPickerState extends State<_SeriesPicker> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
     final visible = widget.series
         .where(
           (summary) =>
               summary.series.title.toLowerCase().contains(_query.toLowerCase()),
         )
         .toList();
-    return AlertDialog(
+    return CNDialog(
+      maxWidth: 500,
+      scrollable: false,
       title: const Text('管理轻小说系列'),
       content: SizedBox(
         width: 500,
@@ -615,19 +681,30 @@ class _SeriesPickerState extends State<_SeriesPicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('选择含 EPUB 的系列加入轻小说模块。取消选择只移除分类，版本与笔记会保留。'),
+            Text(
+              '选择含 EPUB 的系列加入轻小说模块。取消选择只移除分类，版本与笔记会保留。',
+              style: CNTypography.bodySecondary.copyWith(
+                color: palette.textSecondary,
+              ),
+            ),
             const SizedBox(height: 12),
             TextField(
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.search),
-                hintText: '查找已有系列',
+              decoration: cnSearchDecoration(
+                context,
+                hint: '查找已有系列',
+                compact: true,
               ),
               onChanged: (value) => setState(() => _query = value),
             ),
             const SizedBox(height: 8),
             Expanded(
               child: visible.isEmpty
-                  ? const Center(child: Text('书库中还没有可添加的 EPUB 系列。'))
+                  ? Center(
+                      child: Text(
+                        '书库中还没有可添加的 EPUB 系列。',
+                        style: TextStyle(color: palette.textSecondary),
+                      ),
+                    )
                   : ListView.builder(
                       itemCount: visible.length,
                       itemBuilder: (context, index) {

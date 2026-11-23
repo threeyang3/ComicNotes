@@ -604,7 +604,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                     icon: _phoneSymbol(
                       'arrow.clockwise',
                       CupertinoIcons.arrow_clockwise,
-                      Icons.refresh,
+                      CupertinoIcons.arrow_clockwise,
                     ),
                     label: Text(_draft.reconnectLabel(row)),
                   ),
@@ -613,7 +613,11 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       onPressed: model.busy
                           ? null
                           : () => model.allowKeychainAccess(row),
-                      icon: _phoneSymbol('key', CupertinoIcons.lock, Icons.key),
+                      icon: _phoneSymbol(
+                        'key',
+                        CupertinoIcons.lock,
+                        CupertinoIcons.lock,
+                      ),
                       label: Text(model.keychainRecoveryLabel),
                     ),
                   if (_draft.canDisconnect(row))
@@ -624,7 +628,7 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                       icon: _phoneSymbol(
                         'xmark.circle',
                         CupertinoIcons.xmark_circle,
-                        Icons.link_off,
+                        CupertinoIcons.xmark_circle,
                       ),
                       label: const Text('断开连接'),
                     ),
@@ -639,7 +643,11 @@ class _CloudAccountFormState extends State<CloudAccountForm> {
                 onPressed: model.busy || !_draft.canAuthorize(model)
                     ? null
                     : () => _edit(null),
-                icon: _phoneSymbol('plus', CupertinoIcons.plus, Icons.add),
+                icon: _phoneSymbol(
+                  'plus',
+                  CupertinoIcons.plus,
+                  CupertinoIcons.plus,
+                ),
                 label: const Text('添加账号'),
               ),
             ),

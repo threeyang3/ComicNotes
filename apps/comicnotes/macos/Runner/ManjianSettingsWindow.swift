@@ -873,25 +873,84 @@ private final class ManjianSkinPreview: NSView {
   private static func draw(_ option: [String: String], mode: String, in rect: NSRect) -> Bool {
     guard let canvas = color(option[mode + "Canvas"]), let sidebar = color(option[mode + "Sidebar"]),
           let panel = color(option[mode + "Panel"]), let accent = color(option[mode + "Accent"]) else { return false }
+    let selected = color(option[mode + "Selected"]) ?? accent.withAlphaComponent(0.22)
+    let compact = rect.height < 24
     let outline = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5),
-                              xRadius: rect.height * 0.12, yRadius: rect.height * 0.12)
+                              xRadius: rect.height * 0.14, yRadius: rect.height * 0.14)
     NSGraphicsContext.saveGraphicsState()
     outline.addClip()
     canvas.setFill()
     rect.fill()
+    let sidebarWidth = rect.width * 0.27
     sidebar.setFill()
-    NSRect(x: rect.minX, y: rect.minY, width: rect.width * 0.27, height: rect.height).fill()
-    panel.setFill()
-    for index in 0..<3 {
-      NSRect(x: rect.minX + rect.width * (0.35 + CGFloat(index) * 0.19),
-             y: rect.minY + rect.height * 0.19,
-             width: rect.width * 0.15, height: rect.height * 0.43).fill()
-    }
+    NSRect(x: rect.minX, y: rect.minY, width: sidebarWidth, height: rect.height).fill()
+    accent.withAlphaComponent(0.16).setFill()
+    NSRect(x: rect.minX + sidebarWidth - 0.5, y: rect.minY, width: 0.5, height: rect.height).fill()
+    // Sidebar active selection pill + accent dot
+    let pillRect = NSRect(
+      x: rect.minX + sidebarWidth * 0.14,
+      y: rect.minY + rect.height * 0.68,
+      width: sidebarWidth * 0.72,
+      height: max(2, rect.height * 0.16)
+    )
+    selected.setFill()
+    NSBezierPath(roundedRect: pillRect, xRadius: pillRect.height * 0.35, yRadius: pillRect.height * 0.35).fill()
     accent.setFill()
-    NSRect(x: rect.minX + rect.width * 0.35, y: rect.minY + rect.height * 0.74,
-           width: rect.width * 0.24, height: max(1, rect.height * 0.09)).fill()
+    let dotSize = max(1.5, pillRect.height * 0.5)
+    NSBezierPath(
+      ovalIn: NSRect(
+        x: pillRect.minX + pillRect.height * 0.25,
+        y: pillRect.midY - dotSize * 0.5,
+        width: dotSize,
+        height: dotSize
+      )
+    ).fill()
+    if !compact {
+      let navColor = (mode == "dark" ? NSColor.white : NSColor.black).withAlphaComponent(0.14)
+      navColor.setFill()
+      for row in 0..<2 {
+        let navRect = NSRect(
+          x: pillRect.minX,
+          y: rect.minY + rect.height * (0.48 - CGFloat(row) * 0.16),
+          width: pillRect.width * (row == 0 ? 0.78 : 0.62),
+          height: 2
+        )
+        NSBezierPath(roundedRect: navRect, xRadius: 1, yRadius: 1).fill()
+      }
+    }
+    // Main canvas cards with subtle rounded corners and hairline border
+    let cardBorder = (mode == "dark" ? NSColor.white : NSColor.black).withAlphaComponent(0.10)
+    for index in 0..<3 {
+      let cardRect = NSRect(
+        x: rect.minX + rect.width * (0.34 + CGFloat(index) * 0.20),
+        y: rect.minY + rect.height * 0.16,
+        width: rect.width * 0.16,
+        height: rect.height * 0.46
+      )
+      let cardPath = NSBezierPath(
+        roundedRect: cardRect,
+        xRadius: compact ? 1 : 2.5,
+        yRadius: compact ? 1 : 2.5
+      )
+      panel.setFill()
+      cardPath.fill()
+      if !compact {
+        cardBorder.setStroke()
+        cardPath.lineWidth = 0.5
+        cardPath.stroke()
+      }
+    }
+    // Accent header bar
+    let accentRect = NSRect(
+      x: rect.minX + rect.width * 0.34,
+      y: rect.minY + rect.height * 0.73,
+      width: rect.width * 0.24,
+      height: max(1.5, rect.height * 0.10)
+    )
+    accent.setFill()
+    NSBezierPath(roundedRect: accentRect, xRadius: accentRect.height * 0.45, yRadius: accentRect.height * 0.45).fill()
     NSGraphicsContext.restoreGraphicsState()
-    accent.withAlphaComponent(0.28).setStroke()
+    accent.withAlphaComponent(0.30).setStroke()
     outline.lineWidth = 1
     outline.stroke()
     return true

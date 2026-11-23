@@ -193,7 +193,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
           ],
           decoration: const InputDecoration(
             hintText: '作品名称或原文名称',
-            prefixIcon: Icon(Icons.search, size: 20),
+            prefixIcon: Icon(CupertinoIcons.search, size: 18),
             isDense: true,
           ),
           onChanged: (_) => setState(() {}),
@@ -204,7 +204,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
           onPressed: widget.enabled && _query.text.trim().isNotEmpty
               ? _search
               : null,
-          icon: const Icon(Icons.search, size: 17),
+          icon: const Icon(CupertinoIcons.search, size: 16),
           label: const Text('搜索横幅'),
         );
         final narrow = constraints.maxWidth < 360 || scaler.scale(14) > 20;
@@ -350,11 +350,7 @@ class _ArtworkCard extends StatelessWidget {
         ? '$width × $height · ${(width / height).toStringAsFixed(1)}:1'
         : '横幅 · 点击预览';
     final fallback = Center(
-      child: Icon(
-        Icons.panorama_outlined,
-        color: palette.textSecondary,
-        size: 26,
-      ),
+      child: Icon(CupertinoIcons.photo, color: palette.textSecondary, size: 26),
     );
     return Tooltip(
       message: '预览 ${candidate.title}',
@@ -448,7 +444,7 @@ class _ArtworkCard extends StatelessWidget {
                             const SizedBox(width: 5),
                           ] else if (selected) ...[
                             Icon(
-                              Icons.check_circle_outline,
+                              CupertinoIcons.checkmark_circle,
                               size: 13,
                               color: palette.accent,
                             ),

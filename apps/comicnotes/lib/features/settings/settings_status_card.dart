@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart' show CNPalette;
 import 'package:flutter/material.dart';
 
 import '../accounts/cloud_provider_mark.dart';
@@ -73,7 +74,7 @@ class SettingsStatusCard extends StatelessWidget {
   );
 
   Color _color(BuildContext context, SettingsStatusTone tone) => switch (tone) {
-    SettingsStatusTone.good => Colors.green,
+    SettingsStatusTone.good => CNPalette.of(context).success,
     SettingsStatusTone.caution => Theme.of(context).colorScheme.error,
     SettingsStatusTone.busy => Theme.of(context).colorScheme.primary,
     SettingsStatusTone.neutral => Theme.of(

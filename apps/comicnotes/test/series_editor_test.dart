@@ -157,7 +157,12 @@ void main() {
       expect(find.text('暂无出版参考'), findsNothing);
       expect(find.text('暂无评分'), findsNothing);
       expect(find.text('批量下载'), findsNothing);
-      expect(find.text('未读 · 180 页').hitTestable(), findsOneWidget);
+      final pageCount = find.descendant(
+        of: find.byType(SeriesDetailHeader),
+        matching: find.text('180 页'),
+      );
+      expect(pageCount.hitTestable(), findsOneWidget);
+      expect(tester.widget<Text>(pageCount).semanticsLabel, '未读 · 180 页');
       await tester.tap(find.text('开始阅读'));
       await tester.pumpAndSettle();
       expect(opened, const DocumentId('d1'));
@@ -185,12 +190,13 @@ void main() {
     );
     await tapLibrarySidebar(tester, '漫画');
     await tester.pumpAndSettle();
-    final title = find.text('我内心的糟糕念头');
-    await tester.ensureVisible(title);
+    final coverTitle = find.text('我内心的糟糕念头');
+    await tester.ensureVisible(coverTitle);
     await tester.pumpAndSettle();
-    await tester.tap(title);
+    await tester.tap(coverTitle);
     await tester.pumpAndSettle();
 
+    final title = seriesDetailTitle('我内心的糟糕念头');
     final toolbar = find.byType(CNGlassAppBar);
     final toolbarRect = tester.getRect(toolbar);
     final detailScroll = find.ancestor(
@@ -371,7 +377,7 @@ void main() {
           final cover = tester.getRect(
             find.descendant(of: coverRail, matching: find.byType(ComicCover)),
           );
-          final title = tester.getRect(find.text('我内心的糟糕念头'));
+          final title = tester.getRect(seriesDetailTitle('我内心的糟糕念头'));
           final score = tester.getRect(find.text('8.2'));
           final bangumi = tester.getRect(find.byTooltip('打开 Bangumi 条目'));
           final relatedLinks = tester.getRect(find.byKey(relatedLinksKey));
@@ -739,7 +745,7 @@ void main() {
         expect(
           find.descendant(
             of: row(pair.$1),
-            matching: find.text(book.read == null ? '10 页' : '第 2 / 10 页'),
+            matching: find.text(book.read == null ? '10 页' : '2 / 10'),
           ),
           findsOneWidget,
         );
@@ -840,12 +846,12 @@ void main() {
     ]) {
       expect(tester.getCenter(control).dy, closeTo(toolbarY, 1));
     }
-    final toolbarRect = tester.getRect(
-      find.byKey(const ValueKey('series-volume-toolbar')),
-    );
+    final sort = find.byTooltip('卷册排序');
+    final display = find.byKey(const ValueKey('series-display-settings'));
+    expect(tester.getRect(sort).right, lessThan(tester.getRect(selector).left));
     expect(
-      tester.getRect(find.byTooltip('卷册排序')).right,
-      closeTo(toolbarRect.right, 1),
+      tester.getRect(selector).right,
+      lessThan(tester.getRect(display).left),
     );
     for (final menu in [
       find.byKey(const ValueKey('series-display-settings')),
@@ -911,13 +917,7 @@ void main() {
     }
     expect(find.text('1 / 3'), findsNothing);
     expect(find.text('卷号升序'), findsNothing);
-    final compactToolbar = tester.getRect(
-      find.byKey(const ValueKey('series-volume-toolbar')),
-    );
-    expect(
-      tester.getRect(find.byTooltip('卷册排序')).right,
-      closeTo(compactToolbar.right, 1),
-    );
+    expect(tester.getRect(sort).right, lessThan(tester.getRect(selector).left));
     final batch = find.byTooltip('卷册管理');
     expect(batch.hitTestable(), findsOneWidget);
     expect(tester.getCenter(batch).dy, greaterThan(compactY));
@@ -1036,7 +1036,12 @@ void main() {
       final want = find.text('想读');
       final favorite = find.text('最爱的漫画');
       Future<void> openMenu() async {
-        await tester.tap(find.byTooltip('收藏到书架'));
+        final menuHasSelections =
+            catalog.seriesOnShelf(const ShelfId('want')).isNotEmpty ||
+            catalog.seriesOnShelf(const ShelfId('favorite')).isNotEmpty;
+        await tester.tap(
+          find.byTooltip(menuHasSelections ? '已收藏到书架（点击管理）' : '收藏到书架'),
+        );
         await tester.pumpAndSettle();
       }
 
@@ -1555,7 +1560,18 @@ void main() {
       await tester.pumpAndSettle();
 
       Future<void> openPicker() async {
-        await tester.tap(find.byTooltip('系列封面'));
+        final action = find.byTooltip('系列封面');
+        final mouse = await tester.createGesture(
+          kind: ui.PointerDeviceKind.mouse,
+        );
+        await mouse.addPointer(location: tester.getCenter(action));
+        try {
+          await tester.pumpAndSettle();
+          expect(action.hitTestable(), findsOneWidget);
+          await tester.tap(action);
+        } finally {
+          await mouse.removePointer();
+        }
         await tester.pumpAndSettle();
         await tester.tap(find.text('选择系列封面…'));
         await tester.pumpAndSettle();

@@ -44,13 +44,13 @@ class _NoteTagManagerState extends State<NoteTagManager> {
                 onChanged: (_) => setState(() {}),
                 decoration: InputDecoration(
                   hintText: '搜索笔记标签',
-                  prefixIcon: const Icon(Icons.search, size: 18),
+                  prefixIcon: const Icon(CupertinoIcons.search, size: 16),
                   suffixIcon: _search.text.isEmpty
                       ? null
                       : IconButton(
                           tooltip: '清除笔记标签搜索',
                           onPressed: () => setState(_search.clear),
-                          icon: const Icon(Icons.close, size: 16),
+                          icon: const Icon(CupertinoIcons.xmark, size: 14),
                         ),
                 ),
               ),

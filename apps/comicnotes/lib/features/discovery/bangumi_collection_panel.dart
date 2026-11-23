@@ -57,11 +57,22 @@ class BangumiCollectionPanel extends StatelessWidget {
         }
         content = Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
           children: [
             if (canConnect)
-              TextButton(
+              TextButton.icon(
                 onPressed: () => showBangumiAccountDialog(context, account),
-                child: Text(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 4,
+                  ),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  alignment: Alignment.centerLeft,
+                ),
+                icon: const Icon(CupertinoIcons.link, size: 14),
+                label: Text(
                   account.restoreError == null
                       ? '连接 Bangumi 账号…'
                       : '重新连接 Bangumi 账号…',

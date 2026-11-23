@@ -1,5 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNColors, CNPalette, CNPosterPlaceholder, CNSkin;
+    show CNPalette, CNPosterPlaceholder, CNSkin;
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
@@ -105,7 +105,7 @@ class LibrarySettingPreview extends StatelessWidget {
                         ? CupertinoIcons.circle
                         : CupertinoIcons.circle_filled,
                     size: 9,
-                    color: index == 0 ? palette.textTertiary : CNColors.success,
+                    color: index == 0 ? palette.textTertiary : palette.success,
                   )
                 : caption(
                     index == 0 ? '未读' : '已读',
@@ -117,7 +117,7 @@ class LibrarySettingPreview extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(3),
           color: reading && value == 'tinted' && index == 1
-              ? CNColors.success.withValues(alpha: .18)
+              ? palette.success.withValues(alpha: .18)
               : palette.sidebar.withValues(alpha: .65),
         ),
         child: Padding(padding: const EdgeInsets.all(2), child: card),
@@ -257,52 +257,162 @@ class _SkinWindow extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: compact ? 26 : 94,
-    height: compact ? 16 : 48,
-    clipBehavior: Clip.antiAlias,
-    decoration: BoxDecoration(
-      color: palette.canvas,
-      border: Border.all(color: palette.separator),
-      borderRadius: BorderRadius.circular(compact ? 3 : 6),
-    ),
-    child: Row(
-      children: [
-        ColoredBox(
-          color: palette.sidebar,
-          child: SizedBox(width: compact ? 7 : 25, height: double.infinity),
+  Widget build(BuildContext context) {
+    final radius = compact ? 3.5 : 7.0;
+    return Container(
+      width: compact ? 28 : 96,
+      height: compact ? 18 : 50,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: palette.canvas,
+        border: Border.all(
+          color: palette.separator.withValues(alpha: .9),
+          width: compact ? .75 : 1,
         ),
-        Expanded(
-          child: Padding(
-            padding: EdgeInsets.all(compact ? 3 : 8),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: compact ? 8 : 26,
+            height: double.infinity,
+            decoration: BoxDecoration(
+              color: palette.sidebar,
+              border: Border(
+                right: BorderSide(
+                  color: palette.separator.withValues(alpha: .65),
+                  width: .5,
+                ),
+              ),
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: compact ? 1.5 : 4,
+              vertical: compact ? 3 : 6,
+            ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: compact ? 2 : 4,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: compact ? 1.5 : 3.5,
               children: [
-                ColoredBox(
-                  color: palette.accent,
-                  child: SizedBox(
-                    width: compact ? 8 : 23,
-                    height: compact ? 2 : 4,
+                Container(
+                  height: compact ? 3 : 6,
+                  decoration: BoxDecoration(
+                    color: palette.selected,
+                    borderRadius: BorderRadius.circular(compact ? 1 : 2.5),
+                  ),
+                  alignment: Alignment.centerLeft,
+                  padding: EdgeInsets.only(left: compact ? 1 : 2),
+                  child: Container(
+                    width: compact ? 2 : 3.5,
+                    height: compact ? 1.5 : 3,
+                    decoration: BoxDecoration(
+                      color: palette.accent,
+                      borderRadius: BorderRadius.circular(1),
+                    ),
                   ),
                 ),
-                Expanded(
-                  child: Row(
-                    spacing: compact ? 2 : 4,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < 3; i++)
-                        Expanded(
-                          child: ColoredBox(color: palette.surfaceElevated),
-                        ),
-                    ],
-                  ),
-                ),
+                if (!compact) ...[
+                  _line(palette.textTertiary.withValues(alpha: .35), 2.5),
+                  _line(palette.textTertiary.withValues(alpha: .25), 2.5),
+                ],
               ],
             ),
           ),
-        ),
-      ],
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.all(compact ? 2.5 : 6.5),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: compact ? 2 : 4.5,
+                children: [
+                  Row(
+                    spacing: compact ? 2 : 4,
+                    children: [
+                      Container(
+                        width: compact ? 8 : 22,
+                        height: compact ? 2.5 : 4.5,
+                        decoration: BoxDecoration(
+                          color: palette.accent,
+                          borderRadius: BorderRadius.circular(compact ? 1 : 2),
+                        ),
+                      ),
+                      if (!compact)
+                        Container(
+                          width: 14,
+                          height: 3.5,
+                          decoration: BoxDecoration(
+                            color: palette.textSecondary.withValues(alpha: .35),
+                            borderRadius: BorderRadius.circular(1.5),
+                          ),
+                        ),
+                    ],
+                  ),
+                  Expanded(
+                    child: Row(
+                      spacing: compact ? 1.5 : 4,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var i = 0; i < 3; i++)
+                          Expanded(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: palette.surfaceElevated,
+                                borderRadius: BorderRadius.circular(
+                                  compact ? 1 : 3,
+                                ),
+                                border: Border.all(
+                                  color: palette.separator.withValues(
+                                    alpha: .5,
+                                  ),
+                                  width: .5,
+                                ),
+                              ),
+                              padding: compact
+                                  ? EdgeInsets.zero
+                                  : const EdgeInsets.all(2.5),
+                              child: compact
+                                  ? null
+                                  : Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      spacing: 1.5,
+                                      children: [
+                                        _line(
+                                          palette.textPrimary.withValues(
+                                            alpha: .42,
+                                          ),
+                                          2,
+                                        ),
+                                        FractionallySizedBox(
+                                          widthFactor: i == 1 ? .6 : .8,
+                                          child: _line(
+                                            palette.textSecondary.withValues(
+                                              alpha: .3,
+                                            ),
+                                            1.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _line(Color color, double height) => Container(
+    height: height,
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(height / 2),
     ),
   );
 }
