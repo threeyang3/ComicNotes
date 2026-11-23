@@ -3585,9 +3585,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _catalog.setDocumentRead(entry.document.id, !entry.isRead);
       return true;
     } catch (_) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('阅读状态未能保存，请重试。')));
+        const CNNotice(title: '阅读状态未能保存，请重试。', kind: CNNoticeKind.error),
+        replaceCurrent: true,
+      );
       return false;
     }
   }
@@ -4389,9 +4391,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   );
                   refresh(() {});
                 } catch (_) {
-                  ScaffoldMessenger.of(
+                  cnShowNotice(
                     context,
-                  ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
+                    const CNNotice(
+                      title: '书架操作失败，请重试。',
+                      kind: CNNoticeKind.error,
+                    ),
+                    replaceCurrent: true,
+                  );
                 }
               },
               onCreateShelf: () async {
@@ -4524,9 +4531,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     try {
       _catalog.saveShelf(shelf, initialSeries: initialSeries);
     } catch (_) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         formContext,
-      ).showSnackBar(const SnackBar(content: Text('新建书架失败，请重试。')));
+        const CNNotice(title: '新建书架失败，请重试。', kind: CNNoticeKind.error),
+        replaceCurrent: true,
+      );
       return;
     }
     if (initialSeries == null) _selectSection('shelf:${shelf.id.value}');

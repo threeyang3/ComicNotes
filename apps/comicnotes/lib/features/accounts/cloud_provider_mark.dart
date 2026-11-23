@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoIcons;
 import 'package:flutter/material.dart';
 
 /// The same service artwork is used in the macOS account panel.
@@ -25,9 +26,9 @@ class CloudProviderMark extends StatelessWidget {
           ),
         );
       case 'webdav':
-        mark = Icon(Icons.dns_outlined, size: size * .82);
+        mark = Icon(CupertinoIcons.tray_full, size: size * .82);
       default:
-        mark = Icon(Icons.cloud_outlined, size: size * .82);
+        mark = Icon(CupertinoIcons.cloud, size: size * .82);
     }
     return ExcludeSemantics(
       child: SizedBox.square(

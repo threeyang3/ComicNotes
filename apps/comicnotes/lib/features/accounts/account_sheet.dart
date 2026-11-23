@@ -115,9 +115,11 @@ class _AccountSheetState extends State<AccountSheet> {
       if (mounted) setState(() => _copiedCode = auth.code);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.maybeOf(
+        cnShowNotice(
           context,
-        )?.showSnackBar(const SnackBar(content: Text('复制失败，请选中授权码手动复制。')));
+          const CNNotice(title: '复制失败，请选中授权码手动复制。', kind: CNNoticeKind.warning),
+          replaceCurrent: true,
+        );
       }
     }
   }
@@ -195,7 +197,7 @@ class _AccountSheetState extends State<AccountSheet> {
           icon: _phoneSymbol(
             'doc.on.doc',
             CupertinoIcons.doc_on_doc,
-            Icons.content_copy,
+            CupertinoIcons.doc_on_doc,
           ),
           label: const Text('复制开放平台地址'),
         ),
@@ -205,7 +207,7 @@ class _AccountSheetState extends State<AccountSheet> {
           icon: _phoneSymbol(
             'doc.on.doc',
             CupertinoIcons.doc_on_doc,
-            Icons.content_copy,
+            CupertinoIcons.doc_on_doc,
           ),
           label: const Text('复制开放文档地址'),
         ),
@@ -319,12 +321,12 @@ class _AccountSheetState extends State<AccountSheet> {
                           ? _phoneSymbol(
                               'checkmark',
                               CupertinoIcons.checkmark,
-                              Icons.check,
+                              CupertinoIcons.check_mark,
                             )
                           : _phoneSymbol(
                               'doc.on.doc',
                               CupertinoIcons.doc_on_doc,
-                              Icons.copy,
+                              CupertinoIcons.doc_on_doc,
                             ),
                       label: Text(
                         _copiedCode == auth.code ? '已复制授权码' : '复制授权码',
@@ -366,7 +368,7 @@ class _AccountSheetState extends State<AccountSheet> {
                   icon: _phoneSymbol(
                     'arrow.clockwise',
                     CupertinoIcons.arrow_clockwise,
-                    Icons.refresh,
+                    CupertinoIcons.arrow_clockwise,
                   ),
                   label: const Text('重新授权'),
                 ),
@@ -382,7 +384,7 @@ class _AccountSheetState extends State<AccountSheet> {
                   icon: _phoneSymbol(
                     'xmark.circle',
                     CupertinoIcons.xmark_circle,
-                    Icons.link_off,
+                    CupertinoIcons.xmark_circle,
                   ),
                   label: const Text('断开连接'),
                 ),
@@ -399,7 +401,11 @@ class _AccountSheetState extends State<AccountSheet> {
             if (general)
               FilledButton.icon(
                 onPressed: m.canAuthorize && !m.busy ? m.connect : null,
-                icon: _phoneSymbol('plus', CupertinoIcons.plus, Icons.add),
+                icon: _phoneSymbol(
+                  'plus',
+                  CupertinoIcons.plus,
+                  CupertinoIcons.plus,
+                ),
                 label: Text(rows.isEmpty ? '登录百度网盘' : '添加其他账号'),
               ),
             if (general && m.canQuickAuthorize && m.canUsePersonalAuthorization)

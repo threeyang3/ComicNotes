@@ -498,8 +498,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
         : 0.0;
     final detailsHeight =
         _shows(MediaLibraryCardField.year) ||
-            _shows(MediaLibraryCardField.volumeCount) ||
-            _shows(MediaLibraryCardField.rating)
+            _shows(MediaLibraryCardField.volumeCount)
         ? CNSpace.xxs +
               _lineHeight(context, Theme.of(context).textTheme.labelMedium) +
               2
@@ -544,9 +543,12 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final wanted = widget.wantToRead.contains(summary.series.id);
     final toggleWanted = widget.onToggleWantToRead;
     final wantedLabel = wanted ? '移出欲读清单' : '加入欲读清单';
-    final rating = _shows(MediaLibraryCardField.rating)
-        ? item.rating(preferPersonal: _preferPersonal)
+    final score = _shows(MediaLibraryCardField.rating)
+        ? item.rating(preferPersonal: _preferPersonal)?.toStringAsFixed(1)
         : null;
+    final ratingSource = item.usesPersonalRating(_preferPersonal)
+        ? '我的评分'
+        : '评分';
     final showProgress = _shows(MediaLibraryCardField.readingProgress);
     final details = [
       if (_shows(MediaLibraryCardField.volumeCount)) _collectionOrEdition(item),
@@ -615,33 +617,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             alignMetadata: true,
             showTitle: _shows(MediaLibraryCardField.title),
             subtitle: details.isEmpty ? null : details.join(' · '),
-            trailing: rating == null
-                ? null
-                : Tooltip(
-                    message:
-                        '${item.usesPersonalRating(_preferPersonal) ? '我的评分' : '评分'} ${rating.toStringAsFixed(1)}',
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          CupertinoIcons.star_fill,
-                          size: 11,
-                          color: CNPalette.of(context).dark
-                              ? const Color(0xFFF1C46D)
-                              : const Color(0xFF996700),
-                        ),
-                        const SizedBox(width: 3),
-                        Text(
-                          rating.toStringAsFixed(1),
-                          style: Theme.of(context).textTheme.labelMedium
-                              ?.copyWith(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
-                      ],
-                    ),
-                  ),
             cover: Stack(
               fit: StackFit.expand,
               children: [
@@ -662,6 +637,19 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                   coverEntry: item.coverEntry,
                   showStatus: widget.preferences.showPublicationStatusOnCovers,
                 ),
+                if (score != null)
+                  PositionedDirectional(
+                    start: 6,
+                    end: 6,
+                    bottom: 6,
+                    child: Align(
+                      alignment: AlignmentDirectional.bottomEnd,
+                      child: _MediaCoverRating(
+                        score: score,
+                        label: '$ratingSource $score',
+                      ),
+                    ),
+                  ),
                 if (_shows(MediaLibraryCardField.wantToReadBookmark) &&
                     (wanted || toggleWanted != null))
                   Positioned(
@@ -681,6 +669,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             semanticLabel: [
               item.title,
               ...details,
+              if (score != null) '$ratingSource $score',
               if (showProgress) progressLabel,
             ].join('，'),
             onTap: () => widget.onShowSeries(summary),
@@ -797,6 +786,62 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               child: TextButton(onPressed: _clear, child: const Text('显示全部作品')),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _MediaCoverRating extends StatelessWidget {
+  const _MediaCoverRating({required this.score, required this.label});
+
+  final String score;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Tooltip(
+      message: label,
+      triggerMode: TooltipTriggerMode.manual,
+      excludeFromSemantics: true,
+      child: ExcludeSemantics(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: palette.surfaceElevated.withValues(
+              alpha: MediaQuery.highContrastOf(context) ? 1 : .94,
+            ),
+            borderRadius: CNRadius.pill,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 3,
+              children: [
+                Icon(
+                  CupertinoIcons.star_fill,
+                  size: 11,
+                  color: palette.dark
+                      ? const Color(0xFFF1C46D)
+                      : const Color(0xFF996700),
+                ),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      score,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: palette.textPrimary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

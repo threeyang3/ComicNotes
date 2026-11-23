@@ -473,7 +473,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                 spacing: 12,
                 children: [
                   if (_languages.isNotEmpty)
-                    DropdownButton<String>(
+                    CNDropdownButton<String>(
                       value: _language,
                       hint: const Text('目录识别语言'),
                       onChanged: _busy
@@ -518,7 +518,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                 ),
               ] else if (_message != null)
                 Text(_message!, style: style),
-              DropdownButton<int>(
+              CNDropdownButton<int>(
                 key: const ValueKey('chapter-review-volume'),
                 value: _current,
                 isExpanded: true,

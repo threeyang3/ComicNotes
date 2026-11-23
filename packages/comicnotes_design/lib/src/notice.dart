@@ -87,9 +87,11 @@ class _CNNoticeThemeState extends State<CNNoticeTheme> {
           contentTextStyle: CNTheme.withSystemFont(
             TextStyle(color: palette.textPrimary, fontSize: 13, height: 1.3),
           ),
-          actionTextColor: palette.dark
-              ? const Color(0xFF85C1FF)
-              : const Color(0xFF0059B3),
+          actionTextColor: palette.skin == CNSkin.classic
+              ? (palette.dark
+                    ? const Color(0xFF85C1FF)
+                    : const Color(0xFF0059B3))
+              : palette.accentTextOn(surface),
           closeIconColor: palette.textSecondary,
         ),
         child: _NoticeScope(
@@ -204,17 +206,14 @@ class _NoticeContent extends StatelessWidget {
     final palette = CNPalette.of(context);
     final detail = notice.detail;
     final (symbol, color) = switch (notice.kind) {
-      CNNoticeKind.success => (
-        CupertinoIcons.check_mark,
-        palette.dark ? const Color(0xFF71DB90) : const Color(0xFF226C3C),
-      ),
+      CNNoticeKind.success => (CupertinoIcons.check_mark, palette.success),
       CNNoticeKind.warning => (
         CupertinoIcons.exclamationmark_triangle,
-        palette.dark ? const Color(0xFFFFCC80) : const Color(0xFF865014),
+        palette.warning,
       ),
       CNNoticeKind.error => (
         CupertinoIcons.exclamationmark_circle,
-        palette.dark ? const Color(0xFFFF9F98) : const Color(0xFFAE312A),
+        palette.destructive,
       ),
       CNNoticeKind.download => (
         CupertinoIcons.arrow_down_to_line,

@@ -388,8 +388,8 @@ class _SeriesRelatedLinksBarState extends State<SeriesRelatedLinksBar> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         for (final (offset, label, icon) in [
-                          (-1, '上移', Icons.keyboard_arrow_up_rounded),
-                          (1, '下移', Icons.keyboard_arrow_down_rounded),
+                          (-1, '上移', CupertinoIcons.chevron_up),
+                          (1, '下移', CupertinoIcons.chevron_down),
                         ])
                           IconButton(
                             tooltip: label,

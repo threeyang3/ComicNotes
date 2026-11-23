@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'library_card_hover.dart';
 import 'library_macos_chrome.dart';
 import 'series_backdrop.dart';
 import 'series_background_selection.dart';
@@ -171,9 +172,10 @@ class SeriesCinematicHero extends StatelessWidget {
         final available = math.max(0.0, width - inset * 2 - trailingInset);
         final artworkWidth = math.min(available, _cinematicArtworkWidth(width));
         final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;
+        const manageCoverInset = 6.0;
         final minimumControlHeight = onManageCover == null
             ? 0.0
-            : (touch ? 44.0 : 32.0) + CNSpace.xxs * 2;
+            : (touch ? 44.0 : 32.0) + manageCoverInset * 2;
         final gap = width < 720 ? CNSpace.md : CNSpace.xxl;
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final compactSideBySide = width >= 388 && width < 720 && scale <= 1.15;
@@ -221,27 +223,51 @@ class SeriesCinematicHero extends StatelessWidget {
                         ),
                       ),
                       if (onManageCover != null)
-                        PositionedDirectional(
-                          top: CNSpace.xxs,
-                          end: CNSpace.xxs,
-                          child: Material(
-                            color: palette.surfaceElevated,
-                            borderRadius: CNRadius.control,
-                            child: IconButton(
-                              tooltip: '系列封面',
-                              onPressed: onManageCover,
-                              style: touch
-                                  ? seriesVolumeTouchStyle(context)
-                                  : usesDesktopLibraryChrome(context)
-                                  ? macLibraryIconStyle(
-                                      context,
-                                      size: const Size.square(32),
-                                    )
-                                  : CNCompactWindowToolbar.buttonStyle(context),
-                              icon: const CNSystemSymbol(
-                                'photo',
-                                fallback: CupertinoIcons.photo,
-                                size: 19,
+                        Positioned.fill(
+                          child: LibraryCardHover(
+                            builder: (context, hovered) => Align(
+                              alignment: AlignmentDirectional.topEnd,
+                              child: Padding(
+                                padding: const EdgeInsets.all(manageCoverInset),
+                                child: Semantics(
+                                  label: '系列封面',
+                                  button: true,
+                                  onTap: onManageCover,
+                                  excludeSemantics: true,
+                                  child: AnimatedOpacity(
+                                    duration: CNMotion.fast,
+                                    opacity: touch || hovered ? 1 : 0,
+                                    child: IgnorePointer(
+                                      ignoring: !touch && !hovered,
+                                      child: Material(
+                                        color: palette.surfaceElevated
+                                            .withValues(alpha: .88),
+                                        borderRadius: CNRadius.control,
+                                        child: IconButton(
+                                          tooltip: '系列封面',
+                                          onPressed: onManageCover,
+                                          style: touch
+                                              ? seriesVolumeTouchStyle(context)
+                                              : usesDesktopLibraryChrome(
+                                                  context,
+                                                )
+                                              ? macLibraryIconStyle(
+                                                  context,
+                                                  size: const Size.square(32),
+                                                )
+                                              : CNCompactWindowToolbar.buttonStyle(
+                                                  context,
+                                                ),
+                                          icon: const CNSystemSymbol(
+                                            'photo',
+                                            fallback: CupertinoIcons.photo,
+                                            size: 18,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           ),

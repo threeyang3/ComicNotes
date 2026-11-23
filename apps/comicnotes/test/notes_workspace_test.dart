@@ -412,6 +412,22 @@ void main() {
         isNull,
       );
       expect(find.textContaining('原作暂不可用'), findsOneWidget);
+      expect(find.textContaining('附件缺失'), findsOneWidget);
+      final health = find.byKey(const ValueKey('note-health-status-button'));
+      expect(
+        (tester.widget<IconButton>(health).icon as CNSystemSymbol).color,
+        CNPalette.of(tester.element(health)).warning,
+      );
+      expect(
+        find.byKey(const ValueKey('repair-note-attachment')),
+        findsNothing,
+      );
+      await tester.tap(health);
+      await tester.pumpAndSettle();
+      expect(find.text('附件与来源校验'), findsOneWidget);
+      expect(find.text('从原作修复附件'), findsNothing);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
       expect(find.textContaining('已移除的作品'), findsWidgets);
       await tester.enterText(
         find.byKey(const ValueKey('note-title')),
@@ -811,7 +827,8 @@ void main() {
         );
         await tester.tap(_card(_title(0)));
         await tester.pumpAndSettle();
-        expect(find.text('保存').hitTestable(), findsOneWidget);
+        expect(find.byType(NoteComposer), findsOneWidget);
+        expect(find.text('保存'), findsNothing);
         expect(tester.takeException(), isNull);
         final boundary =
             key.currentContext!.findRenderObject()! as RenderRepaintBoundary;

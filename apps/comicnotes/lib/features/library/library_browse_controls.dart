@@ -159,7 +159,7 @@ class LibraryBrowseActions extends StatelessWidget {
         ),
         icon: CNSystemSymbol(
           'checklist',
-          fallback: Icons.checklist_rounded,
+          fallback: CupertinoIcons.checkmark_square,
           size: iconSize,
         ),
       ),
@@ -266,7 +266,7 @@ class LibraryEmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) => CNEmptyState(
     icon: Icon(
-      Icons.auto_stories_outlined,
+      CupertinoIcons.book,
       size: 38,
       color: CNPalette.of(context).accent,
     ),

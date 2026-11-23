@@ -113,15 +113,22 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
       if (!withNote) save((body: '', tags: const []));
       await _clearTextSelection();
       if (mounted && !_closing) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('已保存到文字笔记')));
+          const CNNotice(title: '已保存到文字笔记', kind: CNNoticeKind.success),
+          replaceCurrent: true,
+        );
       }
     } catch (_) {
       if (mounted && !_closing) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('文字笔记未能保存，请检查本机存储权限。')));
+          const CNNotice(
+            title: '文字笔记未能保存，请检查本机存储权限。',
+            kind: CNNoticeKind.error,
+          ),
+          replaceCurrent: true,
+        );
       }
     }
   }
@@ -226,7 +233,11 @@ extension _EpubReaderNotes on _EpubReaderScreenState {
               IconButton(
                 tooltip: '取消选中',
                 onPressed: _studyUiOpen ? null : _clearTextSelection,
-                icon: const Icon(Icons.close, size: 18),
+                icon: const CNSystemSymbol(
+                  'xmark',
+                  fallback: CupertinoIcons.xmark,
+                  size: 16,
+                ),
               ),
             ],
           );

@@ -52,36 +52,291 @@ enum CNSkin {
   rose,
   graphite,
   lagoon,
-  persimmon;
+  persimmon,
+  indigo,
+  matcha,
+  amber,
+  sakura,
+  ocean;
 
   _SkinTones? _tones(bool dark) => switch ((this, dark)) {
     (classic, _) => null,
-    (paper, false) => _skin(0xFFF7F0E2, 0xFFECE1CE, 0xFFFFF9ED, 0xFF855017),
-    (paper, true) => _skin(0xFF252019, 0xFF30281F, 0xFF3C3125, 0xFFE7BB80),
-    (fjord, false) => _skin(0xFFEFF4F9, 0xFFE0EAF4, 0xFFF8FBFF, 0xFF225A8C),
-    (fjord, true) => _skin(0xFF1D2530, 0xFF263344, 0xFF324257, 0xFF91C4F6),
-    (moss, false) => _skin(0xFFEDF4EE, 0xFFDFEBE1, 0xFFF7FBF6, 0xFF2D674E),
-    (moss, true) => _skin(0xFF1C2722, 0xFF25342C, 0xFF2F4137, 0xFF8BD5AC),
-    (lavender, false) => _skin(0xFFF3EFF8, 0xFFE8E0F2, 0xFFFCF8FF, 0xFF65488D),
-    (lavender, true) => _skin(0xFF24202D, 0xFF30283D, 0xFF3B334B, 0xFFC5B1EF),
-    (rose, false) => _skin(0xFFF8EFF2, 0xFFF0DFE6, 0xFFFFF8FA, 0xFF8B3D58),
-    (rose, true) => _skin(0xFF2B2026, 0xFF382932, 0xFF45333D, 0xFFF3ADC3),
-    (graphite, false) => _skin(0xFFF3F3F3, 0xFFE6E6E6, 0xFFFCFCFC, 0xFF444444),
-    (graphite, true) => _skin(0xFF1D1D1D, 0xFF292929, 0xFF373737, 0xFFD0D0D0),
-    (lagoon, false) => _skin(0xFFEAF5F3, 0xFFD9EDE9, 0xFFF5FCFA, 0xFF07696F),
-    (lagoon, true) => _skin(0xFF172729, 0xFF213538, 0xFF2A4547, 0xFF82D9D4),
-    (persimmon, false) => _skin(0xFFF9EEE7, 0xFFF1DED1, 0xFFFFF7F0, 0xFF963C28),
-    (persimmon, true) => _skin(0xFF2B211D, 0xFF382923, 0xFF49352C, 0xFFF7B398),
+    // 暖纸：宣纸书卷 × 焦糖赭石
+    (paper, false) => _skin(
+      0xFFFBF6EC,
+      0xFFF0E6D3,
+      0xFFFFFCF5,
+      0xFFB85D19,
+      ink: 0xFF2B2118,
+      mutedInk: 0xFF6B5B4B,
+      selected: 0xFFE9D4B8,
+    ),
+    (paper, true) => _skin(
+      0xFF1E1915,
+      0xFF28211B,
+      0xFF332A22,
+      0xFFF0B469,
+      ink: 0xFFF5ECE0,
+      mutedInk: 0xFFBBA996,
+      selected: 0xFF473726,
+    ),
+    // 雾海：北欧峡湾 × 钴蓝
+    (fjord, false) => _skin(
+      0xFFF2F6FA,
+      0xFFE2EBF4,
+      0xFFFAFDFE,
+      0xFF1D63B8,
+      ink: 0xFF182433,
+      mutedInk: 0xFF51647A,
+      selected: 0xFFCFE0F4,
+    ),
+    (fjord, true) => _skin(
+      0xFF151D28,
+      0xFF1D2837,
+      0xFF273549,
+      0xFF6CB6FF,
+      ink: 0xFFEBF2FA,
+      mutedInk: 0xFF9BB0C9,
+      selected: 0xFF263E5B,
+    ),
+    // 苔绿：森林苔藓 × 翡翠松绿
+    (moss, false) => _skin(
+      0xFFF2F7F2,
+      0xFFE1ECE2,
+      0xFFFAFDF9,
+      0xFF227452,
+      ink: 0xFF1A2920,
+      mutedInk: 0xFF4F6657,
+      selected: 0xFFCDE3D3,
+    ),
+    (moss, true) => _skin(
+      0xFF141E19,
+      0xFF1D2B24,
+      0xFF26382F,
+      0xFF6CD9A3,
+      ink: 0xFFEAF4EE,
+      mutedInk: 0xFF9AB4A5,
+      selected: 0xFF234235,
+    ),
+    // 藤紫：轻雾丁香 × 鸢尾紫
+    (lavender, false) => _skin(
+      0xFFF6F3FB,
+      0xFFEAE2F6,
+      0xFFFCF9FF,
+      0xFF6E47C2,
+      ink: 0xFF241B35,
+      mutedInk: 0xFF605378,
+      selected: 0xFFDCD0F4,
+    ),
+    (lavender, true) => _skin(
+      0xFF1B1726,
+      0xFF251F35,
+      0xFF312945,
+      0xFFB89BF7,
+      ink: 0xFFF1ECFA,
+      mutedInk: 0xFFAFA4C8,
+      selected: 0xFF3A2F56,
+    ),
+    // 晚霞：柔云霞粉 × 玫瑰莓红
+    (rose, false) => _skin(
+      0xFFFBF2F5,
+      0xFFF2E0E7,
+      0xFFFFF9FB,
+      0xFFB83363,
+      ink: 0xFF2E1B23,
+      mutedInk: 0xFF705360,
+      selected: 0xFFECCCD8,
+    ),
+    (rose, true) => _skin(
+      0xFF22171D,
+      0xFF2E1F27,
+      0xFF3B2933,
+      0xFFF48FB1,
+      ink: 0xFFFAEDF2,
+      mutedInk: 0xFFC4A3B0,
+      selected: 0xFF4C2E3D,
+    ),
+    // 石墨：极简工业风 × 炭黑与铂银
+    (graphite, false) => _skin(
+      0xFFF5F5F7,
+      0xFFE8E8ED,
+      0xFFFFFFFF,
+      0xFF2C2E33,
+      ink: 0xFF1C1D20,
+      mutedInk: 0xFF5D6068,
+      selected: 0xFFDADCE2,
+    ),
+    (graphite, true) => _skin(
+      0xFF161719,
+      0xFF202226,
+      0xFF2B2E33,
+      0xFFD8DCE3,
+      ink: 0xFFF2F3F5,
+      mutedInk: 0xFFA4A8B2,
+      selected: 0xFF363940,
+    ),
+    // 青瓷：宋瓷天青 × 孔雀青
+    (lagoon, false) => _skin(
+      0xFFEEF7F6,
+      0xFFDBECEA,
+      0xFFF8FDFC,
+      0xFF0A7B83,
+      ink: 0xFF15292B,
+      mutedInk: 0xFF4B696C,
+      selected: 0xFFC5E3E0,
+    ),
+    (lagoon, true) => _skin(
+      0xFF122124,
+      0xFF1A2E32,
+      0xFF233D42,
+      0xFF5CD6CE,
+      ink: 0xFFE8F6F5,
+      mutedInk: 0xFF93B6B8,
+      selected: 0xFF1E4449,
+    ),
+    // 柿红：暖杏陶土 × 朱柿红橙
+    (persimmon, false) => _skin(
+      0xFFFDF3EC,
+      0xFFF4E2D5,
+      0xFFFFFAF6,
+      0xFFC74624,
+      ink: 0xFF2F1D16,
+      mutedInk: 0xFF74584D,
+      selected: 0xFFF0CFBE,
+    ),
+    (persimmon, true) => _skin(
+      0xFF231915,
+      0xFF30221C,
+      0xFF3E2D25,
+      0xFFFF9671,
+      ink: 0xFFFAEEE8,
+      mutedInk: 0xFFC6A99C,
+      selected: 0xFF4E3328,
+    ),
+    // 群青：日式蓝染 × 琉璃绀蓝
+    (indigo, false) => _skin(
+      0xFFF3F5FA,
+      0xFFE3E8F5,
+      0xFFFAFBFD,
+      0xFF2E49A6,
+      ink: 0xFF181F36,
+      mutedInk: 0xFF535E80,
+      selected: 0xFFD0DAF3,
+    ),
+    (indigo, true) => _skin(
+      0xFF141829,
+      0xFF1C223A,
+      0xFF262E4D,
+      0xFF7FA2FF,
+      ink: 0xFFECEFFA,
+      mutedInk: 0xFF9DA7C9,
+      selected: 0xFF2A3660,
+    ),
+    // 抹茶：暖米纸 × 宇治抹茶绿
+    (matcha, false) => _skin(
+      0xFFF7F6EE,
+      0xFFEAEAD9,
+      0xFFFDFDF8,
+      0xFF4F7A28,
+      ink: 0xFF242A1B,
+      mutedInk: 0xFF606852,
+      selected: 0xFFD9E2C4,
+    ),
+    (matcha, true) => _skin(
+      0xFF191D15,
+      0xFF23291D,
+      0xFF2E3626,
+      0xFFA9D66B,
+      ink: 0xFFF1F4E8,
+      mutedInk: 0xFFA7B398,
+      selected: 0xFF344226,
+    ),
+    // 琥珀：柔奶油 × 琥珀蜂蜜金
+    (amber, false) => _skin(
+      0xFFFCF7EB,
+      0xFFF3E8CE,
+      0xFFFFFCF3,
+      0xFFC47A0A,
+      ink: 0xFF2C2214,
+      mutedInk: 0xFF6F5F46,
+      selected: 0xFFEEDBB3,
+    ),
+    (amber, true) => _skin(
+      0xFF1E1912,
+      0xFF292218,
+      0xFF362D20,
+      0xFFF5BF4F,
+      ink: 0xFFF7F0E2,
+      mutedInk: 0xFFC2B298,
+      selected: 0xFF4A3B22,
+    ),
+    // 樱雪：初樱轻雾 × 绯樱红
+    (sakura, false) => _skin(
+      0xFFFDF5F7,
+      0xFFF7E6EC,
+      0xFFFFFBFD,
+      0xFFD94A7B,
+      ink: 0xFF2E1E24,
+      mutedInk: 0xFF755A64,
+      selected: 0xFFF3D2DE,
+    ),
+    (sakura, true) => _skin(
+      0xFF20181D,
+      0xFF2B2027,
+      0xFF382A33,
+      0xFFFF9EB8,
+      ink: 0xFFFBF0F3,
+      mutedInk: 0xFFC7A8B3,
+      selected: 0xFF4A2E3C,
+    ),
+    // 星海：深海午夜 × 极光天青
+    (ocean, false) => _skin(
+      0xFFF1F6FA,
+      0xFFDFEAF4,
+      0xFFFAFDFF,
+      0xFF0077B6,
+      ink: 0xFF132433,
+      mutedInk: 0xFF4B6478,
+      selected: 0xFFC8E1F2,
+    ),
+    (ocean, true) => _skin(
+      0xFF0F1724,
+      0xFF162235,
+      0xFF1F2F48,
+      0xFF38BDF8,
+      ink: 0xFFEBF4FC,
+      mutedInk: 0xFF94ADC7,
+      selected: 0xFF1A3A57,
+    ),
   };
 }
 
-typedef _SkinTones = ({Color canvas, Color sidebar, Color panel, Color accent});
+typedef _SkinTones = ({
+  Color canvas,
+  Color sidebar,
+  Color panel,
+  Color accent,
+  Color ink,
+  Color mutedInk,
+  Color selected,
+});
 
-_SkinTones _skin(int canvas, int sidebar, int panel, int accent) => (
+_SkinTones _skin(
+  int canvas,
+  int sidebar,
+  int panel,
+  int accent, {
+  required int ink,
+  required int mutedInk,
+  required int selected,
+}) => (
   canvas: Color(canvas),
   sidebar: Color(sidebar),
   panel: Color(panel),
   accent: Color(accent),
+  ink: Color(ink),
+  mutedInk: Color(mutedInk),
+  selected: Color(selected),
 );
 
 class _CNWorkspaceTheme extends ThemeExtension<_CNWorkspaceTheme> {
@@ -122,30 +377,52 @@ class CNPalette {
       _colors?.panel ?? (dark ? CNColors.surfaceElevated : Colors.white);
   Color get separator => _colors == null
       ? (dark ? CNColors.separator : const Color(0xFFE2E2E7))
-      : Color.lerp(sidebar, textPrimary, .15)!;
+      : Color.lerp(sidebar, textPrimary, dark ? .14 : .13)!;
   Color get textPrimary =>
-      dark ? CNColors.textPrimary : const Color(0xFF202024);
-  Color get textSecondary => dark
-      ? CNColors.textSecondary
-      : _colors == null
-      ? const Color(0xFF64646B)
-      : const Color(0xFF54545D);
-  Color get textTertiary => dark
-      ? CNColors.textTertiary
-      : _colors == null
-      ? const Color(0xFF74747C)
-      : const Color(0xFF62626B);
+      _colors?.ink ?? (dark ? CNColors.textPrimary : const Color(0xFF202024));
+  Color get textSecondary =>
+      _colors?.mutedInk ??
+      (dark ? CNColors.textSecondary : const Color(0xFF64646B));
+  Color get textTertiary => _colors == null
+      ? (dark ? CNColors.textTertiary : const Color(0xFF74747C))
+      : Color.lerp(textSecondary, canvas, dark ? .26 : .22)!;
   Color get accent =>
       _colors?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF));
-  Color get selected => _colors == null
-      ? (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5))
-      : Color.lerp(sidebar, accent, .19)!;
+  Color get onAccent {
+    final preferred = dark ? canvas : Colors.white;
+    if (_contrastRatio(accent, preferred) >= 4.5) return preferred;
+    return _contrastRatio(accent, Colors.black) >= 4.5
+        ? Colors.black
+        : Colors.white;
+  }
+
+  Color accentTextOn(Color background) {
+    if (_contrastRatio(accent, background) >= 4.5) return accent;
+    final tintedInk = Color.lerp(accent, textPrimary, .35)!;
+    return _contrastRatio(tintedInk, background) >= 4.5
+        ? tintedInk
+        : textPrimary;
+  }
+
+  Color get selected =>
+      _colors?.selected ??
+      (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5));
   Color get hover => _colors == null
       ? (dark ? CNColors.hover : const Color(0xFFE9E9ED))
-      : Color.lerp(sidebar, textPrimary, .09)!;
+      : Color.lerp(sidebar, textPrimary, dark ? .08 : .07)!;
   Color get progressTrack => _colors == null
       ? (dark ? CNColors.progressTrack : const Color(0xFFE3E3E8))
-      : Color.lerp(sidebar, textPrimary, .18)!;
+      : Color.lerp(sidebar, textPrimary, dark ? .18 : .15)!;
+  Color get success => dark ? const Color(0xFF71DB90) : const Color(0xFF1F7A45);
+  Color get warning => dark ? const Color(0xFFFFC978) : const Color(0xFF9C5B0C);
+  Color get destructive =>
+      dark ? const Color(0xFFFF968F) : const Color(0xFFC53030);
+}
+
+double _contrastRatio(Color a, Color b) {
+  final first = a.computeLuminance() + .05;
+  final second = b.computeLuminance() + .05;
+  return first >= second ? first / second : second / first;
 }
 
 abstract final class CNSpace {
@@ -161,9 +438,9 @@ abstract final class CNSpace {
 
 abstract final class CNRadius {
   static const control = BorderRadius.all(Radius.circular(10));
-  static const item = BorderRadius.all(Radius.circular(9));
-  static const card = BorderRadius.all(Radius.circular(7));
-  static const surface = BorderRadius.all(Radius.circular(8));
+  static const item = BorderRadius.all(Radius.circular(10));
+  static const card = BorderRadius.all(Radius.circular(8));
+  static const surface = BorderRadius.all(Radius.circular(14));
   static const pill = BorderRadius.all(Radius.circular(999));
 }
 
@@ -377,7 +654,7 @@ abstract final class CNTheme {
       ),
       hoverColor: const Color(0xFFE9E9ED),
       iconTheme: const IconThemeData(color: secondary),
-      textTheme: base.textTheme.apply(bodyColor: ink, displayColor: ink),
+      textTheme: _textTheme(base.textTheme, CNPalette._(false, CNSkin.classic)),
       appBarTheme: const AppBarTheme(
         backgroundColor: Color(0xFFFCFCFC),
         foregroundColor: ink,
@@ -387,6 +664,14 @@ abstract final class CNTheme {
       ),
       inputDecorationTheme: _inputs(false),
       dialogTheme: _dialogs(false),
+      tooltipTheme: _tooltipTheme(CNPalette._(false, CNSkin.classic)),
+      progressIndicatorTheme: _progressIndicatorTheme(
+        CNPalette._(false, CNSkin.classic),
+      ),
+      checkboxTheme: _checkboxTheme(CNPalette._(false, CNSkin.classic)),
+      scrollbarTheme: _scrollbarTheme(CNPalette._(false, CNSkin.classic)),
+      chipTheme: _chips(CNPalette._(false, CNSkin.classic)),
+      expansionTileTheme: _expansionTiles(CNPalette._(false, CNSkin.classic)),
       popupMenuTheme: PopupMenuThemeData(
         color: Color(0xF5F8F8FA),
         elevation: 12,
@@ -399,6 +684,132 @@ abstract final class CNTheme {
     );
     return _applySkin(theme, skin, androidTablet);
   }
+
+  static TextTheme _textTheme(TextTheme base, CNPalette palette) =>
+      base.copyWith(
+        displayLarge: base.displayLarge?.copyWith(color: palette.textPrimary),
+        displayMedium: base.displayMedium?.copyWith(color: palette.textPrimary),
+        displaySmall: base.displaySmall?.copyWith(color: palette.textPrimary),
+        headlineLarge: base.headlineLarge?.copyWith(color: palette.textPrimary),
+        headlineMedium: base.headlineMedium?.copyWith(
+          color: palette.textPrimary,
+        ),
+        headlineSmall: base.headlineSmall?.copyWith(color: palette.textPrimary),
+        titleLarge: base.titleLarge?.copyWith(color: palette.textPrimary),
+        titleMedium: base.titleMedium?.copyWith(color: palette.textPrimary),
+        titleSmall: base.titleSmall?.copyWith(color: palette.textPrimary),
+        bodyLarge: base.bodyLarge?.copyWith(color: palette.textPrimary),
+        bodyMedium: base.bodyMedium?.copyWith(color: palette.textPrimary),
+        bodySmall: base.bodySmall?.copyWith(color: palette.textSecondary),
+        labelLarge: base.labelLarge?.copyWith(color: palette.textSecondary),
+        labelMedium: base.labelMedium?.copyWith(color: palette.textTertiary),
+        labelSmall: base.labelSmall?.copyWith(color: palette.textTertiary),
+      );
+
+  static TooltipThemeData _tooltipTheme(CNPalette palette) => TooltipThemeData(
+    waitDuration: const Duration(milliseconds: 450),
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+    decoration: BoxDecoration(
+      color: palette.surfaceElevated,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: palette.separator, width: .6),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: palette.dark ? .32 : .10),
+          blurRadius: 8,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    ),
+    textStyle: withSystemFont(
+      TextStyle(fontSize: 12, color: palette.textPrimary),
+    ),
+  );
+
+  static ProgressIndicatorThemeData _progressIndicatorTheme(
+    CNPalette palette,
+  ) => ProgressIndicatorThemeData(
+    color: palette.accent,
+    linearTrackColor: palette.progressTrack,
+    circularTrackColor: palette.progressTrack,
+    borderRadius: CNRadius.pill,
+  );
+
+  static CheckboxThemeData _checkboxTheme(CNPalette palette) =>
+      CheckboxThemeData(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+        side: WidgetStateBorderSide.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? BorderSide.none
+              : BorderSide(
+                  color: states.contains(WidgetState.disabled)
+                      ? palette.separator
+                      : palette.textSecondary,
+                  width: 1.2,
+                ),
+        ),
+        fillColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) &&
+                  !states.contains(WidgetState.disabled)
+              ? palette.accent
+              : null,
+        ),
+        checkColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.disabled) ? null : palette.onAccent,
+        ),
+      );
+
+  static ScrollbarThemeData _scrollbarTheme(CNPalette palette) =>
+      ScrollbarThemeData(
+        radius: const Radius.circular(999),
+        thickness: const WidgetStatePropertyAll(6),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) => palette.textTertiary.withValues(
+            alpha:
+                states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.dragged)
+                ? .65
+                : .38,
+          ),
+        ),
+      );
+
+  static ChipThemeData _chips(CNPalette palette) => ChipThemeData(
+    backgroundColor: palette.surfaceElevated,
+    selectedColor: palette.selected,
+    disabledColor: palette.sidebar.withValues(alpha: .5),
+    side: BorderSide(color: palette.separator, width: .6),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    labelStyle: withSystemFont(
+      TextStyle(fontSize: 12, color: palette.textPrimary),
+    ),
+    secondaryLabelStyle: withSystemFont(
+      TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: palette.textPrimary,
+      ),
+    ),
+    checkmarkColor: palette.accent,
+    deleteIconColor: palette.textSecondary,
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    elevation: 0,
+    pressElevation: 0,
+  );
+
+  static ExpansionTileThemeData _expansionTiles(CNPalette palette) =>
+      ExpansionTileThemeData(
+        shape: const Border(),
+        collapsedShape: const Border(),
+        iconColor: palette.textSecondary,
+        collapsedIconColor: palette.textSecondary,
+        textColor: palette.textPrimary,
+        collapsedTextColor: palette.textPrimary,
+        backgroundColor: Colors.transparent,
+        collapsedBackgroundColor: Colors.transparent,
+      );
 
   static ThemeData dark({
     CNSkin skin = CNSkin.classic,
@@ -441,13 +852,16 @@ abstract final class CNTheme {
       focusColor: CNColors.accent.withValues(alpha: .22),
       hoverColor: CNColors.hover,
       iconTheme: const IconThemeData(color: CNColors.textSecondary),
-      textTheme: const TextTheme(
+      textTheme: TextTheme(
         displaySmall: CNTypography.display,
         headlineSmall: CNTypography.titleLarge,
         titleLarge: CNTypography.title,
         titleMedium: CNTypography.headline,
         bodyLarge: CNTypography.body,
-        bodyMedium: CNTypography.bodySecondary,
+        bodyMedium: CNTypography.bodySecondary.copyWith(
+          color: CNColors.textPrimary,
+        ),
+        bodySmall: CNTypography.bodySecondary.copyWith(fontSize: 12),
         labelLarge: CNTypography.label,
         labelMedium: CNTypography.caption,
         labelSmall: CNTypography.micro,
@@ -535,17 +949,12 @@ abstract final class CNTheme {
           ),
         ),
       ),
-      tooltipTheme: TooltipThemeData(
-        waitDuration: const Duration(milliseconds: 450),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-        decoration: BoxDecoration(
-          color: const Color(0xFF45454A),
-          borderRadius: BorderRadius.circular(7),
-        ),
-        textStyle: withSystemFont(
-          const TextStyle(fontSize: 12, color: Colors.white),
-        ),
+      tooltipTheme: _tooltipTheme(CNPalette._(true, CNSkin.classic)),
+      progressIndicatorTheme: _progressIndicatorTheme(
+        CNPalette._(true, CNSkin.classic),
       ),
+      checkboxTheme: _checkboxTheme(CNPalette._(true, CNSkin.classic)),
+      scrollbarTheme: _scrollbarTheme(CNPalette._(true, CNSkin.classic)),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -555,6 +964,8 @@ abstract final class CNTheme {
         thumbShape: RoundSliderThumbShape(enabledThumbRadius: 6),
         overlayShape: RoundSliderOverlayShape(overlayRadius: 12),
       ),
+      chipTheme: _chips(CNPalette._(true, CNSkin.classic)),
+      expansionTileTheme: _expansionTiles(CNPalette._(true, CNSkin.classic)),
       useMaterial3: true,
     );
     return _applySkin(theme, skin, androidTablet);
@@ -573,17 +984,22 @@ abstract final class CNTheme {
       return androidTablet ? base.copyWith(extensions: [workspace]) : base;
     }
     final palette = CNPalette._(dark, skin);
-    final onAccent = dark ? tones.canvas : Colors.white;
+    final actionText = palette.accentTextOn(palette.selected);
+    final foreground = WidgetStateProperty.resolveWith<Color?>(
+      (states) => states.contains(WidgetState.disabled) ? null : actionText,
+    );
     final scheme = base.colorScheme.copyWith(
       primary: tones.accent,
-      onPrimary: onAccent,
+      onPrimary: palette.onAccent,
       secondary: tones.accent,
-      onSecondary: onAccent,
+      onSecondary: palette.onAccent,
       primaryContainer: palette.selected,
       onPrimaryContainer: palette.textPrimary,
       secondaryContainer: palette.selected,
       onSecondaryContainer: palette.textPrimary,
       surface: tones.panel,
+      onSurface: palette.textPrimary,
+      onSurfaceVariant: palette.textSecondary,
       surfaceContainer: tones.sidebar,
       surfaceContainerLow: tones.sidebar,
       surfaceContainerHigh: palette.hover,
@@ -602,19 +1018,62 @@ abstract final class CNTheme {
       dividerTheme: base.dividerTheme.copyWith(color: palette.separator),
       focusColor: tones.accent.withValues(alpha: .22),
       hoverColor: palette.hover,
-      appBarTheme: base.appBarTheme.copyWith(backgroundColor: tones.canvas),
+      iconTheme: base.iconTheme.copyWith(color: palette.textSecondary),
+      textTheme: _textTheme(base.textTheme, palette),
+      appBarTheme: base.appBarTheme.copyWith(
+        backgroundColor: tones.canvas,
+        foregroundColor: palette.textPrimary,
+        titleTextStyle: base.appBarTheme.titleTextStyle?.copyWith(
+          color: palette.textPrimary,
+        ),
+      ),
       inputDecorationTheme: inputs.copyWith(
         fillColor: tones.sidebar,
+        labelStyle: inputs.labelStyle?.copyWith(color: palette.textSecondary),
+        hintStyle: inputs.hintStyle?.copyWith(color: palette.textTertiary),
         floatingLabelStyle: inputs.floatingLabelStyle?.copyWith(
-          color: tones.accent,
+          color: palette.accentTextOn(tones.sidebar),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: CNRadius.control,
           borderSide: BorderSide(color: tones.accent, width: 1.5),
         ),
       ),
-      popupMenuTheme: base.popupMenuTheme.copyWith(color: tones.panel),
-      dialogTheme: base.dialogTheme.copyWith(backgroundColor: tones.panel),
+      popupMenuTheme: base.popupMenuTheme.copyWith(
+        color: tones.panel,
+        textStyle: base.popupMenuTheme.textStyle?.copyWith(
+          color: palette.textPrimary,
+        ),
+      ),
+      dialogTheme: base.dialogTheme.copyWith(
+        backgroundColor: tones.panel,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: palette.separator, width: .5),
+        ),
+        titleTextStyle: base.dialogTheme.titleTextStyle?.copyWith(
+          color: palette.textPrimary,
+        ),
+        contentTextStyle: base.dialogTheme.contentTextStyle?.copyWith(
+          color: palette.textSecondary,
+        ),
+      ),
+      tooltipTheme: _tooltipTheme(palette),
+      textButtonTheme: TextButtonThemeData(
+        style: base.textButtonTheme.style?.copyWith(
+          foregroundColor: foreground,
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: base.outlinedButtonTheme.style?.copyWith(
+          foregroundColor: foreground,
+        ),
+      ),
+      progressIndicatorTheme: _progressIndicatorTheme(palette),
+      checkboxTheme: _checkboxTheme(palette),
+      scrollbarTheme: _scrollbarTheme(palette),
+      chipTheme: _chips(palette),
+      expansionTileTheme: _expansionTiles(palette),
       cupertinoOverrideTheme: CupertinoThemeData(
         textTheme: base.cupertinoOverrideTheme?.textTheme,
         brightness: base.brightness,

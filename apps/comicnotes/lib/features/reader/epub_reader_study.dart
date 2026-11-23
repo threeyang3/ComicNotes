@@ -48,9 +48,11 @@ extension _EpubReaderStudy on _EpubReaderScreenState {
       await open();
     } catch (_) {
       if (mounted && !_closing) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('生词本暂时无法打开，请重试。')));
+          const CNNotice(title: '生词本暂时无法打开，请重试。', kind: CNNoticeKind.error),
+          replaceCurrent: true,
+        );
       }
     } finally {
       if (mounted && !_closing) {

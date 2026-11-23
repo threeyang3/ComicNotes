@@ -152,28 +152,6 @@ class SeriesVolumeActions<T> extends StatelessWidget {
     );
     final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
-    // Use a labelled tooltip when the text button would crowd the toolbar.
-    final showLabel =
-        !touch &&
-        MediaQuery.sizeOf(context).width >= 1100 &&
-        MediaQuery.textScalerOf(context).scale(13) <= 17;
-    if (showLabel) {
-      return TextButton.icon(
-        key: key,
-        onPressed: showChapters,
-        style: TextButton.styleFrom(
-          minimumSize: const Size(0, 32),
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          textStyle: mac ? const TextStyle(fontSize: 13) : null,
-          shape: mac ? macLibraryControlShape : null,
-          splashFactory: mac ? NoSplash.splashFactory : null,
-          foregroundColor: mac ? CNPalette.of(context).textSecondary : null,
-        ).copyWith(side: mac ? macLibraryFocusSide(context) : null),
-        icon: glyph,
-        label: const Text('聚合目录'),
-      );
-    }
     return IconButton(
       key: key,
       tooltip: '聚合目录',

@@ -62,7 +62,11 @@ class ReadingStatisticsHelpButton extends StatelessWidget {
     tooltip: '统计说明',
     style: style,
     onPressed: () => _showStatisticsHelp(context),
-    icon: const Icon(Icons.info_outline, size: 18),
+    icon: const CNSystemSymbol(
+      'info.circle',
+      fallback: CupertinoIcons.info_circle,
+      size: 18,
+    ),
   );
 }
 
@@ -139,6 +143,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
           ),
     body: Builder(
       builder: (context) {
+        final palette = CNPalette.of(context);
         final now = widget.now ?? DateTime.now();
         final summary = widget.store.summary(
           now: now,
@@ -163,6 +168,10 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
                 visibility: visibility,
               )
             : const <ReadingSeriesTime>[];
+        final maxSeriesMs = series.fold(
+          1,
+          (value, item) => math.max(value, item.milliseconds),
+        );
         final currentStart = _period.range(now).start;
         final canAdvance =
             range.start != null &&
@@ -175,166 +184,245 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
               children: [
-                if (widget.store.checkpointStatus.message case final message?)
-                  MaterialBanner(
-                    content: Text(message),
-                    actions: [
-                      TextButton(
-                        onPressed: widget.store.retryCheckpoints,
-                        child: const Text('重试保存'),
-                      ),
-                    ],
+                if (widget.store.checkpointStatus.message
+                    case final message?) ...[
+                  CNSurfaceCard(
+                    key: const ValueKey('reading-checkpoint-recovery'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.errorContainer.withValues(alpha: .42),
+                    child: Row(
+                      spacing: 10,
+                      children: [
+                        CNSystemSymbol(
+                          'exclamationmark.triangle',
+                          fallback: CupertinoIcons.exclamationmark_triangle,
+                          size: 16,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        Expanded(
+                          child: Text(
+                            message,
+                            style: CNTypography.bodySecondary.copyWith(
+                              color: palette.textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: widget.store.retryCheckpoints,
+                          child: const Text('重试保存'),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(height: 12),
+                ],
                 _StatisticsPeriodTabs(
                   period: _period,
                   onChanged: (period) => setState(() => _period = period),
                 ),
                 const SizedBox(height: 16),
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_period != ReadingStatisticsPeriod.all)
-                          Row(
-                            children: [
+                CNSurfaceCard(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (_period != ReadingStatisticsPeriod.all)
+                        Row(
+                          children: [
+                            IconButton(
+                              tooltip: '上一$_periodUnit',
+                              onPressed: () => setState(
+                                () => _anchor = _period.move(_anchor, -1),
+                              ),
+                              icon: const CNSystemSymbol(
+                                'chevron.left',
+                                fallback: CupertinoIcons.chevron_left,
+                                size: 16,
+                              ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                _rangeLabel(range),
+                                textAlign: TextAlign.center,
+                                style: Theme.of(context).textTheme.titleSmall,
+                              ),
+                            ),
+                            if (_period == ReadingStatisticsPeriod.day)
                               IconButton(
-                                tooltip: '上一$_periodUnit',
-                                onPressed: () => setState(
-                                  () => _anchor = _period.move(_anchor, -1),
-                                ),
-                                icon: const Icon(Icons.chevron_left),
-                              ),
-                              Expanded(
-                                child: Text(
-                                  _rangeLabel(range),
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.titleSmall,
+                                key: const ValueKey('reading-day-details'),
+                                tooltip: '当天卷册明细',
+                                onPressed: () => _showDay(_anchor),
+                                icon: CNSystemSymbol(
+                                  'list.bullet.rectangle',
+                                  fallback: CupertinoIcons.list_bullet,
+                                  size: 18,
+                                  color: palette.textSecondary,
                                 ),
                               ),
-                              IconButton(
-                                tooltip: '下一$_periodUnit',
-                                onPressed: canAdvance
-                                    ? () => setState(
-                                        () =>
-                                            _anchor = _period.move(_anchor, 1),
-                                      )
-                                    : null,
-                                icon: const Icon(Icons.chevron_right),
+                            IconButton(
+                              tooltip: '下一$_periodUnit',
+                              onPressed: canAdvance
+                                  ? () => setState(
+                                      () => _anchor = _period.move(_anchor, 1),
+                                    )
+                                  : null,
+                              icon: const CNSystemSymbol(
+                                'chevron.right',
+                                fallback: CupertinoIcons.chevron_right,
+                                size: 16,
                               ),
-                            ],
-                          )
-                        else
-                          Text(
-                            '全部记录',
+                            ),
+                          ],
+                        )
+                      else
+                        Text(
+                          '全部记录',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                      const SizedBox(height: 8),
+                      Text(
+                        formatReadingTime(selectedTotal),
+                        key: const ValueKey('reading-period-total'),
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                      Text(
+                        '阅读时间',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      if (selectedTotal == 0)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                            '这段时间没有阅读记录。',
                             textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleSmall,
+                            style: TextStyle(color: palette.textSecondary),
                           ),
-                        const SizedBox(height: 8),
-                        Text(
-                          formatReadingTime(selectedTotal),
-                          key: const ValueKey('reading-period-total'),
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.headlineSmall,
+                        )
+                      else if (_period == ReadingStatisticsPeriod.day)
+                        _DayReadingBars(
+                          series: series,
+                          volumes: widget.seriesId == null
+                              ? const <ReadingVolumeTime>[]
+                              : widget.store.volumesForDay(
+                                  _anchor,
+                                  seriesId: widget.seriesId,
+                                  visibility: visibility,
+                                ),
+                          onSeriesSelected: _showSeries,
+                        )
+                      else
+                        _TimeBars(
+                          buckets: buckets,
+                          period: _period,
+                          onDaySelected: _showDay,
+                          today: now,
                         ),
-                        Text(
-                          '阅读时间',
-                          textAlign: TextAlign.center,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 20),
-                        if (selectedTotal == 0)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            child: Text(
-                              '这段时间没有阅读记录。',
-                              textAlign: TextAlign.center,
-                            ),
-                          )
-                        else if (_period == ReadingStatisticsPeriod.day)
-                          _DayReadingBars(
-                            series: series,
-                            volumes: widget.seriesId == null
-                                ? const <ReadingVolumeTime>[]
-                                : widget.store.volumesForDay(
-                                    _anchor,
-                                    seriesId: widget.seriesId,
-                                    visibility: visibility,
-                                  ),
-                            onSeriesSelected: _showSeries,
-                          )
-                        else
-                          _TimeBars(
-                            buckets: buckets,
-                            period: _period,
-                            onDaySelected: _showDay,
-                            today: now,
-                          ),
-                        if (_period == ReadingStatisticsPeriod.day)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton.icon(
-                              key: const ValueKey('reading-day-details'),
-                              onPressed: () => _showDay(_anchor),
-                              icon: const Icon(Icons.list_alt, size: 18),
-                              label: const Text('当天卷册明细'),
-                            ),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
-                const SizedBox(height: 20),
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final columns = constraints.maxWidth >= 750
-                        ? 5
-                        : constraints.maxWidth >= 450
-                        ? 3
-                        : 2;
-                    final width =
-                        (constraints.maxWidth - (columns - 1) * 10) / columns;
-                    return Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      children: [
-                        for (final (label, value) in [
-                          ('今日', summary.today),
-                          ('本周', summary.week),
-                          ('本月', summary.month),
-                          ('本年', summary.year),
-                          ('累计', summary.total),
-                        ])
-                          SizedBox(
-                            width: width,
-                            child: _TimeCard(label: label, milliseconds: value),
-                          ),
-                      ],
-                    );
-                  },
+                const SizedBox(height: 16),
+                _MetricsStrip(
+                  items: [
+                    ('今日', summary.today),
+                    ('本周', summary.week),
+                    ('本月', summary.month),
+                    ('本年', summary.year),
+                    ('累计', summary.total),
+                  ],
                 ),
                 if (_period != ReadingStatisticsPeriod.day &&
                     widget.seriesId == null &&
                     series.isNotEmpty) ...[
                   const SizedBox(height: 20),
-                  Text(
-                    '系列阅读时间',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final item in series)
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: Text(
-                        item.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Text(formatReadingTime(item.milliseconds)),
-                      onTap: () => _showSeries(item),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      '系列阅读时间',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
+                  ),
+                  CNSurfaceCard(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final (index, item) in series.indexed) ...[
+                          if (index > 0)
+                            Divider(
+                              height: 1,
+                              thickness: .5,
+                              color: palette.separator.withValues(alpha: .55),
+                            ),
+                          InkWell(
+                            borderRadius: CNRadius.control,
+                            onTap: () => _showSeries(item),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          item.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: CNTypography.body.copyWith(
+                                            color: palette.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Text(
+                                        formatReadingTime(item.milliseconds),
+                                        style: CNTypography.bodySecondary
+                                            .copyWith(
+                                              color: palette.textSecondary,
+                                            ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Icon(
+                                        CupertinoIcons.chevron_right,
+                                        size: 12,
+                                        color: palette.textTertiary,
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 7),
+                                  ExcludeSemantics(
+                                    child: ClipRRect(
+                                      borderRadius: CNRadius.pill,
+                                      child: LinearProgressIndicator(
+                                        value: item.milliseconds / maxSeriesMs,
+                                        minHeight: 4,
+                                        color: palette.accent,
+                                        backgroundColor: palette.progressTrack,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 20),
                 _YearActivity(
@@ -422,6 +510,73 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
       ReadingStatisticsPeriod.year => '${first.year} 年',
       ReadingStatisticsPeriod.all => '全部记录',
     };
+  }
+}
+
+class _MetricsStrip extends StatelessWidget {
+  const _MetricsStrip({required this.items});
+
+  final List<(String, int)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    Widget cell(String label, int milliseconds) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: CNTypography.caption.copyWith(color: palette.textSecondary),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            formatReadingTime(milliseconds),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+    return CNSurfaceCard(
+      key: const ValueKey('reading-metrics-summary'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 520) {
+            return IntrinsicHeight(
+              child: Row(
+                children: [
+                  for (final (index, (label, value)) in items.indexed) ...[
+                    if (index > 0)
+                      VerticalDivider(
+                        width: 1,
+                        thickness: .5,
+                        indent: 4,
+                        endIndent: 4,
+                        color: palette.separator.withValues(alpha: .65),
+                      ),
+                    Expanded(child: cell(label, value)),
+                  ],
+                ],
+              ),
+            );
+          }
+          final columns = constraints.maxWidth >= 340 ? 3 : 2;
+          final cellWidth = constraints.maxWidth / columns;
+          return Wrap(
+            runSpacing: 10,
+            children: [
+              for (final (label, value) in items)
+                SizedBox(width: cellWidth, child: cell(label, value)),
+            ],
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -539,7 +694,7 @@ class _DayReadingBars extends StatelessWidget {
       1,
       (value, row) => math.max(value, row.milliseconds),
     );
-    final colors = Theme.of(context).colorScheme;
+    final palette = CNPalette.of(context);
     return Column(
       key: const ValueKey('reading-day-bars'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -547,7 +702,7 @@ class _DayReadingBars extends StatelessWidget {
         for (final row in rows.take(10))
           InkWell(
             onTap: row.onTap,
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: CNRadius.card,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
               child: Column(
@@ -565,18 +720,22 @@ class _DayReadingBars extends StatelessWidget {
                       const SizedBox(width: 12),
                       Text(
                         formatReadingTime(row.milliseconds),
-                        style: Theme.of(context).textTheme.bodySmall,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: palette.textSecondary,
+                        ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 8),
                   ExcludeSemantics(
-                    child: LinearProgressIndicator(
-                      value: row.milliseconds / maximum,
-                      minHeight: 5,
-                      borderRadius: BorderRadius.circular(4),
-                      color: colors.primary,
-                      backgroundColor: colors.surfaceContainerHighest,
+                    child: ClipRRect(
+                      borderRadius: CNRadius.pill,
+                      child: LinearProgressIndicator(
+                        value: row.milliseconds / maximum,
+                        minHeight: 5,
+                        color: palette.accent,
+                        backgroundColor: palette.progressTrack,
+                      ),
                     ),
                   ),
                 ],
@@ -586,36 +745,13 @@ class _DayReadingBars extends StatelessWidget {
         if (rows.length > 10)
           Text(
             '显示阅读时间最多的 10 项；当天卷册明细包含全部记录。',
-            style: Theme.of(context).textTheme.bodySmall,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: palette.textSecondary),
           ),
       ],
     );
   }
-}
-
-class _TimeCard extends StatelessWidget {
-  const _TimeCard({required this.label, required this.milliseconds});
-  final String label;
-  final int milliseconds;
-
-  @override
-  Widget build(BuildContext context) => Card(
-    margin: EdgeInsets.zero,
-    child: Padding(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 8),
-          Text(
-            formatReadingTime(milliseconds),
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-        ],
-      ),
-    ),
-  );
 }
 
 class _TimeBars extends StatelessWidget {
@@ -632,6 +768,7 @@ class _TimeBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
     final maximum = buckets.fold(
       1,
       (value, bucket) => math.max(value, bucket.milliseconds),
@@ -657,6 +794,7 @@ class _TimeBars extends StatelessWidget {
                             '${bucket.key}，阅读${formatReadingTime(bucket.milliseconds)}',
                         child: InkWell(
                           key: ValueKey('statistics-bar-${bucket.key}'),
+                          borderRadius: CNRadius.card,
                           onTap:
                               bucket.key.length == 10 &&
                                   bucket.key.compareTo(
@@ -678,11 +816,9 @@ class _TimeBars extends StatelessWidget {
                                 ),
                                 decoration: BoxDecoration(
                                   color: bucket.milliseconds == 0
-                                      ? Theme.of(
-                                          context,
-                                        ).colorScheme.surfaceContainerHighest
-                                      : Theme.of(context).colorScheme.primary,
-                                  borderRadius: BorderRadius.circular(4),
+                                      ? palette.progressTrack
+                                      : palette.accent,
+                                  borderRadius: BorderRadius.circular(5),
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -692,7 +828,8 @@ class _TimeBars extends StatelessWidget {
                                     : bucket.key.substring(
                                         bucket.key.length - 2,
                                       ),
-                                style: Theme.of(context).textTheme.labelSmall,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(color: palette.textSecondary),
                               ),
                             ],
                           ),
@@ -732,6 +869,7 @@ class _YearActivity extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
     final days = store.dailyBuckets(
       year,
       seriesId: seriesId,
@@ -744,160 +882,197 @@ class _YearActivity extends StatelessWidget {
     final offset = DateTime(year).weekday - 1;
     final columns = (days.length + offset + 6) ~/ 7;
     final todayKey = readingLocalDay(today);
-    final colors = Theme.of(context).colorScheme;
     Color color(int value) => value == 0
-        ? colors.surfaceContainerHighest
-        : colors.primary.withValues(
+        ? palette.progressTrack
+        : palette.accent.withValues(
             alpha: (value / maximum * 4).ceil().clamp(1, 4) / 4,
           );
     const step = 22.0;
-    return Column(
-      key: const ValueKey('reading-year-activity'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Text('年度阅读活动', style: Theme.of(context).textTheme.titleMedium),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: '上一活动年',
-                  onPressed: () => onYearChanged(year - 1),
-                  icon: const Icon(Icons.chevron_left),
-                ),
-                Text('$year 年'),
-                IconButton(
-                  tooltip: '下一活动年',
-                  onPressed: year < today.year
-                      ? () => onYearChanged(year + 1)
-                      : null,
-                  icon: const Icon(Icons.chevron_right),
-                ),
-              ],
-            ),
-          ],
-        ),
-        SingleChildScrollView(
-          key: const ValueKey('reading-activity-scroll'),
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return CNSurfaceCard(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        key: const ValueKey('reading-year-activity'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
-              Column(
+              Text('年度阅读活动', style: Theme.of(context).textTheme.titleMedium),
+              Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const SizedBox(width: 30, height: step),
-                  for (final weekday in ['一', '二', '三', '四', '五', '六', '日'])
-                    SizedBox(
-                      width: 30,
-                      height: step,
-                      child: Text(
-                        weekday,
-                        style: Theme.of(context).textTheme.labelSmall,
+                  IconButton(
+                    tooltip: '上一活动年',
+                    onPressed: () => onYearChanged(year - 1),
+                    icon: const CNSystemSymbol(
+                      'chevron.left',
+                      fallback: CupertinoIcons.chevron_left,
+                      size: 15,
+                    ),
+                  ),
+                  Flexible(
+                    child: Text(
+                      '$year 年',
+                      textAlign: TextAlign.center,
+                      style: CNTypography.bodySecondary.copyWith(
+                        color: palette.textPrimary,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
+                  ),
+                  IconButton(
+                    tooltip: '下一活动年',
+                    onPressed: year < today.year
+                        ? () => onYearChanged(year + 1)
+                        : null,
+                    icon: const CNSystemSymbol(
+                      'chevron.right',
+                      fallback: CupertinoIcons.chevron_right,
+                      size: 15,
+                    ),
+                  ),
                 ],
               ),
-              for (var column = 0; column < columns; column++)
+            ],
+          ),
+          const SizedBox(height: 6),
+          SingleChildScrollView(
+            key: const ValueKey('reading-activity-scroll'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Column(
                   children: [
-                    SizedBox(
-                      width: step,
-                      height: step,
-                      child: Text(
-                        _monthLabel(column, offset, days.length),
-                        style: Theme.of(context).textTheme.labelSmall,
+                    const SizedBox(width: 28, height: step),
+                    for (final weekday in ['一', '二', '三', '四', '五', '六', '日'])
+                      SizedBox(
+                        width: 28,
+                        height: step,
+                        child: Text(
+                          weekday,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: palette.textSecondary),
+                        ),
                       ),
-                    ),
-                    for (var row = 0; row < 7; row++)
-                      if (column * 7 + row - offset < 0 ||
-                          column * 7 + row - offset >= days.length)
-                        const SizedBox(width: step, height: step)
-                      else
-                        Builder(
-                          builder: (context) {
-                            final day = days[column * 7 + row - offset];
-                            final enabled = day.key.compareTo(todayKey) <= 0;
-                            final label =
-                                '${day.key}，阅读${formatReadingTime(day.milliseconds)}';
-                            return Semantics(
-                              label: label,
-                              button: enabled,
-                              child: Tooltip(
-                                message: label,
-                                child: Padding(
-                                  padding: const EdgeInsets.only(
-                                    right: 3,
-                                    bottom: 3,
-                                  ),
-                                  child: InkWell(
-                                    key: ValueKey(
-                                      'reading-activity-day-${day.key}',
+                  ],
+                ),
+                for (var column = 0; column < columns; column++)
+                  Column(
+                    children: [
+                      SizedBox(
+                        width: step,
+                        height: step,
+                        child: Text(
+                          _monthLabel(column, offset, days.length),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(color: palette.textSecondary),
+                        ),
+                      ),
+                      for (var row = 0; row < 7; row++)
+                        if (column * 7 + row - offset < 0 ||
+                            column * 7 + row - offset >= days.length)
+                          const SizedBox(width: step, height: step)
+                        else
+                          Builder(
+                            builder: (context) {
+                              final day = days[column * 7 + row - offset];
+                              final enabled = day.key.compareTo(todayKey) <= 0;
+                              final label =
+                                  '${day.key}，阅读${formatReadingTime(day.milliseconds)}';
+                              return Semantics(
+                                label: label,
+                                button: enabled,
+                                child: Tooltip(
+                                  message: label,
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(
+                                      right: 3,
+                                      bottom: 3,
                                     ),
-                                    onTap: enabled
-                                        ? () => onDaySelected(
-                                            DateTime.parse(day.key),
-                                          )
-                                        : null,
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: Container(
-                                      width: step - 3,
-                                      height: step - 3,
-                                      decoration: BoxDecoration(
-                                        color: enabled
-                                            ? color(day.milliseconds)
-                                            : colors.surfaceContainerLowest,
-                                        borderRadius: BorderRadius.circular(3),
-                                        border: day.key == todayKey
-                                            ? Border.all(
-                                                color: colors.primary,
-                                                width: 2,
-                                              )
-                                            : null,
+                                    child: InkWell(
+                                      key: ValueKey(
+                                        'reading-activity-day-${day.key}',
+                                      ),
+                                      onTap: enabled
+                                          ? () => onDaySelected(
+                                              DateTime.parse(day.key),
+                                            )
+                                          : null,
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: Container(
+                                        width: step - 3,
+                                        height: step - 3,
+                                        decoration: BoxDecoration(
+                                          color: enabled
+                                              ? color(day.milliseconds)
+                                              : palette.canvas.withValues(
+                                                  alpha: .35,
+                                                ),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: day.key == todayKey
+                                              ? Border.all(
+                                                  color: palette.accent,
+                                                  width: 1.8,
+                                                )
+                                              : null,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            );
-                          },
-                        ),
-                  ],
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: Tooltip(
-            message: '颜色越深，阅读越久；点击日期查看明细',
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text('少', style: Theme.of(context).textTheme.labelSmall),
-                for (var level = 0; level <= 4; level++)
-                  Container(
-                    width: 10,
-                    height: 10,
-                    margin: const EdgeInsets.only(left: 4),
-                    decoration: BoxDecoration(
-                      color: level == 0
-                          ? colors.surfaceContainerHighest
-                          : colors.primary.withValues(alpha: level / 4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                              );
+                            },
+                          ),
+                    ],
                   ),
-                const SizedBox(width: 4),
-                Text('多', style: Theme.of(context).textTheme.labelSmall),
               ],
             ),
           ),
-        ),
-      ],
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Tooltip(
+              message: '颜色越深，阅读越久；点击日期查看明细',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '少',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                  for (var level = 0; level <= 4; level++)
+                    Container(
+                      width: 10,
+                      height: 10,
+                      margin: const EdgeInsets.only(left: 4),
+                      decoration: BoxDecoration(
+                        color: level == 0
+                            ? palette.progressTrack
+                            : palette.accent.withValues(alpha: level / 4),
+                        borderRadius: BorderRadius.circular(2.5),
+                      ),
+                    ),
+                  const SizedBox(width: 4),
+                  Text(
+                    '多',
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: palette.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 

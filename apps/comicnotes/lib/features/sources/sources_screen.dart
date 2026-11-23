@@ -201,9 +201,11 @@ class _SourcesScreenState extends State<SourcesScreen> {
     }
     final books = collected.where((book) => _selectable(book.$1)).toList();
     if (books.isEmpty) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('此文件夹及其子文件夹没有可导入的漫画。')));
+        const CNNotice(title: '此文件夹及其子文件夹没有可导入的漫画。', kind: CNNoticeKind.info),
+        replaceCurrent: true,
+      );
       return;
     }
     final series = books.map((book) => book.$2.series).toSet();
@@ -434,7 +436,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
             tooltip: '管理网盘账号',
             style: touchStyle,
             onPressed: model.adding ? null : widget.onSettings,
-            icon: const Icon(Icons.manage_accounts_outlined, size: 20),
+            icon: const Icon(CupertinoIcons.person_crop_circle, size: 19),
           ),
         IconButton(
           tooltip: '刷新目录',

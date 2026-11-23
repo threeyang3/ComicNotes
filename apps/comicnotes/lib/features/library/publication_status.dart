@@ -85,21 +85,24 @@ class PublicationStatusBadge extends StatelessWidget {
         decoration: BoxDecoration(
           color: onCover
               ? palette.surfaceElevated.withValues(
-                  alpha: MediaQuery.highContrastOf(context) ? 1 : .72,
+                  alpha: MediaQuery.highContrastOf(context) ? 1 : .64,
                 )
               : color.withValues(alpha: .10),
           borderRadius: CNRadius.pill,
+          border: onCover
+              ? Border.all(color: foreground.withValues(alpha: .16), width: .5)
+              : null,
         ),
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: onCover ? 6 : 8,
-            vertical: onCover ? 2 : 3,
+            horizontal: onCover ? 5.5 : 8,
+            vertical: onCover ? 1.5 : 3,
           ),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: onCover ? 10 : 11,
-              height: 1.25,
+              fontSize: onCover ? 9.5 : 11,
+              height: 1.2,
               fontWeight: FontWeight.w500,
               color: foreground,
             ),

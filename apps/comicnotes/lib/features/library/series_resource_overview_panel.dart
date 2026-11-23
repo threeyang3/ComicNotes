@@ -35,149 +35,181 @@ class _SeriesResourceOverviewPanelState
         overview.editions.first;
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
-    final localColor = palette.dark
-        ? const Color(0xFFA0DECB)
-        : const Color(0xFF1B6956);
+    final localColor = palette.success;
     final chooseEdition = overview.editions.length > 1;
     final scopeLabel = selected.edition ?? '版本未标记';
-    return Container(
+    return Padding(
       key: const ValueKey('series-resource-overview'),
-      margin: const EdgeInsets.only(top: CNSpace.xs),
-      padding: const EdgeInsets.symmetric(horizontal: CNSpace.sm),
-      decoration: BoxDecoration(
-        color: palette.sidebar,
-        borderRadius: const BorderRadius.all(Radius.circular(12)),
-        border: Border.all(color: palette.separator, width: .5),
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // A compact, independently focusable summary; opening the version
-          // menu never toggles the detail disclosure or selects a file.
-          Wrap(
-            spacing: 6,
-            runSpacing: 2,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              TextButton(
-                key: const ValueKey('resource-summary-toggle'),
-                style: TextButton.styleFrom(
-                  foregroundColor: palette.textSecondary,
-                  minimumSize: Size(0, touch ? 44 : 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  visualDensity: VisualDensity.standard,
-                ),
-                onPressed: () => setState(() => _expanded = !_expanded),
-                child: Tooltip(
-                  message: '资源详情',
+      padding: const EdgeInsets.only(top: CNSpace.xs),
+      child: CNSurfaceCard(
+        padding: const EdgeInsets.symmetric(
+          horizontal: CNSpace.sm,
+          vertical: 2,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // A compact, independently focusable summary; opening the version
+            // menu never toggles the detail disclosure or selects a file.
+            Wrap(
+              spacing: 6,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                TextButton(
+                  key: const ValueKey('resource-summary-toggle'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: palette.textSecondary,
+                    minimumSize: Size(0, touch ? 44 : 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.standard,
+                  ),
+                  onPressed: () => setState(() => _expanded = !_expanded),
                   child: Semantics(
                     button: true,
-                    label: _expanded ? '收起资源详情' : '展开资源详情',
-                    child: Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Icon(CupertinoIcons.square_stack_3d_up, size: 16),
-                        const SizedBox(width: 6),
-                        const Text('已入库', style: TextStyle(fontSize: 12)),
-                        Text(
-                          '${selected.fileCount} 个文件',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Text(
-                          '本机可读',
-                          style: TextStyle(fontSize: 12, color: localColor),
-                        ),
-                        Text(
-                          '${selected.localFileCount} 个文件',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: localColor,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          _expanded
-                              ? CupertinoIcons.chevron_up
-                              : CupertinoIcons.chevron_down,
-                          size: 10,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (chooseEdition)
-                CNPopupMenuButton<SeriesResourceEdition>(
-                  tooltip: '资源版本范围',
-                  initialValue: selected,
-                  onSelected: (scope) =>
-                      setState(() => _selectedEdition = scope.edition),
-                  itemBuilder: (_) => [
-                    for (final scope in overview.editions)
-                      CNCheckedMenuItem(
-                        value: scope,
-                        checked: scope == selected,
-                        child: scope.edition == null
-                            ? const Text('版本未标记')
-                            : EditionTags(edition: scope.edition),
-                      ),
-                  ],
-                  child: Container(
-                    constraints: BoxConstraints(minHeight: touch ? 44 : 32),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 6,
-                    ),
+                    label:
+                        '${_expanded ? '收起资源详情' : '展开资源详情'}，已入库 ${selected.fileCount} 个文件，本机可读 ${selected.localFileCount} 个文件',
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (selected.edition == null)
-                          Text(
-                            scopeLabel,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: palette.textSecondary,
-                            ),
-                          )
-                        else
-                          Flexible(
-                            child: EditionTags(edition: selected.edition),
+                        Tooltip(
+                          message: '已入库 ${selected.fileCount} 个文件',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const CNSystemSymbol(
+                                'square.stack.3d.up',
+                                fallback: CupertinoIcons.square_stack_3d_up,
+                                size: 14,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${selected.fileCount}',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                           ),
-                        const SizedBox(width: CNSpace.xxs),
-                        const Icon(CupertinoIcons.chevron_down, size: 9),
+                        ),
+                        const SizedBox(width: 10),
+                        Tooltip(
+                          message: '本机可读 ${selected.localFileCount} 个文件',
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CNSystemSymbol(
+                                'checkmark.circle.fill',
+                                fallback:
+                                    CupertinoIcons.checkmark_alt_circle_fill,
+                                size: 13,
+                                color: localColor,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${selected.localFileCount}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: localColor,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (selected.gaps.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Tooltip(
+                            message: '第 ${_rangeText(selected.gaps)} 卷未登记',
+                            child: Icon(
+                              CupertinoIcons.exclamationmark_circle_fill,
+                              size: 13,
+                              color: palette.warning,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: '资源详情',
+                          excludeFromSemantics: true,
+                          child: Icon(
+                            _expanded
+                                ? CupertinoIcons.chevron_up
+                                : CupertinoIcons.chevron_down,
+                            size: 10,
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                )
-              else if (selected.edition != null)
-                EditionTags(edition: selected.edition),
-            ],
-          ),
-          if (_expanded)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Divider(height: 8, color: palette.separator),
-                  _ResourceFiles(
-                    edition: selected,
-                    workFileCount: chooseEdition ? overview.fileCount : null,
-                    localColor: localColor,
-                  ),
-                ],
-              ),
+                ),
+                if (chooseEdition)
+                  CNPopupMenuButton<SeriesResourceEdition>(
+                    tooltip: '资源版本范围',
+                    initialValue: selected,
+                    onSelected: (scope) =>
+                        setState(() => _selectedEdition = scope.edition),
+                    itemBuilder: (_) => [
+                      for (final scope in overview.editions)
+                        CNCheckedMenuItem(
+                          value: scope,
+                          checked: scope == selected,
+                          child: scope.edition == null
+                              ? const Text('版本未标记')
+                              : EditionTags(edition: scope.edition),
+                        ),
+                    ],
+                    child: Container(
+                      constraints: BoxConstraints(minHeight: touch ? 44 : 32),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (selected.edition == null)
+                            Text(
+                              scopeLabel,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: palette.textSecondary,
+                              ),
+                            )
+                          else
+                            Flexible(
+                              child: EditionTags(edition: selected.edition),
+                            ),
+                          const SizedBox(width: CNSpace.xxs),
+                          const Icon(CupertinoIcons.chevron_down, size: 9),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (selected.edition != null)
+                  EditionTags(edition: selected.edition),
+              ],
             ),
-        ],
+            if (_expanded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(4, 2, 4, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Divider(height: 8, color: palette.separator),
+                    _ResourceFiles(
+                      edition: selected,
+                      workFileCount: chooseEdition ? overview.fileCount : null,
+                      localColor: localColor,
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -202,9 +234,7 @@ class _ResourceFiles extends StatelessWidget {
       color: palette.textPrimary,
       fontWeight: FontWeight.w600,
     );
-    final warning = palette.dark
-        ? const Color(0xFFFFD188)
-        : const Color(0xFF8B570B);
+    final warning = palette.warning;
     final other = edition.otherEntries.toSet();
     final volumes =
         edition.entries.where((entry) => !other.contains(entry)).toList()
@@ -248,9 +278,9 @@ class _ResourceFiles extends StatelessWidget {
                   borderRadius: CNRadius.surface,
                 ),
                 child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Icon(Icons.info_outline_rounded, size: 15, color: warning),
+                    Icon(CupertinoIcons.info, size: 14, color: warning),
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
@@ -325,8 +355,8 @@ class _ResourceFileRow extends StatelessWidget {
       children: [
         Icon(
           hasLocalCopy
-              ? Icons.check_circle_outline
-              : Icons.remove_circle_outline,
+              ? CupertinoIcons.checkmark_circle
+              : CupertinoIcons.minus_circle,
           size: 14,
           color: statusColor,
         ),
@@ -344,11 +374,7 @@ class _ResourceFileRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
       child: Row(
         children: [
-          Icon(
-            Icons.description_outlined,
-            size: 16,
-            color: palette.textTertiary,
-          ),
+          Icon(CupertinoIcons.doc_text, size: 16, color: palette.textTertiary),
           const SizedBox(width: 8),
           Expanded(
             child: Column(

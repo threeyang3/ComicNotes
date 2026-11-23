@@ -261,9 +261,11 @@ Future<bool> editDocumentEdition(
     return true;
   } on ArgumentError catch (e) {
     if (context.mounted) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(SnackBar(content: Text(e.message.toString())));
+        CNNotice(title: e.message.toString(), kind: CNNoticeKind.error),
+        replaceCurrent: true,
+      );
     }
     return false;
   }

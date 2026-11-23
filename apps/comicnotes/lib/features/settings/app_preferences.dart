@@ -81,7 +81,7 @@ enum SeriesReadingRailSize {
 }
 
 enum SeriesVolumeLayout {
-  adaptive('双列卡片'),
+  adaptive('自适应卡片'),
   comfortable('单列卡片'),
   compact('紧凑列表'),
   gallerySmall('画廊 · 小封面', 104),

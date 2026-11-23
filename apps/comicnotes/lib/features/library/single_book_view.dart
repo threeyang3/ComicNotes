@@ -616,8 +616,10 @@ Future<void> editBookShelves(
   try {
     catalog.setDocumentShelves(entry.document.id, selected);
   } catch (_) {
-    ScaffoldMessenger.of(
+    cnShowNotice(
       context,
-    ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
+      const CNNotice(title: '书架操作失败，请重试。', kind: CNNoticeKind.error),
+      replaceCurrent: true,
+    );
   }
 }

@@ -364,7 +364,11 @@ void main() {
         store.locationFor(document.id.value, document.fingerprint),
         _second,
       );
-      expect(find.textContaining('本章 4 / 12'), findsOneWidget);
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
+      expect(
+        find.bySemanticsLabel(RegExp(r'章节 2 / 2 · 本章 4 / 12')),
+        findsOneWidget,
+      );
       expect(find.byType(ComicReaderScreen), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
@@ -375,6 +379,12 @@ void main() {
   testWidgets(
     'lookup preserves progress until the reader explicitly continues',
     (tester) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1;
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
       final document = _TextDocument();
       final store = EpubReaderStateStore()
         ..saveLocation(document.id.value, document.fingerprint, _first);
@@ -399,7 +409,11 @@ void main() {
         _first,
       );
       expect(find.text('正在查阅，未更新阅读进度'), findsOneWidget);
-      await tester.tap(find.text('继续阅读'));
+      final continueReading = find.widgetWithText(TextButton, '继续阅读');
+      expect(continueReading.hitTestable(), findsOneWidget);
+      expect(tester.getSize(continueReading).height, greaterThanOrEqualTo(44));
+      expect(tester.takeException(), isNull);
+      await tester.tap(continueReading);
       await tester.pump();
       expect(continued, 1);
       expect(progress, [_second]);
@@ -411,6 +425,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
   testWidgets('closing lookup never overwrites the saved semantic position', (
@@ -496,6 +511,13 @@ void main() {
       expect(store.settings.fontSize, isNot(20));
       expect(surface.initialLocation?['cfi'], _first.cfi);
       expect(surface.settings['fontSize'], store.settings.fontSize);
+      final color = find.byTooltip('深色');
+      await tester.scrollUntilVisible(color, 100);
+      await tester.pumpAndSettle();
+      await tester.tap(color);
+      await tester.pump(const Duration(milliseconds: 180));
+      expect(store.settings.theme, 'dark');
+      expect(surface.settings['theme'], 'dark');
       expect(
         store.locationFor(document.id.value, document.fingerprint),
         _first,
@@ -539,7 +561,7 @@ void main() {
       surface.onReady!();
       surface.onLocation!(_webKitLocation(_second));
       await tester.pump();
-      expect(find.textContaining('本章 4 / 12'), findsOneWidget);
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
       await tester.tap(find.byTooltip('书签'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('添加当前位置'));
@@ -618,8 +640,11 @@ void main() {
       const viewKey = ValueKey('epub-test-surface');
       final viewport = tester.getRect(find.byKey(viewKey));
       expect(find.byType(CNGlassCapsule), findsNWidgets(3));
-      expect(find.byTooltip('目录').hitTestable(), findsOneWidget);
-      expect(find.byTooltip('文字与排版').hitTestable(), findsOneWidget);
+      for (final label in ['目录', '文字与排版']) {
+        final button = find.byTooltip(label).hitTestable();
+        expect(button, findsOneWidget);
+        expect(tester.getSize(button), const Size.square(44));
+      }
 
       await tester.tap(find.byTooltip('更多阅读操作'));
       await tester.pumpAndSettle();
@@ -647,7 +672,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(surface.controller, same(nativeController));
       expect(tester.getRect(find.byKey(viewKey)), viewport);
-      expect(find.textContaining('本章 4 / 12'), findsOneWidget);
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();

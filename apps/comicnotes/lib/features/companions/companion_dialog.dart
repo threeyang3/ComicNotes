@@ -420,13 +420,21 @@ class _CompanionDialogState extends State<CompanionDialog> {
                 children: [
                   TextButton.icon(
                     onPressed: disabled ? null : _linkCloud,
-                    icon: const Icon(Icons.cloud_outlined),
+                    icon: const CNSystemSymbol(
+                      'cloud',
+                      fallback: CupertinoIcons.cloud,
+                      size: 16,
+                    ),
                     label: const Text('关联百度网盘副本'),
                   ),
                   if (!usesAndroidDocuments)
                     TextButton.icon(
                       onPressed: disabled ? null : _linkLocal,
-                      icon: const Icon(Icons.link),
+                      icon: const CNSystemSymbol(
+                        'link',
+                        fallback: CupertinoIcons.link,
+                        size: 16,
+                      ),
                       label: const Text('关联本地副本'),
                     ),
                   fileActionsMenu(
@@ -446,7 +454,11 @@ class _CompanionDialogState extends State<CompanionDialog> {
                         child: Text('导入外挂文件…'),
                       ),
                     ],
-                    icon: const Icon(Icons.more_horiz),
+                    icon: const CNSystemSymbol(
+                      'ellipsis',
+                      fallback: CupertinoIcons.ellipsis,
+                      size: 18,
+                    ),
                   ),
                 ],
               ),
@@ -499,7 +511,11 @@ class _CompanionDialogState extends State<CompanionDialog> {
             onPressed: disabled || session.dirty || _selected.isEmpty
                 ? null
                 : _publish,
-            icon: const Icon(Icons.save_outlined),
+            icon: const CNSystemSymbol(
+              'square.and.arrow.down',
+              fallback: CupertinoIcons.square_arrow_down,
+              size: 16,
+            ),
             label: Text('写入 ${_selected.length} 个位置'),
           ),
         ],
@@ -523,8 +539,9 @@ class _CompanionDialogState extends State<CompanionDialog> {
         ? '待更新'
         : '外挂已回读';
     final colors = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: CNSurfaceCard(
         padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -541,8 +558,12 @@ class _CompanionDialogState extends State<CompanionDialog> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              secondary: Icon(
-                target.local ? Icons.folder_outlined : Icons.cloud_outlined,
+              secondary: CNSystemSymbol(
+                target.local ? 'folder' : 'cloud',
+                fallback: target.local
+                    ? CupertinoIcons.folder
+                    : CupertinoIcons.cloud,
+                size: 18,
               ),
               value: _selected.contains(target.key),
               onChanged: disabled || !target.writable
@@ -560,12 +581,11 @@ class _CompanionDialogState extends State<CompanionDialog> {
               runSpacing: 4,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Chip(
-                  label: Text(state),
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: latest?.state == 'conflict'
-                      ? colors.errorContainer
-                      : colors.surfaceContainerHigh,
+                CNBadge(
+                  label: state,
+                  color: latest?.state == 'conflict'
+                      ? colors.error
+                      : CNPalette.of(context).textSecondary,
                 ),
                 if (latest != null)
                   Text(

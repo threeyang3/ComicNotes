@@ -11,6 +11,7 @@ import '../discovery/series_metadata_panel.dart';
 import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
 import 'edition_tags.dart';
+import 'library_card_hover.dart';
 import 'library_file_locations.dart';
 import 'library_macos_chrome.dart';
 import 'series_cover.dart';
@@ -33,6 +34,7 @@ class SeriesDetailHeader extends StatelessWidget {
     this.buildShelfMenu,
     this.headlineSize,
     this.metadataSummary,
+    this.showPublicationStatusInTitle = true,
     this.iconOnlySecondaryActions = false,
     this.synopsis,
     this.readingContext,
@@ -56,75 +58,61 @@ class SeriesDetailHeader extends StatelessWidget {
   final Widget? Function(bool compact)? buildShelfMenu;
   final double? headlineSize;
   final Widget? metadataSummary;
+  final bool showPublicationStatusInTitle;
   final bool iconOnlySecondaryActions;
   final Widget? synopsis, readingContext;
 
-  Widget _wantToReadAction(BuildContext context, {required bool compact}) {
+  static ButtonStyle secondaryIconActionStyle(
+    BuildContext context, {
+    required bool active,
+  }) {
     final palette = CNPalette.of(context);
-    final mac = usesDesktopLibraryChrome(context);
-    final touch = CNTheme.usesTouchLayout(context);
-    final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
-    if (compact) {
-      return CNGlass(
-        background: false,
-        child: IconButton(
-          tooltip: tooltip,
-          color: wantToRead ? palette.accent : null,
-          style: mac
-              ? macLibraryIconStyle(context, active: wantToRead)
-              : touch
-              ? seriesVolumeTouchStyle(
-                  context,
-                  foreground: wantToRead ? palette.accent : null,
-                )
-              : null,
-          onPressed: onToggleWantToRead,
-          icon: const Icon(CupertinoIcons.bookmark, size: 17),
-        ),
-      );
-    }
+    final size = Size.square(actionHeight(context));
+    return ButtonStyle(
+      minimumSize: WidgetStatePropertyAll(size),
+      fixedSize: WidgetStatePropertyAll(size),
+      padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+      shape: const WidgetStatePropertyAll(CircleBorder()),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      foregroundColor: WidgetStatePropertyAll(
+        active ? palette.accent : palette.textSecondary,
+      ),
+      backgroundColor: WidgetStateProperty.resolveWith((states) {
+        if (active) return palette.selected;
+        if (states.contains(WidgetState.hovered)) return palette.hover;
+        return palette.surfaceElevated.withValues(alpha: .72);
+      }),
+      side: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.focused)) {
+          return BorderSide(color: palette.accent, width: 1.5);
+        }
+        return BorderSide(
+          color: active
+              ? palette.accent.withValues(alpha: .35)
+              : palette.separator.withValues(alpha: .65),
+          width: .6,
+        );
+      }),
+      splashFactory: NoSplash.splashFactory,
+    );
+  }
 
-    return Tooltip(
-      message: tooltip,
-      child: TextButton(
-        onPressed: onToggleWantToRead,
-        style:
-            TextButton.styleFrom(
-              foregroundColor: wantToRead
-                  ? palette.accent
-                  : palette.textSecondary,
-              backgroundColor: wantToRead
-                  ? palette.selected
-                  : Colors.transparent,
-              minimumSize: Size(0, actionHeight(context)),
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              textStyle: mac ? const TextStyle(fontSize: 13) : null,
-              shape: const StadiumBorder(),
-              splashFactory: mac ? NoSplash.splashFactory : null,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              visualDensity: VisualDensity.standard,
-            ).copyWith(
-              overlayColor: WidgetStateProperty.resolveWith(
-                (states) =>
-                    states.contains(WidgetState.hovered) ? palette.hover : null,
-              ),
-              side: mac
-                  ? macLibraryFocusSide(context, idle: BorderSide.none)
-                  : null,
-            ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              wantToRead
-                  ? CupertinoIcons.bookmark_solid
-                  : CupertinoIcons.bookmark,
-              size: 16,
-            ),
-            const SizedBox(width: 5),
-            Text(wantToRead ? '已在欲读' : '加入欲读'),
-          ],
-        ),
+  Widget _wantToReadAction(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final tooltip = wantToRead ? '移出欲读清单' : '加入欲读清单';
+    return IconButton(
+      tooltip: tooltip,
+      isSelected: wantToRead,
+      style: secondaryIconActionStyle(context, active: wantToRead),
+      onPressed: onToggleWantToRead,
+      icon: CNSystemSymbol(
+        wantToRead ? 'bookmark.fill' : 'bookmark',
+        fallback: wantToRead
+            ? CupertinoIcons.bookmark_fill
+            : CupertinoIcons.bookmark,
+        size: 18,
+        color: wantToRead ? palette.accent : palette.textSecondary,
       ),
     );
   }
@@ -146,10 +134,22 @@ class SeriesDetailHeader extends StatelessWidget {
     final pageUnit = current?.document.isReflowableEpub == true ? '节' : '页';
     final pageIndex = current?.progress?.pageIndex;
     final volume = current == null ? null : volumeDisplayName(current);
+    final pageRange = pageIndex == null
+        ? null
+        : '${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''}';
+    final progressVolume = volume == series.title ? null : volume;
     final position = [
-      if (pageIndex != null) ...[
-        if (volume != null && volume != series.title) volume,
-        '第 ${pageIndex + 1}${pageCount > 0 ? ' / $pageCount' : ''} $pageUnit',
+      if (pageRange != null) ...[
+        ?progressVolume,
+        '$pageRange${pageCount > 0 ? '' : ' $pageUnit'}',
+      ] else ...[
+        if (pageCount > 0) '$pageCount $pageUnit' else '未读',
+      ],
+    ].join(' · ');
+    final positionSemantics = [
+      if (pageRange != null) ...[
+        ?progressVolume,
+        '第 $pageRange $pageUnit',
       ] else ...[
         '未读',
         if (pageCount > 0) '$pageCount $pageUnit',
@@ -171,11 +171,7 @@ class SeriesDetailHeader extends StatelessWidget {
                 unavailable: unavailable,
               );
         final secondaryActions = [
-          if (onToggleWantToRead != null)
-            _wantToReadAction(
-              context,
-              compact: compactActions || iconOnlySecondaryActions,
-            ),
+          if (onToggleWantToRead != null) _wantToReadAction(context),
           ?buildShelfMenu?.call(compactActions || iconOnlySecondaryActions),
         ];
         return Column(
@@ -193,29 +189,42 @@ class SeriesDetailHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: CNSpace.xxs,
                 children: [
-                  Wrap(
-                    spacing: CNSpace.sm,
-                    runSpacing: CNSpace.xxs,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          series.title,
-                          style: CNTypography.display.copyWith(
-                            fontSize: headlineSize ?? (compact ? 27 : 34),
-                            color: palette.textPrimary,
+                  Semantics(
+                    header: true,
+                    child: Text.rich(
+                      TextSpan(
+                        children: [
+                          TextSpan(
+                            text: series.title,
+                            style: CNTypography.display.copyWith(
+                              fontSize: () {
+                                final base =
+                                    headlineSize ?? (compact ? 27 : 34);
+                                final length = series.title.characters.length;
+                                if (length > 20) return base - 8;
+                                if (length > 14) return base - 5;
+                                return base;
+                              }(),
+                              height: 1.22,
+                              color: palette.textPrimary,
+                            ),
                           ),
-                        ),
+                          if (summary.hasPublicationStatus &&
+                              showPublicationStatusInTitle) ...[
+                            const WidgetSpan(child: SizedBox(width: 8)),
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.middle,
+                              child: PublicationStatusBadge(
+                                status: series.publicationStatus,
+                                key: const ValueKey(
+                                  'series-publication-status-label',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
-                      if (summary.hasPublicationStatus)
-                        PublicationStatusBadge(
-                          status: series.publicationStatus,
-                          key: const ValueKey(
-                            'series-publication-status-label',
-                          ),
-                        ),
-                    ],
+                    ),
                   ),
                   if (originalTitle.isNotEmpty &&
                       originalTitle != series.title.trim())
@@ -280,6 +289,7 @@ class SeriesDetailHeader extends StatelessWidget {
                         cursor: SystemMouseCursors.click,
                         child: Text(
                           position,
+                          semanticsLabel: positionSemantics,
                           style: CNTypography.caption.copyWith(
                             color: palette.textSecondary,
                           ),
@@ -467,19 +477,46 @@ class SeriesDetailCoverRail extends StatelessWidget {
                   ),
                 ),
                 if (onManageCover != null)
-                  PositionedDirectional(
-                    top: 4,
-                    end: 4,
-                    child: Material(
-                      borderRadius: CNRadius.control,
-                      color: CNPalette.of(context).surfaceElevated,
-                      child: IconButton(
-                        tooltip: '系列封面',
-                        onPressed: onManageCover,
-                        style: touch
-                            ? seriesVolumeTouchStyle(context)
-                            : CNCompactWindowToolbar.buttonStyle(context),
-                        icon: const Icon(CupertinoIcons.photo, size: 16),
+                  Positioned.fill(
+                    child: LibraryCardHover(
+                      builder: (context, hovered) => Align(
+                        alignment: AlignmentDirectional.topEnd,
+                        child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Semantics(
+                            label: '系列封面',
+                            button: true,
+                            onTap: onManageCover,
+                            excludeSemantics: true,
+                            child: AnimatedOpacity(
+                              duration: CNMotion.fast,
+                              opacity: touch || hovered ? 1 : 0,
+                              child: IgnorePointer(
+                                ignoring: !touch && !hovered,
+                                child: Material(
+                                  borderRadius: CNRadius.control,
+                                  color: CNPalette.of(
+                                    context,
+                                  ).surfaceElevated.withValues(alpha: .88),
+                                  child: IconButton(
+                                    tooltip: '系列封面',
+                                    onPressed: onManageCover,
+                                    style: touch
+                                        ? seriesVolumeTouchStyle(context)
+                                        : CNCompactWindowToolbar.buttonStyle(
+                                            context,
+                                          ),
+                                    icon: const CNSystemSymbol(
+                                      'photo',
+                                      fallback: CupertinoIcons.photo,
+                                      size: 16,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -614,61 +651,107 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
         )..layout(maxWidth: constraints.maxWidth);
         final canExpand = painter.didExceedMaxLines;
         painter.dispose();
+        final toggleTooltip = _expanded ? '收起简介' : '展开简介';
+        final touch = CNTheme.usesTouchLayout(context);
+        Widget togglePill() => Tooltip(
+          message: toggleTooltip,
+          child: Semantics(
+            button: true,
+            label: toggleTooltip,
+            child: InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              borderRadius: CNRadius.pill,
+              child: Container(
+                constraints: BoxConstraints(
+                  minWidth: touch ? 36 : 26,
+                  minHeight: touch ? 28 : 20,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                decoration: BoxDecoration(
+                  color: palette.surfaceElevated.withValues(alpha: .88),
+                  borderRadius: CNRadius.pill,
+                  border: Border.all(
+                    color: palette.separator.withValues(alpha: .6),
+                    width: .5,
+                  ),
+                ),
+                child: Icon(
+                  _expanded
+                      ? CupertinoIcons.chevron_up
+                      : CupertinoIcons.ellipsis,
+                  size: _expanded ? 12 : 14,
+                  color: palette.textSecondary,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final textBlock = SelectionArea(
+          child: Text(
+            widget.description,
+            maxLines: _expanded ? null : widget.previewLines,
+            overflow: _expanded ? null : TextOverflow.fade,
+            softWrap: true,
+            style: style,
+          ),
+        );
+        if (!widget.showTitle && !canExpand) return textBlock;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (widget.showTitle) ...[
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Flexible(
-                    child: Text(
-                      '作品简介',
-                      style: CNTypography.label.copyWith(
-                        color: palette.textPrimary,
-                      ),
-                    ),
+              Semantics(
+                header: true,
+                child: Text(
+                  '作品简介',
+                  style: CNTypography.label.copyWith(
+                    color: palette.textPrimary,
                   ),
-                  if (canExpand)
-                    IconButton(
-                      tooltip: _expanded ? '收起简介' : '展开简介',
-                      onPressed: () => setState(() => _expanded = !_expanded),
-                      color: palette.textSecondary,
-                      constraints: const BoxConstraints(
-                        minWidth: 32,
-                        minHeight: 32,
-                      ),
-                      padding: const EdgeInsets.all(6),
-                      icon: Icon(
-                        _expanded ? Icons.expand_less : Icons.expand_more,
-                        size: 17,
-                      ),
-                    ),
-                ],
+                ),
               ),
               const SizedBox(height: 2),
             ],
-            SelectionArea(
-              child: Text(
-                widget.description,
-                maxLines: _expanded ? null : widget.previewLines,
-                overflow: _expanded ? null : TextOverflow.ellipsis,
-                style: style,
-              ),
-            ),
-            if (!widget.showTitle && canExpand)
-              TextButton(
-                onPressed: () => setState(() => _expanded = !_expanded),
-                style: TextButton.styleFrom(
-                  minimumSize: Size(
-                    0,
-                    CNTheme.usesTouchLayout(context) ? 44 : 28,
-                  ),
-                  padding: EdgeInsets.zero,
-                  textStyle: CNTypography.caption,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            if (canExpand)
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => setState(() => _expanded = !_expanded),
+                child: Stack(
+                  children: [
+                    textBlock,
+                    if (!_expanded)
+                      PositionedDirectional(
+                        end: 0,
+                        bottom: 0,
+                        child: Container(
+                          padding: const EdgeInsetsDirectional.only(start: 28),
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: AlignmentDirectional.centerStart,
+                              end: AlignmentDirectional.centerEnd,
+                              colors: [
+                                palette.canvas.withValues(alpha: 0),
+                                palette.canvas.withValues(alpha: .92),
+                                palette.canvas,
+                              ],
+                              stops: const [0, .45, 1],
+                            ),
+                          ),
+                          child: togglePill(),
+                        ),
+                      ),
+                  ],
                 ),
-                child: Text(_expanded ? '收起简介' : '展开简介'),
+              )
+            else
+              textBlock,
+            if (canExpand && _expanded)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: togglePill(),
+                ),
               ),
           ],
         );

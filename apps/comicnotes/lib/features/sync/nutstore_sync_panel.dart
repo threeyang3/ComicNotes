@@ -404,9 +404,7 @@ Future<void> _syncPanelError(
       actions: const [CNAlertAction(value: null, label: '好', isDefault: true)],
     );
   } else {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    cnShowNotice(context, CNNotice(title: message), replaceCurrent: true);
   }
 }
 
@@ -487,14 +485,18 @@ Future<void> _reviewOrganizationConflicts(
                 child: ListView(
                   children: [
                     for (var i = 0; i < conflict.values.length; i++)
-                      Card(
-                        child: ListTile(
-                          title: SelectableText(
-                            _organizationValue(conflict.values[i]),
-                          ),
-                          trailing: TextButton(
-                            onPressed: () => Navigator.pop(context, i),
-                            child: const Text('采纳此版本'),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: CNSurfaceCard(
+                          padding: EdgeInsets.zero,
+                          child: ListTile(
+                            title: SelectableText(
+                              _organizationValue(conflict.values[i]),
+                            ),
+                            trailing: TextButton(
+                              onPressed: () => Navigator.pop(context, i),
+                              child: const Text('采纳此版本'),
+                            ),
                           ),
                         ),
                       ),

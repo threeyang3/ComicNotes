@@ -393,7 +393,7 @@ LibraryEntry _coverEntry(SeriesSummary summary) => summary.publications.isEmpty
 String _pagePosition(LibraryEntry entry) {
   final page = entry.progress!.pageIndex + 1;
   final total = entry.document.pageCount;
-  return total > 0 ? '第 $page / $total 页' : '第 $page 页';
+  return total > 0 ? '$page / $total' : 'P.$page';
 }
 
 String _currentVolume(LibraryEntry entry, String seriesTitle) {
@@ -895,7 +895,6 @@ class _HomePoster extends StatelessWidget {
         : '${(progressEntry.progressFraction * 100).round()}%';
     final compactPosition = percentage ?? (reading ? position : null);
     final title = summary.series.title;
-    final showCoverAction = percentageMode && reading && showDetails;
 
     Widget detailsButton() => IconButton(
       tooltip: '查看作品详情',
@@ -962,25 +961,69 @@ class _HomePoster extends StatelessWidget {
                   children: [
                     AspectRatio(
                       aspectRatio: CNLayout.posterAspectRatio,
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            artwork,
-                            if (showCoverAction)
-                              PositionedDirectional(
-                                top: 6,
-                                end: 6,
-                                child: Material(
-                                  color: Theme.of(context)
-                                      .scaffoldBackgroundColor
-                                      .withValues(alpha: .92),
-                                  borderRadius: CNRadius.control,
-                                  child: detailsButton(),
-                                ),
+                      child: AnimatedContainer(
+                        duration: CNMotion.fast,
+                        decoration: BoxDecoration(
+                          borderRadius: CNRadius.card,
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: showDetails
+                                    ? (palette.dark ? .32 : .16)
+                                    : (palette.dark ? .18 : .08),
                               ),
+                              blurRadius: showDetails ? 14 : 6,
+                              offset: Offset(0, showDetails ? 5 : 2),
+                            ),
                           ],
+                        ),
+                        child: ClipRRect(
+                          borderRadius: CNRadius.card,
+                          child: DecoratedBox(
+                            position: DecorationPosition.foreground,
+                            decoration: BoxDecoration(
+                              borderRadius: CNRadius.card,
+                              border: Border.all(
+                                color: palette.separator.withValues(alpha: .45),
+                                width: .5,
+                              ),
+                            ),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                artwork,
+                                if (showDetails)
+                                  PositionedDirectional(
+                                    bottom: 6,
+                                    end: 6,
+                                    child: Material(
+                                      color: palette.surfaceElevated.withValues(
+                                        alpha: .88,
+                                      ),
+                                      borderRadius: CNRadius.control,
+                                      child: reading
+                                          ? detailsButton()
+                                          : IconButton(
+                                              tooltip: '开始阅读',
+                                              style:
+                                                  CNCompactWindowToolbar.buttonStyle(
+                                                    context,
+                                                  ),
+                                              onPressed: opening
+                                                  ? null
+                                                  : onRead,
+                                              icon: const CNSystemSymbol(
+                                                'play.fill',
+                                                fallback:
+                                                    CupertinoIcons.play_fill,
+                                                size: 14,
+                                              ),
+                                            ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -1000,36 +1043,24 @@ class _HomePoster extends StatelessWidget {
                         shortVolume: captionVolume(shortProgressVolume),
                         position: compactPosition,
                       )
-                    else if (subtitle != null)
+                    else if (!percentageMode && reading) ...[
+                      _HomeProgressLine(
+                        volume: subtitle,
+                        shortVolume: captionVolume(_shortVolumeName(entry)),
+                        position: position,
+                      ),
+                      const SizedBox(height: 6),
+                      CNProgressBar(
+                        value: entry.progressFraction,
+                        semanticLabel: '$title阅读进度',
+                      ),
+                    ] else if (subtitle != null)
                       Text(
                         subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: _text(palette.textSecondary, 12),
                       ),
-                    if (!percentageMode && reading) ...[
-                      const SizedBox(height: 9),
-                      CNProgressBar(
-                        value: entry.progressFraction,
-                        semanticLabel: '$title阅读进度',
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              position,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: _text(palette.textSecondary, 11),
-                            ),
-                          ),
-                          SizedBox.square(
-                            dimension: 30,
-                            child: showDetails ? detailsButton() : null,
-                          ),
-                        ],
-                      ),
-                    ],
                   ],
                 ),
         ),

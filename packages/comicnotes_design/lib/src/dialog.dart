@@ -107,6 +107,8 @@ class CNDialog extends StatelessWidget {
         : (dark ? const Color(0xFF29292C) : const Color(0xFFF6F6F8));
     final border = highContrast
         ? palette.textSecondary
+        : !classic
+        ? palette.separator
         : desktop
         ? (dark ? const Color(0xFF49494B) : const Color(0xFFDADADD))
         : theme.colorScheme.outlineVariant;
@@ -259,7 +261,9 @@ ThemeData _macFormTheme(ThemeData theme, CNPalette palette, bool highContrast) {
     inputDecorationTheme: theme.inputDecorationTheme.copyWith(
       fillColor: palette.dark
           ? Color.lerp(palette.canvas, Colors.black, .09)
-          : Colors.white,
+          : palette.skin == CNSkin.classic
+          ? Colors.white
+          : palette.canvas,
       contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
       enabledBorder: outline(edge, highContrast ? 1 : .75),
       disabledBorder: outline(edge, .5),

@@ -38,9 +38,8 @@ Future<bool> editDocumentEditions(
   );
   if (choice == null || !context.mounted) return false;
 
-  void showMessage(String message) => ScaffoldMessenger.of(
-    context,
-  ).showSnackBar(SnackBar(content: Text(message)));
+  void showMessage(String message) =>
+      cnShowNotice(context, CNNotice(title: message), replaceCurrent: true);
 
   try {
     catalog.saveDocumentEditions(selected, choice.edition);

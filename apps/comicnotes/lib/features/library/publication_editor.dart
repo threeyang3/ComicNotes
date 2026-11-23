@@ -166,7 +166,7 @@ class _PublicationNameEditorState extends State<_PublicationNameEditor> {
                           _title.text = _generated.publication;
                           setState(() => _error = null);
                         },
-                  icon: const Icon(Icons.auto_fix_high_outlined, size: 17),
+                  icon: const Icon(CupertinoIcons.wand_stars, size: 16),
                   label: const Text('按文件名生成'),
                 ),
               ),

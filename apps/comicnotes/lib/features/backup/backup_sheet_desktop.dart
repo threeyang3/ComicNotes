@@ -93,12 +93,15 @@ class _BackupSheetState extends State<BackupSheet> {
                 runSpacing: 10,
                 children: [
                   FilledButton.icon(
-                    icon: const Icon(Icons.backup_outlined, size: 17),
+                    icon: const Icon(CupertinoIcons.archivebox, size: 16),
                     onPressed: _busy || _pending ? null : _backup,
                     label: const Text('创建备份'),
                   ),
                   OutlinedButton.icon(
-                    icon: const Icon(Icons.restore, size: 17),
+                    icon: const Icon(
+                      CupertinoIcons.arrow_counterclockwise,
+                      size: 16,
+                    ),
                     onPressed: _busy || _pending ? null : _restore,
                     label: const Text('从备份恢复'),
                   ),

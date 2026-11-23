@@ -231,9 +231,11 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('书架操作失败，请重试。')));
+          const CNNotice(title: '书架操作失败，请重试。', kind: CNNoticeKind.error),
+          replaceCurrent: true,
+        );
       }
     } finally {
       if (mounted) setState(() => _busy = false);

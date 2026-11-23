@@ -257,7 +257,7 @@ Future<LibraryColumnSettings?> showLibraryColumnSettings(
                                             width: 32,
                                             height: 34,
                                             child: Icon(
-                                              Icons.drag_indicator,
+                                              CupertinoIcons.line_horizontal_3,
                                               size: 15,
                                               color: palette.textSecondary,
                                             ),

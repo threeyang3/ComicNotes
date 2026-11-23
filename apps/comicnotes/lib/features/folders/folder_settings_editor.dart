@@ -151,9 +151,14 @@ Future<bool> editFolderSettings(
     return true;
   } on FileSystemException {
     if (context.mounted) {
-      ScaffoldMessenger.of(
+      cnShowNotice(
         context,
-      ).showSnackBar(const SnackBar(content: Text('文件夹设置未能保存，请检查本机可用空间后重试。')));
+        const CNNotice(
+          title: '文件夹设置未能保存，请检查本机可用空间后重试。',
+          kind: CNNoticeKind.error,
+        ),
+        replaceCurrent: true,
+      );
     }
     return false;
   }

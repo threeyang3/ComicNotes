@@ -125,7 +125,7 @@ class _SeriesBackgroundCropDialogState
                       )
                     : Center(
                         child: _loadFailed
-                            ? const Icon(Icons.broken_image_outlined)
+                            ? const Icon(CupertinoIcons.photo)
                             : const CircularProgressIndicator(),
                       ),
               ),
@@ -155,7 +155,10 @@ class _SeriesBackgroundCropDialogState
                 onPressed: () => setState(
                   () => _crop = _viewportCrop(source.size, widget.aspectRatio),
                 ),
-                icon: const Icon(Icons.restart_alt, size: 17),
+                icon: const Icon(
+                  CupertinoIcons.arrow_counterclockwise,
+                  size: 16,
+                ),
                 label: const Text('重置选区'),
               ),
             ],

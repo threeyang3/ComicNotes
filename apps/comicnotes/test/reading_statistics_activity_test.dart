@@ -195,6 +195,34 @@ void main() {
     },
   );
 
+  testWidgets('annual navigation fits a narrow window with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final store = ReadingStatisticsStore();
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadingStatisticsPage(store: store, now: DateTime(2026, 11, 9)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await _openActivity(tester);
+    final previous = find.byTooltip('上一活动年');
+    await tester.ensureVisible(previous);
+    await tester.pumpAndSettle();
+    expect(previous.hitTestable(), findsOneWidget);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('2025 年'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'series activity keeps its scope across year navigation and dates',
     (tester) async {

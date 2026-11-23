@@ -309,10 +309,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('文件清单'), findsOneWidget);
       expect(find.text('第 2 卷未登记'), findsOneWidget);
-      expect(find.text('已入库'), findsOneWidget);
-      expect(find.text('2 个文件'), findsOneWidget);
-      expect(find.text('本机可读'), findsOneWidget);
-      expect(find.text('1 个文件'), findsOneWidget);
+      expect(find.byTooltip('已入库 2 个文件'), findsOneWidget);
+      expect(find.byTooltip('本机可读 1 个文件'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

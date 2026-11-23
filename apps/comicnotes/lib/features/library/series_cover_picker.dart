@@ -85,7 +85,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
                               ),
                               if (selected)
                                 Icon(
-                                  Icons.check_circle,
+                                  CupertinoIcons.checkmark_circle_fill,
                                   color: palette.accent,
                                   size: 18,
                                 ),
@@ -124,7 +124,7 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
         if (applicationSupport != null)
           FilledButton.icon(
             onPressed: () => Navigator.pop(context, _localImage),
-            icon: const Icon(Icons.image_outlined, size: 17),
+            icon: const Icon(CupertinoIcons.photo, size: 16),
             label: const Text('选取图片…'),
           ),
       ],
@@ -149,10 +149,13 @@ Future<SeriesCoverChoice?> chooseSeriesCover(
     return uri == null ? null : (uri: uri);
   } catch (error) {
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(error is FormatException ? error.message : '无法打开封面图片。'),
+      cnShowNotice(
+        context,
+        CNNotice(
+          title: error is FormatException ? error.message : '无法打开封面图片。',
+          kind: CNNoticeKind.error,
         ),
+        replaceCurrent: true,
       );
     }
     return null;

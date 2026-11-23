@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
@@ -9,8 +10,11 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
+
+import 'fixtures/library_navigation.dart';
 
 void main() {
   for (final dark in [false, true]) {
@@ -82,7 +86,7 @@ void main() {
             );
           } else {
             expect(
-              tester.getTopLeft(find.text(summary.series.title)).dx,
+              tester.getTopLeft(seriesDetailTitle(summary.series.title)).dx,
               greaterThan(artwork.right),
             );
           }
@@ -90,9 +94,7 @@ void main() {
           expect(find.text('已有作品链接'), findsOneWidget);
           expect(find.text('已有个人记录'), findsOneWidget);
           expect(tester.takeException(), isNull);
-          await tester.ensureVisible(find.byTooltip('系列封面'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('系列封面'));
+          await _clickCoverAction(tester);
           expect(coverChanges, 1);
           final read = find.text('继续阅读');
           await tester.ensureVisible(read);
@@ -108,6 +110,29 @@ void main() {
       );
     }
   }
+
+  testWidgets('cover action is reachable before mouse hover', (tester) async {
+    _viewport(tester, const Size(1100, 700));
+    var changes = 0;
+    await tester.pumpWidget(
+      _host(
+        child: SeriesCinematicHero(
+          summary: _summary(),
+          header: const SizedBox.shrink(),
+          onManageCover: () => changes++,
+        ),
+      ),
+    );
+    final action = find.byTooltip('系列封面');
+    expect(action.hitTestable(), findsNothing);
+    final node = tester.getSemantics(find.bySemanticsLabel('系列封面'));
+    expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(action.hitTestable(), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    expect(changes, 1);
+  });
 
   testWidgets('a metadata-only series does not require a cover document', (
     tester,
@@ -137,7 +162,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(summary.series.title), findsOneWidget);
+    expect(seriesDetailTitle(summary.series.title), findsOneWidget);
     expect(find.text('保留本机资料'), findsOneWidget);
     expect(find.byType(ComicCover), findsNothing);
     expect(tester.takeException(), isNull);
@@ -285,8 +310,7 @@ void main() {
       expect(find.text('继续阅读').hitTestable(), findsOneWidget);
       await tester.tap(find.text('继续阅读'));
       expect(reads, 1);
-      expect(find.byTooltip('系列封面').hitTestable(), findsOneWidget);
-      await tester.tap(find.byTooltip('系列封面'));
+      await _clickCoverAction(tester);
       expect(coverChanges, 1);
       expect(tester.takeException(), isNull);
     });
@@ -398,6 +422,25 @@ SeriesSummary _summary({Uri? cover}) {
 }
 
 Finder _foreground() => find.byKey(const ValueKey('series-cinematic-artwork'));
+
+Future<void> _clickCoverAction(WidgetTester tester) async {
+  await tester.ensureVisible(_foreground());
+  await tester.pumpAndSettle();
+  final action = find.byTooltip('系列封面');
+  expect(action.hitTestable(), findsNothing);
+  final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+  await mouse.addPointer(location: tester.getCenter(_foreground()));
+  try {
+    await tester.pumpAndSettle();
+    expect(action.hitTestable(), findsOneWidget);
+    final point = tester.getCenter(action);
+    await mouse.moveTo(point);
+    await mouse.down(point);
+    await mouse.up();
+  } finally {
+    await mouse.removePointer();
+  }
+}
 
 Future<void> _resolveImage(WidgetTester tester, {Finder? image}) async {
   final target = image ?? find.byType(RawImage);

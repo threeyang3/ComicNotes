@@ -195,7 +195,7 @@ void main() {
       await openDirectory();
       await _pumpUntil(tester, () => inDialog('更新後の第一話').evaluate().isNotEmpty);
       expect(inDialog('第一話'), findsNothing);
-      expect(inDialog('第 1 页'), findsOneWidget);
+      expect(inDialog('P.1'), findsOneWidget);
       final refreshed = catalog.chapterCache(documentId)!;
       expect(refreshed.sourceVersion, isNot(importedChapters.sourceVersion));
       expect(refreshed.chapters, [(title: '更新後の第一話', pageIndex: 0)]);

@@ -121,12 +121,15 @@ class _IPadBackupSheetState extends State<IPadBackupSheet> {
                 children: [
                   FilledButton.icon(
                     onPressed: _busy || _pending ? null : _export,
-                    icon: const Icon(Icons.ios_share),
+                    icon: const Icon(CupertinoIcons.share, size: 18),
                     label: const Text('导出完整备份…'),
                   ),
                   OutlinedButton.icon(
                     onPressed: _busy || _pending ? null : _restore,
-                    icon: const Icon(Icons.restore),
+                    icon: const Icon(
+                      CupertinoIcons.arrow_counterclockwise,
+                      size: 18,
+                    ),
                     label: const Text('选择备份恢复…'),
                   ),
                 ],

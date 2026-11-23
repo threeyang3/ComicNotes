@@ -346,7 +346,7 @@ class SeriesVolumeRow extends StatelessWidget {
       fallback: CupertinoIcons.ellipsis,
       size: 20,
     );
-    final trailingActions = readingOnly
+    VolumeCardActions cardActions({required bool horizontal}) => readingOnly
         ? VolumeCardActions(
             details: Icon(
               CupertinoIcons.chevron_right,
@@ -384,6 +384,7 @@ class SeriesVolumeRow extends StatelessWidget {
             reserveDetails: canShowDetails,
             onCover: gallery,
             compact: compact,
+            horizontal: horizontal,
             details: coverAction(metadataAction),
             readStatus: tinted || onToggleRead == null
                 ? null
@@ -406,7 +407,7 @@ class SeriesVolumeRow extends StatelessWidget {
             title: title,
             cover: cover,
             progress: currentPage == null ? null : entry.progressFraction,
-            actions: showGalleryTitle ? null : trailingActions,
+            actions: showGalleryTitle ? null : cardActions(horizontal: false),
             readTint: tileTint,
             onTap: onTap,
           )
@@ -495,6 +496,10 @@ class SeriesVolumeRow extends StatelessWidget {
           )
         : LayoutBuilder(
             builder: (context, constraints) {
+              // Leave room for the cover and two lines of title on narrow cards.
+              final trailingActions = cardActions(
+                horizontal: !compact && constraints.maxWidth >= 360,
+              );
               final verticalPadding = compact ? 3.0 : (touch ? 5.0 : 6.0);
               final minimumHeight = math.max(
                 coverHeight,
@@ -507,16 +512,16 @@ class SeriesVolumeRow extends StatelessWidget {
                     )
                   : minimumHeight;
               return ListTile(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(10),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: CNRadius.control,
                 ),
                 onTap: onTap,
                 selected: selected ?? false,
                 selectedColor: palette.textPrimary,
-                tileColor: tileTint,
-                selectedTileColor: palette.accent.withValues(alpha: .09),
-                hoverColor: palette.hover.withValues(alpha: .5),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                tileColor: tileTint ?? palette.sidebar.withValues(alpha: .42),
+                selectedTileColor: palette.accent.withValues(alpha: .12),
+                hoverColor: palette.hover.withValues(alpha: .6),
+                contentPadding: const EdgeInsets.symmetric(horizontal: 10),
                 horizontalTitleGap: 4,
                 minTileHeight: contentHeight + 2 * verticalPadding,
                 minVerticalPadding: verticalPadding,
@@ -526,7 +531,7 @@ class SeriesVolumeRow extends StatelessWidget {
                       width: coverHeight * 2 / 3,
                       height: coverHeight,
                       child: ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(6),
                         child: cover,
                       ),
                     ),
@@ -614,7 +619,9 @@ class SeriesVolumeRow extends StatelessWidget {
                                             fit: BoxFit.scaleDown,
                                             alignment: Alignment.centerLeft,
                                             child: Text(
-                                              '第 $currentPage / $pageCount $pageUnit',
+                                              '$currentPage / $pageCount',
+                                              semanticsLabel:
+                                                  '第 $currentPage / $pageCount $pageUnit',
                                               maxLines: 1,
                                               style: detailStyle,
                                             ),
@@ -776,7 +783,7 @@ class SeriesVolumeRow extends StatelessWidget {
       button: true,
       child: Material(
         key: const ValueKey('series-gallery-cover'),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: CNRadius.card,
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -788,7 +795,7 @@ class SeriesVolumeRow extends StatelessWidget {
                 IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: CNRadius.card,
                       border: Border.all(
                         color: highlightCover || selected == true
                             ? palette.accent

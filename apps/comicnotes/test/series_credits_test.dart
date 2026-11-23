@@ -47,8 +47,8 @@ void main() {
       greaterThan(tester.getBottomLeft(authorText).dy),
     );
     expect(
-      tester.getTopLeft(publisherText).dx,
-      tester.getTopLeft(authorText).dx,
+      tester.getTopLeft(find.byKey(const ValueKey('series-publisher'))).dx,
+      tester.getTopLeft(find.byKey(const ValueKey('series-author'))).dx,
     );
     await tester.tap(authorText);
     expect(selectedAuthor, author);

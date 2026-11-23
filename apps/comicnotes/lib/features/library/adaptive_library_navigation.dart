@@ -134,7 +134,7 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
                             IconButton(
                               tooltip: '收起导航',
                               onPressed: _navigation.close,
-                              icon: const Icon(Icons.close),
+                              icon: const Icon(CupertinoIcons.xmark, size: 18),
                             ),
                           ],
                         ),

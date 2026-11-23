@@ -30,29 +30,36 @@ void main() {
         home: Scaffold(body: SeriesResourceOverviewPanel(overview: overview)),
       ),
     );
-    final registered = find.text('已入库');
-    final local = find.text('本机可读');
+    Finder registered(int count) => find.byTooltip('已入库 $count 个文件');
+    Finder local(int count) => find.byTooltip('本机可读 $count 个文件');
     final edition = find.byTooltip('资源版本范围');
     final gap = find.text('第 2 卷未登记');
+    final gapIcon = find.byTooltip('第 2 卷未登记');
     final resourceTile = find.byKey(const ValueKey('series-resource-overview'));
     final availableWidth = tester.getSize(find.byType(Scaffold)).width;
     expect(tester.getSize(resourceTile).width, availableWidth);
     expect(find.text('资源概览'), findsNothing);
-    expect(find.text('3 个文件'), findsOneWidget);
-    expect(find.text('0 个文件'), findsOneWidget);
     expect(
-      tester.getCenter(registered).dx,
-      lessThan(tester.getCenter(local).dx),
-    );
-    expect(tester.getCenter(local).dx, lessThan(tester.getCenter(edition).dx));
-    expect(
-      tester.getCenter(local).dy,
-      closeTo(tester.getCenter(registered).dy, 1),
+      find.descendant(of: registered(3), matching: find.text('3')),
+      findsOneWidget,
     );
     expect(
-      tester.getCenter(find.text('3 个文件')).dy,
-      closeTo(tester.getCenter(registered).dy, 1),
+      find.descendant(of: local(0), matching: find.text('0')),
+      findsOneWidget,
     );
+    expect(
+      tester.getCenter(registered(3)).dx,
+      lessThan(tester.getCenter(local(0)).dx),
+    );
+    expect(
+      tester.getCenter(local(0)).dx,
+      lessThan(tester.getCenter(edition).dx),
+    );
+    expect(
+      tester.getCenter(local(0)).dy,
+      closeTo(tester.getCenter(registered(3)).dy, 1),
+    );
+    expect(gapIcon, findsOneWidget);
     expect(gap, findsNothing);
 
     await tester.tap(find.byTooltip('资源详情'));
@@ -92,8 +99,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('日'));
     await tester.pumpAndSettle();
-    expect(find.text('1 个文件'), findsNWidgets(2));
+    expect(registered(1), findsOneWidget);
+    expect(local(1), findsOneWidget);
     expect(gap, findsNothing);
+    expect(gapIcon, findsNothing);
     expect(find.text('第 2 卷'), findsOneWidget);
     expect(find.text('有本机副本'), findsOneWidget);
     expect(review, findsNothing);

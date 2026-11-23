@@ -1,3 +1,4 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'light_novel_store.dart';
@@ -97,7 +98,8 @@ class _NoteDialogState extends State<_NoteDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
+  Widget build(BuildContext context) => CNDialog(
+    maxWidth: 520,
     title: Text(widget.title),
     content: SizedBox(
       width: 520,

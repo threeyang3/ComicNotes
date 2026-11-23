@@ -1300,22 +1300,28 @@ class _EditorialDialogState extends State<EditorialDialog> {
             children: [
               const Text('先选择一个版本作为编辑起点。正式保存时才将本次结果设为确认版本。可先导出 JSON 保留全部冲突内容。'),
               for (final head in session.state.heads)
-                Card(
-                  child: ExpansionTile(
-                    title: Text(head.updatedAt.toLocal().toString()),
-                    subtitle: Text(
-                      '${head.content.chapters.length} 个章节 · ${head.content.metadata.length} 个资料字段',
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: CNSurfaceCard(
+                    padding: EdgeInsets.zero,
+                    child: ExpansionTile(
+                      shape: const Border(),
+                      collapsedShape: const Border(),
+                      title: Text(head.updatedAt.toLocal().toString()),
+                      subtitle: Text(
+                        '${head.content.chapters.length} 个章节 · ${head.content.metadata.length} 个资料字段',
+                      ),
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: _contentSummary(head.content, '修订内容'),
+                        ),
+                        TextButton(
+                          onPressed: () => Navigator.pop(context, head),
+                          child: const Text('以此版本继续编辑'),
+                        ),
+                      ],
                     ),
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.all(12),
-                        child: _contentSummary(head.content, '修订内容'),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(context, head),
-                        child: const Text('以此版本继续编辑'),
-                      ),
-                    ],
                   ),
                 ),
             ],

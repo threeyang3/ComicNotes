@@ -102,7 +102,7 @@ class LibrarySidebar extends StatelessWidget {
                       item(
                         '轻小说',
                         'text.book.closed',
-                        Icons.book_outlined,
+                        CupertinoIcons.book,
                         selected == '轻小说',
                         () => onSelected('轻小说'),
                       ),
@@ -236,9 +236,34 @@ class LibrarySidebar extends StatelessWidget {
         );
       },
     );
-    if (activeShelf == null) return heading;
-
     final menuSize = Size.square(touch ? 44 : 28);
+    final createButton = IconButton(
+      key: const ValueKey('library-shelves-create'),
+      tooltip: '新建书架',
+      onPressed: onCreateShelf,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: menuSize,
+        minimumSize: menuSize,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        foregroundColor: palette.textSecondary,
+      ),
+      icon: const CNSystemSymbol(
+        'plus',
+        fallback: CupertinoIcons.plus,
+        size: 14,
+      ),
+    );
+    if (activeShelf == null) {
+      if (iconsOnly) return heading;
+      return Row(
+        children: [
+          Expanded(child: heading),
+          createButton,
+        ],
+      );
+    }
+
     final manage = CNPopupMenuButton<_ShelfRailAction>(
       tooltip: '管理书架',
       icon: const CNSystemSymbol(
@@ -280,6 +305,7 @@ class LibrarySidebar extends StatelessWidget {
     return Row(
       children: [
         Expanded(child: heading),
+        createButton,
         manage,
       ],
     );

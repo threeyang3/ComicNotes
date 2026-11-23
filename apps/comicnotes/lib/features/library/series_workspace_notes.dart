@@ -202,14 +202,16 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
               ),
             ),
             if (widget.compact && widget.onShowAll != null)
-              TextButton(
+              IconButton(
                 key: const ValueKey('series-notes-show-all'),
+                tooltip: '查看全部',
+                style: iconStyle,
                 onPressed: widget.onShowAll,
-                style: TextButton.styleFrom(
-                  minimumSize: Size(0, touch ? 44 : 32),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                icon: const CNSystemSymbol(
+                  'chevron.right',
+                  fallback: CupertinoIcons.chevron_right,
+                  size: 16,
                 ),
-                child: const Text('查看全部'),
               ),
             IconButton(
               key: const ValueKey('series-notes-refresh'),
@@ -322,35 +324,36 @@ class _SeriesWorkspaceNotesState extends State<SeriesWorkspaceNotes> {
             ),
           )
         else
-          Material(
-            color: Color.lerp(palette.canvas, palette.sidebar, .42),
-            shape: RoundedRectangleBorder(
+          CNSurfaceCard(
+            padding: EdgeInsets.zero,
+            child: ClipRRect(
               borderRadius: CNRadius.surface,
-              side: highContrast
-                  ? BorderSide(color: dividerColor)
-                  : BorderSide.none,
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (final (index, note) in _items.indexed) ...[
-                  if (index != 0)
-                    Divider(
-                      height: 1,
-                      thickness: 1,
-                      indent: 40,
-                      endIndent: CNSpace.sm,
-                      color: dividerColor,
-                    ),
-                  _NoteRow(
-                    key: ValueKey('series-note-${note.id.value}'),
-                    note: note,
-                    compact: widget.compact,
-                    onPressed: () => widget.onOpen(note),
-                  ),
-                ],
-              ],
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (index, note) in _items.indexed) ...[
+                      if (index != 0)
+                        Divider(
+                          height: 1,
+                          thickness: .5,
+                          indent: 40,
+                          endIndent: CNSpace.sm,
+                          color: highContrast
+                              ? dividerColor
+                              : dividerColor.withValues(alpha: .55),
+                        ),
+                      _NoteRow(
+                        key: ValueKey('series-note-${note.id.value}'),
+                        note: note,
+                        compact: widget.compact,
+                        onPressed: () => widget.onOpen(note),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
         if (!widget.compact && !_failed && (_page > 0 || _hasMore))
@@ -417,7 +420,7 @@ class _NoteRow extends StatelessWidget {
     final publication = note.source?.publicationTitle.trim() ?? '';
     final position = note.pageIndex == null
         ? '原阅读页'
-        : '第 ${note.pageIndex! + 1} 页';
+        : 'P.${note.pageIndex! + 1}';
     return InkWell(
       onTap: onPressed,
       hoverColor: palette.hover,
@@ -432,12 +435,15 @@ class _NoteRow extends StatelessWidget {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                note.kind == AnnotationKind.bookmark
-                    ? CupertinoIcons.bookmark
-                    : CupertinoIcons.text_bubble,
-                size: 17,
-                color: palette.textSecondary,
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  note.kind == AnnotationKind.bookmark
+                      ? CupertinoIcons.bookmark
+                      : CupertinoIcons.text_bubble,
+                  size: 16,
+                  color: palette.textSecondary,
+                ),
               ),
               const SizedBox(width: 10),
               Expanded(

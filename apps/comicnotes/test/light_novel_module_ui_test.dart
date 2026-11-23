@@ -451,7 +451,7 @@ void main() {
     expect(find.textContaining('原文版'), findsOneWidget);
     await tester.tap(find.text('阅读').first);
     expect(opened?.document.id, _documentId);
-    await tester.tap(find.text('版本信息').first);
+    await tester.tap(find.byTooltip('版本信息').first);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '修订信息'), '第二次校订');
     await tester.tap(find.text('保存'));
@@ -552,17 +552,38 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('module works in a narrow reader window', (tester) async {
-    tester.view.physicalSize = const Size(360, 760);
+  testWidgets('module works with large text in a narrow reader window', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 760);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final store = _store();
     addTearDown(store.dispose);
-    await _mount(tester, store);
+    final catalog = _catalog()
+      ..updateProgress(
+        DocumentProgress(
+          documentId: _documentId,
+          pageIndex: 1,
+          updatedAt: DateTime.utc(2026),
+        ),
+      );
+    await _mount(tester, store, catalog: catalog);
     await tester.tap(find.text('合成轻小说'));
     await tester.pumpAndSettle();
+    tester.platformDispatcher.textScaleFactorTestValue = 2.5;
+    await tester.pumpAndSettle();
     expect(find.text('卷册与版本'), findsOneWidget);
+    final resume = find.text('继续阅读');
+    await tester.ensureVisible(resume);
+    await tester.pumpAndSettle();
+    expect(resume.hitTestable(), findsOneWidget);
+    final edition = find.byTooltip('版本信息').first;
+    await tester.ensureVisible(edition);
+    await tester.pumpAndSettle();
+    expect(edition.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('文字笔记'));
     await tester.pumpAndSettle();
@@ -574,6 +595,7 @@ void main() {
 Future<void> _mount(
   WidgetTester tester,
   LightNovelStore store, {
+  LibraryCatalog? catalog,
   ValueChanged<LibraryEntry>? onRead,
   void Function(LibraryEntry, LightNovelTextNote)? onReadNote,
 }) async {
@@ -581,7 +603,7 @@ Future<void> _mount(
     MaterialApp(
       home: Scaffold(
         body: LightNovelLibraryPage(
-          catalog: _catalog(),
+          catalog: catalog ?? _catalog(),
           store: store,
           onRead: onRead ?? (_) {},
           onReadNote: onReadNote ?? (_, _) {},

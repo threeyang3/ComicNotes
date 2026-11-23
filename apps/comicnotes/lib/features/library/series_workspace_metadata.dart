@@ -17,13 +17,6 @@ import 'publication_status.dart';
 import 'series_cover.dart';
 import 'series_workspace_shell.dart';
 
-ButtonStyle _metadataActionStyle(BuildContext context) => TextButton.styleFrom(
-  foregroundColor: CNPalette.of(context).accent,
-  minimumSize: Size(0, CNTheme.usesTouchLayout(context) ? 44 : 32),
-  padding: const EdgeInsets.symmetric(horizontal: CNSpace.xs),
-  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-);
-
 Color _metadataSeparator(BuildContext context) {
   final palette = CNPalette.of(context);
   return MediaQuery.highContrastOf(context)
@@ -92,16 +85,39 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
           _MetadataField(
             label: '作者',
             value: series.author,
-            action:
+            trailingAction:
                 widget.onBrowseAuthor == null ||
                     (series.author?.trim().isEmpty ?? true)
                 ? null
                 : TextButton(
                     key: const ValueKey('series-metadata-browse-author'),
-                    style: _metadataActionStyle(context),
+                    style: TextButton.styleFrom(
+                      foregroundColor: palette.accent,
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      backgroundColor: palette.accent.withValues(alpha: .08),
+                      shape: const StadiumBorder(),
+                      textStyle: CNTheme.withSystemFont(
+                        const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
                     onPressed: () =>
                         widget.onBrowseAuthor!(series.author!.trim()),
-                    child: const Text('查看作者作品'),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 3,
+                      children: [
+                        Text('查看作者作品'),
+                        Icon(CupertinoIcons.chevron_right, size: 11),
+                      ],
+                    ),
                   ),
           ),
           if (widget.summary.hasPublicationStatus)
@@ -110,6 +126,9 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
               value: series.publicationStatus == PublicationStatus.unknown
                   ? null
                   : series.publicationStatus.label,
+              badge: series.publicationStatus == PublicationStatus.unknown
+                  ? null
+                  : PublicationStatusBadge(status: series.publicationStatus),
             ),
           _MetadataField(
             label: '简介',
@@ -120,6 +139,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
         final local = _MetadataGroup(
           key: const ValueKey('series-metadata-local'),
           title: '本机资料',
+          icon: CupertinoIcons.doc_text,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -127,8 +147,8 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                 if (index != 0)
                   Divider(
                     height: 1,
-                    thickness: 1,
-                    color: _metadataSeparator(context),
+                    thickness: .5,
+                    color: _metadataSeparator(context).withValues(alpha: .65),
                   ),
                 field,
               ],
@@ -141,28 +161,57 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
           covers: widget.covers,
         );
         final coverActions = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
           children: [
             if (widget.onManageCover != null)
-              TextButton.icon(
+              OutlinedButton.icon(
                 key: const ValueKey('series-metadata-manage-cover'),
                 onPressed: widget.onManageCover,
-                style: _metadataActionStyle(context),
-                icon: const Icon(CupertinoIcons.photo, size: 17),
+                style: OutlinedButton.styleFrom(
+                  alignment: Alignment.centerLeft,
+                  foregroundColor: palette.textPrimary,
+                  side: BorderSide(color: palette.separator, width: .7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                ),
+                icon: Icon(
+                  CupertinoIcons.photo,
+                  size: 16,
+                  color: palette.accent,
+                ),
                 label: const Text('管理封面'),
               ),
             if (widget.onManageBackground != null)
-              TextButton.icon(
+              OutlinedButton.icon(
                 key: const ValueKey('series-metadata-manage-background'),
                 onPressed: widget.onManageBackground,
-                style: _metadataActionStyle(context),
-                icon: const Icon(CupertinoIcons.photo_on_rectangle, size: 17),
+                style: OutlinedButton.styleFrom(
+                  alignment: Alignment.centerLeft,
+                  foregroundColor: palette.textPrimary,
+                  side: BorderSide(color: palette.separator, width: .7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                ),
+                icon: Icon(
+                  CupertinoIcons.photo_on_rectangle,
+                  size: 16,
+                  color: palette.accent,
+                ),
                 label: const Text('设置作品背景'),
               ),
-            Text(
-              '作品背景用于阅读首页，支持横图。',
-              style: CNTypography.bodySecondary.copyWith(
-                color: palette.textSecondary,
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '作品背景用于阅读首页，支持横图。',
+                style: CNTypography.caption.copyWith(
+                  color: palette.textTertiary,
+                  height: 1.45,
+                ),
               ),
             ),
           ],
@@ -173,12 +222,13 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
             _MetadataGroup(
               key: const ValueKey('series-metadata-artwork'),
               title: '封面与背景',
+              icon: CupertinoIcons.photo_on_rectangle,
               padded: true,
               child: LayoutBuilder(
                 builder: (context, bounds) => bounds.maxWidth >= 320 * scale
                     ? Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: CNSpace.md,
+                        spacing: CNSpace.lg,
                         children: [
                           cover,
                           Expanded(child: coverActions),
@@ -186,7 +236,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                       )
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: CNSpace.sm,
+                        spacing: CNSpace.md,
                         children: [cover, coverActions],
                       ),
               ),
@@ -198,6 +248,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
               _MetadataGroup(
                 key: const ValueKey('series-metadata-references'),
                 title: '来源资料',
+                icon: CupertinoIcons.globe,
                 padded: true,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -205,11 +256,11 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                     if (widget.discovery case final model?) ...[
                       Text(
                         'Bangumi · 评分与标签',
-                        style: CNTypography.bodySecondary.copyWith(
+                        style: CNTypography.label.copyWith(
                           color: palette.textSecondary,
                         ),
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 10),
                       SeriesMetadataPanel(
                         model: model,
                         seriesId: series.id.value,
@@ -217,6 +268,7 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                         appPreferences: widget.appPreferences,
                         relatedLinks: widget.relatedLinks,
                       ),
+                      const SizedBox(height: 6),
                       _SavedSourceTags(
                         key: ValueKey((model, series.id)),
                         model: model,
@@ -224,32 +276,69 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                         appPreferences: widget.appPreferences,
                       ),
                       if (widget.summary.hasPublicationStatus) ...[
-                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Divider(
+                            height: 1,
+                            thickness: .5,
+                            color: _metadataSeparator(
+                              context,
+                            ).withValues(alpha: .65),
+                          ),
+                        ),
                         SeriesPublicationReferenceDetails(
                           model: model,
                           seriesId: series.id.value,
                         ),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            key: const ValueKey('series-metadata-publication'),
-                            style: _metadataActionStyle(context),
-                            onPressed: () =>
-                                showSeriesPublicationReferenceDialog(
-                                  context,
-                                  model: model,
-                                  seriesId: series.id.value,
+                      ],
+                      if (widget.summary.hasPublicationStatus ||
+                          widget.sourceActions != null) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (widget.summary.hasPublicationStatus)
+                              OutlinedButton.icon(
+                                key: const ValueKey(
+                                  'series-metadata-publication',
                                 ),
-                            icon: const Icon(CupertinoIcons.book, size: 17),
-                            label: const Text('出版参考'),
-                          ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: palette.textPrimary,
+                                  side: BorderSide(
+                                    color: palette.separator,
+                                    width: .7,
+                                  ),
+                                  minimumSize: const Size(0, 30),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                ),
+                                onPressed: () =>
+                                    showSeriesPublicationReferenceDialog(
+                                      context,
+                                      model: model,
+                                      seriesId: series.id.value,
+                                    ),
+                                icon: Icon(
+                                  CupertinoIcons.book,
+                                  size: 14,
+                                  color: palette.accent,
+                                ),
+                                label: const Text('出版参考'),
+                              ),
+                            ?widget.sourceActions,
+                          ],
                         ),
                       ],
-                    ] else
+                    ] else ...[
                       ?widget.relatedLinks,
-                    if (widget.sourceActions case final actions?) ...[
-                      const SizedBox(height: 8),
-                      Align(alignment: Alignment.centerLeft, child: actions),
+                      if (widget.sourceActions case final actions?) ...[
+                        const SizedBox(height: 8),
+                        Align(alignment: Alignment.centerLeft, child: actions),
+                      ],
                     ],
                   ],
                 ),
@@ -285,11 +374,29 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                         SeriesWorkspaceHeading(
                           title: '作品资料',
                           trailing: widget.headingTrailing,
-                          action: TextButton.icon(
+                          action: OutlinedButton.icon(
                             key: const ValueKey('series-metadata-edit'),
                             onPressed: widget.onEdit,
-                            style: _metadataActionStyle(context),
-                            icon: const Icon(CupertinoIcons.pencil, size: 16),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: palette.accent,
+                              side: BorderSide(
+                                color: palette.accent.withValues(alpha: .38),
+                                width: .8,
+                              ),
+                              backgroundColor: palette.accent.withValues(
+                                alpha: .06,
+                              ),
+                              shape: const StadiumBorder(),
+                              minimumSize: Size(
+                                0,
+                                CNTheme.usesTouchLayout(context) ? 40 : 30,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                            ),
+                            icon: const Icon(CupertinoIcons.pencil, size: 14),
                             label: const Text('编辑资料'),
                           ),
                         ),
@@ -326,11 +433,13 @@ class _MetadataGroup extends StatelessWidget {
   const _MetadataGroup({
     super.key,
     required this.title,
+    required this.icon,
     required this.child,
     this.padded = false,
   });
 
   final String title;
+  final IconData icon;
   final Widget child;
   final bool padded;
 
@@ -341,27 +450,31 @@ class _MetadataGroup extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: CNSpace.xs,
       children: [
-        Semantics(
-          header: true,
-          child: Text(
-            title,
-            style: CNTypography.headline.copyWith(color: palette.textPrimary),
+        Padding(
+          padding: const EdgeInsets.only(left: 2),
+          child: Row(
+            spacing: 6,
+            children: [
+              Icon(icon, size: 14, color: palette.textSecondary),
+              Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: CNTypography.label.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: palette.textSecondary,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            color: Color.lerp(palette.canvas, palette.sidebar, .42),
-            border: MediaQuery.highContrastOf(context)
-                ? Border.all(color: _metadataSeparator(context))
-                : null,
-            borderRadius: CNRadius.surface,
-          ),
-          child: Padding(
-            padding: padded
-                ? const EdgeInsets.all(CNSpace.md)
-                : const EdgeInsets.symmetric(horizontal: CNSpace.md),
-            child: child,
-          ),
+        CNSurfaceCard(
+          padding: padded
+              ? const EdgeInsets.all(CNSpace.md)
+              : const EdgeInsets.symmetric(horizontal: CNSpace.md),
+          child: child,
         ),
       ],
     );
@@ -372,13 +485,15 @@ class _MetadataField extends StatelessWidget {
   const _MetadataField({
     required this.label,
     required this.value,
-    this.action,
+    this.trailingAction,
+    this.badge,
     this.paragraph = false,
   });
 
   final String label;
   final String? value;
-  final Widget? action;
+  final Widget? trailingAction;
+  final Widget? badge;
   final bool paragraph;
 
   @override
@@ -390,27 +505,36 @@ class _MetadataField extends StatelessWidget {
       label,
       style: CNTypography.label.copyWith(color: palette.textSecondary),
     );
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SelectableText(
-          text.isEmpty ? '未填写' : text,
-          key: ValueKey('series-metadata-field-$label'),
-          style: CNTypography.body.copyWith(
-            color: text.isEmpty ? palette.textTertiary : palette.textPrimary,
-            height: paragraph ? 1.6 : 1.45,
-          ),
-        ),
-        ?action,
-      ],
-    );
+    final valueWidget = badge != null
+        ? Align(
+            alignment: AlignmentDirectional.centerStart,
+            key: ValueKey('series-metadata-field-$label'),
+            child: badge,
+          )
+        : SelectableText(
+            text.isEmpty ? '未填写' : text,
+            key: ValueKey('series-metadata-field-$label'),
+            style: CNTypography.body.copyWith(
+              color: text.isEmpty ? palette.textTertiary : palette.textPrimary,
+              height: paragraph ? 1.65 : 1.45,
+            ),
+          );
+    final body = trailingAction == null
+        ? valueWidget
+        : Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
+            children: [valueWidget, trailingAction!],
+          );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: CNSpace.sm),
+      padding: EdgeInsets.symmetric(vertical: paragraph ? 14 : 12),
       child: LayoutBuilder(
         builder: (context, bounds) =>
             !paragraph && bounds.maxWidth >= 280 * scale
             ? Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: CNSpace.sm,
                 children: [
                   SizedBox(width: 72 * scale, child: heading),
@@ -419,7 +543,7 @@ class _MetadataField extends StatelessWidget {
               )
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: CNSpace.xxs,
+                spacing: 6,
                 children: [heading, body],
               ),
       ),

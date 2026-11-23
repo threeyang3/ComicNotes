@@ -692,7 +692,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('卷册列表'), findsOneWidget);
       await rename('Updated detail');
-      expect(find.text('Updated detail'), findsWidgets);
+      expect(seriesDetailTitle('Updated detail'), findsOneWidget);
       expect(find.text('卷册列表'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },

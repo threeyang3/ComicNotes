@@ -171,8 +171,15 @@ void main() {
       ),
     );
     expect(cover.document.id.value, 'a-resume');
-    expect(find.text('a-resume 卷册'), findsOneWidget);
-    expect(find.text('第 7 / 40 页'), findsOneWidget);
+    final resumeCard = _key('home-reading:A');
+    expect(
+      find.descendant(of: resumeCard, matching: find.byTooltip('a-resume 卷册')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: resumeCard, matching: find.text('7 / 40')),
+      findsOneWidget,
+    );
     await tester.tap(_key('home-reading-open:A'));
     expect(opened, same(resume));
     expect(opened!.progress!.pageIndex, 6);
@@ -618,7 +625,7 @@ void main() {
         tester.getTopLeft(_key('home-reading:A')).dx,
         greaterThan(tester.getRect(feature).right),
       );
-      expect(inside(find.text('第 9 / 40 页')), findsOneWidget);
+      expect(inside(find.text('9 / 40')), findsOneWidget);
       await tester.tap(inside(find.text('继续阅读')));
       await tester.tap(inside(find.text('查看作品详情')));
       expect(opened, const [DocumentId('B-current')]);

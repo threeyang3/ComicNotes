@@ -208,7 +208,7 @@ void main() {
     expect(detail().seriesShelves, {selected});
     db.execute('ROLLBACK');
     await tester.pumpAndSettle();
-    expect(find.text('回滚名称'), findsNothing);
+    expect(seriesDetailTitle('回滚名称'), findsNothing);
     expect(catalog.summaryQueries, initial);
     expect(detail().seriesShelves, {selected});
     expect(catalog.shelfMembershipQueries, 1);
@@ -220,12 +220,12 @@ void main() {
     ]);
     preparations.schedule();
     await tester.pumpAndSettle();
-    expect(find.text(series.title), findsOneWidget);
-    expect(find.text('新名称'), findsNothing);
+    expect(seriesDetailTitle(series.title), findsOneWidget);
+    expect(seriesDetailTitle('新名称'), findsNothing);
     expect(catalog.summaryQueries, initial);
     db.execute('COMMIT');
     await tester.pumpAndSettle();
-    expect(find.text('新名称'), findsOneWidget);
+    expect(seriesDetailTitle('新名称'), findsOneWidget);
     expect(catalog.summaryQueries, initial + 1);
     expect(catalog.shelfMembershipQueries, 1);
 
@@ -323,7 +323,7 @@ void main() {
 
       await tester.tap(cover);
       await tester.pumpAndSettle();
-      expect(title, findsOneWidget);
+      expect(seriesDetailTitle(series.title), findsOneWidget);
       expect(find.byType(CNPosterCard), findsNothing);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -505,8 +505,9 @@ void main() {
     await tester.pumpAndSettle();
     Finder inVolume(DocumentId id, Finder matching) =>
         find.descendant(of: find.byKey(ValueKey(id)), matching: matching);
-    final progressLabel = inVolume(tw, find.text('第 123 / 163 页'));
+    final progressLabel = inVolume(tw, find.text('123 / 163'));
     expect(progressLabel, findsOneWidget);
+    expect(tester.widget<Text>(progressLabel).semanticsLabel, '第 123 / 163 页');
     expect(inVolume(tw, find.text('163 页')), findsNothing);
     expect(inVolume(jp, find.text('163 页')), findsOneWidget);
     final volumeTitle = inVolume(tw, find.text(longTitle));
@@ -520,7 +521,13 @@ void main() {
           .toSet(),
       hasLength(2),
     );
-    expect(titleParagraph.didExceedMaxLines, isFalse);
+    expect(
+      titleParagraph.didExceedMaxLines,
+      isFalse,
+      reason:
+          'Title ${titleParagraph.size} in '
+          'card ${tester.getSize(find.byKey(const ValueKey(tw)))}',
+    );
     final tags = find.byType(EditionTag);
     final readTags = tester.getRect(inVolume(tw, tags));
     final unreadTags = tester.getRect(inVolume(jp, tags));
@@ -530,8 +537,11 @@ void main() {
       greaterThan(tester.getRect(inVolume(jp, find.text('163 页'))).bottom),
     );
     expect(readTags.bottom, closeTo(unreadTags.bottom, .5));
+    final progressParagraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: progressLabel, matching: find.byType(RichText)),
+    );
     expect(
-      tester.renderObject<RenderParagraph>(progressLabel).didExceedMaxLines,
+      progressParagraph.didExceedMaxLines,
       isFalse,
       reason:
           'Progress label: ${tester.getSize(progressLabel)}; '
@@ -539,7 +549,7 @@ void main() {
     );
     expect(inVolume(jp, find.byType(LinearProgressIndicator)), findsNothing);
     expect(
-      inVolume(const DocumentId('tw2'), find.text('第 2 / 163 页')),
+      inVolume(const DocumentId('tw2'), find.text('2 / 163')),
       findsOneWidget,
     );
     for (final item in [
@@ -564,6 +574,7 @@ void main() {
     final info = tester.getRect(inVolume(tw, find.byTooltip('文件详情')));
     final read = tester.getRect(inVolume(tw, find.byTooltip('标为已读')));
     expect(info.center.dx, read.center.dx);
+    expect(read.center.dx, download.center.dx);
     expect(info.bottom, lessThanOrEqualTo(read.top));
     expect(read.bottom, lessThanOrEqualTo(download.top));
     expect(tester.getRect(inVolume(tw, find.byTooltip('加入队列'))), download);
@@ -605,7 +616,8 @@ void main() {
     expect(compactRead.size, const Size(30, 22));
     expect(compactDownload.size, const Size(30, 22));
     final compactCard = find.byKey(const ValueKey(tw));
-    final compactHeight = tester.getSize(compactCard).height;
+    final compactTile = inVolume(tw, find.byType(ListTile));
+    final compactHeight = tester.getSize(compactTile).height;
     expect(compactHeight, lessThanOrEqualTo(74));
     expect(compactHeight, lessThan(card.height - 20));
     await mouse.addPointer(location: tester.getCenter(compactCard));
@@ -615,7 +627,7 @@ void main() {
     expect(compactInfo.bottom, lessThanOrEqualTo(compactRead.top));
     expect(tester.getRect(readButton), compactRead);
     expect(tester.getRect(cloudButton), compactDownload);
-    expect(tester.getSize(compactCard).height, compactHeight);
+    expect(tester.getSize(compactTile).height, compactHeight);
     await mouse.removePointer();
     await tester.pumpAndSettle();
     final tagGap =
@@ -627,6 +639,8 @@ void main() {
         tester.getRect(inVolume(id, tags)).bottom;
     expect(tagBottomInset(tw), closeTo(tagBottomInset(jp), .5));
 
+    final unreadTile = inVolume(jp, find.byType(ListTile));
+    final unreadColor = tester.widget<ListTile>(unreadTile).tileColor;
     preferences.setVolumeReadingStyle(VolumeReadingStyle.tinted);
     await tester.pumpAndSettle();
     final readTile = inVolume(tw, find.byType(ListTile));
@@ -646,11 +660,8 @@ void main() {
       find.byType(ListTile),
     );
     expect(inVolume(const DocumentId('tw2'), find.text('在读')), findsOneWidget);
-    expect(tester.widget<ListTile>(readingTile).tileColor, isNotNull);
-    expect(
-      tester.widget<ListTile>(inVolume(jp, find.byType(ListTile))).tileColor,
-      isNull,
-    );
+    expect(tester.widget<ListTile>(readingTile).tileColor, isNot(unreadColor));
+    expect(tester.widget<ListTile>(unreadTile).tileColor, unreadColor);
     await tester.tap(readTile, buttons: kSecondaryMouseButton);
     await tester.pumpAndSettle();
     await tester.tap(find.text('标为已读'));
@@ -793,8 +804,15 @@ void main() {
       documentsDirectory: '/fixture',
     );
     addTearDown(upload.dispose);
+    final preferences = AppPreferencesStore()
+      ..setSeriesVolumeLayout(SeriesVolumeLayout.comfortable);
+    addTearDown(preferences.dispose);
     await tester.pumpWidget(
-      ComicNotesApp(catalog: catalog, baiduImportUpload: upload),
+      ComicNotesApp(
+        catalog: catalog,
+        appPreferences: preferences,
+        baiduImportUpload: upload,
+      ),
     );
     await tapLibraryManagement(tester);
     await tester.pumpAndSettle();
@@ -824,9 +842,12 @@ void main() {
         tester.getRect(action),
     ];
     for (var i = 0; i < bounds.length; i++) {
-      expect(bounds[i].center.dx, uploadCenter.dx);
+      expect(bounds[i].center.dy, closeTo(uploadCenter.dy, .5));
       if (i == 0) continue;
-      expect(bounds[i].top, greaterThanOrEqualTo(bounds[i - 1].bottom));
+      expect(bounds[i].left, greaterThanOrEqualTo(bounds[i - 1].right));
+    }
+    for (final action in [details, read, icon]) {
+      expect(action.hitTestable(), findsOneWidget);
     }
     expect(tester.getCenter(icon), uploadCenter);
     await mouse.removePointer();

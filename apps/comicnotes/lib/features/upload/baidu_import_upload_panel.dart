@@ -58,9 +58,11 @@ Future<void> showBaiduImportUploadPanel(
       );
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
+        cnShowNotice(
           context,
-        ).showSnackBar(const SnackBar(content: Text('设置未完成，请检查百度网盘连接。')));
+          const CNNotice(title: '设置未完成，请检查百度网盘连接。', kind: CNNoticeKind.warning),
+          replaceCurrent: true,
+        );
       }
     }
   }

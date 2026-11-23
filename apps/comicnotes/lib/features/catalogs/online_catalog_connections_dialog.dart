@@ -133,7 +133,7 @@ class _OnlineCatalogConnectionsDialogState
     final status = connected ? '已连接' : '已断开';
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      leading: const Icon(Icons.language),
+      leading: const Icon(CupertinoIcons.globe, size: 19),
       title: Text(
         connection.name,
         maxLines: 1,
@@ -147,7 +147,7 @@ class _OnlineCatalogConnectionsDialogState
       trailing: CNPopupMenuButton<_ConnectionAction>(
         tooltip: '管理 ${connection.name}',
         enabled: !_busy,
-        icon: const Icon(Icons.more_horiz),
+        icon: const Icon(CupertinoIcons.ellipsis, size: 18),
         onSelected: (action) => _manage(connection, action),
         itemBuilder: (_) => [
           const PopupMenuItem(

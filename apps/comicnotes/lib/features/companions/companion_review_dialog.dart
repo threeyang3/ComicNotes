@@ -71,8 +71,8 @@ class _CompanionReviewDialogState extends State<CompanionReviewDialog> {
                 selected: head?.revision == candidate.revision,
                 leading: Icon(
                   head?.revision == candidate.revision
-                      ? Icons.radio_button_checked
-                      : Icons.radio_button_unchecked,
+                      ? CupertinoIcons.largecircle_fill_circle
+                      : CupertinoIcons.circle,
                 ),
                 title: Text('修订 ${candidate.revision.substring(0, 12)}'),
                 subtitle: Text(

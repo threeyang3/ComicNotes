@@ -466,6 +466,7 @@ void main() {
       expect(find.byKey(const ValueKey(DocumentId('d11'))), findsOneWidget);
       await tester.tap(find.byTooltip('卷册显示设置'));
       await tester.pumpAndSettle();
+      expect(find.text('自适应卡片'), findsOneWidget);
       await tester.tap(find.text('每页 20 卷'));
       await tester.pumpAndSettle();
       expect(preferences.value.seriesVolumesPerPage, 20);

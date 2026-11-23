@@ -1594,7 +1594,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                       ? () =>
                             _chooseTranslation(_ReaderTranslationAction.region)
                       : null,
-                  icon: const Icon(Icons.crop_free, size: 17),
+                  icon: const CNSystemSymbol(
+                    'viewfinder',
+                    fallback: CupertinoIcons.viewfinder,
+                    size: 16,
+                  ),
                   label: const Text('框选翻译'),
                 ),
               ),
@@ -1607,7 +1611,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   onPressed: _canCapture
                       ? () => _chooseTranslation(_ReaderTranslationAction.page)
                       : null,
-                  icon: const Icon(Icons.description_outlined, size: 17),
+                  icon: const CNSystemSymbol(
+                    'doc.text',
+                    fallback: CupertinoIcons.doc_text,
+                    size: 16,
+                  ),
                   label: const Text('当前页'),
                 ),
               ),
@@ -1619,7 +1627,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                       ? () =>
                             _chooseTranslation(_ReaderTranslationAction.reopen)
                       : null,
-                  icon: const Icon(Icons.history, size: 17),
+                  icon: const CNSystemSymbol(
+                    'clock.arrow.circlepath',
+                    fallback: CupertinoIcons.clock,
+                    size: 16,
+                  ),
                   label: const Text('上次结果'),
                 ),
               ),
@@ -1627,7 +1639,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 key: const ValueKey('reader-translation-disable'),
                 tooltip: '关闭翻译辅助',
                 onPressed: _disableTranslationTools,
-                icon: const Icon(Icons.close, size: 18),
+                icon: const CNSystemSymbol(
+                  'xmark',
+                  fallback: CupertinoIcons.xmark,
+                  size: 16,
+                ),
               ),
             ],
           ),
@@ -3070,13 +3086,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         IconButton(
           tooltip: '缩小',
           onPressed: _zoomScale <= 1 ? null : () => _zoom(_zoomScale / 1.25),
-          icon: const Icon(Icons.zoom_out),
+          icon: const CNSystemSymbol(
+            'minus.magnifyingglass',
+            fallback: CupertinoIcons.zoom_out,
+            size: 18,
+          ),
         ),
         Text('${(_zoomScale * 100).round()}%'),
         IconButton(
           tooltip: '放大',
           onPressed: _zoomScale >= 4 ? null : () => _zoom(_zoomScale * 1.25),
-          icon: const Icon(Icons.zoom_in),
+          icon: const CNSystemSymbol(
+            'plus.magnifyingglass',
+            fallback: CupertinoIcons.zoom_in,
+            size: 18,
+          ),
         ),
         TextButton(
           onPressed: _zoomScale <= 1 ? null : () => _zoom(1),
@@ -3264,6 +3288,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   Widget _annotationMenu(ButtonStyle? toolbarButton, double iconSize) {
     final accent = _annotationActive ? CNPalette.of(context).accent : null;
+    final activeStyle = _annotationActive
+        ? (toolbarButton ?? const ButtonStyle()).copyWith(
+            backgroundColor: WidgetStatePropertyAll(
+              CNPalette.of(context).accent.withValues(alpha: .16),
+            ),
+            foregroundColor: WidgetStatePropertyAll(accent),
+          )
+        : toolbarButton;
     if (widget.createAnnotation == null) {
       return IconButton(
         tooltip: _annotationActive ? '退出批注模式' : '选择区域添加批注',
@@ -3271,7 +3303,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             ? () => _toggleAnnotationSelection(_ReaderCapture.region)
             : null,
         color: accent,
-        style: toolbarButton,
+        style: activeStyle,
         icon: CNSystemSymbol(
           'pencil',
           fallback: CupertinoIcons.pencil,
@@ -3283,10 +3315,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return CNPopupMenuButton<_ReaderCapture>(
       tooltip: '添加笔记',
       enabled: _canCapture,
-      style: toolbarButton,
-      padding: toolbarButton == null
-          ? const EdgeInsets.all(8)
-          : EdgeInsets.zero,
+      style: activeStyle,
+      padding: activeStyle == null ? const EdgeInsets.all(8) : EdgeInsets.zero,
       icon: CNSystemSymbol(
         'pencil',
         fallback: CupertinoIcons.pencil,
@@ -5149,11 +5179,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         onPressed: _volumeBusy
             ? null
             : () => _setPictureToolsOpen(!_pictureToolsOpen),
-        style: toolbarButton,
+        style: _pictureToolsOpen
+            ? (toolbarButton ?? const ButtonStyle()).copyWith(
+                backgroundColor: WidgetStatePropertyAll(
+                  palette.accent.withValues(alpha: .16),
+                ),
+                foregroundColor: WidgetStatePropertyAll(palette.accent),
+              )
+            : toolbarButton,
         icon: CNSystemSymbol(
           'sun.max',
           fallback: CupertinoIcons.sun_max,
           size: iconSize,
+          color: _pictureToolsOpen ? palette.accent : null,
         ),
       ),
       if (_desktopReader)
@@ -5166,6 +5204,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             fallback: CupertinoIcons.arrow_up_left_arrow_down_right,
             size: iconSize,
           ),
+        ),
+      if (!phone)
+        Container(
+          width: 1,
+          height: 16,
+          margin: const EdgeInsets.symmetric(horizontal: 4),
+          color: palette.separator.withValues(alpha: .5),
         ),
       if (!phone && widget.onTranslate != null)
         Tooltip(
@@ -7320,7 +7365,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         Text(_pageError(error), textAlign: TextAlign.center),
         TextButton.icon(
           onPressed: retry,
-          icon: const Icon(Icons.refresh),
+          icon: const CNSystemSymbol(
+            'arrow.clockwise',
+            fallback: CupertinoIcons.arrow_clockwise,
+            size: 16,
+          ),
           label: const Text('重试'),
         ),
       ],
@@ -7556,7 +7605,7 @@ class _ReturnHomeIndicator extends StatelessWidget {
                   ),
                   ExcludeSemantics(
                     child: Icon(
-                      ready ? Icons.check_rounded : Icons.home_outlined,
+                      ready ? CupertinoIcons.check_mark : CupertinoIcons.house,
                       color: color,
                       size: size * .52,
                     ),
@@ -7674,7 +7723,7 @@ class _ProjectedPageImageState extends State<_ProjectedPageImage> {
     if (image == null) {
       if (_failed) {
         widget.onPaintFailed();
-        return const Center(child: Icon(Icons.broken_image_outlined));
+        return const Center(child: Icon(CupertinoIcons.photo));
       }
       if (!widget.showLoadingIndicator) return const SizedBox.shrink();
       return const Center(child: CircularProgressIndicator());

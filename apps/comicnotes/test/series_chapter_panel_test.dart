@@ -97,7 +97,8 @@ void main() {
       expect(requested, [first]);
       expect(closed, [first]);
       expect(inDialog('第 1 话开头'), findsOneWidget);
-      expect(inDialog('第 5 页'), findsOneWidget);
+      expect(inDialog('P.5'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp(r'第 5 页')), findsOneWidget);
       expect(inDialog('第 3 话开头'), findsNothing);
 
       await tester.tap(inDialog('全部卷册'));
@@ -106,7 +107,7 @@ void main() {
       expect(closed, [first, third]);
       expect(inDialog('重试'), findsOneWidget);
       expect(inDialog('第 3 话开头'), findsOneWidget);
-      expect(inDialog('第 13 页'), findsOneWidget);
+      expect(inDialog('P.13'), findsOneWidget);
       expect(
         tester.getTopLeft(inDialog('第 1 话开头')).dy,
         lessThan(tester.getTopLeft(inDialog('第 3 话开头')).dy),
@@ -117,7 +118,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requested, [first, second, third, second]);
       expect(inDialog('第 2 话开头'), findsOneWidget);
-      expect(inDialog('第 9 页'), findsOneWidget);
+      expect(inDialog('P.9'), findsOneWidget);
       expect(
         tester.getTopLeft(inDialog('第 2 话开头')).dy,
         lessThan(tester.getTopLeft(inDialog('第 3 话开头')).dy),
@@ -410,7 +411,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(requested, [first, last]);
       expect(find.text('volume-20 章节'), findsOneWidget);
-      expect(find.text('第 4 页'), findsOneWidget);
+      expect(find.text('P.4'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

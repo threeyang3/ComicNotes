@@ -8,6 +8,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 LibraryEntry _entry(String id, {String? seriesId, int? readDay}) =>
@@ -152,6 +153,73 @@ void main() {
     expect(find.text('没有符合条件的作品'), findsNothing);
     await tester.tap(find.text('更多选择'));
     expect(actionsPressed, 2);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('poster score leaves the full metadata line to count and year', (
+    tester,
+  ) async {
+    _size(tester, const Size(390, 700));
+    final series = summarizeSeries([_entry('A')]);
+    var opened = 0;
+    Future<void> mount({
+      SeriesRatingSource source = SeriesRatingSource.community,
+      bool showRating = true,
+    }) async {
+      await tester.pumpWidget(
+        _app(
+          series,
+          metadataFor: (_) => {
+            'id': 1,
+            'score': 9.2,
+            'releaseDate': '2026-01-01',
+          },
+          personalRatingFor: (_) => 8,
+          preferences: AppPreferences(
+            seriesRatingSource: source,
+            hiddenMediaLibraryCardFields: {
+              if (!showRating) MediaLibraryCardField.rating,
+            },
+          ),
+          onDetails: (_) => opened++,
+          onToggleWantToRead: (_) {},
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await mount();
+    final poster = _key('media-poster-A');
+    Finder within(Finder child) => find.descendant(of: poster, matching: child);
+    final cover = tester.getRect(within(find.byType(ComicCover)));
+    final score = within(find.byTooltip('评分 9.2'));
+    final badge = tester.getRect(score);
+    final bookmark = tester.getRect(_key('media-wanted-A'));
+    expect(cover.right - badge.right, closeTo(6, .5));
+    expect(cover.bottom - badge.bottom, closeTo(6, .5));
+    expect(badge.top, greaterThan(bookmark.bottom));
+    final metadata = within(find.text('馆藏 1 卷 · 2026'));
+    expect(tester.getSize(metadata).width, closeTo(cover.width, .5));
+    expect(
+      tester.renderObject<RenderParagraph>(metadata).didExceedMaxLines,
+      isFalse,
+    );
+    final card = within(find.byType(CNPosterCard));
+    expect(tester.widget<CNPosterCard>(card).semanticLabel, contains('评分 9.2'));
+    await tester.tap(score);
+    expect(opened, 1);
+
+    await mount(source: SeriesRatingSource.personal);
+    expect(score, findsNothing);
+    final personal = within(find.byTooltip('我的评分 8.0'));
+    expect(personal, findsOneWidget);
+    expect(
+      tester.widget<CNPosterCard>(card).semanticLabel,
+      contains('我的评分 8.0'),
+    );
+    await mount(source: SeriesRatingSource.personal, showRating: false);
+    expect(personal, findsNothing);
+    expect(metadata, findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -5,6 +5,7 @@ import 'package:comicnotes/features/reading_stats/reading_statistics_page.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
@@ -420,8 +421,14 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final recoveryCard = find.byKey(
+          const ValueKey('reading-checkpoint-recovery'),
+        );
         expect(
-          find.widgetWithText(MaterialBanner, status.message!),
+          find.descendant(
+            of: recoveryCard,
+            matching: find.text(status.message!),
+          ),
           findsOneWidget,
         );
         db.execute('DROP TRIGGER unavailable_checkpoint');
@@ -429,7 +436,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(store.checkpointStatus, ReadingCheckpointStatus.saved);
         expect(store.totalMilliseconds(), 15000);
-        expect(find.byType(MaterialBanner), findsNothing);
+        expect(recoveryCard, findsNothing);
         expect(recovery.existsSync(), isFalse);
         await tester.pumpWidget(const SizedBox.shrink());
       },
@@ -502,6 +509,36 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('statistics metrics keep long reading durations on screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(576, 750);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final now = DateTime(2026, 11, 9);
+    final store = ReadingStatisticsStore()
+      ..save(_session('long-session', now, 226));
+    addTearDown(store.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReadingStatisticsPage(store: store, now: now),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final durations = find.descendant(
+      of: find.byKey(const ValueKey('reading-metrics-summary')),
+      matching: find.text('3 小时 46 分钟'),
+    );
+    expect(durations, findsNWidgets(5));
+    for (final paragraph in tester.renderObjectList<RenderParagraph>(
+      durations,
+    )) {
+      expect(paragraph.didExceedMaxLines, isFalse);
+    }
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'statistics page provides calendar navigation and series drill-down in a narrow view',

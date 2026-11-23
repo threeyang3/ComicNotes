@@ -8,6 +8,61 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   tearDown(() => CNNativeGlass.available = false);
 
+  test('skin controls keep readable foregrounds across appearances', () {
+    double contrast(Color a, Color b) {
+      final first = a.computeLuminance() + .05;
+      final second = b.computeLuminance() + .05;
+      return first >= second ? first / second : second / first;
+    }
+
+    for (final skin in CNSkin.values.where((skin) => skin != CNSkin.classic)) {
+      for (final dark in [false, true]) {
+        final theme = dark
+            ? CNTheme.dark(skin: skin)
+            : CNTheme.light(skin: skin);
+        final palette = CNPalette.forSkin(skin, dark: dark);
+        final reason = '${skin.name} ${theme.brightness.name}';
+        expect(
+          contrast(theme.colorScheme.onPrimary, palette.accent),
+          greaterThanOrEqualTo(4.5),
+          reason: reason,
+        );
+        expect(
+          contrast(
+            theme.textButtonTheme.style!.foregroundColor!.resolve({})!,
+            palette.selected,
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: reason,
+        );
+        expect(
+          contrast(
+            theme.inputDecorationTheme.floatingLabelStyle!.color!,
+            theme.inputDecorationTheme.fillColor!,
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: reason,
+        );
+        final checkbox = theme.checkboxTheme;
+        const selected = {WidgetState.selected};
+        expect(
+          contrast(
+            checkbox.checkColor!.resolve(selected)!,
+            checkbox.fillColor!.resolve(selected)!,
+          ),
+          greaterThanOrEqualTo(4.5),
+          reason: '$reason check mark',
+        );
+        final outline = (checkbox.side! as WidgetStateBorderSide).resolve({})!;
+        expect(
+          contrast(outline.color, palette.surfaceElevated),
+          greaterThanOrEqualTo(3),
+          reason: '$reason checkbox outline',
+        );
+      }
+    }
+  });
+
   testWidgets(
     'Windows uses the installed system fonts for text, fields and controls',
     (tester) async {

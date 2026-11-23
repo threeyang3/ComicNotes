@@ -262,8 +262,8 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                 children: [
                   Icon(
                     bookmark
-                        ? Icons.bookmark_added_outlined
-                        : Icons.check_circle_outline,
+                        ? CupertinoIcons.bookmark_fill
+                        : CupertinoIcons.checkmark_circle,
                     size: 19,
                     color: palette.accent,
                   ),
@@ -298,7 +298,7 @@ class _CaptureNameBarState extends State<_CaptureNameBar> {
                       minHeight: 32,
                     ),
                     padding: const EdgeInsets.all(6),
-                    icon: const Icon(Icons.close, size: 17),
+                    icon: const Icon(CupertinoIcons.xmark, size: 15),
                   ),
                 ],
               ),

@@ -51,6 +51,16 @@ void main() {
     expect(find.text('已加入 3 个卷册。可以在下载队列中查看等待和下载进度。'), findsOneWidget);
     expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.takeException(), isNull);
+    final action = tester.widget<TextButton>(
+      find.widgetWithText(TextButton, '查看'),
+    );
+    final foreground = action.style!.foregroundColor!.resolve({})!;
+    final background = tester.widget<Material>(surface).color!;
+    expect(
+      (background.computeLuminance() + .05) /
+          (foreground.computeLuminance() + .05),
+      greaterThanOrEqualTo(4.5),
+    );
     await tester.tap(find.text('查看'));
     await tester.pumpAndSettle();
     expect(calls, 1);

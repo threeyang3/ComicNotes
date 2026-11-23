@@ -621,46 +621,52 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
     final index = widget.contentSearch;
     if (index == null) return _groupEmpty('本机正文索引暂不可用。');
     final coverage = _coverage ?? const ContentSearchCoverage();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        SwitchListTile.adaptive(
-          key: const ValueKey('content-search-enabled'),
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-          title: const Text('收录已打开内容'),
-          subtitle: const Text('开启后收录已加载的 EPUB 章节和主动识别的 OCR 页面；暂停后保留已有索引。'),
-          value: index.enabled,
-          onChanged: (value) {
-            try {
-              index.setEnabled(value);
-            } catch (_) {
-              setState(() => _contentError = '正文索引设置未能保存，请检查本机存储。');
-            }
-          },
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: CNSurfaceCard(
+        padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile.adaptive(
+              key: const ValueKey('content-search-enabled'),
+              contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+              title: const Text('收录已打开内容'),
+              subtitle: const Text('开启后收录已加载的 EPUB 章节和主动识别的 OCR 页面；暂停后保留已有索引。'),
+              value: index.enabled,
+              onChanged: (value) {
+                try {
+                  index.setEnabled(value);
+                } catch (_) {
+                  setState(() => _contentError = '正文索引设置未能保存，请检查本机存储。');
+                }
+              },
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                '当前馆藏已收录 ${coverage.documents} 个文件 · ${coverage.epubChapters} 章正文 · ${coverage.ocrPages} 页识别文字。\n'
+                '这里只搜索已收录内容，不会扫描整本书或自动识别其他页面。OCR 仅包含已识别区域，结果可能有误。\n'
+                '最多保留 2000 个章节或页面、8 MiB 正文；超出时移除较早收录的内容。'
+                '${index.usesTrigram ? '' : '\n本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。'}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+            if (index.lastIssue case final issue?) _groupEmpty(issue),
+            TextButton(
+              key: const ValueKey('content-search-clear'),
+              onPressed: () {
+                try {
+                  index.clear();
+                } catch (_) {
+                  setState(() => _contentError = '正文索引未能清空，请检查本机存储。');
+                }
+              },
+              child: const Text('清空本机正文索引'),
+            ),
+          ],
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Text(
-            '当前馆藏已收录 ${coverage.documents} 个文件 · ${coverage.epubChapters} 章正文 · ${coverage.ocrPages} 页识别文字。\n'
-            '这里只搜索已收录内容，不会扫描整本书或自动识别其他页面。OCR 仅包含已识别区域，结果可能有误。\n'
-            '最多保留 2000 个章节或页面、8 MiB 正文；超出时移除较早收录的内容。'
-            '${index.usesTrigram ? '' : '\n本机使用有界逐字搜索；支持中日韩短词，内容较多时可能稍慢。'}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ),
-        if (index.lastIssue case final issue?) _groupEmpty(issue),
-        TextButton(
-          key: const ValueKey('content-search-clear'),
-          onPressed: () {
-            try {
-              index.clear();
-            } catch (_) {
-              setState(() => _contentError = '正文索引未能清空，请检查本机存储。');
-            }
-          },
-          child: const Text('清空本机正文索引'),
-        ),
-      ],
+      ),
     );
   }
 
@@ -707,7 +713,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
       width: 44,
       height: 44 / CNLayout.posterAspectRatio,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
         child: ComicCover(
           document: entry.document,
           title: entry.series.title,
