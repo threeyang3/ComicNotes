@@ -224,7 +224,7 @@ private final class ManjianReaderGestures {
     !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
   }
 
-  func track(_ event: NSEvent, in view: NSView) {
+  func track(_ event: NSEvent, in view: NSView, windowKey: Bool) {
     guard NSEvent.pressedMouseButtons == 0, !Self.isModified(event) else {
       cancel()
       return
@@ -239,6 +239,7 @@ private final class ManjianReaderGestures {
       let y = view.isFlipped ? origin.y - view.bounds.minY : view.bounds.maxY - origin.y
       channel.invokeMethod("gesture", arguments: [
         "phase": "began", "x": x, "y": y, "trackpad": trackpadContact,
+        "windowKey": windowKey,
       ])
       if displacement != .zero { sendDisplacement(displacement) }
     case let .changed(displacement):
@@ -996,13 +997,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
   override func sendEvent(_ event: NSEvent) {
     if let readerGestures, readerGestures.isListening {
-      if !isKeyWindow || attachedSheet != nil || NSApp.modalWindow != nil {
+      let windowKey = isKeyWindow
+      // AppKit can send trackpad scrolls to the visible window under the cursor.
+      let acceptsWindowEvent = windowKey ||
+        (event.window === self && isVisible && !isMiniaturized && !NSApp.isHidden)
+      if !acceptsWindowEvent || attachedSheet != nil || NSApp.modalWindow != nil {
         readerGestures.cancel()
       } else {
         switch event.type {
         case .scrollWheel:
-          if let view = contentViewController?.view { readerGestures.track(event, in: view) }
-          else { readerGestures.cancel() }
+          if let view = contentViewController?.view {
+            readerGestures.track(event, in: view, windowKey: windowKey)
+          } else {
+            readerGestures.cancel()
+          }
         case .magnify, .rotate, .leftMouseDown, .rightMouseDown, .otherMouseDown:
           readerGestures.cancel()
         case .flagsChanged where ManjianReaderGestures.isModified(event):

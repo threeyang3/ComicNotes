@@ -1378,6 +1378,120 @@ void main() {
   }
 
   testWidgets(
+    'first Mac trackpad swipe returns from an inactive reader',
+    (tester) async {
+      await _setViewport(tester);
+      final binding = tester.binding;
+      final initialLifecycle = binding.lifecycleState;
+      addTearDown(() {
+        binding.handleAppLifecycleStateChanged(
+          initialLifecycle ?? AppLifecycleState.resumed,
+        );
+      });
+      const channel = MethodChannel('comicnotes/reader-gestures');
+      final messenger = binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        channel,
+        (call) async => call.arguments,
+      );
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+      Future<void> send(Map<String, Object> event) async {
+        // ignore: deprecated_member_use
+        await messenger.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('gesture', event),
+          ),
+          (_) {},
+        );
+      }
+
+      final navigator = GlobalKey<NavigatorState>();
+      final frames = <int>[];
+      var returned = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          home: const Scaffold(body: Text('主页')),
+        ),
+      );
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+
+      Future<void> openReader() async {
+        unawaited(
+          navigator.currentState!.push<void>(
+            MaterialPageRoute(
+              builder: (context) => ComicReaderScreen(
+                document: _TestDocument(4, portrait: true),
+                preferences: const ReaderPreferences(layout: 'horizontal'),
+                showOpeningIndicator: true,
+                onPageFrameReady: (sample) => frames.add(sample.page),
+                onReturnHome: () {
+                  returned++;
+                  Navigator.of(context).pop();
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+      }
+
+      final viewport = find.byKey(const ValueKey('reader-trackpad'));
+      final progress = find.byKey(const ValueKey('reader-return-progress'));
+      Future<void> pullDown({required bool trackpad}) async {
+        final origin = tester.getCenter(viewport);
+        await send({
+          'phase': 'began',
+          'x': origin.dx,
+          'y': origin.dy,
+          'trackpad': trackpad,
+          'windowKey': false,
+        });
+        await send({'phase': 'changed', 'dx': 0, 'dy': 130});
+        binding.scheduleForcedFrame();
+        await tester.pump();
+      }
+
+      await openReader();
+      expect(frames, [0]);
+      expect(binding.lifecycleState, AppLifecycleState.inactive);
+      await pullDown(trackpad: true);
+      expect(progress, findsOneWidget);
+      expect(returned, 0);
+      await send({'phase': 'ended'});
+      await tester.pumpAndSettle();
+      expect(returned, 1);
+      expect(find.text('主页'), findsOneWidget);
+      expect(viewport, findsNothing);
+
+      await openReader();
+      expect(frames, [0, 0]);
+      await pullDown(trackpad: false);
+      expect(progress, findsNothing);
+      await send({'phase': 'ended'});
+      await tester.pumpAndSettle();
+      expect(returned, 1);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await pullDown(trackpad: true);
+      expect(progress, findsNothing);
+      await send({'phase': 'ended'});
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pumpAndSettle();
+      expect(returned, 1);
+      expect(viewport, findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
     'macOS reading panel keeps grouping, selection and values with glass off',
     (tester) async {
       await _setViewport(tester);
