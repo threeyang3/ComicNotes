@@ -54,6 +54,77 @@ void main() {
     expect(find.text('已载入候选背景，请确认预览后应用。'), findsOneWidget);
   });
 
+  testWidgets('automatic search tries the original title and the next source', (
+    tester,
+  ) async {
+    const displayTitle = '薰香花朵凛然绽放';
+    const originalTitle = '薫る花は凛と咲く';
+    final transport = _Transport();
+    transport.reply = (uri) {
+      if (uri.host != 'kitsu.app') return _picture();
+      return uri.queryParameters['filter[text]'] == originalTitle
+          ? _kitsuWithoutArtwork(originalTitle)
+          : _emptyKitsu();
+    };
+    transport.postReply = (body) => _anilistQuery(body) == originalTitle
+        ? _anilistResults(
+            id: 42,
+            english: 'The Fragrant Flower Blooms with Dignity',
+            native: originalTitle,
+          )
+        : _emptyAniList();
+    final selected = <SeriesArtworkCandidate>[];
+    await _mount(
+      tester,
+      transport,
+      initialQuery: displayTitle,
+      searchAliases: const [originalTitle],
+      onSelected: (candidate, _) => selected.add(candidate),
+    );
+    expect(transport.requests, isEmpty);
+
+    await _startSearch(tester);
+
+    expect(transport.searches.map((request) => request.uri.host), [
+      'kitsu.app',
+      _anilistHost,
+      'kitsu.app',
+      _anilistHost,
+    ]);
+    expect(transport.searches.map((request) => request.query), [
+      displayTitle,
+      displayTitle,
+      originalTitle,
+      originalTitle,
+    ]);
+    expect(tester.widget<TextField>(_query).controller!.text, displayTitle);
+    expect(selected, isEmpty);
+    expect(transport.anilistImages, hasLength(1));
+    await tester.tap(_card('42', SeriesArtworkProvider.anilist));
+    await tester.pumpAndSettle();
+    expect(selected.single.title, 'The Fragrant Flower Blooms with Dignity');
+    expect(selected.single.source, SeriesArtworkProvider.anilist);
+    expect(transport.anilistImages, hasLength(1));
+  });
+
+  testWidgets('editing the title skips aliases from the current series', (
+    tester,
+  ) async {
+    final transport = _Transport();
+    transport.reply = (_) => _emptyKitsu();
+    transport.postReply = (_) => _emptyAniList();
+    await _mount(tester, transport, searchAliases: const ['ワンピース']);
+    await tester.enterText(_query, 'Different series');
+
+    await _startSearch(tester);
+
+    expect(transport.searches.map((request) => request.query), [
+      'Different series',
+      'Different series',
+    ]);
+    expect(find.textContaining('未匹配到作品'), findsOneWidget);
+  });
+
   testWidgets('switching sources cancels a search and preserves the query', (
     tester,
   ) async {
@@ -252,30 +323,67 @@ void main() {
     expect(transport.thumbnails, hasLength(1));
   });
 
-  testWidgets('empty results and source failures remain available for retry', (
+  testWidgets(
+    'empty results and source failures show distinct retry messages',
+    (tester) async {
+      final transport = _Transport();
+      transport.reply = (_) => _emptyKitsu();
+      await _mount(tester, transport);
+      await tester.tap(find.text('Kitsu'));
+      await tester.pumpAndSettle();
+      expect(transport.requests, isEmpty);
+      await _startSearch(tester);
+      expect(find.text('Kitsu 未匹配到作品。可换个名称搜索或选取本地图片。'), findsOneWidget);
+      transport.reply = (_) => _kitsuWithoutArtwork('One Piece');
+      await _startSearch(tester);
+      expect(find.text('Kitsu 找到作品，但没有可用横幅。可选取本地图片。'), findsOneWidget);
+      transport.reply = (_) =>
+          SeriesArtworkResponse(statusCode: 503, body: const Stream.empty());
+      await _startSearch(tester);
+      expect(find.text('横幅搜索失败。Kitsu 暂时无法提供背景，请稍后重试。'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 20));
+      expect(transport.searches, hasLength(3));
+      transport.reply = (uri) =>
+          uri.host == 'kitsu.app' ? _results() : _picture();
+      await _startSearch(tester);
+      expect(
+        find.descendant(of: _card('38'), matching: find.text('One Piece')),
+        findsOneWidget,
+      );
+      expect(transport.searches.map((request) => request.uri.host), [
+        'kitsu.app',
+        'kitsu.app',
+        'kitsu.app',
+        'kitsu.app',
+      ]);
+    },
+  );
+
+  testWidgets('an image download failure leaves the candidate available', (
     tester,
   ) async {
     final transport = _Transport();
-    transport.reply = (_) => _json({'data': <Object>[]});
-    await _mount(tester, transport);
-    await _startSearch(tester);
-    expect(find.text('Kitsu 没有找到横幅，可尝试原文名称、切换来源或选取本地图片。'), findsOneWidget);
-    transport.reply = (_) =>
-        SeriesArtworkResponse(statusCode: 503, body: const Stream.empty());
-    await tester.tap(_search);
-    await tester.pumpAndSettle();
-    expect(find.text('Kitsu 暂时无法提供背景，请稍后重试'), findsOneWidget);
-    await tester.pump(const Duration(seconds: 20));
-    expect(transport.searches, hasLength(2));
-    transport.reply = (uri) =>
-        uri.host == 'kitsu.app' ? _results() : _picture();
-    await tester.tap(_search);
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(of: _card('38'), matching: find.text('One Piece')),
-      findsOneWidget,
+    final selected = <String>[];
+    await _mount(
+      tester,
+      transport,
+      onSelected: (candidate, _) => selected.add(candidate.id),
     );
-    expect(transport.searches, hasLength(3));
+    await _startSearch(tester);
+    transport.reply = (_) =>
+        SeriesArtworkResponse(statusCode: 404, body: const Stream.empty());
+    await tester.tap(_card('38'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('横幅加载失败。'), findsOneWidget);
+    expect(_card('38'), findsOneWidget);
+    expect(selected, isEmpty);
+
+    transport.reply = (_) => _picture();
+    await tester.tap(_card('38'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('横幅加载失败。'), findsNothing);
+    expect(selected, ['38']);
+    expect(transport.searches, hasLength(1));
   });
 
   testWidgets(
@@ -319,6 +427,8 @@ Future<void> _mount(
   WidgetTester tester,
   _Transport transport, {
   double scale = 1,
+  String initialQuery = 'One Piece',
+  List<String> searchAliases = const [],
   void Function(SeriesArtworkCandidate, Uint8List)? onSelected,
 }) async {
   addTearDown(() async {
@@ -326,7 +436,13 @@ Future<void> _mount(
     expect(tester.takeException(), isNull);
   });
   await tester.pumpWidget(
-    _host(transport, scale: scale, onSelected: onSelected),
+    _host(
+      transport,
+      scale: scale,
+      initialQuery: initialQuery,
+      searchAliases: searchAliases,
+      onSelected: onSelected,
+    ),
   );
   await tester.pump();
 }
@@ -336,6 +452,8 @@ Widget _host(
   bool enabled = true,
   int selectionRevision = 0,
   double scale = 1,
+  String initialQuery = 'One Piece',
+  List<String> searchAliases = const [],
   void Function(SeriesArtworkCandidate, Uint8List)? onSelected,
 }) => MaterialApp(
   theme: CNTheme.light().copyWith(platform: TargetPlatform.macOS),
@@ -347,7 +465,8 @@ Widget _host(
     body: SingleChildScrollView(
       padding: const EdgeInsets.all(16),
       child: SeriesArtworkSearch(
-        initialQuery: 'One Piece',
+        initialQuery: initialQuery,
+        searchAliases: searchAliases,
         catalogFactory: () => SeriesArtworkCatalog(transport: transport),
         enabled: enabled,
         selectionRevision: selectionRevision,
@@ -390,17 +509,39 @@ SeriesArtworkResponse _results([
   ],
 });
 
-SeriesArtworkResponse _anilistResults() => _json({
+SeriesArtworkResponse _emptyKitsu() => _json({'data': <Object>[]});
+
+SeriesArtworkResponse _kitsuWithoutArtwork(String title) => _json({
+  'data': [
+    {
+      'id': '38',
+      'type': 'manga',
+      'attributes': {'canonicalTitle': title, 'coverImage': null},
+    },
+  ],
+});
+
+SeriesArtworkResponse _emptyAniList() => _json({
+  'data': {
+    'Page': {'media': <Object>[]},
+  },
+}, contentType: 'application/json');
+
+SeriesArtworkResponse _anilistResults({
+  int id = 30013,
+  String english = 'ONE PIECE',
+  String native = 'ワンピース',
+}) => _json({
   'data': {
     'Page': {
       'media': [
         {
-          'id': 30013,
+          'id': id,
           'type': 'MANGA',
           'format': 'MANGA',
-          'title': {'english': 'ONE PIECE', 'native': 'ワンピース'},
+          'title': {'english': english, 'native': native},
           'bannerImage':
-              'https://s4.anilist.co/file/anilistcdn/media/manga/banner/30013-test.png',
+              'https://s4.anilist.co/file/anilistcdn/media/manga/banner/$id-test.png',
         },
       ],
     },
@@ -424,9 +565,16 @@ SeriesArtworkResponse _picture() => SeriesArtworkResponse(
 
 const _anilistHost = 'graphql.anilist.co';
 
+String _anilistQuery(Uint8List body) {
+  final payload = jsonDecode(utf8.decode(body)) as Map<String, dynamic>;
+  final variables = payload['variables'] as Map<String, dynamic>;
+  return variables['search'] as String;
+}
+
 final class _Transport implements SeriesArtworkTransport {
   FutureOr<SeriesArtworkResponse> Function(Uri) reply = (uri) =>
       uri.host == 'kitsu.app' ? _results() : _picture();
+  SeriesArtworkResponse Function(Uint8List)? postReply;
   final requests = <_Request>[];
   bool disposed = false;
   Iterable<_Request> get searches => requests.where(
@@ -455,7 +603,7 @@ final class _Transport implements SeriesArtworkTransport {
   }) {
     final request = _Request(
       uri,
-      Future.sync(() => reply(uri)),
+      Future.sync(() => postReply?.call(body) ?? reply(uri)),
       postBody: body,
     );
     requests.add(request);
@@ -470,6 +618,10 @@ final class _Request implements SeriesArtworkRequest {
   _Request(this.uri, this.response, {this.postBody});
   final Uri uri;
   final Uint8List? postBody;
+  String? get query => switch (postBody) {
+    final body? => _anilistQuery(body),
+    null => uri.queryParameters['filter[text]'],
+  };
   @override
   final Future<SeriesArtworkResponse> response;
   bool aborted = false;

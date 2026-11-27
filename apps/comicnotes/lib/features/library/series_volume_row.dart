@@ -37,6 +37,7 @@ class SeriesVolumeRow extends StatelessWidget {
     this.layout = SeriesVolumeLayout.adaptive,
     this.showGalleryTitle = false,
     this.adaptiveGalleryCaption = false,
+    this.compactPortraitCard = false,
     this.highlightCover = false,
     this.readingStyle = VolumeReadingStyle.buttons,
     this.readingOnly = false,
@@ -81,6 +82,7 @@ class SeriesVolumeRow extends StatelessWidget {
   final SeriesVolumeLayout layout;
   final bool showGalleryTitle;
   final bool adaptiveGalleryCaption;
+  final bool compactPortraitCard;
   final bool highlightCover;
   final VolumeReadingStyle readingStyle;
   final bool readingOnly;
@@ -120,6 +122,8 @@ class SeriesVolumeRow extends StatelessWidget {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
     final gallery = layout.galleryCoverWidth != null;
+    final portraitCard =
+        gallery && !touch && showGalleryTitle && compactPortraitCard;
     final title = volumeDisplayName(entry, includeVolumeTitle: true);
     final fullTitle = publicationFullName(entry);
     final editions = editionLabelsForEntry(entry);
@@ -401,15 +405,23 @@ class SeriesVolumeRow extends StatelessWidget {
       key: ValueKey(coverRefresh),
       centerInFrame: true,
     );
+    final showGalleryProgress =
+        currentPage != null &&
+        (!portraitCard || (highlightCover && !entry.isRead));
     final galleryCover = gallery
         ? _galleryCover(
             context,
             title: title,
             cover: cover,
-            progress: currentPage == null ? null : entry.progressFraction,
-            actions: showGalleryTitle ? null : cardActions(horizontal: false),
+            progress: showGalleryProgress ? entry.progressFraction : null,
+            actions: portraitCard
+                ? selection
+                : showGalleryTitle
+                ? null
+                : cardActions(horizontal: false),
             readTint: tileTint,
             onTap: onTap,
+            portraitCard: portraitCard,
           )
         : null;
     final adaptiveCaption =
@@ -418,7 +430,7 @@ class SeriesVolumeRow extends StatelessWidget {
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (adaptiveCaption)
+              if (adaptiveCaption || portraitCard)
                 AspectRatio(
                   aspectRatio: CNLayout.posterAspectRatio,
                   child: galleryCover,
@@ -437,11 +449,13 @@ class SeriesVolumeRow extends StatelessWidget {
                 )
               else if (showGalleryTitle)
                 SizedBox(
-                  height: adaptiveCaption
+                  height: adaptiveCaption || portraitCard
                       ? null
                       : cinematicGalleryCaptionHeight(context),
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 6),
+                    padding: portraitCard
+                        ? const EdgeInsets.fromLTRB(6, 4, 6, 4)
+                        : const EdgeInsets.only(top: 6),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -457,7 +471,9 @@ class SeriesVolumeRow extends StatelessWidget {
                             color: palette.textPrimary,
                           ),
                         ),
-                        if (adaptiveCaption)
+                        if (portraitCard)
+                          const SizedBox(height: 2)
+                        else if (adaptiveCaption)
                           const SizedBox(height: 3)
                         else
                           const Spacer(),
@@ -478,8 +494,10 @@ class SeriesVolumeRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        EditionTags.labels(editions, compact: true),
+                        if (!portraitCard || editions.isNotEmpty) ...[
+                          SizedBox(height: portraitCard ? 2 : 3),
+                          EditionTags.labels(editions, compact: true),
+                        ],
                       ],
                     ),
                   ),
@@ -682,7 +700,18 @@ class SeriesVolumeRow extends StatelessWidget {
               );
             },
           );
-    if (selected != null || readingOnly) return card;
+    final surface = portraitCard
+        ? Semantics(
+            key: const ValueKey('series-portrait-volume-card'),
+            checked: selected,
+            button: true,
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(onTap: onTap, child: card),
+            ),
+          )
+        : card;
+    if (selected != null || readingOnly) return surface;
 
     Future<void> openMenu(Offset position) async {
       final command = await showLibraryContextMenu(
@@ -696,7 +725,7 @@ class SeriesVolumeRow extends StatelessWidget {
     return GestureDetector(
       onSecondaryTapUp: (details) => openMenu(details.globalPosition),
       onLongPressStart: (details) => openMenu(details.globalPosition),
-      child: card,
+      child: surface,
     );
   }
 
@@ -773,61 +802,95 @@ class SeriesVolumeRow extends StatelessWidget {
     required Widget? actions,
     required Color? readTint,
     required VoidCallback? onTap,
+    required bool portraitCard,
   }) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
     final actionInset = !touch && selected != null ? 5.0 : 0.0;
+    final artwork = Stack(
+      fit: StackFit.expand,
+      children: [
+        cover,
+        if (!portraitCard &&
+            (highlightCover || readTint != null || selected == true))
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: CNRadius.card,
+                border: Border.all(
+                  color: highlightCover || selected == true
+                      ? palette.accent
+                      : readTint!.withValues(alpha: .8),
+                  width: 2,
+                ),
+              ),
+            ),
+          ),
+        if (actions != null)
+          PositionedDirectional(
+            top: actionInset,
+            end: actionInset,
+            bottom: progress == null ? 5 : 9,
+            child: Align(alignment: Alignment.topCenter, child: actions),
+          ),
+        if (progress != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: LinearProgressIndicator(
+              key: portraitCard
+                  ? const ValueKey('series-portrait-volume-progress')
+                  : null,
+              value: progress,
+              minHeight: portraitCard ? 2 : 3,
+              color: palette.accent,
+              backgroundColor: palette.progressTrack,
+              semanticsLabel: '阅读进度',
+            ),
+          ),
+      ],
+    );
+    const coverKey = ValueKey('series-gallery-cover');
+    if (portraitCard) {
+      final border = selected == true
+          ? palette.accent
+          : progress != null
+          ? palette.accent.withValues(alpha: .45)
+          : palette.separator;
+      final shadow = palette.dark
+          ? palette.canvas.withValues(alpha: .24)
+          : palette.textPrimary.withValues(alpha: .07);
+      return DecoratedBox(
+        key: coverKey,
+        decoration: BoxDecoration(
+          borderRadius: CNRadius.card,
+          boxShadow: [
+            BoxShadow(color: shadow, offset: const Offset(0, 1), blurRadius: 4),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: CNRadius.card,
+          child: DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: CNRadius.card,
+              border: Border.all(color: border, width: .5),
+            ),
+            child: artwork,
+          ),
+        ),
+      );
+    }
     return Semantics(
       label: title,
       checked: selected,
       button: true,
       child: Material(
-        key: const ValueKey('series-gallery-cover'),
+        key: coverKey,
         borderRadius: CNRadius.card,
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              cover,
-              if (highlightCover || readTint != null || selected == true)
-                IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      borderRadius: CNRadius.card,
-                      border: Border.all(
-                        color: highlightCover || selected == true
-                            ? palette.accent
-                            : readTint!.withValues(alpha: .8),
-                        width: 2,
-                      ),
-                    ),
-                  ),
-                ),
-              if (actions != null)
-                PositionedDirectional(
-                  top: actionInset,
-                  end: actionInset,
-                  bottom: progress == null ? 5 : 9,
-                  child: Align(alignment: Alignment.topCenter, child: actions),
-                ),
-              if (progress != null)
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 0,
-                  child: LinearProgressIndicator(
-                    value: progress,
-                    minHeight: 3,
-                    color: palette.accent,
-                    backgroundColor: palette.progressTrack,
-                    semanticsLabel: '阅读进度',
-                  ),
-                ),
-            ],
-          ),
-        ),
+        child: InkWell(onTap: onTap, child: artwork),
       ),
     );
   }

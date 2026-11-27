@@ -15,6 +15,7 @@ class SeriesVolumeRail extends StatefulWidget {
     required this.itemBuilder,
     required this.itemWidth,
     required this.itemHeight,
+    this.spreadFittingItems = false,
   }) : assert(itemCount >= 0),
        assert(itemWidth > 0 && itemWidth < double.infinity),
        assert(itemHeight > 0 && itemHeight < double.infinity);
@@ -23,12 +24,16 @@ class SeriesVolumeRail extends StatefulWidget {
   final IndexedWidgetBuilder itemBuilder;
   final double itemWidth, itemHeight;
 
+  /// Center four to eight fitting cards with a bounded gap and fixed card sizes.
+  final bool spreadFittingItems;
+
   @override
   State<SeriesVolumeRail> createState() => _SeriesVolumeRailState();
 }
 
 class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
   static const _gap = 12.0;
+  static const _maxFittingGap = 64.0;
   final _scroll = ScrollController();
   bool _canBack = false, _canForward = false, _metricsScheduled = false;
 
@@ -109,9 +114,19 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
     final style = macLibraryIconStyle(context, size: Size.square(controlSize));
     return LayoutBuilder(
       builder: (context, constraints) {
+        final count = widget.itemCount;
         final overflows =
-            widget.itemCount * (widget.itemWidth + _gap) >
-            constraints.maxWidth + .5;
+            count * (widget.itemWidth + _gap) > constraints.maxWidth + .5;
+        final spread =
+            widget.spreadFittingItems && count >= 4 && count <= 8 && !overflows;
+        final spare = constraints.maxWidth - count * widget.itemWidth;
+        final gap = spread
+            ? (spare / (count - 1)).clamp(_gap, _maxFittingGap)
+            : _gap;
+        final inset = spread
+            ? math.max(0.0, spare - gap * (count - 1)) / 2
+            : 0.0;
+        final itemExtent = widget.itemWidth + gap;
         return SizedBox(
           height: widget.itemHeight + 12 + (overflows ? 4 + controlSize : 0),
           child: Column(
@@ -142,14 +157,21 @@ class _SeriesVolumeRailState extends State<SeriesVolumeRail> {
                         controller: _scroll,
                         primary: false,
                         scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.only(bottom: 12),
-                        scrollCacheExtent: ScrollCacheExtent.pixels(
-                          widget.itemWidth + _gap,
-                        ),
-                        itemExtent: widget.itemWidth + _gap,
-                        itemCount: widget.itemCount,
+                        padding: EdgeInsets.fromLTRB(inset, 0, inset, 12),
+                        scrollCacheExtent: ScrollCacheExtent.pixels(itemExtent),
+                        itemExtent: spread ? null : itemExtent,
+                        itemExtentBuilder: spread
+                            ? (index, _) => index == count - 1
+                                  ? widget.itemWidth
+                                  : itemExtent
+                            : null,
+                        itemCount: count,
                         itemBuilder: (context, index) => Padding(
-                          padding: const EdgeInsets.only(right: _gap),
+                          padding: spread
+                              ? EdgeInsetsDirectional.only(
+                                  end: index == count - 1 ? 0 : gap,
+                                )
+                              : const EdgeInsets.only(right: _gap),
                           child: SizedBox(
                             width: widget.itemWidth,
                             height: widget.itemHeight,

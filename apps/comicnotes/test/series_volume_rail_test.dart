@@ -10,6 +10,7 @@ Future<void> _mount(
   double width = 540,
   bool dark = false,
   bool disableAnimations = false,
+  bool spreadFittingItems = false,
   double scale = 1,
   Set<int>? built,
 }) async {
@@ -34,9 +35,11 @@ Future<void> _mount(
           itemCount: count,
           itemWidth: 160,
           itemHeight: 240,
+          spreadFittingItems: spreadFittingItems,
           itemBuilder: (context, index) {
             built?.add(index);
             return ColoredBox(
+              key: ValueKey(('volume-card', index)),
               color: CNPalette.of(context).surfaceElevated,
               child: Padding(
                 padding: const EdgeInsets.all(12),
@@ -53,6 +56,11 @@ Future<void> _mount(
 
 Finder _arrow(bool forward) =>
     find.byKey(ValueKey('series-volume-rail-${forward ? 'forward' : 'back'}'));
+
+Finder _card(int index) => find.byKey(ValueKey(('volume-card', index)));
+
+double _cardGap(WidgetTester tester) =>
+    tester.getRect(_card(1)).left - tester.getRect(_card(0)).right;
 
 bool _enabled(WidgetTester tester, bool forward) =>
     tester.widget<IconButton>(_arrow(forward)).onPressed != null;
@@ -121,6 +129,46 @@ void main() {
     expect(built, isNot(contains(50)));
     expect(built.length, lessThan(20));
     expect(_enabled(tester, true), isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('fitting cards spread with the available width and keep size', (
+    tester,
+  ) async {
+    await _mount(tester, count: 6, width: 1240, spreadFittingItems: true);
+    expect(_cardGap(tester), closeTo((1240 - 6 * 160) / 5, .01));
+    expect(tester.getRect(_card(5)).right, closeTo(1240, .01));
+    expect(tester.getSize(_card(5)), const Size(160, 240));
+    expect(_scroll(tester).position.maxScrollExtent, closeTo(0, .01));
+    expect(_arrow(true), findsNothing);
+
+    tester.view.physicalSize = const Size(1800, 500);
+    await tester.pumpAndSettle();
+    expect(_cardGap(tester), 64);
+    expect(tester.getSize(_card(5)), const Size(160, 240));
+    final leftMargin = tester.getRect(_card(0)).left;
+    final rightMargin = 1800 - tester.getRect(_card(5)).right;
+    expect(leftMargin, closeTo((1800 - 6 * 160 - 5 * 64) / 2, .01));
+    expect(rightMargin, closeTo(leftMargin, .01));
+    expect(_arrow(true), findsNothing);
+
+    tester.view.physicalSize = const Size(940, 500);
+    await tester.pumpAndSettle();
+    expect(_cardGap(tester), 12);
+    expect(_enabled(tester, true), isTrue);
+    await tester.tap(_arrow(true));
+    await tester.pumpAndSettle();
+    expect(_scroll(tester).offset, closeTo(6 * (160 + 12) - 940, .01));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('short and default rails have standard gaps at wide sizes', (
+    tester,
+  ) async {
+    await _mount(tester, count: 3, width: 1240, spreadFittingItems: true);
+    expect(_cardGap(tester), 12);
+    await _mount(tester, count: 6, width: 1240);
+    expect(_cardGap(tester), 12);
     expect(tester.takeException(), isNull);
   });
 

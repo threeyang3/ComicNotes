@@ -37,7 +37,10 @@ class SettingsItem {
   final SettingsControl control;
   final bool opensLibraryDialog;
   final Map<String, String> options;
-  bool get available => id != 'liquidGlass' || CNNativeGlass.available;
+  bool get available => switch (id) {
+    'liquidGlass' || 'liquidGlassBackground' => CNNativeGlass.available,
+    _ => true,
+  };
 
   Map<String, Object?> toMessage() => {
     'id': id,
@@ -179,6 +182,13 @@ final settingsSections = <SettingsSection>[
         'rectangle.on.rectangle',
         SettingsControl.toggle,
         detail: '在支持的系统上，为漫画阅读留白和界面控件使用液态玻璃。',
+      ),
+      SettingsItem(
+        'liquidGlassBackground',
+        '液态玻璃背景',
+        'macwindow',
+        SettingsControl.toggle,
+        detail: '为漫笺窗口背景使用系统液态玻璃材质。',
       ),
       SettingsItem(
         'startupPage',
@@ -750,6 +760,7 @@ class SettingsMutations {
       'appearance' => preferences.theme.name,
       'skin' => preferences.skin.name,
       'liquidGlass' => preferences.liquidGlass,
+      'liquidGlassBackground' => preferences.liquidGlassBackground,
       'sidebarIconsOnly' => preferences.sidebarIconsOnly,
       'showArtbookSection' => preferences.showArtbookSection,
       'showLightNovelSection' => preferences.showLightNovelSection,
@@ -838,6 +849,8 @@ class SettingsMutations {
         app.setSkin(CNSkin.values.byName(normalized as String));
       case 'liquidGlass':
         app.setLiquidGlass(normalized as bool);
+      case 'liquidGlassBackground':
+        app.setLiquidGlassBackground(normalized as bool);
       case 'sidebarIconsOnly':
         app.setSidebarIconsOnly(normalized as bool);
       case 'showArtbookSection':

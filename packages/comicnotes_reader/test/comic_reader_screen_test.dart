@@ -40,6 +40,7 @@ void main() {
       (tester) async {
         await _setViewport(tester);
         final enabled = ValueNotifier(true);
+        final windowGlass = ValueNotifier(false);
         final allowed = CNNativeGlass.systemAllowsGlass;
         final originalAvailable = CNNativeGlass.available;
         final originalAllowed = allowed.value;
@@ -59,6 +60,7 @@ void main() {
         allowed.value = true;
         addTearDown(() {
           enabled.dispose();
+          windowGlass.dispose();
           allowed.value = originalAllowed;
           CNNativeGlass.available = originalAvailable;
           messenger.setMockMethodCallHandler(window, null);
@@ -73,6 +75,12 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             theme: CNTheme.light(),
+            builder: (_, child) => ValueListenableBuilder(
+              valueListenable: windowGlass,
+              child: child,
+              builder: (_, value, child) =>
+                  CNWindowGlassScope(enabled: value, child: child!),
+            ),
             home: ValueListenableBuilder(
               valueListenable: enabled,
               builder: (_, value, child) =>
@@ -131,6 +139,16 @@ void main() {
         enabled.value = true;
         await tester.pumpAndSettle();
         expect(backdrop, findsOneWidget);
+        if (platform == TargetPlatform.macOS) {
+          expect(tester.widget<ColoredBox>(canvas).color.a, .40);
+          windowGlass.value = true;
+          await tester.pumpAndSettle();
+          expect(tester.widget<ColoredBox>(canvas).color.a, .40);
+          enabled.value = false;
+          await tester.pumpAndSettle();
+          expect(tester.widget<ColoredBox>(canvas).color.a, .40);
+          expect(backdropRequests, hasLength(3));
+        }
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         if (platform == TargetPlatform.macOS) {

@@ -600,6 +600,10 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   SettingsItem? _platformItem(SettingsItem item, TargetPlatform platform) {
+    if (item.id == 'liquidGlassBackground' &&
+        platform != TargetPlatform.macOS) {
+      return null;
+    }
     if (item.id == 'fileAssociations' && platform == TargetPlatform.iOS) {
       return widget.phone ? _iPhoneFileOpeningHelp : _iPadFileOpeningHelp;
     }

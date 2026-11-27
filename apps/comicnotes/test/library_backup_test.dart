@@ -702,10 +702,11 @@ void main() {
   });
 
   test(
-    'background framing, source and image-free gradient survive restore',
+    'background framing, source and image-free modes survive restore',
     () async {
       const imageId = SeriesId('wanted-series');
       const gradientId = SeriesId('gradient-series');
+      const blurredId = SeriesId('blurred-cover-series');
       const assetName = '00000000-0000-4000-8000-000000000003.png';
       final key = sha256.convert(utf8.encode(imageId.value)).toString();
       final relative = 'series_backgrounds/$key';
@@ -744,12 +745,14 @@ void main() {
       final store = SeriesBackgroundStore(data);
       try {
         await store.useGradient(gradientId);
+        await store.useBlurredCover(blurredId);
       } finally {
         await store.dispose();
       }
       final gradientKey = sha256
           .convert(utf8.encode(gradientId.value))
           .toString();
+      final blurredKey = sha256.convert(utf8.encode(blurredId.value));
       // Neither stale artwork nor a pending selection belongs in the snapshot.
       File(
         '${data.path}/series_backgrounds/$gradientKey/$assetName',
@@ -767,6 +770,7 @@ void main() {
           '$relative/background.json',
           '$relative/$assetName',
           'series_backgrounds/$gradientKey/background.json',
+          'series_backgrounds/$blurredKey/background.json',
         ]),
       );
       await service.prepareRestore(backup);
@@ -790,6 +794,13 @@ void main() {
           const SeriesBackgroundSelection(mode: SeriesBackgroundMode.gradient),
         );
         expect(await restored.load(gradientId), isNull);
+        expect(
+          await restored.loadSelection(blurredId),
+          const SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.blurredCover,
+          ),
+        );
+        expect(await restored.load(blurredId), isNull);
       } finally {
         await restored.dispose();
       }

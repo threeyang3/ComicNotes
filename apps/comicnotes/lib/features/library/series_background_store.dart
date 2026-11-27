@@ -84,19 +84,23 @@ class SeriesBackgroundStore {
 
   /// An explicit lightweight fallback, with no background image to load.
   Future<SeriesBackgroundSelection> useGradient(SeriesId id) =>
-      _serialize(() async {
-        final directory = _seriesDirectory(id);
-        await _requireManagedDirectories(directory);
-        final old = await _readBackground(directory);
-        const manifest = SeriesBackgroundManifest(
-          mode: SeriesBackgroundMode.gradient,
-        );
-        await _writeManifest(directory, manifest);
-        if (old?.asset case final asset?) await _deleteQuietly(asset);
-        return const SeriesBackgroundSelection(
-          mode: SeriesBackgroundMode.gradient,
-        );
-      });
+      _useImageFreeMode(id, SeriesBackgroundMode.gradient);
+
+  /// Reuse the current cover so there is no separate background asset to save.
+  Future<SeriesBackgroundSelection> useBlurredCover(SeriesId id) =>
+      _useImageFreeMode(id, SeriesBackgroundMode.blurredCover);
+
+  Future<SeriesBackgroundSelection> _useImageFreeMode(
+    SeriesId id,
+    SeriesBackgroundMode mode,
+  ) => _serialize(() async {
+    final directory = _seriesDirectory(id);
+    await _requireManagedDirectories(directory);
+    final old = await _readBackground(directory);
+    await _writeManifest(directory, SeriesBackgroundManifest(mode: mode));
+    if (old?.asset case final asset?) await _deleteQuietly(asset);
+    return SeriesBackgroundSelection(mode: mode);
+  });
 
   /// Remove the selection first. Only that series' previously selected managed
   /// file is then eligible for deletion; no library-wide cleanup is performed.

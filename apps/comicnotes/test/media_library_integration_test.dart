@@ -794,7 +794,7 @@ void main() {
   );
 
   testWidgets(
-    'reading rail combines size and range independently of resource pagination',
+    'wide and compact reading grids share a range independent of resources',
     (tester) async {
       _viewport(tester, const Size(1200, 1000));
       final catalog = MemoryLibraryCatalog([
@@ -811,9 +811,10 @@ void main() {
       await tester.pumpAndSettle();
       await _tap(tester, find.widgetWithText(CNPosterCard, _title));
 
-      int railCount() => tester
-          .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
-          .itemCount;
+      final grid = find.byKey(const ValueKey('series-reading-volume-grid'));
+      final rail = find.byType(SeriesVolumeRail);
+      int? gridCount() =>
+          tester.widget<SliverGrid>(grid).delegate.estimatedChildCount;
       final railMenu = find.byKey(const ValueKey('series-reading-rail-menu'));
       final groups = find.byKey(const ValueKey('series-group-menu'));
       final range = find.descendant(
@@ -830,7 +831,10 @@ void main() {
         preferences.value.seriesReadingRailSize,
         SeriesReadingRailSize.followPageSize,
       );
-      expect(railCount(), 20);
+      expect(grid, findsOneWidget);
+      expect(rail, findsNothing);
+      expect(find.byType(SeriesPosterColumn), findsOneWidget);
+      expect(gridCount(), 20);
 
       await _tap(tester, railMenu);
       expect(isChecked('跟随卷册分页'), isTrue);
@@ -838,9 +842,25 @@ void main() {
       expect(isChecked('第 1–20 卷'), isTrue);
       expect(isChecked('第 21–27 卷'), isFalse);
       await _tap(tester, _checkedMenuChoice('第 21–27 卷'));
-      expect(railCount(), 7);
+      expect(gridCount(), 7);
       expect(tester.widget<Text>(range).data, '第 21–27 卷');
       expect(_volume('台版-21'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(820, 1000);
+      await tester.pumpAndSettle();
+      expect(grid, findsOneWidget);
+      expect(rail, findsNothing);
+      expect(find.byType(SeriesPosterColumn), findsNothing);
+      expect(gridCount(), 7);
+      expect(_volume('台版-21'), findsOneWidget);
+      expect(tester.widget<Text>(range).data, '第 21–27 卷');
+      tester.view.physicalSize = const Size(1200, 1000);
+      await tester.pumpAndSettle();
+      expect(grid, findsOneWidget);
+      expect(rail, findsNothing);
+      expect(find.byType(SeriesPosterColumn), findsOneWidget);
+      expect(gridCount(), 7);
+
       await _tap(tester, railMenu);
       expect(isChecked('跟随卷册分页'), isTrue);
       expect(isChecked('第 21–27 卷'), isTrue);
@@ -856,7 +876,7 @@ void main() {
         await _tap(tester, _checkedMenuChoice(label));
         expect(preferences.value.seriesReadingRailSize, size);
         expect(preferences.value.seriesVolumesPerPage, 20);
-        expect(railCount(), count, reason: label);
+        expect(gridCount(), count, reason: label);
         expect(
           tester.widget<Text>(range).data,
           size == SeriesReadingRailSize.all ? '全部' : '第 1–$count 卷',
@@ -869,7 +889,8 @@ void main() {
       await _tap(tester, _checkedMenuChoice('全部显示'));
 
       await _tap(tester, find.byTooltip('全部卷册'));
-      expect(find.byType(SeriesVolumeRail), findsNothing);
+      expect(grid, findsNothing);
+      expect(rail, findsNothing);
       expect(railMenu, findsNothing);
       await _tap(tester, groups);
       expect(isChecked('第 1–20 卷'), isTrue);
@@ -882,9 +903,9 @@ void main() {
   );
 
   testWidgets(
-    'reading home adapts captions to their actual lines without changing covers',
+    'compact reading grid adapts captions without changing covers',
     (tester) async {
-      _viewport(tester, const Size(1200, 1120));
+      _viewport(tester, const Size(820, 1120));
       const longTitle = '漫长夜航之后旅人们终于看见地平线上的灯塔';
       final catalog = MemoryLibraryCatalog([
         for (var i = 1; i <= 10; i++) _entry(i),
@@ -920,10 +941,15 @@ void main() {
       double captionGap(int number) =>
           tester.getTopLeft(position(number)).dy -
           tester.getBottomLeft(title(number)).dy;
-      final rail = find.byType(SeriesVolumeRail);
-      final originalHeight = tester.getSize(rail).height;
+      final grid = find.byKey(const ValueKey('series-reading-volume-grid'));
+      final scroll = find.byKey(const PageStorageKey('series-reading-scroll'));
+      expect(grid, findsOneWidget);
+      expect(find.byType(SeriesVolumeRail), findsNothing);
+      double cardHeight(int number) =>
+          tester.getSize(_volume('台版-$number')).height;
+      final originalHeight = cardHeight(1);
       final coverSize = tester.getSize(cover(1));
-      expect(captionGap(1), greaterThan(8));
+      expect(captionGap(1), closeTo(2, .1));
       expect(
         preferences.value.seriesVolumeCaptionLayout,
         SeriesVolumeCaptionLayout.aligned,
@@ -936,18 +962,23 @@ void main() {
       }
 
       await choose(SeriesVolumeCaptionLayout.adaptive);
-      expect(captionGap(1), closeTo(3, .1));
-      expect(tester.getSize(rail).height, lessThan(originalHeight));
+      expect(captionGap(1), closeTo(2, .1));
+      expect(cardHeight(1), lessThan(originalHeight));
       expect(tester.getSize(cover(1)), coverSize);
 
-      final forward = find.byTooltip('向右浏览卷册');
-      await _tap(tester, forward);
-      final railScroll = tester.state<ScrollableState>(
-        find.descendant(of: rail, matching: find.byType(Scrollable)),
+      tester.view.physicalSize = const Size(820, 680);
+      await tester.pumpAndSettle();
+      final gridScroll = tester.state<ScrollableState>(
+        find.descendant(of: scroll, matching: find.byType(Scrollable)),
       );
-      expect(railScroll.position.pixels, greaterThan(0));
-      await _tap(tester, find.byTooltip('向左浏览卷册'));
-      expect(railScroll.position.pixels, 0);
+      await tester.drag(scroll, const Offset(0, -350));
+      await tester.pumpAndSettle();
+      expect(gridScroll.position.pixels, greaterThan(0));
+      await tester.drag(scroll, const Offset(0, 500));
+      await tester.pumpAndSettle();
+      expect(gridScroll.position.pixels, closeTo(0, .1));
+      tester.view.physicalSize = const Size(820, 1120);
+      await tester.pumpAndSettle();
 
       await _tap(tester, find.byTooltip('全部卷册'));
       await _tap(tester, find.byTooltip('下一组卷册'));
@@ -961,8 +992,8 @@ void main() {
           .map((box) => box.top)
           .toSet();
       expect(lineTops, hasLength(2));
-      expect(captionGap(11), closeTo(3, .1));
-      expect(captionGap(12), closeTo(3, .1));
+      expect(captionGap(11), closeTo(2, .1));
+      expect(captionGap(12), closeTo(2, .1));
       expect(
         tester.getTopLeft(position(12)).dy,
         lessThan(tester.getTopLeft(position(11)).dy),
@@ -975,7 +1006,7 @@ void main() {
         isTrue,
       );
       for (final number in [11, 12]) {
-        expect(captionGap(number), closeTo(3, .1));
+        expect(captionGap(number), closeTo(2, .1));
         expect(
           tester.getTopLeft(edition(number)).dy,
           greaterThanOrEqualTo(tester.getBottomLeft(position(number)).dy),
@@ -987,8 +1018,10 @@ void main() {
       }
       tester.platformDispatcher.clearTextScaleFactorTestValue();
       await tester.pumpAndSettle();
+      final adaptiveCoverSize = tester.getSize(cover(12));
       await choose(SeriesVolumeCaptionLayout.aligned);
-      expect(captionGap(12), greaterThan(8));
+      expect(captionGap(12), closeTo(2, .1));
+      expect(tester.getSize(cover(12)), adaptiveCoverSize);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();

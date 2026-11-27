@@ -1050,7 +1050,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             key: const ValueKey('reader-canvas-glass'),
             color: _readerWindowBackdropActive
                 ? _readerBackground.withValues(alpha: .40)
-                : _readerBackground,
+                : CNWindowGlassScope.color(context, _readerBackground),
             child: canvasContent,
           )
         : CNLiquidGlass(
@@ -5362,8 +5362,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               AppBar.preferredHeightFor(context, toolbar.preferredSize)
         : 0.0;
     final prefersGlass = liveGlass && CNLiquidGlassScope.isEnabled(context);
+    final windowGlass = CNWindowGlassScope.isEnabled(context);
     _setReaderWindowBackdrop(
-      _isNativeMacOS && prefersGlass && CNNativeGlass.systemAllowsGlass.value,
+      _isNativeMacOS &&
+          liveGlass &&
+          (prefersGlass || windowGlass) &&
+          CNNativeGlass.systemAllowsGlass.value,
     );
     // Continuous pages are built lazily; group regions by stable identity once
     // instead of matching every annotation against every page in the book.
@@ -5391,7 +5395,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       child: _readerMouseRegion(
         Scaffold(
           extendBodyBehindAppBar: true,
-          backgroundColor: prefersGlass && !phone
+          backgroundColor: (prefersGlass && !phone) || windowGlass
               ? Colors.transparent
               : background,
           appBar: _controlsVisible ? toolbar : null,

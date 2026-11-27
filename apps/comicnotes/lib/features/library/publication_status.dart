@@ -62,10 +62,16 @@ class PublicationStatusBadge extends StatelessWidget {
         : status.label;
     final color = switch (status) {
       PublicationStatus.unknown => palette.textSecondary,
-      PublicationStatus.ongoing =>
-        palette.dark ? const Color(0xFFC4AD84) : const Color(0xFF806845),
-      PublicationStatus.completed =>
-        palette.dark ? const Color(0xFF9CB8A9) : const Color(0xFF526B60),
+      PublicationStatus.ongoing => Color.lerp(
+        palette.textSecondary,
+        palette.warning,
+        .60,
+      )!,
+      PublicationStatus.completed => Color.lerp(
+        palette.textSecondary,
+        palette.success,
+        .42,
+      )!,
     };
     // Small cover labels need contrast even over fully black or white artwork.
     final foreground = onCover

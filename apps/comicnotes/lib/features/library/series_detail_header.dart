@@ -14,11 +14,14 @@ import 'edition_tags.dart';
 import 'library_card_hover.dart';
 import 'library_file_locations.dart';
 import 'library_macos_chrome.dart';
+import 'series_backdrop.dart';
 import 'series_cover.dart';
 import 'publication_status.dart';
 import 'series_resource_overview.dart';
 import 'series_volume_actions.dart';
 import 'volume_display_name.dart';
+
+enum SeriesDetailHeaderSection { all, posterInformation }
 
 class SeriesDetailHeader extends StatelessWidget {
   const SeriesDetailHeader({
@@ -37,7 +40,11 @@ class SeriesDetailHeader extends StatelessWidget {
     this.showPublicationStatusInTitle = true,
     this.iconOnlySecondaryActions = false,
     this.synopsis,
+    this.synopsisTags,
     this.readingContext,
+    this.readingEditionLabel,
+    this.layout = SeriesReadingLayout.vertical,
+    this.section = SeriesDetailHeaderSection.all,
   });
 
   static double actionHeight(BuildContext context) =>
@@ -60,7 +67,10 @@ class SeriesDetailHeader extends StatelessWidget {
   final Widget? metadataSummary;
   final bool showPublicationStatusInTitle;
   final bool iconOnlySecondaryActions;
-  final Widget? synopsis, readingContext;
+  final Widget? synopsis, synopsisTags, readingContext;
+  final String? readingEditionLabel;
+  final SeriesReadingLayout layout;
+  final SeriesDetailHeaderSection section;
 
   static ButtonStyle secondaryIconActionStyle(
     BuildContext context, {
@@ -121,6 +131,7 @@ class SeriesDetailHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
+    final horizontal = layout == SeriesReadingLayout.horizontal;
     final series = summary.series;
     final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
@@ -174,69 +185,194 @@ class SeriesDetailHeader extends StatelessWidget {
           if (onToggleWantToRead != null) _wantToReadAction(context),
           ?buildShelfMenu?.call(compactActions || iconOnlySecondaryActions),
         ];
-        return Column(
+        final actionButtons = [?readingAction, ...secondaryActions];
+        Widget positionLabel(TextStyle style) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: reading,
+          child: MouseRegion(
+            cursor: reading == null
+                ? MouseCursor.defer
+                : SystemMouseCursors.click,
+            child: Text(
+              position,
+              semanticsLabel: positionSemantics,
+              style: style,
+            ),
+          ),
+        );
+        final readingControls = Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onSecondaryTapUp: onContextMenu == null
-                  ? null
-                  : (details) => onContextMenu!(details.globalPosition),
-              onLongPressStart: onContextMenu == null
-                  ? null
-                  : (details) => onContextMenu!(details.globalPosition),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                spacing: CNSpace.xxs,
+            if (compactActions &&
+                constraints.maxWidth >=
+                    MediaQuery.textScalerOf(context).scale(260))
+              Row(
+                spacing: 8,
                 children: [
-                  Semantics(
-                    header: true,
-                    child: Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: series.title,
-                            style: CNTypography.display.copyWith(
-                              fontSize: () {
-                                final base =
-                                    headlineSize ?? (compact ? 27 : 34);
-                                final length = series.title.characters.length;
-                                if (length > 20) return base - 8;
-                                if (length > 14) return base - 5;
-                                return base;
-                              }(),
-                              height: 1.22,
-                              color: palette.textPrimary,
-                            ),
-                          ),
-                          if (summary.hasPublicationStatus &&
-                              showPublicationStatusInTitle) ...[
-                            const WidgetSpan(child: SizedBox(width: 8)),
-                            WidgetSpan(
-                              alignment: PlaceholderAlignment.middle,
-                              child: PublicationStatusBadge(
-                                status: series.publicationStatus,
-                                key: const ValueKey(
-                                  'series-publication-status-label',
-                                ),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                  if (originalTitle.isNotEmpty &&
-                      originalTitle != series.title.trim())
-                    Text(
-                      originalTitle,
-                      style: CNTypography.bodySecondary.copyWith(
+                  if (readingAction != null) Flexible(child: readingAction),
+                  ...secondaryActions,
+                ],
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: actionButtons,
+              ),
+            if (readingAction != null || readingContext != null) ...[
+              const SizedBox(height: CNSpace.xs),
+              Wrap(
+                spacing: CNSpace.sm,
+                runSpacing: CNSpace.xxs,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  if (readingAction != null)
+                    positionLabel(
+                      CNTypography.caption.copyWith(
                         color: palette.textSecondary,
                       ),
                     ),
+                  ?readingContext,
                 ],
               ),
+            ],
+          ],
+        );
+        final hasOriginalTitle =
+            originalTitle.isNotEmpty && originalTitle != series.title.trim();
+        final posterInformation =
+            section == SeriesDetailHeaderSection.posterInformation;
+        final originalTitleLabel = hasOriginalTitle && !horizontal
+            ? Text(
+                originalTitle,
+                style: CNTypography.bodySecondary.copyWith(
+                  color: palette.textSecondary,
+                  fontSize: posterInformation ? 16 : null,
+                ),
+              )
+            : null;
+        final title = Semantics(
+          header: true,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(
+                  text: series.title,
+                  style: CNTypography.display.copyWith(
+                    fontSize: () {
+                      final base = headlineSize ?? (compact ? 27 : 34);
+                      final length = series.title.characters.length;
+                      if (length > 20) return base - 8;
+                      if (length > 14) return base - 5;
+                      return base;
+                    }(),
+                    height: 1.22,
+                    color: palette.textPrimary,
+                  ),
+                ),
+                if (summary.hasPublicationStatus &&
+                    showPublicationStatusInTitle) ...[
+                  const WidgetSpan(child: SizedBox(width: 8)),
+                  WidgetSpan(
+                    alignment: PlaceholderAlignment.middle,
+                    child: PublicationStatusBadge(
+                      status: series.publicationStatus,
+                      key: const ValueKey('series-publication-status-label'),
+                    ),
+                  ),
+                ],
+              ],
             ),
+          ),
+        );
+        final titleBlock = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onSecondaryTapUp: onContextMenu == null
+              ? null
+              : (details) => onContextMenu!(details.globalPosition),
+          onLongPressStart: onContextMenu == null
+              ? null
+              : (details) => onContextMenu!(details.globalPosition),
+          child: posterInformation
+              ? Wrap(
+                  spacing: CNSpace.xs,
+                  runSpacing: CNSpace.xxs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [title, ?originalTitleLabel],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: CNSpace.xxs,
+                  children: [title, ?originalTitleLabel],
+                ),
+        );
+        if (posterInformation) {
+          return Column(
+            key: const ValueKey('series-poster-information'),
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: CNSpace.xs,
+            children: [titleBlock, ?metadataSummary, ?synopsisTags, ?synopsis],
+          );
+        }
+        final identity = horizontal && hasOriginalTitle
+            ? Tooltip(message: originalTitle, child: titleBlock)
+            : titleBlock;
+        if (horizontal) {
+          final progress = pageRange == null
+              ? null
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: CNSpace.xxs,
+                  children: [
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      spacing: CNSpace.sm,
+                      runSpacing: CNSpace.xxs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        positionLabel(
+                          CNTypography.bodySecondary.copyWith(
+                            color: palette.textPrimary,
+                          ),
+                        ),
+                        if (readingEditionLabel case final edition?)
+                          Text(
+                            edition,
+                            style: CNTypography.caption.copyWith(
+                              color: palette.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (pageCount > 0)
+                      CNProgressBar(
+                        value: current!.progressFraction,
+                        height: 4,
+                        semanticLabel: '当前卷阅读进度',
+                      ),
+                    if (readingContext case final contextLabel?)
+                      Align(
+                        alignment: AlignmentDirectional.centerEnd,
+                        child: contextLabel,
+                      ),
+                  ],
+                );
+          return _SeriesBannerHeader(
+            width: constraints.maxWidth,
+            identity: identity,
+            metadata: metadataSummary,
+            actions: actionButtons,
+            synopsis: synopsis,
+            tags: synopsisTags,
+            progress: progress,
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            identity,
             if (discovery case final model?
                 when !iconOnlySecondaryActions && summary.hasPublicationStatus)
               SeriesPublicationStatus(
@@ -257,52 +393,183 @@ class SeriesDetailHeader extends StatelessWidget {
               description,
               const SizedBox(height: 14),
             ],
-            if (compactActions &&
-                constraints.maxWidth >=
-                    MediaQuery.textScalerOf(context).scale(260))
-              Row(
-                spacing: 8,
-                children: [
-                  if (readingAction != null) Flexible(child: readingAction),
-                  ...secondaryActions,
-                ],
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [?readingAction, ...secondaryActions],
-              ),
-            if (readingAction != null || readingContext != null) ...[
-              const SizedBox(height: CNSpace.xs),
-              Wrap(
-                spacing: CNSpace.sm,
-                runSpacing: CNSpace.xxs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (readingAction != null)
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: reading,
-                      child: MouseRegion(
-                        cursor: SystemMouseCursors.click,
-                        child: Text(
-                          position,
-                          semanticsLabel: positionSemantics,
-                          style: CNTypography.caption.copyWith(
-                            color: palette.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ?readingContext,
-                ],
-              ),
-            ],
+            readingControls,
           ],
         );
       },
+    );
+  }
+}
+
+class _SeriesBannerHeader extends StatelessWidget {
+  const _SeriesBannerHeader({
+    required this.width,
+    required this.identity,
+    required this.metadata,
+    required this.actions,
+    required this.synopsis,
+    required this.tags,
+    required this.progress,
+  });
+
+  final double width;
+  final Widget identity;
+  final Widget? metadata, synopsis, tags, progress;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final information = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: CNSpace.md,
+      runSpacing: CNSpace.xxs,
+      children: [identity, ?metadata],
+    );
+    final buttons = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: scaler.scale(260)),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: CNSpace.xs,
+        runSpacing: CNSpace.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: actions,
+      ),
+    );
+    final description = synopsis;
+    final badges = tags;
+    final progressInfo = progress;
+    final overview = description == null && badges == null
+        ? null
+        : _SeriesBannerPanel(
+            key: const ValueKey('series-banner-overview'),
+            child: LayoutBuilder(
+              builder: (context, constraints) =>
+                  description != null &&
+                      badges != null &&
+                      constraints.maxWidth >= scaler.scale(780)
+                  ? Row(
+                      spacing: CNSpace.md,
+                      children: [
+                        Expanded(child: description),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth * .28,
+                          ),
+                          child: badges,
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: CNSpace.xs,
+                      children: [?description, ?badges],
+                    ),
+            ),
+          );
+    final position = progressInfo == null
+        ? null
+        : _SeriesBannerPanel(
+            key: const ValueKey('series-banner-progress'),
+            child: progressInfo,
+          );
+    final positionWidth = (width * .24).clamp(
+      scaler.scale(240),
+      scaler.scale(380),
+    );
+    final pairDetails =
+        overview != null &&
+        position != null &&
+        width - positionWidth - CNSpace.sm >= scaler.scale(460);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      spacing: CNSpace.xxs,
+      children: [
+        Container(
+          key: const ValueKey('series-desktop-banner-footer'),
+          constraints: const BoxConstraints(
+            minHeight: SeriesBackdrop.desktopArtworkTail,
+          ),
+          alignment: AlignmentDirectional.bottomStart,
+          padding: const EdgeInsets.fromLTRB(
+            CNSpace.md,
+            CNSpace.xs,
+            CNSpace.md,
+            CNSpace.xs,
+          ),
+          child: actions.isEmpty
+              ? information
+              : width >= scaler.scale(700)
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  spacing: CNSpace.lg,
+                  children: [
+                    Expanded(child: information),
+                    buttons,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: CNSpace.xs,
+                  children: [
+                    information,
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: buttons,
+                    ),
+                  ],
+                ),
+        ),
+        if (pairDetails)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: CNSpace.sm,
+            children: [
+              Expanded(child: overview),
+              SizedBox(width: positionWidth, child: position),
+            ],
+          )
+        else if (overview != null || position != null)
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: CNSpace.sm,
+            children: [
+              ?overview,
+              if (position != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: scaler.scale(460)),
+                    child: position,
+                  ),
+                ),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+class _SeriesBannerPanel extends StatelessWidget {
+  const _SeriesBannerPanel({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    return Container(
+      constraints: const BoxConstraints(minHeight: 64),
+      padding: const EdgeInsets.symmetric(horizontal: CNSpace.md, vertical: 8),
+      decoration: BoxDecoration(
+        color: Color.alphaBlend(
+          palette.accent.withValues(alpha: palette.dark ? .06 : .025),
+          palette.surfaceElevated,
+        ),
+        border: Border.all(color: palette.separator.withValues(alpha: .65)),
+        borderRadius: CNRadius.control,
+      ),
+      child: child,
     );
   }
 }
@@ -617,25 +884,91 @@ class SeriesSynopsis extends StatefulWidget {
     required this.description,
     this.previewLines = 3,
     this.showTitle = true,
+    this.compactPreview = false,
   });
 
   final String description;
   final int previewLines;
   final bool showTitle;
+  final bool compactPreview;
 
   @override
   State<SeriesSynopsis> createState() => _SeriesSynopsisState();
 }
 
 class _SeriesSynopsisState extends State<SeriesSynopsis> {
+  static const _inlineToggleSize = Size(30, 20);
   bool _expanded = false;
+
+  ({String text, Rect button}) _compactSynopsis(
+    TextPainter painter,
+    double width,
+  ) {
+    final style = painter.text!.style!;
+    final fontSize = style.fontSize!;
+    final size =
+        _inlineToggleSize * (painter.textScaler.scale(fontSize) / fontSize);
+    // Measure the button as part of the paragraph and render it beside the
+    // selectable text so it can receive focus independently.
+    void layoutWithButton(String text) {
+      painter.text = TextSpan(
+        style: style,
+        text: text,
+        children: const [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: SizedBox.shrink(),
+          ),
+        ],
+      );
+      painter
+        ..setPlaceholderDimensions([
+          PlaceholderDimensions(
+            size: size,
+            alignment: PlaceholderAlignment.middle,
+          ),
+        ])
+        ..layout(maxWidth: width);
+    }
+
+    var text = widget.description;
+    if (_expanded) {
+      painter.maxLines = null;
+    } else {
+      final line = painter.computeLineMetrics().last;
+      final position = painter.getPositionForOffset(
+        Offset(line.left + line.width / 2, line.baseline - line.ascent / 2),
+      );
+      final end = painter.getLineBoundary(position).end;
+      final prefix = text.substring(0, end).trimRight().characters;
+      var low = 0;
+      var high = prefix.length;
+      while (low < high) {
+        final middle = (low + high + 1) ~/ 2;
+        layoutWithButton(prefix.take(middle).toString().trimRight());
+        if (painter.didExceedMaxLines) {
+          high = middle - 1;
+        } else {
+          low = middle;
+        }
+      }
+      text = prefix.take(low).toString().trimRight();
+    }
+    layoutWithButton(text);
+    return (
+      text: text,
+      button: painter.inlinePlaceholderBoxes!.single.toRect(),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final style = CNTypography.bodySecondary.copyWith(
       height: 1.5,
-      color: palette.textSecondary,
+      color: widget.compactPreview
+          ? palette.textPrimary
+          : palette.textSecondary,
     );
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -650,52 +983,73 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
           maxLines: widget.previewLines,
         )..layout(maxWidth: constraints.maxWidth);
         final canExpand = painter.didExceedMaxLines;
+        final compact = widget.compactPreview && canExpand
+            ? _compactSynopsis(painter, constraints.maxWidth)
+            : null;
         painter.dispose();
         final toggleTooltip = _expanded ? '收起简介' : '展开简介';
         final touch = CNTheme.usesTouchLayout(context);
-        Widget togglePill() => Tooltip(
+        final toggleMark = Container(
+          constraints: BoxConstraints(
+            minWidth: touch ? 36 : 26,
+            minHeight: touch ? 28 : 20,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: palette.surfaceElevated.withValues(alpha: .88),
+            borderRadius: CNRadius.pill,
+            border: Border.all(
+              color: palette.separator.withValues(alpha: .6),
+              width: .5,
+            ),
+          ),
+          child: Icon(
+            _expanded ? CupertinoIcons.chevron_up : CupertinoIcons.ellipsis,
+            size: _expanded ? 12 : 14,
+            color: palette.textSecondary,
+          ),
+        );
+        final togglePill = Tooltip(
           message: toggleTooltip,
+          excludeFromSemantics: true,
           child: Semantics(
             button: true,
             label: toggleTooltip,
             child: InkWell(
               onTap: () => setState(() => _expanded = !_expanded),
               borderRadius: CNRadius.pill,
-              child: Container(
-                constraints: BoxConstraints(
-                  minWidth: touch ? 36 : 26,
-                  minHeight: touch ? 28 : 20,
-                ),
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: palette.surfaceElevated.withValues(alpha: .88),
-                  borderRadius: CNRadius.pill,
-                  border: Border.all(
-                    color: palette.separator.withValues(alpha: .6),
-                    width: .5,
-                  ),
-                ),
-                child: Icon(
-                  _expanded
-                      ? CupertinoIcons.chevron_up
-                      : CupertinoIcons.ellipsis,
-                  size: _expanded ? 12 : 14,
-                  color: palette.textSecondary,
-                ),
-              ),
+              child: toggleMark,
             ),
           ),
         );
 
-        final textBlock = SelectionArea(
-          child: Text(
-            widget.description,
-            maxLines: _expanded ? null : widget.previewLines,
-            overflow: _expanded ? null : TextOverflow.fade,
-            softWrap: true,
-            style: style,
-          ),
+        final text = Text(
+          compact?.text ?? widget.description,
+          maxLines: _expanded ? null : widget.previewLines,
+          overflow: _expanded ? null : TextOverflow.fade,
+          style: style,
         );
+        final textBlock = SelectionArea(child: text);
+        if (compact != null) {
+          return Stack(
+            children: [
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: constraints.maxWidth,
+                  minHeight: compact.button.bottom,
+                ),
+                child: textBlock,
+              ),
+              Positioned.fromRect(
+                rect: compact.button,
+                child: Padding(
+                  padding: const EdgeInsetsDirectional.only(start: 4),
+                  child: togglePill,
+                ),
+              ),
+            ],
+          );
+        }
         if (!widget.showTitle && !canExpand) return textBlock;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -712,7 +1066,7 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
               ),
               const SizedBox(height: 2),
             ],
-            if (canExpand)
+            if (canExpand && !widget.compactPreview)
               GestureDetector(
                 behavior: HitTestBehavior.translucent,
                 onTap: () => setState(() => _expanded = !_expanded),
@@ -737,7 +1091,7 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
                               stops: const [0, .45, 1],
                             ),
                           ),
-                          child: togglePill(),
+                          child: togglePill,
                         ),
                       ),
                   ],
@@ -745,12 +1099,12 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
               )
             else
               textBlock,
-            if (canExpand && _expanded)
+            if (canExpand && _expanded && !widget.compactPreview)
               Padding(
                 padding: const EdgeInsets.only(top: 6),
                 child: Align(
                   alignment: AlignmentDirectional.centerEnd,
-                  child: togglePill(),
+                  child: togglePill,
                 ),
               ),
           ],

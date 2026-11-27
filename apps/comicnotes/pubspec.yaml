@@ -72,6 +72,8 @@ flutter:
     - assets/reader/WAIFU2X-NOTICE.txt
     - assets/cloud_providers/README.md
     - assets/series_links/README.md
+    - assets/series_artwork/chinese_character_variants.tsv
+    - assets/series_artwork/NOTICE.txt
     - assets/cloud_providers/115.png
     - assets/cloud_providers/baidu.png
     - assets/cloud_providers/nutstore.png

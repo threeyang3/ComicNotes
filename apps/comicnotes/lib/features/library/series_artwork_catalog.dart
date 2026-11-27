@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'series_artwork_title_variants.dart';
+
 enum SeriesArtworkProvider {
   kitsu('Kitsu'),
   anilist('AniList');
@@ -37,6 +39,12 @@ final class SeriesArtworkCandidate {
   final int? height;
   String get provider => source.label;
 }
+
+typedef SeriesArtworkSearchResult = ({
+  List<SeriesArtworkCandidate> candidates,
+  bool foundManga,
+  Map<SeriesArtworkProvider, SeriesArtworkException> failedSources,
+});
 
 enum SeriesArtworkErrorKind {
   cancelled,
@@ -124,6 +132,7 @@ final class SeriesArtworkCatalog {
   static const maxThumbnailBytes = 2 * 1024 * 1024;
   static const maxImageBytes = 8 * 1024 * 1024;
   static const maxQueryLength = 200;
+  static const _maxSearchTitles = 5;
   static const _maxRedirects = 3;
   static const _maxConcurrentRequests = 3;
 
@@ -144,19 +153,114 @@ final class SeriesArtworkCatalog {
     _checkOpen();
     cancel();
     final generation = _generation;
-    final normalized = query.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final normalized = _normalizeQuery(query);
     if (normalized.isEmpty) return const [];
-    if (normalized.length > maxQueryLength ||
-        RegExp(r'[\x00-\x1f\x7f]').hasMatch(normalized)) {
+    _validateQuery(normalized);
+    return (await _lookup(normalized, provider, generation)).candidates;
+  }
+
+  /// Tries the entered title before other spellings. Each attempt uses the
+  /// available sources in order, stopping as soon as there are selectable images.
+  Future<SeriesArtworkSearchResult> searchWithFallback(
+    String query, {
+    SeriesArtworkProvider? provider,
+    List<String> aliases = const [],
+  }) async {
+    _checkOpen();
+    cancel();
+    final generation = _generation;
+    final normalized = _normalizeQuery(query);
+    _validateQuery(normalized);
+    final providers = provider == null
+        ? SeriesArtworkProvider.values
+        : [provider];
+    final failedSources = <SeriesArtworkProvider, SeriesArtworkException>{};
+    var foundManga = false;
+    var candidates = const <SeriesArtworkCandidate>[];
+
+    if (normalized.isNotEmpty) {
+      await for (final title in _searchTitles(normalized, aliases)) {
+        for (final source in providers) {
+          _checkGeneration(generation);
+          if (failedSources.containsKey(source)) continue;
+          try {
+            final lookup = await _lookup(title, source, generation);
+            foundManga = foundManga || lookup.foundManga;
+            candidates = lookup.candidates;
+            if (candidates.isNotEmpty) break;
+          } on SeriesArtworkException catch (error) {
+            _checkGeneration(generation);
+            failedSources[source] = error;
+          }
+        }
+        if (candidates.isNotEmpty || failedSources.length == providers.length) {
+          break;
+        }
+      }
+    }
+    return (
+      candidates: candidates,
+      foundManga: foundManga,
+      failedSources:
+          Map<SeriesArtworkProvider, SeriesArtworkException>.unmodifiable(
+            failedSources,
+          ),
+    );
+  }
+
+  static String _normalizeQuery(String query) =>
+      query.replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  static bool _validQuery(String title) =>
+      title.length <= maxQueryLength &&
+      !RegExp(r'[\x00-\x1f\x7f]').hasMatch(title);
+
+  static void _validateQuery(String title) {
+    if (!_validQuery(title)) {
       throw const SeriesArtworkException(
         kind: SeriesArtworkErrorKind.invalidQuery,
         message: '请输入不超过 200 个字符的作品名称',
       );
     }
+  }
+
+  static Stream<String> _searchTitles(
+    String title,
+    List<String> aliases,
+  ) async* {
+    yield title;
+    final localNames = aliases
+        .map(_normalizeQuery)
+        .where(
+          (alias) => alias.isNotEmpty && alias != title && _validQuery(alias),
+        );
+    final preferredName = localNames.firstOrNull;
+    final seen = {title, ?preferredName};
+    if (preferredName != null) yield preferredName;
+
+    final remaining = <String>[
+      ...await seriesArtworkTitleVariants(title),
+      ...localNames.take(_maxSearchTitles),
+    ];
+    for (final alternate in remaining) {
+      if (_validQuery(alternate) && seen.add(alternate)) yield alternate;
+      if (seen.length == _maxSearchTitles) break;
+    }
+  }
+
+  void _checkGeneration(int generation) {
+    if (_disposed || generation != _generation) throw _cancelled;
+  }
+
+  Future<({List<SeriesArtworkCandidate> candidates, bool foundManga})> _lookup(
+    String title,
+    SeriesArtworkProvider provider,
+    int generation,
+  ) async {
     final bytes = switch (provider) {
       SeriesArtworkProvider.kitsu => await _read(
         Uri.https('kitsu.app', '/api/edge/manga', {
-          'filter[text]': normalized,
+          'filter[text]': title,
           'page[limit]': '$maxCandidates',
           'fields[manga]': 'slug,canonicalTitle,titles,subtype,coverImage',
         }),
@@ -176,12 +280,12 @@ final class SeriesArtworkCatalog {
         postBody: utf8.encode(
           jsonEncode({
             'query': _aniListQuery,
-            'variables': {'search': normalized, 'limit': maxCandidates},
+            'variables': {'search': title, 'limit': maxCandidates},
           }),
         ),
       ),
     };
-    if (_disposed || generation != _generation) throw _cancelled;
+    _checkGeneration(generation);
     try {
       final decoded = jsonDecode(utf8.decode(bytes));
       final items = _searchItems(decoded, provider);
@@ -197,7 +301,10 @@ final class SeriesArtworkCatalog {
           candidates.add(candidate);
         }
       }
-      return List.unmodifiable(candidates);
+      return (
+        candidates: List<SeriesArtworkCandidate>.unmodifiable(candidates),
+        foundManga: items.any((item) => item is Map<String, dynamic>),
+      );
     } on FormatException {
       throw _invalid('${provider.label} 返回的作品资料无法读取');
     }

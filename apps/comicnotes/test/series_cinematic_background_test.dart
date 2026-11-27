@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/covers/cover_cache.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_background_selection.dart';
@@ -18,6 +19,198 @@ import 'package:image/image.dart' as img;
 const _boundaryKey = ValueKey('cinematic-background-capture');
 
 void main() {
+  testWidgets('fixed portrait fills the column above its reading controls', (
+    tester,
+  ) async {
+    _viewport(tester, 1);
+    final directory = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-fixed-poster-'),
+    ))!;
+    addTearDown(() async {
+      await _unmount(tester);
+      await directory.delete(recursive: true);
+    });
+    final file = (await tester.runAsync(
+      () => File('${directory.path}/cover.png').writeAsBytes(_artworkBytes()),
+    ))!;
+    const controls = ValueKey('fixed-poster-controls');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 310,
+            height: 820,
+            child: SeriesPosterColumn(
+              summary: _summary(cover: file.uri),
+              controls: const SizedBox(key: controls, height: 135),
+            ),
+          ),
+        ),
+      ),
+    );
+    await _waitForImages(tester, count: 1);
+
+    final artwork = _foreground();
+    final mask = find.byKey(const ValueKey('series-poster-artwork-feather'));
+    expect(tester.getSize(artwork), const Size(310, 685));
+    expect(tester.getRect(mask), tester.getRect(artwork));
+    expect(tester.getSize(find.byKey(controls)), const Size(310, 135));
+    expect(
+      tester.getTopLeft(find.byKey(controls)).dy,
+      tester.getBottomLeft(mask).dy,
+    );
+    final image = _image(tester, artwork);
+    expect(image.fit, BoxFit.cover);
+    expect(image.alignment, Alignment.topCenter);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final dark in [false, true]) {
+    testWidgets('blurred cover tints the viewport under the poster ($dark)', (
+      tester,
+    ) async {
+      _viewport(tester, 1);
+      final directory = (await tester.runAsync(
+        () => Directory.systemTemp.createTemp('manjian-blurred-cover-'),
+      ))!;
+      addTearDown(() async {
+        await _unmount(tester);
+        await directory.delete(recursive: true);
+      });
+      final file = (await tester.runAsync(
+        () => File('${directory.path}/cover.png').writeAsBytes(_artworkBytes()),
+      ))!;
+      await tester.pumpWidget(
+        _host(
+          _summary(cover: file.uri),
+          dark: dark,
+          posterLayout: true,
+          backgroundSelection: const SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.blurredCover,
+          ),
+        ),
+      );
+      await _waitForImages(tester);
+
+      final blur = find.byKey(
+        const ValueKey('series-blurred-cover-background'),
+      );
+      expect(blur, findsOneWidget);
+      expect(find.byType(ImageFiltered), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.byKey(const ValueKey('series-poster-ambient-glow')),
+        findsNothing,
+      );
+      expect(_image(tester, blur).image!.width, lessThanOrEqualTo(128));
+      expect(_image(tester, _foreground()).fit, BoxFit.contain);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(_boundaryKey),
+      );
+      expect(tester.getSize(blur), boundary.size);
+      final canvas = CNPalette.of(tester.element(blur)).canvas;
+      await tester.runAsync(() async {
+        final picture = await boundary.toImage();
+        try {
+          final bytes = (await picture.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!.buffer.asUint8List();
+          int distance(double x, double y) => _pixelDistance(
+            bytes,
+            picture.width,
+            (picture.width * x).floor(),
+            (picture.height * y).floor(),
+            canvas,
+          );
+          expect(distance(.2, .5), greaterThan(distance(.8, .5)));
+          expect(distance(.2, .88), greaterThan(12));
+        } finally {
+          picture.dispose();
+        }
+      });
+
+      await tester.pumpWidget(
+        _host(
+          _summary(cover: file.uri),
+          dark: dark,
+          posterLayout: true,
+          windowGlass: true,
+          backgroundSelection: const SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.blurredCover,
+          ),
+        ),
+      );
+      await _waitForImages(tester);
+      await tester.runAsync(() async {
+        final picture = await boundary.toImage();
+        try {
+          final bytes = (await picture.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!.buffer.asUint8List();
+          final x = (picture.width * .92).floor();
+          final y = (picture.height * .88).floor();
+          final alpha = bytes[(y * picture.width + x) * 4 + 3];
+          // The artwork and washes must leave the native glass visible.
+          expect(alpha, inInclusiveRange(80, 125));
+        } finally {
+          picture.dispose();
+        }
+      });
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('blurred backdrop never opens a book to fetch its cover', (
+    tester,
+  ) async {
+    final directory = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('manjian-blurred-cover-miss-'),
+    ))!;
+    var opens = 0;
+    final covers = CoverCache(
+      directory: directory.path,
+      openDocument: (_) async {
+        opens++;
+        throw StateError('The backdrop must stay cache-only');
+      },
+    );
+    addTearDown(() async {
+      await _unmount(tester);
+      await covers.dispose();
+      await directory.delete(recursive: true);
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SeriesReadingBackdrop(
+          summary: _summary(),
+          covers: covers,
+          backgroundSelection: const SeriesBackgroundSelection(
+            mode: SeriesBackgroundMode.blurredCover,
+          ),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    expect(
+      tester.widget<ComicCover>(find.byType(ComicCover)).cachedOnly,
+      isTrue,
+    );
+    await tester.runAsync(() async {
+      for (var frame = 0; frame < 3; frame++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(opens, 0);
+    expect(find.byType(RawImage), findsNothing);
+    expect(
+      find.byKey(const ValueKey('series-blurred-cover-background')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   for (final dark in [false, true]) {
     for (final ratio in [1.0, 2.0]) {
       testWidgets(
@@ -527,6 +720,7 @@ void main() {
     for (final mode in [
       SeriesBackgroundMode.automatic,
       SeriesBackgroundMode.gradient,
+      SeriesBackgroundMode.blurredCover,
     ]) {
       await tester.pumpWidget(
         _host(
@@ -796,6 +990,8 @@ void _viewport(WidgetTester tester, double ratio) {
 Widget _host(
   SeriesSummary summary, {
   bool dark = false,
+  bool posterLayout = false,
+  bool windowGlass = false,
   CoverCache? covers,
   bool cachedOnly = false,
   Uri? backgroundUri,
@@ -805,6 +1001,8 @@ Widget _host(
   theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
     platform: TargetPlatform.macOS,
   ),
+  builder: (_, child) =>
+      CNWindowGlassScope(enabled: windowGlass, child: child!),
   home: Scaffold(
     body: RepaintBoundary(
       key: _boundaryKey,
@@ -815,6 +1013,7 @@ Widget _host(
         backgroundUri: backgroundUri,
         backgroundSelection: backgroundSelection,
         backgroundBytes: backgroundBytes,
+        posterLayout: posterLayout,
         child: SingleChildScrollView(
           child: SeriesCinematicHero(
             summary: summary,

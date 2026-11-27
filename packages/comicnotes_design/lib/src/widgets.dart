@@ -25,7 +25,11 @@ class CNSidebar extends StatelessWidget {
         child: CNLiquidGlass(
           radius: radius,
           fallbackDecoration: BoxDecoration(
-            color: CNPalette.of(context).sidebar,
+            color: CNWindowGlassScope.color(
+              context,
+              CNPalette.of(context).sidebar,
+              opacity: .24,
+            ),
             borderRadius: borderRadius,
           ),
           // The navigation scrolls in front of one backdrop over the canvas.

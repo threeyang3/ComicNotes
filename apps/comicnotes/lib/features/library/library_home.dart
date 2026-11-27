@@ -74,7 +74,10 @@ class LibraryHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox.expand(
     child: ColoredBox(
-      color: libraryHomeCanvas(CNPalette.of(context)),
+      color: CNWindowGlassScope.color(
+        context,
+        libraryHomeCanvas(CNPalette.of(context)),
+      ),
       child: FocusTraversalGroup(
         child: LayoutBuilder(
           builder: (context, constraints) => _home(
