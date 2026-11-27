@@ -16,8 +16,10 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     this._offsets,
     this._records,
     this._coverRecord,
-    this.rightToLeft,
-  ) {
+    this.rightToLeft, {
+    this.contentMd5,
+    List<DocumentPage>? registeredPageMap,
+  }) : _registeredPageMap = registeredPageMap {
     pages = List.unmodifiable(
       List.generate(_records.length, (index) {
         final record = _records[index];
@@ -42,9 +44,14 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
   final DocumentId id;
   @override
   final String fingerprint;
+
+  /// MD5 of all source bytes when requested through [openSource].
+  final String? contentMd5;
+  int get contentLength => _offsets.last;
   final List<int> _offsets;
   final List<int> _records;
   final int? _coverRecord;
+  final List<DocumentPage>? _registeredPageMap;
   @override
   final bool rightToLeft;
   @override
@@ -56,11 +63,13 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
+    bool computeContentMd5 = false,
   }) => _open(
     source,
     id: id,
     pageMap: pageMap,
     expectedFingerprint: expectedFingerprint,
+    computeContentMd5: computeContentMd5,
   );
 
   /// Indexes a supported image MOBI and fetches image records on demand.
@@ -73,17 +82,52 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     CancellationToken? cancellation,
   }) => _open(source, id: id, sparse: true, cancellation: cancellation);
 
+  /// Opens an indexed reading session against a source whose exact bytes the
+  /// caller has independently verified against the registered file.
+  ///
+  /// Only the index and requested images are read. The caller must pin the
+  /// verified version for all later reads on [source].
+  static Future<MobiComicDocument> openVerifiedRanges(
+    RandomAccessDataSource source, {
+    required DocumentId id,
+    required String registeredFingerprint,
+    required List<DocumentPage> pageMap,
+    CancellationToken? cancellation,
+  }) => _open(
+    source,
+    id: id,
+    pageMap: pageMap,
+    registeredFingerprint: registeredFingerprint,
+    cancellation: cancellation,
+  );
+
+  static final _fullFingerprint = RegExp(r'mobi-sha256:[0-9a-f]{64}');
+
   static Future<MobiComicDocument> _open(
     RandomAccessDataSource source, {
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
+    bool computeContentMd5 = false,
     bool sparse = false,
+    String? registeredFingerprint,
     CancellationToken? cancellation,
   }) async {
     try {
       cancellation?.throwIfCancelled();
-      final length = await source.length();
+      final List<DocumentPage>? registeredPageMap;
+      if (registeredFingerprint != null) {
+        if (_fullFingerprint.matchAsPrefix(registeredFingerprint)?.end !=
+            registeredFingerprint.length) {
+          throw const ComicDocumentException('MOBI 缺少已验证的文件指纹。');
+        }
+        if (pageMap.isEmpty) throw _pageMapMismatch();
+        registeredPageMap = List.unmodifiable(pageMap);
+      } else {
+        registeredPageMap = null;
+      }
+      final sourceLength = source.length();
+      final length = await (cancellation?.wait(sourceLength) ?? sourceLength);
       Future<Uint8List> read(int offset, int count) =>
           _read(source, offset, count, cancellation: cancellation);
       final header = await read(0, 78);
@@ -184,7 +228,10 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         }
       }
       final String fingerprint;
-      if (sparse) {
+      String? contentMd5;
+      if (registeredFingerprint != null) {
+        fingerprint = registeredFingerprint;
+      } else if (sparse) {
         final index = Stream<List<int>>.fromIterable([
           utf8.encode('$length:'),
           header,
@@ -194,8 +241,13 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         ]);
         fingerprint = 'mobi-index-v1:${await sha256.bind(index).first}';
       } else {
-        fingerprint =
-            'mobi-sha256:${await sha256.bind(_chunks(source, length)).first}';
+        final hashes = await _hashSource(
+          source,
+          length,
+          computeMd5: computeContentMd5,
+        );
+        fingerprint = 'mobi-sha256:${hashes.sha256}';
+        contentMd5 = hashes.md5;
       }
       cancellation?.throwIfCancelled();
       if (expectedFingerprint != null && expectedFingerprint != fingerprint)
@@ -209,37 +261,54 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
         cover,
         body.attributes['dir'] == 'rtl' ||
             dom.documentElement?.attributes['dir'] == 'rtl',
+        contentMd5: contentMd5,
+        registeredPageMap: registeredPageMap,
       );
       // This version uses deterministic document/page identities. Refuse an
       // incompatible persisted mapping instead of silently moving annotations.
-      if (pageMap.isNotEmpty &&
+      if (registeredPageMap != null) {
+        if (registeredPageMap.length != book.pageCount)
+          throw _pageMapMismatch();
+        for (final (index, page) in registeredPageMap.indexed) {
+          if (page.pageIndex != index || page.id != book.pageAt(index).id) {
+            throw _pageMapMismatch();
+          }
+        }
+      } else if (pageMap.isNotEmpty &&
           (pageMap.length != book.pageCount ||
               pageMap.any(
                 (p) =>
+                    p.pageIndex < 0 ||
                     p.pageIndex >= book.pageCount ||
                     p.id != book.pageAt(p.pageIndex).id,
               ))) {
-        throw const ComicDocumentException('MOBI 页映射不一致，原有笔记已保留。');
+        throw _pageMapMismatch();
       }
       return book;
     } catch (error) {
-      await source.close();
+      try {
+        await source.close();
+      } catch (_) {
+        // Preserve the error that prevented the document from opening.
+      }
       if (error is ComicDocumentException || error is SourceException) rethrow;
       throw const ComicDocumentException('无法解析 MOBI，文件可能损坏或不受支持。');
     }
   }
 
   @override
-  List<DocumentPage> get documentPages => [
-    for (final page in pages)
-      DocumentPage(
-        id: page.id,
-        pageIndex: page.index,
-        sourceName: page.name,
-        locator: page.locator,
-        fingerprint: fingerprint,
-      ),
-  ];
+  List<DocumentPage> get documentPages =>
+      _registeredPageMap ??
+      [
+        for (final page in pages)
+          DocumentPage(
+            id: page.id,
+            pageIndex: page.index,
+            sourceName: page.name,
+            locator: page.locator,
+            fingerprint: fingerprint,
+          ),
+      ];
   Future<Uint8List> _image(int record) async {
     if (_closed) throw StateError('MOBI is closed');
     final bytes = await _read(
@@ -277,6 +346,8 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
 
   static ComicDocumentException _invalid() =>
       const ComicDocumentException('MOBI 结构无效或不完整。');
+  static ComicDocumentException _pageMapMismatch() =>
+      const ComicDocumentException('MOBI 页映射不一致，原有笔记已保留。');
   static int _u16(Uint8List b, int p) => ByteData.sublistView(b).getUint16(p);
   static int _u32(Uint8List b, int p) => ByteData.sublistView(b).getUint32(p);
   static Future<Uint8List> _read(
@@ -291,18 +362,38 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     return bytes;
   }
 
-  static Stream<List<int>> _chunks(
+  static Future<({String sha256, String? md5})> _hashSource(
     RandomAccessDataSource source,
-    int length,
-  ) async* {
+    int length, {
+    required bool computeMd5,
+  }) async {
+    late Digest shaDigest;
+    Digest? md5Digest;
+    final shaSink = sha256.startChunkedConversion(
+      ChunkedConversionSink.withCallback(
+        (digests) => shaDigest = digests.single,
+      ),
+    );
+    final md5Sink = computeMd5
+        ? md5.startChunkedConversion(
+            ChunkedConversionSink.withCallback(
+              (digests) => md5Digest = digests.single,
+            ),
+          )
+        : null;
     for (var offset = 0; offset < length; offset += 1024 * 1024) {
       final remaining = length - offset;
-      yield await _read(
+      final bytes = await _read(
         source,
         offset,
         remaining < 1024 * 1024 ? remaining : 1024 * 1024,
       );
+      shaSink.add(bytes);
+      md5Sink?.add(bytes);
     }
+    shaSink.close();
+    md5Sink?.close();
+    return (sha256: shaDigest.toString(), md5: md5Digest?.toString());
   }
 
   static Uint8List _stripExtras(Uint8List bytes, int flags) {

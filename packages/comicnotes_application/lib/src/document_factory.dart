@@ -14,6 +14,20 @@ abstract interface class DocumentFactory {
   });
 }
 
+/// Allows a reader to open a registered remote MOBI by range when the factory
+/// can verify that the remote version matches its saved whole-file identity.
+abstract interface class RemoteMobiReadingFactory {
+  /// Takes ownership of [source], just like [DocumentFactory.open].
+  Future<ComicDocument> openRemoteMobiForReading({
+    required Document document,
+    required RandomAccessDataSource source,
+    required List<DocumentPage> pageMap,
+    required StorageSource storage,
+    required Future<String?> Function()? readInitialRevision,
+    CancellationToken? cancellation,
+  });
+}
+
 abstract interface class DocumentInspector {
   /// Ownership transfers on invocation, as with DocumentFactory.open.
   Future<ComicDocument> inspect({
