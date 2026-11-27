@@ -67,6 +67,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'library_home_activity.dart';
 import 'media_library_screen.dart';
 import 'media_library_snapshot.dart';
 import 'media_library_view_state.dart';
@@ -2324,6 +2325,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? null
               : LibraryWindowToolbar(
                   title: pageTitle,
+                  quietDestinations: _filter == '主页',
                   countLabel: mediaCount != null
                       ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
                       : browsePage
@@ -2550,6 +2552,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: wantToRead,
                         covers: _covers,
+                        activitySummary: LibraryHomeActivity(
+                          statistics: _readingStatistics,
+                          catalog: _catalog,
+                          annotations: widget.annotationStore,
+                          privacy: widget.privacy,
+                          annotationChanges: _seriesNotesRevision,
+                          onShowStatistics: () => _selectSection('阅读统计'),
+                          onShowNotes: () => _selectSection('笔记'),
+                          onOpenNote: _openSearchNote,
+                        ),
                         onRead: _openEntry,
                         onShowSeries: _showSeries,
                         onToggleWantToRead: (summary) =>

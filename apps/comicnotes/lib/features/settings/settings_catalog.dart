@@ -258,7 +258,7 @@ final settingsSections = <SettingsSection>[
       '主页显示漫画名称',
       'textformat',
       SettingsControl.toggle,
-      detail: '控制主页封面书架的作品名。续读主卡和紧凑列表始终显示作品名。',
+      detail: '控制其他封面布局的作品名。桌面封面书架和紧凑列表始终显示作品名。',
     ),
     SettingsItem(
       'homeProgressStyle',
@@ -266,7 +266,7 @@ final settingsSections = <SettingsSection>[
       'chart.bar',
       SettingsControl.choice,
       options: {'bar': '进度条与页码', 'percentage': '百分比'},
-      detail: '适用于所有主页布局。',
+      detail: '桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。',
     ),
     SettingsItem(
       'showPublicationStatusOnCovers',

@@ -61,7 +61,7 @@ const _description =
     '年轻的邮差和守灯人穿过四季，在陌生的小城里收集关于故乡的故事。\n\n'
     '每一次停留，都是一次新的相遇。';
 const _captureSize = Size(1400, 1000);
-const _homeCaptureSize = Size(1400, 1210);
+const _homeCaptureSize = Size(1400, 800);
 const _fontFamily = '.AppleSystemUIFont';
 
 void main() {
@@ -114,11 +114,16 @@ void main() {
       expect(changes, [true]);
       expect(fixture.preferences.value.liquidGlass, isFalse);
       expect(windowGlass(home), isTrue);
-      expect(pageFillAlpha(home), 0);
+      expect(pageFillAlpha(home), closeTo(.94, .001));
       expect(
         Theme.of(tester.element(home)).scaffoldBackgroundColor,
         Colors.transparent,
       );
+      fixture.preferences.setTheme(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(pageFillAlpha(home), closeTo(.90, .001));
+      fixture.preferences.setTheme(ThemeMode.light);
+      await tester.pumpAndSettle();
 
       await tapLibraryDestination(tester, '媒体库');
       await tester.pumpAndSettle();
@@ -1259,24 +1264,139 @@ void main() {
         );
         expect(find.byType(LibraryHome), findsOneWidget);
         expect(find.byType(MediaLibraryScreen), findsNothing);
+        fixture.preferences
+          ..setShowHomeComicTitles(false)
+          ..setHomeProgressStyle(HomeProgressStyle.percentage);
+        final now = DateTime.now();
+        fixture.readingStatistics.save(
+          ReadingTimeSession(
+            id: 'home-preview-current-week',
+            localDay: readingLocalDay(now),
+            target: const ReadingActivityTarget(
+              documentId: 'preview-0-volume-3',
+              publicationId: 'preview-0-volume-3',
+              seriesId: 'preview-0',
+              documentTitle: '第 3 卷',
+              seriesTitle: _mainTitle,
+            ),
+            startedAt: now.subtract(const Duration(minutes: 43)),
+            updatedAt: now,
+            elapsedMilliseconds: const Duration(minutes: 43).inMilliseconds,
+          ),
+        );
+        await tester.pumpAndSettle();
         await _settleCovers(tester);
         final viewport = tester.getRect(
           find.byKey(const ValueKey('library-home-scroll')),
         );
-        for (final section in ['reading', 'want-to-read', 'recent-added']) {
+        final firstCovers = <Rect>[];
+        for (final (section, id) in [
+          ('reading', 'preview-0'),
+          ('want-to-read', 'preview-5'),
+          ('recent-added', 'preview-0'),
+        ]) {
           expect(
             find.byKey(ValueKey('home-show-$section')).hitTestable(),
             findsOneWidget,
           );
-          final poster = find.byKey(ValueKey('home-$section:preview-0'));
+          final poster = find.byKey(ValueKey('home-$section:$id'));
           expect(poster, findsOneWidget);
-          expect(
-            tester.getRect(poster).bottom,
-            lessThanOrEqualTo(viewport.bottom),
-            reason: '$section should show a complete poster in the capture',
-          );
+          final posterBounds = tester.getRect(poster);
+          firstCovers.add(posterBounds);
+          if (section == 'recent-added') {
+            final artwork = find.descendant(
+              of: poster,
+              matching: find.byType(ComicCover),
+            );
+            expect(
+              tester.getRect(artwork).intersect(viewport).height,
+              greaterThanOrEqualTo(96),
+              reason:
+                  'The recent shelf should show cover artwork above the fold',
+            );
+          } else {
+            expect(
+              posterBounds.bottom,
+              lessThanOrEqualTo(viewport.bottom),
+              reason: '$section should show a complete poster in the capture',
+            );
+          }
         }
+        expect(firstCovers[1].left, closeTo(firstCovers[0].left, .5));
+        expect(firstCovers[2].left, closeTo(firstCovers[0].left, .5));
+        expect(
+          find.byKey(const ValueKey('home-want-to-read:preview-0')),
+          findsNothing,
+        );
+        final activity = find.byKey(const ValueKey('home-activity-summary'));
+        final weekly = find.byKey(const ValueKey('home-weekly-reading'));
+        final notes = find.byKey(const ValueKey('home-recent-notes'));
+        expect(activity, findsOneWidget);
+        final activityBounds = tester.getRect(activity);
+        expect(activityBounds.left, greaterThan(firstCovers[1].right));
+        expect(activityBounds.top, closeTo(firstCovers[1].top, .5));
+        expect(
+          viewport.right - activityBounds.right,
+          closeTo(firstCovers.first.left - viewport.left, .5),
+        );
+        expect(
+          tester.getRect(notes).top,
+          closeTo(tester.getRect(weekly).top, .5),
+        );
+        expect(
+          tester.getRect(notes).left,
+          greaterThan(tester.getRect(weekly).right),
+        );
+        expect(
+          find.descendant(
+            of: weekly,
+            matching: find.text(
+              formatReadingTime(
+                fixture.readingStatistics.summary(now: now).week,
+              ),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('home-note:preview-note-lighthouse')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('home-note:preview-bookmark')),
+          findsNothing,
+        );
+        final resume = find.byKey(const ValueKey('home-reading:preview-0'));
+        expect(
+          find.descendant(of: resume, matching: find.text(_mainTitle)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: resume, matching: find.byType(CNProgressBar)),
+          findsOneWidget,
+        );
         await _capture(tester, fixture.boundary, 'home-$label.png');
+
+        tester.view.physicalSize = const Size(900, 1210);
+        await tester.pumpAndSettle();
+        final wantedRail = find.byKey(
+          const ValueKey('home-shelf-want-to-read'),
+        );
+        expect(
+          tester.getRect(activity).top,
+          greaterThan(tester.getRect(wantedRail).bottom),
+        );
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(notes).top,
+          greaterThan(tester.getRect(weekly).bottom),
+        );
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        expect(tester.takeException(), isNull);
+        tester.view.physicalSize = _homeCaptureSize;
+        await tester.pumpAndSettle();
 
         await tapLibraryDestination(tester, '媒体库');
         await tester.pumpAndSettle();
