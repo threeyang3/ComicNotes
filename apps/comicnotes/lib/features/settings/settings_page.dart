@@ -600,6 +600,10 @@ class _SettingsPageState extends State<SettingsPage>
   }
 
   SettingsItem? _platformItem(SettingsItem item, TargetPlatform platform) {
+    if (item.id == 'liquidGlassBackground' &&
+        platform != TargetPlatform.macOS) {
+      return null;
+    }
     if (item.id == 'fileAssociations' && platform == TargetPlatform.iOS) {
       return widget.phone ? _iPhoneFileOpeningHelp : _iPadFileOpeningHelp;
     }
@@ -643,8 +647,8 @@ class _SettingsPageState extends State<SettingsPage>
         options: item.options,
         button: item.button,
         detail: switch (item.id) {
-          'showHomeComicTitles' => '调整「在读」封面书架的作品名显示。',
-          'homeProgressStyle' => '调整「继续阅读」中的进度显示。',
+          'showHomeComicTitles' => '调整其他封面布局的作品名。桌面封面书架始终显示作品名。',
+          'homeProgressStyle' => '桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。',
           'accounts' => '连接账号后，可在「网盘」浏览和导入漫画。',
           _ => '在设备之间同步书库、阅读进度和图文笔记。',
         },

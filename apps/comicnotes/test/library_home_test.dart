@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
+import 'package:comicnotes/features/library/library_home_feature.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -185,6 +186,186 @@ void main() {
     expect(opened!.progress!.pageIndex, 6);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'desktop home aligns its resume shelf and keeps wanted navigation',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final resumable = [
+        for (var index = 6; index >= 1; index--)
+          _entry(
+            'story-$index',
+            'resume-$index',
+            seriesTitle: '漫游纪事 $index',
+            volumeTitle: '第 2 卷',
+            addedDay: index,
+            readDay: index,
+            pageIndex: 13,
+          ),
+      ];
+      final latest = resumable.first;
+      final queued = _entry('queued', 'unread', addedDay: 10);
+      final data = summarizeSeries([
+        _entry(
+          latest.series.id.value,
+          'earlier-edition',
+          seriesTitle: latest.series.title,
+          readDay: 1,
+        ),
+        ...resumable,
+        queued,
+      ]);
+      LibraryEntry? opened;
+      var wantedVisits = 0;
+      Future<void> render(Set<SeriesId> wanted) async {
+        await tester.pumpWidget(
+          _app(
+            data,
+            wanted: wanted,
+            onRead: (entry) => opened = entry,
+            onWantToRead: () => wantedVisits++,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await render({latest.series.id, queued.series.id});
+      final shelf = _key('home-shelf-reading');
+      expect(
+        find.descendant(of: shelf, matching: find.byType(HomeResumeCard)),
+        findsNWidgets(resumable.length),
+      );
+      final shelfBounds = tester.getRect(shelf);
+      final cards = [
+        for (final entry in resumable)
+          tester.getRect(_key('home-reading:${entry.series.id.value}')),
+      ];
+      expect(
+        cards.where(
+          (card) =>
+              card.left >= shelfBounds.left - .5 &&
+              card.right <= shelfBounds.right + .5,
+        ),
+        hasLength(3),
+      );
+      final partial = cards[3].intersect(shelfBounds);
+      expect(partial.width, inExclusiveRange(0, cards[3].width));
+      expect(cards[4].overlaps(shelfBounds), isFalse);
+      expect(cards.first.left, closeTo(shelfBounds.left, .5));
+      for (final anchor in [
+        'home-show-reading',
+        'home-show-want-to-read',
+        'home-show-recent-added',
+        'home-want-to-read-open:queued',
+        'home-recent-added-open:queued',
+      ]) {
+        expect(
+          tester.getTopLeft(_key(anchor)).dx,
+          closeTo(cards.first.left, .5),
+        );
+      }
+      expect(_key('home-want-to-read:story-6'), findsNothing);
+      expect(_key('home-recent-added:story-6'), findsOneWidget);
+
+      final first = _key('home-reading-open:story-6');
+      Finder inside(Finder matching) =>
+          find.descendant(of: first, matching: matching);
+      expect(inside(find.text(latest.series.title)), findsOneWidget);
+      expect(inside(find.textContaining('35%')), findsOneWidget);
+      expect(
+        tester.widget<CNProgressBar>(inside(find.byType(CNProgressBar))).value,
+        closeTo(latest.progressFraction, .0001),
+      );
+      await tester.tap(inside(find.byTooltip('继续阅读')));
+      expect(opened, same(latest));
+
+      await render({latest.series.id});
+      expect(_key('home-shelf-want-to-read'), findsNothing);
+      await tester.tap(_key('home-show-want-to-read'));
+      expect(wantedVisits, 1);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'refreshed desktop shelves handle persisted legacy home preferences',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final directory = Directory.systemTemp.createTempSync(
+        'manjian-home-prefs-',
+      );
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final file = File('${directory.path}/preferences.json')
+        ..writeAsStringSync('''{
+          "homeLayout": "coverShelves",
+          "showHomeComicTitles": false,
+          "homeProgressStyle": "percentage"
+        }''');
+      final preferences = AppPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      final resumed = _entry(
+        'resumed',
+        'reading-volume',
+        seriesTitle: '纸上的远航',
+        readDay: 2,
+        pageIndex: 23,
+      );
+      final queued = _entry('queued', 'unread-volume', seriesTitle: '薄雾档案');
+      final data = summarizeSeries([resumed, queued]);
+      Future<void> show() async {
+        await tester.pumpWidget(
+          _app(
+            data,
+            wanted: {queued.series.id},
+            layout: preferences.value.homeLayout,
+            showComicTitles: preferences.value.showHomeComicTitles,
+            progressStyle: preferences.value.homeProgressStyle,
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      Finder inCard(String id, Finder child) =>
+          find.descendant(of: _key(id), matching: child);
+      await show();
+      for (final id in ['home-reading:resumed', 'home-recent-added:resumed']) {
+        expect(inCard(id, find.text(resumed.series.title)), findsOneWidget);
+        final progress = tester.widget<CNProgressBar>(
+          inCard(id, find.byType(CNProgressBar)),
+        );
+        expect(progress.value, closeTo(resumed.progressFraction, .0001));
+        expect(progress.height, inInclusiveRange(1, 4));
+      }
+      expect(
+        inCard('home-want-to-read:queued', find.text(queued.series.title)),
+        findsOneWidget,
+      );
+      expect(
+        inCard('home-want-to-read:queued', find.byType(CNProgressBar)),
+        findsNothing,
+      );
+
+      preferences.setHomeLayout(HomeLayout.compactList);
+      await show();
+      expect(find.byType(HomeResumeCard), findsNothing);
+      expect(inCard('home-reading:resumed', find.text('60%')), findsOneWidget);
+      expect(
+        inCard('home-reading:resumed', find.byType(CNProgressBar)),
+        findsNothing,
+      );
+      expect(preferences.value.showHomeComicTitles, isFalse);
+      expect(preferences.value.homeProgressStyle, HomeProgressStyle.percentage);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'home resumes an artbook directly and starts main series from tools',

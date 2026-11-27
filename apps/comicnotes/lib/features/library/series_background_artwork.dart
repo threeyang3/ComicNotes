@@ -21,6 +21,7 @@ class SeriesBackgroundArtwork extends StatefulWidget {
     this.settings = const SeriesBackgroundSettings(),
     this.fallback,
     this.blendExposedEdges = false,
+    this.fadeLowerEdge = false,
   }) : assert(uri == null || bytes == null);
 
   final Uri? uri;
@@ -30,6 +31,9 @@ class SeriesBackgroundArtwork extends StatefulWidget {
 
   /// Blend the exposed edges of complete artwork into the surrounding canvas.
   final bool blendExposedEdges;
+
+  /// Fade the bottom of the visible artwork into a desktop banner surface.
+  final bool fadeLowerEdge;
 
   @override
   State<SeriesBackgroundArtwork> createState() =>
@@ -100,6 +104,7 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
       alignment: alignment,
       zoom: zoom,
       blend: blend,
+      fadeLowerEdge: widget.fadeLowerEdge,
       crop: crop,
     );
     final image = widget.bytes != null
@@ -125,7 +130,8 @@ class _SeriesBackgroundArtworkState extends State<SeriesBackgroundArtwork> {
             alignment: alignment,
             filterQuality: FilterQuality.low,
             excludeFromSemantics: true,
-            frameBuilder: crop != null || zoom != 1 || blend
+            frameBuilder:
+                crop != null || zoom != 1 || blend || widget.fadeLowerEdge
                 ? (_, child, _, _) => child is RawImage ? frame(child) : child
                 : null,
             errorBuilder: (_, _, _) => fallback,
@@ -140,28 +146,51 @@ Widget _frameArtwork(
   required Alignment alignment,
   required double zoom,
   required bool blend,
+  required bool fadeLowerEdge,
   required Rect? crop,
 }) {
   final decoded = artwork.image;
   if (decoded == null) return artwork;
-  if (crop != null) {
-    return CustomPaint(
-      painter: _CroppedArtworkPainter(decoded, crop),
-      size: Size(decoded.width.toDouble(), decoded.height.toDouble()),
-    );
-  }
-  final framed = zoom == 1
+  final source = Size(decoded.width.toDouble(), decoded.height.toDouble());
+  final framed = crop != null
+      ? CustomPaint(
+          painter: _CroppedArtworkPainter(decoded, crop),
+          size: source,
+        )
+      : zoom == 1
       ? artwork
       : Transform.scale(scale: zoom, alignment: alignment, child: artwork);
-  if (!blend) return framed;
-  final source = Size(decoded.width.toDouble(), decoded.height.toDouble());
+  if (!fadeLowerEdge && (!blend || crop != null)) return framed;
   return ShaderMask(
     blendMode: BlendMode.dstIn,
     shaderCallback: (viewport) {
-      final size = applyBoxFit(BoxFit.contain, source, viewport.size);
       // Zoom about the same alignment used by the fitted image. Compute the
       // mask in viewport coordinates so an edge clipped by zoom does not fade.
-      final destination = alignment.inscribe(size.destination * zoom, viewport);
+      final destination = crop == null && artwork.fit == BoxFit.contain
+          ? alignment.inscribe(
+              applyBoxFit(BoxFit.contain, source, viewport.size).destination *
+                  zoom,
+              viewport,
+            )
+          : viewport;
+      if (fadeLowerEdge) {
+        // A complete banner may end before its surface. Finish at the image
+        // edge so the surrounding footer has no horizontal seam.
+        final visible = destination.intersect(viewport);
+        return const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.white,
+            Colors.white,
+            Color(0xE6FFFFFF),
+            Color(0xA1FFFFFF),
+            Color(0x2EFFFFFF),
+            Colors.transparent,
+          ],
+          stops: [0, .48, .64, .79, .92, 1],
+        ).createShader(visible.isEmpty ? viewport : visible);
+      }
       // At most one axis has exposed edges. An edge touching the viewport
       // needs no transition, even when there is space at its opposite edge.
       final horizontal = viewport.width - destination.width > .01;

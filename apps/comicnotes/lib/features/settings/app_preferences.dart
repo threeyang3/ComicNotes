@@ -151,6 +151,7 @@ class AppPreferences {
     this.theme = ThemeMode.system,
     this.skin = CNSkin.classic,
     this.liquidGlass = false,
+    this.liquidGlassBackground = false,
     this.volumeReadingStyle = VolumeReadingStyle.buttons,
     this.shelfIcons = const {},
     this.startupPage = AppStartupPage.home,
@@ -208,6 +209,7 @@ class AppPreferences {
   final ThemeMode theme;
   final CNSkin skin;
   final bool liquidGlass;
+  final bool liquidGlassBackground;
   final VolumeReadingStyle volumeReadingStyle;
   final Map<String, ShelfGlyph> shelfIcons;
   final AppStartupPage startupPage;
@@ -265,6 +267,7 @@ class AppPreferences {
     ThemeMode? theme,
     CNSkin? skin,
     bool? liquidGlass,
+    bool? liquidGlassBackground,
     VolumeReadingStyle? volumeReadingStyle,
     Map<String, ShelfGlyph>? shelfIcons,
     AppStartupPage? startupPage,
@@ -310,6 +313,7 @@ class AppPreferences {
     theme: theme ?? this.theme,
     skin: skin ?? this.skin,
     liquidGlass: liquidGlass ?? this.liquidGlass,
+    liquidGlassBackground: liquidGlassBackground ?? this.liquidGlassBackground,
     volumeReadingStyle: volumeReadingStyle ?? this.volumeReadingStyle,
     shelfIcons: shelfIcons ?? this.shelfIcons,
     startupPage: startupPage ?? this.startupPage,
@@ -383,6 +387,7 @@ class AppPreferences {
     theme: theme,
     skin: skin,
     liquidGlass: liquidGlass,
+    liquidGlassBackground: liquidGlassBackground,
     volumeReadingStyle: volumeReadingStyle,
     shelfIcons: shelfIcons,
     startupPage: startupPage,
@@ -462,6 +467,7 @@ class AppPreferences {
       final bool value => value,
       _ => defaultLiquidGlass,
     },
+    liquidGlassBackground: json['liquidGlassBackground'] == true,
     volumeReadingStyle: json['volumeReadingStyle'] == 'tinted'
         ? VolumeReadingStyle.tinted
         : VolumeReadingStyle.buttons,
@@ -748,6 +754,7 @@ class AppPreferences {
       ),
     'skin': skin.name,
     'liquidGlass': liquidGlass,
+    'liquidGlassBackground': liquidGlassBackground,
     'volumeReadingStyle': volumeReadingStyle.name,
     if (shelfIcons.isNotEmpty)
       'shelfIcons': shelfIcons.map((id, icon) => MapEntry(id, icon.name)),
@@ -848,6 +855,8 @@ class AppPreferencesStore extends ChangeNotifier {
   void setTheme(ThemeMode value) => _save(_value.copyWith(theme: value));
   void setSkin(CNSkin value) => _save(_value.copyWith(skin: value));
   void setLiquidGlass(bool value) => _save(_value.copyWith(liquidGlass: value));
+  void setLiquidGlassBackground(bool value) =>
+      _save(_value.copyWith(liquidGlassBackground: value));
   void setVolumeReadingStyle(VolumeReadingStyle value) =>
       _save(_value.copyWith(volumeReadingStyle: value));
   void setShelfIcon(String id, ShelfGlyph value) {
@@ -1024,6 +1033,7 @@ class AppPreferencesStore extends ChangeNotifier {
     if (next.theme == _value.theme &&
         next.skin == _value.skin &&
         next.liquidGlass == _value.liquidGlass &&
+        next.liquidGlassBackground == _value.liquidGlassBackground &&
         next.volumeReadingStyle == _value.volumeReadingStyle &&
         mapEquals(next.shelfIcons, _value.shelfIcons) &&
         next.startupPage == _value.startupPage &&

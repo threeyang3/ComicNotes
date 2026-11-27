@@ -18,12 +18,14 @@ class SeriesArtworkSearch extends StatefulWidget {
     super.key,
     required this.initialQuery,
     required this.onSelected,
+    this.searchAliases = const [],
     this.catalogFactory,
     this.enabled = true,
     this.selectionRevision = 0,
   });
 
   final String initialQuery;
+  final List<String> searchAliases;
   final void Function(SeriesArtworkCandidate candidate, Uint8List bytes)
   onSelected;
   final SeriesArtworkCatalog Function()? catalogFactory;
@@ -38,15 +40,15 @@ class SeriesArtworkSearch extends StatefulWidget {
 }
 
 class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
+  static const _automaticSource = 'automatic';
   late final TextEditingController _query;
   late final SeriesArtworkCatalog _catalog;
   late _ThumbnailQueue _thumbnails;
   final _noThumbnail = Future<Uint8List?>.value();
-  SeriesArtworkProvider _provider = SeriesArtworkProvider.kitsu;
+  SeriesArtworkProvider? _provider;
   List<SeriesArtworkCandidate> _candidates = const [];
   int _generation = 0;
   bool _searching = false;
-  bool _hasSearched = false;
   String? _choosingId;
   String? _selectedId;
   String? _error;
@@ -65,7 +67,6 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
     final superseded = oldWidget.selectionRevision != widget.selectionRevision;
     if ((oldWidget.enabled && !widget.enabled) || superseded) {
       _cancelPending(keepThumbnails: true);
-      if (_searching) _hasSearched = false;
       _searching = false;
       _choosingId = null;
       if (superseded) {
@@ -92,13 +93,13 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
     super.dispose();
   }
 
-  void _changeProvider(SeriesArtworkProvider provider) {
+  void _changeProvider(String value) {
+    final provider = SeriesArtworkProvider.values.asNameMap()[value];
     if (!widget.enabled || provider == _provider) return;
     _cancelPending();
     setState(() {
       _provider = provider;
       _searching = false;
-      _hasSearched = false;
       _candidates = const [];
       _choosingId = null;
       _selectedId = null;
@@ -107,28 +108,30 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
   }
 
   Future<void> _search() async {
-    if (!widget.enabled || _query.text.trim().isEmpty) return;
+    final query = _query.text.trim();
+    if (!widget.enabled || query.isEmpty) return;
     _cancelPending();
     final generation = _generation;
     setState(() {
       _searching = true;
-      _hasSearched = true;
       _candidates = const [];
       _choosingId = null;
       _selectedId = null;
       _error = null;
     });
     try {
-      final candidates = await _catalog.search(
-        _query.text,
+      final result = await _catalog.searchWithFallback(
+        query,
         provider: _provider,
+        aliases: query == widget.initialQuery.trim()
+            ? widget.searchAliases
+            : const [],
       );
       if (!_isCurrent(generation)) return;
       setState(() {
-        _candidates = candidates
-            .take(SeriesArtworkCatalog.maxCandidates)
-            .toList();
+        _candidates = result.candidates;
         _searching = false;
+        if (_candidates.isEmpty) _error = _emptySearchMessage(result);
       });
     } catch (error) {
       if (!_isCurrent(generation)) return;
@@ -155,7 +158,7 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
       if (!_isCurrent(generation)) return;
       setState(() {
         _choosingId = null;
-        _error = _message(error);
+        _error = '横幅加载失败。${_message(error)}';
       });
       return;
     }
@@ -173,6 +176,23 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
   String _message(Object error) => error is SeriesArtworkException
       ? error.message
       : '暂时无法读取背景，请稍后重试或选取本地图片。';
+
+  String _emptySearchMessage(SeriesArtworkSearchResult result) {
+    final outcome = result.foundManga
+        ? '找到作品，但没有可用横幅。可选取本地图片。'
+        : '未匹配到作品。可换个名称搜索或选取本地图片。';
+    final failedSources = result.failedSources;
+    if (failedSources.isEmpty) {
+      final source = _provider?.label ?? '在线来源';
+      return '$source $outcome';
+    }
+    final details = failedSources.values.map(_message).toSet().join('。');
+    if (_provider != null ||
+        failedSources.length == SeriesArtworkProvider.values.length) {
+      return '横幅搜索失败。$details。';
+    }
+    return '$details。$outcome';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -216,8 +236,6 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
                 ? '正在载入候选背景…'
                 : _selectedId != null
                 ? '已载入候选背景，请确认预览后应用。'
-                : _hasSearched && _candidates.isEmpty
-                ? '${_provider.label} 没有找到横幅，可尝试原文名称、切换来源或选取本地图片。'
                 : null);
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -235,15 +253,19 @@ class _SeriesArtworkSearchState extends State<SeriesArtworkSearch> {
                     color: palette.textPrimary,
                   ),
                 ),
-                CNSegmentedButton<SeriesArtworkProvider>(
+                CNSegmentedButton<String>(
                   segments: [
+                    const ButtonSegment(
+                      value: _automaticSource,
+                      label: Text('自动'),
+                    ),
                     for (final provider in SeriesArtworkProvider.values)
                       ButtonSegment(
-                        value: provider,
+                        value: provider.name,
                         label: Text(provider.label),
                       ),
                   ],
-                  selected: {_provider},
+                  selected: {_provider?.name ?? _automaticSource},
                   showSelectedIcon: false,
                   onSelectionChanged: widget.enabled
                       ? (values) => _changeProvider(values.single)
@@ -346,9 +368,9 @@ class _ArtworkCard extends StatelessWidget {
     final palette = CNPalette.of(context);
     final width = candidate.width;
     final height = candidate.height;
-    final dimensions = width != null && height != null
-        ? '$width × $height · ${(width / height).toStringAsFixed(1)}:1'
-        : '横幅 · 点击预览';
+    final info = width != null && height != null
+        ? '${candidate.provider} · $width × $height'
+        : '${candidate.provider} · 点击预览';
     final fallback = Center(
       child: Icon(CupertinoIcons.photo, color: palette.textSecondary, size: 26),
     );
@@ -452,7 +474,7 @@ class _ArtworkCard extends StatelessWidget {
                           ],
                           Expanded(
                             child: Text(
-                              dimensions,
+                              info,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

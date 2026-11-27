@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -90,6 +91,7 @@ void main() {
 
       expect(book.pageCount, 2);
       expect(book.fingerprint, matches(r'^mobi-index-v1:[0-9a-f]{64}$'));
+      expect(book.contentMd5, isNull);
       final imageOffset = bytes.length - gif.length - 4;
       expect(
         source.ranges.every(
@@ -110,12 +112,157 @@ void main() {
       );
       addTearDown(verified.close);
       expect(verified.fingerprint, matches(r'^mobi-sha256:[0-9a-f]{64}$'));
+      expect(verified.contentMd5, isNull);
       expect(
         book.pages.map((page) => page.id),
         verified.pages.map((page) => page.id),
       );
     },
   );
+
+  test('verified MOBI ranges preserve the registered pages and SHA', () async {
+    const id = DocumentId('mobi-verified-ranges');
+    const chunkSize = 1024 * 1024;
+    final skippedImage = Uint8List(2 * chunkSize)
+      ..setRange(0, 3, [255, 216, 255]);
+    final selectedImage = [255, 216, 255, 2];
+    final cover = [255, 216, 255, 3];
+    final bytes = _fixture(images: [skippedImage, selectedImage, cover]);
+    final fullSource = _RangeFixture(bytes);
+    final full = await MobiComicDocument.openSource(
+      fullSource,
+      id: id,
+      computeContentMd5: true,
+    );
+    addTearDown(full.close);
+    final expectedSha = 'mobi-sha256:${sha256.convert(bytes)}';
+    expect(full.fingerprint, expectedSha);
+    expect(full.contentMd5, md5.convert(bytes).toString());
+    expect(full.contentLength, bytes.length);
+    // The PalmDB header, record table, MOBI header and HTML are read first.
+    // There is one full read pass for both digests.
+    expect(fullSource.ranges.skip(4), [
+      (0, chunkSize),
+      (chunkSize, chunkSize),
+      (2 * chunkSize, bytes.length - 2 * chunkSize),
+    ]);
+
+    final savedMap = full.documentPages;
+    final rangeSource = _RangeFixture(bytes);
+    final ranged = await MobiComicDocument.openVerifiedRanges(
+      rangeSource,
+      id: id,
+      registeredFingerprint: expectedSha,
+      pageMap: savedMap.toList(),
+    );
+    addTearDown(ranged.close);
+    expect(ranged.fingerprint, expectedSha);
+    expect(ranged.contentLength, bytes.length);
+    expect(ranged.contentMd5, isNull);
+    expect(ranged.documentPages, savedMap);
+    expect(
+      ranged.pages.map((page) => page.id),
+      savedMap.map((page) => page.id),
+    );
+    final selectedImageOffset =
+        bytes.length - selectedImage.length - cover.length;
+    final firstImageOffset = selectedImageOffset - skippedImage.length;
+    expect(
+      rangeSource.ranges.every(
+        (range) => range.$1 + range.$2 <= firstImageOffset,
+      ),
+      isTrue,
+    );
+    expect(await ranged.readPage(0), selectedImage);
+    expect(rangeSource.ranges.last, (
+      selectedImageOffset,
+      selectedImage.length,
+    ));
+    expect(await ranged.readCover(), cover);
+    expect(rangeSource.ranges.last, (
+      bytes.length - cover.length,
+      cover.length,
+    ));
+    expect(
+      rangeSource.ranges.fold(0, (sum, range) => sum + range.$2),
+      lessThan(1024),
+    );
+    await ranged.close();
+    await ranged.close();
+    expect(rangeSource.closeCount, 1);
+  });
+
+  test(
+    'verified ranges reject unregistered identity or a malformed page map',
+    () async {
+      const id = DocumentId('mobi-invalid-registration');
+      final bytes = _fixture();
+      final full = await MobiComicDocument.openSource(
+        _RangeFixture(bytes),
+        id: id,
+      );
+      addTearDown(full.close);
+      final map = full.documentPages;
+      final wrongId = DocumentPage(
+        id: const PageId('another-page'),
+        pageIndex: map[1].pageIndex,
+        sourceName: map[1].sourceName,
+        locator: map[1].locator,
+      );
+      final cases = <(String, List<DocumentPage>)>[
+        ('mobi-index-v1:${sha256.convert(bytes)}', map),
+        ('${full.fingerprint}\n', map),
+        (full.fingerprint, []),
+        (full.fingerprint, [map.first]),
+        (full.fingerprint, map.reversed.toList()),
+        (full.fingerprint, [map.first, map.first]),
+        (full.fingerprint, [map.first, wrongId]),
+      ];
+      for (final (fingerprint, pageMap) in cases) {
+        final source = _RangeFixture(bytes);
+        await expectLater(
+          MobiComicDocument.openVerifiedRanges(
+            source,
+            id: id,
+            registeredFingerprint: fingerprint,
+            pageMap: pageMap,
+          ),
+          throwsA(isA<ComicDocumentException>()),
+        );
+        expect(source.closeCount, 1);
+      }
+    },
+  );
+
+  test('cancellation during verified index reads closes the source', () async {
+    const id = DocumentId('mobi-cancelled-registration');
+    final bytes = _fixture();
+    final full = await MobiComicDocument.openSource(
+      _RangeFixture(bytes),
+      id: id,
+    );
+    addTearDown(full.close);
+    final controller = CancellationController();
+    final source = _RangeFixture(bytes, onRead: controller.cancel);
+    await expectLater(
+      MobiComicDocument.openVerifiedRanges(
+        source,
+        id: id,
+        registeredFingerprint: full.fingerprint,
+        pageMap: full.documentPages,
+        cancellation: controller.token,
+      ),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    );
+    expect(source.ranges, [(0, 78)]);
+    expect(source.closeCount, 1);
+  });
 
   test('encrypted and text MOBI are rejected with sources closed', () async {
     for (final text in [false, true]) {
@@ -191,10 +338,12 @@ Uint8List _fixture({
 }
 
 class _RangeFixture implements RandomAccessDataSource {
-  _RangeFixture(this.bytes);
+  _RangeFixture(this.bytes, {this.onRead});
 
   final Uint8List bytes;
+  final void Function()? onRead;
   final ranges = <(int, int)>[];
+  int closeCount = 0;
 
   @override
   String get identifier => 'mobi-range-fixture';
@@ -208,9 +357,10 @@ class _RangeFixture implements RandomAccessDataSource {
   @override
   Future<Uint8List> read(int offset, int maxLength) async {
     ranges.add((offset, maxLength));
+    onRead?.call();
     return Uint8List.sublistView(bytes, offset, offset + maxLength);
   }
 
   @override
-  Future<void> close() async {}
+  Future<void> close() async => closeCount++;
 }

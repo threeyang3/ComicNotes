@@ -37,7 +37,10 @@ class SettingsItem {
   final SettingsControl control;
   final bool opensLibraryDialog;
   final Map<String, String> options;
-  bool get available => id != 'liquidGlass' || CNNativeGlass.available;
+  bool get available => switch (id) {
+    'liquidGlass' || 'liquidGlassBackground' => CNNativeGlass.available,
+    _ => true,
+  };
 
   Map<String, Object?> toMessage() => {
     'id': id,
@@ -181,6 +184,13 @@ final settingsSections = <SettingsSection>[
         detail: '在支持的系统上，为漫画阅读留白和界面控件使用液态玻璃。',
       ),
       SettingsItem(
+        'liquidGlassBackground',
+        '液态玻璃背景',
+        'macwindow',
+        SettingsControl.toggle,
+        detail: '为漫笺窗口背景使用系统液态玻璃材质。',
+      ),
+      SettingsItem(
         'startupPage',
         '启动页面',
         'house',
@@ -248,7 +258,7 @@ final settingsSections = <SettingsSection>[
       '主页显示漫画名称',
       'textformat',
       SettingsControl.toggle,
-      detail: '控制主页封面书架的作品名。续读主卡和紧凑列表始终显示作品名。',
+      detail: '控制其他封面布局的作品名。桌面封面书架和紧凑列表始终显示作品名。',
     ),
     SettingsItem(
       'homeProgressStyle',
@@ -256,7 +266,7 @@ final settingsSections = <SettingsSection>[
       'chart.bar',
       SettingsControl.choice,
       options: {'bar': '进度条与页码', 'percentage': '百分比'},
-      detail: '适用于所有主页布局。',
+      detail: '桌面封面书架始终显示细进度条。选「进度条与页码」可悬停续读卡查看页码。',
     ),
     SettingsItem(
       'showPublicationStatusOnCovers',
@@ -750,6 +760,7 @@ class SettingsMutations {
       'appearance' => preferences.theme.name,
       'skin' => preferences.skin.name,
       'liquidGlass' => preferences.liquidGlass,
+      'liquidGlassBackground' => preferences.liquidGlassBackground,
       'sidebarIconsOnly' => preferences.sidebarIconsOnly,
       'showArtbookSection' => preferences.showArtbookSection,
       'showLightNovelSection' => preferences.showLightNovelSection,
@@ -838,6 +849,8 @@ class SettingsMutations {
         app.setSkin(CNSkin.values.byName(normalized as String));
       case 'liquidGlass':
         app.setLiquidGlass(normalized as bool);
+      case 'liquidGlassBackground':
+        app.setLiquidGlassBackground(normalized as bool);
       case 'sidebarIconsOnly':
         app.setSidebarIconsOnly(normalized as bool);
       case 'showArtbookSection':

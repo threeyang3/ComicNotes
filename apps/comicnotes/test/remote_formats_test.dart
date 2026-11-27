@@ -18,33 +18,101 @@ import 'remote_format_fixture.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
-    'MOBI body is cached once and later opens and pages use no remote bytes',
+    'remote MOBI copies two ranges at a time in order and reopens from cache',
     () async {
+      const blockSize = 1024 * 1024;
+      const tailSize = 137;
+      const wait = Duration(seconds: 5);
       final directory = await Directory.systemTemp.createTemp(
         'mobi-cache-test-',
       );
       addTearDown(() => directory.delete(recursive: true));
       final factory = LocalDocumentFactory(pdfCacheDirectory: directory.path);
-      final remote = RemoteFixture(Uint8List.fromList(mobiFixture()));
-      Future<ComicDocument> open([String? fingerprint]) async =>
-          factory.inspect(
-            id: const DocumentId('cached-mobi'),
-            format: DocumentFormat.mobi,
-            source: await remote.openRandomAccess(SourceLocator('mobi')),
-            expectedFingerprint: fingerprint,
-          );
-      final first = await open();
-      final fingerprint = first.fingerprint;
-      final transferred = remote.transferred;
-      expect(transferred, remote.bytes.length);
-      final page = await first.readPage(0);
-      await first.close();
-      expect(remote.transferred, transferred);
-      final second = await open(fingerprint);
-      expect(await second.readPage(0), page);
-      expect(remote.transferred, transferred);
-      await second.close();
-      expect(remote.opens, remote.closes);
+      final bytes = _largeMobiFixture(blockSize * 2 + tailSize);
+      final fingerprint = 'mobi-sha256:${sha256.convert(bytes)}';
+      const id = DocumentId('cached-mobi');
+      final locator = SourceLocator('mobi');
+      final remote = RemoteFixture(bytes);
+      final releaseFirst = Completer<void>();
+      final releaseSecond = Completer<void>();
+      final bothStarted = Completer<void>();
+      var started = 0;
+      remote.beforeRead = () async {
+        switch (started++) {
+          case 0:
+            await releaseFirst.future;
+          case 1:
+            bothStarted.complete();
+            await releaseSecond.future;
+        }
+      };
+      final source = _MobiRangeProbe(
+        await remote.openRandomAccess(locator),
+        secondOffset: blockSize,
+      );
+      final opening = factory.inspect(
+        id: id,
+        format: DocumentFormat.mobi,
+        source: source,
+      );
+      opening.ignore();
+      late final List<DocumentPage> pages;
+      ComicDocument? cold;
+      try {
+        await bothStarted.future.timeout(wait);
+        expect(source.requests, [(0, blockSize), (blockSize, blockSize)]);
+        // Send the second range first to expose out-of-order writes.
+        releaseSecond.complete();
+        await source.secondReturned.future.timeout(wait);
+        expect(remote.transferred, blockSize);
+        releaseFirst.complete();
+
+        cold = await opening.timeout(wait);
+        expect(source.requests, [
+          (0, blockSize),
+          (blockSize, blockSize),
+          (blockSize * 2, tailSize),
+        ]);
+        expect(remote.transferred, bytes.length);
+        expect(remote.closes, 1);
+        expect(cold.fingerprint, fingerprint);
+        expect(await cold.readPage(0), [255, 216, 255, 2]);
+        expect(await cold.readPage(1), [255, 216, 255, 1]);
+        pages = cold.documentPages;
+        expect(pages.map((page) => page.id), const [
+          PageId('cached-mobi/mobi/0'),
+          PageId('cached-mobi/mobi/1'),
+        ]);
+      } finally {
+        if (!releaseFirst.isCompleted) releaseFirst.complete();
+        if (!releaseSecond.isCompleted) releaseSecond.complete();
+        if (cold != null) {
+          await cold.close();
+        } else {
+          await opening
+              .then((document) => document.close(), onError: (_, _) {})
+              .timeout(wait);
+        }
+      }
+
+      remote.beforeRead = null;
+      final warm = await factory.inspect(
+        id: id,
+        format: DocumentFormat.mobi,
+        source: await remote.openRandomAccess(locator),
+        pageMap: pages,
+        expectedFingerprint: fingerprint,
+      );
+      addTearDown(warm.close);
+      expect(warm.fingerprint, fingerprint);
+      expect(
+        warm.documentPages.map((page) => page.id),
+        pages.map((page) => page.id),
+      );
+      expect(await warm.readPage(0), [255, 216, 255, 2]);
+      expect(remote.reads, 3);
+      expect(remote.transferred, bytes.length);
+      expect(remote.closes, 2);
     },
   );
   test(
@@ -420,6 +488,56 @@ void main() {
       await book.close();
     },
   );
+}
+
+Uint8List _largeMobiFixture(int length) {
+  final fixture = mobiFixture();
+  final original = ByteData.sublistView(fixture);
+  const tableStart = 78, tableEntrySize = 8;
+  final count = original.getUint16(76);
+  final tableEnd = tableStart + count * tableEntrySize;
+  final tailOffset = fixture.length + tableEntrySize;
+  final result = Uint8List(length)
+    ..setRange(0, tableEnd, fixture)
+    ..setRange(tableEnd + tableEntrySize, tailOffset, fixture, tableEnd);
+  final table = ByteData.sublistView(result)..setUint16(76, count + 1);
+  for (var index = 0; index < count; index++) {
+    final offset = tableStart + index * tableEntrySize;
+    table.setUint32(offset, original.getUint32(offset) + tableEntrySize);
+  }
+  // An unreferenced record extends across the copy ranges without growing a page.
+  table.setUint32(tableEnd, tailOffset);
+  result[length - 1] = 0x5a;
+  return result;
+}
+
+class _MobiRangeProbe implements RandomAccessDataSource {
+  _MobiRangeProbe(this.inner, {required this.secondOffset});
+
+  final RandomAccessDataSource inner;
+  final int secondOffset;
+  final secondReturned = Completer<void>();
+  final requests = <(int, int)>[];
+
+  @override
+  String get identifier => inner.identifier;
+
+  @override
+  bool get supportsRandomAccess => true;
+
+  @override
+  Future<int> length() => inner.length();
+
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async {
+    requests.add((offset, maxLength));
+    final data = await inner.read(offset, maxLength);
+    if (offset == secondOffset) secondReturned.complete();
+    return data;
+  }
+
+  @override
+  Future<void> close() => inner.close();
 }
 
 Uint8List _textEpubRemoteFixture() {

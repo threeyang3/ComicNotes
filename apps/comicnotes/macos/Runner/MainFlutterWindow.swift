@@ -224,7 +224,7 @@ private final class ManjianReaderGestures {
     !event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
   }
 
-  func track(_ event: NSEvent, in view: NSView) {
+  func track(_ event: NSEvent, in view: NSView, windowKey: Bool) {
     guard NSEvent.pressedMouseButtons == 0, !Self.isModified(event) else {
       cancel()
       return
@@ -239,6 +239,7 @@ private final class ManjianReaderGestures {
       let y = view.isFlipped ? origin.y - view.bounds.minY : view.bounds.maxY - origin.y
       channel.invokeMethod("gesture", arguments: [
         "phase": "began", "x": x, "y": y, "trackpad": trackpadContact,
+        "windowKey": windowKey,
       ])
       if displacement != .zero { sendDisplacement(displacement) }
     case let .changed(displacement):
@@ -287,8 +288,12 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var readerWindowChannel: FlutterMethodChannel?
   private var privacyWindowChannel: FlutterMethodChannel?
   private var readerBackdropOwners: Set<Int> = []
-  private var readerBackdropMaterial: NSVisualEffectView?
-  private var opaqueReaderWindowColors: (window: NSColor?, flutter: NSColor, opaque: Bool)?
+  private var windowBackgroundMaterialEnabled = false
+  private var windowBackdropMaterial: ManjianWindowBackdrop?
+  private var opaqueWindowColors: (window: NSColor?, flutter: NSColor, opaque: Bool)?
+  private var usesWindowBackgroundMaterial: Bool {
+    windowBackgroundMaterialEnabled && ManjianGlassPolicy.systemAllowsGlass
+  }
   private var readerPresentationOwners: Set<Int> = []
   private var presentationBeforeReading: NSApplication.PresentationOptions?
   private var proposedFullscreenPresentation: NSApplication.PresentationOptions?
@@ -395,7 +400,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         }
         if active { self.readerBackdropOwners.insert(owner) }
         else { self.readerBackdropOwners.remove(owner) }
-        self.refreshReaderBackdrop()
+        self.refreshWindowBackdrop()
         result(nil)
       default: result(FlutterMethodNotImplemented)
       }
@@ -483,16 +488,31 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           result(FlutterError(code: "invalid_glass_preference", message: nil, details: nil)); return
         }
         ManjianGlassPolicy.setEnabled(enabled)
-        self?.refreshReaderBackdrop()
+        self?.refreshWindowBackdrop()
         result(nil)
       default: result(FlutterMethodNotImplemented)
       }
+    }
+    FlutterMethodChannel(
+      name: "comicnotes/window-background-material", binaryMessenger: glassRegistrar.messenger
+    ).setMethodCallHandler { [weak self] call, result in
+      guard call.method == "setWindowBackgroundMaterial" else {
+        result(FlutterMethodNotImplemented); return
+      }
+      guard let enabled = call.arguments as? Bool else {
+        result(FlutterError(code: "invalid_window_background_material", message: nil, details: nil))
+        return
+      }
+      guard let self else { result(false); return }
+      self.windowBackgroundMaterialEnabled = enabled
+      self.refreshWindowBackdrop()
+      result(self.usesWindowBackgroundMaterial && self.windowBackdropMaterial != nil)
     }
     if #available(macOS 26.0, *) {
       let systemChanged: @Sendable (Notification) -> Void = { [weak self] _ in
         MainActor.assumeIsolated {
           ManjianGlassPolicy.systemDidChange()
-          self?.refreshReaderBackdrop()
+          self?.refreshWindowBackdrop()
           glassChannel.invokeMethod("systemChanged", arguments: ManjianGlassPolicy.systemAllowsGlass)
         }
       }
@@ -890,36 +910,38 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     setFrame(windowFrame, display: true)
   }
 
-  private func refreshReaderBackdrop() {
+  private func refreshWindowBackdrop() {
+    let windowMaterial = usesWindowBackgroundMaterial
+    settingsWindow?.setWindowBackgroundMaterial(windowMaterial)
     guard let flutter = contentViewController as? FlutterViewController else { return }
-    if !readerBackdropOwners.isEmpty && ManjianGlassPolicy.usesGlass {
-      guard readerBackdropMaterial == nil else { return }
-      // Flutter has its own background beneath the Metal surfaces. Clear both
-      // backgrounds only while the visible reader owns the window material.
-      opaqueReaderWindowColors = (backgroundColor, flutter.backgroundColor ?? .black, isOpaque)
+    let readerBackdrop = !readerBackdropOwners.isEmpty &&
+      (ManjianGlassPolicy.usesGlass || windowMaterial)
+    if readerBackdrop || windowMaterial {
+      let pageTintVisible = !readerBackdrop
+      if let material = windowBackdropMaterial {
+        guard material.pageTintVisible != pageTintVisible else { return }
+        material.pageTintVisible = pageTintVisible
+        invalidateShadow()
+        return
+      }
+      opaqueWindowColors = (backgroundColor, flutter.backgroundColor ?? .black, isOpaque)
       isOpaque = false
       backgroundColor = .clear
       flutter.backgroundColor = .clear
 
       let root = flutter.view
-      let material = NSVisualEffectView(frame: root.bounds)
-      material.material = .underWindowBackground
-      material.blendingMode = .behindWindow
-      material.state = .active
-      // Keep most of the backdrop in the system blur, with a little color showing through.
-      material.alphaValue = 0.91
-      material.autoresizingMask = [.width, .height]
-      material.setAccessibilityElement(false)
+      let material = ManjianWindowBackdrop(frame: root.bounds)
+      material.pageTintVisible = pageTintVisible
       root.addSubview(material, positioned: .below, relativeTo: nil)
-      readerBackdropMaterial = material
+      windowBackdropMaterial = material
     } else {
-      guard let previous = opaqueReaderWindowColors else { return }
-      readerBackdropMaterial?.removeFromSuperview()
-      readerBackdropMaterial = nil
+      guard let previous = opaqueWindowColors else { return }
+      windowBackdropMaterial?.removeFromSuperview()
+      windowBackdropMaterial = nil
       flutter.backgroundColor = previous.flutter
       backgroundColor = previous.window
       isOpaque = previous.opaque
-      opaqueReaderWindowColors = nil
+      opaqueWindowColors = nil
     }
     invalidateShadow()
   }
@@ -975,13 +997,20 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
 
   override func sendEvent(_ event: NSEvent) {
     if let readerGestures, readerGestures.isListening {
-      if !isKeyWindow || attachedSheet != nil || NSApp.modalWindow != nil {
+      let windowKey = isKeyWindow
+      // AppKit can send trackpad scrolls to the visible window under the cursor.
+      let acceptsWindowEvent = windowKey ||
+        (event.window === self && isVisible && !isMiniaturized && !NSApp.isHidden)
+      if !acceptsWindowEvent || attachedSheet != nil || NSApp.modalWindow != nil {
         readerGestures.cancel()
       } else {
         switch event.type {
         case .scrollWheel:
-          if let view = contentViewController?.view { readerGestures.track(event, in: view) }
-          else { readerGestures.cancel() }
+          if let view = contentViewController?.view {
+            readerGestures.track(event, in: view, windowKey: windowKey)
+          } else {
+            readerGestures.cancel()
+          }
         case .magnify, .rotate, .leftMouseDown, .rightMouseDown, .otherMouseDown:
           readerGestures.cancel()
         case .flagsChanged where ManjianReaderGestures.isModified(event):
@@ -1134,6 +1163,54 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { finishFullscreenTransition(false) }
   func windowDidFailToExitFullScreen(_ window: NSWindow) { finishFullscreenTransition(true) }
+}
+
+final class ManjianWindowBackdrop: NSView {
+  private let pageTint = NSBox()
+
+  var pageTintVisible: Bool {
+    get { !pageTint.isHidden }
+    set { pageTint.isHidden = !newValue }
+  }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    autoresizingMask = [.width, .height]
+    setAccessibilityElement(false)
+
+    let effect = NSVisualEffectView(frame: bounds)
+    effect.material = .underWindowBackground
+    effect.blendingMode = .behindWindow
+    effect.state = .active
+    effect.alphaValue = 0.91
+    effect.autoresizingMask = [.width, .height]
+    effect.setAccessibilityElement(false)
+    addSubview(effect)
+
+    pageTint.frame = bounds
+    pageTint.boxType = .custom
+    pageTint.borderWidth = 0
+    pageTint.autoresizingMask = [.width, .height]
+    pageTint.setAccessibilityElement(false)
+    addSubview(pageTint)
+    updatePageTint()
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    updatePageTint()
+  }
+
+  private func updatePageTint() {
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    let redAndGreen = CGFloat(dark ? 0x19 : 0xe9) / 255
+    let blue = CGFloat(dark ? 0x19 : 0xe7) / 255
+    pageTint.fillColor = NSColor(srgbRed: redAndGreen, green: redAndGreen, blue: blue, alpha: 0.47)
+  }
 }
 
 enum ManjianGlassPolicy {

@@ -10,6 +10,8 @@ import 'package:comicnotes/features/discovery/discovery_store.dart';
 import 'package:comicnotes/features/discovery/series_metadata.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/media_library_screen.dart';
+import 'package:comicnotes/features/library/series_backdrop.dart';
+import 'package:comicnotes/features/library/series_background_artwork.dart';
 import 'package:comicnotes/features/library/series_background_store.dart';
 import 'package:comicnotes/features/library/series_cinematic_hero.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
@@ -28,7 +30,16 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNCheckedMenuItem, CNCompactWindowToolbar, CNPosterCard, CNProgressBar;
+    show
+        CNCheckedMenuItem,
+        CNCompactWindowToolbar,
+        CNNativeGlass,
+        CNPalette,
+        CNPosterCard,
+        CNProgressBar,
+        CNSkin,
+        CNSpace,
+        CNWindowGlassScope;
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/foundation.dart';
@@ -46,17 +57,310 @@ import 'fixtures/library_navigation.dart';
 const _mainTitle = '山海来信';
 const _mainAuthor = '林间绘舍';
 const _description =
-    '从北方的群山出发，沿着海岸线送出一封迟到的信。'
-    '年轻的邮差和守灯人穿过四季，在陌生的小城里收集关于故乡的故事。'
+    '从北方的群山出发，沿着海岸线送出一封迟到的信。\n'
+    '年轻的邮差和守灯人穿过四季，在陌生的小城里收集关于故乡的故事。\n\n'
     '每一次停留，都是一次新的相遇。';
 const _captureSize = Size(1400, 1000);
-const _homeCaptureSize = Size(1400, 1210);
+const _homeCaptureSize = Size(1400, 800);
 const _fontFamily = '.AppleSystemUIFont';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(_loadPreviewFonts);
+
+  testWidgets(
+    'window glass reaches the home, library and work pages independently',
+    (tester) async {
+      const channel = MethodChannel('comicnotes/window-background-material');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final previousAvailability = CNNativeGlass.available;
+      final previousPolicy = CNNativeGlass.systemAllowsGlass.value;
+      CNNativeGlass.available = true;
+      CNNativeGlass.systemAllowsGlass.value = true;
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(channel, null);
+        CNNativeGlass.available = previousAvailability;
+        CNNativeGlass.systemAllowsGlass.value = previousPolicy;
+      });
+      final changes = <bool>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'setWindowBackgroundMaterial');
+        final enabled = call.arguments as bool;
+        changes.add(enabled);
+        return enabled;
+      });
+
+      final fixture = await _mount(
+        tester,
+        ThemeMode.light,
+        startupPage: AppStartupPage.home,
+      );
+      final home = find.byType(LibraryHome);
+      bool windowGlass(Finder page) =>
+          CNWindowGlassScope.isEnabled(tester.element(page));
+      double pageFillAlpha(Finder page) => tester
+          .widget<ColoredBox>(
+            find.descendant(of: page, matching: find.byType(ColoredBox)).first,
+          )
+          .color
+          .a;
+
+      expect(windowGlass(home), isFalse);
+      expect(pageFillAlpha(home), 1);
+      fixture.preferences.setLiquidGlassBackground(true);
+      await tester.pumpAndSettle();
+      expect(changes, [true]);
+      expect(fixture.preferences.value.liquidGlass, isFalse);
+      expect(windowGlass(home), isTrue);
+      expect(pageFillAlpha(home), closeTo(.94, .001));
+      expect(
+        Theme.of(tester.element(home)).scaffoldBackgroundColor,
+        Colors.transparent,
+      );
+      fixture.preferences.setTheme(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(pageFillAlpha(home), closeTo(.90, .001));
+      fixture.preferences.setTheme(ThemeMode.light);
+      await tester.pumpAndSettle();
+
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+      final library = find.byType(MediaLibraryScreen);
+      expect(windowGlass(library), isTrue);
+      expect(pageFillAlpha(library), 0);
+      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
+      final detail = find.byType(SeriesWorkspaceShell);
+      expect(windowGlass(detail), isTrue);
+
+      CNNativeGlass.systemAllowsGlass.value = false;
+      await tester.pumpAndSettle();
+      expect(changes, [true, false]);
+      expect(windowGlass(detail), isFalse);
+      expect(Theme.of(tester.element(detail)).scaffoldBackgroundColor.a, 1);
+      expect(fixture.preferences.value.liquidGlassBackground, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'portrait dock follows all skins and reflows across the content breakpoint',
+    (tester) async {
+      final fixture = await _mount(tester, ThemeMode.light);
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
+      final surface = find.byType(SeriesReadingBackdrop);
+      final cover = find.byType(SeriesPortraitCover);
+      final feather = find.byKey(
+        const ValueKey('series-poster-artwork-feather'),
+      );
+      final dock = find.byKey(const ValueKey('series-poster-reading'));
+      final scroll = find.byKey(const PageStorageKey('series-reading-scroll'));
+      await _settleCovers(tester);
+
+      for (final theme in [ThemeMode.light, ThemeMode.dark]) {
+        fixture.preferences.setTheme(theme);
+        for (final skin in CNSkin.values) {
+          fixture.preferences.setSkin(skin);
+          await tester.pumpAndSettle();
+          final material = tester.widget<Material>(dock);
+          final palette = CNPalette.of(tester.element(dock));
+          final painted = Color.alphaBlend(material.color!, palette.canvas);
+          expect(material.color!.a, closeTo(.78, .01));
+          final luminance = painted.computeLuminance();
+          final foreground = palette.textPrimary.computeLuminance();
+          expect(
+            (math.max(luminance, foreground) + .05) /
+                (math.min(luminance, foreground) + .05),
+            greaterThanOrEqualTo(4.5),
+            reason: '$skin $theme dock text',
+          );
+          expect(tester.takeException(), isNull, reason: '$skin $theme');
+        }
+      }
+
+      for (final width in [for (var w = 1440; w >= 760; w -= 20) w]) {
+        tester.view.physicalSize = Size(width.toDouble(), 820);
+        await tester.pumpAndSettle();
+        final isWide = tester.getSize(surface).width >= 980;
+        expect(
+          find.byType(SeriesPosterColumn),
+          isWide ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.descendant(of: scroll, matching: dock),
+          isWide ? findsNothing : findsOneWidget,
+        );
+        if (isWide) {
+          final contentWidth = tester.getSize(surface).width;
+          final columnWidth = (contentWidth * .32).clamp(320.0, 456.0);
+          expect(
+            tester.getSize(find.byType(SeriesPosterColumn)).width,
+            columnWidth - 36,
+          );
+          expect(tester.getSize(cover).width, tester.getSize(dock).width);
+          expect(tester.getRect(feather), tester.getRect(cover));
+          expect(tester.getRect(feather).bottom, tester.getRect(dock).top);
+        }
+        expect(tester.takeException(), isNull, reason: '$width px');
+      }
+      final bookmark = fixture.catalog.entries
+          .singleWhere(
+            (entry) =>
+                entry.document.id == const DocumentId('preview-0-volume-3'),
+          )
+          .progress;
+      await _tap(tester, find.byTooltip('标记与批处理'));
+      await _tap(tester, find.text('标记全部为已读'));
+      final entries = fixture.catalog.entries.where(
+        (entry) => entry.series.id == const SeriesId('preview-0'),
+      );
+      expect(entries.every((entry) => entry.isRead), isTrue);
+      final current = entries
+          .singleWhere(
+            (entry) =>
+                entry.document.id == const DocumentId('preview-0-volume-3'),
+          )
+          .progress;
+      expect(current?.pageIndex, bookmark?.pageIndex);
+      expect(current?.updatedAt, bookmark?.updatedAt);
+      expect(
+        find.descendant(of: dock, matching: find.text('10/10')),
+        findsOneWidget,
+      );
+      expect(fixture.openCount, 0);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'portrait dock marks only selected reading-grid volumes across a resize',
+    (tester) async {
+      final fixture = await _mount(
+        tester,
+        ThemeMode.light,
+        withDocumentsDirectory: true,
+      );
+      await tapLibraryDestination(tester, '媒体库');
+      await tester.pumpAndSettle();
+      await _tap(tester, find.byKey(const ValueKey('media-poster-preview-0')));
+
+      final dock = find.byKey(const ValueKey('series-poster-reading'));
+      final posterColumn = find.byType(SeriesPosterColumn);
+      final scroll = find.byKey(const PageStorageKey('series-reading-scroll'));
+      final grid = find.descendant(
+        of: scroll,
+        matching: find.byKey(const ValueKey('series-reading-volume-grid')),
+      );
+      final selectionCount = find.text('已选 2 项');
+      Finder inScroll(Finder target) =>
+          find.descendant(of: scroll, matching: target);
+      Finder volumeRow(int volume) => find.descendant(
+        of: grid,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is SeriesVolumeRow &&
+              widget.entry.document.id ==
+                  DocumentId('preview-0-volume-$volume'),
+        ),
+      );
+      Finder volumeCover(int volume) => find.descendant(
+        of: volumeRow(volume),
+        matching: find.byKey(const ValueKey('series-gallery-cover')),
+      );
+
+      Iterable<LibraryEntry> seriesEntries() => fixture.catalog.entries.where(
+        (entry) => entry.series.id == const SeriesId('preview-0'),
+      );
+      Set<DocumentId> readIds() => {
+        for (final entry in seriesEntries())
+          if (entry.isRead) entry.document.id,
+      };
+      Map<DocumentId, (int, PageId?, DateTime, bool)?> savedPositions() => {
+        for (final entry in seriesEntries())
+          entry.document.id: switch (entry.progress) {
+            final progress? => (
+              progress.pageIndex,
+              progress.pageId,
+              progress.updatedAt,
+              progress.completed,
+            ),
+            null => null,
+          },
+      };
+      const third = DocumentId('preview-0-volume-3');
+      const fourth = DocumentId('preview-0-volume-4');
+      final initialReadIds = readIds();
+      final initialPositions = savedPositions();
+      expect(initialPositions[third]?.$1, 83);
+      expect(initialReadIds, isNot(contains(third)));
+      expect(initialReadIds, isNot(contains(fourth)));
+      expect(posterColumn, findsOneWidget);
+      expect(find.descendant(of: scroll, matching: dock), findsNothing);
+
+      await _tap(
+        tester,
+        find.descendant(of: dock, matching: find.byTooltip('标记与批处理')),
+      );
+      expect(find.text('标记本卷为已读'), findsOneWidget);
+      expect(find.text('标记全部为已读'), findsOneWidget);
+      await _tap(tester, find.text('多选卷册'));
+      expect(inScroll(find.text('已选 0 项')), findsOneWidget);
+      expect(inScroll(find.byTooltip('退出多选')), findsOneWidget);
+
+      await _tap(tester, volumeCover(3));
+      await _tap(tester, volumeCover(4));
+
+      void expectSelectedVolumes() {
+        expect(inScroll(selectionCount), findsOneWidget);
+        expect(
+          find.descendant(of: dock, matching: selectionCount),
+          findsNothing,
+        );
+        expect(tester.widget<SeriesVolumeRow>(volumeRow(3)).selected, isTrue);
+        expect(tester.widget<SeriesVolumeRow>(volumeRow(4)).selected, isTrue);
+        expect(tester.widget<SeriesVolumeRow>(volumeRow(5)).selected, isFalse);
+      }
+
+      expectSelectedVolumes();
+      for (final label in ['批量修改卷名', '批量裁剪封面']) {
+        final action = inScroll(
+          find.byWidgetPredicate(
+            (widget) => widget is IconButton && widget.tooltip == label,
+          ),
+        );
+        expect(tester.widget<IconButton>(action).onPressed, isNotNull);
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        expect(action.hitTestable(), findsOneWidget);
+      }
+
+      tester.view.physicalSize = const Size(900, 1000);
+      await tester.pumpAndSettle();
+      expect(posterColumn, findsNothing);
+      expect(find.descendant(of: scroll, matching: dock), findsOneWidget);
+      expectSelectedVolumes();
+      expect(inScroll(find.byTooltip('退出多选')), findsOneWidget);
+      await _tap(tester, inScroll(find.text('标记所选为已读')));
+
+      expect(inScroll(selectionCount), findsNothing);
+      expect(inScroll(find.byTooltip('退出多选')), findsNothing);
+      expect(readIds(), {...initialReadIds, third, fourth});
+      expect(savedPositions(), initialPositions);
+      expect(
+        find.descendant(
+          of: dock,
+          matching: find.textContaining(RegExp(r'(^| · )84 / 180$')),
+        ),
+        findsOneWidget,
+      );
+      expect(fixture.openCount, 0);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
 
   testWidgets(
     'resource gallery fills the available desktop width',
@@ -273,28 +577,101 @@ void main() {
         );
         await _settleCovers(tester);
 
-        expect(find.byType(SeriesCinematicHero), findsOneWidget);
-        expect(find.byType(SeriesVolumeRail), findsOneWidget);
+        expect(find.byType(SeriesPosterColumn), findsOneWidget);
+        expect(find.byType(SeriesCinematicHero), findsNothing);
+        final cover = find.byKey(const ValueKey('series-cinematic-artwork'));
+        final reading = find.byKey(const ValueKey('series-poster-reading'));
+        final information = find.byKey(
+          const ValueKey('series-poster-information'),
+        );
+        final heading = find.byKey(
+          const ValueKey('series-volume-list-heading'),
+        );
+        final scroll = find.byKey(
+          const PageStorageKey('series-reading-scroll'),
+        );
+        final grid = find.descendant(
+          of: scroll,
+          matching: find.byType(SliverGrid),
+        );
+        expect(cover, findsOneWidget);
         expect(
-          tester
-              .widget<SeriesDetailHeader>(find.byType(SeriesDetailHeader))
-              .summary
-              .series
-              .author,
-          _mainAuthor,
+          find.descendant(
+            of: cover,
+            matching: find.byKey(
+              const ValueKey('series-poster-artwork-feather'),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('series-poster-ambient-glow')),
+          findsOneWidget,
+        );
+        expect(reading, findsOneWidget);
+        expect(information, findsOneWidget);
+        expect(heading, findsOneWidget);
+        expect(grid, findsOneWidget);
+        expect(find.byType(SeriesVolumeRail), findsNothing);
+
+        final read = find.descendant(
+          of: reading,
+          matching: find.widgetWithText(FilledButton, '继续阅读'),
+        );
+        final synopsis = find.descendant(
+          of: information,
+          matching: find.textContaining('从北方的群山出发'),
+        );
+        expect(read.hitTestable(), findsOneWidget);
+        expect(synopsis, findsOneWidget);
+        expect(
+          find.descendant(
+            of: information,
+            matching: find.text(_mainTitle, findRichText: true),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: information, matching: find.text(_mainAuthor)),
+          findsOneWidget,
         );
         expect(
           find.descendant(
-            of: find.byType(SeriesDetailHeader),
+            of: reading,
             matching: find.textContaining(RegExp(r'(^| · )84 / 180$')),
           ),
           findsOneWidget,
         );
-        final synopsis = find.textContaining('从北方的群山出发');
-        expect(synopsis, findsOneWidget);
+        final progress = find.descendant(
+          of: reading,
+          matching: find.byType(LinearProgressIndicator),
+        );
+        expect(
+          tester.widget<LinearProgressIndicator>(progress).value,
+          closeTo(84 / 180, .0001),
+        );
+        for (final label in ['总进度', '已读卷', '2 条']) {
+          expect(
+            find.descendant(of: reading, matching: find.text(label)),
+            findsOneWidget,
+          );
+        }
+
+        final coverBounds = tester.getRect(cover);
+        final readingBounds = tester.getRect(reading);
+        final informationBounds = tester.getRect(information);
+        expect(
+          coverBounds.top - tester.getTopLeft(scroll).dy,
+          inInclusiveRange(0, CNSpace.xl),
+        );
+        expect(
+          readingBounds.top - coverBounds.bottom,
+          inInclusiveRange(-CNSpace.md, CNSpace.xs),
+        );
+        expect(informationBounds.left, greaterThan(coverBounds.right));
         expect(
           tester.getBottomLeft(synopsis).dy,
-          lessThan(tester.getTopLeft(find.text('继续阅读')).dy),
+          lessThan(tester.getTopLeft(heading).dy),
         );
         expect(find.text('9.2'), findsOneWidget);
         expect(find.text('社区评分'), findsNothing);
@@ -306,12 +683,65 @@ void main() {
         expect(lastRead.semanticsLabel, startsWith('上次阅读 '));
         expect(find.byTooltip('复制链接'), findsNothing);
         expect(find.byTooltip('更多操作'), findsOneWidget);
-        expect(
-          tester
-              .widget<SeriesVolumeRail>(find.byType(SeriesVolumeRail))
-              .itemCount,
-          10,
+        final volumeDelegate = tester.widget<SliverGrid>(grid).delegate;
+        expect(volumeDelegate, isA<SliverChildBuilderDelegate>());
+        expect(volumeDelegate.estimatedChildCount, 10);
+        final galleryCovers = find.descendant(
+          of: grid,
+          matching: find.byKey(const ValueKey('series-gallery-cover')),
         );
+        expect(galleryCovers, findsWidgets);
+        final firstVolume = tester.getRect(galleryCovers.first);
+        expect(firstVolume.left, closeTo(informationBounds.left, .5));
+        expect(firstVolume.top, greaterThan(tester.getRect(heading).bottom));
+        expect(find.descendant(of: scroll, matching: cover), findsNothing);
+        expect(find.descendant(of: scroll, matching: reading), findsNothing);
+        expect(
+          find.descendant(of: scroll, matching: find.byType(Scrollbar)),
+          findsNothing,
+        );
+
+        // A shorter wide window leaves enough material to scroll and still
+        // has room for the whole fixed poster and its controls.
+        final originalSize = tester.view.physicalSize;
+        tester.view.physicalSize = Size(originalSize.width, 640);
+        await tester.pumpAndSettle();
+        await _settleCovers(tester, minimumCovers: 2);
+        final fixedCover = tester.getRect(cover);
+        final fixedReading = tester.getRect(reading);
+        expect(
+          fixedReading.bottom,
+          lessThanOrEqualTo(tester.getRect(scroll).bottom),
+        );
+        final rightScroll = tester
+            .widget<SingleChildScrollView>(scroll)
+            .controller!;
+        await tester.drag(scroll, const Offset(0, -400));
+        await tester.pumpAndSettle();
+        expect(rightScroll.offset, greaterThan(0));
+        expect(tester.getRect(cover), fixedCover);
+        expect(tester.getRect(reading), fixedReading);
+        expect(read.hitTestable(), findsOneWidget);
+        rightScroll.jumpTo(rightScroll.position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        await _settleCovers(tester, minimumCovers: 2);
+        for (final label in ['我的感受', '最近的笔记']) {
+          final activity = find.descendant(
+            of: scroll,
+            matching: find.text(label),
+          );
+          expect(activity, findsOneWidget);
+          expect(tester.getRect(activity).left, greaterThan(fixedCover.right));
+        }
+        expect(tester.getRect(reading), fixedReading);
+        await _capture(
+          tester,
+          fixture.boundary,
+          'workspace-poster-scrolled-$label.png',
+        );
+        rightScroll.jumpTo(0);
+        tester.view.physicalSize = originalSize;
+        await tester.pumpAndSettle();
         expect(fixture.openCount, 0);
         expect(fixture.metadata.calls, 0);
         expect(tester.takeException(), isNull);
@@ -362,9 +792,172 @@ void main() {
         }
 
         await openSeries();
-        final readingViewportAspect = tester
-            .getSize(find.byType(SeriesReadingBackdrop))
-            .aspectRatio;
+        final readingViewport = find.byType(SeriesReadingBackdrop);
+        final artwork = find.descendant(
+          of: readingViewport,
+          matching: find.byType(SeriesBackgroundArtwork),
+        );
+        final artworkAspect = tester.getSize(artwork).aspectRatio;
+        expect(
+          artworkAspect,
+          greaterThan(tester.getSize(readingViewport).aspectRatio),
+        );
+        final synopsis = find.byType(SeriesSynopsis);
+        final read = find.widgetWithText(FilledButton, '继续阅读');
+        final surface = find.byKey(
+          const ValueKey('series-desktop-banner-surface'),
+        );
+        final footer = find.byKey(
+          const ValueKey('series-desktop-banner-footer'),
+        );
+        final overview = find.byKey(const ValueKey('series-banner-overview'));
+        final progressPanel = find.byKey(
+          const ValueKey('series-banner-progress'),
+        );
+        expect(
+          find.byKey(const ValueKey('series-cinematic-artwork')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('series-poster-ambient-glow')),
+          findsNothing,
+        );
+        expect(read.hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('series-author-link')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('series-publisher')), findsOneWidget);
+        expect(find.text('9.2'), findsOneWidget);
+        final progress = find.descendant(
+          of: progressPanel,
+          matching: find.textContaining('84 / 180'),
+        );
+        expect(progress, findsOneWidget);
+        expect(
+          find.descendant(of: progressPanel, matching: find.text('简体中文版')),
+          findsOneWidget,
+        );
+        expect(
+          tester
+              .widget<CNProgressBar>(
+                find.descendant(
+                  of: progressPanel,
+                  matching: find.byType(CNProgressBar),
+                ),
+              )
+              .value,
+          closeTo(84 / 180, .0001),
+        );
+        expect(
+          find.descendant(of: overview, matching: find.text('奇幻')),
+          findsOneWidget,
+        );
+        expect(
+          tester.getRect(overview).top - tester.getRect(read).bottom,
+          inInclusiveRange(CNSpace.xs, CNSpace.md),
+        );
+        expect(
+          tester.getTopLeft(read).dx,
+          greaterThan(tester.getCenter(readingViewport).dx),
+        );
+        expect(
+          tester.getTopLeft(progressPanel).dx,
+          greaterThan(tester.getTopRight(overview).dx),
+        );
+        expect(
+          tester.getTopLeft(overview).dy,
+          closeTo(tester.getTopLeft(progressPanel).dy, .1),
+        );
+        expect(
+          tester.getSize(overview).height,
+          closeTo(tester.getSize(progressPanel).height, .1),
+        );
+        final facts = find.byKey(const ValueKey('series-reading-facts'));
+        final title = find.descendant(
+          of: footer,
+          matching: find.text(_mainTitle, findRichText: true),
+        );
+        final surfaceBounds = tester.getRect(surface);
+        expect(
+          surfaceBounds.top,
+          closeTo(tester.getRect(readingViewport).top, .1),
+        );
+        expect(
+          tester.getRect(footer).bottom,
+          closeTo(surfaceBounds.bottom, .1),
+        );
+        expect(
+          tester.getRect(overview).top - surfaceBounds.bottom,
+          closeTo(CNSpace.xxs, .1),
+        );
+        for (final item in [title, facts, read]) {
+          final bounds = tester.getRect(item);
+          expect(surfaceBounds.contains(bounds.topLeft), isTrue);
+          expect(surfaceBounds.contains(bounds.bottomRight), isTrue);
+          expect(bounds.center.dy, closeTo(tester.getCenter(read).dy, 2));
+        }
+        expect(
+          tester.getBottomLeft(facts).dy,
+          lessThan(tester.getTopLeft(overview).dy),
+        );
+        expect(
+          tester
+              .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+              .layout,
+          SeriesReadingLayout.horizontal,
+        );
+        final revealSynopsis = find.descendant(
+          of: synopsis,
+          matching: find.byTooltip('展开简介'),
+        );
+        final previewText = find.descendant(
+          of: synopsis,
+          matching: find.byType(Text),
+        );
+        final collapsedHeight = tester.getSize(overview).height;
+        final collapsedProgressBounds = tester.getRect(progressPanel);
+        expect(collapsedHeight, lessThan(72));
+        expect(find.text('展开简介'), findsNothing);
+        expect(tester.widget<Text>(previewText).maxLines, 2);
+        final preview = _description.split('\n\n').first;
+        expect(tester.widget<Text>(previewText).data, preview);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(of: previewText, matching: find.byType(RichText)),
+        );
+        final lastCharacter = paragraph
+            .getBoxesForSelection(
+              TextSelection(
+                baseOffset: preview.length - 1,
+                extentOffset: preview.length,
+              ),
+            )
+            .single;
+        expect(
+          tester.getRect(revealSynopsis).left,
+          closeTo(
+            tester.getRect(previewText).left + lastCharacter.right + 4,
+            1,
+          ),
+        );
+        expect(revealSynopsis.hitTestable(), findsOneWidget);
+        expect(
+          tester.getRect(revealSynopsis).bottom,
+          lessThanOrEqualTo(tester.getRect(previewText).bottom),
+        );
+        await tester.tap(revealSynopsis);
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(previewText).data, _description);
+        expect(tester.getSize(overview).height, greaterThan(collapsedHeight));
+        expect(tester.getRect(progressPanel), collapsedProgressBounds);
+        await tester.tap(find.byTooltip('收起简介'));
+        await tester.pumpAndSettle();
+        expect(tester.getSize(overview).height, closeTo(collapsedHeight, .1));
+        expect(tester.getRect(progressPanel), collapsedProgressBounds);
+        expect(
+          tester.getTopLeft(synopsis).dy,
+          greaterThan(tester.getBottomLeft(artwork).dy),
+        );
         expect(
           fixture.catalog.findSeries(const SeriesId('preview-0'))!.coverUri,
           originalCover,
@@ -374,6 +967,29 @@ void main() {
           fixture.boundary,
           'series-custom-background-$label.png',
         );
+
+        if (theme == ThemeMode.light) {
+          final wideSize = tester.view.physicalSize;
+          tester.view.physicalSize = const Size(1120, 800);
+          tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          await tester.pumpAndSettle();
+          expect(
+            tester
+                .widget<SeriesCinematicHero>(find.byType(SeriesCinematicHero))
+                .layout,
+            SeriesReadingLayout.horizontal,
+          );
+          expect(
+            tester.getRect(progressPanel).top - tester.getRect(overview).bottom,
+            closeTo(CNSpace.sm, .1),
+          );
+          expect(read.hitTestable(), findsOneWidget);
+          expect(revealSynopsis.hitTestable(), findsOneWidget);
+          tester.view.physicalSize = wideSize;
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
+          await tester.pumpAndSettle();
+        }
 
         if (theme == ThemeMode.dark) {
           // Close and reopen the real route: the preference must be restored
@@ -467,7 +1083,7 @@ void main() {
           expect(ready, isTrue);
           expect(
             tester.widget<CoverCropPreview>(cropPreview).aspectRatio,
-            closeTo(readingViewportAspect, .0001),
+            closeTo(artworkAspect, .0001),
           );
           await _tap(tester, find.text('取消'));
           await _tap(tester, find.text('关闭'));
@@ -487,6 +1103,7 @@ void main() {
   for (final (theme, size, scale, label) in [
     (ThemeMode.light, const Size(520, 1000), 1.0, 'light-narrow'),
     (ThemeMode.dark, const Size(520, 1000), 1.5, 'dark-narrow-large-text'),
+    (ThemeMode.light, const Size(930, 800), 1.0, 'light-compact-desktop'),
     (ThemeMode.light, const Size(1100, 1000), 2.0, 'light-wide-large-text'),
   ]) {
     testWidgets(
@@ -647,24 +1264,139 @@ void main() {
         );
         expect(find.byType(LibraryHome), findsOneWidget);
         expect(find.byType(MediaLibraryScreen), findsNothing);
+        fixture.preferences
+          ..setShowHomeComicTitles(false)
+          ..setHomeProgressStyle(HomeProgressStyle.percentage);
+        final now = DateTime.now();
+        fixture.readingStatistics.save(
+          ReadingTimeSession(
+            id: 'home-preview-current-week',
+            localDay: readingLocalDay(now),
+            target: const ReadingActivityTarget(
+              documentId: 'preview-0-volume-3',
+              publicationId: 'preview-0-volume-3',
+              seriesId: 'preview-0',
+              documentTitle: '第 3 卷',
+              seriesTitle: _mainTitle,
+            ),
+            startedAt: now.subtract(const Duration(minutes: 43)),
+            updatedAt: now,
+            elapsedMilliseconds: const Duration(minutes: 43).inMilliseconds,
+          ),
+        );
+        await tester.pumpAndSettle();
         await _settleCovers(tester);
         final viewport = tester.getRect(
           find.byKey(const ValueKey('library-home-scroll')),
         );
-        for (final section in ['reading', 'want-to-read', 'recent-added']) {
+        final firstCovers = <Rect>[];
+        for (final (section, id) in [
+          ('reading', 'preview-0'),
+          ('want-to-read', 'preview-5'),
+          ('recent-added', 'preview-0'),
+        ]) {
           expect(
             find.byKey(ValueKey('home-show-$section')).hitTestable(),
             findsOneWidget,
           );
-          final poster = find.byKey(ValueKey('home-$section:preview-0'));
+          final poster = find.byKey(ValueKey('home-$section:$id'));
           expect(poster, findsOneWidget);
-          expect(
-            tester.getRect(poster).bottom,
-            lessThanOrEqualTo(viewport.bottom),
-            reason: '$section should show a complete poster in the capture',
-          );
+          final posterBounds = tester.getRect(poster);
+          firstCovers.add(posterBounds);
+          if (section == 'recent-added') {
+            final artwork = find.descendant(
+              of: poster,
+              matching: find.byType(ComicCover),
+            );
+            expect(
+              tester.getRect(artwork).intersect(viewport).height,
+              greaterThanOrEqualTo(96),
+              reason:
+                  'The recent shelf should show cover artwork above the fold',
+            );
+          } else {
+            expect(
+              posterBounds.bottom,
+              lessThanOrEqualTo(viewport.bottom),
+              reason: '$section should show a complete poster in the capture',
+            );
+          }
         }
+        expect(firstCovers[1].left, closeTo(firstCovers[0].left, .5));
+        expect(firstCovers[2].left, closeTo(firstCovers[0].left, .5));
+        expect(
+          find.byKey(const ValueKey('home-want-to-read:preview-0')),
+          findsNothing,
+        );
+        final activity = find.byKey(const ValueKey('home-activity-summary'));
+        final weekly = find.byKey(const ValueKey('home-weekly-reading'));
+        final notes = find.byKey(const ValueKey('home-recent-notes'));
+        expect(activity, findsOneWidget);
+        final activityBounds = tester.getRect(activity);
+        expect(activityBounds.left, greaterThan(firstCovers[1].right));
+        expect(activityBounds.top, closeTo(firstCovers[1].top, .5));
+        expect(
+          viewport.right - activityBounds.right,
+          closeTo(firstCovers.first.left - viewport.left, .5),
+        );
+        expect(
+          tester.getRect(notes).top,
+          closeTo(tester.getRect(weekly).top, .5),
+        );
+        expect(
+          tester.getRect(notes).left,
+          greaterThan(tester.getRect(weekly).right),
+        );
+        expect(
+          find.descendant(
+            of: weekly,
+            matching: find.text(
+              formatReadingTime(
+                fixture.readingStatistics.summary(now: now).week,
+              ),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('home-note:preview-note-lighthouse')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('home-note:preview-bookmark')),
+          findsNothing,
+        );
+        final resume = find.byKey(const ValueKey('home-reading:preview-0'));
+        expect(
+          find.descendant(of: resume, matching: find.text(_mainTitle)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: resume, matching: find.byType(CNProgressBar)),
+          findsOneWidget,
+        );
         await _capture(tester, fixture.boundary, 'home-$label.png');
+
+        tester.view.physicalSize = const Size(900, 1210);
+        await tester.pumpAndSettle();
+        final wantedRail = find.byKey(
+          const ValueKey('home-shelf-want-to-read'),
+        );
+        expect(
+          tester.getRect(activity).top,
+          greaterThan(tester.getRect(wantedRail).bottom),
+        );
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+        await tester.pumpAndSettle();
+        expect(
+          tester.getRect(notes).top,
+          greaterThan(tester.getRect(weekly).bottom),
+        );
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+        expect(tester.takeException(), isNull);
+        tester.view.physicalSize = _homeCaptureSize;
+        await tester.pumpAndSettle();
 
         await tapLibraryDestination(tester, '媒体库');
         await tester.pumpAndSettle();
@@ -765,7 +1497,7 @@ void main() {
       final card = within(find.byType(CNPosterCard));
       expect(tester.widget<CNPosterCard>(card).semanticLabel, _mainTitle);
       await _tap(tester, card);
-      expect(find.byType(SeriesCinematicHero), findsOneWidget);
+      expect(find.byType(SeriesPosterColumn), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
     variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -918,6 +1650,7 @@ Future<_VisualFixture> _mount(
   ThemeMode theme, {
   AppStartupPage startupPage = AppStartupPage.library,
   bool withCustomBackground = false,
+  bool withDocumentsDirectory = false,
   Size viewport = _captureSize,
 }) async {
   tester.view.physicalSize = viewport;
@@ -943,7 +1676,7 @@ Future<_VisualFixture> _mount(
     RepaintBoundary(
       key: fixture.boundary,
       child: ComicNotesApp(
-        documentsDirectory: withCustomBackground
+        documentsDirectory: withCustomBackground || withDocumentsDirectory
             ? '${directory.path}/documents'
             : null,
         catalog: fixture.catalog,
@@ -1002,8 +1735,33 @@ Future<void> _captureWorkspacePages(
     final noteSearch = find.byKey(const ValueKey('series-notes-search'));
     switch (page) {
       case SeriesWorkspacePage.reading:
-        expect(find.byType(SeriesCinematicHero), findsOneWidget);
-        expect(find.byType(SeriesVolumeRail), findsOneWidget);
+        final viewport = tester.getSize(find.byType(SeriesReadingBackdrop));
+        final scroll = find.byKey(
+          const PageStorageKey('series-reading-scroll'),
+        );
+        expect(scroll, findsOneWidget);
+        expect(tester.widget(scroll), isA<SingleChildScrollView>());
+        expect(
+          find.byType(SeriesPosterColumn),
+          viewport.width >= 980 ? findsOneWidget : findsNothing,
+        );
+        expect(find.byType(SeriesCinematicHero), findsNothing);
+        expect(
+          find.byKey(const ValueKey('series-poster-information')),
+          findsOneWidget,
+        );
+        expect(find.byType(SeriesVolumeRail), findsNothing);
+        expect(
+          find.descendant(of: scroll, matching: find.byType(SliverGrid)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: scroll,
+            matching: find.byKey(const ValueKey('series-poster-reading')),
+          ),
+          viewport.width >= 980 ? findsNothing : findsOneWidget,
+        );
         expect(find.textContaining('从北方的群山出发'), findsOneWidget);
         expect(resources, findsNothing);
         expect(metadata, findsNothing);

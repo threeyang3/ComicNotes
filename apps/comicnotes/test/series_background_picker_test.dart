@@ -300,39 +300,44 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('gradient is saved only on apply and reloads without an image', (
-    tester,
-  ) async {
-    final data = await _workspace(tester);
-    final old = (await tester.runAsync(
-      () => data.store.importBytes(_series, _landscape()),
-    ))!;
-    var completed = false;
-    SeriesBackgroundChoice? result;
-    await _open(
+  for (final (label, mode) in [
+    ('柔和渐变', SeriesBackgroundMode.gradient),
+    ('模糊底图', SeriesBackgroundMode.blurredCover),
+  ]) {
+    testWidgets('$label is saved only on apply without an image asset', (
       tester,
-      data.store,
-      current: old,
-      pick: () async => null,
-      onResult: (value) {
-        completed = true;
-        result = value;
-      },
-    );
-    await _tap(tester, '柔和渐变');
-    expect(await tester.runAsync(() => data.store.load(_series)), old);
-    expect(find.byType(SeriesBackgroundArtwork), findsNothing);
-    await _tap(tester, '应用背景');
-    await _wait(tester, () => completed);
-    expect(result!.selection.mode, SeriesBackgroundMode.gradient);
-    expect(result!.uri, isNull);
-    final reloaded = await tester.runAsync(
-      () => data.store.loadSelection(_series),
-    );
-    expect(reloaded, result!.selection);
-    expect(await tester.runAsync(() => File.fromUri(old).exists()), isFalse);
-    expect(tester.takeException(), isNull);
-  });
+    ) async {
+      final data = await _workspace(tester);
+      final old = (await tester.runAsync(
+        () => data.store.importBytes(_series, _landscape()),
+      ))!;
+      var completed = false;
+      SeriesBackgroundChoice? result;
+      await _open(
+        tester,
+        data.store,
+        current: old,
+        pick: () async => null,
+        onResult: (value) {
+          completed = true;
+          result = value;
+        },
+      );
+      await _tap(tester, label);
+      expect(await tester.runAsync(() => data.store.load(_series)), old);
+      expect(find.byType(SeriesBackgroundArtwork), findsNothing);
+      await _tap(tester, '应用背景');
+      await _wait(tester, () => completed);
+      expect(result!.selection.mode, mode);
+      expect(result!.uri, isNull);
+      final reloaded = await tester.runAsync(
+        () => data.store.loadSelection(_series),
+      );
+      expect(reloaded, result!.selection);
+      expect(await tester.runAsync(() => File.fromUri(old).exists()), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('framing changes keep image bytes and source attribution', (
     tester,
@@ -443,6 +448,9 @@ void main() {
     expect(preview!.mode, SeriesBackgroundMode.image);
     expect(preview!.uri, isNull);
     expect(bytes, isNotNull);
+    await _tap(tester, '模糊底图');
+    expect(preview!.mode, SeriesBackgroundMode.blurredCover);
+    expect(bytes, isNull);
     await _tap(tester, '柔和渐变');
     expect(preview!.mode, SeriesBackgroundMode.gradient);
     expect(bytes, isNull);

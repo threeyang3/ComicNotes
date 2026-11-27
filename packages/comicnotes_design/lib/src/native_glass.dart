@@ -28,11 +28,14 @@ class CNPreviewSlider extends Slider {
 /// Menus deliberately remain Flutter widgets, including inside a glass group.
 abstract final class CNNativeGlass {
   static const _host = MethodChannel('comicnotes/native-glass');
+  static const _window = MethodChannel('comicnotes/window-background-material');
 
   static bool available = false;
   static bool supports(TargetPlatform platform) =>
       available &&
       (platform == TargetPlatform.macOS || platform == TargetPlatform.iOS);
+  static bool supportsWindowBackground(TargetPlatform platform) =>
+      available && platform == TargetPlatform.macOS;
 
   static final systemAllowsGlass = ValueNotifier(true);
   static Future<void> initialize() async {
@@ -61,6 +64,19 @@ abstract final class CNNativeGlass {
       await _host.invokeMethod<void>('setEnabled', enabled);
     } on MissingPluginException {
       // An older host only supports the original embedded controls.
+    }
+  }
+
+  /// Reports whether the host actually installed a material behind Flutter.
+  static Future<bool> setWindowBackgroundMaterial(bool enabled) async {
+    try {
+      return await _window.invokeMethod<bool>(
+            'setWindowBackgroundMaterial',
+            enabled,
+          ) ??
+          false;
+    } on MissingPluginException {
+      return false;
     }
   }
 

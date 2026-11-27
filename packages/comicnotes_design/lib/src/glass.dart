@@ -28,6 +28,31 @@ class CNLiquidGlassScope extends InheritedWidget {
       enabled != oldWidget.enabled;
 }
 
+/// Exposes the material and its base tint drawn by the native window.
+/// Controls and artwork can keep their own surface color above it.
+class CNWindowGlassScope extends InheritedWidget {
+  const CNWindowGlassScope({
+    super.key,
+    required this.enabled,
+    required super.child,
+  });
+
+  final bool enabled;
+
+  static bool isEnabled(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<CNWindowGlassScope>()
+          ?.enabled ??
+      false;
+
+  static Color color(BuildContext context, Color color, {double opacity = 0}) =>
+      isEnabled(context) ? color.withValues(alpha: color.a * opacity) : color;
+
+  @override
+  bool updateShouldNotify(CNWindowGlassScope oldWidget) =>
+      enabled != oldWidget.enabled;
+}
+
 /// Draws one system material behind a group. Flutter keeps ownership of the
 /// foreground, including its focus tree, shortcuts, menus, and gestures.
 class CNLiquidGlass extends StatelessWidget {

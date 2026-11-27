@@ -39,9 +39,11 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   required String title,
   required SeriesBackgroundStore store,
   required Uri? currentBackground,
+  List<String> searchAliases = const [],
   SeriesBackgroundSelection? currentSelection,
   SeriesBackgroundPreviewBuilder? previewBuilder,
   Size? previewViewport,
+  Size? artworkViewport,
   Future<Uint8List> Function()? loadCover,
   Future<XFile?> Function()? pickImage,
   SeriesArtworkCatalog Function()? catalogFactory,
@@ -51,6 +53,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
   builder: (_) => _SeriesBackgroundDialog(
     seriesId: seriesId,
     title: title,
+    searchAliases: searchAliases,
     store: store,
     current:
         currentSelection ??
@@ -67,6 +70,7 @@ Future<SeriesBackgroundChoice?> chooseSeriesBackground(
     pickImage: pickImage ?? _pickImage,
     previewBuilder: previewBuilder,
     previewViewport: previewViewport ?? MediaQuery.sizeOf(context),
+    artworkViewport: artworkViewport,
     catalogFactory: catalogFactory,
   ),
 );
@@ -77,22 +81,26 @@ class _SeriesBackgroundDialog extends StatefulWidget {
   const _SeriesBackgroundDialog({
     required this.seriesId,
     required this.title,
+    required this.searchAliases,
     required this.store,
     required this.current,
     required this.pickImage,
     required this.previewViewport,
+    this.artworkViewport,
     this.previewBuilder,
     this.loadCover,
     this.catalogFactory,
   });
   final SeriesId seriesId;
   final String title;
+  final List<String> searchAliases;
   final SeriesBackgroundStore store;
   final SeriesBackgroundSelection current;
   final Future<XFile?> Function() pickImage;
   final Future<Uint8List> Function()? loadCover;
   final SeriesBackgroundPreviewBuilder? previewBuilder;
   final Size previewViewport;
+  final Size? artworkViewport;
   final SeriesArtworkCatalog Function()? catalogFactory;
 
   @override
@@ -140,7 +148,8 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
     final bytes = _bytes;
     final uri = _draft.uri;
     if (_busy || (bytes == null && uri?.scheme != 'file')) return;
-    final ratio = widget.previewViewport.aspectRatio;
+    final ratio =
+        (widget.artworkViewport ?? widget.previewViewport).aspectRatio;
     if (!ratio.isFinite || ratio <= 0) return;
     setState(() {
       _busy = true;
@@ -265,6 +274,8 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
           saved = const SeriesBackgroundSelection();
         case SeriesBackgroundMode.gradient:
           saved = await widget.store.useGradient(widget.seriesId);
+        case SeriesBackgroundMode.blurredCover:
+          saved = await widget.store.useBlurredCover(widget.seriesId);
         case SeriesBackgroundMode.image:
           if (_bytes case final bytes?) {
             final uri = await widget.store.importBytes(
@@ -364,6 +375,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
                     const Divider(height: CNSpace.xxl),
                     SeriesArtworkSearch(
                       initialQuery: widget.title,
+                      searchAliases: widget.searchAliases,
                       enabled: !_busy,
                       selectionRevision: selectionRevision,
                       catalogFactory: widget.catalogFactory,
@@ -426,6 +438,10 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
               label: Text('自选图片'),
             ),
             ButtonSegment(
+              value: SeriesBackgroundMode.blurredCover,
+              label: Text('模糊底图'),
+            ),
+            ButtonSegment(
               value: SeriesBackgroundMode.gradient,
               label: Text('柔和渐变'),
             ),
@@ -438,6 +454,7 @@ class _SeriesBackgroundDialogState extends State<_SeriesBackgroundDialog> {
         Text(switch (_draft.mode) {
           SeriesBackgroundMode.automatic => '使用作品封面作为阅读首页背景。',
           SeriesBackgroundMode.image => '选取图片或搜索漫画横图。',
+          SeriesBackgroundMode.blurredCover => '用现有封面的色彩铺满阅读首页。',
           SeriesBackgroundMode.gradient => '背景随应用主题显示柔和渐变。',
         }, style: hint),
         if (image && _hasImage) ...[

@@ -284,7 +284,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     final palette = CNPalette.of(context);
     final desktopLayout = widget.desktopLayout;
     final content = ColoredBox(
-      color: palette.canvas,
+      color: CNWindowGlassScope.color(context, palette.canvas),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final inset = widget.phone

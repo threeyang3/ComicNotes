@@ -542,15 +542,35 @@ final class OpenDocumentUseCase {
     ComicDocument? opened;
     try {
       // The factory owns input after this call, including its failure cleanup.
-      opened = await factory.open(
-        document: chaptersOnly
-            ? Document(id: document.id, format: document.format, pageCount: 0)
-            : document,
-        source: input,
-        pageMap: chaptersOnly
-            ? const []
-            : pageMaps.pagesForDocument(document.id),
-      );
+      final pages = chaptersOnly
+          ? const <DocumentPage>[]
+          : pageMaps.pagesForDocument(document.id);
+      final readerFactory = factory;
+      if (deferCompanion &&
+          !chaptersOnly &&
+          replica.kind == DocumentReplicaKind.remote &&
+          document.format == DocumentFormat.mobi &&
+          readerFactory is RemoteMobiReadingFactory) {
+        opened = await (readerFactory as RemoteMobiReadingFactory)
+            .openRemoteMobiForReading(
+              document: document,
+              source: input,
+              pageMap: pages,
+              storage: storage,
+              readInitialRevision: raw is InitialSourceRevision
+                  ? raw.initialContentRevision
+                  : null,
+              cancellation: cancellation,
+            );
+      } else {
+        opened = await factory.open(
+          document: chaptersOnly
+              ? Document(id: document.id, format: document.format, pageCount: 0)
+              : document,
+          source: input,
+          pageMap: pages,
+        );
+      }
       if (includeSidecar && !(cancellation?.isCancelled ?? false)) {
         if (sidecar != null) {
           final json = await sidecar;

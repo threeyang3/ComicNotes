@@ -48,6 +48,7 @@ class LibraryHome extends StatelessWidget {
     this.showComicTitles = true,
     this.progressStyle = HomeProgressStyle.bar,
     this.volumeCountMode = SeriesVolumeCountMode.allEditions,
+    this.activitySummary,
   });
 
   final List<SeriesSummary> series;
@@ -70,27 +71,41 @@ class LibraryHome extends StatelessWidget {
   final bool showComicTitles;
   final HomeProgressStyle progressStyle;
   final SeriesVolumeCountMode volumeCountMode;
+  final Widget? activitySummary;
 
   @override
-  Widget build(BuildContext context) => SizedBox.expand(
-    child: ColoredBox(
-      color: libraryHomeCanvas(CNPalette.of(context)),
-      child: FocusTraversalGroup(
-        child: LayoutBuilder(
-          builder: (context, constraints) => _home(
-            context,
-            width: constraints.maxWidth,
-            inset: constraints.maxWidth < 500 ? 20 : 32,
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final refreshedShelves =
+        !phone &&
+        layout == HomeLayout.coverShelves &&
+        CNTheme.usesDesktopControls(context);
+    return SizedBox.expand(
+      child: ColoredBox(
+        color: CNWindowGlassScope.color(
+          context,
+          libraryHomeCanvas(palette),
+          opacity: refreshedShelves ? (palette.dark ? .90 : .94) : 0,
+        ),
+        child: FocusTraversalGroup(
+          child: LayoutBuilder(
+            builder: (context, constraints) => _home(
+              context,
+              width: constraints.maxWidth,
+              inset: constraints.maxWidth < 500 ? 20 : 32,
+              refreshedShelves: refreshedShelves,
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _home(
     BuildContext context, {
     required double width,
     required double inset,
+    required bool refreshedShelves,
   }) {
     final available = series
         .where((item) => item.documents.isNotEmpty)
@@ -123,6 +138,13 @@ class LibraryHome extends StatelessWidget {
     final feature = layout == HomeLayout.readingFocus
         ? reading.firstOrNull
         : null;
+    final displayedReading = reading.take(8).toList();
+    final readingIds = {
+      for (final item in displayedReading) item.series.series.id,
+    };
+    final displayedWanted = refreshedShelves
+        ? wanted.where((item) => !readingIds.contains(item.series.id)).toList()
+        : wanted;
 
     Widget poster(
       SeriesSummary summary,
@@ -138,10 +160,11 @@ class LibraryHome extends StatelessWidget {
       wanted: wantToRead.contains(summary.series.id),
       opening: opening,
       showPublicationStatusOnCovers: showPublicationStatusOnCovers,
-      showComicTitle: showComicTitles,
+      showComicTitle: refreshedShelves || showComicTitles,
       progressStyle: progressStyle,
       volumeCountMode: volumeCountMode,
       compact: compact || asRow,
+      cleanShelf: refreshedShelves,
       onRead: () {
         final reading = primarySeriesReadingScope(summary);
         onRead(
@@ -164,7 +187,9 @@ class LibraryHome extends StatelessWidget {
         title: '继续阅读',
         onShowAll: reading.isEmpty ? null : onShowReading,
         large: feature == null,
-        highlighted: layout == HomeLayout.coverShelves,
+        highlighted: layout == HomeLayout.coverShelves && !refreshedShelves,
+        resumeShelf: refreshedShelves,
+        tighterSpacing: refreshedShelves,
         compact: compact,
         feature: feature == null ? null : _readingFeature(context, feature),
         empty: _SectionHint(
@@ -179,13 +204,16 @@ class LibraryHome extends StatelessWidget {
           ),
         ),
         children: [
-          for (final item in reading.take(8).skip(feature == null ? 0 : 1))
-            poster(
-              item.series,
-              'reading',
-              readingEntry: item.entry,
-              asRow: feature != null,
-            ),
+          for (final item in displayedReading.skip(feature == null ? 0 : 1))
+            if (refreshedShelves)
+              _resumeCard(context, item.series, item.entry)
+            else
+              poster(
+                item.series,
+                'reading',
+                readingEntry: item.entry,
+                asRow: feature != null,
+              ),
         ],
       ),
       if (!phone || wanted.isNotEmpty)
@@ -196,9 +224,17 @@ class LibraryHome extends StatelessWidget {
           title: '欲读清单',
           onShowAll: wanted.isEmpty ? null : onShowWantToRead,
           compact: compact,
-          empty: const _SectionHint(message: '右键单击或长按作品，选择“加入欲读清单”。'),
+          tighterSpacing: refreshedShelves,
+          trailing: refreshedShelves && displayedWanted.length <= 4
+              ? activitySummary
+              : null,
+          empty: _SectionHint(
+            message: wanted.isEmpty
+                ? '右键单击或长按作品，选择“加入欲读清单”。'
+                : '欲读作品已显示在「继续阅读」中。',
+          ),
           children: [
-            for (final summary in wanted.take(8))
+            for (final summary in displayedWanted.take(8))
               poster(summary, 'want-to-read'),
           ],
         ),
@@ -209,6 +245,7 @@ class LibraryHome extends StatelessWidget {
         title: '最近加入',
         onShowAll: onShowRecentAdded,
         compact: compact,
+        tighterSpacing: refreshedShelves,
         children: [
           for (final summary in recent.take(8)) poster(summary, 'recent-added'),
         ],
@@ -256,7 +293,7 @@ class LibraryHome extends StatelessWidget {
           else
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: CNSpace.sm,
+              spacing: refreshedShelves ? 6 : CNSpace.sm,
               children: sections,
             ),
         ],
@@ -271,6 +308,68 @@ class LibraryHome extends StatelessWidget {
               Expanded(child: scroller),
             ],
           );
+  }
+
+  Widget _resumeCard(
+    BuildContext context,
+    SeriesSummary summary,
+    LibraryEntry entry,
+  ) {
+    final id = summary.series.id.value;
+    final title = summary.series.title;
+    final progress = entry.document.pageCount > 0
+        ? entry.progressFraction
+        : null;
+    final volume = _shortVolumeName(entry) ?? _currentVolume(entry, title);
+    final resume = opening ? null : () => onRead(entry);
+    final showPagePosition = progressStyle == HomeProgressStyle.bar;
+    return KeyedSubtree(
+      key: ValueKey('home-reading:$id'),
+      child: HomeResumeCard(
+        key: ValueKey('home-reading-open:$id'),
+        artwork: ComicCover(
+          document: entry.document,
+          title: title,
+          cache: covers,
+          seriesCover: entry.publication.coverUri,
+          fit: BoxFit.cover,
+          alignment: Alignment.topCenter,
+          centerLandscapeInFrame: true,
+        ),
+        glowArtwork: ComicCover(
+          document: entry.document,
+          title: title,
+          cache: covers,
+          seriesCover: entry.publication.coverUri,
+          showPlaceholder: false,
+          fit: BoxFit.cover,
+          alignment: Alignment.topCenter,
+        ),
+        title: title,
+        subtitle: [
+          if (volume.isNotEmpty) volume,
+          progress == null
+              ? _pagePosition(entry)
+              : '${(progress * 100).round()}%',
+        ].join(' · '),
+        progress: progress,
+        positionTooltip: showPagePosition && progress != null
+            ? _pagePosition(entry)
+            : null,
+        onResume: resume,
+        onDetails: () => onShowSeries(summary),
+        onMenu: (point) => _showHomeSeriesMenu(
+          context,
+          point,
+          summary: summary,
+          reading: true,
+          wanted: wantToRead.contains(summary.series.id),
+          onRead: resume,
+          onShowSeries: () => onShowSeries(summary),
+          onToggleWantToRead: () => onToggleWantToRead(summary),
+        ),
+      ),
+    );
   }
 
   Widget _heading(CNPalette palette) {
@@ -408,12 +507,16 @@ Widget _homeCover(
   required CoverCache? covers,
   required bool showStatus,
   bool contain = false,
+  bool fill = false,
 }) => publicationStatusCover(
   ComicCover(
     document: entry.document,
     title: summary.series.title,
     cache: covers,
     centerInFrame: contain,
+    centerLandscapeInFrame: fill,
+    fit: fill ? BoxFit.cover : BoxFit.contain,
+    alignment: fill ? Alignment.topCenter : null,
     applyFolderCover: reading || summary.series.coverUri == null,
     seriesCover: reading
         ? entry.publication.coverUri
@@ -421,7 +524,9 @@ Widget _homeCover(
   ),
   summary.series.publicationStatus,
   coverEntry: entry,
-  showStatus: showStatus,
+  showStatus:
+      showStatus &&
+      summary.series.publicationStatus != PublicationStatus.unknown,
 );
 
 Future<void> _showHomeSeriesMenu(
@@ -674,17 +779,20 @@ class _HomeSection extends StatefulWidget {
     this.onShowAll,
     this.empty,
     this.feature,
+    this.trailing,
     this.large = false,
     this.highlighted = false,
     this.compact = false,
+    this.resumeShelf = false,
+    this.tighterSpacing = false,
     required this.coverWidth,
     required this.inset,
   });
   final String id, title;
   final List<Widget> children;
   final VoidCallback? onShowAll;
-  final Widget? empty, feature;
-  final bool large, highlighted, compact;
+  final Widget? empty, feature, trailing;
+  final bool large, highlighted, compact, resumeShelf, tighterSpacing;
   final double coverWidth, inset;
 
   @override
@@ -728,7 +836,12 @@ class _HomeSectionState extends State<_HomeSection> {
           ? const BorderRadius.all(Radius.circular(16))
           : null,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(innerInset, 15, innerInset, 16),
+        padding: EdgeInsets.fromLTRB(
+          innerInset,
+          widget.tighterSpacing ? 9 : 15,
+          innerInset,
+          widget.tighterSpacing ? 8 : 16,
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -762,44 +875,15 @@ class _HomeSectionState extends State<_HomeSection> {
                       ),
                     ),
             ),
-            const SizedBox(height: 12),
+            SizedBox(height: widget.tighterSpacing ? 8 : 12),
             if (widget.feature case final feature?)
               _featuredReading(feature, palette.separator)
-            else if (widget.children.isEmpty)
+            else if (widget.children.isEmpty && widget.trailing == null)
               widget.empty ?? const SizedBox.shrink()
             else if (widget.compact)
               _rows(palette.separator)
             else
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final width = math.min(
-                    widget.coverWidth * (widget.large ? 1.15 : .85),
-                    constraints.maxWidth,
-                  );
-                  return ScrollConfiguration(
-                    behavior: ScrollConfiguration.of(
-                      context,
-                    ).copyWith(scrollbars: false),
-                    child: Scrollbar(
-                      controller: _scroll,
-                      child: SingleChildScrollView(
-                        key: ValueKey('home-shelf-${widget.id}'),
-                        controller: _scroll,
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 22,
-                          children: [
-                            for (final poster in widget.children)
-                              SizedBox(width: width, child: poster),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+              _shelfWithTrailing(),
           ],
         ),
       ),
@@ -807,6 +891,81 @@ class _HomeSectionState extends State<_HomeSection> {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: outerInset),
       child: content,
+    );
+  }
+
+  Widget _shelfWithTrailing() {
+    final rail = widget.children.isEmpty
+        ? widget.empty ?? const SizedBox.shrink()
+        : LayoutBuilder(
+            builder: (context, constraints) {
+              final available = constraints.maxWidth;
+              final gap = widget.resumeShelf ? 18.0 : 22.0;
+              final visible = available >= 1100
+                  ? 3.2
+                  : available >= 790
+                  ? 2.3
+                  : available >= 520
+                  ? 1.65
+                  : 1.1;
+              final width = widget.resumeShelf
+                  ? math.min(
+                      available,
+                      math.max(
+                        288.0,
+                        (available - gap * visible.floor()) / visible,
+                      ),
+                    )
+                  : math.min(
+                      widget.coverWidth * (widget.large ? 1.15 : .85),
+                      available,
+                    );
+              return ScrollConfiguration(
+                behavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                child: Scrollbar(
+                  controller: _scroll,
+                  child: SingleChildScrollView(
+                    key: ValueKey('home-shelf-${widget.id}'),
+                    controller: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    padding: EdgeInsets.only(
+                      bottom: widget.tighterSpacing ? 6 : 12,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: gap,
+                      children: [
+                        for (final poster in widget.children)
+                          SizedBox(width: width, child: poster),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          );
+    final trailing = widget.trailing;
+    if (trailing == null) return rail;
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth >= 860
+          ? Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 22,
+              children: [
+                Expanded(child: rail),
+                SizedBox(
+                  width: (constraints.maxWidth * .22).clamp(272.0, 302.0),
+                  child: trailing,
+                ),
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: CNSpace.sm,
+              children: [rail, trailing],
+            ),
     );
   }
 
@@ -853,6 +1012,7 @@ class _HomePoster extends StatelessWidget {
     required this.progressStyle,
     required this.volumeCountMode,
     required this.compact,
+    required this.cleanShelf,
     required this.onRead,
     required this.onShowSeries,
     required this.onToggleWantToRead,
@@ -863,7 +1023,7 @@ class _HomePoster extends StatelessWidget {
   final SeriesSummary summary;
   final LibraryEntry? readingEntry;
   final CoverCache? covers;
-  final bool wanted, opening, compact;
+  final bool wanted, opening, compact, cleanShelf;
   final bool showPublicationStatusOnCovers, showComicTitle;
   final HomeProgressStyle progressStyle;
   final SeriesVolumeCountMode volumeCountMode;
@@ -908,6 +1068,14 @@ class _HomePoster extends StatelessWidget {
     final subtitle = reading
         ? captionVolume(volume)
         : seriesCollectionCountLabel(summary, volumeCountMode);
+    final caption = [?captionVolume(shortProgressVolume), ?compactPosition];
+    final shelfProgress =
+        !cleanShelf ||
+            progressEntry == null ||
+            !progressEntry.hasResumePosition ||
+            progressEntry.document.pageCount <= 0
+        ? null
+        : progressEntry.progressFraction;
 
     Future<void> showMenuAt(Offset point) => _showHomeSeriesMenu(
       context,
@@ -924,8 +1092,12 @@ class _HomePoster extends StatelessWidget {
       summary: summary,
       reading: reading,
       covers: covers,
-      showStatus: !compact && showPublicationStatusOnCovers,
+      showStatus:
+          !compact &&
+          showPublicationStatusOnCovers &&
+          (!cleanShelf || showDetails),
       contain: compact,
+      fill: cleanShelf,
     );
 
     return Semantics(
@@ -992,6 +1164,17 @@ class _HomePoster extends StatelessWidget {
                               fit: StackFit.expand,
                               children: [
                                 artwork,
+                                if (shelfProgress case final value?)
+                                  PositionedDirectional(
+                                    bottom: 0,
+                                    start: 0,
+                                    end: 0,
+                                    child: CNProgressBar(
+                                      value: value,
+                                      height: 2.5,
+                                      semanticLabel: '$title阅读进度',
+                                    ),
+                                  ),
                                 if (showDetails)
                                   PositionedDirectional(
                                     bottom: 6,
@@ -1031,13 +1214,22 @@ class _HomePoster extends StatelessWidget {
                     if (showComicTitle) ...[
                       Text(
                         title,
-                        maxLines: 2,
+                        maxLines: cleanShelf ? 1 : 2,
                         overflow: TextOverflow.ellipsis,
                         style: _text(palette.textPrimary, 13, FontWeight.w500),
                       ),
                       const SizedBox(height: 4),
                     ],
-                    if (percentageMode && compactPosition != null)
+                    if (cleanShelf)
+                      Text(
+                        caption.isEmpty
+                            ? (subtitle ?? '')
+                            : caption.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(palette.textSecondary, 12),
+                      )
+                    else if (percentageMode && compactPosition != null)
                       _HomeProgressLine(
                         volume: captionVolume(progressVolume),
                         shortVolume: captionVolume(shortProgressVolume),

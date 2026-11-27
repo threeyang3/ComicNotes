@@ -216,16 +216,31 @@ void main() {
       ),
     );
     final toggle = find.byKey(const ValueKey('setting-liquidGlass'));
+    final background = find.byKey(
+      const ValueKey('setting-liquidGlassBackground'),
+    );
     CNNativeGlass.available = false;
     await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
     expect(toggle, findsNothing);
+    expect(background, findsNothing);
     await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
     expect(toggle, findsNothing);
+    expect(background, findsNothing);
     CNNativeGlass.available = true;
     await tester.pumpWidget(settingsFor(TargetPlatform.macOS));
     expect(toggle, findsOneWidget);
+    expect(background, findsOneWidget);
+    expect(find.text('液态玻璃背景'), findsOneWidget);
+    expect(tester.widget<Switch>(background).value, isFalse);
+    await tester.ensureVisible(background);
+    await tester.pumpAndSettle();
+    await tester.tap(background);
+    await tester.pumpAndSettle();
+    expect(app.value.liquidGlassBackground, isTrue);
+    expect(app.value.liquidGlass, isFalse);
     await tester.pumpWidget(settingsFor(TargetPlatform.iOS));
     await tester.pumpAndSettle();
+    expect(background, findsNothing);
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
     expect(find.text('液态玻璃'), findsOneWidget);

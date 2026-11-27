@@ -288,27 +288,36 @@ void main() {
               .map((item) => item['id'] as Object?)
               .toList();
       expect(await controller!.show(), isTrue);
-      expect(ids(calls.last.arguments as Map), isNot(contains('liquidGlass')));
-      await expectLater(
-        change('liquidGlass', true),
-        throwsA(
-          isA<PlatformException>().having(
-            (error) => error.code,
-            'code',
-            'invalid_setting',
+      const glassSettings = ['liquidGlass', 'liquidGlassBackground'];
+      for (final key in glassSettings) {
+        expect(ids(calls.last.arguments as Map), isNot(contains(key)));
+        await expectLater(
+          change(key, true),
+          throwsA(
+            isA<PlatformException>().having(
+              (error) => error.code,
+              'code',
+              'invalid_setting',
+            ),
           ),
-        ),
-      );
+        );
+      }
       CNNativeGlass.available = true;
       expect(await controller!.show(), isTrue);
-      expect(ids(calls.last.arguments as Map), contains('liquidGlass'));
+      expect(ids(calls.last.arguments as Map), containsAll(glassSettings));
+      final background = await change('liquidGlassBackground', true);
+      expect(background['liquidGlassBackground'], isTrue);
+      expect(background['liquidGlass'], isFalse);
       final enabled = await change('liquidGlass', true);
       expect(enabled['liquidGlass'], isTrue);
+      expect(enabled['liquidGlassBackground'], isTrue);
       final restored = AppPreferencesStore(file: app.file);
       addTearDown(restored.dispose);
       expect(restored.value.liquidGlass, isTrue);
+      expect(restored.value.liquidGlassBackground, isTrue);
       final disabled = await change('liquidGlass', false);
       expect(disabled['liquidGlass'], isFalse);
+      expect(disabled['liquidGlassBackground'], isTrue);
     },
   );
 

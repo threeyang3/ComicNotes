@@ -3,29 +3,34 @@ import 'dart:io';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
+import 'package:comicnotes_source_baidu/comicnotes_source_baidu.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/ipad_original_files.dart' show IPadOriginalDataSource;
 import '../settings/local_storage_service.dart';
 import 'document_capabilities.dart';
+import 'mobi_content_versions.dart';
 import 'pdf_comic_document.dart';
 
 export 'pdf_comic_document.dart' show PdfComicDocument;
 
 /// Remote PDFs use native random access; legacy full hashes retain validation.
-class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
+class LocalDocumentFactory
+    implements DocumentFactory, DocumentInspector, RemoteMobiReadingFactory {
   const LocalDocumentFactory({
     this.pdfCacheDirectory,
     this.remoteCacheActivity,
     this.cacheBudget,
     this.temporaryDirectory,
+    this.mobiContentVersions,
     this.capabilities = DocumentCapabilities.all,
   });
   final String? pdfCacheDirectory;
   final DiskCacheActivity? remoteCacheActivity;
   final DiskCacheBudget? cacheBudget;
   final Directory? temporaryDirectory;
+  final MobiContentVersions? mobiContentVersions;
   final DocumentCapabilities capabilities;
 
   @override
@@ -80,6 +85,69 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     pageMap: pageMap,
   );
 
+  @override
+  Future<ComicDocument> openRemoteMobiForReading({
+    required Document document,
+    required RandomAccessDataSource source,
+    required List<DocumentPage> pageMap,
+    required StorageSource storage,
+    required Future<String?> Function()? readInitialRevision,
+    CancellationToken? cancellation,
+  }) async {
+    final provider = storage is SessionStorageSource ? storage.inner : storage;
+    final fingerprint = document.fingerprint;
+    var verified = false;
+    try {
+      capabilities.requireSupported(document.format);
+      cancellation?.throwIfCancelled();
+      if (document.format == DocumentFormat.mobi &&
+          provider is BaiduNetdiskStorageSource &&
+          readInitialRevision != null &&
+          fingerprint != null &&
+          pageMap.isNotEmpty &&
+          pageMap.length == document.pageCount) {
+        final recorded = await mobiContentVersions?.find(fingerprint);
+        cancellation?.throwIfCancelled();
+        if (recorded != null) {
+          // Use the revision pinned to this handle before any content read.
+          // The digest was computed from the same bytes as the saved SHA-256.
+          final revision = await readInitialRevision();
+          cancellation?.throwIfCancelled();
+          if (revision != null) {
+            final expected = 'md5:${recorded.md5}';
+            if (revision != expected) {
+              throw ComicDocumentFingerprintMismatch(
+                expected: expected,
+                actual: revision,
+              );
+            }
+            if (await source.length() != recorded.size) {
+              throw const ComicDocumentException(
+                'MOBI 文件大小已变化，请重新导入以保留原笔记的位置。',
+              );
+            }
+            cancellation?.throwIfCancelled();
+            verified = true;
+          }
+        }
+      }
+    } catch (_) {
+      try {
+        await source.close();
+      } catch (_) {}
+      rethrow;
+    }
+    return verified
+        ? MobiComicDocument.openVerifiedRanges(
+            source,
+            id: document.id,
+            registeredFingerprint: fingerprint!,
+            pageMap: pageMap,
+            cancellation: cancellation,
+          )
+        : open(document: document, source: source, pageMap: pageMap);
+  }
+
   Future<ComicDocument> _openRemoteMobi(
     RandomAccessDataSource source,
     Document document,
@@ -95,12 +163,28 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
       cache,
       extension: 'mobi',
       expectedFingerprint: document.fingerprint,
-      open: (file) async => MobiComicDocument.openSource(
-        await LocalFileDataSource.open(file.path),
-        id: document.id,
-        pageMap: pageMap,
-        expectedFingerprint: document.fingerprint,
-      ),
+      open: (file) async {
+        final versions = mobiContentVersions;
+        final fingerprint = document.fingerprint;
+        final computeMd5 =
+            versions != null &&
+            (fingerprint == null || await versions.find(fingerprint) == null);
+        final book = await MobiComicDocument.openSource(
+          await LocalFileDataSource.open(file.path),
+          id: document.id,
+          pageMap: pageMap,
+          expectedFingerprint: fingerprint,
+          computeContentMd5: computeMd5,
+        );
+        if (book.contentMd5 case final md5?) {
+          await versions?.remember(
+            book.fingerprint,
+            md5: md5,
+            size: book.contentLength,
+          );
+        }
+        return book;
+      },
     );
   }
 
@@ -235,15 +319,20 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
             if (verifiedPdf != null) {
               fingerprint = hash!;
             } else {
-              final checked = await open(file);
-              fingerprint = checked.fingerprint.substring(prefix.length);
-              await checked.close();
+              document = await open(file);
+              fingerprint = document.fingerprint.substring(prefix.length);
             }
             final target = File(p.join(cache.path, '$fingerprint.$extension'));
             releaseFile = await budget?.protect(target);
             if (releaseFile == null &&
                 (budget != null || !await target.exists())) {
               if (verifiedPdf == null) {
+                // A rename keeps the verified open file readable on POSIX.
+                // Windows may reject the rename while that handle is open.
+                if (Platform.isWindows) {
+                  await document!.close();
+                  document = null;
+                }
                 await file.rename(target.path);
               } else {
                 await verifiedPdf.publish(target.path);
@@ -252,11 +341,13 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
                 published: target,
                 holdPublished: true,
               );
-              document = verifiedPdf == null
+              document ??= verifiedPdf == null
                   ? await open(target)
                   : await openPdfCopy!(verifiedPdf);
             } else {
               // A contender's cached file has no proof from this transfer.
+              await document?.close();
+              document = null;
               document = await open(target);
             }
           }
@@ -291,16 +382,27 @@ class LocalDocumentFactory implements DocumentFactory, DocumentInspector {
     File file,
     int size,
   ) async {
+    const chunkSize = 1024 * 1024;
     final output = await file.open(mode: FileMode.write);
     try {
-      for (var offset = 0; offset < size;) {
+      Future<List<int>> readChunk(int offset) {
         final remaining = size - offset;
-        final bytes = await source.readExact(
+        return source.readExact(
           offset,
-          remaining < 1024 * 1024 ? remaining : 1024 * 1024,
+          remaining < chunkSize ? remaining : chunkSize,
         );
-        await output.writeFrom(bytes);
-        offset += bytes.length;
+      }
+
+      // Keep the same bounded Range size while overlapping adjacent requests.
+      // Wait for both to settle before closing the source on failure.
+      for (var offset = 0; offset < size; offset += 2 * chunkSize) {
+        final chunks = await Future.wait([
+          readChunk(offset),
+          if (offset + chunkSize < size) readChunk(offset + chunkSize),
+        ]);
+        for (final bytes in chunks) {
+          await output.writeFrom(bytes);
+        }
       }
     } finally {
       await output.close();

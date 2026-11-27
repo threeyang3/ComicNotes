@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -41,6 +42,8 @@ class SeriesReadingBackdrop extends StatelessWidget {
     this.phone = false,
     this.artworkOpening = 0,
     this.scrollController,
+    this.posterLayout = false,
+    this.portraitStyle = false,
   });
 
   final SeriesSummary summary;
@@ -54,6 +57,8 @@ class SeriesReadingBackdrop extends StatelessWidget {
   final bool phone;
   final double artworkOpening;
   final ScrollController? scrollController;
+  final bool posterLayout;
+  final bool portraitStyle;
 
   @override
   Widget build(BuildContext context) {
@@ -66,12 +71,57 @@ class SeriesReadingBackdrop extends StatelessWidget {
           uri: backgroundUri,
           settings: SeriesBackgroundSettings.legacy,
         );
-    final entry =
-        summary.publications.isEmpty ||
-            (backgroundSelection != null &&
-                selection.mode != SeriesBackgroundMode.automatic)
-        ? null
-        : seriesCoverEntry(summary);
+    if ((posterLayout || portraitStyle) &&
+        selection.mode == SeriesBackgroundMode.automatic) {
+      final palette = CNPalette.of(context);
+      final canvas = CNWindowGlassScope.color(context, palette.canvas);
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: AlignmentDirectional.topStart,
+            end: AlignmentDirectional.bottomEnd,
+            colors: [
+              Color.alphaBlend(
+                palette.accent.withValues(alpha: palette.dark ? .07 : .065),
+                canvas,
+              ),
+              canvas,
+            ],
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            if (summary.publications.isNotEmpty)
+              Positioned.fill(
+                child: _SeriesPosterGlow(
+                  cover: ComicCover(
+                    key: ValueKey((summary.series.id, coverRefresh, 'glow')),
+                    document: seriesCoverEntry(summary).document,
+                    title: summary.series.title,
+                    seriesCover: seriesArtworkUri(summary),
+                    applyFolderCover: summary.series.coverUri == null,
+                    cache: covers,
+                    cachedOnly: cachedOnly,
+                    priority: CoverPriority.foreground,
+                    showPlaceholder: false,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            child,
+          ],
+        ),
+      );
+    }
+    final blurredCover = selection.mode == SeriesBackgroundMode.blurredCover;
+    final usesCover =
+        backgroundSelection == null ||
+        selection.mode == SeriesBackgroundMode.automatic ||
+        blurredCover;
+    final entry = usesCover && summary.publications.isNotEmpty
+        ? seriesCoverEntry(summary)
+        : null;
     if (entry == null && selection.mode == SeriesBackgroundMode.automatic) {
       return child;
     }
@@ -97,8 +147,9 @@ class SeriesReadingBackdrop extends StatelessWidget {
                 applyFolderCover: summary.series.coverUri == null,
                 cache: covers,
                 priority: CoverPriority.foreground,
-                cachedOnly: cachedOnly,
+                cachedOnly: cachedOnly || blurredCover,
                 showPlaceholder: false,
+                fit: blurredCover ? BoxFit.fill : BoxFit.contain,
               );
         return Stack(
           fit: StackFit.expand,
@@ -110,9 +161,10 @@ class SeriesReadingBackdrop extends StatelessWidget {
                 selection: selection,
                 bytes: backgroundBytes,
                 phone: phone,
+                posterLayout: posterLayout,
                 artworkOpening: artworkOpening,
                 scrollController: scrollController,
-                cover: cover == null || phone
+                cover: cover == null || phone || blurredCover
                     ? cover
                     : ConstrainedBox(
                         constraints: BoxConstraints(
@@ -131,6 +183,183 @@ class SeriesReadingBackdrop extends StatelessWidget {
   }
 }
 
+class _SeriesPosterGlow extends StatelessWidget {
+  const _SeriesPosterGlow({required this.cover});
+
+  final Widget cover;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final fromLeft = Directionality.of(context) == TextDirection.ltr;
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final width = math.min(1040.0, constraints.maxWidth * .86);
+            final height = math.min(580.0, constraints.maxHeight * .76);
+            if (width <= 0 || height <= 0) return const SizedBox.shrink();
+            final spread = ((width - 360) / 600).clamp(0.0, 1.0);
+            final opacity = palette.dark
+                ? .18 + .06 * spread
+                : .12 + .04 * spread;
+            return Align(
+              alignment: AlignmentDirectional.topStart,
+              child: SizedBox(
+                key: const ValueKey('series-poster-ambient-glow'),
+                width: width,
+                height: height,
+                child: ClipRect(
+                  child: RepaintBoundary(
+                    child: ShaderMask(
+                      blendMode: BlendMode.dstIn,
+                      shaderCallback: (bounds) {
+                        // Keep the glow near the cover and fade it to zero
+                        // before it reaches any edge of the effect bounds.
+                        final transform =
+                            Matrix4.diagonal3Values(
+                              bounds.width * .42,
+                              bounds.height * .36,
+                              1,
+                            )..setTranslationRaw(
+                              bounds.left +
+                                  bounds.width * (fromLeft ? .42 : .58),
+                              bounds.top + bounds.height * .36,
+                              0,
+                            );
+                        return ui.Gradient.radial(
+                          Offset.zero,
+                          1,
+                          [
+                            Colors.white.withValues(alpha: opacity),
+                            Colors.white.withValues(alpha: opacity * .82),
+                            Colors.white.withValues(alpha: opacity * .25),
+                            Colors.transparent,
+                          ],
+                          const [0, .52, .82, 1],
+                          TileMode.clamp,
+                          transform.storage,
+                        );
+                      },
+                      child: ImageFiltered(
+                        imageFilter: ui.ImageFilter.blur(
+                          sigmaX: 55,
+                          sigmaY: 55,
+                          tileMode: TileMode.decal,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsetsDirectional.fromSTEB(
+                            width * .08,
+                            height * .08,
+                            width * .12,
+                            height * .25,
+                          ),
+                          // Only a small cover sample is needed for the glow.
+                          child: FittedBox(
+                            fit: BoxFit.fill,
+                            child: SizedBox(
+                              width: 128,
+                              height: 128 / CNLayout.posterAspectRatio,
+                              child: cover,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class SeriesPosterColumn extends StatelessWidget {
+  const SeriesPosterColumn({
+    super.key,
+    required this.summary,
+    required this.controls,
+    this.covers,
+    this.coverRefresh = 0,
+    this.cachedOnly = false,
+  });
+
+  final SeriesSummary summary;
+  final Widget controls;
+  final CoverCache? covers;
+  final int coverRefresh;
+  final bool cachedOnly;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (summary.publications.isNotEmpty)
+          Expanded(
+            child: SeriesPortraitCover(
+              summary: summary,
+              width: constraints.maxWidth,
+              covers: covers,
+              coverRefresh: coverRefresh,
+              cachedOnly: cachedOnly,
+            ),
+          ),
+        controls,
+      ],
+    ),
+  );
+}
+
+/// The wide column supplies its remaining height. The standalone cover keeps
+/// the natural poster proportions when the page uses a single scroll view.
+class SeriesPortraitCover extends StatelessWidget {
+  const SeriesPortraitCover({
+    super.key,
+    required this.summary,
+    required this.width,
+    this.covers,
+    this.coverRefresh = 0,
+    this.cachedOnly = false,
+  });
+
+  final SeriesSummary summary;
+  final double width;
+  final CoverCache? covers;
+  final int coverRefresh;
+  final bool cachedOnly;
+
+  @override
+  Widget build(BuildContext context) {
+    if (summary.publications.isEmpty) return const SizedBox.shrink();
+    final posterHeight = width / CNLayout.posterAspectRatio;
+    return SizedBox(
+      key: const ValueKey('series-cinematic-artwork'),
+      width: width,
+      height: posterHeight,
+      child: _FeatheredSeriesPoster(
+        child: ExcludeSemantics(
+          child: ComicCover(
+            key: ValueKey((summary.series.id, coverRefresh)),
+            document: seriesCoverEntry(summary).document,
+            title: summary.series.title,
+            seriesCover: seriesArtworkUri(summary),
+            applyFolderCover: summary.series.coverUri == null,
+            cache: covers,
+            cachedOnly: cachedOnly,
+            priority: CoverPriority.foreground,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// The reading overview's foreground cover, actions, and work information.
 class SeriesCinematicHero extends StatelessWidget {
   const SeriesCinematicHero({
@@ -144,6 +373,7 @@ class SeriesCinematicHero extends StatelessWidget {
     this.cachedOnly = false,
     this.showArtwork = true,
     this.trailingInset = 0,
+    this.layout = SeriesReadingLayout.vertical,
   });
 
   final SeriesSummary summary;
@@ -154,6 +384,7 @@ class SeriesCinematicHero extends StatelessWidget {
   final VoidCallback? onManageCover;
   final double trailingInset;
   final bool showArtwork;
+  final SeriesReadingLayout layout;
 
   /// By default this replaces the existing detail cover's foreground request.
   /// A caller that already owns a cover loader may opt into cache-only display.
@@ -161,8 +392,7 @@ class SeriesCinematicHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = CNPalette.of(context);
-    final touch = CNTheme.usesTouchLayout(context);
+    final horizontal = layout == SeriesReadingLayout.horizontal;
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.hasBoundedWidth
@@ -171,110 +401,26 @@ class SeriesCinematicHero extends StatelessWidget {
         final inset = SeriesWorkspaceLayout.horizontalInset(width);
         final available = math.max(0.0, width - inset * 2 - trailingInset);
         final artworkWidth = math.min(available, _cinematicArtworkWidth(width));
-        final maximumArtworkHeight = artworkWidth / CNLayout.posterAspectRatio;
-        const manageCoverInset = 6.0;
-        final minimumControlHeight = onManageCover == null
-            ? 0.0
-            : (touch ? 44.0 : 32.0) + manageCoverInset * 2;
         final gap = width < 720 ? CNSpace.md : CNSpace.xxl;
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final compactSideBySide = width >= 388 && width < 720 && scale <= 1.15;
         final sideBySide =
             available - artworkWidth - gap >=
             (compactSideBySide ? 236 : 280 * math.max(1.0, scale));
-        final hasArtwork = showArtwork && summary.publications.isNotEmpty;
-        final selectedEntry = hasArtwork ? seriesCoverEntry(summary) : null;
-        final selectedArtwork = hasArtwork ? seriesArtworkUri(summary) : null;
+        final hasArtwork =
+            showArtwork && !horizontal && summary.publications.isNotEmpty;
         final informationWidth = math.min(
           540.0,
           math.max(0.0, available - artworkWidth - gap),
         );
         final artwork = hasArtwork
-            ? SizedBox(
-                key: const ValueKey('series-cinematic-artwork'),
+            ? _SeriesReadingCover(
+                summary: summary,
                 width: artworkWidth,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    // A panorama may be shorter than its manage button; only
-                    // reserve that control's height, never a banner's height.
-                    minHeight: math.min(
-                      minimumControlHeight,
-                      maximumArtworkHeight,
-                    ),
-                    maxHeight: maximumArtworkHeight,
-                  ),
-                  child: Stack(
-                    children: [
-                      CNDetailArtwork(
-                        child: ExcludeSemantics(
-                          child: ComicCover(
-                            key: ValueKey((summary.series.id, coverRefresh)),
-                            document: selectedEntry!.document,
-                            title: summary.series.title,
-                            seriesCover: selectedArtwork,
-                            applyFolderCover: summary.series.coverUri == null,
-                            cache: covers,
-                            cachedOnly: cachedOnly,
-                            priority: CoverPriority.foreground,
-                            adaptiveHeight: true,
-                            fit: BoxFit.contain,
-                            alignment: Alignment.topCenter,
-                          ),
-                        ),
-                      ),
-                      if (onManageCover != null)
-                        Positioned.fill(
-                          child: LibraryCardHover(
-                            builder: (context, hovered) => Align(
-                              alignment: AlignmentDirectional.topEnd,
-                              child: Padding(
-                                padding: const EdgeInsets.all(manageCoverInset),
-                                child: Semantics(
-                                  label: '系列封面',
-                                  button: true,
-                                  onTap: onManageCover,
-                                  excludeSemantics: true,
-                                  child: AnimatedOpacity(
-                                    duration: CNMotion.fast,
-                                    opacity: touch || hovered ? 1 : 0,
-                                    child: IgnorePointer(
-                                      ignoring: !touch && !hovered,
-                                      child: Material(
-                                        color: palette.surfaceElevated
-                                            .withValues(alpha: .88),
-                                        borderRadius: CNRadius.control,
-                                        child: IconButton(
-                                          tooltip: '系列封面',
-                                          onPressed: onManageCover,
-                                          style: touch
-                                              ? seriesVolumeTouchStyle(context)
-                                              : usesDesktopLibraryChrome(
-                                                  context,
-                                                )
-                                              ? macLibraryIconStyle(
-                                                  context,
-                                                  size: const Size.square(32),
-                                                )
-                                              : CNCompactWindowToolbar.buttonStyle(
-                                                  context,
-                                                ),
-                                          icon: const CNSystemSymbol(
-                                            'photo',
-                                            fallback: CupertinoIcons.photo,
-                                            size: 18,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                covers: covers,
+                coverRefresh: coverRefresh,
+                cachedOnly: cachedOnly,
+                onManageCover: onManageCover,
               )
             : null;
 
@@ -348,13 +494,182 @@ class SeriesCinematicHero extends StatelessWidget {
         return Padding(
           padding: EdgeInsetsDirectional.fromSTEB(
             inset,
-            width < 720 ? CNSpace.lg : CNSpace.xxl,
+            horizontal
+                ? 0
+                : width < 720
+                ? CNSpace.lg
+                : CNSpace.xxl,
             inset + trailingInset,
-            width < 720 ? CNSpace.lg : CNSpace.xl,
+            horizontal
+                ? CNSpace.sm
+                : width < 720
+                ? CNSpace.lg
+                : CNSpace.xl,
           ),
           child: content,
         );
       },
+    );
+  }
+}
+
+class _SeriesReadingCover extends StatelessWidget {
+  const _SeriesReadingCover({
+    required this.summary,
+    required this.width,
+    required this.covers,
+    required this.coverRefresh,
+    required this.cachedOnly,
+    this.onManageCover,
+  });
+
+  final SeriesSummary summary;
+  final double width;
+  final CoverCache? covers;
+  final int coverRefresh;
+  final bool cachedOnly;
+  final VoidCallback? onManageCover;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
+    final maxHeight = width / CNLayout.posterAspectRatio;
+    const manageCoverInset = 6.0;
+    final minimumControlHeight = onManageCover == null
+        ? 0.0
+        : (touch ? 44.0 : 32.0) + manageCoverInset * 2;
+    final cover = ExcludeSemantics(
+      child: ComicCover(
+        key: ValueKey((summary.series.id, coverRefresh)),
+        document: seriesCoverEntry(summary).document,
+        title: summary.series.title,
+        seriesCover: seriesArtworkUri(summary),
+        applyFolderCover: summary.series.coverUri == null,
+        cache: covers,
+        cachedOnly: cachedOnly,
+        priority: CoverPriority.foreground,
+        adaptiveHeight: true,
+        fit: BoxFit.contain,
+        alignment: Alignment.topCenter,
+      ),
+    );
+    return SizedBox(
+      key: const ValueKey('series-cinematic-artwork'),
+      width: width,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: math.min(minimumControlHeight, maxHeight),
+          maxHeight: maxHeight,
+        ),
+        child: Stack(
+          children: [
+            CNDetailArtwork(child: cover),
+            if (onManageCover case final manage?)
+              Positioned.fill(
+                child: LibraryCardHover(
+                  builder: (context, hovered) => Align(
+                    alignment: AlignmentDirectional.topEnd,
+                    child: Padding(
+                      padding: const EdgeInsets.all(manageCoverInset),
+                      child: Semantics(
+                        label: '系列封面',
+                        button: true,
+                        onTap: manage,
+                        excludeSemantics: true,
+                        child: AnimatedOpacity(
+                          duration: CNMotion.fast,
+                          opacity: touch || hovered ? 1 : 0,
+                          child: IgnorePointer(
+                            ignoring: !touch && !hovered,
+                            child: Material(
+                              color: palette.surfaceElevated.withValues(
+                                alpha: .88,
+                              ),
+                              borderRadius: CNRadius.control,
+                              child: IconButton(
+                                tooltip: '系列封面',
+                                onPressed: manage,
+                                style: touch
+                                    ? seriesVolumeTouchStyle(context)
+                                    : usesDesktopLibraryChrome(context)
+                                    ? macLibraryIconStyle(
+                                        context,
+                                        size: const Size.square(32),
+                                      )
+                                    : CNCompactWindowToolbar.buttonStyle(
+                                        context,
+                                      ),
+                                icon: const CNSystemSymbol(
+                                  'photo',
+                                  fallback: CupertinoIcons.photo,
+                                  size: 18,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FeatheredSeriesPoster extends StatelessWidget {
+  const _FeatheredSeriesPoster({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final direction = Directionality.of(context);
+    return ShaderMask(
+      key: const ValueKey('series-poster-artwork-feather'),
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => const LinearGradient(
+        begin: AlignmentDirectional.centerStart,
+        end: AlignmentDirectional.centerEnd,
+        colors: [
+          Colors.transparent,
+          Color(0x29FFFFFF),
+          Color(0x80FFFFFF),
+          Color(0xD6FFFFFF),
+          Colors.white,
+          Colors.white,
+          Color(0xD6FFFFFF),
+          Color(0x80FFFFFF),
+          Color(0x29FFFFFF),
+          Colors.transparent,
+        ],
+        stops: [0, .0125, .025, .0375, .05, .84, .88, .92, .96, 1],
+      ).createShader(bounds, textDirection: direction),
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (bounds) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.transparent,
+            Color(0x29FFFFFF),
+            Color(0x80FFFFFF),
+            Color(0xD6FFFFFF),
+            Colors.white,
+            Colors.white,
+            Color(0xD6FFFFFF),
+            Color(0x80FFFFFF),
+            Color(0x29FFFFFF),
+            Colors.transparent,
+          ],
+          stops: [0, .0125, .025, .0375, .05, .80, .86, .91, .96, 1],
+        ).createShader(bounds),
+        child: child,
+      ),
     );
   }
 }

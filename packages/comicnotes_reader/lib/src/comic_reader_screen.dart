@@ -1050,7 +1050,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             key: const ValueKey('reader-canvas-glass'),
             color: _readerWindowBackdropActive
                 ? _readerBackground.withValues(alpha: .40)
-                : _readerBackground,
+                : CNWindowGlassScope.color(context, _readerBackground),
             child: canvasContent,
           )
         : CNLiquidGlass(
@@ -3413,6 +3413,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   static const _returnHomeThreshold = 80.0;
   late final AnimationController _returnHomePull;
   ReaderLayout? _returnHomeLayout;
+  bool _returnHomeAllowsInactive = false;
   bool _returnHomePullsDown = true;
   bool _returnHomeDirectionLocked = false;
   bool _returnHomeCompleting = false;
@@ -3450,9 +3451,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         },
       );
 
-  bool get _canNavigateWithPanGesture =>
+  bool _canNavigateWithPanGesture({bool allowInactive = false}) =>
       mounted &&
-      _applicationActive &&
+      (_applicationActive ||
+          (allowInactive &&
+              _isNativeMacOS &&
+              WidgetsBinding.instance.lifecycleState ==
+                  AppLifecycleState.inactive)) &&
       !_readerInteractionBlocked &&
       !_openingPagePending &&
       !_fullscreen._opening &&
@@ -3466,16 +3471,32 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (_returnHomeCompleting) return;
       _nativeTrackpadTurn = null;
       _cancelReturnHomeGesture(immediately: true);
-      if (_pointersDown.isNotEmpty || !_canNavigateWithPanGesture) return;
+      if (_pointersDown.isNotEmpty) return;
+      final data = event as Map;
+      final windowIsKey = data['windowKey'] != false;
+      final trackpad = data['trackpad'];
+      // AppKit can deliver a new trackpad scroll directly to the visible
+      // reader before the window has keyboard focus.
+      final allowInactive = !windowIsKey && trackpad == true;
+      final canReturn =
+          widget.onReturnHome != null &&
+          (windowIsKey || allowInactive) &&
+          trackpad != false &&
+          _canNavigateWithPanGesture(allowInactive: allowInactive);
+      final canTurn =
+          windowIsKey &&
+          _hasNativeTrackpadPaging &&
+          _layout != ReaderLayout.continuous &&
+          _canNavigateWithPanGesture();
+      if (!canReturn && !canTurn) return;
       final box = _viewportBox;
       final point = Offset(x.toDouble(), y.toDouble());
       if (box != null &&
           (Offset.zero & box.size).contains(box.globalToLocal(point))) {
-        if (_hasNativeTrackpadPaging && _layout != ReaderLayout.continuous) {
+        if (canTurn) {
           _nativeTrackpadTurn = (layout: _layout, pan: Offset.zero);
         }
-        if (event case {'trackpad': false}) return;
-        if (widget.onReturnHome != null) _startReturnHomeGesture();
+        if (canReturn) _startReturnHomeGesture(allowInactive: allowInactive);
       }
       return;
     }
@@ -3484,7 +3505,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (gestureLayout == null) return;
     if (gestureLayout != _layout ||
         _pointersDown.isNotEmpty ||
-        !_canNavigateWithPanGesture) {
+        !_canNavigateWithPanGesture(allowInactive: _returnHomeAllowsInactive)) {
       _nativeTrackpadTurn = null;
       _cancelReturnHomeGesture();
       return;
@@ -3504,14 +3525,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
-  void _startReturnHomeGesture() {
+  void _startReturnHomeGesture({bool allowInactive = false}) {
     _returnHomeLayout = _layout;
+    _returnHomeAllowsInactive = allowInactive;
     _returnHomePullsDown = _layout == ReaderLayout.horizontal;
   }
 
   void _updateTouchReturnHome(PointerMoveEvent event, Offset start) {
     if (event.pointer != _touchReturnHomePointer) return;
-    if (_rawPageTurnActive || !_canNavigateWithPanGesture) {
+    if (_rawPageTurnActive || !_canNavigateWithPanGesture()) {
       _cancelReturnHomeGesture();
       return;
     }
@@ -3551,13 +3573,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   void _finishReturnHomeGesture() {
     final returnHome = widget.onReturnHome;
+    final allowInactive = _returnHomeAllowsInactive;
     _touchReturnHomePointer = null;
     if (returnHome != null &&
-        _canNavigateWithPanGesture &&
+        _canNavigateWithPanGesture(allowInactive: allowInactive) &&
         _returnHomePull.value >= _returnHomeThreshold) {
       _returnHomeLayout = null;
+      _returnHomeAllowsInactive = false;
       _returnHomeDirectionLocked = false;
-      unawaited(_completeReturnHomeGesture(returnHome));
+      unawaited(
+        _completeReturnHomeGesture(returnHome, allowInactive: allowInactive),
+      );
     } else {
       _cancelReturnHomeGesture();
     }
@@ -3566,6 +3592,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _cancelReturnHomeGesture({bool immediately = false}) {
     _touchReturnHomePointer = null;
     _returnHomeLayout = null;
+    _returnHomeAllowsInactive = false;
     _returnHomeDirectionLocked = false;
     _returnHomeCompleting = false;
     if (_returnHomePull.value == 0) return;
@@ -3580,7 +3607,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
   }
 
-  Future<void> _completeReturnHomeGesture(VoidCallback returnHome) async {
+  Future<void> _completeReturnHomeGesture(
+    VoidCallback returnHome, {
+    required bool allowInactive,
+  }) async {
     _returnHomeCompleting = true;
     try {
       if (!MediaQuery.disableAnimationsOf(context)) {
@@ -3592,7 +3622,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             )
             .orCancel;
       }
-      if (_pointersDown.isEmpty && _canNavigateWithPanGesture) {
+      if (_pointersDown.isEmpty &&
+          _canNavigateWithPanGesture(allowInactive: allowInactive)) {
         await _closeReader(onClose: returnHome);
       }
     } on TickerCanceled {
@@ -3640,7 +3671,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _trackpadCanTurn =
         !_hasNativeTrackpadPaging &&
         !_returnHomeDirectionLocked &&
-        _canNavigateWithPanGesture &&
+        _canNavigateWithPanGesture() &&
         _layout != ReaderLayout.continuous;
   }
 
@@ -3663,7 +3694,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _finishTrackpadTurn(Offset pan) {
-    if (!_canNavigateWithPanGesture || _layout == ReaderLayout.continuous)
+    if (!_canNavigateWithPanGesture() || _layout == ReaderLayout.continuous)
       return;
     final horizontal = _layout == ReaderLayout.horizontal;
     final distance = horizontal ? pan.dx : pan.dy;
@@ -3790,7 +3821,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           if (event.kind == PointerDeviceKind.touch &&
               _usesTouchLayout &&
               widget.onReturnHome != null &&
-              _canNavigateWithPanGesture) {
+              _canNavigateWithPanGesture()) {
             _cancelReturnHomeGesture(immediately: true);
             _touchReturnHomePointer = event.pointer;
             _startReturnHomeGesture();
@@ -5362,8 +5393,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               AppBar.preferredHeightFor(context, toolbar.preferredSize)
         : 0.0;
     final prefersGlass = liveGlass && CNLiquidGlassScope.isEnabled(context);
+    final windowGlass = CNWindowGlassScope.isEnabled(context);
     _setReaderWindowBackdrop(
-      _isNativeMacOS && prefersGlass && CNNativeGlass.systemAllowsGlass.value,
+      _isNativeMacOS &&
+          liveGlass &&
+          (prefersGlass || windowGlass) &&
+          CNNativeGlass.systemAllowsGlass.value,
     );
     // Continuous pages are built lazily; group regions by stable identity once
     // instead of matching every annotation against every page in the book.
@@ -5391,7 +5426,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       child: _readerMouseRegion(
         Scaffold(
           extendBodyBehindAppBar: true,
-          backgroundColor: prefersGlass && !phone
+          backgroundColor: (prefersGlass && !phone) || windowGlass
               ? Colors.transparent
               : background,
           appBar: _controlsVisible ? toolbar : null,

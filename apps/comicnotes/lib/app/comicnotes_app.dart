@@ -144,6 +144,9 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   final _nativeAppearance = const NativeAppearance();
   ThemeMode? _nativeTheme;
   bool? _nativeLiquidGlass;
+  bool _windowMaterialRequested = false;
+  bool _windowMaterialActive = false;
+  int _windowMaterialRevision = 0;
   bool _windowHidden = false;
   static const _privacyWindow = MethodChannel('comicnotes/privacy-window');
 
@@ -151,6 +154,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   void initState() {
     super.initState();
     _appPreferences.addListener(_syncNativeAppearance);
+    CNNativeGlass.systemAllowsGlass.addListener(_syncWindowMaterial);
     _syncNativeAppearance();
     if (widget.privacy != null &&
         defaultTargetPlatform == TargetPlatform.macOS) {
@@ -194,7 +198,53 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     PaintingBinding.instance.imageCache.clear();
   }
 
+  @override
+  void didChangeAccessibilityFeatures() => _syncWindowMaterial();
+
+  void _syncWindowMaterial() {
+    final requested =
+        _appPreferences.value.liquidGlassBackground &&
+        CNNativeGlass.supportsWindowBackground(defaultTargetPlatform) &&
+        CNNativeGlass.systemAllowsGlass.value &&
+        !WidgetsBinding
+            .instance
+            .platformDispatcher
+            .accessibilityFeatures
+            .highContrast;
+    if (_windowMaterialRequested == requested) return;
+    _windowMaterialRequested = requested;
+    if (!requested && _windowMaterialActive) {
+      setState(() => _windowMaterialActive = false);
+    }
+    unawaited(_applyWindowMaterial(requested, ++_windowMaterialRevision));
+  }
+
+  Future<void> _applyWindowMaterial(bool requested, int revision) async {
+    final bool active;
+    try {
+      active = await CNNativeGlass.setWindowBackgroundMaterial(requested);
+    } on PlatformException catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'comicnotes appearance',
+          context: ErrorDescription(
+            'while updating the native window material',
+          ),
+        ),
+      );
+      return;
+    }
+    if (!mounted || revision != _windowMaterialRevision) return;
+    final useMaterial = requested && active;
+    if (_windowMaterialActive != useMaterial) {
+      setState(() => _windowMaterialActive = useMaterial);
+    }
+  }
+
   void _syncNativeAppearance() {
+    _syncWindowMaterial();
     final liquidGlass = _appPreferences.value.liquidGlass;
     if (_nativeLiquidGlass != liquidGlass) {
       _nativeLiquidGlass = liquidGlass;
@@ -246,6 +296,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       _privacyWindow.setMethodCallHandler(null);
     }
     _appPreferences.removeListener(_syncNativeAppearance);
+    CNNativeGlass.systemAllowsGlass.removeListener(_syncWindowMaterial);
+    if (_windowMaterialRequested) {
+      unawaited(_applyWindowMaterial(false, ++_windowMaterialRevision));
+    }
     if (widget.appPreferences == null) _appPreferences.dispose();
     if (widget.readerPreferences == null) _readerPreferences.dispose();
     widget.agentSettings?.dispose();
@@ -283,6 +337,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     if (mounted) setState(() {});
   }
 
+  ThemeData _windowTheme(ThemeData theme) => _windowMaterialActive
+      ? theme.copyWith(scaffoldBackgroundColor: Colors.transparent)
+      : theme;
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: _appPreferences,
@@ -292,35 +350,45 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       child: MaterialApp(
         title: '漫笺',
         debugShowCheckedModeBanner: false,
-        theme: CNTheme.light(
-          skin: _appPreferences.value.skin,
-          androidTablet: widget.androidTablet,
-        ),
-        darkTheme: CNTheme.dark(
-          skin: _appPreferences.value.skin,
-          androidTablet: widget.androidTablet,
-        ),
-        themeMode: _appPreferences.value.theme,
-        builder: (context, child) => CNLiquidGlassScope(
-          enabled: _appPreferences.value.liquidGlass,
-          child: CNNoticeTheme(
-            child: TranslationSettingsScope(
-              read: _readTranslationSettings,
-              child: EditorialAccessScope(
-                catalog: widget.catalog,
-                openDocument: _open,
-                onChanged: _editorialChanged,
-                child: widget.privacy == null
-                    ? child ?? const SizedBox.shrink()
-                    : PrivacySpaceScope(
-                        privacy: widget.privacy!,
-                        catalog: widget.catalog,
-                        child: child ?? const SizedBox.shrink(),
-                      ),
-              ),
-            ),
+        theme: _windowTheme(
+          CNTheme.light(
+            skin: _appPreferences.value.skin,
+            androidTablet: widget.androidTablet,
           ),
         ),
+        darkTheme: _windowTheme(
+          CNTheme.dark(
+            skin: _appPreferences.value.skin,
+            androidTablet: widget.androidTablet,
+          ),
+        ),
+        themeMode: _appPreferences.value.theme,
+        builder: (context, child) {
+          final navigation = CNLiquidGlassScope(
+            enabled: _appPreferences.value.liquidGlass,
+            child: CNNoticeTheme(
+              child: TranslationSettingsScope(
+                read: _readTranslationSettings,
+                child: EditorialAccessScope(
+                  catalog: widget.catalog,
+                  openDocument: _open,
+                  onChanged: _editorialChanged,
+                  child: widget.privacy == null
+                      ? child ?? const SizedBox.shrink()
+                      : PrivacySpaceScope(
+                          privacy: widget.privacy!,
+                          catalog: widget.catalog,
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                ),
+              ),
+            ),
+          );
+          return CNWindowGlassScope(
+            enabled: _windowMaterialActive,
+            child: navigation,
+          );
+        },
         home: Builder(
           builder: (context) {
             final workspace = LibraryScreen(

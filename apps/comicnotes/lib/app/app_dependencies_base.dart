@@ -25,6 +25,7 @@ import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
+import '../features/documents/mobi_content_versions.dart';
 import '../features/documents/document_capabilities.dart';
 import '../features/documents/quark_reader_preview.dart';
 import '../features/editorial/editorial_session.dart'
@@ -395,6 +396,9 @@ Future<AppDependencies> openAppDependencies({
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
     cacheBudget: cacheBudget,
+    mobiContentVersions: MobiContentVersions(
+      Directory(p.join(directory.path, 'mobi-content-versions')),
+    ),
   );
   final usage = ReplicaUsage();
   // iOS may spell its app container through a system path alias. Resolve the

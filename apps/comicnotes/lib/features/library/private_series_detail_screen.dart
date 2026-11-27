@@ -119,7 +119,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
     );
 
     return Scaffold(
-      backgroundColor: palette.canvas,
+      backgroundColor: CNWindowGlassScope.color(context, palette.canvas),
       appBar: CNCompactWindowToolbar.available && !touch
           ? CNCompactWindowToolbar(
               title: title,
@@ -129,7 +129,10 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
             )
           : AppBar(
               title: title,
-              backgroundColor: palette.canvas,
+              backgroundColor: CNWindowGlassScope.color(
+                context,
+                palette.canvas,
+              ),
               scrolledUnderElevation: 0,
               actions: actions,
             ),

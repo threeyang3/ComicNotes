@@ -1,6 +1,353 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
+
+import 'library_card_hover.dart';
+
+/// A current volume in the desktop reading shelf.
+class HomeResumeCard extends StatelessWidget {
+  const HomeResumeCard({
+    super.key,
+    required this.artwork,
+    required this.glowArtwork,
+    required this.title,
+    required this.subtitle,
+    required this.progress,
+    required this.onResume,
+    required this.onDetails,
+    required this.onMenu,
+    this.positionTooltip,
+  });
+
+  final Widget artwork, glowArtwork;
+  final String title, subtitle;
+  final double? progress;
+  final VoidCallback? onResume;
+  final VoidCallback onDetails;
+  final ValueChanged<Offset> onMenu;
+  final String? positionTooltip;
+
+  static final _darkTint = _coverTint(gain: .49, bias: 7);
+  static final _lightTint = _coverTint(gain: .62, bias: 100);
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CNPalette.of(context);
+    final highContrast = MediaQuery.highContrastOf(context);
+    final scaler = MediaQuery.textScalerOf(context);
+    final value = progress;
+    final fraction = value != null && value.isFinite
+        ? value.clamp(0.0, 1.0)
+        : null;
+
+    void showMenu() {
+      final box = context.findRenderObject();
+      if (box is RenderBox && box.attached && box.hasSize) {
+        onMenu(box.localToGlobal(box.size.center(Offset.zero)));
+      }
+    }
+
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        const inset = 9.0;
+        const footerHeight = 44.0;
+        const titleLineHeight = 1.19;
+        const subtitleLineHeight = 1.25;
+        const subtitleSize = 13.0;
+        final titleSize = bounds.maxWidth < 320 ? 18.0 : 20.0;
+        final coverWidth = (bounds.maxWidth * .32).clamp(72.0, 124.0);
+        final coverSize = Size(
+          coverWidth,
+          coverWidth / CNLayout.posterAspectRatio,
+        );
+        // Keep two lines for either field, including at large text sizes.
+        final textHeight =
+            scaler.scale(titleSize) * titleLineHeight * 2 +
+            (subtitle.isNotEmpty
+                ? scaler.scale(subtitleSize) * subtitleLineHeight * 2 + 3
+                : 0.0) +
+            (fraction == null ? 0 : 11) +
+            4;
+        final height = math.max(coverSize.height, textHeight + footerHeight);
+        // Center the reading information with the artwork. Reserve extra space
+        // below large text only when centering would reach the corner buttons.
+        final detailsInset = (textHeight + footerHeight * 2 - height).clamp(
+          0.0,
+          footerHeight,
+        );
+        final base = palette.dark
+            ? Color.lerp(palette.canvas, palette.surfaceElevated, .66)!
+            : palette.surfaceElevated;
+        final bodyInk = Color.lerp(
+          palette.textSecondary,
+          palette.textPrimary,
+          palette.dark ? .61 : .52,
+        );
+        final shape = RoundedRectangleBorder(
+          borderRadius: CNRadius.surface,
+          side: BorderSide(
+            color: highContrast ? palette.textSecondary : palette.separator,
+            width: highContrast ? 1 : .5,
+          ),
+        );
+        final caption = Text(
+          subtitle,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: CNTypography.bodySecondary.copyWith(
+            fontSize: subtitleSize,
+            height: subtitleLineHeight,
+            color: bodyInk,
+          ),
+        );
+        final details = Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              title,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: CNTypography.title.copyWith(
+                fontSize: titleSize,
+                height: titleLineHeight,
+                color: palette.textPrimary,
+              ),
+            ),
+            if (subtitle.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              if (positionTooltip case final position?)
+                Tooltip(message: position, child: caption)
+              else
+                caption,
+            ],
+            if (fraction != null) ...[
+              const SizedBox(height: 7),
+              ExcludeSemantics(
+                child: CNProgressBar(value: fraction, height: 4),
+              ),
+            ],
+          ],
+        );
+        return Semantics(
+          container: true,
+          explicitChildNodes: true,
+          customSemanticsActions: {
+            const CustomSemanticsAction(label: '查看作品详情'): onDetails,
+            const CustomSemanticsAction(label: '更多作品操作'): showMenu,
+          },
+          child: GestureDetector(
+            onSecondaryTapUp: (event) => onMenu(event.globalPosition),
+            onLongPressStart: (event) => onMenu(event.globalPosition),
+            child: Material(
+              color: base,
+              shape: shape,
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                children: [
+                  if (!highContrast)
+                    Positioned.fill(child: _glow(palette, base, coverSize)),
+                  Material(
+                    type: MaterialType.transparency,
+                    child: LibraryCardHover(
+                      builder: (context, showDetails) => InkWell(
+                        onTap: onResume,
+                        borderRadius: CNRadius.surface,
+                        focusColor: palette.accent.withValues(alpha: .08),
+                        hoverColor: palette.textPrimary.withValues(alpha: .04),
+                        child: Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            inset,
+                            inset,
+                            14,
+                            inset,
+                          ),
+                          child: SizedBox(
+                            height: height,
+                            child: Row(
+                              children: [
+                                SizedBox.fromSize(
+                                  size: coverSize,
+                                  child: ClipRRect(
+                                    borderRadius: CNRadius.card,
+                                    child: ExcludeSemantics(child: artwork),
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Padding(
+                                        padding: EdgeInsets.only(
+                                          bottom: detailsInset,
+                                        ),
+                                        child: Align(
+                                          alignment:
+                                              AlignmentDirectional.centerStart,
+                                          child: details,
+                                        ),
+                                      ),
+                                      PositionedDirectional(
+                                        start: 0,
+                                        end: 0,
+                                        bottom: 0,
+                                        height: footerHeight,
+                                        child: _actions(palette, showDetails),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _glow(CNPalette palette, Color base, Size coverSize) => IgnorePointer(
+    child: ExcludeSemantics(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Opacity(
+            opacity: palette.dark ? .62 : .56,
+            child: ColorFiltered(
+              colorFilter: palette.dark ? _darkTint : _lightTint,
+              child: ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(
+                  sigmaX: 36,
+                  sigmaY: 36,
+                  tileMode: TileMode.clamp,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.fill,
+                  // Match the foreground decode size before stretching the glow.
+                  child: SizedBox.fromSize(size: coverSize, child: glowArtwork),
+                ),
+              ),
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: AlignmentDirectional.centerStart,
+                end: AlignmentDirectional.centerEnd,
+                colors: [
+                  base.withValues(alpha: .14),
+                  base.withValues(alpha: palette.dark ? .42 : .38),
+                  base.withValues(alpha: palette.dark ? .28 : .32),
+                ],
+                stops: const [0, .42, 1],
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  static ColorFilter _coverTint({required double gain, required double bias}) {
+    // Saturate the actual cover colors while keeping white artwork from
+    // lifting dark text surfaces and black artwork from darkening light ones.
+    const saturation = 1.48;
+    final gray = gain * (1 - saturation);
+    final red = .2126 * gray;
+    final green = .7152 * gray;
+    final blue = .0722 * gray;
+    final keep = gain * saturation;
+    return ColorFilter.matrix([
+      red + keep,
+      green,
+      blue,
+      0,
+      bias,
+      red,
+      green + keep,
+      blue,
+      0,
+      bias,
+      red,
+      green,
+      blue + keep,
+      0,
+      bias,
+      0,
+      0,
+      0,
+      1,
+      0,
+    ]);
+  }
+
+  Widget _actions(CNPalette palette, bool showDetails) => Row(
+    mainAxisAlignment: MainAxisAlignment.end,
+    children: [
+      if (showDetails)
+        _action(
+          palette,
+          tooltip: '查看作品详情',
+          icon: const CNSystemSymbol(
+            'info.circle',
+            fallback: CupertinoIcons.info,
+            size: 16,
+          ),
+          onPressed: onDetails,
+        ),
+      _action(
+        palette,
+        tooltip: '继续阅读',
+        icon: const CNSystemSymbol(
+          'play.fill',
+          fallback: CupertinoIcons.play_fill,
+          size: 14,
+        ),
+        onPressed: onResume,
+      ),
+    ],
+  );
+
+  Widget _action(
+    CNPalette palette, {
+    required String tooltip,
+    required Widget icon,
+    required VoidCallback? onPressed,
+  }) => IconButton(
+    tooltip: tooltip,
+    onPressed: onPressed,
+    icon: icon,
+    style:
+        IconButton.styleFrom(
+          foregroundColor: palette.textPrimary,
+          backgroundColor: palette.textPrimary.withValues(
+            alpha: palette.dark ? .12 : .065,
+          ),
+          fixedSize: const Size.square(30),
+          minimumSize: const Size.square(30),
+          visualDensity: VisualDensity.standard,
+          padding: EdgeInsets.zero,
+          shape: const CircleBorder(),
+        ).copyWith(
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? BorderSide(color: palette.accent, width: 2)
+                : null,
+          ),
+        ),
+  );
+}
 
 /// The most recently read volume, with its original artwork and resume action.
 class HomeReadingFeature extends StatelessWidget {

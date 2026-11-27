@@ -324,9 +324,8 @@ class SeriesMetadataPanel extends StatelessWidget {
     listenable: Listenable.merge([model, model.bangumiAccount, appPreferences]),
     builder: (context, _) {
       final data = model.store.metadata(seriesId);
-      final dark = Theme.of(context).brightness == Brightness.dark;
       final palette = CNPalette.of(context);
-      final gold = dark ? const Color(0xFFF1C46D) : const Color(0xFF996700);
+      final gold = palette.warning;
       final community = switch (data?['score']) {
         final num score when score > 0 => score,
         _ => null,

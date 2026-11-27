@@ -1,7 +1,7 @@
 import 'dart:ui' show Rect;
 
 /// Background appearance is local to a series; it is never cover metadata.
-enum SeriesBackgroundMode { automatic, image, gradient }
+enum SeriesBackgroundMode { automatic, image, gradient, blurredCover }
 
 enum SeriesBackgroundFit { cover, contain }
 
@@ -290,11 +290,14 @@ class SeriesBackgroundManifest {
   static SeriesBackgroundManifest? fromJson(Object? value) {
     if (value is! Map<String, dynamic>) return null;
     final version = value['version'];
-    if (version == 2 && value['mode'] == 'gradient') {
+    final imageFreeMode = switch (value['mode']) {
+      'gradient' => SeriesBackgroundMode.gradient,
+      'blurredCover' => SeriesBackgroundMode.blurredCover,
+      _ => null,
+    };
+    if (version == 2 && imageFreeMode != null) {
       if (value['asset'] != null) return null;
-      return const SeriesBackgroundManifest(
-        mode: SeriesBackgroundMode.gradient,
-      );
+      return SeriesBackgroundManifest(mode: imageFreeMode);
     }
     if (version != 1 && !(version == 2 && value['mode'] == 'image')) {
       return null;

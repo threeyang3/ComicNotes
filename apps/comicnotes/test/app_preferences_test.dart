@@ -39,6 +39,8 @@ void main() {
     final preferences = AppPreferencesStore(file: file);
     addTearDown(preferences.dispose);
     preferences.setLiquidGlass(true);
+    expect(preferences.value.liquidGlassBackground, isFalse);
+    preferences.setLiquidGlassBackground(true);
     preferences.setCommunityTagLimit(CommunityTagLimit.twenty);
     preferences.setSeriesReadingStatusSource(SeriesReadingStatusSource.bangumi);
     preferences.setShowPublicationStatusOnCovers(false);
@@ -105,6 +107,7 @@ void main() {
     addTearDown(reopened.dispose);
     expect(reopened.value.theme, ThemeMode.dark);
     expect(reopened.value.liquidGlass, isTrue);
+    expect(reopened.value.liquidGlassBackground, isTrue);
     expect(reopened.value.startupPage, AppStartupPage.lastRead);
     expect(reopened.value.showPublicationStatusOnCovers, isFalse);
     expect(reopened.value.libraryListView, isTrue);
@@ -236,7 +239,7 @@ void main() {
       '{"seriesCinematicVolumeLayout":false}',
       '{"seriesReadingRailSize":"future-size"}',
       '{"seriesReadingRailSize":20}',
-      '{"liquidGlass":"true"}',
+      '{"liquidGlass":"true","liquidGlassBackground":"true"}',
       '{"libraryListView":"true"}',
       '{"sidebarIconsOnly":"true","readerControlsAutoHideSeconds":0}',
       '{"sidebarShelvesExpanded":"false"}',
@@ -251,6 +254,7 @@ void main() {
       final preferences = AppPreferencesStore(file: file);
       expect(preferences.value.theme, ThemeMode.system);
       expect(preferences.value.liquidGlass, isFalse);
+      expect(preferences.value.liquidGlassBackground, isFalse);
       expect(preferences.value.startupPage, AppStartupPage.home);
       expect(preferences.value.showPublicationStatusOnCovers, isTrue);
       expect(preferences.value.libraryListView, isFalse);

@@ -187,7 +187,11 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
       width: _collapsed ? _collapsedWidth : CNLayout.sidebarWidth,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: Color.lerp(palette.canvas, palette.sidebar, .55),
+          color: CNWindowGlassScope.color(
+            context,
+            Color.lerp(palette.canvas, palette.sidebar, .55)!,
+            opacity: .24,
+          ),
           border: BorderDirectional(end: BorderSide(color: separator)),
         ),
         child: contents,
@@ -245,7 +249,7 @@ class _SeriesWorkspaceShellState extends State<SeriesWorkspaceShell> {
     return DecoratedBox(
       key: const ValueKey('series-workspace-tabs'),
       decoration: BoxDecoration(
-        color: palette.sidebar,
+        color: CNWindowGlassScope.color(context, palette.sidebar, opacity: .24),
         border: Border(bottom: BorderSide(color: palette.separator)),
       ),
       child: back == null

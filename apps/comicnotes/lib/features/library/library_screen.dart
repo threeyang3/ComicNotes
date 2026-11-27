@@ -67,6 +67,7 @@ import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
 import 'library_home.dart';
+import 'library_home_activity.dart';
 import 'media_library_screen.dart';
 import 'media_library_snapshot.dart';
 import 'media_library_view_state.dart';
@@ -2324,6 +2325,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? null
               : LibraryWindowToolbar(
                   title: pageTitle,
+                  quietDestinations: _filter == '主页',
                   countLabel: mediaCount != null
                       ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
                       : browsePage
@@ -2550,6 +2552,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                             _appPreferences.value.showPublicationStatusOnCovers,
                         wantToRead: wantToRead,
                         covers: _covers,
+                        activitySummary: LibraryHomeActivity(
+                          statistics: _readingStatistics,
+                          catalog: _catalog,
+                          annotations: widget.annotationStore,
+                          privacy: widget.privacy,
+                          annotationChanges: _seriesNotesRevision,
+                          onShowStatistics: () => _selectSection('阅读统计'),
+                          onShowNotes: () => _selectSection('笔记'),
+                          onOpenNote: _openSearchNote,
+                        ),
                         onRead: _openEntry,
                         onShowSeries: _showSeries,
                         onToggleWantToRead: (summary) =>
@@ -4091,7 +4103,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               background: backgroundSelection,
               onManageSeriesBackground: backgrounds == null
                   ? null
-                  : (previewBuilder, previewViewport) async {
+                  : (previewBuilder, previewViewport, artworkViewport) async {
                       if (choosingBackground) return;
                       choosingBackground = true;
                       try {
@@ -4099,15 +4111,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         // with the provisional automatic choice.
                         await backgroundLoaded;
                         if (!context.mounted || backgroundClosed) return;
+                        final series = fullSummary.series;
+                        final metadata = widget.sources?.discovery?.store
+                            .metadata(series.id.value);
                         final choice = await chooseSeriesBackground(
                           context,
-                          seriesId: fullSummary.series.id,
-                          title: fullSummary.series.title,
+                          seriesId: series.id,
+                          title: series.title,
+                          searchAliases: [
+                            ?series.originalTitle,
+                            if (metadata != null)
+                              ...SeriesMetadata(metadata).names,
+                          ],
                           store: backgrounds,
                           currentBackground: backgroundSelection.value.uri,
                           currentSelection: backgroundSelection.value,
                           previewBuilder: previewBuilder,
                           previewViewport: previewViewport,
+                          artworkViewport: artworkViewport,
                           loadCover: switch (_covers) {
                             final covers?
                                 when fullSummary.publications.isNotEmpty =>
@@ -4237,6 +4258,35 @@ class _LibraryScreenState extends State<LibraryScreen> {
               },
               onToggleRead: (entry) {
                 if (_toggleVolumeRead(context, entry)) refresh(() {});
+              },
+              onMarkVolumesRead: (entries) {
+                final catalog = _catalog;
+                void markRead() {
+                  for (final entry in entries) {
+                    catalog.setDocumentRead(entry.document.id, true);
+                  }
+                }
+
+                try {
+                  if (catalog is SqliteLibraryCatalog) {
+                    catalog.commitOrganizationChanges(markRead);
+                  } else {
+                    markRead();
+                  }
+                } catch (_) {
+                  cnShowNotice(
+                    context,
+                    const CNNotice(
+                      title: '阅读状态未能全部保存，请重试。',
+                      kind: CNNoticeKind.error,
+                    ),
+                    replaceCurrent: true,
+                  );
+                  if (context.mounted) refresh(() {});
+                  return false;
+                }
+                if (context.mounted) refresh(() {});
+                return true;
               },
               onEdition: (entry) async {
                 if (await editDocumentEdition(context, _catalog, entry) &&

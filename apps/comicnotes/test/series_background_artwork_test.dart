@@ -85,6 +85,148 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a complete desktop banner fades into its canvas at the fitted edge',
+    (tester) async {
+      const capture = ValueKey('desktop-banner-fitted-edge');
+      const canvasRed = 24;
+      // A 960 × 200 source fits to 480 × 100 at the top of the 480 × 300 viewport.
+      const fittedHeight = 100;
+      final bytes = img.encodePng(
+        img.fill(
+          img.Image(width: 960, height: 200),
+          color: img.ColorRgb8(240, 32, 48),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: capture,
+              child: SizedBox(
+                width: 480,
+                height: 300,
+                child: ColoredBox(
+                  color: const Color.fromARGB(255, canvasRed, 32, 48),
+                  child: SeriesBackgroundArtwork(
+                    bytes: bytes,
+                    settings: const SeriesBackgroundSettings(
+                      fit: SeriesBackgroundFit.contain,
+                      focalY: -1,
+                    ),
+                    fadeLowerEdge: true,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _image(tester);
+      await tester.pumpAndSettle();
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(capture),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        try {
+          final pixels = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          int redAt(int y) =>
+              pixels.getUint8((y * image.width + image.width ~/ 2) * 4);
+
+          expect(redAt(75), greaterThan(150));
+          expect(redAt(fittedHeight - 1), closeTo(canvasRed, 12));
+          expect(redAt(fittedHeight + 2), canvasRed);
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  for (final (label, theme) in [
+    ('light', CNTheme.light()),
+    ('dark', CNTheme.dark()),
+  ]) {
+    testWidgets('$label desktop banner tint blends into the page canvas', (
+      tester,
+    ) async {
+      const capture = ValueKey('desktop-banner-surface-capture');
+      const surface = ValueKey('series-desktop-banner-surface');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: RepaintBoundary(
+              key: capture,
+              child: SizedBox(
+                width: 480,
+                height: 300,
+                child: SeriesBackdrop(
+                  textEdge: .65,
+                  artworkOpening: 166,
+                  bytes: _png(960, 160),
+                  selection: const SeriesBackgroundSelection(
+                    mode: SeriesBackgroundMode.image,
+                    settings: SeriesBackgroundSettings(
+                      fit: SeriesBackgroundFit.contain,
+                      focalY: -1,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _image(tester);
+      await tester.pumpAndSettle();
+      final bottom = tester.getSize(find.byKey(surface)).height.round();
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(capture),
+      );
+      await tester.runAsync(() async {
+        final image = await boundary.toImage(pixelRatio: 1);
+        try {
+          final pixels = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          List<int> sample(int y) => [
+            for (var channel = 0; channel < 3; channel++)
+              pixels.getUint8(
+                (y * image.width + image.width ~/ 2) * 4 + channel,
+              ),
+          ];
+          final canvas = sample(bottom + 4);
+          int differenceFromCanvas(int y) {
+            final rgb = sample(y);
+            return (rgb[0] - canvas[0]).abs() +
+                (rgb[1] - canvas[1]).abs() +
+                (rgb[2] - canvas[2]).abs();
+          }
+
+          expect(sample(10), [120, 180, 220]);
+          // This fitted image ends well above these samples. Only the panel
+          // tint should remain, gradually reaching the surrounding canvas.
+          final beginning = differenceFromCanvas(bottom - 105);
+          final middle = differenceFromCanvas(bottom - 60);
+          final end = differenceFromCanvas(bottom - 1);
+          expect(beginning, greaterThan(middle));
+          expect(middle, greaterThan(end));
+          expect(end, lessThanOrEqualTo(3));
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets('a crop samples only selected artwork at every viewport ratio', (
     tester,
   ) async {

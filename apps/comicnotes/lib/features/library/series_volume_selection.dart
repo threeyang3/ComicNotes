@@ -7,6 +7,8 @@ import 'library_macos_chrome.dart';
 import 'series_volume_actions.dart';
 
 typedef SeriesVolumeSelectionControls = ({
+  bool active,
+  VoidCallback? onToggle,
   Widget? toggleButton,
   Widget? actionBar,
   ({bool? selected, VoidCallback? onToggle}) Function(LibraryEntry) forEntry,
@@ -23,6 +25,7 @@ class SeriesVolumeSelection extends StatefulWidget {
     required this.onRemove,
     required this.canQueue,
     required this.canRemove,
+    this.onMarkRead,
     required this.builder,
   });
 
@@ -33,6 +36,7 @@ class SeriesVolumeSelection extends StatefulWidget {
       onRename,
       onCrop;
   final bool Function(LibraryEntry)? canQueue, canRemove;
+  final bool Function(List<LibraryEntry>)? onMarkRead;
   final Widget Function(BuildContext, SeriesVolumeSelectionControls) builder;
 
   @override
@@ -53,6 +57,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
   bool _canSelect(LibraryEntry entry) =>
       widget.onRename != null ||
       widget.onCrop != null ||
+      (widget.onMarkRead != null && !entry.isRead) ||
       _canQueue(entry) ||
       _canRemove(entry);
 
@@ -102,8 +107,14 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     }
   }
 
-  Widget? _buildToggle(BuildContext context) {
-    if (!_active && !widget.documents.any(_canSelect)) return null;
+  void _toggle() {
+    setState(() {
+      _active = !_active;
+      _ids.clear();
+    });
+  }
+
+  Widget _buildToggle(BuildContext context, VoidCallback? onToggle) {
     final palette = CNPalette.of(context);
     final label = _active ? '退出多选' : '多选';
     final touch = CNTheme.usesTouchLayout(context);
@@ -125,12 +136,7 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
               context,
               foregroundColor: _active ? palette.accent : palette.textSecondary,
             ),
-      onPressed: _busy
-          ? null
-          : () => setState(() {
-              _active = !_active;
-              _ids.clear();
-            }),
+      onPressed: onToggle,
       icon: Semantics(
         label: label,
         child: const CNSystemSymbol(
@@ -164,6 +170,8 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
     final onRemove = widget.onRemove;
     final onRename = widget.onRename;
     final onCrop = widget.onCrop;
+    final onMarkRead = widget.onMarkRead;
+    final unread = selected.where((entry) => !entry.isRead).toList();
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Material(
@@ -211,6 +219,17 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                   ),
                 ],
               ),
+              if (onMarkRead != null)
+                TextButton.icon(
+                  onPressed: !_busy && unread.isNotEmpty
+                      ? () => _perform(
+                          (entries) async => onMarkRead(entries),
+                          unread,
+                        )
+                      : null,
+                  icon: const Icon(CupertinoIcons.checkmark_circle, size: 16),
+                  label: const Text('标记所选为已读'),
+                ),
               if (onQueue != null)
                 TextButton.icon(
                   onPressed: !_busy && queue.isNotEmpty
@@ -265,9 +284,15 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, (
-    toggleButton: _buildToggle(context),
-    actionBar: _active ? _buildActions(context) : null,
-    forEntry: _selectionFor,
-  ));
+  Widget build(BuildContext context) {
+    final canToggle = _active || widget.documents.any(_canSelect);
+    final onToggle = canToggle && !_busy ? _toggle : null;
+    return widget.builder(context, (
+      active: _active,
+      onToggle: onToggle,
+      toggleButton: canToggle ? _buildToggle(context, onToggle) : null,
+      actionBar: _active ? _buildActions(context) : null,
+      forEntry: _selectionFor,
+    ));
+  }
 }

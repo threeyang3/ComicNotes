@@ -55,6 +55,8 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private var hasShown = false
   private var observer: NSObjectProtocol?
   private var glassObserver: NSObjectProtocol?
+  private var windowBackdrop: ManjianWindowBackdrop?
+  private var opaqueWindowAppearance: (background: NSColor?, isOpaque: Bool)?
 
   var visibleWindow: NSWindow? { window.isVisible ? window : nil }
 
@@ -142,6 +144,26 @@ final class ManjianSettingsWindow: NSObject, NSToolbarDelegate, NSWindowDelegate
   private func showWindow() {
     if NSApp.isActive { window.makeKeyAndOrderFront(nil) }
     else { window.orderFront(nil) }
+  }
+
+  func setWindowBackgroundMaterial(_ active: Bool) {
+    if active {
+      guard windowBackdrop == nil, let root = window.contentView else { return }
+      opaqueWindowAppearance = (window.backgroundColor, window.isOpaque)
+      window.isOpaque = false
+      window.backgroundColor = .clear
+      let backdrop = ManjianWindowBackdrop(frame: root.bounds)
+      root.addSubview(backdrop, positioned: .below, relativeTo: nil)
+      windowBackdrop = backdrop
+    } else {
+      guard let previous = opaqueWindowAppearance else { return }
+      windowBackdrop?.removeFromSuperview()
+      windowBackdrop = nil
+      window.backgroundColor = previous.background
+      window.isOpaque = previous.isOpaque
+      opaqueWindowAppearance = nil
+    }
+    window.invalidateShadow()
   }
 
   func update(_ arguments: [String: Any]) {

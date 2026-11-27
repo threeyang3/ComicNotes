@@ -505,6 +505,7 @@ class LibraryWindowToolbar extends StatelessWidget
     this.actions,
     this.trailing,
     this.destinations,
+    this.quietDestinations = false,
     this.importTooltip = '导入漫画',
   });
   final String title;
@@ -516,6 +517,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final Widget? search, actions, trailing;
   final LibraryUnitButton? unitAction;
   final LibraryToolbarDestinations? destinations;
+  final bool quietDestinations;
   final String importTooltip;
 
   static const _buttonSize = Size.square(28);
@@ -560,6 +562,25 @@ class LibraryWindowToolbar extends StatelessWidget
             ),
             child: child,
           );
+    Widget destinationGroup(Widget child) {
+      if (!quietDestinations || MediaQuery.highContrastOf(context)) {
+        return actionGroup(child);
+      }
+      final surface = mac
+          ? CNMacControlGroup.decoration(context)
+          : const BoxDecoration(borderRadius: CNRadius.control);
+      return DecoratedBox(
+        decoration: surface.copyWith(
+          color: palette.surfaceElevated.withValues(alpha: .30),
+          border: Border.all(
+            color: palette.separator.withValues(alpha: .52),
+            width: .5,
+          ),
+        ),
+        child: child,
+      );
+    }
+
     final searchAction = onSearch == null
         ? null
         : IconButton(
@@ -589,7 +610,7 @@ class LibraryWindowToolbar extends StatelessWidget
             ),
           ),
         if (destinations != null || searchAction != null || trailing != null)
-          actionGroup(
+          destinationGroup(
             Padding(
               padding: const EdgeInsets.all(2),
               child: Row(
