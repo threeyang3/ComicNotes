@@ -54,12 +54,11 @@ class SettingsReferencePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
     return Scaffold(
       appBar:
-          CNCompactWindowToolbar.available &&
-              theme.platform == TargetPlatform.macOS
+          CNTheme.usesDesktopControls(context) &&
+              CNCompactWindowToolbar.usesCompactLayout(context)
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: label,

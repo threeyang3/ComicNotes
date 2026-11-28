@@ -9,7 +9,8 @@ namespace comicnotes_editorial {
 
 class EpubService {
  public:
-  explicit EpubService(flutter::PluginRegistrarWindows* registrar);
+  EpubService(flutter::PluginRegistrarWindows* registrar,
+              FlutterDesktopMessengerRef native_messenger);
   ~EpubService();
 
  private:

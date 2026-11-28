@@ -120,7 +120,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: CNWindowGlassScope.color(context, palette.canvas),
-      appBar: CNCompactWindowToolbar.available && !touch
+      appBar: CNCompactWindowToolbar.usesCompactLayout(context) && !touch
           ? CNCompactWindowToolbar(
               title: title,
               onBack: () => Navigator.of(context).pop(),

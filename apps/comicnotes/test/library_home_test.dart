@@ -288,7 +288,10 @@ void main() {
       expect(wantedVisits, 1);
       expect(tester.takeException(), isNull);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
   );
 
   testWidgets(
@@ -364,7 +367,10 @@ void main() {
       expect(preferences.value.homeProgressStyle, HomeProgressStyle.percentage);
       expect(tester.takeException(), isNull);
     },
-    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
   );
 
   testWidgets(

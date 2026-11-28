@@ -20,6 +20,7 @@ import 'package:path/path.dart' as p;
 
 import '../features/library/adaptive_library_navigation.dart';
 import '../features/library/library_screen.dart';
+import '../features/library/windows_library_window_chrome.dart';
 import '../features/accounts/account_model.dart';
 import '../features/accounts/account_sheet.dart';
 import '../features/accounts/cloud_accounts.dart';
@@ -142,13 +143,22 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   TranslationSettingsStore _readTranslationSettings() => _translationSettings;
 
   final _nativeAppearance = const NativeAppearance();
+  late final _windowsLibraryChrome =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
+      ? WindowsLibraryWindowChrome()
+      : null;
   ThemeMode? _nativeTheme;
+  CNSkin? _nativeWindowsSkin;
   bool? _nativeLiquidGlass;
   bool _windowMaterialRequested = false;
   bool _windowMaterialActive = false;
   int _windowMaterialRevision = 0;
   bool _windowHidden = false;
   static const _privacyWindow = MethodChannel('comicnotes/privacy-window');
+  bool get _usesNativePrivacyWindow =>
+      widget.privacy != null &&
+      (defaultTargetPlatform == TargetPlatform.macOS ||
+          defaultTargetPlatform == TargetPlatform.windows);
 
   @override
   void initState() {
@@ -156,8 +166,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     _appPreferences.addListener(_syncNativeAppearance);
     CNNativeGlass.systemAllowsGlass.addListener(_syncWindowMaterial);
     _syncNativeAppearance();
-    if (widget.privacy != null &&
-        defaultTargetPlatform == TargetPlatform.macOS) {
+    if (_usesNativePrivacyWindow) {
       _privacyWindow.setMethodCallHandler((call) async {
         if (call.method == 'lock') widget.privacy?.lock();
       });
@@ -245,6 +254,14 @@ class _ComicNotesAppState extends State<ComicNotesApp>
 
   void _syncNativeAppearance() {
     _syncWindowMaterial();
+    final skin = _appPreferences.value.skin;
+    if (defaultTargetPlatform == TargetPlatform.windows &&
+        skin != _nativeWindowsSkin) {
+      _nativeWindowsSkin = skin;
+      unawaited(
+        _applyNativeAppearance(_nativeAppearance.setWindowsTitlebar(skin)),
+      );
+    }
     final liquidGlass = _appPreferences.value.liquidGlass;
     if (_nativeLiquidGlass != liquidGlass) {
       _nativeLiquidGlass = liquidGlass;
@@ -269,30 +286,29 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     final theme = _appPreferences.value.theme;
     if (theme == _nativeTheme) return;
     _nativeTheme = theme;
-    unawaited(
-      _nativeAppearance.setTheme(theme).catchError((
-        Object error,
-        StackTrace stack,
-      ) {
-        FlutterError.reportError(
-          FlutterErrorDetails(
-            exception: error,
-            stack: stack,
-            library: 'comicnotes appearance',
-            context: ErrorDescription(
-              'while updating the native app appearance',
-            ),
-          ),
-        );
-      }),
-    );
+    unawaited(_applyNativeAppearance(_nativeAppearance.setTheme(theme)));
+  }
+
+  Future<void> _applyNativeAppearance(Future<void> update) async {
+    try {
+      await update;
+    } catch (error, stack) {
+      FlutterError.reportError(
+        FlutterErrorDetails(
+          exception: error,
+          stack: stack,
+          library: 'comicnotes appearance',
+          context: ErrorDescription('while updating the native app appearance'),
+        ),
+      );
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    if (widget.privacy != null &&
-        defaultTargetPlatform == TargetPlatform.macOS) {
+    _windowsLibraryChrome?.dispose();
+    if (_usesNativePrivacyWindow) {
       _privacyWindow.setMethodCallHandler(null);
     }
     _appPreferences.removeListener(_syncNativeAppearance);
@@ -350,6 +366,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       child: MaterialApp(
         title: '漫笺',
         debugShowCheckedModeBanner: false,
+        navigatorObservers: [?_windowsLibraryChrome],
         theme: _windowTheme(
           CNTheme.light(
             skin: _appPreferences.value.skin,
@@ -392,6 +409,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         home: Builder(
           builder: (context) {
             final workspace = LibraryScreen(
+              windowsLibraryChrome: _windowsLibraryChrome,
               iPhone: widget.iPhone,
               onAccounts: widget.accounts == null
                   ? null

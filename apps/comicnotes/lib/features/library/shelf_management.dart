@@ -268,7 +268,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
     final rows = _groups.entries.toList();
     final title = widget.selectionFixed ? '管理所选漫画' : '批量管理漫画';
     return Scaffold(
-      appBar: CNCompactWindowToolbar.available
+      appBar: CNCompactWindowToolbar.usesCompactLayout(context)
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: Text(

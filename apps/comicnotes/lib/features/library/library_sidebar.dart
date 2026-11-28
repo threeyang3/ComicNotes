@@ -25,6 +25,8 @@ class LibrarySidebar extends StatelessWidget {
     required this.onDeleteShelf,
     required this.onRenameShelf,
     required this.onMoveShelf,
+    this.windowsWorkspace = false,
+    this.showSources = false,
   });
 
   final double width;
@@ -41,6 +43,38 @@ class LibrarySidebar extends StatelessWidget {
   final VoidCallback onCreateShelf;
   final ValueChanged<Shelf> onDeleteShelf, onRenameShelf;
   final void Function(Shelf, int) onMoveShelf;
+  final bool windowsWorkspace, showSources;
+
+  TextStyle _windowsLabelStyle(BuildContext context) =>
+      CNTheme.withWindowsWorkspaceFont(
+        Theme.of(context).textTheme.bodyMedium!.copyWith(
+          fontSize: 14,
+          fontWeight: FontWeight.w400,
+        ),
+      );
+
+  Widget _item(
+    BuildContext context,
+    String label,
+    String symbol,
+    IconData icon,
+    bool active,
+    VoidCallback action,
+  ) {
+    final palette = CNPalette.of(context);
+    return CNSidebarItem(
+      label: label,
+      icon: icon,
+      symbol: symbol,
+      selected: active,
+      onTap: action,
+      compact: iconsOnly,
+      labelStyle: windowsWorkspace ? _windowsLabelStyle(context) : null,
+      selectionColor: windowsWorkspace && !MediaQuery.highContrastOf(context)
+          ? Color.lerp(palette.sidebar, palette.selected, .65)
+          : null,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -53,14 +87,7 @@ class LibrarySidebar extends StatelessWidget {
       IconData icon,
       bool active,
       VoidCallback action,
-    ) => CNSidebarItem(
-      label: label,
-      icon: icon,
-      symbol: symbol,
-      selected: active,
-      onTap: action,
-      compact: iconsOnly,
-    );
+    ) => _item(context, label, symbol, icon, active, action);
     return CNSidebar(
       width: width,
       child: Column(
@@ -83,6 +110,14 @@ class LibrarySidebar extends StatelessWidget {
                       () => onSelected('主页'),
                     ),
                     const SizedBox(height: 8),
+                    if (windowsWorkspace)
+                      item(
+                        '媒体库',
+                        'books.vertical',
+                        CupertinoIcons.rectangle_stack,
+                        selected == '媒体库',
+                        () => onSelected('媒体库'),
+                      ),
                     item(
                       '漫画',
                       'book',
@@ -105,6 +140,14 @@ class LibrarySidebar extends StatelessWidget {
                         CupertinoIcons.book,
                         selected == '轻小说',
                         () => onSelected('轻小说'),
+                      ),
+                    if (windowsWorkspace)
+                      item(
+                        '题材标签',
+                        'tag',
+                        CupertinoIcons.tag,
+                        selected == '题材标签' || selected.startsWith('tag:'),
+                        () => onSelected('题材标签'),
                       ),
                     item(
                       '欲读清单',
@@ -137,6 +180,23 @@ class LibrarySidebar extends StatelessWidget {
               ),
             ),
           ),
+          if (windowsWorkspace) ...[
+            item(
+              '阅读统计',
+              'chart.bar.xaxis',
+              CupertinoIcons.chart_bar,
+              selected == '阅读统计',
+              () => onSelected('阅读统计'),
+            ),
+            if (showSources)
+              item(
+                '网盘来源',
+                'icloud',
+                CupertinoIcons.cloud,
+                selected == '网盘来源',
+                () => onSelected('网盘来源'),
+              ),
+          ],
           item(
             '设置',
             'gearshape',
@@ -187,15 +247,21 @@ class LibrarySidebar extends StatelessWidget {
                         : CupertinoIcons.chevron_right,
                     size: 10,
                   ),
-                  const Expanded(
+                  Expanded(
                     child: Text(
                       '我的书架',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: windowsWorkspace
+                          ? _windowsLabelStyle(context).copyWith(
+                              color: active
+                                  ? palette.textPrimary
+                                  : palette.textSecondary,
+                            )
+                          : const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
                     ),
                   ),
                 ],
@@ -376,13 +442,13 @@ class LibrarySidebar extends StatelessWidget {
     return GestureDetector(
       onSecondaryTapUp: (details) => showMenuAt(details.globalPosition),
       onLongPressStart: (details) => showMenuAt(details.globalPosition),
-      child: CNSidebarItem(
-        label: shelf.title,
-        icon: glyph.icon,
-        symbol: glyph.symbol,
-        selected: selected == section,
-        onTap: () => onSelected(section),
-        compact: iconsOnly,
+      child: _item(
+        context,
+        shelf.title,
+        glyph.symbol,
+        glyph.icon,
+        selected == section,
+        () => onSelected(section),
       ),
     );
   }

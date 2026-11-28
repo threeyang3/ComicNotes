@@ -1,7 +1,9 @@
 #include "win32_window.h"
 
+#include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
 
 #include <algorithm>
 
@@ -36,6 +38,25 @@ using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 // scale factor
 int Scale(int source, double scale_factor) {
   return static_cast<int>(source * scale_factor);
+}
+
+UINT WindowDpi(HWND window) {
+  const UINT dpi = FlutterDesktopGetDpiForMonitor(
+      MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+  return dpi != 0 ? dpi : USER_DEFAULT_SCREEN_DPI;
+}
+
+int WindowMetric(int metric, UINT dpi) {
+  using MetricsForDpi = int(WINAPI*)(int, UINT);
+  static const auto metrics_for_dpi = reinterpret_cast<MetricsForDpi>(
+      GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi"));
+  return metrics_for_dpi ? metrics_for_dpi(metric, dpi)
+                         : GetSystemMetrics(metric);
+}
+
+int TopResizeBorder(UINT dpi) {
+  return WindowMetric(SM_CYSIZEFRAME, dpi) +
+         WindowMetric(SM_CXPADDEDBORDER, dpi);
 }
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
@@ -92,7 +113,7 @@ const wchar_t* WindowClassRegistrar::GetWindowClass() {
     WNDCLASS window_class{};
     window_class.hCursor = LoadCursor(nullptr, IDC_ARROW);
     window_class.lpszClassName = manjian::WindowClassName().c_str();
-    window_class.style = CS_HREDRAW | CS_VREDRAW;
+    window_class.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     window_class.cbClsExtra = 0;
     window_class.cbWndExtra = 0;
     window_class.hInstance = GetModuleHandle(nullptr);
@@ -112,7 +133,8 @@ void WindowClassRegistrar::UnregisterWindowClass() {
   class_registered_ = false;
 }
 
-Win32Window::Win32Window() {
+Win32Window::Win32Window(bool show_without_activation)
+    : show_without_activation_(show_without_activation) {
   ++g_active_window_count;
 }
 
@@ -156,7 +178,8 @@ bool Win32Window::Create(const std::wstring& title, const Size& size) {
 }
 
 bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+  return ShowWindow(window_handle_, show_without_activation_ ? SW_SHOWNOACTIVATE
+                                                             : SW_SHOWNORMAL);
 }
 
 // static
@@ -184,6 +207,54 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  if (message == WM_CLOSE && integrated_titlebar_) {
+    SetIntegratedTitlebar(false);
+  }
+  if (HasIntegratedTitlebar()) {
+    LRESULT result = 0;
+    const bool dwm_handled =
+        (message == WM_NCHITTEST || message == WM_NCPAINT ||
+         message == WM_NCACTIVATE || message == WM_NCMOUSEMOVE ||
+         message == WM_NCMOUSELEAVE || message == WM_NCLBUTTONDOWN ||
+         message == WM_NCLBUTTONUP) &&
+        DwmDefWindowProc(hwnd, message, wparam, lparam, &result);
+    if (dwm_handled &&
+        (message != WM_NCHITTEST || result == HTMINBUTTON ||
+         result == HTMAXBUTTON || result == HTCLOSE)) {
+      return result;
+    }
+    if (message == WM_NCCALCSIZE) {
+      // DWM draws the buttons in its extended top frame. Keep the standard
+      // sides and bottom, and only inset the top to respect maximized bounds.
+      auto& rect = wparam != FALSE
+                       ? reinterpret_cast<NCCALCSIZE_PARAMS*>(lparam)->rgrc[0]
+                       : *reinterpret_cast<RECT*>(lparam);
+      const LONG top = rect.top;
+      DefWindowProc(hwnd, message, wparam, lparam);
+      rect.top = IsZoomed(hwnd)
+                     ? std::min(rect.bottom, top + TopResizeBorder(WindowDpi(hwnd)))
+                     : top;
+      return 0;
+    }
+    if (message == WM_NCHITTEST) {
+      const POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+      POINT client_point = point;
+      const RECT client = GetClientArea();
+      if (ScreenToClient(hwnd, &client_point) && PtInRect(&client, client_point)) {
+        return ClientTitlebarHit(client_point);
+      }
+      return DefWindowProc(hwnd, message, wparam, lparam);
+    }
+    if (message == WM_ERASEBKGND) {
+      // DWM draws the native buttons on the parent's extended frame. The
+      // Flutter child is clipped out just over those buttons.
+      const RECT frame = GetClientArea();
+      FillRect(reinterpret_cast<HDC>(wparam), &frame,
+               static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+      return 1;
+    }
+  }
+
   switch (message) {
     case WM_DESTROY:
       window_handle_ = nullptr;
@@ -200,7 +271,7 @@ Win32Window::MessageHandler(HWND hwnd,
 
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
-
+      RefreshIntegratedFrame();
       return 0;
     }
     case WM_SIZE: {
@@ -209,23 +280,27 @@ Win32Window::MessageHandler(HWND hwnd,
         // Size and position the child window.
         MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
                    rect.bottom - rect.top, TRUE);
+        UpdateChildCaptionClip();
       }
       return 0;
     }
 
     case WM_ACTIVATE:
-      if (child_content_ != nullptr) {
+      RefreshIntegratedFrame();
+      UpdateChildCaptionClip();
+      if (child_content_ != nullptr && LOWORD(wparam) != WA_INACTIVE) {
         SetFocus(child_content_);
       }
       return 0;
 
     case WM_SETTINGCHANGE:
+    case WM_THEMECHANGED:
     case WM_DWMCOLORIZATIONCOLORCHANGED:
       UpdateTheme(hwnd);
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  return DefWindowProc(hwnd, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {
@@ -248,16 +323,34 @@ Win32Window* Win32Window::GetThisFromHandle(HWND const window) noexcept {
 void Win32Window::SetChildContent(HWND content) {
   child_content_ = content;
   SetParent(content, window_handle_);
+  child_subclassed_ = SetWindowSubclass(
+      content, ChildWindowProc, 1, reinterpret_cast<DWORD_PTR>(this)) != FALSE;
   RECT frame = GetClientArea();
 
   MoveWindow(content, frame.left, frame.top, frame.right - frame.left,
              frame.bottom - frame.top, true);
 
-  SetFocus(child_content_);
+  if (!show_without_activation_) {
+    SetFocus(child_content_);
+  }
+}
+
+void Win32Window::DetachChildContent() {
+  if (child_content_) {
+    if (child_subclassed_) {
+      RemoveWindowSubclass(child_content_, ChildWindowProc, 1);
+    }
+    if (child_caption_clipped_) {
+      SetWindowRgn(child_content_, nullptr, FALSE);
+    }
+  }
+  child_content_ = nullptr;
+  child_subclassed_ = false;
+  child_caption_clipped_ = false;
 }
 
 RECT Win32Window::GetClientArea() {
-  RECT frame;
+  RECT frame{};
   GetClientRect(window_handle_, &frame);
   return frame;
 }
@@ -284,6 +377,193 @@ void Win32Window::SetDarkTitlebar(std::optional<bool> dark) {
   UpdateTheme(window_handle_);
 }
 
+void Win32Window::SetTitlebarColors(TitlebarColors light, TitlebarColors dark) {
+  light_titlebar_colors_ = light;
+  dark_titlebar_colors_ = dark;
+  UpdateTheme(window_handle_);
+}
+
+bool Win32Window::SetIntegratedTitlebar(bool enabled) {
+  if (enabled == integrated_titlebar_) {
+    return true;
+  }
+  if (!window_handle_) {
+    return false;
+  }
+  if (enabled) {
+    BOOL composition = FALSE;
+    if (!child_subclassed_ || FAILED(DwmIsCompositionEnabled(&composition)) ||
+        !composition) {
+      return false;
+    }
+  }
+  integrated_titlebar_ = enabled;
+  titlebar_drag_region_.reset();
+  if (!RefreshIntegratedFrame() && enabled) {
+    integrated_titlebar_ = false;
+    return false;
+  }
+  const bool changed = SetWindowPos(
+      window_handle_, nullptr, 0, 0, 0, 0,
+      SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+          SWP_NOACTIVATE | SWP_NOOWNERZORDER) != FALSE;
+  if (!changed && enabled) {
+    integrated_titlebar_ = false;
+    RefreshIntegratedFrame();
+  }
+  UpdateChildCaptionClip();
+  return changed;
+}
+
+bool Win32Window::HasIntegratedTitlebar() const {
+  return integrated_titlebar_ && window_handle_ &&
+         (GetWindowLongPtr(window_handle_, GWL_STYLE) & WS_CAPTION) ==
+             WS_CAPTION;
+}
+
+bool Win32Window::RefreshIntegratedFrame() {
+  if (!window_handle_) {
+    return false;
+  }
+  const bool extend_frame = HasIntegratedTitlebar();
+  if (!extend_frame && !dwm_frame_extended_) {
+    return true;
+  }
+
+  const UINT dpi = WindowDpi(window_handle_);
+  const MARGINS margins{
+      0, 0, extend_frame ? WindowMetric(SM_CYCAPTION, dpi) : 0, 0};
+  if (FAILED(DwmExtendFrameIntoClientArea(window_handle_, &margins))) {
+    return false;
+  }
+  dwm_frame_extended_ = extend_frame;
+  return true;
+}
+
+RECT Win32Window::CaptionClip() const {
+  RECT clip{};
+  if (!HasIntegratedTitlebar() || IsIconic(window_handle_)) {
+    return clip;
+  }
+  RECT frame{};
+  GetClientRect(window_handle_, &frame);
+  const UINT dpi = WindowDpi(window_handle_);
+  const int extended_height = WindowMetric(SM_CYCAPTION, dpi);
+  RECT buttons{};
+  if (SUCCEEDED(DwmGetWindowAttribute(window_handle_, DWMWA_CAPTION_BUTTON_BOUNDS,
+                                      &buttons, sizeof(buttons))) &&
+      buttons.right > buttons.left && buttons.bottom > buttons.top) {
+    RECT outer{};
+    POINT origin{};
+    GetWindowRect(window_handle_, &outer);
+    ClientToScreen(window_handle_, &origin);
+    OffsetRect(&buttons, outer.left - origin.x, outer.top - origin.y);
+  }
+  if (buttons.bottom <= 0 || buttons.left >= frame.right ||
+      buttons.right <= buttons.left) {
+    // DWM does not report valid bounds until the window is visible.
+    buttons.left = frame.right - MulDiv(46 * 3, dpi, USER_DEFAULT_SCREEN_DPI);
+    buttons.bottom = extended_height;
+  }
+  return {std::clamp(buttons.left, 0L, frame.right), 0, frame.right,
+          std::clamp(buttons.bottom, 0L,
+                     std::min(frame.bottom, static_cast<LONG>(extended_height)))};
+}
+
+std::optional<Win32Window::CaptionMetrics>
+Win32Window::IntegratedCaptionMetrics() {
+  if (!HasIntegratedTitlebar()) {
+    return std::nullopt;
+  }
+  const RECT clip = CaptionClip();
+  const double scale = WindowDpi(window_handle_) /
+                       static_cast<double>(USER_DEFAULT_SCREEN_DPI);
+  return CaptionMetrics{(clip.right - clip.left) / scale,
+                        (clip.bottom - clip.top) / scale};
+}
+
+void Win32Window::SetTitlebarDragRegion(std::optional<LogicalRect> region) {
+  titlebar_drag_region_ = HasIntegratedTitlebar() ? region : std::nullopt;
+}
+
+LRESULT Win32Window::ClientTitlebarHit(POINT point) const {
+  const RECT caption = CaptionClip();
+  if (PtInRect(&caption, point)) {
+    // Keep the visual DWM button bounds clickable even when DWM defers to the
+    // application hit test after maximizing or moving between displays.
+    const LONG width = caption.right - caption.left;
+    const LONG distance = caption.right - point.x - 1;
+    if (distance < width / 3) return HTCLOSE;
+    if (distance < width * 2 / 3) return HTMAXBUTTON;
+    return HTMINBUTTON;
+  }
+  const UINT dpi = WindowDpi(window_handle_);
+  if (!IsZoomed(window_handle_) && point.y < TopResizeBorder(dpi)) {
+    return HTTOP;
+  }
+  if (!titlebar_drag_region_) {
+    return HTCLIENT;
+  }
+  const auto& region = *titlebar_drag_region_;
+  const double scale = dpi / static_cast<double>(USER_DEFAULT_SCREEN_DPI);
+  const double x = point.x / scale;
+  const double y = point.y / scale;
+  return x >= region.left && x < region.left + region.width &&
+                 y >= region.top && y < region.top + region.height
+             ? HTCAPTION
+             : HTCLIENT;
+}
+
+void Win32Window::UpdateChildCaptionClip() {
+  if (!child_content_) {
+    return;
+  }
+  const RECT caption = CaptionClip();
+  if (IsRectEmpty(&caption)) {
+    if (child_caption_clipped_) {
+      SetWindowRgn(child_content_, nullptr, TRUE);
+      child_caption_clipped_ = false;
+    }
+    return;
+  }
+
+  RECT frame{};
+  GetClientRect(child_content_, &frame);
+  const HRGN content = CreateRectRgnIndirect(&frame);
+  const HRGN controls = CreateRectRgnIndirect(&caption);
+  if (content && controls &&
+      CombineRgn(content, content, controls, RGN_DIFF) != ERROR &&
+      SetWindowRgn(child_content_, content, TRUE)) {
+    child_caption_clipped_ = true;
+  } else if (content) {
+    DeleteObject(content);
+  }
+  if (controls) {
+    DeleteObject(controls);
+  }
+}
+
+LRESULT CALLBACK Win32Window::ChildWindowProc(HWND window, UINT message,
+                                             WPARAM wparam, LPARAM lparam,
+                                             UINT_PTR subclass_id,
+                                             DWORD_PTR reference) {
+  auto* owner = reinterpret_cast<Win32Window*>(reference);
+  if (message == WM_NCHITTEST && owner->HasIntegratedTitlebar()) {
+    POINT point{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+    if (ScreenToClient(owner->window_handle_, &point) &&
+        owner->ClientTitlebarHit(point) != HTCLIENT) {
+      return HTTRANSPARENT;
+    }
+  }
+  if (message == WM_NCDESTROY) {
+    RemoveWindowSubclass(window, ChildWindowProc, subclass_id);
+    owner->child_content_ = nullptr;
+    owner->child_subclassed_ = false;
+    owner->child_caption_clipped_ = false;
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
+}
+
 void Win32Window::UpdateTheme(HWND window) {
   BOOL enable_dark_mode = FALSE;
   if (dark_titlebar_.has_value()) {
@@ -297,6 +577,14 @@ void Win32Window::UpdateTheme(HWND window) {
     enable_dark_mode = light_mode == 0;
   }
 
+  HIGHCONTRASTW contrast{sizeof(contrast)};
+  const bool high_contrast =
+      SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+      (contrast.dwFlags & HCF_HIGHCONTRASTON);
+  if (high_contrast) {
+    enable_dark_mode = FALSE;
+  }
+
   if (FAILED(DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
                                    &enable_dark_mode,
                                    sizeof(enable_dark_mode)))) {
@@ -304,4 +592,14 @@ void Win32Window::UpdateTheme(HWND window) {
     DwmSetWindowAttribute(window, 19, &enable_dark_mode,
                           sizeof(enable_dark_mode));
   }
+
+  // Custom caption colors are supported on Windows 11. Older systems retain
+  // the immersive light/dark frame configured above.
+  const auto& colors = enable_dark_mode ? dark_titlebar_colors_
+                                       : light_titlebar_colors_;
+  const bool custom_colors = !high_contrast && colors.has_value();
+  const COLORREF caption = custom_colors ? colors->caption : DWMWA_COLOR_DEFAULT;
+  const COLORREF text = custom_colors ? colors->text : DWMWA_COLOR_DEFAULT;
+  DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &caption, sizeof(caption));
+  DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &text, sizeof(text));
 }

@@ -543,39 +543,46 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
-  testWidgets('locking closes the private reader and releases its document', (
-    tester,
-  ) async {
-    _setViewport(tester);
-    final privacy = await _privateSpace(tester);
-    expect(await tester.runAsync(() => privacy.unlock(_pin)), isTrue);
-    final catalog = MemoryLibraryCatalog([
-      book('private-volume', series: _privateSeries.value),
-    ]);
-    final document = _TestDocument();
-    await tester.pumpWidget(
-      ComicNotesApp(
-        privacy: privacy,
-        catalog: catalog,
-        openDocument: (_) async => document,
-      ),
-    );
-    await tester.pumpAndSettle();
-    await _openHiddenWorks(tester);
-    await tester.tap(find.byKey(const ValueKey('private')));
-    await tester.pumpAndSettle();
-    final volume = find.byKey(const ValueKey(DocumentId('private-volume')));
-    await tester.ensureVisible(volume);
-    await tester.tap(volume);
-    await tester.pumpAndSettle();
-    expect(find.byType(ComicReaderScreen), findsOneWidget);
+  testWidgets(
+    'Windows session lock closes the private reader and its document',
+    (tester) async {
+      _setViewport(tester);
+      final privacy = await _privateSpace(tester);
+      expect(await tester.runAsync(() => privacy.unlock(_pin)), isTrue);
+      final catalog = MemoryLibraryCatalog([
+        book('private-volume', series: _privateSeries.value),
+      ]);
+      final document = _TestDocument();
+      await tester.pumpWidget(
+        ComicNotesApp(
+          privacy: privacy,
+          catalog: catalog,
+          openDocument: (_) async => document,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await _openHiddenWorks(tester);
+      await tester.tap(find.byKey(const ValueKey('private')));
+      await tester.pumpAndSettle();
+      final volume = find.byKey(const ValueKey(DocumentId('private-volume')));
+      await tester.ensureVisible(volume);
+      await tester.tap(volume);
+      await tester.pumpAndSettle();
+      expect(find.byType(ComicReaderScreen), findsOneWidget);
 
-    privacy.lock();
-    await tester.pumpAndSettle();
-    expect(find.byType(ComicReaderScreen), findsNothing);
-    expect(find.byType(LibraryHome), findsOneWidget);
-    expect(document.closed, isTrue);
-  });
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'comicnotes/privacy-window',
+        const StandardMethodCodec().encodeMethodCall(const MethodCall('lock')),
+        (_) {},
+      );
+      await tester.pumpAndSettle();
+      expect(privacy.unlocked, isFalse);
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      expect(find.byType(LibraryHome), findsOneWidget);
+      expect(document.closed, isTrue);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets(
     'the phone shelves omit hidden works and data settings opens it',

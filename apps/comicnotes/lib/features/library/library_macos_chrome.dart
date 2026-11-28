@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 bool usesDesktopLibraryChrome(BuildContext context) =>
     CNTheme.usesDesktopControls(context);
 
+double mediaLibraryContentInset(double width) => width < 520 ? 18 : 32;
+
 double libraryBrowseSymbolSize(BuildContext context) =>
     CNTheme.usesTouchLayout(context)
     ? 22

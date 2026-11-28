@@ -187,7 +187,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
     final hiddenSelection = _selectedCount - rows.where(_isSelected).length;
     final title = '添加到「${widget.shelf.title}」';
     return Scaffold(
-      appBar: CNCompactWindowToolbar.available
+      appBar: CNCompactWindowToolbar.usesCompactLayout(context)
           ? CNCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: Text(title),

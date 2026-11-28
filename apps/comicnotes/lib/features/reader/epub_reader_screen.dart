@@ -502,7 +502,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
     selected: _panel == panel,
     onPressed: _busy ? null : () => _togglePanel(panel),
     size: phone ? 22 : 19,
-    compact: !phone && CNCompactWindowToolbar.available,
+    compact: !phone && CNCompactWindowToolbar.usesCompactLayout(context),
   );
 
   Widget _phoneMenu() => CNPopupMenuButton<VoidCallback>(
@@ -575,7 +575,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
               ],
       );
     }
-    final compact = CNCompactWindowToolbar.available;
+    final compact = CNCompactWindowToolbar.usesCompactLayout(context);
     final palette = CNPalette.of(context);
     final style = compact ? CNCompactWindowToolbar.buttonStyle(context) : null;
     final actions = [

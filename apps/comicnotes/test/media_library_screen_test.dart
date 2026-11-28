@@ -96,6 +96,107 @@ void _size(WidgetTester tester, Size size) {
 Finder _key(String key) => find.byKey(ValueKey(key));
 
 void main() {
+  testWidgets(
+    'Windows media search and status share a row and retain search focus on reflow',
+    (tester) async {
+      _size(tester, const Size(940, 720));
+      final series = summarizeSeries([
+        _entry('海边'),
+        _entry('海边行记', readDay: 3),
+        _entry('山间'),
+      ]);
+      final view = MediaLibraryViewState();
+      Future<void> mount(double scale) async {
+        await tester.pumpWidget(
+          _app(
+            series,
+            scale: scale,
+            platform: TargetPlatform.windows,
+            viewState: view,
+            desktopLayout: (content, actions, count) => Column(
+              children: [
+                Text('$count 部作品'),
+                actions,
+                Expanded(child: content),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final search = _key('media-search');
+      final statuses = _key('media-category-group');
+      final unread = _key('media-category-unread');
+      final editable = find.descendant(
+        of: search,
+        matching: find.byType(EditableText),
+      );
+      await mount(1);
+      final searchBounds = tester.getRect(search);
+      final statusBounds = tester.getRect(statuses);
+      expect(searchBounds.left, 32);
+      expect(searchBounds.width, 420);
+      expect(statusBounds.right, 940 - 32);
+      expect(statusBounds.left, greaterThan(searchBounds.right));
+      expect(statusBounds.center.dy, closeTo(searchBounds.center.dy, .1));
+      expect(statusBounds.height, closeTo(searchBounds.height, .1));
+      final style = tester.widget<EditableText>(editable).style;
+      final statusButton = tester.widget<TextButton>(
+        find.descendant(of: unread, matching: find.byType(TextButton)),
+      );
+      for (final textStyle in [
+        style,
+        statusButton.style!.textStyle!.resolve({})!,
+      ]) {
+        expect(textStyle.fontFamily, 'Microsoft YaHei UI');
+        expect(textStyle.fontSize, 14);
+        expect(textStyle.fontWeight, FontWeight.w400);
+      }
+
+      await tester.enterText(search, '海边');
+      await tester.pumpAndSettle();
+      final input = tester.widget<EditableText>(editable);
+      const selection = TextSelection(baseOffset: 0, extentOffset: 1);
+      input.controller.selection = selection;
+      for (final (width, scale, inset) in [
+        (580.0, 1.0, 32.0),
+        (300.0, 2.0, 18.0),
+        (940.0, 2.0, 32.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 720);
+        await mount(scale);
+        final resized = tester.widget<EditableText>(editable);
+        expect(resized.focusNode, same(input.focusNode));
+        expect(resized.focusNode.hasFocus, isTrue);
+        expect(resized.controller.selection, selection);
+        expect(resized.controller.text, '海边');
+        expect(tester.getRect(search).left, inset);
+        expect(tester.getRect(statuses).right, width - inset);
+        expect(
+          tester.getRect(statuses).top,
+          greaterThan(tester.getRect(search).bottom),
+        );
+        for (final category in MediaLibraryCategory.values) {
+          expect(
+            _key('media-category-${category.name}').hitTestable(),
+            findsOneWidget,
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
+
+      await tester.tap(unread);
+      await tester.pumpAndSettle();
+      expect(view.filter.query, '海边');
+      expect(view.filter.category, MediaLibraryCategory.unread);
+      expect(find.text('1 部作品'), findsOneWidget);
+      expect(_key('media-poster-海边'), findsOneWidget);
+      expect(_key('media-poster-海边行记'), findsNothing);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   testWidgets('scoped empty state is reserved for an empty collection', (
     tester,
   ) async {

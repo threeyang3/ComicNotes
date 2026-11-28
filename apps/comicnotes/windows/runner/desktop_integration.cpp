@@ -9,6 +9,8 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cwctype>
 #include <filesystem>
 #include <memory>
@@ -37,6 +39,26 @@ const T* Argument(const MethodCall& call, const char* key) {
   }
   const auto found = args->find(EncodableValue(key));
   return found == args->end() ? nullptr : std::get_if<T>(&found->second);
+}
+
+std::optional<COLORREF> TitlebarColor(const MethodCall& call, const char* key) {
+  const auto* value = Argument<int32_t>(call, key);
+  if (!value || *value < 0 || *value > 0xffffff) {
+    return std::nullopt;
+  }
+  return RGB(*value >> 16, *value >> 8, *value);
+}
+
+EncodableValue CaptionMetrics(FlutterWindow* window) {
+  const auto metrics = window->IntegratedCaptionMetrics();
+  if (!metrics || metrics->height == 0 || metrics->trailing_inset == 0) {
+    return EncodableValue();
+  }
+  return EncodableValue(EncodableMap{
+      {EncodableValue("trailingInset"), EncodableValue(metrics->trailing_inset)},
+      {EncodableValue("topInset"), EncodableValue(0.0)},
+      {EncodableValue("height"), EncodableValue(metrics->height)},
+  });
 }
 
 std::wstring WebProperty(IUri* uri, Uri_PROPERTY property) {
@@ -236,7 +258,11 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
       reader_window_(messenger, "comicnotes/reader-window",
                      &flutter::StandardMethodCodec::GetInstance()),
       appearance_(messenger, "comicnotes/appearance",
-                  &flutter::StandardMethodCodec::GetInstance()) {
+                  &flutter::StandardMethodCodec::GetInstance()),
+      window_chrome_(messenger, "comicnotes/window-chrome",
+                     &flutter::StandardMethodCodec::GetInstance()),
+      privacy_window_(messenger, "comicnotes/privacy-window",
+                      &flutter::StandardMethodCodec::GetInstance()) {
   platform_.SetMethodCallHandler([this](const auto& call, auto reply) {
     const auto& method = call.method_name();
     if (method == "usesCompactWindowToolbar") {
@@ -342,6 +368,20 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
     ReportFullscreen(enter);
   });
   appearance_.SetMethodCallHandler([this](const auto& call, auto reply) {
+    if (call.method_name() == "setTitlebarColors") {
+      const auto light_caption = TitlebarColor(call, "lightCaption");
+      const auto light_text = TitlebarColor(call, "lightText");
+      const auto dark_caption = TitlebarColor(call, "darkCaption");
+      const auto dark_text = TitlebarColor(call, "darkText");
+      if (!light_caption || !light_text || !dark_caption || !dark_text) {
+        reply->Error("invalid_colors", "标题栏颜色无效。");
+        return;
+      }
+      window_->SetTitlebarColors({*light_caption, *light_text},
+                                 {*dark_caption, *dark_text});
+      reply->Success();
+      return;
+    }
     if (call.method_name() != "setTheme") {
       reply->NotImplemented();
       return;
@@ -356,11 +396,47 @@ DesktopIntegration::DesktopIntegration(FlutterWindow* window,
                                 : std::make_optional(*theme == "dark"));
     reply->Success();
   });
+  window_chrome_.SetMethodCallHandler([this](const auto& call, auto reply) {
+    if (call.method_name() == "setIntegratedTitlebar") {
+      const auto* enabled = Argument<bool>(call, "enabled");
+      if (!enabled) {
+        reply->Error("invalid_titlebar_state", "窗口标题栏状态无效。");
+        return;
+      }
+      if (!window_->SetIntegratedTitlebar(*enabled)) {
+        reply->Success();
+        return;
+      }
+      reported_caption_metrics_ = CaptionMetrics(window_);
+      reply->Success(reported_caption_metrics_);
+      return;
+    }
+    if (call.method_name() == "updateDragRegion") {
+      const auto* left = Argument<double>(call, "left");
+      const auto* top = Argument<double>(call, "top");
+      const auto* width = Argument<double>(call, "width");
+      const auto* height = Argument<double>(call, "height");
+      if (!left || !top || !width || !height || !std::isfinite(*left) ||
+          !std::isfinite(*top) || !std::isfinite(*width) ||
+          !std::isfinite(*height) || *width < 0 || *height < 0) {
+        reply->Error("invalid_drag_region", "窗口拖动区域无效。");
+        return;
+      }
+      window_->SetTitlebarDragRegion(
+          *width == 0 || *height == 0
+              ? std::nullopt
+              : std::make_optional(Win32Window::LogicalRect{
+                    *left, *top, *width, *height}));
+      reply->Success();
+      return;
+    }
+    reply->NotImplemented();
+  });
 }
 
 DesktopIntegration::~DesktopIntegration() {
   for (auto* channel : {&platform_, &files_, &links_, &clipboard_, &reader_share_,
-                        &reader_window_, &appearance_}) {
+                        &reader_window_, &appearance_, &window_chrome_}) {
     channel->SetMethodCallHandler(nullptr);
   }
 }
@@ -398,6 +474,20 @@ void DesktopIntegration::AcceptArguments(
 void DesktopIntegration::ReportFullscreen(bool fullscreen) {
   reader_window_.InvokeMethod(
       "fullscreenChanged", std::make_unique<EncodableValue>(fullscreen));
+}
+
+void DesktopIntegration::ReportCaptionMetrics() {
+  const auto metrics = CaptionMetrics(window_);
+  if (metrics.IsNull() || metrics == reported_caption_metrics_) {
+    return;
+  }
+  reported_caption_metrics_ = metrics;
+  window_chrome_.InvokeMethod("metricsChanged",
+                             std::make_unique<EncodableValue>(metrics));
+}
+
+void DesktopIntegration::LockPrivacySpace() {
+  privacy_window_.InvokeMethod("lock", nullptr);
 }
 
 }  // namespace manjian

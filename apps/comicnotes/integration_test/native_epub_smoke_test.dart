@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
+import 'support/windows_platform_semantics.dart';
+
 const _first = 'OPS/first.xhtml';
 const _second = 'OPS/second.xhtml';
 const _image = 'OPS/illustration.webp';
@@ -89,7 +91,9 @@ Future<File> _writeBook(Directory workspace) async {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  stabilizeWindowsPlatformSemantics(
+    IntegrationTestWidgetsFlutterBinding.ensureInitialized(),
+  );
   testWidgets('native EPUB ZIP layout, reflow and CFI resume', (tester) async {
     final workspace = await Directory.systemTemp.createTemp(
       'manjian-epub-native.',

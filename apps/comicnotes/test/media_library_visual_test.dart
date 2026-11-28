@@ -527,8 +527,9 @@ void main() {
     testWidgets(
       '$label desktop toolbar stays usable at 480px with large text',
       (tester) async {
+        final windows = defaultTargetPlatform == TargetPlatform.windows;
         final nativeControls = CNCompactWindowToolbar.available;
-        CNCompactWindowToolbar.available = true;
+        CNCompactWindowToolbar.available = !windows;
         addTearDown(() => CNCompactWindowToolbar.available = nativeControls);
         final fixture = await _mount(tester, theme);
         await _tap(tester, librarySectionManagement);
@@ -541,7 +542,11 @@ void main() {
           tester.getCenter(search).dx,
           greaterThan(tester.getRect(browse).right),
         );
-        await _capture(tester, fixture.boundary, 'all-books-$label.png');
+        await _capture(
+          tester,
+          fixture.boundary,
+          'all-books-$label${windows ? '-windows' : ''}.png',
+        );
 
         tester.view.physicalSize = const Size(480, 820);
         tester.platformDispatcher.textScaleFactorTestValue = 2;
@@ -562,7 +567,10 @@ void main() {
         expect(tester.widget<Text>(title).data, '搜索');
         expect(tester.takeException(), isNull);
       },
-      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }),
     );
 
     testWidgets(
@@ -764,31 +772,8 @@ void main() {
             tester,
             find.byKey(const ValueKey('media-poster-preview-0')),
           );
-          await tester.runAsync(() async {
-            for (var attempt = 0; attempt < 100; attempt++) {
-              await Future<void>.delayed(const Duration(milliseconds: 5));
-              await tester.pump();
-              if (tester
-                      .widget<SeriesReadingBackdrop>(
-                        find.byType(SeriesReadingBackdrop),
-                      )
-                      .backgroundSelection
-                      ?.uri !=
-                  null) {
-                return;
-              }
-            }
-          });
+          await _settleBackground(tester, fixture.backgroundUri!);
           await _settleCovers(tester);
-          expect(
-            tester
-                .widget<SeriesReadingBackdrop>(
-                  find.byType(SeriesReadingBackdrop),
-                )
-                .backgroundSelection
-                ?.uri,
-            fixture.backgroundUri,
-          );
         }
 
         await openSeries();
@@ -1109,6 +1094,7 @@ void main() {
     testWidgets(
       '$label workspace keeps all four pages reachable and within the window',
       (tester) async {
+        final windows = defaultTargetPlatform == TargetPlatform.windows;
         final fixture = await _mount(tester, theme);
         await tapLibraryDestination(tester, '媒体库');
         await tester.pumpAndSettle();
@@ -1143,9 +1129,16 @@ void main() {
             findsOneWidget,
           );
         }
-        await _captureWorkspacePages(tester, fixture, label);
+        await _captureWorkspacePages(
+          tester,
+          fixture,
+          windows ? '$label-windows' : label,
+        );
       },
-      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+      variant: const TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }),
     );
   }
 
@@ -1170,6 +1163,7 @@ void main() {
           tester,
           find.byKey(const ValueKey('media-poster-preview-0')),
         );
+        await _settleBackground(tester, fixture.backgroundUri!);
         await _settleCovers(tester);
 
         final workspace = find.byType(SeriesWorkspaceShell);
@@ -1820,6 +1814,19 @@ Future<void> _captureWorkspacePages(
     fixture.catalog.entries.map((entry) => entry.document.id),
     originalDocuments,
   );
+}
+
+Future<void> _settleBackground(WidgetTester tester, Uri expected) async {
+  final backdrop = find.byType(SeriesReadingBackdrop);
+  Uri? selection() =>
+      tester.widget<SeriesReadingBackdrop>(backdrop).backgroundSelection?.uri;
+  await tester.runAsync(() async {
+    for (var attempt = 0; attempt < 100 && selection() != expected; attempt++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      await tester.pump();
+    }
+  });
+  expect(selection(), expected);
 }
 
 Future<void> _settleCovers(WidgetTester tester, {int minimumCovers = 5}) async {

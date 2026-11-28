@@ -12,8 +12,11 @@ namespace comicnotes_editorial {
 
 class EditorialPlugin : public flutter::Plugin {
  public:
-  explicit EditorialPlugin(flutter::PluginRegistrarWindows* registrar)
-      : tools_(registrar), pdf_(registrar->messenger()), epub_(registrar) {}
+  EditorialPlugin(flutter::PluginRegistrarWindows* registrar,
+                  FlutterDesktopMessengerRef native_messenger)
+      : tools_(registrar, native_messenger),
+        pdf_(registrar->messenger(), native_messenger),
+        epub_(registrar, native_messenger) {}
 
  private:
   EditorialService tools_;
@@ -27,6 +30,8 @@ void ComicNotesEditorialPluginCApiRegisterWithRegistrar(
     FlutterDesktopPluginRegistrarRef native_registrar) {
   auto* registrar = flutter::PluginRegistrarManager::GetInstance()
       ->GetRegistrar<flutter::PluginRegistrarWindows>(native_registrar);
-  registrar->AddPlugin(
-      std::make_unique<comicnotes_editorial::EditorialPlugin>(registrar));
+  // The engine clears its messenger before destroying registered plugins.
+  // Retain the native reference so services can check availability on teardown.
+  registrar->AddPlugin(std::make_unique<comicnotes_editorial::EditorialPlugin>(
+      registrar, FlutterDesktopPluginRegistrarGetMessenger(native_registrar)));
 }

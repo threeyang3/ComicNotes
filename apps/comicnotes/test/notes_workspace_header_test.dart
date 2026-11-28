@@ -57,7 +57,16 @@ void main() {
       _viewport(tester);
       final repaint = GlobalKey();
       await _mount(tester, repaint: repaint);
-      for (final width in [1320.0, 760.0, 600.0, 520.0, 500.0, 360.0, 320.0]) {
+      for (final width in [
+        1320.0,
+        800.0,
+        760.0,
+        600.0,
+        520.0,
+        500.0,
+        360.0,
+        320.0,
+      ]) {
         tester.view.physicalSize = Size(width, 900);
         await tester.pumpAndSettle();
         final title = tester.getRect(find.byKey(_title));
@@ -76,12 +85,23 @@ void main() {
           lessThan(28),
           reason: '$width: title stays at the top',
         );
-        expect(title.bottom, lessThan(search.top));
         expect(count.center.dy, closeTo(title.center.dy, 1));
         expect(count.left, greaterThan(title.right));
-        expect(search.left, closeTo(title.left, .1));
         expect(search.width, greaterThanOrEqualTo(width >= 512 ? 180 : 280));
         expect(actions.right, lessThanOrEqualTo(width - 16));
+        if (width >= 800) {
+          final saved = tester.getRect(find.byTooltip('已保存视图'));
+          expect(search.left, greaterThan(count.right));
+          expect(saved.left, greaterThan(search.right));
+          expect(actions.left, greaterThan(saved.right));
+          for (final control in [title, count, saved, actions]) {
+            expect(control.center.dy, closeTo(search.center.dy, 1));
+          }
+          expect(header.height, lessThan(72));
+        } else {
+          expect(title.bottom, lessThan(search.top));
+          expect(search.left, closeTo(title.left, .1));
+        }
         if (width >= 512) {
           expect(actions.center.dy, closeTo(search.center.dy, .1));
           expect(search.right, lessThan(actions.left));
@@ -132,6 +152,19 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('wide macOS keeps separate title and search rows', (
+    tester,
+  ) async {
+    _viewport(tester);
+    await _mount(tester, platform: TargetPlatform.macOS);
+    final title = tester.getRect(find.byKey(_title));
+    final saved = tester.getRect(find.byTooltip('已保存视图'));
+    final search = tester.getRect(find.byKey(_search));
+    expect(title.center.dy, closeTo(saved.center.dy, 1));
+    expect(title.bottom, lessThan(search.top));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('wide filter rail can be closed and reopened', (tester) async {
     _viewport(tester);
@@ -189,7 +222,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(saved.views.single.filter.text, '雨后');
 
-    tester.view.physicalSize = const Size(760, 900);
+    tester.view.physicalSize = const Size(900, 900);
     await tester.pumpAndSettle();
     expect(find.text(viewName), findsOneWidget);
     expect(
@@ -226,7 +259,7 @@ void main() {
   testWidgets(
     'search keeps focus and text selection across the header breakpoint',
     (tester) async {
-      _viewport(tester, width: 760);
+      _viewport(tester, width: 1000);
       await _mount(tester);
       await tester.enterText(find.byKey(_search), '雨后');
       await tester.pump(const Duration(milliseconds: 220));
@@ -238,7 +271,7 @@ void main() {
       final input = tester.widget<EditableText>(editable);
       const selection = TextSelection(baseOffset: 0, extentOffset: 1);
       input.controller.selection = selection;
-      for (final width in [600.0, 320.0, 760.0]) {
+      for (final width in [760.0, 600.0, 320.0, 1000.0]) {
         tester.view.physicalSize = Size(width, 900);
         await tester.pumpAndSettle();
         final reflowed = tester.widget<EditableText>(editable);
@@ -273,6 +306,15 @@ void main() {
     expect(find.byTooltip('导出笔记').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
     await _capture(tester, repaint, 'dark-320-large-text');
+    tester.view.physicalSize = const Size(1000, 900);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(_title)).bottom,
+      lessThan(tester.getRect(find.byKey(_search)).top),
+    );
+    expect(find.byTooltip('已保存视图').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('导出笔记').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }
@@ -290,6 +332,7 @@ Future<void> _mount(
   bool dark = false,
   double scale = 1,
   GlobalKey? repaint,
+  TargetPlatform platform = TargetPlatform.windows,
 }) async {
   final entry = LibraryEntry(
     series: Series(id: const SeriesId('series'), title: '画面的余韵'),
@@ -323,7 +366,7 @@ Future<void> _mount(
   await tester.pumpWidget(
     MaterialApp(
       theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
-        platform: TargetPlatform.windows,
+        platform: platform,
       ),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(

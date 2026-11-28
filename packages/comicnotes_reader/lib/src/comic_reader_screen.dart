@@ -5310,7 +5310,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       toolbar = CNCompactWindowToolbar(
         onBack: _closeReader,
         reserveWindowButtons: CNCompactWindowToolbar.available,
-        title: heading,
+        title: _isWindows
+            ? MediaQuery.withClampedTextScaling(
+                maxScaleFactor: 1.15,
+                child: titleWithSubtitle,
+              )
+            : heading,
         actions: actions,
         foregroundColor: palette.textPrimary,
         // Paged reading reserves its live material for the scrubber.
@@ -5373,7 +5378,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _reportReadingPause();
     _scheduleControlsHide();
     final current = widget.document.pageAt(_page);
-    final compactToolbar = CNCompactWindowToolbar.available || _isWindows;
+    final compactToolbar = CNCompactWindowToolbar.usesCompactLayout(context);
     final phone = _usesPhoneControls;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
