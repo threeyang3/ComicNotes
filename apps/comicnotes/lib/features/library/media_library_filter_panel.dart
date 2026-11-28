@@ -24,6 +24,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     required this.onToggleExpanded,
     this.showInlineControls = true,
     this.showWantedCategory = true,
+    this.windowsWorkspace = false,
   });
 
   final MediaLibraryIndex index;
@@ -32,7 +33,8 @@ class MediaLibraryFilterPanel extends StatelessWidget {
   final bool expanded,
       preferPersonalRating,
       showInlineControls,
-      showWantedCategory;
+      showWantedCategory,
+      windowsWorkspace;
   final ValueChanged<MediaLibraryFilter> onChanged;
   final VoidCallback onToggleExpanded;
 
@@ -41,15 +43,21 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     final palette = CNPalette.of(context);
     final touch = CNTheme.usesTouchLayout(context);
     final controlHeight = touch ? 44.0 : 38.0;
-    final height =
-        controlHeight + MediaQuery.textScalerOf(context).scale(13) - 13;
+    final fontSize = windowsWorkspace ? 14.0 : 13.0;
+    final scaledFontSize = MediaQuery.textScalerOf(context).scale(fontSize);
+    final height = controlHeight + scaledFontSize - fontSize;
+    final searchStyle = windowsWorkspace
+        ? CNTheme.withWindowsWorkspaceFont(
+            const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+          )
+        : const TextStyle(fontSize: 13);
     final filterCount = filter.conditionCount;
     final searchField = TextField(
       key: const ValueKey('media-search'),
       controller: search,
       maxLength: 256,
       onChanged: (value) => onChanged(filter.copyWith(query: value)),
-      style: const TextStyle(fontSize: 13),
+      style: searchStyle,
       decoration:
           cnSearchDecoration(
             context,
@@ -64,6 +72,9 @@ class MediaLibraryFilterPanel extends StatelessWidget {
           ).copyWith(
             counterText: '',
             constraints: BoxConstraints(minHeight: height),
+            hintStyle: windowsWorkspace
+                ? searchStyle.copyWith(color: palette.textSecondary)
+                : null,
           ),
     );
     final sort = MediaLibrarySortMenu(
@@ -101,67 +112,100 @@ class MediaLibraryFilterPanel extends StatelessWidget {
         ),
       ),
     );
+    final categories = Container(
+      key: const ValueKey('media-category-group'),
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: palette.sidebar,
+        borderRadius: CNRadius.control,
+      ),
+      child: Wrap(
+        alignment: windowsWorkspace ? WrapAlignment.end : WrapAlignment.start,
+        spacing: 2,
+        runSpacing: 2,
+        children: [
+          for (final category in MediaLibraryCategory.values)
+            if (showWantedCategory || category != MediaLibraryCategory.wanted)
+              _MediaOption(
+                key: ValueKey('media-category-${category.name}'),
+                label: category.label,
+                selected: filter.category == category,
+                prominent: true,
+                windowsStatusHeight: windowsWorkspace ? height - 6 : null,
+                onPressed: () => onChanged(filter.copyWith(category: category)),
+              ),
+        ],
+      ),
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 8,
       children: [
-        if (!showInlineControls)
-          searchField
-        else
+        if (windowsWorkspace)
           LayoutBuilder(
             builder: (context, constraints) {
-              final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
-              if (constraints.maxWidth >= 360 * scale) {
-                return Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(child: searchField),
-                    sort,
-                    facets,
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 4,
+              final inline =
+                  constraints.maxWidth >= 680 && scaledFontSize <= 18;
+              // The same Flex keeps the search field mounted as the row stacks.
+              return Flex(
+                direction: inline ? Axis.horizontal : Axis.vertical,
+                mainAxisAlignment: inline
+                    ? MainAxisAlignment.spaceBetween
+                    : MainAxisAlignment.start,
+                crossAxisAlignment: inline
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.end,
+                spacing: inline ? 16 : 8,
                 children: [
-                  searchField,
-                  Wrap(
-                    spacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [sort, facets],
+                  Flexible(
+                    flex: inline ? 1 : 0,
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      widthFactor: inline ? 1 : null,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 420),
+                        child: searchField,
+                      ),
+                    ),
                   ),
+                  categories,
                 ],
               );
             },
-          ),
-        Align(
-          alignment: AlignmentDirectional.centerStart,
-          child: Container(
-            padding: const EdgeInsets.all(3),
-            decoration: BoxDecoration(
-              color: palette.sidebar,
-              borderRadius: CNRadius.control,
-            ),
-            child: Wrap(
-              spacing: 2,
-              runSpacing: 2,
-              children: [
-                for (final category in MediaLibraryCategory.values)
-                  if (showWantedCategory ||
-                      category != MediaLibraryCategory.wanted)
-                    _MediaOption(
-                      key: ValueKey('media-category-${category.name}'),
-                      label: category.label,
-                      selected: filter.category == category,
-                      prominent: true,
-                      onPressed: () =>
-                          onChanged(filter.copyWith(category: category)),
+          )
+        else ...[
+          if (!showInlineControls)
+            searchField
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
+                if (constraints.maxWidth >= 360 * scale) {
+                  return Row(
+                    spacing: 8,
+                    children: [
+                      Expanded(child: searchField),
+                      sort,
+                      facets,
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 4,
+                  children: [
+                    searchField,
+                    Wrap(
+                      spacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [sort, facets],
                     ),
-              ],
+                  ],
+                );
+              },
             ),
-          ),
-        ),
+          Align(alignment: AlignmentDirectional.centerStart, child: categories),
+        ],
         if (showInlineControls && expanded)
           MediaLibraryFacets(
             index: index,
@@ -596,9 +640,11 @@ class _MediaOption extends StatelessWidget {
     required this.selected,
     required this.onPressed,
     this.prominent = false,
+    this.windowsStatusHeight,
   });
   final String label;
   final bool selected, prominent;
+  final double? windowsStatusHeight;
   final VoidCallback onPressed;
 
   @override
@@ -619,16 +665,24 @@ class _MediaOption extends StatelessWidget {
               horizontal: prominent ? 12 : 9,
               vertical: 6,
             ),
-            minimumSize: Size(36, CNTheme.usesTouchLayout(context) ? 44 : 30),
+            minimumSize: Size(
+              36,
+              windowsStatusHeight ??
+                  (CNTheme.usesTouchLayout(context) ? 44 : 30),
+            ),
             visualDensity: VisualDensity.standard,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: const RoundedRectangleBorder(borderRadius: CNRadius.control),
-            textStyle: CNTheme.withSystemFont(
-              TextStyle(
-                fontSize: prominent ? 14 : 12,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              ),
-            ),
+            textStyle: windowsStatusHeight == null
+                ? CNTheme.withSystemFont(
+                    TextStyle(
+                      fontSize: prominent ? 14 : 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  )
+                : CNTheme.withWindowsWorkspaceFont(
+                    const TextStyle(fontSize: 14, fontWeight: FontWeight.w400),
+                  ),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 180),

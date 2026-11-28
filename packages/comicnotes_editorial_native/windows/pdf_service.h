@@ -2,6 +2,7 @@
 #define COMICNOTES_EDITORIAL_PDF_SERVICE_H_
 
 #include <flutter/binary_messenger.h>
+#include <flutter_messenger.h>
 
 #include <memory>
 
@@ -9,7 +10,8 @@ namespace comicnotes_editorial {
 
 class PdfService {
  public:
-  explicit PdfService(flutter::BinaryMessenger* messenger);
+  PdfService(flutter::BinaryMessenger* messenger,
+             FlutterDesktopMessengerRef native_messenger);
   ~PdfService();
 
  private:

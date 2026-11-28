@@ -1,6 +1,8 @@
 #include <flutter/dart_project.h>
 #include <windows.h>
 
+#include <algorithm>
+
 #include "flutter_window.h"
 #include "utils.h"
 #include "windows_launch.h"
@@ -9,6 +11,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t* command_line, _In_ int show_command) {
   const auto arguments = GetCommandLineArguments();
   auto launch_arguments = manjian::SelectLaunchArguments(arguments);
+  const bool show_without_activation =
+      !manjian::TestRoot().empty() ||
+      std::find(arguments.begin(), arguments.end(), "--no-activate") !=
+          arguments.end();
   manjian::SingleInstance instance_guard;
   switch (instance_guard.Enter(launch_arguments)) {
     case manjian::SingleInstance::Action::kForwarded:
@@ -29,7 +35,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   flutter::DartProject project(L"data");
   project.set_dart_entrypoint_arguments(arguments);
 
-  FlutterWindow window(project, std::move(launch_arguments));
+  FlutterWindow window(project, std::move(launch_arguments),
+                       show_without_activation);
   const Win32Window::Size size(1360, 860);
   if (!window.Create(L"漫笺", size)) {
     window.Destroy();

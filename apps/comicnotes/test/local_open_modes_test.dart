@@ -1,7 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
@@ -193,13 +196,37 @@ Future<_Fixture> _mount(
   });
   addTearDown(() => messenger.setMockMethodCallHandler(_channel, null));
   addTearDown(() async {
+    final documents = tester
+        .widgetList<ComicReaderScreen>(
+          find.byType(ComicReaderScreen, skipOffstage: false),
+        )
+        .map((reader) => reader.document)
+        .toSet();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+    var closed = false;
+    final cleanup = Future.wait(fixture.opened).then((opened) async {
+      documents.addAll(opened);
+      for (final document in documents) {
+        await document.close();
+      }
+    });
+    unawaited(
+      cleanup.then<void>(
+        (_) => closed = true,
+        onError: (_) {
+          closed = true;
+        },
+      ),
+    );
+    await _waitFor(tester, () => closed);
+    await cleanup;
   });
   await tester.pumpWidget(
     ComicNotesApp(
       catalog: fixture.catalog,
       documentsDirectory: fixture.managed.path,
+      openDocument: fixture.open,
       readerPreferences: fixture.preferences,
       androidTablet: androidSelection,
     ),
@@ -225,6 +252,19 @@ class _Fixture {
     ..setDefaults(const ReaderPreferences(doublePage: false));
   final released = <String>[];
   final copies = <String>[];
+  final opened = <Future<CbzDocument>>[];
+
+  Future<CbzDocument> open(DocumentId id) {
+    final entry = catalog.browseDocument(id)!;
+    final document = CbzDocument.open(
+      entry.replica!.location,
+      id: id,
+      pageMap: entry.documentPages,
+      expectedFingerprint: entry.document.fingerprint,
+    );
+    opened.add(document);
+    return document;
+  }
 
   Map<String, Object> selection(File file, String lease) => {
     'paths': [file.path],

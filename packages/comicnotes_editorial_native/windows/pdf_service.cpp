@@ -254,8 +254,10 @@ Bytes Render(const PdfDocument& document, uint32_t index) {
 }  // namespace
 
 struct PdfService::State {
-  explicit State(flutter::BinaryMessenger* messenger)
-      : channel(messenger, "comicnotes/pdf",
+  State(flutter::BinaryMessenger* messenger,
+        FlutterDesktopMessengerRef native_messenger)
+      : native_messenger(native_messenger),
+        channel(messenger, "comicnotes/pdf",
                 &flutter::StandardMethodCodec::GetInstance()) {
     channel.SetMethodCallHandler([this](const Call& call,
                                          std::unique_ptr<Reply> result) {
@@ -264,7 +266,9 @@ struct PdfService::State {
   }
 
   ~State() {
-    channel.SetMethodCallHandler(nullptr);
+    if (FlutterDesktopMessengerIsAvailable(native_messenger)) {
+      channel.SetMethodCallHandler(nullptr);
+    }
     for (const auto& [handle, lane] : lanes) Stop(lane);
     {
       const std::lock_guard lock(mutex);
@@ -435,6 +439,7 @@ struct PdfService::State {
     winrt::uninit_apartment();
   }
 
+  FlutterDesktopMessengerRef native_messenger;
   Channel channel;
   UiDispatcher dispatcher;
   uint64_t next_handle = 0;
@@ -447,8 +452,9 @@ struct PdfService::State {
   std::thread worker;
 };
 
-PdfService::PdfService(flutter::BinaryMessenger* messenger)
-    : state_(std::make_unique<State>(messenger)) {}
+PdfService::PdfService(flutter::BinaryMessenger* messenger,
+                       FlutterDesktopMessengerRef native_messenger)
+    : state_(std::make_unique<State>(messenger, native_messenger)) {}
 PdfService::~PdfService() = default;
 
 }  // namespace comicnotes_editorial

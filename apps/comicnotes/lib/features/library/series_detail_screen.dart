@@ -431,7 +431,7 @@ class SeriesDetailScreen extends StatelessWidget {
       if (context.mounted) command?.run?.call();
     }
 
-    final compactToolbar = CNCompactWindowToolbar.available;
+    final compactToolbar = CNCompactWindowToolbar.usesCompactLayout(context);
     final mac = usesDesktopLibraryChrome(context);
     final iPad = CNTheme.usesTouchLayout(context);
     final iPadWorkspace = iPad && cinematic && !phone;

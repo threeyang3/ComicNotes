@@ -283,15 +283,18 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final desktopLayout = widget.desktopLayout;
+    final windowsWorkspace =
+        desktopLayout != null &&
+        !widget.phone &&
+        !CNTheme.usesTouchLayout(context) &&
+        Theme.of(context).platform == TargetPlatform.windows;
     final content = ColoredBox(
       color: CNWindowGlassScope.color(context, palette.canvas),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final inset = widget.phone
               ? 20.0
-              : constraints.maxWidth < 520
-              ? 18.0
-              : 32.0;
+              : mediaLibraryContentInset(constraints.maxWidth);
           final bottomInset = widget.phone
               ? MediaQuery.paddingOf(context).bottom
               : 0.0;
@@ -351,6 +354,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           preferPersonalRating: _preferPersonal,
                           showInlineControls: desktopLayout == null,
                           showWantedCategory: widget.showWantedCategory,
+                          windowsWorkspace: windowsWorkspace,
                           onChanged: _change,
                           onToggleExpanded: () =>
                               setState(() => _expanded = !expanded),

@@ -2,6 +2,7 @@ import 'native_glass.dart';
 import 'system_symbol.dart';
 import 'tokens.dart';
 import 'package:flutter/cupertino.dart' show CupertinoIcons;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart';
@@ -451,7 +452,7 @@ class CNCompactWindowToolbar extends StatelessWidget
     required this.actions,
     this.title,
     this.foregroundColor,
-    this.reserveWindowButtons = true,
+    this.reserveWindowButtons,
     this.glassActions = true,
     this.glassActionsEnabled = true,
     this.liveGlassActions = true,
@@ -459,6 +460,13 @@ class CNCompactWindowToolbar extends StatelessWidget
 
   static bool available = false;
   static const height = 44.0;
+
+  static bool _usesWindowsLayout(BuildContext context) =>
+      !kIsWeb && Theme.of(context).platform == TargetPlatform.windows;
+
+  /// Windows draws its caption buttons outside the Flutter surface.
+  static bool usesCompactLayout(BuildContext context) =>
+      available || _usesWindowsLayout(context);
 
   static Future<void> initialize() async {
     try {
@@ -502,7 +510,7 @@ class CNCompactWindowToolbar extends StatelessWidget
   final List<Widget> actions;
   final Widget? title;
   final Color? foregroundColor;
-  final bool reserveWindowButtons;
+  final bool? reserveWindowButtons;
   final bool glassActions;
   final bool glassActionsEnabled;
   final bool liveGlassActions;
@@ -512,6 +520,8 @@ class CNCompactWindowToolbar extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
+    final reserveSpace =
+        reserveWindowButtons ?? (available || !_usesWindowsLayout(context));
     final tooltip = MaterialLocalizations.of(context).backButtonTooltip;
     final back = IconButton(
       tooltip: tooltip,
@@ -531,7 +541,7 @@ class CNCompactWindowToolbar extends StatelessWidget
         elevation: 0,
         scrolledUnderElevation: 0,
         toolbarHeight: 36,
-        leadingWidth: reserveWindowButtons ? 95 : 30,
+        leadingWidth: reserveSpace ? 95 : 30,
         leading: Align(alignment: AlignmentDirectional.centerEnd, child: back),
         title: title,
         centerTitle: true,

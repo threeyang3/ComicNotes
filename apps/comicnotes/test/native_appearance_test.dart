@@ -4,7 +4,7 @@ import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/settings/native_appearance.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
-    show CNLiquidGlassScope, CNNativeGlass;
+    show CNLiquidGlassScope, CNNativeGlass, CNPalette, CNSkin;
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -94,6 +94,48 @@ void main() {
       expect(calls, ['dark', 'light', 'system']);
       expect(tester.takeException(), isNull);
     },
+  );
+
+  testWidgets(
+    'Windows updates native caption colors when the library skin changes',
+    (tester) async {
+      final titlebarUpdates = <Object?>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setTitlebarColors') {
+          titlebarUpdates.add(call.arguments);
+        }
+        return null;
+      });
+      final preferences = AppPreferencesStore();
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          appPreferences: preferences,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(titlebarUpdates, hasLength(1));
+
+      preferences.setSkin(CNSkin.paper);
+      await tester.pumpAndSettle();
+      final light = CNPalette.forSkin(CNSkin.paper, dark: false);
+      final dark = CNPalette.forSkin(CNSkin.paper, dark: true);
+      int rgb(Color color) => color.toARGB32() & 0xFFFFFF;
+      expect(titlebarUpdates, hasLength(2));
+      expect(titlebarUpdates.last, {
+        'lightCaption': rgb(light.canvas),
+        'lightText': rgb(light.textPrimary),
+        'darkCaption': rgb(dark.canvas),
+        'darkText': rgb(dark.textPrimary),
+      });
+
+      preferences.setTheme(ThemeMode.dark);
+      await tester.pumpAndSettle();
+      expect(titlebarUpdates, hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   testWidgets(

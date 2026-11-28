@@ -2,6 +2,7 @@ import '../../app/local_error_log.dart';
 import '../../app/third_party_licenses.dart';
 import 'adaptive_library_navigation.dart';
 import 'library_window_toolbar.dart';
+import 'windows_library_window_chrome.dart';
 import 'phone_library_navigation.dart';
 import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
@@ -211,6 +212,7 @@ class LibraryScreen extends StatefulWidget {
     this.agentResourceLinks,
     this.privacy,
     this.buildSeriesRelatedLinks,
+    this.windowsLibraryChrome,
     this.iPhone = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
@@ -248,6 +250,7 @@ class LibraryScreen extends StatefulWidget {
   final DownloadQueue? downloadQueue;
   final RemotePreparationController? preparations;
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
+  final WindowsLibraryWindowChrome? windowsLibraryChrome;
   final bool iPhone;
 
   @override
@@ -1624,7 +1627,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final privacy = widget.privacy!;
     const title = Text(_privateSpaceSection);
     final compactToolbar =
-        CNCompactWindowToolbar.available && !CNTheme.usesTouchLayout(context);
+        CNCompactWindowToolbar.usesCompactLayout(context) &&
+        !CNTheme.usesTouchLayout(context);
     final actions = [
       privacySpaceLockButton(context, onLock: privacy.lock),
       const SizedBox(width: CNSpace.xs),
@@ -1689,9 +1693,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_filter == _privateSpaceSection && widget.privacy?.unlocked == true) {
-      return _buildPrivacySpace();
-    }
+    final privateSpace =
+        _filter == _privateSpaceSection && widget.privacy?.unlocked == true;
+    final chrome = widget.windowsLibraryChrome;
+    chrome?.setWorkspaceEnabled(!privateSpace);
+    if (privateSpace) return _buildPrivacySpace();
+    if (chrome == null) return _buildWorkspace(context);
+    return ValueListenableBuilder(
+      valueListenable: chrome.metrics,
+      builder: (context, metrics, _) =>
+          _buildWorkspace(context, windowsTitlebar: metrics),
+    );
+  }
+
+  Widget _buildWorkspace(
+    BuildContext context, {
+    WindowsLibraryTitlebarMetrics? windowsTitlebar,
+  }) {
+    final windowsChrome = windowsTitlebar != null;
     // Each destination derives only the catalog data it displays in this build.
     late final allEntries = _catalog.browseEntries.where(_publicEntry).toList();
     late final visibleEntries = _visibleLibraryEntries(allEntries);
@@ -2265,10 +2284,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
         binding: importFiles,
     };
 
-    Widget buildShell({
-      Widget? mediaContent,
-      Widget? mediaActions,
-      int? mediaCount,
+    Widget buildShellFrame({
+      required Widget? mediaContent,
+      required String? countLabel,
+      required Widget? actions,
+      required Widget? trailing,
     }) => CallbackShortcuts(
       bindings: {
         ...applicationShortcuts,
@@ -2326,11 +2346,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : LibraryWindowToolbar(
                   title: pageTitle,
                   quietDestinations: _filter == '主页',
-                  countLabel: mediaCount != null
-                      ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
-                      : browsePage
-                      ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
-                      : null,
+                  countLabel: countLabel,
+                  windowsTitlebar: windowsTitlebar,
+                  onWindowsDragRegionChanged:
+                      widget.windowsLibraryChrome?.updateDragRegion,
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
                   onImport: importFiles,
@@ -2339,48 +2358,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onImportFolder: importFolder,
                   onAdd: addPublication,
                   onSources: openSources,
-                  onSearch: showsMedia || search != null ? null : _openSearch,
+                  onSearch: windowsChrome || (!showsMedia && search == null)
+                      ? _openSearch
+                      : null,
                   search: search,
                   unitAction: unitAction,
                   destinations: destinations,
-                  actions:
-                      mediaActions ??
-                      (_filter == '阅读统计'
-                          ? ReadingStatisticsHelpButton(
-                              style: LibraryWindowToolbar.buttonStyle(context),
-                            )
-                          : classicActions),
-                  trailing: _kindleJob == null
-                      ? null
-                      : ListenableBuilder(
-                          listenable: _kindleJob!,
-                          builder: (context, _) {
-                            final job = _kindleJob!;
-                            return IconButton(
-                              tooltip: 'Kindle · ${job.status}',
-                              style: CNCompactWindowToolbar.buttonStyle(
-                                context,
-                              ),
-                              onPressed: () => _showKindleJob(context, job),
-                              icon: Badge(
-                                isLabelVisible:
-                                    job.stage == KindleSendStage.failed ||
-                                    job.stage == KindleSendStage.sent,
-                                child: job.running
-                                    ? const SizedBox.square(
-                                        dimension: 15,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 1.6,
-                                        ),
-                                      )
-                                    : const Icon(
-                                        CupertinoIcons.paperplane,
-                                        size: 17,
-                                      ),
-                              ),
-                            );
-                          },
-                        ),
+                  actions: actions,
+                  trailing: trailing,
                 ),
           body: _LibraryOpeningRow(
             includeStatusBarInset: touch,
@@ -2403,6 +2388,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   builder: (width, iconsOnly) => LibrarySidebar(
                     width: width,
                     iconsOnly: iconsOnly,
+                    windowsWorkspace: windowsChrome,
+                    showSources: openSources != null,
                     selected: _filter,
                     onSelected: _selectSection,
                     showArtbookSection:
@@ -2441,7 +2428,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     },
                   ),
                 ),
-              Expanded(
+              _LibraryWorkspacePane(
+                heading: windowsChrome && (_filter != '笔记' || trailing != null)
+                    ? WindowsLibraryPageHeading(
+                        key: const ValueKey('library-page-header'),
+                        title: _filter == '笔记' ? null : pageTitle,
+                        countLabel: countLabel,
+                        actions: actions,
+                        trailing: trailing,
+                        search: search,
+                        unitAction: unitAction,
+                        alignWithMediaContent: mediaContent != null,
+                      )
+                    : null,
                 child: _filter == '设置'
                     ? SettingsPage(
                         phone: phone,
@@ -2603,7 +2602,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     ? NotesGallery(
                         privacy: widget.privacy,
                         phone: phone,
-                        showHeading: touch,
+                        showHeading: touch || windowsChrome,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? _openVocabulary
                             : null,
@@ -2787,6 +2786,57 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ),
       ),
     );
+
+    Widget buildShell({
+      Widget? mediaContent,
+      Widget? mediaActions,
+      int? mediaCount,
+    }) {
+      final countLabel = mediaCount != null
+          ? '$mediaCount ${_singleBooks ? '本' : '部作品'}'
+          : browsePage
+          ? (_singleBooks ? '$browseCount 本' : '$browseCount 个系列')
+          : null;
+      final actions =
+          mediaActions ??
+          (_filter == '阅读统计'
+              ? ReadingStatisticsHelpButton(
+                  style: LibraryWindowToolbar.buttonStyle(context),
+                )
+              : classicActions);
+      final trailing = _kindleJob == null
+          ? null
+          : ListenableBuilder(
+              listenable: _kindleJob!,
+              builder: (context, _) {
+                final job = _kindleJob!;
+                return IconButton(
+                  tooltip: 'Kindle · ${job.status}',
+                  style: CNCompactWindowToolbar.buttonStyle(context),
+                  onPressed: () => _showKindleJob(context, job),
+                  icon: Badge(
+                    isLabelVisible:
+                        job.stage == KindleSendStage.failed ||
+                        job.stage == KindleSendStage.sent,
+                    child: job.running
+                        ? const SizedBox.square(
+                            dimension: 15,
+                            child: CircularProgressIndicator(strokeWidth: 1.6),
+                          )
+                        : const Icon(CupertinoIcons.paperplane, size: 17),
+                  ),
+                );
+              },
+            );
+
+      return buildShellFrame(
+        mediaContent: mediaContent,
+        countLabel: countLabel,
+        actions: actions,
+        trailing: trailing,
+      );
+    }
+
     if (!touch && showsMedia) {
       return buildMediaLibrary(
         desktopLayout: (content, actions, count) => buildShell(
@@ -6068,6 +6118,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
 DateTime _addedAt(SeriesSummary summary) => summary.documents
     .map((entry) => entry.document.createdAt)
     .reduce((a, b) => a.isAfter(b) ? a : b);
+
+class _LibraryWorkspacePane extends StatelessWidget {
+  const _LibraryWorkspacePane({required this.child, this.heading});
+
+  final Widget child;
+  final Widget? heading;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: heading == null
+        ? child
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              heading!,
+              Expanded(child: child),
+            ],
+          ),
+  );
+}
 
 class _LibraryOpeningRow extends StatelessWidget {
   const _LibraryOpeningRow({

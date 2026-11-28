@@ -253,7 +253,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
           TextButton(onPressed: model.cancel, child: const Text('取消扫描')),
       ];
       return Scaffold(
-        appBar: CNCompactWindowToolbar.available
+        appBar: CNCompactWindowToolbar.usesCompactLayout(context)
             ? CNCompactWindowToolbar(
                 onBack: () => Navigator.maybePop(context),
                 title: const Text(

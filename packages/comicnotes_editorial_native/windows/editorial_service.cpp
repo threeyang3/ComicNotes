@@ -209,8 +209,11 @@ std::string InstallationId(const std::string& name_space) {
 
 }  // namespace
 
-EditorialService::EditorialService(flutter::PluginRegistrarWindows* registrar)
-    : channel_(registrar->messenger(), "comicnotes/editorial",
+EditorialService::EditorialService(
+    flutter::PluginRegistrarWindows* registrar,
+    FlutterDesktopMessengerRef native_messenger)
+    : native_messenger_(native_messenger),
+      channel_(registrar->messenger(), "comicnotes/editorial",
                &flutter::StandardMethodCodec::GetInstance()) {
   channel_.SetMethodCallHandler([this](const auto& call, auto result) {
     Handle(call, std::move(result));
@@ -218,7 +221,9 @@ EditorialService::EditorialService(flutter::PluginRegistrarWindows* registrar)
 }
 
 EditorialService::~EditorialService() {
-  channel_.SetMethodCallHandler(nullptr);
+  if (FlutterDesktopMessengerIsAvailable(native_messenger_)) {
+    channel_.SetMethodCallHandler(nullptr);
+  }
   cancelled_ = true;
   if (worker_.joinable()) worker_.join();
 }

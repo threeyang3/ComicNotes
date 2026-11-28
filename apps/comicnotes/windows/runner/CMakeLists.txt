@@ -39,7 +39,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE
-  bcrypt crypt32 dwmapi ole32 oleaut32 shell32 urlmon uuid windowscodecs
+  bcrypt comctl32 crypt32 dwmapi ole32 oleaut32 shell32 urlmon uuid windowscodecs wtsapi32
 )
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

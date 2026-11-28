@@ -530,6 +530,18 @@ abstract final class CNTheme {
     fontFamilyFallback: _fontFallback,
   );
 
+  /// Use the Windows UI face for Chinese labels in the desktop workspace.
+  static TextStyle withWindowsWorkspaceFont(TextStyle style) => _windows
+      ? style.copyWith(
+          fontFamily: 'Microsoft YaHei UI',
+          fontFamilyFallback: const [
+            'Microsoft YaHei',
+            'Segoe UI',
+            'Yu Gothic UI',
+          ],
+        )
+      : style;
+
   /// Shared desktop controls, independent of AppKit or Liquid Glass.
   static bool usesDesktopControls(BuildContext context) =>
       !kIsWeb &&

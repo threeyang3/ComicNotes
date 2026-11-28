@@ -103,6 +103,8 @@ class CNSidebarItem extends StatelessWidget {
     this.badge,
     this.trailing,
     this.compact = false,
+    this.labelStyle,
+    this.selectionColor,
   });
   final IconData icon;
   final String? symbol;
@@ -112,10 +114,13 @@ class CNSidebarItem extends StatelessWidget {
   final String? badge;
   final Widget? trailing;
   final bool compact;
+  final TextStyle? labelStyle;
+  final Color? selectionColor;
 
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final selection = selectionColor ?? palette.selected;
     final touch = CNTheme.usesTouchLayout(context);
     void select() {
       if (touch) {
@@ -143,7 +148,7 @@ class CNSidebarItem extends StatelessWidget {
           message: label,
           excludeFromSemantics: true,
           child: Material(
-            color: selected ? palette.selected : Colors.transparent,
+            color: selected ? selection : Colors.transparent,
             borderRadius: CNRadius.item,
             child: Semantics(
               button: true,
@@ -177,7 +182,7 @@ class CNSidebarItem extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Material(
-        color: selected ? palette.selected : Colors.transparent,
+        color: selected ? selection : Colors.transparent,
         borderRadius: CNRadius.item,
         child: ListTile(
           dense: !touch,
@@ -189,7 +194,7 @@ class CNSidebarItem extends StatelessWidget {
               ? VisualDensity.standard
               : const VisualDensity(vertical: -2),
           selected: selected,
-          selectedTileColor: palette.selected,
+          selectedTileColor: selection,
           hoverColor: palette.hover,
           shape: const RoundedRectangleBorder(borderRadius: CNRadius.item),
           leading: icon,
@@ -197,11 +202,13 @@ class CNSidebarItem extends StatelessWidget {
             label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: selected
-                ? Theme.of(
-                    context,
-                  ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w600)
-                : Theme.of(context).textTheme.bodyMedium!,
+            style:
+                labelStyle ??
+                (selected
+                    ? Theme.of(context).textTheme.bodyLarge!.copyWith(
+                        fontWeight: FontWeight.w600,
+                      )
+                    : Theme.of(context).textTheme.bodyMedium!),
           ),
           trailing:
               trailing ??

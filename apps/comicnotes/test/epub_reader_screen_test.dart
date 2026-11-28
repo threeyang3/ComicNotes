@@ -19,6 +19,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -848,51 +849,66 @@ void main() {
     expect(tester.takeException(), same(document.failure));
   });
 
-  testWidgets('narrow reader keeps its mounted surface while panels change', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(420, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final document = _TextDocument();
-    late NativeEpubView surface;
-    var mounts = 0;
-    var disposals = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: SizedBox(
-          width: 420,
-          child: EpubReaderScreen(
-            document: document,
-            title: '测试小说',
-            surfaceBuilder: (view) {
-              surface = view;
-              return _MountedSurface(
-                onMount: () => mounts++,
-                onDispose: () => disposals++,
-              );
-            },
+  testWidgets(
+    'narrow reader keeps its mounted surface while panels change',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final document = _TextDocument();
+      late NativeEpubView surface;
+      var mounts = 0;
+      var disposals = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            width: 420,
+            child: EpubReaderScreen(
+              document: document,
+              title: '测试小说',
+              surfaceBuilder: (view) {
+                surface = view;
+                return _MountedSurface(
+                  onMount: () => mounts++,
+                  onDispose: () => disposals++,
+                );
+              },
+            ),
           ),
         ),
-      ),
-    );
-    surface.onReady!();
-    await tester.pump();
-    await tester.tap(find.byTooltip('目录'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('文字与排版'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('关闭文字与排版'));
-    await tester.pumpAndSettle();
-    expect(mounts, 1);
-    expect(disposals, 0);
-    expect(document.resourceReads, isEmpty);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump();
-    expect(disposals, 1);
-  });
+      );
+      surface.onReady!();
+      await tester.pump();
+      final windows = defaultTargetPlatform == TargetPlatform.windows;
+      final compactToolbar = find.byType(CNCompactWindowToolbar);
+      expect(compactToolbar, windows ? findsOneWidget : findsNothing);
+      if (windows) {
+        final appBar = find.descendant(
+          of: compactToolbar,
+          matching: find.byType(AppBar),
+        );
+        expect(tester.widget<AppBar>(appBar).leadingWidth, 30);
+      }
+      await tester.tap(find.byTooltip('目录'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('文字与排版'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭文字与排版'));
+      await tester.pumpAndSettle();
+      expect(mounts, 1);
+      expect(disposals, 0);
+      expect(document.resourceReads, isEmpty);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(disposals, 1);
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.windows,
+    }),
+  );
 
   testWidgets('temporary text EPUB can turn pages without saving a resume', (
     tester,

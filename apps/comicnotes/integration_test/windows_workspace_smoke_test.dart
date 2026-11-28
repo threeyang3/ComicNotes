@@ -10,6 +10,7 @@ import 'package:comicnotes/features/sync/portable_file_folder.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -23,9 +24,12 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../test/fixtures/library_navigation.dart';
+import 'support/windows_platform_semantics.dart';
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  stabilizeWindowsPlatformSemantics(
+    IntegrationTestWidgetsFlutterBinding.ensureInitialized(),
+  );
 
   testWidgets('Windows opens a Unicode CBZ through the desktop file inbox', (
     tester,
@@ -57,38 +61,87 @@ void main() {
       dependencies.readingStatistics.dispose();
       dependencies.personalReviews.dispose();
       dependencies.contentSearch?.dispose();
+      dependencies.privacy.dispose();
+      dependencies.appPreferences.dispose();
+      dependencies.readerPreferences.dispose();
       (dependencies.catalog as SqliteLibraryCatalog).close();
     }
 
     addTearDown(closeWorkspace);
+    dependencies.readerPreferences.setDefaults(
+      const ReaderPreferences(doublePage: false),
+    );
     final files = await Directory(p.join(root.path, '原文件')).create();
     final comic = await _comic(p.join(files.path, '月光花园 第01卷.cbz'));
 
     await tester.pumpWidget(buildComicNotesWorkspace(dependencies));
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('library-window-toolbar')),
-      findsOneWidget,
+    final toolbar = find.byKey(const ValueKey('library-window-toolbar'));
+    final dragRegion = find.descendant(
+      of: toolbar,
+      matching: find.byKey(const ValueKey('library-window-drag-region')),
     );
+    await _until(tester, () => dragRegion.evaluate().isNotEmpty);
+    expect(toolbar, findsOneWidget);
+    expect(dragRegion, findsOneWidget);
+    final globalControls = find.descendant(
+      of: toolbar,
+      matching: find.byKey(const ValueKey('library-global-titlebar-controls')),
+    );
+    expect(
+      find.descendant(of: globalControls, matching: find.byType(IconButton)),
+      findsNWidgets(3),
+    );
+    for (final destination in ['媒体库', '题材标签', '阅读统计', '网盘来源']) {
+      expect(libraryDestination(destination), findsNothing);
+      expect(librarySidebarItem(destination), findsOneWidget);
+    }
     expect(
       find.byKey(const ValueKey('library-native-window-controls-space')),
       findsNothing,
     );
 
-    final launched = await Process.start(Platform.resolvedExecutable, [
-      comic.path,
-    ]);
-    var exited = false;
-    final exitCode = launched.exitCode.then((value) {
-      exited = true;
-      return value;
-    });
-    addTearDown(() {
-      if (!exited) launched.kill();
-    });
     final reader = find.byType(ComicReaderScreen);
-    await _until(tester, () => exited && reader.evaluate().isNotEmpty);
-    expect(await exitCode, 0);
+    Future<void> openFromDesktop(String mode) async {
+      final launched = await Process.start(Platform.resolvedExecutable, [
+        comic.path,
+      ]);
+      var exited = false;
+      final exitCode = launched.exitCode.then((value) {
+        exited = true;
+        return value;
+      });
+      addTearDown(() async {
+        if (!exited) launched.kill();
+        await exitCode;
+      });
+      final option = find.descendant(
+        of: find.byKey(const ValueKey('local-open-mode')),
+        matching: find.text(mode),
+      );
+      await _until(
+        tester,
+        () => exited && option.hitTestable().evaluate().isNotEmpty,
+      );
+      expect(await exitCode, 0);
+      await tester.tap(option);
+      await _until(tester, () => reader.evaluate().isNotEmpty);
+    }
+
+    Future<void> leaveReader() async {
+      final back = find.byTooltip('Back').hitTestable();
+      await _until(tester, () => back.evaluate().isNotEmpty);
+      await tester.tap(back);
+      await _until(tester, () => reader.evaluate().isEmpty);
+      await tester.pumpAndSettle();
+    }
+
+    await openFromDesktop('仅打开阅读');
+    await leaveReader();
+    expect(dependencies.catalog.browseEntries, isEmpty);
+    expect(dependencies.readerPreferences.lastReadDocumentId, isNull);
+
+    await openFromDesktop('加入书库并阅读');
     final book = dependencies.catalog.browseEntries.single;
     expect(book.document.pageCount, 3);
     expect(book.originLocations, contains(comic.path));
@@ -98,16 +151,37 @@ void main() {
 
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('reader-cancel-opening')), findsNothing);
-    await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
-    await _until(
-      tester,
-      () =>
-          dependencies.catalog
-              .browseDocument(book.document.id)
-              ?.progress
-              ?.pageIndex ==
-          1,
+    int? savedPage() => dependencies.catalog
+        .browseDocument(book.document.id)
+        ?.progress
+        ?.pageIndex;
+    await _until(tester, () => savedPage() == 0);
+    final readerFocus = tester
+        .widget<Focus>(
+          find.descendant(
+            of: reader,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Focus &&
+                  widget.focusNode?.debugLabel == 'comic-reader',
+            ),
+          ),
+        )
+        .focusNode!;
+    await tester.pump();
+    if (!readerFocus.hasPrimaryFocus) {
+      // The background runner can keep Flutter focus on the library shell.
+      readerFocus.requestFocus();
+      await tester.pump();
+    }
+    expect(FocusManager.instance.primaryFocus, same(readerFocus));
+    final handled = await tester.sendKeyEvent(LogicalKeyboardKey.pageDown);
+    expect(
+      handled,
+      isTrue,
+      reason: 'Reader focus: ${FocusManager.instance.primaryFocus?.debugLabel}',
     );
+    await _until(tester, () => savedPage() == 1);
     await tester.tap(find.byTooltip('添加笔记'));
     await tester.pumpAndSettle();
     final bookmark = find.text('页面书签').first;
@@ -141,12 +215,62 @@ void main() {
     );
     expect(tester.takeException(), isNull);
 
+    final picture = find.byTooltip('画面');
+    final picturePanel = find.byKey(const ValueKey('reader-picture-panel'));
+    final enhancement = find.byKey(const ValueKey('reader-line-enhancement'));
+    Set<ReaderLineEnhancement> selectedEnhancement() => tester
+        .widget<CNSegmentedButton<ReaderLineEnhancement>>(enhancement)
+        .selected;
+    Future<void> openPicturePanel() async {
+      await tester.pumpAndSettle();
+      await tester.tap(picture);
+      await tester.pumpAndSettle();
+      expect(picturePanel, findsOneWidget);
+      await tester.ensureVisible(enhancement);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> closePicturePanel() async {
+      await tester.tap(
+        find.descendant(of: picturePanel, matching: find.text('完成')),
+      );
+      await tester.pumpAndSettle();
+      expect(picturePanel, findsNothing);
+    }
+
+    await openPicturePanel();
+    expect(selectedEnhancement(), {ReaderLineEnhancement.off});
+    await tester.tap(
+      find.descendant(
+        of: enhancement,
+        matching: find.text(ReaderLineEnhancement.strong.label),
+      ),
+    );
     await tester.pumpAndSettle();
-    final back = find.byTooltip('Back').hitTestable();
-    await _until(tester, () => back.evaluate().isNotEmpty);
-    await tester.tap(back);
-    await _until(tester, () => reader.evaluate().isEmpty);
+    expect(selectedEnhancement(), {ReaderLineEnhancement.strong});
+    await closePicturePanel();
+
+    await leaveReader();
+    await tapLibraryDestination(tester, '主页');
     await tester.pumpAndSettle();
+    final resume = find.byKey(
+      ValueKey('home-reading-open:${book.series.id.value}'),
+    );
+    final resumeShelf = find.byKey(const ValueKey('home-shelf-reading'));
+    expect(find.descendant(of: resumeShelf, matching: resume), findsOneWidget);
+    final activity = find.byKey(const ValueKey('home-activity-summary'));
+    expect(
+      find.descendant(of: activity, matching: find.text(noteTitle)),
+      findsOneWidget,
+    );
+    await tester.tap(resume.hitTestable());
+    await _until(tester, () => reader.evaluate().isNotEmpty);
+    expect(tester.widget<ComicReaderScreen>(reader).initialPage, 1);
+    await openPicturePanel();
+    expect(selectedEnhancement(), {ReaderLineEnhancement.strong});
+    await closePicturePanel();
+    await leaveReader();
+
     final sidebar = find.byType(LibrarySidebar);
     for (final (section, heading) in const [
       ('主页', '主页'),
@@ -167,17 +291,49 @@ void main() {
         _expectWindowsFont(
           tester,
           find.descendant(of: sidebar, matching: find.text(section)),
+          workspace: true,
         );
       }
       await tapLibraryDestination(tester, section);
       await tester.pumpAndSettle();
-      final title = find.byKey(const ValueKey('library-window-title'));
+      expect(find.byKey(const ValueKey('library-window-title')), findsNothing);
+      final title = find.byKey(
+        ValueKey(
+          section == '笔记' ? 'notes-workspace-title' : 'library-page-title',
+        ),
+      );
       expect(tester.widget<Text>(title).data, heading);
-      _expectWindowsFont(tester, title);
+      _expectWindowsFont(tester, title, workspace: section != '笔记');
       if (heading == '文件') {
         _expectWindowsFont(tester, find.text(section));
       }
       if (section == '笔记') {
+        final header = find.byKey(const ValueKey('notes-workspace-header'));
+        final titleRect = tester.getRect(title);
+        final count = tester.getRect(
+          find.byKey(const ValueKey('notes-workspace-count')),
+        );
+        final search = tester.getRect(
+          find.byKey(const ValueKey('note-search')),
+        );
+        final savedViews = tester.getRect(find.byTooltip('已保存视图'));
+        final actions = tester.getRect(
+          find.byKey(const ValueKey('notes-workspace-actions')),
+        );
+        expect(find.text(heading), findsOneWidget);
+        expect(titleRect.left, greaterThan(tester.getRect(sidebar).right));
+        expect(
+          titleRect.top,
+          greaterThanOrEqualTo(tester.getRect(toolbar).bottom),
+        );
+        expect(find.descendant(of: header, matching: title), findsOneWidget);
+        for (final item in [titleRect, count, savedViews, actions]) {
+          expect(item.center.dy, closeTo(search.center.dy, 1));
+        }
+        expect(count.left, greaterThan(titleRect.right));
+        expect(search.left, greaterThan(count.right));
+        expect(savedViews.left, greaterThan(search.right));
+        expect(actions.left, greaterThan(savedViews.right));
         _expectWindowsFont(tester, find.text(noteTitle).first);
       }
       expect(tester.takeException(), isNull, reason: section);
@@ -303,17 +459,21 @@ Future<File> _comic(String path) async {
   return File(path).writeAsBytes(ZipEncoder().encode(archive));
 }
 
-void _expectWindowsFont(WidgetTester tester, Finder text) {
+void _expectWindowsFont(
+  WidgetTester tester,
+  Finder text, {
+  bool workspace = false,
+}) {
   final richText = find.descendant(of: text, matching: find.byType(RichText));
   final style = tester.widget<RichText>(richText).text.style;
   expect(
     style?.fontFamily,
-    'Segoe UI',
+    workspace ? 'Microsoft YaHei UI' : 'Segoe UI',
     reason: text.describeMatch(Plurality.one),
   );
   expect(
     style?.fontFamilyFallback?.first,
-    'Microsoft YaHei UI',
+    workspace ? 'Microsoft YaHei' : 'Microsoft YaHei UI',
     reason: text.describeMatch(Plurality.one),
   );
 }

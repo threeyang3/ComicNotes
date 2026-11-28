@@ -3327,12 +3327,50 @@ class NotesGalleryState extends State<NotesGallery> {
     // The combined iPad buttons need more room alongside the notes search.
     final inlineActions = width >= (buildTools == null ? 512 : 720);
     final wideFilters = width >= 800;
+    final inlineWindowsHeading =
+        width >= 800 &&
+        widget.showHeading &&
+        !widget.phone &&
+        buildTools == null &&
+        Theme.of(context).platform == TargetPlatform.windows &&
+        MediaQuery.textScalerOf(context).scale(18) <= 22.5;
     final style = widget.phone
         ? LibraryPageTools.buttonStyle(context)
         : buildTools == null
         ? CNCompactWindowToolbar.buttonStyle(context)
         : LibraryPageTools.buttonStyle(context);
     final actions = _workspaceActions(wideFilters: wideFilters, style: style);
+    final heading = [
+      if (widget.showHeading || _trash)
+        Semantics(
+          header: true,
+          child: Text(
+            _trash
+                ? '笔记回收站'
+                : widget.phone
+                ? '笔记'
+                : '笔记工作区',
+            key: const ValueKey('notes-workspace-title'),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleLarge!.copyWith(
+              fontSize: widget.phone ? 34 : 18,
+              height: 1.25,
+              letterSpacing: 0,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      Text(
+        '$_total 则笔记',
+        key: const ValueKey('notes-workspace-count'),
+        semanticsLabel: _hasSearchFilters ? '筛选结果，共 $_total 则笔记' : null,
+        style: TextStyle(
+          fontSize: 12,
+          color: CNPalette.of(context).textSecondary,
+        ),
+      ),
+    ];
     const actionsKey = ValueKey('notes-workspace-actions');
     final controls = widget.phone
         ? CNGlassCapsule(
@@ -3366,84 +3404,62 @@ class NotesGalleryState extends State<NotesGallery> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    if (widget.showHeading || _trash)
-                      Semantics(
-                        header: true,
-                        child: Text(
-                          _trash
-                              ? '笔记回收站'
-                              : widget.phone
-                              ? '笔记'
-                              : '笔记工作区',
-                          key: const ValueKey('notes-workspace-title'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleLarge!
-                              .copyWith(
-                                fontSize: widget.phone ? 34 : 18,
-                                height: 1.25,
-                                letterSpacing: 0,
-                                fontWeight: FontWeight.w700,
-                              ),
-                        ),
-                      ),
-                    Text(
-                      '$_total 则笔记',
-                      key: const ValueKey('notes-workspace-count'),
-                      semanticsLabel: _hasSearchFilters
-                          ? '筛选结果，共 $_total 则笔记'
-                          : null,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: CNPalette.of(context).textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!_trash && buildTools == null) ...[
-                const SizedBox(width: 8),
-                if (widget.phone)
-                  CNGlassCapsule(
-                    child: _savedViewMenu(compact: true, style: style),
-                  )
-                else
-                  _savedViewMenu(compact: width < 480),
-              ],
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (inlineActions)
+          if (inlineWindowsHeading)
             Row(
+              spacing: 12,
               children: [
+                ...heading,
                 Expanded(child: _workspaceSearch()),
-                const SizedBox(width: 12),
+                if (!_trash) _savedViewMenu(),
                 controls,
               ],
             )
           else ...[
-            _workspaceSearch(),
-            const SizedBox(height: 8),
-            // Keep toolbar actions reachable. Horizontal scrolling is
-            // only needed when a window is narrower than the toolbar itself.
-            if (buildTools == null)
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: controls,
+            Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: heading,
+                  ),
+                ),
+                if (!_trash && buildTools == null) ...[
+                  const SizedBox(width: 8),
+                  if (widget.phone)
+                    CNGlassCapsule(
+                      child: _savedViewMenu(compact: true, style: style),
+                    )
+                  else
+                    _savedViewMenu(compact: width < 480),
+                ],
+              ],
+            ),
+            const SizedBox(height: 10),
+            if (inlineActions)
+              Row(
+                children: [
+                  Expanded(child: _workspaceSearch()),
+                  const SizedBox(width: 12),
+                  controls,
+                ],
               )
-            else
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: controls,
-              ),
+            else ...[
+              _workspaceSearch(),
+              const SizedBox(height: 8),
+              // Scroll only when the window is narrower than the actions.
+              if (buildTools == null)
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: controls,
+                )
+              else
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: controls,
+                ),
+            ],
           ],
           if (_viewRange.scope != _Scope.all)
             Padding(

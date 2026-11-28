@@ -34,6 +34,34 @@ void main() {
     );
   });
 
+  testWidgets(
+    'Windows comic toolbar shows temporary reading without a caption inset',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(4),
+            title: '本地漫画',
+            subtitle: '临时阅读',
+          ),
+        ),
+      );
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      final toolbar = find.byType(CNCompactWindowToolbar);
+      final appBar = find.descendant(
+        of: toolbar,
+        matching: find.byType(AppBar),
+      );
+      expect(tester.widget<AppBar>(appBar).leadingWidth, 30);
+      expect(find.text('本地漫画'), findsOneWidget);
+      expect(find.text('临时阅读'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
   for (final platform in [TargetPlatform.macOS, TargetPlatform.iOS]) {
     testWidgets(
       'reader canvas keeps one passive glass backdrop on $platform',

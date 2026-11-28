@@ -20,7 +20,7 @@ class Win32Window {
         : width(width), height(height) {}
   };
 
-  Win32Window();
+  explicit Win32Window(bool show_without_activation);
   virtual ~Win32Window();
 
   // Creates a scaled window centered in the primary display's working area.
@@ -46,7 +46,29 @@ class Win32Window {
   // Return a RECT representing the bounds of the current client area.
   RECT GetClientArea();
 
+  struct TitlebarColors {
+    COLORREF caption;
+    COLORREF text;
+  };
+
   void SetDarkTitlebar(std::optional<bool> dark);
+  void SetTitlebarColors(TitlebarColors light, TitlebarColors dark);
+
+  struct CaptionMetrics {
+    double trailing_inset;
+    double height;
+  };
+
+  struct LogicalRect {
+    double left;
+    double top;
+    double width;
+    double height;
+  };
+
+  bool SetIntegratedTitlebar(bool enabled);
+  std::optional<CaptionMetrics> IntegratedCaptionMetrics();
+  void SetTitlebarDragRegion(std::optional<LogicalRect> region);
 
  protected:
   // Processes and route salient window messages for mouse handling,
@@ -63,6 +85,12 @@ class Win32Window {
 
   // Called when Destroy is called.
   virtual void OnDestroy();
+
+  // Refresh after the overlapped window style changes, for example when going
+  // fullscreen and returning to the prior window placement.
+  bool RefreshIntegratedFrame();
+  void DetachChildContent();
+  bool ShowsWithoutActivation() const { return show_without_activation_; }
 
  private:
   friend class WindowClassRegistrar;
@@ -83,8 +111,25 @@ class Win32Window {
   // Update the window frame's theme to match the system theme.
   void UpdateTheme(HWND window);
 
+  bool HasIntegratedTitlebar() const;
+  RECT CaptionClip() const;
+  LRESULT ClientTitlebarHit(POINT point) const;
+  void UpdateChildCaptionClip();
+  static LRESULT CALLBACK ChildWindowProc(HWND window, UINT message,
+                                          WPARAM wparam, LPARAM lparam,
+                                          UINT_PTR subclass_id,
+                                          DWORD_PTR reference);
+
   bool quit_on_close_ = false;
+  const bool show_without_activation_;
   std::optional<bool> dark_titlebar_;
+  std::optional<TitlebarColors> light_titlebar_colors_;
+  std::optional<TitlebarColors> dark_titlebar_colors_;
+  bool integrated_titlebar_ = false;
+  bool dwm_frame_extended_ = false;
+  bool child_subclassed_ = false;
+  bool child_caption_clipped_ = false;
+  std::optional<LogicalRect> titlebar_drag_region_;
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;

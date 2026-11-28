@@ -1,8 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
 import 'adaptive_library_navigation.dart';
 import 'library_macos_chrome.dart';
+import 'windows_library_window_chrome.dart';
 
 /// Inserts the iPad shell actions into a page's own functional toolbar.
 typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
@@ -507,6 +510,8 @@ class LibraryWindowToolbar extends StatelessWidget
     this.destinations,
     this.quietDestinations = false,
     this.importTooltip = '导入漫画',
+    this.windowsTitlebar,
+    this.onWindowsDragRegionChanged,
   });
   final String title;
   final String? countLabel;
@@ -519,13 +524,20 @@ class LibraryWindowToolbar extends StatelessWidget
   final LibraryToolbarDestinations? destinations;
   final bool quietDestinations;
   final String importTooltip;
+  final WindowsLibraryTitlebarMetrics? windowsTitlebar;
+  final ValueChanged<Rect>? onWindowsDragRegionChanged;
 
   static const _buttonSize = Size.square(28);
   static const _unitActionGap = 8.0;
 
+  double get _windowsRowHeight => math.max(36.0, windowsTitlebar?.height ?? 0);
+
   @override
-  Size get preferredSize =>
-      const Size.fromHeight(CNCompactWindowToolbar.height);
+  Size get preferredSize => Size.fromHeight(
+    windowsTitlebar != null
+        ? windowsTitlebar!.topInset + _windowsRowHeight
+        : CNCompactWindowToolbar.height,
+  );
 
   static ButtonStyle buttonStyle(BuildContext context, {bool active = false}) {
     return usesDesktopLibraryChrome(context)
@@ -594,6 +606,79 @@ class LibraryWindowToolbar extends StatelessWidget
               size: 19,
             ),
           );
+    final sidebarAction = _sidebarButton(
+      compact: false,
+      collapsed: collapsed,
+      onPressed: onToggleSidebar,
+      style: style,
+      iconSize: 19,
+    );
+    final importAction = _importMenu(
+      tooltip: importTooltip,
+      onImport: onImport,
+      onOpenLocal: onOpenLocal,
+      onImportFolder: onImportFolder,
+      onAdd: onAdd,
+      onSources: onSources,
+      style: style,
+      iconSize: 19,
+      position: mac ? PopupMenuPosition.under : null,
+    );
+    final leadingControls = actionGroup(
+      Padding(
+        padding: const EdgeInsets.all(2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [sidebarAction, importAction],
+        ),
+      ),
+      liveGlass: true,
+    );
+    if (windowsTitlebar case final metrics?) {
+      return Padding(
+        key: const ValueKey('library-window-toolbar'),
+        padding: EdgeInsets.only(top: metrics.topInset),
+        child: SizedBox(
+          height: _windowsRowHeight,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final captionWidth = math.min(
+                metrics.trailingInset,
+                constraints.maxWidth,
+              );
+              final available = constraints.maxWidth - captionWidth;
+              final gap = math.min(12.0, available / 3);
+              return Row(
+                textDirection: TextDirection.ltr,
+                children: [
+                  SizedBox(width: gap),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(0.0, available - 2 * gap),
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        key: const ValueKey('library-global-titlebar-controls'),
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 4,
+                        children: [sidebarAction, importAction, ?searchAction],
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: _WindowsLibraryDragRegion(
+                      onRegionChanged: onWindowsDragRegionChanged,
+                    ),
+                  ),
+                  SizedBox(width: captionWidth),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+    }
     Widget rightControls(Widget? inlineUnit) => Row(
       key: const ValueKey('library-window-actions'),
       mainAxisSize: MainAxisSize.min,
@@ -648,35 +733,7 @@ class LibraryWindowToolbar extends StatelessWidget
                     key: ValueKey('library-native-window-controls-space'),
                     width: 65,
                   ),
-                actionGroup(
-                  Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _sidebarButton(
-                          compact: false,
-                          collapsed: collapsed,
-                          onPressed: onToggleSidebar,
-                          style: style,
-                          iconSize: 19,
-                        ),
-                        _importMenu(
-                          tooltip: importTooltip,
-                          onImport: onImport,
-                          onOpenLocal: onOpenLocal,
-                          onImportFolder: onImportFolder,
-                          onAdd: onAdd,
-                          onSources: onSources,
-                          style: style,
-                          iconSize: 19,
-                          position: mac ? PopupMenuPosition.under : null,
-                        ),
-                      ],
-                    ),
-                  ),
-                  liveGlass: true,
-                ),
+                leadingControls,
                 const SizedBox(width: 12),
                 Expanded(
                   child: MediaQuery.withClampedTextScaling(
@@ -756,10 +813,133 @@ class LibraryWindowToolbar extends StatelessWidget
   }
 }
 
+class _WindowsLibraryDragRegion extends StatelessWidget {
+  const _WindowsLibraryDragRegion({required this.onRegionChanged});
+
+  final ValueChanged<Rect>? onRegionChanged;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, _) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        final box = context.findRenderObject() as RenderBox?;
+        if (box == null || !box.hasSize) return;
+        onRegionChanged?.call(box.localToGlobal(Offset.zero) & box.size);
+      });
+      return const SizedBox.expand(key: ValueKey('library-window-drag-region'));
+    },
+  );
+}
+
+/// The current destination title, search field and page actions below Windows chrome.
+class WindowsLibraryPageHeading extends StatelessWidget {
+  const WindowsLibraryPageHeading({
+    super.key,
+    this.title,
+    this.countLabel,
+    this.actions,
+    this.trailing,
+    this.search,
+    this.unitAction,
+    this.alignWithMediaContent = false,
+  });
+
+  final String? title, countLabel;
+  final Widget? actions, trailing, search, unitAction;
+  final bool alignWithMediaContent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tools = actions == null && unitAction == null && trailing == null
+        ? null
+        : _WindowToolbarActionsViewport(
+            pageActionsOnly: true,
+            child: CNMacControlGroup(
+              key: const ValueKey('library-page-actions'),
+              liveGlass: false,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [?unitAction, ?actions, ?trailing],
+              ),
+            ),
+          );
+    final palette = CNPalette.of(context);
+    final titleLabel = title;
+    final heading = titleLabel == null
+        ? null
+        : Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  titleLabel,
+                  key: const ValueKey('library-page-title'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: CNTheme.withWindowsWorkspaceFont(
+                    TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
+                      color: palette.textPrimary,
+                    ),
+                  ),
+                ),
+              ),
+              if (countLabel case final count?)
+                Text(
+                  count,
+                  key: const ValueKey('library-page-count'),
+                  style: CNTheme.withWindowsWorkspaceFont(
+                    TextStyle(fontSize: 13, color: palette.textSecondary),
+                  ),
+                ),
+            ],
+          );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final inset = alignWithMediaContent
+            ? mediaLibraryContentInset(constraints.maxWidth)
+            : 20.0;
+        final stacked =
+            constraints.maxWidth - 2 * inset < 560 ||
+            search != null ||
+            MediaQuery.textScalerOf(context).scale(14) > 20;
+        final trailingTools = tools == null
+            ? null
+            : Align(alignment: AlignmentDirectional.centerEnd, child: tools);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(inset, 8, inset, 4),
+          child: stacked || heading == null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 6,
+                  children: [?heading, ?search, ?trailingTools],
+                )
+              : Row(
+                  spacing: 12,
+                  children: [
+                    Expanded(child: heading),
+                    if (trailingTools != null) Expanded(child: trailingTools),
+                  ],
+                ),
+        );
+      },
+    );
+  }
+}
+
 class _WindowToolbarActionsViewport extends StatefulWidget {
-  const _WindowToolbarActionsViewport({required this.child});
+  const _WindowToolbarActionsViewport({
+    required this.child,
+    this.pageActionsOnly = false,
+  });
 
   final Widget child;
+  final bool pageActionsOnly;
 
   @override
   State<_WindowToolbarActionsViewport> createState() =>
@@ -827,7 +1007,12 @@ class _WindowToolbarActionsViewportState
           if (overflowing)
             IconButton(
               key: const ValueKey('library-window-action-scroll-toggle'),
-              tooltip: _showingPageActions ? '显示导航' : '显示页面操作',
+              tooltip: switch ((widget.pageActionsOnly, _showingPageActions)) {
+                (true, true) => '显示前面的页面操作',
+                (true, false) => '显示后面的页面操作',
+                (false, true) => '显示导航',
+                (false, false) => '显示页面操作',
+              },
               style: LibraryWindowToolbar.buttonStyle(context),
               onPressed: _toggleVisibleEnd,
               icon: Icon(

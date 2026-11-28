@@ -175,7 +175,8 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
 
   PreferredSizeWidget _toolbar(BuildContext context) {
     final compact =
-        CNCompactWindowToolbar.available && Navigator.canPop(context);
+        CNCompactWindowToolbar.usesCompactLayout(context) &&
+        Navigator.canPop(context);
     final actions = [
       if (widget.onDownloads != null)
         IconButton(

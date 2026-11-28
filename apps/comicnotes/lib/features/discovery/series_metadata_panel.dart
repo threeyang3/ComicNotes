@@ -241,7 +241,7 @@ enum SeriesMetadataAction {
     required String detail,
     required String error,
   }) {
-    if (Theme.of(context).platform != TargetPlatform.macOS) return;
+    if (!CNTheme.usesDesktopControls(context)) return;
     cnShowNotice(
       context,
       CNNotice(

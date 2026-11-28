@@ -85,8 +85,11 @@ std::wstring WebViewProfile() {
 
 class Session : public std::enable_shared_from_this<Session> {
  public:
-  Session(flutter::BinaryMessenger* messenger, HWND host, std::string session)
-      : channel_(messenger, "comicnotes/epub-view/" + session,
+  Session(flutter::BinaryMessenger* messenger,
+          FlutterDesktopMessengerRef native_messenger, HWND host,
+          std::string session)
+      : native_messenger_(native_messenger),
+        channel_(messenger, "comicnotes/epub-view/" + session,
                  &flutter::StandardMethodCodec::GetInstance()),
         parent_(host),
         session_(std::move(session)),
@@ -105,7 +108,9 @@ class Session : public std::enable_shared_from_this<Session> {
   }
 
   ~Session() {
-    channel_.SetMethodCallHandler(nullptr);
+    if (FlutterDesktopMessengerIsAvailable(native_messenger_)) {
+      channel_.SetMethodCallHandler(nullptr);
+    }
     for (const auto& [key, pending] : pending_) {
       Respond(pending, 404, L"Not Found", nullptr);
     }
@@ -573,6 +578,7 @@ class Session : public std::enable_shared_from_this<Session> {
     }
   }
 
+  FlutterDesktopMessengerRef native_messenger_;
   Channel channel_;
   HWND parent_;
   HWND surface_ = nullptr;
@@ -594,8 +600,10 @@ class Session : public std::enable_shared_from_this<Session> {
 }  // namespace
 
 struct EpubService::State {
-  explicit State(flutter::PluginRegistrarWindows* registrar)
+  State(flutter::PluginRegistrarWindows* registrar,
+        FlutterDesktopMessengerRef native_messenger)
       : messenger(registrar->messenger()),
+        native_messenger(native_messenger),
         parent(registrar->GetView() ? registrar->GetView()->GetNativeWindow()
                                     : nullptr),
         channel(messenger, "comicnotes/epub-surface",
@@ -606,7 +614,11 @@ struct EpubService::State {
     });
   }
 
-  ~State() { channel.SetMethodCallHandler(nullptr); }
+  ~State() {
+    if (FlutterDesktopMessengerIsAvailable(native_messenger)) {
+      channel.SetMethodCallHandler(nullptr);
+    }
+  }
 
   void Handle(const Call& call, std::unique_ptr<Reply> reply) {
     const auto* value = call.arguments();
@@ -621,7 +633,8 @@ struct EpubService::State {
         reply->Error("epub_session", "请关闭已打开的 EPUB 后重试。");
         return;
       }
-      auto opened = std::make_shared<Session>(messenger, parent, *session);
+      auto opened =
+          std::make_shared<Session>(messenger, native_messenger, parent, *session);
       opened->Listen();
       sessions.emplace(*session, std::move(opened));
       reply->Success();
@@ -636,13 +649,15 @@ struct EpubService::State {
   }
 
   flutter::BinaryMessenger* messenger;
+  FlutterDesktopMessengerRef native_messenger;
   HWND parent;
   Channel channel;
   std::map<std::string, std::shared_ptr<Session>> sessions;
 };
 
-EpubService::EpubService(flutter::PluginRegistrarWindows* registrar)
-    : state_(std::make_unique<State>(registrar)) {}
+EpubService::EpubService(flutter::PluginRegistrarWindows* registrar,
+                         FlutterDesktopMessengerRef native_messenger)
+    : state_(std::make_unique<State>(registrar, native_messenger)) {}
 EpubService::~EpubService() = default;
 
 }  // namespace comicnotes_editorial

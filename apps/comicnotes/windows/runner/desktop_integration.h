@@ -19,6 +19,8 @@ class DesktopIntegration {
 
   void AcceptArguments(const std::vector<std::string>& arguments);
   void ReportFullscreen(bool fullscreen);
+  void ReportCaptionMetrics();
+  void LockPrivacySpace();
 
  private:
   using Channel = flutter::MethodChannel<flutter::EncodableValue>;
@@ -31,6 +33,9 @@ class DesktopIntegration {
   Channel reader_share_;
   Channel reader_window_;
   Channel appearance_;
+  Channel window_chrome_;
+  Channel privacy_window_;
+  flutter::EncodableValue reported_caption_metrics_;
   bool files_ready_ = false;
   bool links_ready_ = false;
   flutter::EncodableList pending_files_;

@@ -25,6 +25,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/rendering.dart';
@@ -1248,6 +1249,9 @@ void main() {
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
       expect(fixture.metadata.searches, 1);
+      if (defaultTargetPlatform == TargetPlatform.windows) {
+        expect(find.text('在线资料已刷新'), findsOneWidget);
+      }
       expect(find.text('8.0'), findsOneWidget);
       expect(fixture.catalog.entries, hasLength(3));
       fixture.db.execute('DELETE FROM series_metadata');
@@ -1258,6 +1262,10 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.windows,
+    }),
   );
 
   testWidgets('shows only the saved Japanese publication count', (

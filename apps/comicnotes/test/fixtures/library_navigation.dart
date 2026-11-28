@@ -41,7 +41,12 @@ Future<void> tapLibraryDestination(WidgetTester tester, String label) async {
     case '题材标签':
     case '阅读统计':
     case '网盘来源':
-      await tester.tap(libraryDestination(label));
+      final toolbarItem = libraryDestination(label);
+      if (toolbarItem.evaluate().isEmpty) {
+        await tapLibrarySidebar(tester, label);
+      } else {
+        await tester.tap(toolbarItem);
+      }
     default:
       await tapLibrarySidebar(tester, label);
   }

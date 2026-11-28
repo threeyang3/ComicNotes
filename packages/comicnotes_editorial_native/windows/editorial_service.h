@@ -17,7 +17,8 @@ namespace comicnotes_editorial {
 
 class EditorialService {
  public:
-  explicit EditorialService(flutter::PluginRegistrarWindows* registrar);
+  EditorialService(flutter::PluginRegistrarWindows* registrar,
+                   FlutterDesktopMessengerRef native_messenger);
   ~EditorialService();
 
   EditorialService(const EditorialService&) = delete;
@@ -34,6 +35,7 @@ class EditorialService {
              std::unique_ptr<Result> result);
 
   UiDispatcher dispatcher_;
+  FlutterDesktopMessengerRef native_messenger_;
   flutter::MethodChannel<Value> channel_;
   std::thread worker_;
   std::string active_id_;

@@ -17,7 +17,8 @@ class DesktopIntegration;
 class FlutterWindow : public Win32Window {
  public:
   explicit FlutterWindow(const flutter::DartProject& project,
-                         std::vector<std::string> launch_arguments);
+                         std::vector<std::string> launch_arguments,
+                         bool show_without_activation);
   ~FlutterWindow() override;
 
   void Activate();
@@ -36,6 +37,7 @@ class FlutterWindow : public Win32Window {
   std::vector<std::string> launch_arguments_;
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
   std::unique_ptr<manjian::DesktopIntegration> desktop_;
+  HWND session_notification_window_ = nullptr;
   WINDOWPLACEMENT windowed_placement_{sizeof(WINDOWPLACEMENT)};
   LONG_PTR windowed_style_ = 0;
   bool fullscreen_ = false;

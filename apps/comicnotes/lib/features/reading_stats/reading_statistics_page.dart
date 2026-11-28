@@ -21,7 +21,8 @@ PreferredSizeWidget _statisticsAppBar(
   List<Widget> actions = const [],
 }) {
   final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
-  if (CNCompactWindowToolbar.available && Navigator.canPop(context)) {
+  if (CNCompactWindowToolbar.usesCompactLayout(context) &&
+      Navigator.canPop(context)) {
     return CNCompactWindowToolbar(
       onBack: () => Navigator.maybePop(context),
       title: label,
@@ -446,7 +447,7 @@ class _ReadingStatisticsPageState extends State<ReadingStatisticsPage> {
   Widget _helpAction(BuildContext context) => ReadingStatisticsHelpButton(
     style: widget.pageTools != null
         ? LibraryPageTools.buttonStyle(context)
-        : CNCompactWindowToolbar.available
+        : CNCompactWindowToolbar.usesCompactLayout(context)
         ? CNCompactWindowToolbar.buttonStyle(context)
         : IconButton.styleFrom(
             foregroundColor: CNPalette.of(context).textSecondary,

@@ -18,6 +18,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'support/acceptance_workspace.dart';
+import 'support/windows_platform_semantics.dart';
 
 class _AcceptanceEditorial extends NativeEditorial {
   @override
@@ -26,7 +27,9 @@ class _AcceptanceEditorial extends NativeEditorial {
 }
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  stabilizeWindowsPlatformSemantics(
+    IntegrationTestWidgetsFlutterBinding.ensureInitialized(),
+  );
   testWidgets('PDF bookmark export preserves a Flate xref stream revision', (
     tester,
   ) async {
