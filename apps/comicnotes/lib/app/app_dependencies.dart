@@ -6,13 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../features/backup/library_backup.dart';
-import '../features/companions/companion_service.dart';
 import '../features/catalogs/online_catalog_service.dart';
 import '../platform/keychain_credential_store.dart';
 import 'app_dependencies_base.dart' as base;
 export 'app_dependencies_base.dart' hide openAppDependencies;
 
-/// Attach companions without changing library identities or account stores.
+/// Attach additional catalog sources to the library.
 Future<base.AppDependencies> openAppDependencies({
   Directory? isolatedTestDirectory,
   bool enableICloudDriveSyncForTesting = false,
@@ -48,15 +47,6 @@ Future<base.AppDependencies> openAppDependencies({
     dependencies.preparations
       ..isCatalogDocument = online.ownsDocument
       ..openCatalogDocument = online.open;
-    CompanionEnvironment.attach(
-      CompanionEnvironment(
-        database: dependencies.database,
-        catalog: catalog,
-        registry: dependencies.sources.registry,
-        documents: SqliteDocumentStore(dependencies.database),
-        factory: dependencies.openDocument.factory,
-      ),
-    );
   }
   return dependencies;
 }

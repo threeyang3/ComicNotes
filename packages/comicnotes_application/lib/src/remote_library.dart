@@ -57,6 +57,7 @@ class AddRemotePublication {
     this.cacheBlockSize = defaultRemoteCacheBlockSize,
     this.cacheMaxBytes = defaultRemoteCacheMaxBytes,
     this.persistentCache,
+    this.onPreparedCompanion,
     this.onPreparedMetadata,
   });
   final LibraryCatalog catalog;
@@ -64,6 +65,14 @@ class AddRemotePublication {
   final Future<void> Function(Uint8List) validateFirstPage;
   final int cacheBlockSize, cacheMaxBytes;
   final PersistentRangeCache? persistentCache;
+  final Future<void> Function(
+    LibraryEntry entry,
+    SourceBinding binding,
+    SourceLocator locator,
+    SourceStat stat,
+    CancellationToken cancellation,
+  )?
+  onPreparedCompanion;
   final void Function(DocumentId, String fingerprint, ComicInfo)?
   onPreparedMetadata;
 
@@ -421,18 +430,35 @@ class AddRemotePublication {
           result.entry.document.fingerprint == data.document.fingerprint) {
         cache.saveChapterCache(result.entry.document.id, chapterCache);
       }
-      final info = preparedDocument.embeddedComicInfo;
       if ((prior?.document.needsPreparation == true || result.created) &&
-          result.entry.document.fingerprint == data.document.fingerprint &&
-          info != null) {
-        try {
-          onPreparedMetadata?.call(
-            result.entry.document.id,
-            document.fingerprint,
-            info,
-          );
-        } on StateError {
-          // A stale draft or replaced catalog entry cannot block reading.
+          result.entry.document.fingerprint == data.document.fingerprint) {
+        if (onPreparedCompanion case final restore?) {
+          try {
+            await restore(
+              result.entry,
+              binding,
+              entry.locator,
+              after,
+              cancellation,
+            );
+          } on SourceException {
+            // Optional companion lookup cannot invalidate a prepared book.
+          } on FormatException {
+            // An unreadable companion leaves the normal import in place.
+          } on StateError {
+            // A changed book, conflicting revision or draft must be left alone.
+          }
+        }
+        if (preparedDocument.embeddedComicInfo case final info?) {
+          try {
+            onPreparedMetadata?.call(
+              result.entry.document.id,
+              document.fingerprint,
+              info,
+            );
+          } on StateError {
+            // A stale draft or replaced catalog entry cannot block reading.
+          }
         }
       }
       if (preparedCover != null &&
@@ -444,15 +470,11 @@ class AddRemotePublication {
           await onCoverPrepared(result.entry.document, preparedCover);
         } catch (_) {}
       }
-      if (!keepOpen) {
-        final current = catalog.findRemote(binding.source.id, entry.locator);
-        return (
-          result: current == null
-              ? result
-              : RemoteImportResult(current, created: result.created),
-          document: null,
-        );
-      }
+      final current = catalog.findRemote(binding.source.id, entry.locator);
+      final updatedResult = current == null
+          ? result
+          : RemoteImportResult(current, created: result.created);
+      if (!keepOpen) return (result: updatedResult, document: null);
       check();
       final replica = result.entry.replica;
       final savedPages = catalog.pagesForDocument(result.entry.document.id);
@@ -519,7 +541,7 @@ class AddRemotePublication {
         replicaLocator: entry.locator,
       );
       handedOff = true;
-      return (result: result, document: reading);
+      return (result: updatedResult, document: reading);
     } finally {
       if (keepOpen && !handedOff) {
         try {
