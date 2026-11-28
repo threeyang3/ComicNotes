@@ -23,6 +23,7 @@ import '../features/upload/baidu_import_upload.dart';
 import '../features/offline/download_queue.dart';
 import '../features/offline/download_queue_store.dart';
 import '../features/backup/library_backup.dart';
+import '../features/companions/companion_service.dart';
 import '../features/covers/cover_cache.dart';
 import '../features/documents/local_document_factory.dart';
 import '../features/documents/mobi_content_versions.dart';
@@ -435,11 +436,20 @@ Future<AppDependencies> openAppDependencies({
     offlineFiles: offline.files,
     persistentCache: persistentCache,
   );
+  final companions = CompanionEnvironment(
+    database: database,
+    catalog: catalog,
+    registry: sources,
+    documents: documents,
+    factory: factory,
+  );
+  CompanionEnvironment.attach(companions);
   final importer = AddRemotePublication(
     catalog: catalog,
     validateFirstPage: validatePageImage,
     inspector: factory,
     persistentCache: persistentCache,
+    onPreparedCompanion: companions.restoreOnImport,
     onPreparedMetadata: (id, fingerprint, info) {
       fillComicSourceMetadata(catalog, id, fingerprint, info);
     },

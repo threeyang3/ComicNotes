@@ -3,12 +3,14 @@ import 'dart:convert';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../platform/local_file_access.dart';
 import '../editorial/editorial_session.dart';
+import 'bounded_companion_source.dart';
 import 'companion_evidence_store.dart';
 import 'companion_journal.dart';
 import 'companion_model.dart';
@@ -42,6 +44,116 @@ class CompanionEnvironment {
       _libraries[environment.catalog] = environment;
   static CompanionEnvironment? forCatalog(SqliteLibraryCatalog catalog) =>
       _libraries[catalog];
+
+  /// Restore a new remote volume from a single verified sidecar revision.
+  /// The import's series assignment and explicit organization take precedence.
+  Future<void> restoreOnImport(
+    LibraryEntry entry,
+    SourceBinding binding,
+    SourceLocator locator,
+    SourceStat stat,
+    CancellationToken cancellation,
+  ) async {
+    final book = entry.document;
+    if (book.format != DocumentFormat.cbz &&
+        book.format != DocumentFormat.epub) {
+      return;
+    }
+    if (book.isReflowableEpub) return;
+    final target = CompanionTarget(
+      source: binding.source,
+      locator: locator,
+      label: binding.source.displayName,
+    );
+    if (!storage.supports(target) ||
+        !binding.source.capabilities.randomAccess) {
+      return;
+    }
+    binding.check(cancellation);
+    final state = catalog.editorialState(book.id);
+    if (state.heads.isNotEmpty || catalog.editorialDraft(book.id) != null) {
+      return;
+    }
+    final fields = catalog.libraryEditorialFields(book.id);
+    final location = await storage.locate(target, cancellation);
+    if (location.stamp != companionSourceStamp(stat)) return;
+    final bundle = await storage.read(location, cancellation);
+    final head = bundle.heads.singleOrNull;
+    if (head == null || !head.identity.isSampled) return;
+
+    final pages = catalog.pagesForDocument(book.id);
+    final CompanionProbeResult verified;
+    try {
+      verified = await _probe.inspect(
+        registry: registry,
+        target: target,
+        document: book,
+        pages: pages,
+        cancellation: cancellation,
+      );
+    } on CompanionProbeLimitException {
+      return;
+    }
+    binding.check(cancellation);
+    if (verified.location.stamp != location.stamp) return;
+    bundle.verify(verified.identity);
+    final snapshot = head.forPages(pages);
+    final current = catalog.findRemote(binding.source.id, locator);
+    if (current == null ||
+        current.document.id != book.id ||
+        current.document.fingerprint != book.fingerprint ||
+        current.replica?.id != entry.replica?.id ||
+        current.publication.id != entry.publication.id ||
+        current.series.id != entry.series.id ||
+        catalog.editorialState(book.id).revision != state.revision ||
+        catalog.editorialDraft(book.id) != null) {
+      return;
+    }
+    final currentFields = catalog.libraryEditorialFields(book.id);
+    if (fields.entries.any(
+      (field) => currentFields[field.key] != field.value,
+    )) {
+      return;
+    }
+    final metadata = {
+      for (final field in snapshot.metadata.entries)
+        if (switch (field.key) {
+          EditorialField.seriesTitle ||
+          EditorialField.originalTitle ||
+          EditorialField.writer ||
+          EditorialField.seriesSummary => field.value == fields[field.key],
+          EditorialField.title =>
+            field.value != null && !current.publication.hasDisplayTitle,
+          EditorialField.number =>
+            fields[field.key] == null || field.value == fields[field.key],
+          EditorialField.edition => !current.editionIsManual,
+          _ => true,
+        })
+          field.key: field.value,
+    };
+    if (metadata.isEmpty && !snapshot.overridesChapters) return;
+    catalog.saveEditorial(
+      book.id,
+      snapshot.copyWith(
+        metadata: metadata,
+        provenance: {
+          for (final field in metadata.keys)
+            field:
+                snapshot.provenance[field] ??
+                'manjian-sidecar:${head.revision}',
+        },
+      ),
+      actor: 'manjian-sidecar-${generateUuidV4()}',
+      expectedRevision: state.revision,
+      expectedLibraryFields: fields,
+      libraryChanges: {
+        for (final field in metadata.entries)
+          if (field.key.hasLibraryField && field.value != fields[field.key])
+            field.key: field.value,
+      },
+      automaticMetadata: true,
+    );
+  }
 
   List<CompanionTarget> targets(EditorialSession session) {
     if (!session.documentIsCurrent) return const [];
