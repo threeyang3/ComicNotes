@@ -294,10 +294,9 @@ class ReaderPageCache {
         backwards ? last + distance : first - distance,
     ].where((page) => page >= 0 && page < pageCount).toList();
     // Keep a running speculative read when the new position would queue it
-    // again. Memory trimming clears its speculative interest.
+    // again, even while pausing new reads. Memory trimming clears its interest.
     final activeReadAhead = _speculation;
-    if (!_readAheadPaused &&
-        activeReadAhead != null &&
+    if (activeReadAhead != null &&
         activeReadAhead.speculative &&
         candidates.contains(activeReadAhead.page)) {
       activeReadAhead.generation = generation;
