@@ -112,6 +112,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       widget.stateStore ?? EpubReaderStateStore();
   late EpubReaderSettings _settings = _store.settings;
   late EpubReaderSettings _appliedSettings = _settings;
+  final _surfaceMountKey = GlobalKey();
   late NativeEpubController _controller = NativeEpubController();
   late Map<String, Object?> _initialLocation;
   late bool _lookupOnly = widget.lookupOnly;
@@ -639,6 +640,8 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
       onEscapePressed: _handleEscape,
     );
     return ColoredBox(
+      // Keep the platform view mounted when a split window changes layout.
+      key: _surfaceMountKey,
       color: _pageColor,
       child: Stack(
         fit: StackFit.expand,
@@ -908,9 +911,7 @@ class _EpubReaderScreenState extends State<EpubReaderScreen>
 
   @override
   Widget build(BuildContext context) {
-    final phone =
-        Theme.of(context).platform == TargetPlatform.iOS &&
-        MediaQuery.sizeOf(context).shortestSide < 600;
+    final phone = ReaderPhoneToolbar.usesCompactLayout(context);
     final reader = _readingBody(phone: phone);
     return PopScope(
       canPop: _allowPop,

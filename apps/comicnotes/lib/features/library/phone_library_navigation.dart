@@ -3,6 +3,9 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../settings/app_preferences.dart' show ShelfGlyph;
+import 'shelf_management.dart';
+
 class PhoneLibraryNavigation extends StatelessWidget {
   const PhoneLibraryNavigation({
     super.key,
@@ -14,6 +17,12 @@ class PhoneLibraryNavigation extends StatelessWidget {
   final String section;
   final ValueChanged<String> onSelect;
   final bool showSources;
+
+  static String rootSection(String section) => switch (section) {
+    '阅读统计' => '主页',
+    '主页' || '网盘来源' || '笔记' || '设置' => section,
+    _ => '媒体库',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -56,11 +65,7 @@ class PhoneLibraryNavigation extends StatelessWidget {
         fallback: CupertinoIcons.gear,
       ),
     ];
-    final root = switch (section) {
-      '阅读统计' => '主页',
-      '主页' || '网盘来源' || '笔记' || '设置' => section,
-      _ => '媒体库',
-    };
+    final root = rootSection(section);
     final index = destinations.indexWhere((item) => item.section == root);
     final selected = index < 0 ? 0 : index;
     final count = destinations.length;
@@ -194,7 +199,10 @@ Future<String?> showPhoneLibraryShelves(
   required String selected,
   required bool showArtbooks,
   required bool showLightNovels,
-  required Iterable<Shelf> shelves,
+  required List<Shelf> shelves,
+  Map<String, ShelfGlyph> shelfIcons = const {},
+  VoidCallback? onCreateShelf,
+  void Function(Shelf, LibraryShelfAction)? onShelfAction,
 }) => showModalBottomSheet<String>(
   context: context,
   useSafeArea: true,
@@ -212,9 +220,30 @@ Future<String?> showPhoneLibraryShelves(
       ('题材标签', '题材标签', CupertinoIcons.tag),
       ('已下载', '已下载', CupertinoIcons.arrow_down_circle),
       ('本地导入', '本地导入', CupertinoIcons.folder),
-      for (final shelf in shelves)
-        ('shelf:${shelf.id.value}', shelf.title, CupertinoIcons.collections),
     ];
+    Widget destination(String id, String title, IconData icon, {Widget? menu}) {
+      final check = selected == id
+          ? Icon(CupertinoIcons.checkmark, color: palette.accent)
+          : null;
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        minTileHeight: 48,
+        leading: id == '轻小说'
+            ? CNSystemSymbol(
+                'text.book.closed',
+                fallback: icon,
+                color: palette.accent,
+              )
+            : Icon(icon, color: palette.accent),
+        title: Text(title),
+        selected: selected == id,
+        trailing: menu == null
+            ? check
+            : Row(mainAxisSize: MainAxisSize.min, children: [?check, menu]),
+        onTap: () => Navigator.pop(context, id),
+      );
+    }
+
     return SafeArea(
       top: false,
       child: ListView(
@@ -229,22 +258,35 @@ Future<String?> showPhoneLibraryShelves(
             ),
           ),
           for (final (id, title, icon) in sections)
+            destination(id, title, icon),
+          for (final shelf in shelves)
+            destination(
+              'shelf:${shelf.id.value}',
+              shelf.title,
+              shelfIcons[shelf.id.value]?.icon ?? CupertinoIcons.collections,
+              menu: onShelfAction == null
+                  ? null
+                  : CNPopupMenuButton<LibraryShelfAction>(
+                      tooltip: '管理书架 ${shelf.title}',
+                      icon: const Icon(CupertinoIcons.ellipsis),
+                      itemBuilder: (context) =>
+                          libraryShelfActionItems(context, shelves, shelf),
+                      onSelected: (action) {
+                        Navigator.pop(context);
+                        onShelfAction(shelf, action);
+                      },
+                    ),
+            ),
+          if (onCreateShelf != null)
             ListTile(
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
-              leading: id == '轻小说'
-                  ? CNSystemSymbol(
-                      'text.book.closed',
-                      fallback: icon,
-                      color: palette.accent,
-                    )
-                  : Icon(icon, color: palette.accent),
-              title: Text(title),
-              selected: selected == id,
-              trailing: selected == id
-                  ? Icon(CupertinoIcons.checkmark, color: palette.accent)
-                  : null,
-              onTap: () => Navigator.pop(context, id),
+              leading: Icon(CupertinoIcons.plus, color: palette.accent),
+              title: const Text('新建书架'),
+              onTap: () {
+                Navigator.pop(context);
+                onCreateShelf();
+              },
             ),
         ],
       ),

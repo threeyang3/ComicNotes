@@ -6,6 +6,7 @@ import '../library/library_window_toolbar.dart'
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
+import 'file_associations.dart';
 import 'shortcut_recorder.dart';
 import 'settings_catalog.dart';
 import 'settings_category.dart';
@@ -28,6 +29,14 @@ const _iPhoneFileOpeningHelp = SettingsItem(
   'doc',
   SettingsControl.action,
   detail: '从“文件”打开漫画，或用书库的导入菜单添加文件。',
+  button: '查看方法…',
+);
+const _androidFileOpeningHelp = SettingsItem(
+  'fileAssociations',
+  androidFileOpeningTitle,
+  'doc',
+  SettingsControl.action,
+  detail: '使用系统文件管理器打开漫画，或从漫笺导入文件。',
   button: '查看方法…',
 );
 
@@ -604,8 +613,13 @@ class _SettingsPageState extends State<SettingsPage>
         platform != TargetPlatform.macOS) {
       return null;
     }
-    if (item.id == 'fileAssociations' && platform == TargetPlatform.iOS) {
-      return widget.phone ? _iPhoneFileOpeningHelp : _iPadFileOpeningHelp;
+    if (item.id == 'fileAssociations') {
+      return switch (platform) {
+        TargetPlatform.android => _androidFileOpeningHelp,
+        TargetPlatform.iOS =>
+          widget.phone ? _iPhoneFileOpeningHelp : _iPadFileOpeningHelp,
+        _ => item,
+      };
     }
     if (!widget.phone) return item;
     if (item.id == 'liquidGlass') {

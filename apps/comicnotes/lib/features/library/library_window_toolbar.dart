@@ -80,6 +80,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onImport,
     this.onOpenLocal,
     this.onImportFolder,
+    this.onAdd,
     this.onSources,
     this.onCloseSearch,
     this.search,
@@ -89,6 +90,7 @@ class PhoneLibraryTools extends StatelessWidget {
 
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
   final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
+  final VoidCallback? onAdd;
   final Widget? search;
   final List<Widget> actions;
   final String importTooltip;
@@ -172,6 +174,7 @@ class PhoneLibraryTools extends StatelessWidget {
                 onImport: importFiles,
                 onOpenLocal: onOpenLocal,
                 onImportFolder: onImportFolder,
+                onAdd: onAdd,
                 onSources: onSources,
                 style: style,
                 iconSize: 23,

@@ -353,9 +353,26 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     if (mounted) setState(() {});
   }
 
-  ThemeData _windowTheme(ThemeData theme) => _windowMaterialActive
-      ? theme.copyWith(scaffoldBackgroundColor: Colors.transparent)
-      : theme;
+  ThemeData _windowTheme(ThemeData theme) {
+    if (widget.androidTablet) {
+      final iconBrightness = theme.brightness == Brightness.dark
+          ? Brightness.light
+          : Brightness.dark;
+      return theme.copyWith(
+        appBarTheme: theme.appBarTheme.copyWith(
+          systemOverlayStyle: SystemUiOverlayStyle(
+            statusBarColor: theme.scaffoldBackgroundColor,
+            statusBarIconBrightness: iconBrightness,
+            systemNavigationBarColor: theme.scaffoldBackgroundColor,
+            systemNavigationBarIconBrightness: iconBrightness,
+          ),
+        ),
+      );
+    }
+    return _windowMaterialActive
+        ? theme.copyWith(scaffoldBackgroundColor: Colors.transparent)
+        : theme;
+  }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -401,23 +418,40 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               ),
             ),
           );
-          return CNWindowGlassScope(
+          final workspace = CNWindowGlassScope(
             enabled: _windowMaterialActive,
             child: navigation,
           );
+          final overlayStyle = widget.androidTablet
+              ? Theme.of(context).appBarTheme.systemOverlayStyle
+              : null;
+          return overlayStyle == null
+              ? workspace
+              : AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: overlayStyle,
+                  child: workspace,
+                );
         },
         home: Builder(
           builder: (context) {
+            final size = MediaQuery.sizeOf(context);
+            final androidPhone =
+                widget.androidTablet &&
+                Theme.of(context).platform == TargetPlatform.android &&
+                size.width < 600 &&
+                size.width < size.height;
+            final phone = widget.iPhone || androidPhone;
             final workspace = LibraryScreen(
               windowsLibraryChrome: _windowsLibraryChrome,
               iPhone: widget.iPhone,
+              androidPhone: androidPhone,
               onAccounts: widget.accounts == null
                   ? null
                   : () => showAccountPanel(
                       context,
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
-                      phone: widget.iPhone,
+                      phone: phone,
                     ),
               onSettingsAccounts: widget.accounts == null
                   ? null
@@ -426,7 +460,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       parentSettings: true,
-                      phone: widget.iPhone,
+                      phone: phone,
                     ),
               onReconnectSource: widget.accounts == null
                   ? null
@@ -435,7 +469,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                       widget.accounts!,
                       cloud: widget.cloudAccounts,
                       reconnectSource: sourceId,
-                      phone: widget.iPhone,
+                      phone: phone,
                     ),
               catalog: widget.catalog,
               annotationStore: widget.annotationStore,
@@ -473,7 +507,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
             );
             return widget.iPhone
                 ? workspace
-                : AdaptiveLibraryFrame(child: workspace);
+                : AdaptiveLibraryFrame(phone: androidPhone, child: workspace);
           },
         ),
       ),

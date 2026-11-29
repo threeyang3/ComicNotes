@@ -214,6 +214,7 @@ class LibraryScreen extends StatefulWidget {
     this.buildSeriesRelatedLinks,
     this.windowsLibraryChrome,
     this.iPhone = false,
+    this.androidPhone = false,
   }) : annotationStore = annotationStore ?? MemoryAnnotationStore();
 
   final VoidCallback? onAccounts;
@@ -252,6 +253,7 @@ class LibraryScreen extends StatefulWidget {
   final SeriesRelatedLinksBuilder? buildSeriesRelatedLinks;
   final WindowsLibraryWindowChrome? windowsLibraryChrome;
   final bool iPhone;
+  final bool androidPhone;
 
   @override
   State<LibraryScreen> createState() => _LibraryScreenState();
@@ -580,6 +582,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   final _seriesTable = GlobalKey<LibraryTableState<SeriesSummary>>();
   final _singleBookTable = GlobalKey<LibraryTableState<LibraryEntry>>();
   List<LibraryTableFilter> _tableFilters = const [];
+  bool get _usesPhoneLayout => widget.iPhone || widget.androidPhone;
   bool get _listView => !widget.iPhone && _appPreferences.value.libraryListView;
   bool _classicSingleBooks = false;
   Set<Object>? _batchSelection;
@@ -795,7 +798,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _filter = switch (_appPreferences.value.startupPage) {
       AppStartupPage.home => '主页',
       AppStartupPage.library ||
-      AppStartupPage.lastRead => widget.iPhone ? '媒体库' : '全部',
+      AppStartupPage.lastRead => _usesPhoneLayout ? '媒体库' : '全部',
       AppStartupPage.search => '搜索',
       AppStartupPage.notes => '笔记',
     };
@@ -1565,6 +1568,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       showArtbooks: _appPreferences.value.showArtbookSection,
       showLightNovels: _appPreferences.value.showLightNovelSection,
       shelves: _catalog.shelves,
+      shelfIcons: widget.androidPhone
+          ? _appPreferences.value.shelfIcons
+          : const {},
+      onCreateShelf: widget.androidPhone ? _createShelf : null,
+      onShelfAction: widget.androidPhone ? _managePhoneShelf : null,
     );
     if (mounted && value != null && value != _filter) {
       await _selectSection(value);
@@ -1837,14 +1845,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               .where((entry) => batchSelection.contains(batchId(entry)))
               .toList();
     final volumeCountMode = _appPreferences.value.seriesVolumeCountMode;
-    final phone = widget.iPhone;
+    final phone = _usesPhoneLayout;
     final touch = phone || CNTheme.usesTouchLayout(context);
     final homePrivacyAccess = _filter == '主页' && _hasPrivacySpace && !_opening;
     final collapsed = _appPreferences.value.sidebarCollapsed;
     final showsMedia = _showsMediaLibrary;
     final novelShelf = _filter == '轻小说';
     final managementAction =
-        !phone && _manageableMediaSections.contains(_filter)
+        !widget.iPhone && _manageableMediaSections.contains(_filter)
         ? IconButton(
             key: const ValueKey('library-section-management'),
             tooltip: _sectionManagement
@@ -1882,7 +1890,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : null;
     final LibraryPageToolsBuilder? pageTools = phone
         ? (actions) => PhoneLibraryTools(
-            actions: actions,
+            actions: [if (_sectionManagement) ?managementAction, ...actions],
             search: search,
             onCloseSearch: _closeSearch,
             onSearch: showsMedia || _filter == '阅读统计' ? null : _openSearch,
@@ -1894,6 +1902,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             importTooltip: importTooltip,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
+            onAdd: widget.androidPhone ? addPublication : null,
             onSources: openSources,
           )
         : touch
@@ -1972,7 +1981,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             listView: _listView,
             sort: _sort,
             coverWidth: _coverWidth,
-            onToggleView: phone
+            onToggleView: widget.iPhone
                 ? null
                 : () {
                     try {
@@ -2260,8 +2269,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
         showHeading: touch,
         desktopLayout: desktopLayout,
-        onCoverWidthChanged: phone ? null : _setMediaCoverWidth,
-        onToggleCardField: phone ? null : _toggleMediaCardField,
+        onCoverWidthChanged: widget.iPhone ? null : _setMediaCoverWidth,
+        onToggleCardField: widget.iPhone ? null : _toggleMediaCardField,
         opening: _opening,
       );
     }
@@ -2411,24 +2420,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       )?.controller.close();
                       _createShelf();
                     },
-                    onRenameShelf: (shelf) async {
-                      await renameLibraryShelf(context, _catalog, shelf);
-                      if (mounted) setState(() {});
-                    },
-                    onMoveShelf: (shelf, offset) {
-                      _catalog.moveShelf(shelf.id, offset);
-                      setState(() {});
-                    },
-                    onDeleteShelf: (shelf) {
-                      _catalog.deleteShelf(shelf.id);
-                      setState(() {
-                        if (_filter == 'shelf:${shelf.id.value}') {
-                          _filter = '全部';
-                          _sectionManagement = false;
-                          _batchSelection = null;
-                        }
-                      });
-                    },
+                    onRenameShelf: _renameShelf,
+                    onMoveShelf: _moveShelf,
+                    onDeleteShelf: _deleteShelf,
                   ),
                 ),
               _LibraryWorkspacePane(
@@ -2485,10 +2479,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         onLightNovelModule: () =>
                             showLightNovelModulePanel(context, _lightNovels),
                         onFileAssociations:
-                            const {
-                              TargetPlatform.iOS,
-                              TargetPlatform.windows,
-                            }.contains(defaultTargetPlatform)
+                            touch ||
+                                defaultTargetPlatform == TargetPlatform.windows
                             ? () => showFileAssociations(context, phone: phone)
                             : null,
                         onBackup: widget.documentsDirectory == null
@@ -2850,7 +2842,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       );
     }
     final shell = buildShell();
-    if (phone) {
+    if (widget.iPhone) {
       return AnnotatedRegion<SystemUiOverlayStyle>(
         value: CNPalette.of(context).dark
             ? SystemUiOverlayStyle.light
@@ -2861,35 +2853,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (Theme.of(context).platform != TargetPlatform.android || !touch) {
       return shell;
     }
-    final palette = CNPalette.of(context);
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: palette.dark
-          ? SystemUiOverlayStyle.light
-          : SystemUiOverlayStyle.dark,
-      child: PopScope<Object?>(
-        canPop: _filter == '主页' && batchSelection == null && !_opening,
-        onPopInvokedWithResult: (didPop, _) {
-          if (didPop) return;
-          final navigation = AdaptiveLibraryNavigation.maybeOf(context);
-          if (navigation?.controller.scaffoldKey.currentState?.isDrawerOpen ==
-              true) {
-            navigation!.controller.close();
-          } else if (_opening) {
-            _cancelReaderOpening();
-          } else if (batchSelection != null) {
-            _finishSelection();
-          } else if (_filter == '搜索') {
-            _closeSearch();
-          } else if (_filter.startsWith('tag:')) {
-            unawaited(_selectSection('题材标签'));
-          } else if (_sectionManagement) {
-            _toggleSectionManagement();
-          } else if (_filter != '主页') {
-            unawaited(_selectSection('主页'));
-          }
-        },
-        child: shell,
-      ),
+    return PopScope<Object?>(
+      canPop: _filter == '主页' && batchSelection == null && !_opening,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final navigation = AdaptiveLibraryNavigation.maybeOf(context);
+        if (navigation?.controller.scaffoldKey.currentState?.isDrawerOpen ==
+            true) {
+          navigation!.controller.close();
+        } else if (_opening) {
+          _cancelReaderOpening();
+        } else if (batchSelection != null) {
+          _finishSelection();
+        } else if (_filter == '搜索') {
+          _closeSearch();
+        } else if (_filter.startsWith('tag:')) {
+          unawaited(_selectSection('题材标签'));
+        } else if (_sectionManagement) {
+          _toggleSectionManagement();
+        } else if (_filter != '主页') {
+          final root = widget.androidPhone
+              ? PhoneLibraryNavigation.rootSection(_filter)
+              : _filter;
+          unawaited(_selectSection(root == _filter ? '主页' : root));
+        }
+      },
+      child: shell,
     );
   }
 
@@ -4574,6 +4563,42 @@ class _LibraryScreenState extends State<LibraryScreen> {
       reverseTransitionDuration: Duration.zero,
       pageBuilder: (context, _, _) => builder(context),
     );
+  }
+
+  void _managePhoneShelf(Shelf shelf, LibraryShelfAction action) {
+    switch (action) {
+      case LibraryShelfAction.rename:
+        unawaited(_renameShelf(shelf));
+      case LibraryShelfAction.changeIcon:
+        unawaited(_changeShelfIcon(shelf));
+      case LibraryShelfAction.moveUp:
+        _moveShelf(shelf, -1);
+      case LibraryShelfAction.moveDown:
+        _moveShelf(shelf, 1);
+      case LibraryShelfAction.delete:
+        _deleteShelf(shelf);
+    }
+  }
+
+  Future<void> _renameShelf(Shelf shelf) async {
+    await renameLibraryShelf(context, _catalog, shelf);
+    if (mounted) setState(() {});
+  }
+
+  void _moveShelf(Shelf shelf, int offset) {
+    _catalog.moveShelf(shelf.id, offset);
+    setState(() {});
+  }
+
+  void _deleteShelf(Shelf shelf) {
+    _catalog.deleteShelf(shelf.id);
+    setState(() {
+      if (_filter == 'shelf:${shelf.id.value}') {
+        _filter = widget.androidPhone ? '媒体库' : '全部';
+        _sectionManagement = false;
+        _batchSelection = null;
+      }
+    });
   }
 
   Future<void> _createShelf({

@@ -64,6 +64,30 @@ void main() {
   });
 
   testWidgets(
+    'Android workspace uses the platform font in text and controls',
+    (tester) async {
+      for (final theme in [
+        CNTheme.light(androidTablet: true),
+        CNTheme.dark(androidTablet: true),
+        CNTheme.light(skin: CNSkin.values.last, androidTablet: true),
+      ]) {
+        for (final style in [
+          theme.textTheme.bodyMedium,
+          theme.primaryTextTheme.titleMedium,
+          theme.cupertinoOverrideTheme?.textTheme?.textStyle,
+          theme.inputDecorationTheme.labelStyle,
+          theme.dialogTheme.titleTextStyle,
+          theme.popupMenuTheme.textStyle,
+        ]) {
+          expect(style?.fontFamily, 'sans-serif');
+          expect(style?.fontFamilyFallback, isEmpty);
+        }
+      }
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
     'Windows uses the installed system fonts for text, fields and controls',
     (tester) async {
       void expectWindowsFont(TextStyle? style) {

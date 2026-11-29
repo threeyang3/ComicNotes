@@ -681,6 +681,61 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
+  testWidgets(
+    'Android EPUB keeps its mounted view across window widths and panel back',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 540);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final document = _TextDocument();
+      late NativeEpubView surface;
+      await _mount(
+        tester,
+        document,
+        theme: CNTheme.light(androidTablet: true),
+        capture: (view) => surface = view,
+      );
+      surface.onReady!();
+      surface.onLocation!(_second.toJson());
+      await tester.pumpAndSettle();
+      const viewKey = ValueKey('epub-test-surface');
+      final mountedView = tester.element(find.byKey(viewKey));
+      expect(find.byType(ReaderPhoneToolbar), findsNothing);
+      expect(find.byTooltip('书签').hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(400, 780);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderPhoneToolbar), findsOneWidget);
+      expect(tester.element(find.byKey(viewKey)), same(mountedView));
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
+      await tester.tap(find.byTooltip('更多阅读操作'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('书签'));
+      await tester.pumpAndSettle();
+      expect(find.text('添加当前位置').hitTestable(), findsOneWidget);
+      final next = find.byTooltip('下一页').hitTestable();
+      expect(next, findsNothing);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      final viewport = find.byKey(viewKey);
+      expect(next, findsOneWidget);
+      expect(tester.element(viewport), same(mountedView));
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
+
+      tester.view.physicalSize = const Size(960, 540);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderPhoneToolbar), findsNothing);
+      expect(tester.element(viewport), same(mountedView));
+      expect(find.text('2/2 · 4/12'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('disposal drains a pending resource before closing the source', (
     tester,
   ) async {
@@ -1135,6 +1190,7 @@ Future<void> _mount(
   WidgetTester tester,
   _TextDocument document, {
   required ValueChanged<NativeEpubView> capture,
+  ThemeData? theme,
   EpubReaderStateStore? stateStore,
   LightNovelStore? lightNovels,
   int initialSpineIndex = 0,
@@ -1146,6 +1202,7 @@ Future<void> _mount(
 }) async {
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       home: EpubReaderScreen(
         document: document,
         title: '测试小说',

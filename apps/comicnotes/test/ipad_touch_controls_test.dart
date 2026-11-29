@@ -25,6 +25,9 @@ void main() {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1100, 920);
       tester.view.padding = const FakeViewPadding(top: 24);
+      final splitWidth = defaultTargetPlatform == TargetPlatform.android
+          ? 600.0
+          : 390.0;
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetPadding);
@@ -86,7 +89,7 @@ void main() {
       final createEntry = find.text('手动创建条目…');
       expect(createEntry, findsOneWidget);
       final mountedImport = tester.element(import);
-      tester.view.physicalSize = const Size(390, 900);
+      tester.view.physicalSize = Size(splitWidth, 900);
       await tester.pumpAndSettle();
       expect(tester.element(import), same(mountedImport));
       await tester.tap(createEntry);
@@ -98,7 +101,7 @@ void main() {
         tester.getRect(toolbar).top,
         greaterThan(tester.getRect(heading).bottom),
       );
-      expect(tester.getRect(toolbar).right, 390 - 24);
+      expect(tester.getRect(toolbar).right, splitWidth - 24);
       final drawer = button('sidebar-expand');
       expect(drawer.hitTestable(), findsOneWidget);
       expect(filter.hitTestable(), findsOneWidget);
@@ -118,8 +121,10 @@ void main() {
       await tester.longPress(shelves);
       await tester.pumpAndSettle();
       expect(createShelf.hitTestable(), findsOneWidget);
-      await tester.tap(find.text('取消'));
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(createShelf, findsNothing);
+      expect(sidebar('笔记').hitTestable(), findsOneWidget);
       await tapLibraryDestination(tester, '笔记');
       await tester.pumpAndSettle();
       expect(find.byType(Drawer), findsNothing);
@@ -137,7 +142,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.element(import), same(mountedNotesImport));
       expect(tester.getCenter(noteSearch).dy, tester.getCenter(toolbar).dy);
-      tester.view.physicalSize = const Size(390, 900);
+      tester.view.physicalSize = Size(splitWidth, 900);
       await tester.pumpAndSettle();
 
       await tester.tap(search);
@@ -246,6 +251,36 @@ void main() {
       expect(find.byKey(const ValueKey('home-title')), findsOneWidget);
     },
     variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
+  testWidgets(
+    'Android settings explains opening comics from the file manager',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(750, 900);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: MemoryLibraryCatalog(), androidTablet: true),
+      );
+      await tester.pumpAndSettle();
+      await tapLibrarySidebar(tester, '设置');
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('settings-search')),
+        androidFileOpeningTitle,
+      );
+      await tester.pumpAndSettle();
+      final action = find.text('查看方法…');
+      await tester.ensureVisible(action);
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('打开方式 → 漫笺'), findsOneWidget);
+      expect(find.textContaining('普通 ZIP'), findsOneWidget);
+      expect(find.text('设为默认'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(

@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/library/library_home.dart';
 import 'package:comicnotes/features/library/library_home_feature.dart';
+import 'package:comicnotes/features/library/series_detail_screen.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -292,6 +294,60 @@ void main() {
       TargetPlatform.macOS,
       TargetPlatform.windows,
     }),
+  );
+
+  testWidgets(
+    'Android tablet home keeps resume cards and activity in split windows',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 920);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final resumed = _entry('resumed', 'volume', readDay: 2, pageIndex: 13);
+      final preferences = AppPreferencesStore();
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog([resumed]),
+          appPreferences: preferences,
+          androidTablet: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final card = find.byType(HomeResumeCard);
+      final activity = _key('home-activity-summary');
+      final shelf = _key('home-shelf-reading');
+      final details = find.descendant(
+        of: card,
+        matching: find.byTooltip('查看作品详情'),
+      );
+      expect(card, findsOneWidget);
+      expect(activity, findsOneWidget);
+      expect(find.textContaining('14 / 40'), findsOneWidget);
+      expect(tester.getSize(details), const Size.square(44));
+      expect(tester.getRect(card).width, greaterThan(300));
+
+      tester.view.physicalSize = const Size(600, 860);
+      preferences.setHomeProgressStyle(HomeProgressStyle.percentage);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('35%'), findsWidgets);
+      expect(tester.widget<HomeResumeCard>(card).progress, isNull);
+      expect(
+        tester.getRect(card).right,
+        lessThanOrEqualTo(tester.getRect(shelf).right),
+      );
+      expect(
+        tester.getRect(activity).top,
+        greaterThan(tester.getRect(card).bottom),
+      );
+      expect(details.hitTestable(), findsOneWidget);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.byType(SeriesDetailScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
   testWidgets(

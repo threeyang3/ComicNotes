@@ -8,7 +8,7 @@
 
 ## 获取测试版
 
-测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Release 获取。当前测试版本为 macOS Beta 10 和 iPad Beta 5，安装与授权以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
+测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Releases 获取 macOS、iPadOS、Android 和 Windows 的测试包。版本号和安装要求见各平台发布说明。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
 
 | 项目 | 当前说明 |
 | --- | --- |
@@ -16,6 +16,7 @@
 | 系统版本 | 工程最低声明为 macOS 12.0；主要原生界面验收在 macOS 26，旧系统控件外观可能不同 |
 | Intel Mac | macOS 通用 DMG 包含 arm64 与 x86_64。Intel 真机体验尚未完成全面验收 |
 | iPad | iPadOS 15 及以上的 arm64 设备；需自行签名安装。支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI |
+| Android | Android 8.0 及以上的 ARM64 手机和平板。[Android 预览说明](android-tablet-testing.md) |
 | 登录要求 | 本地阅读和笔记不要求账号；使用某个网盘或同步时再连接对应服务 |
 
 macOS 测试包使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能需要手动允许。各构建的签名、架构和升级兼容性见随包说明。

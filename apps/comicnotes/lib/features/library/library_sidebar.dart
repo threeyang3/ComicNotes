@@ -5,7 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../settings/app_preferences.dart' show ShelfGlyph;
 import 'library_context_menu.dart';
-import 'shelf_management.dart' show ShelfGlyphIcon;
+import 'shelf_management.dart'
+    show LibraryShelfAction, ShelfGlyphIcon, libraryShelfActionItems;
 
 class LibrarySidebar extends StatelessWidget {
   const LibrarySidebar({
@@ -330,7 +331,7 @@ class LibrarySidebar extends StatelessWidget {
       );
     }
 
-    final manage = CNPopupMenuButton<_ShelfRailAction>(
+    final manage = CNPopupMenuButton<LibraryShelfAction>(
       tooltip: '管理书架',
       icon: const CNSystemSymbol(
         'ellipsis',
@@ -345,7 +346,7 @@ class LibrarySidebar extends StatelessWidget {
         foregroundColor: palette.textSecondary,
       ),
       itemBuilder: (context) => [
-        PopupMenuItem<_ShelfRailAction>(
+        PopupMenuItem<LibraryShelfAction>(
           enabled: false,
           height: 28,
           child: Text(
@@ -354,7 +355,7 @@ class LibrarySidebar extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        ..._shelfMenuItems(context, activeShelf),
+        ...libraryShelfActionItems(context, shelves, activeShelf),
       ],
       onSelected: (action) => _runShelfAction(activeShelf, action),
     );
@@ -377,52 +378,17 @@ class LibrarySidebar extends StatelessWidget {
     );
   }
 
-  List<PopupMenuEntry<_ShelfRailAction>> _shelfMenuItems(
-    BuildContext context,
-    Shelf shelf,
-  ) => [
-    libraryContextMenuItem(
-      value: _ShelfRailAction.rename,
-      icon: CupertinoIcons.pencil,
-      label: '重命名书架',
-    ),
-    libraryContextMenuItem(
-      value: _ShelfRailAction.changeIcon,
-      icon: CupertinoIcons.paintbrush,
-      label: '更换书架图标…',
-    ),
-    libraryContextMenuItem(
-      value: _ShelfRailAction.moveUp,
-      enabled: shelves.first.id != shelf.id,
-      icon: CupertinoIcons.arrow_up,
-      label: '上移',
-    ),
-    libraryContextMenuItem(
-      value: _ShelfRailAction.moveDown,
-      enabled: shelves.last.id != shelf.id,
-      icon: CupertinoIcons.arrow_down,
-      label: '下移',
-    ),
-    const PopupMenuDivider(),
-    libraryContextMenuItem(
-      value: _ShelfRailAction.delete,
-      icon: CupertinoIcons.trash,
-      label: '删除书架',
-      foregroundColor: Theme.of(context).colorScheme.error,
-    ),
-  ];
-
-  void _runShelfAction(Shelf shelf, _ShelfRailAction action) {
+  void _runShelfAction(Shelf shelf, LibraryShelfAction action) {
     switch (action) {
-      case _ShelfRailAction.rename:
+      case LibraryShelfAction.rename:
         onRenameShelf(shelf);
-      case _ShelfRailAction.changeIcon:
+      case LibraryShelfAction.changeIcon:
         onChangeShelfIcon(shelf);
-      case _ShelfRailAction.moveUp:
+      case LibraryShelfAction.moveUp:
         onMoveShelf(shelf, -1);
-      case _ShelfRailAction.moveDown:
+      case LibraryShelfAction.moveDown:
         onMoveShelf(shelf, 1);
-      case _ShelfRailAction.delete:
+      case LibraryShelfAction.delete:
         onDeleteShelf(shelf);
     }
   }
@@ -434,7 +400,7 @@ class LibrarySidebar extends StatelessWidget {
       final action = await showLibraryContextMenu(
         context,
         point,
-        _shelfMenuItems(context, shelf),
+        libraryShelfActionItems(context, shelves, shelf),
       );
       if (context.mounted && action != null) _runShelfAction(shelf, action);
     }
@@ -453,5 +419,3 @@ class LibrarySidebar extends StatelessWidget {
     );
   }
 }
-
-enum _ShelfRailAction { rename, changeIcon, moveUp, moveDown, delete }

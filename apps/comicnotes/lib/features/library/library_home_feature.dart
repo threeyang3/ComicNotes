@@ -7,7 +7,7 @@ import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import 'library_card_hover.dart';
 
-/// A current volume in the desktop reading shelf.
+/// A current volume in the reading shelf.
 class HomeResumeCard extends StatelessWidget {
   const HomeResumeCard({
     super.key,
@@ -36,6 +36,7 @@ class HomeResumeCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final touch = CNTheme.usesTouchLayout(context);
     final highContrast = MediaQuery.highContrastOf(context);
     final scaler = MediaQuery.textScalerOf(context);
     final value = progress;
@@ -196,7 +197,11 @@ class HomeResumeCard extends StatelessWidget {
                                         end: 0,
                                         bottom: 0,
                                         height: footerHeight,
-                                        child: _actions(palette, showDetails),
+                                        child: _actions(
+                                          palette,
+                                          showDetails,
+                                          touch: touch,
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -292,35 +297,39 @@ class HomeResumeCard extends StatelessWidget {
     ]);
   }
 
-  Widget _actions(CNPalette palette, bool showDetails) => Row(
-    mainAxisAlignment: MainAxisAlignment.end,
-    children: [
-      if (showDetails)
-        _action(
-          palette,
-          tooltip: '查看作品详情',
-          icon: const CNSystemSymbol(
-            'info.circle',
-            fallback: CupertinoIcons.info,
-            size: 16,
+  Widget _actions(CNPalette palette, bool showDetails, {required bool touch}) =>
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          if (showDetails)
+            _action(
+              palette,
+              touch: touch,
+              tooltip: '查看作品详情',
+              icon: const CNSystemSymbol(
+                'info.circle',
+                fallback: CupertinoIcons.info,
+                size: 16,
+              ),
+              onPressed: onDetails,
+            ),
+          _action(
+            palette,
+            touch: touch,
+            tooltip: '继续阅读',
+            icon: const CNSystemSymbol(
+              'play.fill',
+              fallback: CupertinoIcons.play_fill,
+              size: 14,
+            ),
+            onPressed: onResume,
           ),
-          onPressed: onDetails,
-        ),
-      _action(
-        palette,
-        tooltip: '继续阅读',
-        icon: const CNSystemSymbol(
-          'play.fill',
-          fallback: CupertinoIcons.play_fill,
-          size: 14,
-        ),
-        onPressed: onResume,
-      ),
-    ],
-  );
+        ],
+      );
 
   Widget _action(
     CNPalette palette, {
+    required bool touch,
     required String tooltip,
     required Widget icon,
     required VoidCallback? onPressed,
@@ -334,8 +343,8 @@ class HomeResumeCard extends StatelessWidget {
           backgroundColor: palette.textPrimary.withValues(
             alpha: palette.dark ? .12 : .065,
           ),
-          fixedSize: const Size.square(30),
-          minimumSize: const Size.square(30),
+          fixedSize: Size.square(touch ? 44 : 30),
+          minimumSize: Size.square(touch ? 44 : 30),
           visualDensity: VisualDensity.standard,
           padding: EdgeInsets.zero,
           shape: const CircleBorder(),

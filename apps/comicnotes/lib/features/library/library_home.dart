@@ -76,10 +76,13 @@ class LibraryHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
+    final androidTablet =
+        Theme.of(context).platform == TargetPlatform.android &&
+        CNTheme.usesTouchLayout(context);
     final refreshedShelves =
         !phone &&
         layout == HomeLayout.coverShelves &&
-        CNTheme.usesDesktopControls(context);
+        (CNTheme.usesDesktopControls(context) || androidTablet);
     return SizedBox.expand(
       child: ColoredBox(
         color: CNWindowGlassScope.color(
@@ -135,6 +138,10 @@ class LibraryHome extends StatelessWidget {
       });
     final palette = CNPalette.of(context);
     final compact = layout == HomeLayout.compactList;
+    final phoneActivity =
+        Theme.of(context).platform == TargetPlatform.android && phone
+        ? activitySummary
+        : null;
     final feature = layout == HomeLayout.readingFocus
         ? reading.firstOrNull
         : null;
@@ -145,6 +152,8 @@ class LibraryHome extends StatelessWidget {
     final displayedWanted = refreshedShelves
         ? wanted.where((item) => !readingIds.contains(item.series.id)).toList()
         : wanted;
+    final desktopShelves =
+        refreshedShelves && CNTheme.usesDesktopControls(context);
 
     Widget poster(
       SeriesSummary summary,
@@ -160,7 +169,7 @@ class LibraryHome extends StatelessWidget {
       wanted: wantToRead.contains(summary.series.id),
       opening: opening,
       showPublicationStatusOnCovers: showPublicationStatusOnCovers,
-      showComicTitle: refreshedShelves || showComicTitles,
+      showComicTitle: desktopShelves || showComicTitles,
       progressStyle: progressStyle,
       volumeCountMode: volumeCountMode,
       compact: compact || asRow,
@@ -294,7 +303,14 @@ class LibraryHome extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: refreshedShelves ? 6 : CNSpace.sm,
-              children: sections,
+              children: [
+                ...sections,
+                if (phoneActivity != null)
+                  Padding(
+                    padding: EdgeInsets.symmetric(horizontal: inset),
+                    child: phoneActivity,
+                  ),
+              ],
             ),
         ],
       ),
@@ -323,6 +339,7 @@ class LibraryHome extends StatelessWidget {
     final volume = _shortVolumeName(entry) ?? _currentVolume(entry, title);
     final resume = opening ? null : () => onRead(entry);
     final showPagePosition = progressStyle == HomeProgressStyle.bar;
+    final touch = CNTheme.usesTouchLayout(context);
     return KeyedSubtree(
       key: ValueKey('home-reading:$id'),
       child: HomeResumeCard(
@@ -348,12 +365,12 @@ class LibraryHome extends StatelessWidget {
         title: title,
         subtitle: [
           if (volume.isNotEmpty) volume,
-          progress == null
+          progress == null || (touch && showPagePosition)
               ? _pagePosition(entry)
               : '${(progress * 100).round()}%',
         ].join(' · '),
-        progress: progress,
-        positionTooltip: showPagePosition && progress != null
+        progress: touch && !showPagePosition ? null : progress,
+        positionTooltip: !touch && showPagePosition && progress != null
             ? _pagePosition(entry)
             : null,
         onResume: resume,
@@ -857,7 +874,10 @@ class _HomeSectionState extends State<_HomeSection> {
                         style: TextButton.styleFrom(
                           foregroundColor: palette.textPrimary,
                           padding: EdgeInsets.zero,
-                          minimumSize: const Size(0, 32),
+                          minimumSize: Size(
+                            0,
+                            CNTheme.usesTouchLayout(context) ? 44 : 32,
+                          ),
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
                         child: Row(
@@ -1071,6 +1091,7 @@ class _HomePoster extends StatelessWidget {
     final caption = [?captionVolume(shortProgressVolume), ?compactPosition];
     final shelfProgress =
         !cleanShelf ||
+            (percentageMode && CNTheme.usesTouchLayout(context)) ||
             progressEntry == null ||
             !progressEntry.hasResumePosition ||
             progressEntry.document.pageCount <= 0

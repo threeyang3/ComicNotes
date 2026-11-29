@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 const _title = '漫画文件的默认打开方式';
+const androidFileOpeningTitle = '在 Android 上打开漫画';
 const _help = '选择需要交给漫笺打开的格式。系统可能会要求确认；其他格式保持原来的打开方式。';
 const _formats = [
   ('cbz', 'CBZ 漫画'),
@@ -62,7 +63,20 @@ Future<void> showFileAssociations(
   await showDialog<void>(
     context: context,
     builder: (context) => switch (Theme.of(context).platform) {
-      TargetPlatform.iOS => _IOSOpenFiles(phone: phone),
+      TargetPlatform.android when CNTheme.usesTouchLayout(context) =>
+        const _MobileOpenFiles(
+          title: androidFileOpeningTitle,
+          instructions:
+              '在文件管理器中选择 CBZ、PDF、EPUB 或 MOBI，使用「打开方式 → 漫笺」。'
+              '如果文件管理器将 CBZ 识别为普通 ZIP，请回到漫笺，选择「导入漫画 → 导入本地文件…」。',
+        ),
+      TargetPlatform.iOS => _MobileOpenFiles(
+        title: phone ? '在 iPhone 上打开漫画' : '在 iPad 上打开漫画',
+        instructions:
+            '在「文件」中长按 CBZ、PDF、EPUB 或 MOBI，选择「共享 → 漫笺」。'
+            '${phone ? '也可以从书库的「＋」菜单导入文件或文件夹。' : '也可以在漫笺的「＋」菜单导入文件或文件夹。'}'
+            '导入时可选择复制到漫笺，或在文件提供器允许时保留原文件引用。',
+      ),
       TargetPlatform.windows => const _WindowsOpenFiles(),
       _ => const _FileAssociations(),
     },
@@ -123,22 +137,15 @@ class _WindowsOpenFilesState extends State<_WindowsOpenFiles> {
   );
 }
 
-class _IOSOpenFiles extends StatelessWidget {
-  const _IOSOpenFiles({required this.phone});
+class _MobileOpenFiles extends StatelessWidget {
+  const _MobileOpenFiles({required this.title, required this.instructions});
 
-  final bool phone;
+  final String title, instructions;
 
   @override
   Widget build(BuildContext context) => CNDialog(
-    title: Text(phone ? '在 iPhone 上打开漫画' : '在 iPad 上打开漫画'),
-    content: SizedBox(
-      width: 460,
-      child: Text(
-        '在「文件」中长按 CBZ、PDF、EPUB 或 MOBI，选择「共享 → 漫笺」。'
-        '${phone ? '也可以从书库的「＋」菜单导入文件或文件夹。' : '也可以在漫笺的「＋」菜单导入文件或文件夹。'}'
-        '导入时可选择复制到漫笺，或在文件提供器允许时保留原文件引用。',
-      ),
-    ),
+    title: Text(title),
+    content: SizedBox(width: 460, child: Text(instructions)),
     actions: [
       CNDialogAction.primary(
         onPressed: () => Navigator.pop(context),

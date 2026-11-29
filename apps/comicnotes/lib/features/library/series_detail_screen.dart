@@ -552,6 +552,8 @@ class SeriesDetailScreen extends StatelessWidget {
     final compactToolbar = CNCompactWindowToolbar.usesCompactLayout(context);
     final mac = usesDesktopLibraryChrome(context);
     final iPad = CNTheme.usesTouchLayout(context);
+    final androidTablet =
+        iPad && Theme.of(context).platform == TargetPlatform.android;
     final iPadWorkspace = iPad && cinematic && !phone;
     final inlineWorkspaceActions = iPadWorkspace && !_privateWorkspace;
     final volumeCaptionLayout = appPreferences.value.seriesVolumeCaptionLayout;
@@ -1966,7 +1968,7 @@ class SeriesDetailScreen extends StatelessWidget {
       body: cinematic
           ? SafeArea(
               top: inlineWorkspaceActions || phone,
-              bottom: phone,
+              bottom: phone || androidTablet,
               child: SeriesWorkspaceShell(
                 key: ValueKey(summary.series.id),
                 phoneTitle: phone ? summary.series.title : null,
@@ -2086,7 +2088,7 @@ class SeriesDetailScreen extends StatelessWidget {
             )
           : summary.documents.isEmpty
           ? SafeArea(
-              bottom: false,
+              bottom: androidTablet,
               child: fullSeries
                   ? CNEmptyState(
                       title: summary.series.title,
@@ -2107,7 +2109,13 @@ class SeriesDetailScreen extends StatelessWidget {
                       ),
                     ),
             )
-          : volumePage(readingHome: false, workspace: false),
+          : SafeArea(
+              top: false,
+              left: false,
+              right: false,
+              bottom: androidTablet,
+              child: volumePage(readingHome: false, workspace: false),
+            ),
     );
   }
 
