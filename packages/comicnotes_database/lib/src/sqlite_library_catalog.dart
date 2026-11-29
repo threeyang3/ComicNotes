@@ -3192,6 +3192,29 @@ class SqliteLibraryCatalog
       ),
   ];
 
+  /// Titles for reading history without reading the full library export.
+  /// Return every publication link so callers can check series visibility.
+  List<({DocumentId documentId, SeriesId seriesId, String work, String volume})>
+  readProgressTitles() => [
+    for (final row in _database.select('''
+      SELECT rp.document_id, s.id AS series_id, s.title AS work, p.title AS volume
+      FROM reading_progress rp
+      JOIN publication_documents pd ON pd.document_id=rp.document_id
+      JOIN publications p ON p.id=pd.publication_id
+      JOIN series s ON s.id=p.series_id
+      WHERE NOT EXISTS (
+        SELECT 1 FROM catalog_resources cr WHERE cr.document_id=rp.document_id
+      )
+      ORDER BY rp.document_id, p.sort_order, p.title COLLATE NOCASE, p.id
+    '''))
+      (
+        documentId: DocumentId(row['document_id'] as String),
+        seriesId: SeriesId(row['series_id'] as String),
+        work: row['work'] as String,
+        volume: row['volume'] as String,
+      ),
+  ];
+
   /// Uses the stored content signature and page count, independent of each
   /// installation's document IDs and the paths used to import a comic.
   Map<ProgressSyncIdentity, ProgressSyncValue> exportReadingProgress() {
