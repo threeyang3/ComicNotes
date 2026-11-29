@@ -28,7 +28,7 @@ flutter run -d <iphone-device-id> --dart-define=MANJIAN_IPAD_PRIVATE_TEST=true
 flutter test -d <iphone-simulator-id> --dart-define=MANJIAN_IPAD_PRIVATE_TEST=true integration_test/iphone_workspace_smoke_test.dart
 ```
 
-### Android 平板构建
+### Android 构建
 
 使用同一 Flutter SDK、JDK 17、Android SDK 平台 36 和 Flutter 声明的 NDK。Android 最低系统为 API 26。已有 Android 设备或模拟器可用于调试，横屏和窄窗都需要验收。Windows 可用 `ANDROID_HOME`、`GRADLE_USER_HOME` 和 `PUB_CACHE` 将 SDK 与缓存放在空间充足的磁盘。
 
@@ -40,10 +40,10 @@ cd apps/comicnotes
 flutter devices
 flutter run -d <android-device-id>
 flutter test integration_test/android_document_smoke_test.dart -d <android-device-id>
-flutter build apk --release --target-platform android-arm64 --split-per-abi
+flutter build apk --release --target-platform android-arm64 --split-per-abi --build-number=36
 ```
 
-正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 平板预览指南](guide/android-tablet-testing.md)
+示例命令使用 Android 预览 2 的构建号。通过 `--build-number` 设置 Android 的构建号，沿用共享版本名 `0.1.0`。正式发布需要单独配置签名。测试用 APK 可用本机开发密钥签名，升级安装须继续使用同一签名。Android Runner 位于 `apps/comicnotes/android`，文档桥接位于 `packages/comicnotes_editorial_native/android`。模拟器的测试资料使用一次性路径，完成后移除测试样本和临时包。[Android 预览指南](guide/android-tablet-testing.md)
 
 发布构建保留默认的依赖解析步骤，以便 Flutter 重新生成适用于发布模式的插件注册代码。产物位于 `apps/comicnotes/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`。仓库的常规质量检查覆盖 Dart 与桥接资源，Android 原生构建和设备验收使用上面的本地命令。
 

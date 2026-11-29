@@ -5,7 +5,46 @@ import 'package:flutter/material.dart';
 
 import '../settings/app_preferences.dart' show ShelfGlyph;
 import 'edition_tags.dart';
+import 'library_context_menu.dart';
 import 'volume_display_name.dart';
+
+enum LibraryShelfAction { rename, changeIcon, moveUp, moveDown, delete }
+
+List<PopupMenuEntry<LibraryShelfAction>> libraryShelfActionItems(
+  BuildContext context,
+  List<Shelf> shelves,
+  Shelf shelf,
+) => [
+  libraryContextMenuItem(
+    value: LibraryShelfAction.rename,
+    icon: CupertinoIcons.pencil,
+    label: '重命名书架',
+  ),
+  libraryContextMenuItem(
+    value: LibraryShelfAction.changeIcon,
+    icon: CupertinoIcons.paintbrush,
+    label: '更换书架图标…',
+  ),
+  libraryContextMenuItem(
+    value: LibraryShelfAction.moveUp,
+    enabled: shelves.first.id != shelf.id,
+    icon: CupertinoIcons.arrow_up,
+    label: '上移',
+  ),
+  libraryContextMenuItem(
+    value: LibraryShelfAction.moveDown,
+    enabled: shelves.last.id != shelf.id,
+    icon: CupertinoIcons.arrow_down,
+    label: '下移',
+  ),
+  const PopupMenuDivider(),
+  libraryContextMenuItem(
+    value: LibraryShelfAction.delete,
+    icon: CupertinoIcons.trash,
+    label: '删除书架',
+    foregroundColor: Theme.of(context).colorScheme.error,
+  ),
+];
 
 extension ShelfGlyphIcon on ShelfGlyph {
   String get symbol => switch (this) {

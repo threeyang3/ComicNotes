@@ -67,7 +67,12 @@ class LibraryNavigationController extends ChangeNotifier {
 
 /// One stable child element across portrait, landscape and split-window widths.
 class AdaptiveLibraryFrame extends StatefulWidget {
-  const AdaptiveLibraryFrame({super.key, required this.child});
+  const AdaptiveLibraryFrame({
+    super.key,
+    this.phone = false,
+    required this.child,
+  });
+  final bool phone;
   final Widget child;
   static const compactBreakpoint = 760.0;
   @override
@@ -76,7 +81,7 @@ class AdaptiveLibraryFrame extends StatefulWidget {
 
 class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
   final _navigation = LibraryNavigationController();
-  bool? _compact;
+  bool? _usesDrawer;
   @override
   void dispose() {
     _navigation.dispose();
@@ -90,11 +95,12 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
       builder: (context, constraints) {
         final compact =
             constraints.maxWidth < AdaptiveLibraryFrame.compactBreakpoint;
-        if (_compact != compact) {
-          _compact = compact;
-          if (!compact) {
+        final usesDrawer = compact && !widget.phone;
+        if (_usesDrawer != usesDrawer) {
+          _usesDrawer = usesDrawer;
+          if (!usesDrawer) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted && _compact == false) _navigation.close();
+              if (mounted && _usesDrawer == false) _navigation.close();
             });
           }
         }
@@ -110,42 +116,53 @@ class _AdaptiveLibraryFrameState extends State<AdaptiveLibraryFrame> {
             // The workspace Scaffold owns keyboard avoidance. Resizing both
             // scaffolds would subtract the keyboard twice in a split window.
             resizeToAvoidBottomInset: false,
-            drawerEnableOpenDragGesture: compact,
-            drawer: Drawer(
-              width: drawerWidth,
-              child: SafeArea(
-                child: ListenableBuilder(
-                  listenable: _navigation,
-                  builder: (context, _) => Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
-                        child: Row(
+            drawerEnableOpenDragGesture: usesDrawer,
+            drawer: widget.phone
+                ? null
+                : Drawer(
+                    width: drawerWidth,
+                    child: SafeArea(
+                      child: ListenableBuilder(
+                        listenable: _navigation,
+                        builder: (context, _) => Column(
                           children: [
-                            const Expanded(
-                              child: Text(
-                                '漫笺',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 8, 0),
+                              child: Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      '漫笺',
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '收起导航',
+                                    onPressed: _navigation.close,
+                                    icon: const Icon(
+                                      CupertinoIcons.xmark,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            IconButton(
-                              tooltip: '收起导航',
-                              onPressed: _navigation.close,
-                              icon: const Icon(CupertinoIcons.xmark, size: 18),
-                            ),
+                            Expanded(child: _navigation.sidebar(drawerWidth)),
                           ],
                         ),
                       ),
-                      Expanded(child: _navigation.sidebar(drawerWidth)),
-                    ],
+                    ),
                   ),
-                ),
-              ),
+            body: SafeArea(
+              top: false,
+              left: !widget.phone,
+              right: !widget.phone,
+              bottom: !widget.phone,
+              child: widget.child,
             ),
-            body: SafeArea(top: false, child: widget.child),
           ),
         );
       },

@@ -519,10 +519,22 @@ abstract final class CNTypography {
 abstract final class CNTheme {
   static bool get _windows =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
-  static String get _fontFamily => _windows ? 'Segoe UI' : '.AppleSystemUIFont';
-  static List<String> get _fontFallback => _windows
-      ? const ['Microsoft YaHei UI', 'Microsoft YaHei', 'Yu Gothic UI']
-      : const ['PingFang SC'];
+  static bool get _android =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  static String get _fontFamily => switch ((_windows, _android)) {
+    (true, _) => 'Segoe UI',
+    (_, true) => 'sans-serif',
+    _ => '.AppleSystemUIFont',
+  };
+  static List<String> get _fontFallback => switch ((_windows, _android)) {
+    (true, _) => const [
+      'Microsoft YaHei UI',
+      'Microsoft YaHei',
+      'Yu Gothic UI',
+    ],
+    (_, true) => const [],
+    _ => const ['PingFang SC'],
+  };
 
   /// Use the workspace font when a control replaces the inherited style.
   static TextStyle withSystemFont(TextStyle style) => style.copyWith(
@@ -845,7 +857,7 @@ abstract final class CNTheme {
       brightness: Brightness.dark,
       fontFamily: _fontFamily,
       fontFamilyFallback: _fontFallback,
-      cupertinoOverrideTheme: _windows
+      cupertinoOverrideTheme: _windows || _android
           ? NoDefaultCupertinoThemeData(
               textTheme: CupertinoTextThemeData(
                 textStyle: withSystemFont(
@@ -985,11 +997,6 @@ abstract final class CNTheme {
 
   static ThemeData _applySkin(ThemeData base, CNSkin skin, bool androidTablet) {
     final workspace = _CNWorkspaceTheme(skin, androidTablet);
-    if (androidTablet) {
-      base = base.copyWith(
-        textTheme: base.textTheme.apply(fontFamily: 'sans-serif'),
-      );
-    }
     final dark = base.brightness == Brightness.dark;
     final tones = skin._tones(dark);
     if (tones == null) {

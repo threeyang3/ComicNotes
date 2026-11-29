@@ -1862,6 +1862,97 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
+  testWidgets(
+    'Android narrow reader keeps tools and image export reachable',
+    (tester) async {
+      tester.view.physicalSize = const Size(960, 540);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const shareChannel = MethodChannel('comicnotes/reader-share');
+      final calls = <MethodCall>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(shareChannel, (call) async {
+        calls.add(call);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(shareChannel, null));
+      final document = _TestDocument(4, portrait: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(androidTablet: true),
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => Navigator.pushNamed(context, '/reader'),
+              child: const Text('打开漫画'),
+            ),
+          ),
+          routes: {
+            '/reader': (_) => ComicReaderScreen(
+              document: document,
+              title: '测试漫画',
+              initialPage: 1,
+              createAnnotation: draft,
+              onTranslate: (_) async {},
+            ),
+          },
+        ),
+      );
+      await tester.tap(find.text('打开漫画'));
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderPhoneToolbar), findsNothing);
+      expect(find.byTooltip('分享').hitTestable(), findsOneWidget);
+
+      tester.view.physicalSize = const Size(400, 780);
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(ReaderPhoneToolbar), findsOneWidget);
+      expect(find.text('2 / 4'), findsOneWidget);
+      for (final label in ['导航', '阅读', '画面', '更多阅读操作']) {
+        expect(find.byTooltip(label).hitTestable(), findsOneWidget);
+      }
+
+      final more = find.byTooltip('更多阅读操作');
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      expect(find.text('笔记与书签…').hitTestable(), findsOneWidget);
+      expect(find.text('日文阅读辅助…').hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('日文阅读辅助…'), findsNothing);
+      expect(find.byType(ComicReaderScreen), findsOneWidget);
+
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('分享与导出…'));
+      await tester.pumpAndSettle();
+      expect(find.text('分享图片…').hitTestable(), findsOneWidget);
+      expect(find.text('分享图片和笔记…').hitTestable(), findsOneWidget);
+      expect(find.text('复制漫画图片').hitTestable(), findsOneWidget);
+      expect(find.text('存入相册'), findsNothing);
+      await tester.tap(find.text('保存图片…'));
+      for (var attempt = 0; attempt < 100 && calls.isEmpty; attempt++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'exportPageImage');
+      final arguments = calls.single.arguments as Map;
+      expect(arguments['filename'], '测试漫画 · 第 2 页.png');
+      expect(img.decodePng(arguments['png'] as Uint8List), isNotNull);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(ComicReaderScreen), findsNothing);
+      expect(find.text('打开漫画').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('note menu hints follow changed and disabled shortcuts', (
     tester,
   ) async {

@@ -1040,7 +1040,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     required bool liveGlass,
     required double toolbarInset,
   }) {
-    final phone = _usesPhoneControls;
+    final phone = _usesCompactTouchControls;
     final canvasContent = phone
         ? SafeArea(top: false, bottom: false, child: content)
         : content;
@@ -1180,9 +1180,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
   bool get _desktopReader => _isNativeMacOS || _isWindows;
   bool get _usesTouchLayout => CNTheme.usesTouchLayout(context);
-  bool get _usesPhoneControls =>
-      Theme.of(context).platform == TargetPlatform.iOS &&
-      MediaQuery.sizeOf(context).shortestSide < 600;
+  bool get _usesCompactTouchControls =>
+      ReaderPhoneToolbar.usesCompactLayout(context);
   bool get _usesAndroidSharing =>
       defaultTargetPlatform == TargetPlatform.android && _usesTouchLayout;
   bool get _supportsNativeSharing =>
@@ -5379,7 +5378,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _scheduleControlsHide();
     final current = widget.document.pageAt(_page);
     final compactToolbar = CNCompactWindowToolbar.usesCompactLayout(context);
-    final phone = _usesPhoneControls;
+    final phone = _usesCompactTouchControls;
     final background = _readerBackground;
     // The foreground menu or sheet can use the glass surface while it is open.
     final liveGlass =
@@ -7287,7 +7286,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             SizedBox(
               height:
                   ReaderPageScrubber.overlayHeight(
-                    compact: _usesPhoneControls,
+                    compact: _usesCompactTouchControls,
                   ) +
                   MediaQuery.paddingOf(context).bottom,
             ),
