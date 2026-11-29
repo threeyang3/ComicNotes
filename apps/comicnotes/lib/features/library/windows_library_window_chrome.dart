@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,35 +10,59 @@ typedef WindowsLibraryTitlebarMetrics = ({
   double trailingInset,
 });
 
-/// Keeps the system caption integrated only while the library page is on top.
+/// Integrates the system caption for the library and its public series details.
 class WindowsLibraryWindowChrome extends NavigatorObserver {
   WindowsLibraryWindowChrome() {
     _channel.setMethodCallHandler(_handleMessage);
   }
 
   static const _channel = MethodChannel('comicnotes/window-chrome');
+  static const seriesRouteSettings = RouteSettings(
+    name: 'windows-series-detail',
+  );
   final metrics = ValueNotifier<WindowsLibraryTitlebarMetrics?>(null);
-  bool _rootPageOnTop = false;
+  Route<dynamic>? _topRoute;
   bool _workspaceEnabled = true;
   bool _updateScheduled = false;
   bool _requested = false;
   bool _disposed = false;
   int _revision = 0;
-  Rect? _measuredDragRegion;
+  final _measuredDragRegions = <Route<dynamic>, Rect>{};
   Rect? _publishedDragRegion;
 
   @override
   void didChangeTop(Route<dynamic> topRoute, Route<dynamic>? previousTopRoute) {
     if (topRoute is PopupRoute) return;
-    final rootPageOnTop = topRoute is PageRoute && topRoute.isFirst;
-    if (_rootPageOnTop == rootPageOnTop) return;
-    _rootPageOnTop = rootPageOnTop;
+    if (_topRoute == topRoute) return;
+    _topRoute = topRoute;
+    _publishDragRegion();
     _scheduleNativeUpdate();
   }
+
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _measuredDragRegions.remove(route);
+  }
+
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    _measuredDragRegions.remove(route);
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    _measuredDragRegions.remove(oldRoute);
+  }
+
+  bool _canIntegrate(Route<dynamic>? route) =>
+      route is PageRoute &&
+      (route.settings == seriesRouteSettings ||
+          route.isFirst && _workspaceEnabled);
 
   void setWorkspaceEnabled(bool enabled) {
     if (_workspaceEnabled == enabled) return;
     _workspaceEnabled = enabled;
+    _publishDragRegion();
     _scheduleNativeUpdate();
   }
 
@@ -47,7 +72,7 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _updateScheduled = false;
       if (_disposed) return;
-      final enabled = _rootPageOnTop && _workspaceEnabled;
+      final enabled = _canIntegrate(_topRoute);
       if (_requested == enabled) return;
       _requested = enabled;
       _publishedDragRegion = null;
@@ -94,15 +119,18 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
     return null;
   }
 
-  void updateDragRegion(Rect bounds) {
-    if (_disposed) return;
-    _measuredDragRegion = bounds;
+  void updateDragRegion(Route<dynamic> route, Rect bounds) {
+    if (_disposed || !route.isActive || !_canIntegrate(route)) return;
+    _measuredDragRegions[route] = bounds;
     _publishDragRegion();
   }
 
   void _publishDragRegion() {
-    final bounds = _measuredDragRegion;
-    if (!_requested || metrics.value == null || bounds == null) return;
+    if (!_requested || metrics.value == null) return;
+    // Mounted, covered routes can still lay out. Only publish the visible row.
+    final bounds = _canIntegrate(_topRoute)
+        ? _measuredDragRegions[_topRoute] ?? Rect.zero
+        : Rect.zero;
     if (_publishedDragRegion == bounds) return;
     _publishedDragRegion = bounds;
     unawaited(
@@ -133,4 +161,79 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
       unawaited(_invoke('setIntegratedTitlebar', {'enabled': false}));
     }
   }
+}
+
+/// Places Flutter controls before the blank drag area and native buttons.
+class WindowsIntegratedTitlebar extends StatelessWidget
+    implements PreferredSizeWidget {
+  const WindowsIntegratedTitlebar({
+    super.key,
+    required this.metrics,
+    required this.controls,
+    required this.dragRegionKey,
+    this.captionSpaceKey,
+    this.onDragRegionChanged,
+  });
+
+  final WindowsLibraryTitlebarMetrics metrics;
+  final Widget controls;
+  final Key dragRegionKey;
+  final Key? captionSpaceKey;
+  final ValueChanged<Rect>? onDragRegionChanged;
+
+  static double _rowHeight(WindowsLibraryTitlebarMetrics metrics) =>
+      math.max(36.0, metrics.height);
+
+  static Size sizeFor(WindowsLibraryTitlebarMetrics metrics) =>
+      Size.fromHeight(metrics.topInset + _rowHeight(metrics));
+
+  @override
+  Size get preferredSize => sizeFor(metrics);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(top: metrics.topInset),
+    child: SizedBox(
+      height: _rowHeight(metrics),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final captionWidth = math.min(
+            metrics.trailingInset,
+            constraints.maxWidth,
+          );
+          final available = constraints.maxWidth - captionWidth;
+          final gap = math.min(12.0, available / 3);
+          return Row(
+            textDirection: TextDirection.ltr,
+            children: [
+              SizedBox(width: gap),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: available - 2 * gap),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: controls,
+                ),
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, _) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!context.mounted) return;
+                      final box = context.findRenderObject() as RenderBox?;
+                      if (box == null || !box.hasSize) return;
+                      onDragRegionChanged?.call(
+                        box.localToGlobal(Offset.zero) & box.size,
+                      );
+                    });
+                    return SizedBox.expand(key: dragRegionKey);
+                  },
+                ),
+              ),
+              SizedBox(key: captionSpaceKey, width: captionWidth, height: 36),
+            ],
+          );
+        },
+      ),
+    ),
+  );
 }

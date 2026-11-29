@@ -7,10 +7,14 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'series_window_toolbar.dart';
+import 'windows_library_window_chrome.dart';
 
 class StandaloneComicDetail extends StatefulWidget {
   const StandaloneComicDetail({
     super.key,
+    this.windowsChrome,
+    this.windowsTitlebar,
     required this.entry,
     required this.loadMetadata,
     required this.buildSeriesDetail,
@@ -26,6 +30,8 @@ class StandaloneComicDetail extends StatefulWidget {
     this.coverRefresh = 0,
   });
 
+  final WindowsLibraryWindowChrome? windowsChrome;
+  final WindowsLibraryTitlebarMetrics? windowsTitlebar;
   final LibraryEntry entry;
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final WidgetBuilder buildSeriesDetail;
@@ -93,9 +99,10 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
     return Scaffold(
       key: const ValueKey('standalone-comic-detail'),
       primary: false,
-      appBar: CNCompactWindowToolbar(
+      appBar: SeriesWindowToolbar(
+        windowsChrome: widget.windowsChrome,
+        windowsTitlebar: widget.windowsTitlebar,
         onBack: () => Navigator.maybePop(context),
-        glassActions: false,
         actions: [
           CNPopupMenuButton<bool>(
             tooltip: '更多操作',

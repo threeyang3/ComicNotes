@@ -425,6 +425,61 @@ void main() {
 
       final compact = find.byKey(const ValueKey('standalone-comic-detail'));
       final back = find.byTooltip('Back').hitTestable();
+      final detailTitlebar = find.byKey(
+        const ValueKey('series-window-titlebar'),
+      );
+      final detailControls = find.descendant(
+        of: detailTitlebar,
+        matching: find.byKey(const ValueKey('series-window-controls')),
+      );
+      final detailDrag = find.descendant(
+        of: detailTitlebar,
+        matching: find.byKey(const ValueKey('series-window-drag-region')),
+      );
+      final captionSpace = find.descendant(
+        of: detailTitlebar,
+        matching: find.byKey(const ValueKey('series-window-caption-space')),
+      );
+      final libraryTitlebar = find.byKey(
+        const ValueKey('library-window-toolbar'),
+      );
+      final libraryDrag = find.descendant(
+        of: libraryTitlebar,
+        matching: find.byKey(const ValueKey('library-window-drag-region')),
+      );
+      Finder detailAction(String tooltip) => find.descendant(
+        of: detailControls,
+        matching: find.byTooltip(tooltip),
+      );
+      Future<void> expectDetailChrome(List<String> tooltips) async {
+        await _until(tester, () => detailDrag.evaluate().isNotEmpty);
+        final titlebar = tester.getRect(detailTitlebar);
+        final controls = tester.getRect(detailControls);
+        final drag = tester.getRect(detailDrag);
+        final caption = tester.getRect(captionSpace);
+        expect(controls.left - titlebar.left, inInclusiveRange(0, 32));
+        expect(controls.right, lessThanOrEqualTo(drag.left));
+        expect(drag.width, greaterThan(0));
+        expect(drag.right, closeTo(caption.left, 1));
+        expect(caption.width, greaterThan(0));
+        expect(caption.right, closeTo(titlebar.right, 1));
+        var previousX = titlebar.left;
+        for (final tooltip in ['Back', ...tooltips]) {
+          final action = detailAction(tooltip).hitTestable();
+          expect(action, findsOneWidget);
+          final center = tester.getCenter(action);
+          expect(center.dx, greaterThan(previousX));
+          expect(center.dy, closeTo(controls.center.dy, 1));
+          previousX = center.dx;
+        }
+      }
+
+      Future<void> expectLibraryChrome() async {
+        await _until(tester, () => libraryDrag.evaluate().isNotEmpty);
+        expect(tester.getSize(libraryDrag).width, greaterThan(0));
+        expect(detailTitlebar, findsNothing);
+      }
+
       Finder poster(LibraryEntry entry) =>
           find.byKey(ValueKey('media-poster-${entry.series.id.value}'));
       Finder compactText(String text) =>
@@ -453,9 +508,11 @@ void main() {
         final original = seriesDetailTitle(entry.series.title);
         await _until(tester, () => original.evaluate().isNotEmpty);
         expect(compact, findsNothing, reason: entry.series.title);
+        await expectDetailChrome(['作品资料', '复制链接']);
         expect(tester.takeException(), isNull, reason: entry.series.title);
         await tester.tap(back);
         await tester.pumpAndSettle();
+        await expectLibraryChrome();
       }
 
       await openDetail(plain);
@@ -464,6 +521,17 @@ void main() {
       expect(find.text('scan_0042'), findsOneWidget);
       expect(compactText('本机文件'), findsOneWidget);
       expect(compactText('CBZ · 3 页'), findsOneWidget);
+      await expectDetailChrome(['更多操作']);
+      final compactDragBounds = tester.getRect(detailDrag);
+      final compactCaptionBounds = tester.getRect(captionSpace);
+      await tester.tap(detailAction('更多操作'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看完整作品详情'), findsOneWidget);
+      expect(tester.getRect(detailDrag), compactDragBounds);
+      expect(tester.getRect(captionSpace), compactCaptionBounds);
+      await tester.tapAt(tester.getBottomRight(compact) - const Offset(12, 12));
+      await tester.pumpAndSettle();
+      expect(find.text('查看完整作品详情'), findsNothing);
       await tester.tap(compactText('文件详情').hitTestable());
       await tester.pumpAndSettle();
       final inspector = find.byType(CNDialog);
@@ -483,9 +551,11 @@ void main() {
         tester.widget<ComicReaderScreen>(reader).document.id,
         plain.document.id,
       );
+      expect(detailTitlebar, findsNothing);
       await tester.tap(back);
       await _until(tester, () => reader.evaluate().isEmpty);
       await tester.pumpAndSettle();
+      await expectLibraryChrome();
       expect(tester.takeException(), isNull);
       await close();
     },
