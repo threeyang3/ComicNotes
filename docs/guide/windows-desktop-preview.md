@@ -4,7 +4,7 @@ Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件
 
 ## 安装并开始阅读
 
-1. 从私有 GitHub Releases 下载 `*-windows-x64-preview-setup.exe`，安装后从开始菜单打开「漫笺」。使用便携 ZIP 时，解压完整目录后双击 `manjian.exe`。[Windows 预发行](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.3) · [安装、更新和卸载](../release/WINDOWS.md)
+1. 从私有 GitHub Releases 下载 `*-windows-x64-preview-setup.exe`，安装后从开始菜单打开「漫笺」。使用便携 ZIP 时，解压完整目录后双击 `manjian.exe`。[Windows 预发行](https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4) · [安装、更新和卸载](../release/WINDOWS.md)
 2. 点击窗口顶部「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。支持 CBZ、PDF、图片或文字 EPUB，以及无 DRM 的经典图片 MOBI。漫笺保存可离线阅读的副本。
 3. 打开一卷，用方向键或 Page Up / Page Down 翻页。在「添加笔记」中保存书签、画面或点批注，之后可从侧栏「笔记」回到原页。右键漫画页可导出原页 PNG 或添加笔记。
 4. 使用 Ctrl+O 导入、Ctrl+F 搜索、Ctrl+, 打开设置。「设置 → 通用」可以切换深浅色、皮肤、侧栏和书库布局。
@@ -15,6 +15,7 @@ Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件
 
 ## 近期更新
 
+- 作品详情使用单行窗口顶栏。左侧是返回和页面操作，中间可拖动窗口，右侧保留最小化、最大化和关闭。
 - 只有一份本机漫画文件、没有作品资料和明确卷号时，作品详情使用精简布局。封面和阅读入口集中展示，点「文件详情」可查看原文件名与路径。
 - 主工作区顶栏左侧是侧栏开关、导入和搜索，右侧保留最小化、最大化和关闭。媒体库和题材标签从侧栏进入，阅读统计和网盘来源在侧栏底部的设置上方。
 - 漫画页的搜索框与阅读状态筛选并排，状态筛选与上方操作组右对齐。笔记工作区的标题、搜索、已保存视图和笔记操作在侧栏右边，窗口较窄时会分行显示。

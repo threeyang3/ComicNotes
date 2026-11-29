@@ -10,7 +10,7 @@ Windows 10 和 Windows 11 x64 用户可运行 `Manjian-<版本>-windows-x64-prev
 
 先按开发说明生成 Windows x64 Release 目录。保留 `manjian.exe`、DLL、`data` 和 `licenses`。安装包只打包这些运行文件。 [Windows 桌面构建](../development.md#windows-桌面构建)
 
-从 `apps/comicnotes` 运行 `flutter build windows --release --build-number=35` 可生成 Windows 预览 3（`0.1.0+35`）。
+从 `apps/comicnotes` 运行 `flutter build windows --release --build-number=36` 可生成 Windows 预览 4（`0.1.0+36`）。
 
 打包使用官方 Inno Setup 7.1.1 x64。其安装文件 `innosetup-7.1.1-x64.exe` 的 SHA-256 为 `8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0`，Authenticode 签名发布者为 `Pyrsys B.V.`。核验下载后可用 `/PORTABLE=1 /CURRENTUSER /DIR="D:\ManjianDev\windows-tools\InnoSetup-7.1.1"` 将工具放在开发盘。打包脚本还会核对已安装 `ISCC.exe` 的版本、签名和哈希。 [官方 7.1.1 下载](https://github.com/jrsoftware/issrc/releases/tag/is-7_1_1) · [官方验证说明](https://jrsoftware.org/inno-setup/downloads/verify) · [便携工具模式](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)
 

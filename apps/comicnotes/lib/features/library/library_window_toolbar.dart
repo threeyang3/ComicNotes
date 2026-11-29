@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
@@ -530,14 +528,11 @@ class LibraryWindowToolbar extends StatelessWidget
   static const _buttonSize = Size.square(28);
   static const _unitActionGap = 8.0;
 
-  double get _windowsRowHeight => math.max(36.0, windowsTitlebar?.height ?? 0);
-
   @override
-  Size get preferredSize => Size.fromHeight(
-    windowsTitlebar != null
-        ? windowsTitlebar!.topInset + _windowsRowHeight
-        : CNCompactWindowToolbar.height,
-  );
+  Size get preferredSize => switch (windowsTitlebar) {
+    final metrics? => WindowsIntegratedTitlebar.sizeFor(metrics),
+    null => const Size.fromHeight(CNCompactWindowToolbar.height),
+  };
 
   static ButtonStyle buttonStyle(BuildContext context, {bool active = false}) {
     return usesDesktopLibraryChrome(context)
@@ -635,47 +630,16 @@ class LibraryWindowToolbar extends StatelessWidget
       liveGlass: true,
     );
     if (windowsTitlebar case final metrics?) {
-      return Padding(
+      return WindowsIntegratedTitlebar(
         key: const ValueKey('library-window-toolbar'),
-        padding: EdgeInsets.only(top: metrics.topInset),
-        child: SizedBox(
-          height: _windowsRowHeight,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final captionWidth = math.min(
-                metrics.trailingInset,
-                constraints.maxWidth,
-              );
-              final available = constraints.maxWidth - captionWidth;
-              final gap = math.min(12.0, available / 3);
-              return Row(
-                textDirection: TextDirection.ltr,
-                children: [
-                  SizedBox(width: gap),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: math.max(0.0, available - 2 * gap),
-                    ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        key: const ValueKey('library-global-titlebar-controls'),
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 4,
-                        children: [sidebarAction, importAction, ?searchAction],
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: _WindowsLibraryDragRegion(
-                      onRegionChanged: onWindowsDragRegionChanged,
-                    ),
-                  ),
-                  SizedBox(width: captionWidth),
-                ],
-              );
-            },
-          ),
+        metrics: metrics,
+        dragRegionKey: const ValueKey('library-window-drag-region'),
+        onDragRegionChanged: onWindowsDragRegionChanged,
+        controls: Row(
+          key: const ValueKey('library-global-titlebar-controls'),
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [sidebarAction, importAction, ?searchAction],
         ),
       );
     }
@@ -811,25 +775,6 @@ class LibraryWindowToolbar extends StatelessWidget
       ),
     );
   }
-}
-
-class _WindowsLibraryDragRegion extends StatelessWidget {
-  const _WindowsLibraryDragRegion({required this.onRegionChanged});
-
-  final ValueChanged<Rect>? onRegionChanged;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, _) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!context.mounted) return;
-        final box = context.findRenderObject() as RenderBox?;
-        if (box == null || !box.hasSize) return;
-        onRegionChanged?.call(box.localToGlobal(Offset.zero) & box.size);
-      });
-      return const SizedBox.expand(key: ValueKey('library-window-drag-region'));
-    },
-  );
 }
 
 /// The current destination title, search field and page actions below Windows chrome.

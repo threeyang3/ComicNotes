@@ -56,7 +56,9 @@ import 'series_volume_sort.dart';
 import 'series_volume_layout.dart';
 import 'volume_display_name.dart';
 import 'series_volume_row.dart';
+import 'series_window_toolbar.dart';
 import 'standalone_comic_detail.dart';
+import 'windows_library_window_chrome.dart';
 
 class SeriesDetailScreen extends StatelessWidget {
   final bool phone;
@@ -79,6 +81,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   const SeriesDetailScreen({
     super.key,
+    this.windowsChrome,
     this.phone = false,
     this.onBrowseAuthor,
     required this.openMetadataDocument,
@@ -169,6 +172,7 @@ class SeriesDetailScreen extends StatelessWidget {
          (onLockPrivacySpace == null) == (onRemoveFromPrivacySpace == null),
        );
 
+  final WindowsLibraryWindowChrome? windowsChrome;
   final ValueChanged<String>? onBrowseAuthor;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
@@ -243,13 +247,28 @@ class SeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final chrome = windowsChrome;
+    if (chrome == null) return _buildDetail(context, null);
+    return ValueListenableBuilder(
+      valueListenable: chrome.metrics,
+      builder: (context, metrics, _) => _buildDetail(context, metrics),
+    );
+  }
+
+  Widget _buildDetail(
+    BuildContext context,
+    WindowsLibraryTitlebarMetrics? windowsTitlebar,
+  ) {
     final entry = _standaloneEntry(context);
-    if (entry == null) return _buildSeriesDetail(context);
+    if (entry == null) return _buildSeriesDetail(context, windowsTitlebar);
     final model = discovery;
     return StandaloneComicDetail(
+      windowsChrome: windowsChrome,
+      windowsTitlebar: windowsTitlebar,
       entry: entry,
       loadMetadata: loadMetadata,
-      buildSeriesDetail: _buildSeriesDetail,
+      buildSeriesDetail: (context) =>
+          _buildSeriesDetail(context, windowsTitlebar),
       covers: covers,
       coverRefresh: coverRefresh,
       onRead: onContinue ?? () => onOpen(entry),
@@ -333,7 +352,10 @@ class SeriesDetailScreen extends StatelessWidget {
     return entry;
   }
 
-  Widget _buildSeriesDetail(BuildContext context) {
+  Widget _buildSeriesDetail(
+    BuildContext context,
+    WindowsLibraryTitlebarMetrics? windowsTitlebar,
+  ) {
     final cinematic = _cinematic;
     final seriesSections = _byPublicationSection(summary.documents);
     final primarySection =
@@ -1894,7 +1916,11 @@ class SeriesDetailScreen extends StatelessWidget {
 
     return Scaffold(
       primary: !compactToolbar,
-      extendBodyBehindAppBar: !cinematic && !iPad && (!mac || !compactToolbar),
+      extendBodyBehindAppBar:
+          windowsTitlebar == null &&
+          !cinematic &&
+          !iPad &&
+          (!mac || !compactToolbar),
       appBar: inlineWorkspaceActions || (cinematic && phone)
           ? null
           : phone
@@ -1908,10 +1934,11 @@ class SeriesDetailScreen extends StatelessWidget {
               ],
             )
           : compactToolbar
-          ? CNCompactWindowToolbar(
+          ? SeriesWindowToolbar(
+              windowsChrome: windowsChrome,
+              windowsTitlebar: windowsTitlebar,
               onBack: () => Navigator.maybePop(context),
-              glassActions: false,
-              actions: mac && !cinematic
+              actions: windowsTitlebar == null && mac && !cinematic
                   ? [
                       CNMacControlGroup(
                         liveGlass: false,

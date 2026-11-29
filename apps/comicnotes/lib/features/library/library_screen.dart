@@ -1711,6 +1711,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     WindowsLibraryTitlebarMetrics? windowsTitlebar,
   }) {
     final windowsChrome = windowsTitlebar != null;
+    final windowsRoute = windowsChrome ? ModalRoute.of(context) : null;
     // Each destination derives only the catalog data it displays in this build.
     late final allEntries = _catalog.browseEntries.where(_publicEntry).toList();
     late final visibleEntries = _visibleLibraryEntries(allEntries);
@@ -2348,8 +2349,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   quietDestinations: _filter == '主页',
                   countLabel: countLabel,
                   windowsTitlebar: windowsTitlebar,
-                  onWindowsDragRegionChanged:
-                      widget.windowsLibraryChrome?.updateDragRegion,
+                  onWindowsDragRegionChanged: windowsRoute == null
+                      ? null
+                      : (region) => widget.windowsLibraryChrome
+                            ?.updateDragRegion(windowsRoute, region),
                   collapsed: collapsed,
                   onToggleSidebar: _toggleSidebar,
                   onImport: importFiles,
@@ -3941,7 +3944,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
 
     _cancelReaderOpening();
+    final windowsChrome = privateWorkspace ? null : widget.windowsLibraryChrome;
     final route = _seriesPageRoute<_SeriesReadingTarget>(
+      settings: windowsChrome == null
+          ? null
+          : WindowsLibraryWindowChrome.seriesRouteSettings,
       builder: (context) => StatefulBuilder(
         builder: (context, refresh) => ListenableBuilder(
           listenable: Listenable.merge([
@@ -4079,6 +4086,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             }
 
             return SeriesDetailScreen(
+              windowsChrome: windowsChrome,
               phone: widget.iPhone,
               onLockPrivacySpace: privateWorkspace
                   ? widget.privacy!.lock
@@ -4553,11 +4561,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
   }
 
-  PageRoute<T> _seriesPageRoute<T>({required WidgetBuilder builder}) {
+  PageRoute<T> _seriesPageRoute<T>({
+    required WidgetBuilder builder,
+    RouteSettings? settings,
+  }) {
     if (widget.iPhone) {
       return CupertinoPageRoute<T>(builder: builder);
     }
     return PageRouteBuilder<T>(
+      settings: settings,
       transitionDuration: Duration.zero,
       reverseTransitionDuration: Duration.zero,
       pageBuilder: (context, _, _) => builder(context),
