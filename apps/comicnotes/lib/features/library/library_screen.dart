@@ -4215,6 +4215,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onResetBookCover: _resetBookCover,
               openMetadataDocument: widget.openDocument,
               loadMetadata: _bookMetadata.load,
+              hasEditedFileMetadata: catalog is SqliteLibraryCatalog
+                  ? (id) {
+                      final content = catalog.editorialContent(id);
+                      return content != null &&
+                          (content.metadata.isNotEmpty ||
+                              content.chapters.isNotEmpty);
+                    }
+                  : null,
               onShowChapters:
                   volumeSummary.documents.any(supportsSeriesChapters)
                   ? openChapters
@@ -4274,6 +4282,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onEditionFilterChanged: (filter) =>
                   refresh(() => _seriesEditionFilters[editionScope] = filter),
               summary: currentSummary,
+              seriesDocumentCount: fullSummary.documentCount,
               filteredDocuments: volumeSummary.documents,
               fileAvailability: _fileAvailability,
               resourceOverview: SeriesResourceOverview(
