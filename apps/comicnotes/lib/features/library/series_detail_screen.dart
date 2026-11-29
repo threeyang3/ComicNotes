@@ -56,6 +56,7 @@ import 'series_volume_sort.dart';
 import 'series_volume_layout.dart';
 import 'volume_display_name.dart';
 import 'series_volume_row.dart';
+import 'standalone_comic_detail.dart';
 
 class SeriesDetailScreen extends StatelessWidget {
   final bool phone;
@@ -74,6 +75,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final DownloadQueue? downloadQueue;
   final Future<ComicDocument> Function(DocumentId) openMetadataDocument;
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
+  final bool Function(DocumentId)? hasEditedFileMetadata;
   final Future<List<BookFilePath>> Function(LibraryEntry)? loadFilePaths;
   const SeriesDetailScreen({
     super.key,
@@ -81,6 +83,7 @@ class SeriesDetailScreen extends StatelessWidget {
     this.onBrowseAuthor,
     required this.openMetadataDocument,
     required this.loadMetadata,
+    this.hasEditedFileMetadata,
     this.loadFilePaths,
     this.onRenameVolume,
     this.onRenameVolumes,
@@ -112,6 +115,7 @@ class SeriesDetailScreen extends StatelessWidget {
     this.offline,
     this.downloadQueue,
     required this.summary,
+    required this.seriesDocumentCount,
     required this.filteredDocuments,
     required this.resourceOverview,
     required this.fileAvailability,
@@ -171,6 +175,7 @@ class SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onMoveToPrivacySpace;
   final VoidCallback? onLockPrivacySpace, onRemoveFromPrivacySpace;
   final SeriesSummary summary;
+  final int seriesDocumentCount;
   final List<LibraryEntry> filteredDocuments;
   final SeriesResourceOverview resourceOverview;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
@@ -238,6 +243,97 @@ class SeriesDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final entry = _standaloneEntry(context);
+    if (entry == null) return _buildSeriesDetail(context);
+    final model = discovery;
+    return StandaloneComicDetail(
+      entry: entry,
+      loadMetadata: loadMetadata,
+      buildSeriesDetail: _buildSeriesDetail,
+      covers: covers,
+      coverRefresh: coverRefresh,
+      onRead: onContinue ?? () => onOpen(entry),
+      hasResume: onContinue != null,
+      wantToRead: wantToRead,
+      onToggleWantToRead: onToggleWantToRead,
+      onFileDetails: (context) => showBookMetadata(
+        context,
+        entry,
+        openDocument: openMetadataDocument,
+        loadMetadata: loadMetadata,
+        loadFilePaths: loadFilePaths == null
+            ? null
+            : () => loadFilePaths!(entry),
+        covers: covers,
+        onEditEditorial: onEditEditorial == null
+            ? null
+            : () => onEditEditorial!(entry),
+      ),
+      onEdit: onEdit,
+      onMatch: model == null || model.busy
+          ? null
+          : (context) => SeriesMetadataAction.match.run(
+              context,
+              model: model,
+              seriesId: entry.series.id.value,
+              title: entry.series.title,
+            ),
+      showMatch: model != null,
+    );
+  }
+
+  LibraryEntry? _standaloneEntry(BuildContext context) {
+    // Scoped series summaries can contain only a subset of the real files.
+    if (Theme.of(context).platform != TargetPlatform.windows ||
+        _privateWorkspace ||
+        initialPage != SeriesWorkspacePage.reading ||
+        seriesDocumentCount != 1 ||
+        summary.publications.length != 1 ||
+        summary.documents.length != 1) {
+      return null;
+    }
+    final entry = summary.documents.single;
+    final series = summary.series;
+    final publication = entry.publication;
+    final document = entry.document;
+    final id = document.id;
+    if (publication.type != PublicationType.volume ||
+        volumeNumber(entry) != null ||
+        document.isReflowableEpub ||
+        document.format == DocumentFormat.mobi ||
+        document.needsPreparation ||
+        document.fingerprint?.isNotEmpty != true ||
+        !storage.imported.contains(id) ||
+        !storage.availableLocal.contains(id) ||
+        storage.remote.contains(id) ||
+        entry.isSyncedOnly ||
+        fileAvailability(entry) != LibraryFileAvailability.readable) {
+      return null;
+    }
+    if (publication.hasDisplayTitle ||
+        publication.title.trim() != series.title.trim() ||
+        publication.releaseDate != null ||
+        series.coverUri != null ||
+        publication.coverUri != null ||
+        series.publicationStatus != PublicationStatus.unknown ||
+        [
+          series.sortTitle,
+          series.originalTitle,
+          series.author,
+          series.description,
+          entry.edition,
+          entry.editionPublisher,
+          publication.fullTitle,
+        ].any((text) => text?.trim().isNotEmpty == true) ||
+        discovery?.store.metadata(series.id.value) != null ||
+        discovery?.wikipedia?.reference(series.id.value) != null ||
+        hasEditedFileMetadata?.call(id) == true) {
+      return null;
+    }
+    return entry;
+  }
+
+  Widget _buildSeriesDetail(BuildContext context) {
     final cinematic = _cinematic;
     final seriesSections = _byPublicationSection(summary.documents);
     final primarySection =

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -6,11 +7,14 @@ import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/workspace_app.dart';
 import 'package:comicnotes/features/backup/library_backup.dart';
 import 'package:comicnotes/features/library/library_sidebar.dart';
+import 'package:comicnotes/features/library/local_comic_import.dart';
+import 'package:comicnotes/features/library/standalone_comic_detail.dart';
 import 'package:comicnotes/features/sync/portable_file_folder.dart';
 import 'package:comicnotes/platform/keychain_credential_store.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
@@ -34,40 +38,8 @@ void main() {
   testWidgets('Windows opens a Unicode CBZ through the desktop file inbox', (
     tester,
   ) async {
-    expect(Platform.isWindows, isTrue);
-    // The native Debug runner also needs this per-run directory for its
-    // singleton mutex and credentials. Release builds ignore the variable.
-    final nativeRoot = Platform.environment['MANJIAN_WINDOWS_TEST_ROOT'];
-    expect(nativeRoot, isNotNull, reason: 'Use the Windows acceptance script.');
-    final root = await Directory.systemTemp.createTemp('manjian-windows-ui.');
-    addTearDown(() => root.delete(recursive: true));
-    final library = await Directory(p.join(root.path, '资料库')).create();
-    final dependencies = await openAppDependencies(
-      isolatedTestDirectory: library,
-    );
-    var closed = false;
-    Future<void> closeWorkspace() async {
-      if (closed) return;
-      closed = true;
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-      dependencies.downloadQueue.dispose();
-      dependencies.preparations.dispose();
-      dependencies.sources.dispose();
-      dependencies.accounts.dispose();
-      dependencies.nutstoreSync.dispose();
-      dependencies.baiduImportUpload.dispose();
-      dependencies.readingProgressSync.dispose();
-      dependencies.readingStatistics.dispose();
-      dependencies.personalReviews.dispose();
-      dependencies.contentSearch?.dispose();
-      dependencies.privacy.dispose();
-      dependencies.appPreferences.dispose();
-      dependencies.readerPreferences.dispose();
-      (dependencies.catalog as SqliteLibraryCatalog).close();
-    }
-
-    addTearDown(closeWorkspace);
+    final (:root, :library, :dependencies, close: closeWorkspace) =
+        await _isolatedWorkspace(tester);
     dependencies.readerPreferences.setDefaults(
       const ReaderPreferences(doublePage: false),
     );
@@ -374,6 +346,151 @@ void main() {
     expect(await credentials.readSecret(key), isNull);
   });
 
+  testWidgets(
+    'Windows opens a compact detail only for the standalone local CBZ without metadata',
+    (tester) async {
+      final (:root, :dependencies, :close, library: _) =
+          await _isolatedWorkspace(tester);
+      final importer = LocalComicImporter(
+        catalog: dependencies.catalog,
+        directory: dependencies.documentsDirectory,
+      );
+      final group = await Directory(p.join(root.path, '夜读航线')).create();
+      Future<LibraryEntry> importFixture(
+        String path,
+        int colorOffset, {
+        String? comicInfo,
+      }) async {
+        final file = await _comic(
+          path,
+          colorOffset: colorOffset,
+          comicInfo: comicInfo,
+        );
+        return (await importer.importFile(file.path)).entry;
+      }
+
+      final plain = await importFixture(p.join(root.path, 'scan_0042.cbz'), 0);
+      final embedded = await importFixture(
+        p.join(root.path, 'scan_0043.cbz'),
+        10,
+        comicInfo: '<ComicInfo><Imprint>仅存在于文件内</Imprint></ComicInfo>',
+      );
+      final numbered = await importFixture(
+        p.join(root.path, '月光旅程 第01卷.cbz'),
+        20,
+      );
+      final multi = await importFixture(p.join(group.path, '夜读航线 原稿.cbz'), 30);
+      final sibling = await importFixture(
+        p.join(group.path, '夜读航线 校样.cbz'),
+        40,
+      );
+      final legacy = await importFixture(
+        p.join(root.path, 'scan_0044.cbz'),
+        50,
+      );
+      expect(legacy.publication.number, isNull);
+      expect(legacy.document.fingerprint, isNotEmpty);
+      dependencies.database.execute(
+        'UPDATE documents SET fingerprint = NULL WHERE id = ?',
+        [legacy.document.id.value],
+      );
+      expect(
+        dependencies.catalog
+            .browseDocument(legacy.document.id)!
+            .document
+            .fingerprint,
+        isNull,
+      );
+      expect(plain.publication.number, isNull);
+      expect(embedded.publication.number, isNull);
+      expect(embedded.series.author, isNull);
+      expect(embedded.series.description, isNull);
+      expect(numbered.publication.number, 1);
+      expect(multi.publication.number, isNull);
+      expect(sibling.publication.number, isNull);
+      expect(sibling.series.id, multi.series.id);
+      final metadataCopy = await dependencies.openDocument.execute(
+        embedded.document.id,
+      );
+      try {
+        expect(metadataCopy.embeddedComicInfo?.imprint, '仅存在于文件内');
+      } finally {
+        await metadataCopy.close();
+      }
+
+      await tester.pumpWidget(buildComicNotesWorkspace(dependencies));
+      await tester.pumpAndSettle();
+      await tapLibraryDestination(tester, '漫画');
+      await tester.pumpAndSettle();
+
+      final compact = find.byKey(const ValueKey('standalone-comic-detail'));
+      final back = find.byTooltip('Back').hitTestable();
+      Finder poster(LibraryEntry entry) =>
+          find.byKey(ValueKey('media-poster-${entry.series.id.value}'));
+      Finder compactText(String text) =>
+          find.descendant(of: compact, matching: find.text(text));
+      Future<void> openDetail(LibraryEntry entry) async {
+        await tester.ensureVisible(poster(entry));
+        await tester.pumpAndSettle();
+        await tester.tap(poster(entry).hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      for (final entry in [embedded, numbered, multi, legacy]) {
+        await openDetail(entry);
+        if (entry == embedded) {
+          final classification = find.descendant(
+            of: find.byType(StandaloneComicDetail),
+            matching: find.byType(FutureBuilder<ComicInfo?>),
+          );
+          final metadata = await tester
+              .widget<FutureBuilder<ComicInfo?>>(classification)
+              .future!
+              .timeout(const Duration(seconds: 15));
+          expect(metadata?.imprint, '仅存在于文件内');
+          await tester.pumpAndSettle();
+        }
+        final original = seriesDetailTitle(entry.series.title);
+        await _until(tester, () => original.evaluate().isNotEmpty);
+        expect(compact, findsNothing, reason: entry.series.title);
+        expect(tester.takeException(), isNull, reason: entry.series.title);
+        await tester.tap(back);
+        await tester.pumpAndSettle();
+      }
+
+      await openDetail(plain);
+      await _until(tester, () => compact.evaluate().isNotEmpty);
+      expect(compactText('scan_0042'), findsOneWidget);
+      expect(find.text('scan_0042'), findsOneWidget);
+      expect(compactText('本机文件'), findsOneWidget);
+      expect(compactText('CBZ · 3 页'), findsOneWidget);
+      await tester.tap(compactText('文件详情').hitTestable());
+      await tester.pumpAndSettle();
+      final inspector = find.byType(CNDialog);
+      expect(inspector, findsOneWidget);
+      expect(
+        find.descendant(of: inspector, matching: find.text('scan_0042.cbz')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(of: inspector, matching: find.text('完成')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(compactText('开始阅读').hitTestable());
+      final reader = find.byType(ComicReaderScreen);
+      await _until(tester, () => reader.evaluate().isNotEmpty);
+      expect(
+        tester.widget<ComicReaderScreen>(reader).document.id,
+        plain.document.id,
+      );
+      await tester.tap(back);
+      await _until(tester, () => reader.evaluate().isEmpty);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await close();
+    },
+  );
+
   testWidgets('portable Windows files are published without replacing a peer', (
     tester,
   ) async {
@@ -449,12 +566,70 @@ void main() {
   });
 }
 
-Future<File> _comic(String path) async {
+Future<
+  ({
+    Directory root,
+    Directory library,
+    AppDependencies dependencies,
+    Future<void> Function() close,
+  })
+>
+_isolatedWorkspace(WidgetTester tester) async {
+  expect(Platform.isWindows, isTrue);
+  // The native Debug runner also needs this per-run directory for its
+  // singleton mutex and credentials. Release builds ignore the variable.
+  final nativeRoot = Platform.environment['MANJIAN_WINDOWS_TEST_ROOT'];
+  expect(nativeRoot, isNotNull, reason: 'Use the Windows acceptance script.');
+  final root = await Directory.systemTemp.createTemp('manjian-windows-ui.');
+  addTearDown(() => root.delete(recursive: true));
+  final library = await Directory(p.join(root.path, '资料库')).create();
+  final dependencies = await openAppDependencies(
+    isolatedTestDirectory: library,
+  );
+  var closed = false;
+  Future<void> close() async {
+    if (closed) return;
+    closed = true;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    dependencies.downloadQueue.dispose();
+    dependencies.preparations.dispose();
+    dependencies.sources.dispose();
+    dependencies.accounts.dispose();
+    dependencies.nutstoreSync.dispose();
+    dependencies.baiduImportUpload.dispose();
+    dependencies.readingProgressSync.dispose();
+    dependencies.readingStatistics.dispose();
+    dependencies.personalReviews.dispose();
+    dependencies.contentSearch?.dispose();
+    dependencies.privacy.dispose();
+    dependencies.appPreferences.dispose();
+    dependencies.readerPreferences.dispose();
+    (dependencies.catalog as SqliteLibraryCatalog).close();
+  }
+
+  addTearDown(close);
+  return (
+    root: root,
+    library: library,
+    dependencies: dependencies,
+    close: close,
+  );
+}
+
+Future<File> _comic(
+  String path, {
+  int colorOffset = 0,
+  String? comicInfo,
+}) async {
   final archive = Archive();
   for (var index = 1; index <= 3; index++) {
     final page = im.Image(width: 80, height: 128)
-      ..clear(im.ColorRgb8(index * 75, 88, 120));
+      ..clear(im.ColorRgb8(index * 75, 88 + colorOffset, 120));
     archive.addFile(ArchiveFile.bytes('00$index.png', im.encodePng(page)));
+  }
+  if (comicInfo != null) {
+    archive.addFile(ArchiveFile.bytes('ComicInfo.xml', utf8.encode(comicInfo)));
   }
   return File(path).writeAsBytes(ZipEncoder().encode(archive));
 }
