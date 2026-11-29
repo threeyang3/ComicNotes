@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:comicnotes/app/app_dependencies.dart';
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/app/ipad_comicnotes_app.dart';
+import 'package:comicnotes/features/catalogs/online_catalog_screen.dart';
 import 'package:comicnotes/features/covers/comic_cover.dart';
 import 'package:comicnotes/features/folders/folder_settings_scope.dart';
 import 'package:comicnotes/features/library/local_comic_import.dart';
@@ -19,9 +20,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
-import 'remote_fixture.dart';
-
 import 'fixtures/library_navigation.dart';
+import 'online_catalog_test_fixture.dart';
+import 'remote_fixture.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -117,7 +118,7 @@ void main() {
       expect(find.byTooltip('导入漫画'), findsOneWidget);
       await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
-      for (final title in ['导入本地文件…', '导入本地文件夹…', '从网盘添加…', '手动创建条目…']) {
+      for (final title in ['导入本地文件…', '导入本地文件夹…', '浏览网盘漫画…', '手动创建条目…']) {
         expect(find.text(title), findsOneWidget);
       }
       final dialog = tester.element(find.text('导入本地文件夹…'));
@@ -125,7 +126,7 @@ void main() {
         dialog.getInheritedWidgetOfExactType<FolderSettingsScope>()!.store,
         same(preferences),
       );
-      await tester.tap(find.text('从网盘添加…'));
+      await tester.tap(find.text('浏览网盘漫画…'));
       await tester.pumpAndSettle();
       expect(find.byType(SourcesScreen), findsOneWidget);
       expect(find.text('测试网盘'), findsOneWidget);
@@ -133,6 +134,27 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets('the import menu opens OPDS without a cloud account', (
+    tester,
+  ) async {
+    _view(tester);
+    final fixture = (await tester.runAsync(CatalogTestFixture.create))!;
+    addTearDown(fixture.close);
+    fixture.service.attach();
+    await tester.pumpWidget(ComicNotesApp(catalog: fixture.catalog));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('导入漫画'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('在线书库（OPDS）…'));
+    await tester.pumpAndSettle();
+    expect(find.byType(OnlineCatalogScreen), findsOneWidget);
+    expect(find.text('添加第一个连接'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(OnlineCatalogScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets(
     'local folder route imports recognized volumes and keeps parent presets',
@@ -527,7 +549,7 @@ void main() {
       expect(find.text('导入本地文件…'), findsOneWidget);
       expect(find.text('导入本地文件夹…'), findsOneWidget);
       expect(find.text('手动创建条目…'), findsOneWidget);
-      await tester.tap(find.text('从网盘添加…'));
+      await tester.tap(find.text('浏览网盘漫画…'));
       await tester.pumpAndSettle();
       expect(find.byType(SourcesScreen), findsOneWidget);
       await tapLibrarySidebar(tester, '漫画');

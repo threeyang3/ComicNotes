@@ -198,6 +198,40 @@ class ReaderLauncher {
       ),
       originLocations: [path],
     );
+    await openTemporary(
+      context,
+      entry,
+      load: () async {
+        try {
+          final source =
+              await (openSource?.call() ?? LocalFileDataSource.open(path));
+          return await const LocalDocumentFactory().inspect(
+            id: id,
+            format: format,
+            source: source,
+          );
+        } on FileSystemException {
+          throw const ReaderSourceUnavailable('无法读取所选漫画，请检查文件位置和访问权限。');
+        }
+      },
+      isCurrent: isCurrent,
+      onLoading: onLoading,
+      openingCancellation: openingCancellation,
+      onReaderShown: onReaderShown,
+      onSourceCloseAvailable: onSourceCloseAvailable,
+    );
+  }
+
+  Future<void> openTemporary(
+    BuildContext context,
+    LibraryEntry entry, {
+    required Future<ComicDocument> Function() load,
+    bool Function()? isCurrent,
+    ValueChanged<bool>? onLoading,
+    CancellationController? openingCancellation,
+    VoidCallback? onReaderShown,
+    ValueChanged<Future<bool> Function()>? onSourceCloseAvailable,
+  }) async {
     LeasedDocument? opened;
     try {
       await ReaderLauncher._temporary(
@@ -206,22 +240,14 @@ class ReaderLauncher {
         appPreferences: appPreferences,
         iPhone: iPhone,
         openDocument: (_) async {
-          try {
-            final source =
-                await (openSource?.call() ?? LocalFileDataSource.open(path));
-            final document = await const LocalDocumentFactory().inspect(
-              id: id,
-              format: format,
-              source: source,
-            );
-            return opened = LeasedDocument(document, () {});
-          } on FileSystemException {
-            throw const ReaderSourceUnavailable('无法读取所选漫画，请检查文件位置和访问权限。');
-          }
+          final document = await load();
+          return opened = document is LeasedDocument
+              ? document
+              : LeasedDocument(document, () {});
         },
       ).open(
         context,
-        id,
+        entry.document.id,
         isCurrent: isCurrent,
         onLoading: onLoading,
         openingCancellation: openingCancellation,

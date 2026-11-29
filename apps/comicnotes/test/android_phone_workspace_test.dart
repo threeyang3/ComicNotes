@@ -71,10 +71,10 @@ void main() {
 
       await _tap(tester, importButton);
       for (final label in [
-        '打开本地漫画…',
+        '临时打开本地漫画…',
         '导入本地文件…',
         '导入本地文件夹…',
-        '从网盘添加…',
+        '浏览网盘漫画…',
         '手动创建条目…',
       ]) {
         expect(find.text(label).hitTestable(), findsOneWidget);

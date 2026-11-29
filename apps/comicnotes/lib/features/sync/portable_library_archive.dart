@@ -47,24 +47,35 @@ class PortableLibraryArchive extends ChangeNotifier {
   final LibraryFolderLocations _folders;
   final PrivacySpaceController? _privacy;
   Timer? _timer;
+  bool _fullRefreshPending = false;
   Future<void> _pending = Future<void>.value();
   bool _disposed = false;
   String? _localMessage;
+  String? _localReadingMessage;
   String? _cloudMessage;
 
-  String? get message => _localMessage ?? _cloudMessage;
+  String? get message => _localMessage ?? _localReadingMessage ?? _cloudMessage;
 
-  void scheduleLocal() {
+  void scheduleLocal({bool readingOnly = false}) {
     if (_disposed) return;
+    _fullRefreshPending |= !readingOnly;
     _timer?.cancel();
     _timer = Timer(const Duration(seconds: 1), () {
-      unawaited(refreshLocal());
+      final refreshReadingOnly = !_fullRefreshPending;
+      _fullRefreshPending = false;
+      unawaited(_refreshLocal(readingOnly: refreshReadingOnly));
     });
   }
 
-  Future<void> refreshLocal() => _queue(() async {
+  Future<void> refreshLocal() => _refreshLocal(readingOnly: false);
+
+  Future<void> _refreshLocal({required bool readingOnly}) => _queue(() async {
     await _localDirectory.create(recursive: true);
     final folder = PortableFileFolder(_localDirectory.path);
+    if (readingOnly) {
+      await _writeReading(folder, '本机.json');
+      return null;
+    }
     await _writeLibraryAndReading(folder, '本机.json');
     final selection = _folders.notes;
     if (selection == null) {
@@ -84,7 +95,7 @@ class PortableLibraryArchive extends ChangeNotifier {
         replacement,
       ),
     );
-  });
+  }, readingOnly: readingOnly);
 
   /// Every device owns its readable catalog and progress file, just as it
   /// owns its sync manifest. The shared Markdown writer checks note revisions.
@@ -101,6 +112,7 @@ class PortableLibraryArchive extends ChangeNotifier {
   Future<void> _queue(
     Future<String?> Function() task, {
     bool Function()? stillAuthorized,
+    bool readingOnly = false,
   }) {
     _pending = _pending.then((_) async {
       if (_disposed || stillAuthorized?.call() == false) return;
@@ -117,10 +129,13 @@ class PortableLibraryArchive extends ChangeNotifier {
       }
       if (_disposed || stillAuthorized?.call() == false) return;
       final previous = message;
-      if (stillAuthorized == null) {
-        _localMessage = issue;
-      } else {
+      if (stillAuthorized != null) {
         _cloudMessage = issue;
+      } else if (readingOnly) {
+        _localReadingMessage = issue;
+      } else {
+        _localMessage = issue;
+        _localReadingMessage = null;
       }
       if (previous != message) notifyListeners();
     });
@@ -150,12 +165,6 @@ class PortableLibraryArchive extends ChangeNotifier {
         .where(
           (publication) => _privacy?.isPrivate(publication.seriesId) != true,
         );
-    final progress = _catalog
-        .readDocumentProgress(includeCatalogDocuments: false)
-        .where(
-          (entry) => !privateDocuments.contains(entry.progress.documentId),
-        );
-    final documents = {for (final entry in entries) entry.document.id: entry};
     final volumes = encodeLibraryEntries(entries);
     for (final row in volumes) {
       row.remove('locations');
@@ -203,23 +212,37 @@ class PortableLibraryArchive extends ChangeNotifier {
         for (final directory in chapters) directory.toJson(),
       ],
     });
+    await _writeReading(folder, filename);
+  }
+
+  Future<void> _writeReading(SyncFolderAccess folder, String filename) async {
+    final titles = _catalog.readProgressTitles();
+    final documents = {for (final title in titles) title.documentId: title};
+    final privateDocuments = {
+      for (final title in titles)
+        if (_privacy?.isPrivate(title.seriesId) == true) title.documentId,
+    };
+    final progress = _catalog.readDocumentProgress(
+      includeCatalogDocuments: false,
+    );
     await _writeJson(folder, '阅读', filename, {
       'schemaVersion': 1,
       'progress': [
         for (final item in progress)
-          {
-            if (documents[item.progress.documentId] case final book?) ...{
-              'work': book.series.title,
-              'volume': book.publication.title,
+          if (!privateDocuments.contains(item.progress.documentId))
+            {
+              if (documents[item.progress.documentId] case final book?) ...{
+                'work': book.work,
+                'volume': book.volume,
+              },
+              'documentId': item.progress.documentId.value,
+              'format': item.format,
+              'fingerprint': item.fingerprint,
+              'pageCount': item.pageCount,
+              'page': item.progress.pageIndex + 1,
+              'completed': item.progress.completed,
+              'updatedAt': item.progress.updatedAt.toUtc().toIso8601String(),
             },
-            'documentId': item.progress.documentId.value,
-            'format': item.format,
-            'fingerprint': item.fingerprint,
-            'pageCount': item.pageCount,
-            'page': item.progress.pageIndex + 1,
-            'completed': item.progress.completed,
-            'updatedAt': item.progress.updatedAt.toUtc().toIso8601String(),
-          },
       ],
     });
   }

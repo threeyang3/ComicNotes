@@ -82,6 +82,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onImportFolder,
     this.onAdd,
     this.onSources,
+    this.onOnlineCatalogs,
     this.onCloseSearch,
     this.search,
     required this.actions,
@@ -90,6 +91,7 @@ class PhoneLibraryTools extends StatelessWidget {
 
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
   final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
+  final VoidCallback? onOnlineCatalogs;
   final VoidCallback? onAdd;
   final Widget? search;
   final List<Widget> actions;
@@ -176,6 +178,7 @@ class PhoneLibraryTools extends StatelessWidget {
                 onImportFolder: onImportFolder,
                 onAdd: onAdd,
                 onSources: onSources,
+                onOnlineCatalogs: onOnlineCatalogs,
                 style: style,
                 iconSize: 23,
                 icon: CNSystemSymbol(
@@ -203,6 +206,7 @@ class LibraryPageTools extends StatelessWidget {
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
+    this.onOnlineCatalogs,
     required this.onSearch,
     required this.actions,
     this.onReceiveFromComputer,
@@ -214,6 +218,7 @@ class LibraryPageTools extends StatelessWidget {
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources, onReceiveFromComputer, onSearch, onOpenLocal;
+  final VoidCallback? onOnlineCatalogs;
   final List<Widget> actions;
   final Widget? search;
   final LibraryToolbarDestinations? destinations;
@@ -259,6 +264,7 @@ class LibraryPageTools extends StatelessWidget {
         onImportFolder: onImportFolder,
         onAdd: onAdd,
         onSources: onSources,
+        onOnlineCatalogs: onOnlineCatalogs,
         onReceiveFromComputer: onReceiveFromComputer,
         style: style,
         iconSize: 22,
@@ -412,6 +418,7 @@ Widget _importMenu({
   VoidCallback? onImportFolder,
   VoidCallback? onAdd,
   required VoidCallback? onSources,
+  VoidCallback? onOnlineCatalogs,
   VoidCallback? onReceiveFromComputer,
   required ButtonStyle style,
   required double iconSize,
@@ -439,18 +446,22 @@ Widget _importMenu({
         onAdd?.call();
       case 'cloud':
         onSources?.call();
+      case 'opds':
+        onOnlineCatalogs?.call();
     }
   },
   itemBuilder: (_) => [
     if (onOpenLocal != null)
-      const PopupMenuItem(value: 'openLocal', child: Text('打开本地漫画…')),
+      const PopupMenuItem(value: 'openLocal', child: Text('临时打开本地漫画…')),
     const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
     if (onImportFolder != null)
       const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
     if (onReceiveFromComputer != null)
       const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
     if (onSources != null)
-      const PopupMenuItem(value: 'cloud', child: Text('从网盘添加…')),
+      const PopupMenuItem(value: 'cloud', child: Text('浏览网盘漫画…')),
+    if (onOnlineCatalogs != null)
+      const PopupMenuItem(value: 'opds', child: Text('在线书库（OPDS）…')),
     if (onAdd != null) ...[
       const PopupMenuDivider(),
       const PopupMenuItem(value: 'record', child: Text('手动创建条目…')),
@@ -503,6 +514,7 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onImportFolder,
     required this.onAdd,
     required this.onSources,
+    this.onOnlineCatalogs,
     this.onSearch,
     this.search,
     this.unitAction,
@@ -519,6 +531,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources, onOpenLocal;
+  final VoidCallback? onOnlineCatalogs;
   final VoidCallback? onSearch;
   final Widget? search, actions, trailing;
   final LibraryUnitButton? unitAction;
@@ -618,6 +631,7 @@ class LibraryWindowToolbar extends StatelessWidget
       onImportFolder: onImportFolder,
       onAdd: onAdd,
       onSources: onSources,
+      onOnlineCatalogs: onOnlineCatalogs,
       style: style,
       iconSize: 19,
       position: mac ? PopupMenuPosition.under : null,

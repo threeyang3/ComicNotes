@@ -1876,6 +1876,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final VoidCallback? openSources = widget.sources == null
         ? null
         : () => _selectSection('网盘来源');
+    final VoidCallback? openOnlineCatalogs =
+        OnlineCatalogService.maybeOf(_catalog) == null
+        ? null
+        : _openOnlineCatalogs;
     final destinations = LibraryToolbarDestinations(
       selected: _filter,
       onSelected: _selectSection,
@@ -1904,6 +1908,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onImportFolder: importFolder,
             onAdd: widget.androidPhone ? addPublication : null,
             onSources: openSources,
+            onOnlineCatalogs: openOnlineCatalogs,
           )
         : touch
         ? (actions) => LibraryPageTools(
@@ -1920,6 +1925,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 : null,
             onAdd: addPublication,
             onSources: openSources,
+            onOnlineCatalogs: openOnlineCatalogs,
             onSearch: showsMedia ? null : _openSearch,
             search: search,
             actions: [if (_sectionManagement) ?managementAction, ...actions],
@@ -2370,6 +2376,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onImportFolder: importFolder,
                   onAdd: addPublication,
                   onSources: openSources,
+                  onOnlineCatalogs: openOnlineCatalogs,
                   onSearch: windowsChrome || (!showsMedia && search == null)
                       ? _openSearch
                       : null,
@@ -2635,10 +2642,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         showHeading: touch,
                         pageTools: phone ? null : pageTools,
                         controller: widget.sources!,
-                        onOnlineCatalogs:
-                            OnlineCatalogService.maybeOf(_catalog) == null
-                            ? null
-                            : _openOnlineCatalogs,
+                        onOnlineCatalogs: openOnlineCatalogs,
+                        onReadTemporary: _openTemporarySource,
                         onSettings:
                             widget.onAccounts ??
                             () => _openSettings(
@@ -4908,13 +4913,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _importingLocal = false;
     }
     if (selection != null) {
-      await _localFiles.openSelection(selection, _openExternalFiles);
+      await _localFiles.openSelection(
+        selection,
+        (selected) => _openExternalFiles(selected, temporary: true),
+      );
     }
   }
 
   Future<({Future<void> closed})?> _openExternalFiles(
-    LocalFileSelection selection,
-  ) async {
+    LocalFileSelection selection, {
+    bool temporary = false,
+  }) async {
     _cancelStartupRestore();
     if (!mounted || _importingLocal) {
       if (mounted) _showMessage('请完成当前导入，再打开这批文件。');
@@ -4931,6 +4940,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       if (!mounted) return null;
       final files = selection.paths.where(isLocalComicPath).toList();
       if (folder != null || files.length > 1) {
+        if (temporary) {
+          _showMessage('临时阅读时，请选择一本漫画。');
+          return null;
+        }
         if (await _leaveForSource() && mounted) {
           _lockPrivacySection();
           await _importBatch(
@@ -4947,7 +4960,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       }
 
       final path = files.single;
-      final openMode = await chooseLocalOpenMode(context, path: path);
+      final openMode = temporary
+          ? LocalOpenMode.readOnly
+          : await chooseLocalOpenMode(context, path: path);
       if (openMode == null ||
           !mounted ||
           !await _leaveForSource() ||
@@ -5465,7 +5480,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (online == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => OnlineCatalogScreen(
+        builder: (catalogContext) => OnlineCatalogScreen(
           service: online,
           isSeriesVisible: _publicSeries,
           onDownloads: _openDownloadQueue,
@@ -5482,7 +5497,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
           onRead: (request) async {
             final entry = _catalog.browseDocument(request.documentId);
             if (mounted && entry != null) {
-              await _openEntry(entry, targetPageIndex: request.pageIndex);
+              await _openEntry(
+                entry,
+                targetPageIndex: request.pageIndex,
+                routeIsActive: () =>
+                    catalogContext.mounted &&
+                    ModalRoute.of(catalogContext)?.isActive == true,
+              );
             }
           },
         ),
@@ -5594,6 +5615,58 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  Future<void> _openTemporarySource(
+    SourceBinding binding,
+    SourceEntry file,
+    bool Function() sourceIsCurrent,
+  ) async {
+    final sources = widget.sources;
+    if (sources == null || !sourceIsCurrent()) return;
+    _cancelStartupRestore();
+    final navigation = ++_navigation;
+    _cancelReaderOpening();
+    final request = _openingRequest = CancellationController();
+    Future<bool> Function()? closeForSource;
+    bool isCurrent() =>
+        mounted &&
+        navigation == _navigation &&
+        !request.token.isCancelled &&
+        sourceIsCurrent();
+    try {
+      final session = await sources.temporaryReading(
+        binding,
+        file,
+        cancellation: request.token,
+      );
+      if (!mounted || !isCurrent()) return;
+      await _readerLauncher().openTemporary(
+        context,
+        session.entry,
+        load: session.load,
+        openingCancellation: request,
+        isCurrent: isCurrent,
+        onReaderShown: () {
+          if (identical(_openingRequest, request)) _openingRequest = null;
+        },
+        onSourceCloseAvailable: (close) {
+          _closeReaderForSource = closeForSource = close;
+        },
+        onLoading: (loading) {
+          if (mounted && identical(_openingRequest, request)) {
+            setState(() => _openingTitle = loading ? file.name : null);
+          }
+        },
+      );
+    } catch (error) {
+      if (isCurrent()) _showMessage(sourceMessage(error));
+    } finally {
+      if (identical(_openingRequest, request)) _openingRequest = null;
+      if (identical(_closeReaderForSource, closeForSource)) {
+        _closeReaderForSource = null;
+      }
+    }
+  }
+
   Future<void> _openEntry(
     LibraryEntry entry, {
     Annotation? targetAnnotation,
@@ -5605,8 +5678,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool fromStart = false,
     bool restoreAtStartup = false,
     VoidCallback? onReaderShown,
+    bool Function()? routeIsActive,
   }) async {
-    if (!_canOpenSeries(entry.series.id)) return;
+    if (!_canOpenSeries(entry.series.id) || routeIsActive?.call() == false) {
+      return;
+    }
     if (!restoreAtStartup) _cancelStartupRestore();
     final unsupported = DocumentCapabilities.all.unavailableReason(
       entry.document.format,
@@ -5618,7 +5694,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (_shouldShowFileLocations(entry)) {
       if (!await _showFileLocations(entry) ||
           !mounted ||
-          !_canOpenSeries(entry.series.id)) {
+          !_canOpenSeries(entry.series.id) ||
+          routeIsActive?.call() == false) {
         return;
       }
     }
@@ -5656,7 +5733,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         // Failed automatic recovery leaves the library usable. Once the
         // reader is shown, later user-initiated volume changes keep recovery.
         if (_startupRestoreNavigation == navigation) return false;
-        bool isCurrent() => mounted && navigation == _navigation;
+        bool isCurrent() =>
+            mounted &&
+            navigation == _navigation &&
+            routeIsActive?.call() != false;
         final online = OnlineCatalogService.maybeOf(_catalog);
         if (online?.ownsDocument(entry.document.id) == true &&
             isCatalogContentChanged(error)) {
@@ -5814,6 +5894,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           mounted &&
           navigation == _navigation &&
           _canOpenSeries(entry.series.id) &&
+          routeIsActive?.call() != false &&
           (_startupRestoreNavigation != navigation ||
               ModalRoute.of(context)?.isCurrent == true),
       onLoading: (loading) {
@@ -5833,9 +5914,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
     if (mounted) setState(() {});
     // Finish releasing the old reader/preparation before opening the explicitly
     // confirmed version. Old note/page targets must never cross this boundary.
-    if (mounted && navigation == _navigation && catalogNewVersion != null) {
+    if (mounted &&
+        navigation == _navigation &&
+        routeIsActive?.call() != false &&
+        catalogNewVersion != null) {
       final next = _catalog.browseDocument(catalogNewVersion!);
-      if (next != null) await _openEntry(next);
+      if (next != null) await _openEntry(next, routeIsActive: routeIsActive);
     }
   }
 

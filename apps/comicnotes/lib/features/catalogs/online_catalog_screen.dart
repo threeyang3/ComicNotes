@@ -59,6 +59,7 @@ class OnlineCatalogScreen extends StatefulWidget {
 class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
   late final _model = OnlineCatalogController(widget.service);
   final _search = TextEditingController();
+  bool _opening = false;
   @override
   void initState() {
     super.initState();
@@ -122,6 +123,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     CatalogEntry entry, {
     bool saved = false,
   }) async {
+    if (_opening) return;
     if (!saved &&
         entry.navigationUri != null &&
         entry.pse == null &&
@@ -145,24 +147,24 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       ),
     );
     if (!mounted) return;
-    if (result != null) {
-      _model.setReading(true);
-      try {
-        switch (result) {
-          case _CatalogReadResult(:final request):
-            await widget.onRead(request);
-          case _CatalogCollectionResult(:final documentId):
-            final open = widget.onOpenCollection;
-            if (open != null &&
-                widget.service.store.isInCollection(documentId)) {
-              await open(documentId);
-            } else {
-              _notice('当前阅读版本已不在馆藏中。');
-            }
+    switch (result) {
+      case _CatalogReadResult(:final request):
+        await _openReading(() => Future.value(request));
+        return;
+      case _CatalogCollectionResult(:final documentId):
+        final open = widget.onOpenCollection;
+        if (open != null && widget.service.store.isInCollection(documentId)) {
+          _model.setReading(true);
+          try {
+            await open(documentId);
+          } finally {
+            if (mounted) _model.setReading(false);
+          }
+        } else {
+          _notice('当前阅读版本已不在馆藏中。');
         }
-      } finally {
-        if (mounted) _model.setReading(false);
-      }
+      case null:
+        break;
     }
     if (mounted) {
       if (_model.view != OnlineCatalogView.browse) {
@@ -173,6 +175,50 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     }
   }
 
+  Future<void> _openReading(
+    Future<CatalogReadRequest> Function() prepare, {
+    Future<void> Function()? reviewChanged,
+  }) async {
+    if (_opening) return;
+    setState(() => _opening = true);
+    _model.setReading(true);
+    bool isActive() => mounted && (ModalRoute.of(context)?.isActive ?? true);
+    var changed = false;
+    try {
+      final request = await prepare();
+      if (isActive()) await widget.onRead(request);
+    } catch (error) {
+      changed = isCatalogContentChanged(error) && reviewChanged != null;
+      if (!changed && isActive()) _notice(sourceMessage(error));
+    } finally {
+      if (mounted) {
+        setState(() => _opening = false);
+        _model.setReading(false);
+      }
+    }
+    if (!isActive()) return;
+    if (changed) {
+      await reviewChanged!();
+    } else if (_model.view != OnlineCatalogView.browse) {
+      _model.showSaved(_model.view);
+    }
+  }
+
+  Future<void> _readFromFeed(
+    CatalogConnection connection,
+    CatalogEntry entry,
+    CatalogReadChoice choice,
+  ) => _openReading(
+    () async {
+      final resource = await widget.service.prepare(connection, entry, choice);
+      return CatalogReadRequest(resource.documentId);
+    },
+    reviewChanged: () async {
+      _notice('在线文件版本已变化，请在详情中确认阅读版本。');
+      await _showEntry(connection, entry);
+    },
+  );
+
   PreferredSizeWidget _toolbar(BuildContext context) {
     final compact =
         CNCompactWindowToolbar.usesCompactLayout(context) &&
@@ -181,12 +227,12 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       if (widget.onDownloads != null)
         IconButton(
           tooltip: '下载队列',
-          onPressed: widget.onDownloads,
+          onPressed: _opening ? null : widget.onDownloads,
           style: compact ? CNCompactWindowToolbar.buttonStyle(context) : null,
           icon: const Icon(CupertinoIcons.tray_arrow_down, size: 18),
         ),
       TextButton.icon(
-        onPressed: () => _connect(),
+        onPressed: _opening ? null : () => _connect(),
         style: compact
             ? TextButton.styleFrom(
                 foregroundColor: CNPalette.of(context).textPrimary,
@@ -254,16 +300,20 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                         ),
                     ],
                     selected: {_model.view},
-                    onSelectionChanged: (value) {
-                      _search.clear();
-                      if (value.single != OnlineCatalogView.browse) {
-                        _model.showSaved(value.single);
-                      } else if (selected != null) {
-                        unawaited(_model.select(selected));
-                      } else {
-                        setState(() => _model.view = OnlineCatalogView.browse);
-                      }
-                    },
+                    onSelectionChanged: _opening
+                        ? null
+                        : (value) {
+                            _search.clear();
+                            if (value.single != OnlineCatalogView.browse) {
+                              _model.showSaved(value.single);
+                            } else if (selected != null) {
+                              unawaited(_model.select(selected));
+                            } else {
+                              setState(
+                                () => _model.view = OnlineCatalogView.browse,
+                              );
+                            }
+                          },
                   ),
                   if (connections.isNotEmpty)
                     SizedBox(
@@ -287,20 +337,23 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                               ),
                             ),
                         ],
-                        onChanged: (id) {
-                          if (id != null) {
-                            unawaited(
-                              _model.select(
-                                connections.firstWhere((c) => c.id == id),
-                              ),
-                            );
-                          }
-                        },
+                        onChanged: _opening
+                            ? null
+                            : (id) {
+                                if (id != null) {
+                                  unawaited(
+                                    _model.select(
+                                      connections.firstWhere((c) => c.id == id),
+                                    ),
+                                  );
+                                }
+                              },
                       ),
                     ),
                   if (selected != null)
                     CNPopupMenuButton<String>(
                       tooltip: '连接设置',
+                      enabled: !_opening,
                       icon: const Icon(CupertinoIcons.ellipsis, size: 18),
                       onSelected: _connectionAction,
                       itemBuilder: (_) => const [
@@ -320,7 +373,8 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                   children: [
                     IconButton(
                       tooltip: '返回上一级目录',
-                      onPressed: _model.canGoBack && !_model.loading
+                      onPressed:
+                          !_opening && _model.canGoBack && !_model.loading
                           ? _model.back
                           : null,
                       icon: const Icon(CupertinoIcons.chevron_left, size: 18),
@@ -328,6 +382,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     Expanded(
                       child: TextField(
                         controller: _search,
+                        enabled: !_opening,
                         textInputAction: TextInputAction.search,
                         onSubmitted: _model.search,
                         decoration: InputDecoration(
@@ -347,7 +402,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     ),
                     IconButton(
                       tooltip: '刷新当前目录',
-                      onPressed: _model.loading ? null : _model.refresh,
+                      onPressed: _opening || _model.loading
+                          ? null
+                          : _model.refresh,
                       icon: const Icon(
                         CupertinoIcons.arrow_clockwise,
                         size: 18,
@@ -370,7 +427,11 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-              if (_model.loading) const LinearProgressIndicator(minHeight: 2),
+              if (_model.loading || _opening)
+                LinearProgressIndicator(
+                  minHeight: 2,
+                  semanticsLabel: _opening ? '正在打开漫画' : '正在加载目录',
+                ),
               if (_model.error != null)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
@@ -400,7 +461,9 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
                 Align(
                   alignment: Alignment.center,
                   child: TextButton(
-                    onPressed: _model.loading ? null : _model.loadMore,
+                    onPressed: _opening || _model.loading
+                        ? null
+                        : _model.loadMore,
                     child: const Text('加载下一页'),
                   ),
                 ),
@@ -431,6 +494,10 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             entry.pse == null &&
             entry.acquisitions.isEmpty;
         final choices = widget.service.choices(entry);
+        final quickRead = entry.identityIsStable && entry.detailUri == null
+            ? choices.singleOrNull
+            : null;
+        final connection = _model.connection;
         return ListTile(
           key: ValueKey('catalog-entry-${entry.id}'),
           contentPadding: const EdgeInsets.symmetric(
@@ -467,8 +534,18 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
-          onTap: () => _showEntry(_model.connection!, entry),
+          trailing: quickRead == null || connection == null
+              ? const Icon(CupertinoIcons.chevron_right, size: 16)
+              : TextButton(
+                  key: ValueKey('catalog-read-${entry.id}'),
+                  onPressed: _opening
+                      ? null
+                      : () => _readFromFeed(connection, entry, quickRead),
+                  child: const Text('阅读'),
+                ),
+          onTap: _opening || connection == null
+              ? null
+              : () => _showEntry(connection, entry),
         );
       },
     );
@@ -494,6 +571,12 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
       itemBuilder: (context, index) {
         final item = saved[index];
         final connection = connections[item.connectionId];
+        final lastRead = item.lastReadDocumentId;
+        final canResume =
+            _model.view == OnlineCatalogView.recent &&
+            lastRead != null &&
+            (widget.service.store.isConnected(item.connectionId) ||
+                widget.service.hasOfflineCopy(lastRead));
         return ListTile(
           key: ValueKey('saved-${item.connectionId}-${item.entryId}'),
           contentPadding: const EdgeInsets.symmetric(
@@ -505,8 +588,17 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
           subtitle: Text(
             '${connection?.name ?? '原在线书库'} · ${widget.service.store.isConnected(item.connectionId) ? '外部记录' : '连接已断开 · 记录保留'}',
           ),
-          trailing: const Icon(CupertinoIcons.chevron_right, size: 16),
-          onTap: connection == null
+          trailing: canResume
+              ? TextButton(
+                  onPressed: _opening
+                      ? null
+                      : () => _openReading(
+                          () async => CatalogReadRequest(lastRead),
+                        ),
+                  child: const Text('继续阅读'),
+                )
+              : const Icon(CupertinoIcons.chevron_right, size: 16),
+          onTap: _opening || connection == null
               ? null
               : () => _showEntry(connection, item.entry, saved: true),
         );

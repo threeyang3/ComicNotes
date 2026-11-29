@@ -1125,6 +1125,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     widget.pageRotations,
   );
   final _sourceAspectRatios = <int, double>{};
+  final _pendingSpreadAspectRatios = <int, double>{};
   late List<int> _standalonePages =
       _pageRotations.isEmpty
             ? []
@@ -1312,7 +1313,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     }
     if (_isZoomed) {
       _schedulePageDetail();
-      _trackpadCanTurn = false;
+      _cancelTrackpadPaging();
       if (_returnHomeLayout != null || _returnHomeCompleting) {
         _cancelReturnHomeGesture();
       }
@@ -1986,21 +1987,23 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _decodingNextStep) {
       return;
     }
-    _nextDecodeTimer = Timer(const Duration(milliseconds: 240), () {
+    // Let the visible image paint before warming one adjacent step. Waiting
+    // for the full slide and another idle period misses rapid page turns.
+    _nextDecodeTimer = Timer(const Duration(milliseconds: 32), () {
       _nextDecodeTimer = null;
       unawaited(_decodeNextStep());
     });
   }
 
   bool get _canDecodeNextStep =>
-      _canRefreshPageDetail &&
+      _canPreparePageImages &&
       _layout != ReaderLayout.continuous &&
       !_isZoomed &&
       !_decodingPageDetail &&
-      !_pageReveal.isAnimating &&
       _pointersDown.isEmpty &&
       _pageController.hasClients &&
-      !_pageController.position.isScrollingNotifier.value;
+      (_animatedPosition != null ||
+          !_pageController.position.isScrollingNotifier.value);
 
   List<_PageDecode> _nextStepDecodePlan() {
     final next = _dragDestination(true);
@@ -2110,16 +2113,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return frontPage;
   }
 
-  bool get _canRefreshPageDetail =>
+  bool get _canPreparePageImages =>
       mounted &&
       _applicationActive &&
       !_readerInteractionBlocked &&
       !_openingPagePending &&
       !_interactivePageTurn &&
       _pageTurnFrame == null &&
-      _animatedPosition == null &&
       (_pageTurnMemoryPressure?.elapsed ?? const Duration(seconds: 30)) >=
           const Duration(seconds: 30);
+
+  bool get _canRefreshPageDetail =>
+      _canPreparePageImages && _animatedPosition == null;
 
   Future<void> _refreshPageDetail() async {
     if (!_canRefreshPageDetail || !_isZoomed) return;
@@ -3406,9 +3411,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     },
   );
 
-  Offset _trackpadPan = Offset.zero;
-  bool _trackpadCanTurn = false;
-  ({ReaderLayout layout, Offset pan})? _nativeTrackpadTurn;
+  ({ReaderLayout layout, Offset start, Offset pan, bool previewing})?
+  _trackpadTurn;
   static const _returnHomeThreshold = 80.0;
   late final AnimationController _returnHomePull;
   ReaderLayout? _returnHomeLayout;
@@ -3468,7 +3472,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   void _handleNativeTrackpadGesture(Object? event) {
     if (event case {'phase': 'began', 'x': final num x, 'y': final num y}) {
       if (_returnHomeCompleting) return;
-      _nativeTrackpadTurn = null;
+      _cancelTrackpadPaging();
       _cancelReturnHomeGesture(immediately: true);
       if (_pointersDown.isNotEmpty) return;
       final data = event as Map;
@@ -3490,36 +3494,33 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (!canReturn && !canTurn) return;
       final box = _viewportBox;
       final point = Offset(x.toDouble(), y.toDouble());
-      if (box != null &&
-          (Offset.zero & box.size).contains(box.globalToLocal(point))) {
-        if (canTurn) {
-          _nativeTrackpadTurn = (layout: _layout, pan: Offset.zero);
-        }
+      if (box == null) return;
+      final local = box.globalToLocal(point);
+      if ((Offset.zero & box.size).contains(local)) {
+        if (canTurn) _startTrackpadPaging(local);
         if (canReturn) _startReturnHomeGesture(allowInactive: allowInactive);
       }
       return;
     }
-    final turn = _nativeTrackpadTurn;
-    final gestureLayout = _returnHomeLayout ?? turn?.layout;
+    final gestureLayout = _returnHomeLayout ?? _trackpadTurn?.layout;
     if (gestureLayout == null) return;
     if (gestureLayout != _layout ||
         _pointersDown.isNotEmpty ||
         !_canNavigateWithPanGesture(allowInactive: _returnHomeAllowsInactive)) {
-      _nativeTrackpadTurn = null;
+      _cancelTrackpadPaging();
       _cancelReturnHomeGesture();
       return;
     }
     switch (event) {
       case {'phase': 'changed', 'dx': final num dx, 'dy': final num dy}:
         final pan = Offset(dx.toDouble(), dy.toDouble());
-        if (turn != null) _nativeTrackpadTurn = (layout: turn.layout, pan: pan);
         if (_returnHomeLayout != null) _updateReturnHomeGesture(pan);
+        _updateTrackpadPaging(pan);
       case {'phase': 'ended'}:
-        _nativeTrackpadTurn = null;
         if (_returnHomeLayout != null) _finishReturnHomeGesture();
-        if (turn != null) _finishTrackpadTurn(turn.pan);
+        _finishTrackpadPaging();
       case {'phase': 'cancelled'}:
-        _nativeTrackpadTurn = null;
+        _cancelTrackpadPaging();
         _cancelReturnHomeGesture();
     }
   }
@@ -3664,47 +3665,104 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   );
 
   void _trackpadStart(PointerPanZoomStartEvent event) {
-    _trackpadPan = Offset.zero;
     // The AppKit bridge captures deltas on began/ended and normalizes natural
     // scrolling. Leave pinch and continuous scrolling on Flutter's events.
-    _trackpadCanTurn =
-        !_hasNativeTrackpadPaging &&
+    if (_hasNativeTrackpadPaging) return;
+    _cancelTrackpadPaging();
+    if (_pointersDown.isEmpty &&
         !_returnHomeDirectionLocked &&
         _canNavigateWithPanGesture() &&
-        _layout != ReaderLayout.continuous;
+        _layout != ReaderLayout.continuous) {
+      _startTrackpadPaging(event.localPosition);
+    }
   }
 
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
-    _trackpadPan = event.pan;
-    if ((event.scale - 1).abs() > .02 || _isZoomed || _annotationMode) {
-      _trackpadCanTurn = false;
+    if ((event.scale - 1).abs() > .02 || _isZoomed) {
+      _cancelTrackpadPaging();
+    } else if (!_hasNativeTrackpadPaging) {
+      _updateTrackpadPaging(event.pan);
     }
   }
 
   void _trackpadEnd(PointerPanZoomEndEvent event) {
-    final allowed = _trackpadCanTurn;
-    _trackpadCanTurn = false;
-    if (allowed && !_hasNativeTrackpadPaging) _finishTrackpadTurn(_trackpadPan);
+    if (!_hasNativeTrackpadPaging) _finishTrackpadPaging();
+  }
+
+  void _startTrackpadPaging(Offset start) {
+    _trackpadTurn = (
+      layout: _layout,
+      start: start,
+      pan: Offset.zero,
+      previewing: false,
+    );
+  }
+
+  void _updateTrackpadPaging(Offset pan) {
+    final turn = _trackpadTurn;
+    if (turn == null || turn.pan == pan) return;
+    if (turn.layout != _layout ||
+        _pointersDown.isNotEmpty ||
+        !_canNavigateWithPanGesture()) {
+      _cancelTrackpadPaging();
+      return;
+    }
+    var previewing = turn.previewing;
+    if (!previewing &&
+        _effectiveTurnEffect != ReaderTurnEffect.none &&
+        ReaderDragTurn.followsAxis(pan, _turnAxis)) {
+      if (_interactiveTurnCompletion?.commit == true) _settleInteractiveTurn();
+      final forward = _trackpadForward(pan);
+      if (_dragDestination(forward) != null ||
+          (forward && _atLastStep && _hasVolumeEnd)) {
+        previewing = _beginInteractiveTurn(turn.start);
+      }
+    }
+    _trackpadTurn = (
+      layout: turn.layout,
+      start: turn.start,
+      pan: pan,
+      previewing: previewing,
+    );
+    if (previewing) _updateInteractiveTurnAt(pan);
   }
 
   void _cancelTrackpadPaging() {
-    _trackpadCanTurn = false;
-    _nativeTrackpadTurn = null;
+    final turn = _trackpadTurn;
+    _trackpadTurn = null;
+    if (turn?.previewing == true) {
+      unawaited(_finishInteractiveTurn(commit: false));
+    }
   }
 
-  void _finishTrackpadTurn(Offset pan) {
-    if (!_canNavigateWithPanGesture() || _layout == ReaderLayout.continuous)
+  bool _trackpadForward(Offset pan) => ReaderDragTurn.forward(
+    ReaderDragTurn.primary(pan, _turnAxis),
+    axis: _turnAxis,
+    rightToLeft: _direction == ComicReadingDirection.rightToLeft,
+  );
+
+  void _finishTrackpadPaging() {
+    final turn = _trackpadTurn;
+    _trackpadTurn = null;
+    if (turn == null) return;
+    final distance = ReaderDragTurn.primary(turn.pan, _turnAxis).abs();
+    final cross = ReaderDragTurn.primary(turn.pan, flipAxis(_turnAxis)).abs();
+    final commit =
+        turn.layout == _layout &&
+        _pointersDown.isEmpty &&
+        _canNavigateWithPanGesture() &&
+        distance >= 70 &&
+        distance >= cross * 1.2;
+    final forward = _trackpadForward(turn.pan);
+    if (turn.previewing) {
+      unawaited(
+        _finishInteractiveTurn(
+          commit: commit && _interactiveTurnForward == forward,
+        ),
+      );
+    } else if (!commit) {
       return;
-    final horizontal = _layout == ReaderLayout.horizontal;
-    final distance = horizontal ? pan.dx : pan.dy;
-    final cross = horizontal ? pan.dy : pan.dx;
-    if (distance.abs() < 70 || distance.abs() < cross.abs() * 1.2) return;
-    final next = ReaderDragTurn.forward(
-      distance,
-      axis: _turnAxis,
-      rightToLeft: _direction == ComicReadingDirection.rightToLeft,
-    );
-    if (next) {
+    } else if (forward) {
       _nextReadingStep();
     } else {
       _previousReadingStep();
@@ -3865,10 +3923,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 maxScale: 4,
                 panEnabled: !_annotationMode && _isZoomed,
                 scaleEnabled: !_annotationMode,
-                onInteractionUpdate: (details) {
+                onInteractionUpdate: (_) {
                   if (_pageTurnFrame != null &&
                       !_rawPageTurnActive &&
-                      (_isZoomed || details.pointerCount > 1)) {
+                      (_isZoomed || _pointersDown.length > 1)) {
                     _stopPageTurn();
                   }
                   _forgetAnchor();
@@ -4447,6 +4505,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       return;
     }
     // No progress or onPageChanged was emitted for the preview. Commit once.
+    // The PageView already shows the destination when there is a preview.
+    // Skip restoring the origin only to jump to the destination again.
+    _interactivePreviewPage = null;
     _setPage(
       destination.page,
       initialSplitHalf: destination.half,
@@ -4515,10 +4576,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _interactivePreviewPage = null;
     _interactivePreviewHalf = null;
     outgoing?.dispose();
-    if (resumeReadAhead) _updateReadAheadPause();
+    if (resumeReadAhead) {
+      _updateReadAheadPause();
+      if (wasTurning) _scheduleNextDecode();
+    }
     // A new gesture can take over during the same pointer event. Report
     // the settled state after the frame so there is no brief resume.
     if (wasTurning && mounted && !_leavingReader) _reportReadingPause();
+    if (_pendingSpreadAspectRatios.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _leavingReader || _interactivePageTurn) return;
+        final pending = Map.of(_pendingSpreadAspectRatios);
+        _pendingSpreadAspectRatios.clear();
+        pending.forEach(_onPageAspectRatioDetected);
+      });
+    }
   }
 
   void _pageRevealStatusChanged(AnimationStatus status) {
@@ -4539,6 +4611,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final wasAnimating = _animatedPosition != null;
     if (!preserveDragCandidate) {
       _clearRawPageTurnCandidate();
+      _trackpadTurn = null;
       _pageTapMoved = true;
       _clearRecentControlTap();
     }
@@ -5485,7 +5558,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                                 child: PageView.builder(
                                   key: ValueKey(_paging),
                                   controller: _pageController,
-                                  // The viewport handles trackpad gestures once at their end.
+                                  // The viewport owns interactive trackpad paging.
                                   scrollBehavior: const MaterialScrollBehavior()
                                       .copyWith(
                                         dragDevices: {
@@ -7016,6 +7089,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       sourceAspectRatio: ratio,
     );
     final changedSpread = _standalonePages.contains(page) != rotation.isWide;
+    // Rebuilding the PageController cancels the drag. Defer grouping newly
+    // decoded wide pages until the destination is committed or restored.
+    if (changedSpread && _usesSpreads && _interactivePageTurn) {
+      _pendingSpreadAspectRatios[page] = ratio;
+      return;
+    }
     final currentPaged = page == _page && _layout != ReaderLayout.continuous;
     final split = _usesSplitWidePages && rotation.isWide;
     final source = _highlightedSource;

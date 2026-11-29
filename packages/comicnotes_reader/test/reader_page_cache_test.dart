@@ -661,6 +661,45 @@ void main() {
     expect(reads, [0, 1, 2, 3, 4]);
   });
 
+  test('a paused turn keeps a still-adjacent cancellable read', () async {
+    final reads = <int>[];
+    final pending = Completer<Uint8List>();
+    final tokens = <CancellationToken>[];
+    addTearDown(() {
+      if (!pending.isCompleted) pending.complete(Uint8List.fromList([2]));
+    });
+    final cache = ReaderPageCache(
+      pageCount: 4,
+      ahead: 2,
+      behind: 0,
+      readPage: (_) => throw StateError('expected the cancellable API'),
+      readPageCancellable: (page, cancellation) {
+        reads.add(page);
+        if (page != 2) return Future.value(Uint8List.fromList([page]));
+        tokens.add(cancellation);
+        return cancellation.wait(pending.future);
+      },
+    );
+    addTearDown(cache.dispose);
+    cache.focus([0]);
+    await flush();
+    expect(reads, [0, 1, 2]);
+
+    cache.setReadAheadPaused(true);
+    cache.focus([1]);
+    await flush();
+    expect(tokens.single.isCancelled, isFalse);
+
+    pending.complete(Uint8List.fromList([2]));
+    await flush();
+    expect(cache.cachedPage(2), [2]);
+    expect(reads, [0, 1, 2]);
+
+    cache.setReadAheadPaused(false);
+    await flush();
+    expect(reads, [0, 1, 2, 3]);
+  });
+
   test('jump replaces speculative queue and foreground bypasses it', () async {
     final reads = <int>[];
     final slow = Completer<Uint8List>();

@@ -10,7 +10,12 @@ import 'package:comicnotes_reader/src/reader_page_curl.dart';
 import 'package:comicnotes_reader/src/reader_page_slide.dart';
 import 'package:flutter/cupertino.dart' show CupertinoAlertDialog;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show
+        PointerDeviceKind,
+        PointerPanZoomEndEvent,
+        PointerPanZoomStartEvent,
+        PointerPanZoomUpdateEvent;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OffsetLayer, RenderRepaintBoundary;
 import 'package:flutter/services.dart';
@@ -88,6 +93,130 @@ void main() {
       'slide',
     );
   });
+
+  for (final native in [false, true]) {
+    testWidgets(
+      'trackpad slide follows the swipe and commits only on release ($native)',
+      (tester) async {
+        const channel = MethodChannel('comicnotes/reader-gestures');
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (_) async => native);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+        final pages = <int>[];
+        await _mount(tester, _TurnDocument(4), onPageChanged: pages.add);
+        final center = tester.getCenter(
+          find.byKey(const ValueKey('reader-trackpad')),
+        );
+        final slide = find.byKey(const ValueKey('reader-drag-page-slide'));
+        Future<void> send(Map<String, Object> data) async {
+          // ignore: deprecated_member_use
+          await messenger.handlePlatformMessage(
+            channel.name,
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('gesture', data),
+            ),
+            (_) {},
+          );
+        }
+
+        var pointer = 10;
+        Future<void> start() async {
+          pointer++;
+          tester.binding.handlePointerEvent(
+            PointerPanZoomStartEvent(pointer: pointer, position: center),
+          );
+          if (native) {
+            await send({'phase': 'began', 'x': center.dx, 'y': center.dy});
+          }
+        }
+
+        Future<void> move(double dx, double delta) async {
+          tester.binding.handlePointerEvent(
+            PointerPanZoomUpdateEvent(
+              pointer: pointer,
+              position: center,
+              pan: Offset(dx, 0),
+              panDelta: Offset(delta, 0),
+            ),
+          );
+          if (native) await send({'phase': 'changed', 'dx': dx, 'dy': 0});
+          await tester.pump();
+        }
+
+        Future<void> end({bool cancel = false}) async {
+          if (native) await send({'phase': cancel ? 'cancelled' : 'ended'});
+          tester.binding.handlePointerEvent(
+            PointerPanZoomEndEvent(pointer: pointer, position: center),
+          );
+          await tester.pump();
+        }
+
+        await start();
+        await move(-110, -110);
+        expect(slide, findsOneWidget);
+        expect(pages, isEmpty);
+        if (!native) await move(-5, 105);
+        await end(cancel: native);
+        await tester.pumpAndSettle();
+        expect(slide, findsNothing);
+        expect(pages, isEmpty);
+
+        await start();
+        await move(-100, -100);
+        expect(slide, findsOneWidget);
+        expect(pages, isEmpty);
+        await end();
+        await start();
+        await move(-100, -100);
+        expect(pages, [1]);
+        await end();
+        await tester.pumpAndSettle();
+        expect(pages, [1, 2]);
+        expect(slide, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+  }
+
+  testWidgets(
+    'trackpad commits a wide spread first detected during the swipe',
+    (tester) async {
+      final document = _TurnDocument(5);
+      document.bytes[2] = img.encodePng(img.Image(width: 32, height: 16));
+      final pages = <int>[];
+      await _mount(
+        tester,
+        document,
+        preferences: const ReaderPreferences(
+          doublePage: true,
+          coverAlone: false,
+        ),
+        onPageChanged: pages.add,
+      );
+      final center = tester.getCenter(
+        find.byKey(const ValueKey('reader-trackpad')),
+      );
+      final binding = tester.binding;
+      binding.handlePointerEvent(PointerPanZoomStartEvent(position: center));
+      binding.handlePointerEvent(
+        PointerPanZoomUpdateEvent(
+          position: center,
+          pan: const Offset(-130, 0),
+          panDelta: const Offset(-130, 0),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(pages, isEmpty);
+      binding.handlePointerEvent(PointerPanZoomEndEvent(position: center));
+      await tester.pumpAndSettle();
+      expect(pages, [2]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final vertical in [false, true]) {
     for (final rtl in [false, true]) {

@@ -21,8 +21,7 @@ void main() {
     final fixture = await _mount(tester);
     await tester.tap(find.byTooltip('导入漫画'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('打开本地漫画…'));
-    await _tapWhenReady(tester, '仅打开阅读');
+    await tester.tap(find.text('临时打开本地漫画…'));
     await _waitFor(tester, () => _reader(tester) != null);
     expect(fixture.released, isEmpty);
     expect(fixture.copies, isEmpty);
@@ -56,8 +55,7 @@ void main() {
       final fixture = await _mount(tester, androidSelection: true);
       await tester.tap(find.byTooltip('导入漫画'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('打开本地漫画…'));
-      await _tapWhenReady(tester, '仅打开阅读');
+      await tester.tap(find.text('临时打开本地漫画…'));
       await _waitFor(tester, () => _reader(tester) != null);
       expect(fixture.copies, [_androidAlias]);
       expect(

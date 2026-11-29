@@ -758,6 +758,21 @@ void main() {
       expect(catalog.entries, isEmpty);
       expect(remote.opens, 0);
       await tester.tap(find.text('Volume.cbz'));
+      await tester.pump();
+      await pumpReal(tester);
+      final temporary = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(temporary.document.pageCount, 3);
+      expect(temporary.onProgressChanged, isNull);
+      expect(temporary.onSaveAnnotation, isNull);
+      expect(catalog.entries, isEmpty);
+      expect(remote.opens, 1);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(remote.closes, 1);
+      expect(find.text('Volume.cbz'), findsOneWidget);
+      await tester.tap(find.text('加入资料库'));
       await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextFormField, '新系列标题'),

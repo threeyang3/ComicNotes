@@ -210,4 +210,145 @@ void main() {
       expect(await downloaded.readAsBytes(), [4, 5]);
     },
   );
+
+  test('scheduled reading refresh skips the library and notes', () async {
+    final workspace = await Directory.systemTemp.createTemp(
+      'portable-reading.',
+    );
+    addTearDown(() => workspace.delete(recursive: true));
+    final database = sqlite3.openInMemory();
+    final catalog = _CountingCatalog(database);
+    addTearDown(catalog.close);
+    final notes = _CountingNotes(database);
+    final folders = LibraryFolderLocations();
+    addTearDown(folders.dispose);
+    final directory = Directory(p.join(workspace.path, 'portable'));
+    final archive = PortableLibraryArchive(
+      localDirectory: directory,
+      catalog: catalog,
+      notes: notes,
+      attachments: NoteAttachments(p.join(workspace.path, 'attachments')),
+      links: SeriesRelatedLinksStore(database),
+      discovery: DiscoveryStore(database),
+      folders: folders,
+    );
+    addTearDown(archive.dispose);
+
+    final series = Series(id: const SeriesId('series'), title: 'Fixture work');
+    const linked = DocumentId('linked');
+    const unlinked = DocumentId('unlinked');
+    for (final (document, title) in [
+      (linked, 'Linked volume'),
+      (unlinked, 'Unlinked volume'),
+    ]) {
+      catalog.add(
+        LibraryEntry(
+          series: series,
+          publication: Publication(
+            id: PublicationId(document.value),
+            seriesId: series.id,
+            title: title,
+          ),
+          document: Document(
+            id: document,
+            format: DocumentFormat.cbz,
+            pageCount: 10,
+            fingerprint: document.value,
+          ),
+        ),
+      );
+    }
+    void savePage(DocumentId document, int index) => catalog.updateProgress(
+      DocumentProgress(
+        documentId: document,
+        pageIndex: index,
+        updatedAt: DateTime.utc(2026, 11, 30, 0, 0, index),
+      ),
+    );
+
+    savePage(linked, 1);
+    savePage(unlinked, 6);
+    database.execute('DELETE FROM publication_documents WHERE document_id=?', [
+      unlinked.value,
+    ]);
+    final readingFile = File(p.join(directory.path, '阅读', '本机.json'));
+    final libraryFile = File(p.join(directory.path, '书库', '本机.json'));
+    Future<Map<String, Map>> readProgress() async {
+      if (!await readingFile.exists()) return {};
+      final reading = jsonDecode(await readingFile.readAsString()) as Map;
+      return {
+        for (final record in reading['progress'] as List)
+          record['documentId'] as String: record as Map,
+      };
+    }
+
+    archive.scheduleLocal(readingOnly: true);
+    await _waitForArchive(() async => (await readProgress()).isNotEmpty);
+    expect(archive.message, isNull);
+    expect(await libraryFile.exists(), isFalse);
+    expect(catalog.libraryExports, 0);
+    expect(catalog.chapterExports, 0);
+    expect(notes.syncReads, 0);
+    final reading = await readProgress();
+    expect(reading[linked.value], containsPair('work', 'Fixture work'));
+    expect(reading[linked.value], containsPair('volume', 'Linked volume'));
+    expect(reading[linked.value], containsPair('page', 2));
+    expect(reading[unlinked.value], containsPair('fingerprint', 'unlinked'));
+    expect(reading[unlinked.value], containsPair('page', 7));
+    expect(reading[unlinked.value], isNot(contains('work')));
+    expect(reading[unlinked.value], isNot(contains('volume')));
+
+    archive.scheduleLocal();
+    savePage(linked, 2);
+    archive.scheduleLocal(readingOnly: true);
+    await _waitForArchive(
+      () async =>
+          await libraryFile.exists() &&
+          (await readProgress())[linked.value]?['page'] == 3 &&
+          notes.syncReads == 1,
+    );
+    expect(archive.message, isNull);
+    expect(catalog.libraryExports, 1);
+    expect(catalog.chapterExports, 1);
+  });
+}
+
+Future<void> _waitForArchive(Future<bool> Function() complete) async {
+  final clock = Stopwatch()..start();
+  while (clock.elapsed < const Duration(seconds: 5)) {
+    if (await complete()) return;
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+  fail('Scheduled portable archive did not complete');
+}
+
+class _CountingCatalog extends SqliteLibraryCatalog {
+  _CountingCatalog(super.database);
+
+  int libraryExports = 0;
+  int chapterExports = 0;
+
+  @override
+  Iterable<LibraryEntry> exportLibraryEntries({bool includeSynced = false}) {
+    libraryExports++;
+    return super.exportLibraryEntries(includeSynced: includeSynced);
+  }
+
+  @override
+  List<LibraryChapterDirectory> exportChapterDirectories() {
+    chapterExports++;
+    return super.exportChapterDirectories();
+  }
+}
+
+class _CountingNotes extends SqliteAnnotationStore {
+  _CountingNotes(super.database);
+
+  int syncReads = 0;
+
+  @override
+  List<AnnotationSyncState> readAllForSync() {
+    syncReads++;
+    return super.readAllForSync();
+  }
 }

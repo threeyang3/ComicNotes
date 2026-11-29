@@ -4,6 +4,8 @@ import 'dart:collection';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show ComicDocument;
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_source_quark/comicnotes_source_quark.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
@@ -530,6 +532,40 @@ class SourcesController extends ChangeNotifier {
 
   LibraryEntry? existing(SourceEntry entry) =>
       selected == null ? null : catalog.findRemote(selected!, entry.locator);
+
+  Future<({LibraryEntry entry, Future<ComicDocument> Function() load})>
+  temporaryReading(
+    SourceBinding binding,
+    SourceEntry file, {
+    required CancellationToken cancellation,
+  }) async {
+    final session = AddRemotePublication(
+      catalog: MemoryLibraryCatalog(),
+      inspector: importer.inspector,
+      validateFirstPage: importer.validateFirstPage,
+      cacheBlockSize: importer.cacheBlockSize,
+      cacheMaxBytes: importer.cacheMaxBytes,
+    );
+    final title = ImportTitle.fileStem(file.name);
+    final registered = await session.register(
+      binding: binding,
+      entry: file,
+      title: title,
+      newSeriesTitle: title,
+      cancellation: cancellation,
+    );
+    return (
+      entry: registered.entry,
+      load: () async => (await session.prepareForReading(
+        binding: binding,
+        entry: file,
+        title: title,
+        newSeriesTitle: title,
+        cancellation: cancellation,
+        deferCompanion: true,
+      )).document,
+    );
+  }
 
   Future<RemoteImportResult?> add(
     SourceEntry entry, {

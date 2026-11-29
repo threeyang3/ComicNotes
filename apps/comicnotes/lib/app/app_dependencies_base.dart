@@ -342,10 +342,10 @@ Future<AppDependencies> openAppDependencies({
       portableArchive: portableArchive,
     );
   }
-  void scheduleSync() {
+  void scheduleSync({bool readingOnly = false}) {
     nutstoreSync.schedule();
     icloudDriveSync?.schedule();
-    portableArchive?.scheduleLocal();
+    portableArchive?.scheduleLocal(readingOnly: readingOnly);
   }
 
   nutstoreSync.attachPersonalData(personalData);
@@ -365,7 +365,7 @@ Future<AppDependencies> openAppDependencies({
   final libraryChanged = catalog.onLocalLibraryChanged;
   catalog.onLocalProgressChanged = () {
     progressChanged?.call();
-    scheduleSync();
+    scheduleSync(readingOnly: true);
   };
   catalog.onLocalLibraryChanged = () {
     libraryChanged?.call();
