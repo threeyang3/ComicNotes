@@ -80,7 +80,7 @@ Future<void> startAdd(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('Folder'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Volume.cbz'));
+  await tester.tap(find.widgetWithText(TextButton, '加入资料库'));
   await tester.pumpAndSettle();
   await tester.enterText(
     find.widgetWithText(TextFormField, '新系列标题'),
