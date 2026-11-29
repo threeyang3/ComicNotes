@@ -129,7 +129,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final phone = platform == TargetPlatform.iOS;
+        final phone =
+            platform == TargetPlatform.iOS ||
+            platform == TargetPlatform.android;
         final entry = phone ? '更多阅读操作' : '翻译';
         expect(find.byTooltip(entry).hitTestable(), findsOneWidget);
         expect(_quickTools, findsNothing);
