@@ -303,7 +303,7 @@ class SeriesDetailScreen extends StatelessWidget {
 
   LibraryEntry? _standaloneEntry(BuildContext context) {
     // Scoped series summaries can contain only a subset of the real files.
-    if (Theme.of(context).platform != TargetPlatform.windows ||
+    if (!CNTheme.usesDesktopControls(context) ||
         _privateWorkspace ||
         initialPage != SeriesWorkspacePage.reading ||
         seriesDocumentCount != 1 ||

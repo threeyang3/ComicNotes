@@ -76,7 +76,7 @@ void main() {
       );
       await tester.tap(import);
       await tester.pumpAndSettle();
-      expect(find.text('打开本地漫画…'), findsOneWidget);
+      expect(find.text('临时打开本地漫画…'), findsOneWidget);
       expect(integrationChanges(), [true]);
       expect(tester.getRect(drag), dragRegion);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes/features/catalogs/online_catalog_screen.dart';
@@ -907,7 +908,7 @@ void main() {
   );
 
   testWidgets(
-    'visible directory is lazy and an unsupported title-only entry stays outside the library',
+    'catalog rows open a single advertised version and resume without favoriting',
     (tester) async {
       await HttpOverrides.runWithHttpOverrides(() async {
         final fixture = await _fixture(tester);
@@ -924,12 +925,16 @@ void main() {
             charset: 'utf-8',
           );
           request.response.write(
-            '<feed xmlns="http://www.w3.org/2005/Atom">'
+            '<feed xmlns="$atomNamespace" xmlns:p="$pseNamespace">'
             '<id>urn:feed:ui</id><title>浏览服务器提供的目录</title>'
             '<link rel="next" href="/next"/>'
             '<entry><id>urn:one</id><title>只有标题也可以浏览</title></entry>'
             '<entry><id>urn:two</id><title>漫画与旅行</title>'
-            '<author><name>杉浦</name></author></entry></feed>',
+            '<author><name>杉浦</name></author></entry>'
+            '<entry><id>urn:readable</id><title>可以直接阅读的漫画</title>'
+            '<link rel="$pseStreamRelation" type="image/png" '
+            'href="/page/{pageNumber}" p:count="2"/>'
+            '</entry></feed>',
           );
           await request.response.close();
         });
@@ -942,7 +947,15 @@ void main() {
             allowInsecureHttp: true,
           ),
         );
-        await _mount(tester, fixture, dark: true, scale: 1.5, settle: false);
+        final opened = <CatalogReadRequest>[];
+        await _mount(
+          tester,
+          fixture,
+          dark: true,
+          scale: 1.5,
+          settle: false,
+          onRead: (request) async => opened.add(request),
+        );
         for (
           var attempt = 0;
           attempt < 40 &&
@@ -972,6 +985,55 @@ void main() {
         expect(fixture.catalog.entries, isEmpty);
         expect(fixture.service.store.savedEntries(), isEmpty);
         expect(fixture.secretWrites, isEmpty);
+        await tester.tap(find.text('关闭'));
+        await tester.pumpAndSettle();
+
+        final quickRead = find.byKey(
+          const ValueKey('catalog-read-urn:readable'),
+        );
+        final allowPreparation = Completer<void>();
+        fixture.beforeWrite = (_, _) => allowPreparation.future;
+        await tester.scrollUntilVisible(
+          quickRead,
+          72,
+          scrollable: find.descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(quickRead.hitTestable());
+        await tester.pump();
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).enabled,
+          isFalse,
+        );
+        await tester.tap(find.text('外部收藏'));
+        await tester.pump();
+        expect(quickRead, findsOneWidget);
+        expect(opened, isEmpty);
+        allowPreparation.complete();
+        await tester.pumpAndSettle();
+        expect(opened, hasLength(1));
+        final id = opened.single.documentId;
+        expect(fixture.catalog.entries, isEmpty);
+        expect(fixture.service.store.savedEntries().single.favorite, isFalse);
+        expect(requests, ['/root']);
+
+        fixture.catalog.updateProgress(
+          DocumentProgress(
+            documentId: id,
+            pageId: fixture.catalog.pagesForDocument(id)[1].id,
+            pageIndex: 1,
+            updatedAt: DateTime.utc(2026, 11, 30),
+          ),
+        );
+        await tester.tap(find.text('最近阅读'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('继续阅读'));
+        await tester.pumpAndSettle();
+        expect(opened.map((request) => request.documentId), [id, id]);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       }, _RealHttp());

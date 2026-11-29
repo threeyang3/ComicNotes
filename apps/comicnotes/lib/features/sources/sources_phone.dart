@@ -498,6 +498,8 @@ extension _PhoneSources on _SourcesScreenState {
     required bool selected,
     required bool enabled,
     required VoidCallback? action,
+    required VoidCallback? read,
+    required VoidCallback? manage,
     required VoidCallback? select,
   }) {
     final glyphColor = directory ? palette.accent : palette.textSecondary;
@@ -623,15 +625,26 @@ extension _PhoneSources on _SourcesScreenState {
                               : palette.textTertiary,
                         ),
                       )
-                    else if (action != null)
-                      TextButton(
-                        onPressed: action,
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(52, 44),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                    else ...[
+                      if (read != null)
+                        TextButton(
+                          onPressed: read,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                          child: const Text('临时阅读'),
                         ),
-                        child: Text(saved ? '查看' : '加入'),
-                      ),
+                      if (manage != null)
+                        TextButton(
+                          onPressed: manage,
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(52, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          child: Text(saved ? '查看' : '加入'),
+                        ),
+                    ],
                   ],
                 ),
               ),

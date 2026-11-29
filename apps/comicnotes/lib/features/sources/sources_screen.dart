@@ -12,7 +12,7 @@ import '../folders/folder_settings_scope.dart';
 import '../folders/folder_settings_editor.dart';
 import '../privacy/privacy_space_controller.dart';
 import 'package:comicnotes_application/comicnotes_application.dart'
-    show remoteDocumentFormat;
+    show SourceBinding, remoteDocumentFormat;
 import 'package:flutter/material.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -29,6 +29,7 @@ class SourcesScreen extends StatefulWidget {
     required this.controller,
     this.onSettings,
     this.onOnlineCatalogs,
+    this.onReadTemporary,
     required this.onShow,
     this.onOpenSeries,
     this.pageTools,
@@ -40,6 +41,12 @@ class SourcesScreen extends StatefulWidget {
   final SourcesController controller;
   final VoidCallback? onSettings;
   final VoidCallback? onOnlineCatalogs;
+  final Future<void> Function(
+    SourceBinding binding,
+    SourceEntry file,
+    bool Function() isCurrent,
+  )?
+  onReadTemporary;
   final ValueChanged<LibraryEntry> onShow;
   final ValueChanged<String>? onOpenSeries;
   final LibraryPageToolsBuilder? pageTools;
@@ -1027,6 +1034,28 @@ class _SourcesScreenState extends State<SourcesScreen> {
     }
     final saved = existing;
     final enabled = issue == null && !model.adding && (directory || supported);
+    final readTemporary = widget.onReadTemporary;
+    final binding = model.browsingBinding;
+    final navigation = _navigation;
+    final VoidCallback? read =
+        supported &&
+            enabled &&
+            saved == null &&
+            binding != null &&
+            binding.source.capabilities.randomAccess &&
+            readTemporary != null
+        ? () => unawaited(
+            readTemporary(
+              binding,
+              entry,
+              () =>
+                  mounted &&
+                  navigation == _navigation &&
+                  identical(binding, model.browsingBinding) &&
+                  _isPublicSourceEntry(entry),
+            ),
+          )
+        : null;
     final VoidCallback? action = !enabled
         ? null
         : directory
@@ -1076,7 +1105,9 @@ class _SourcesScreenState extends State<SourcesScreen> {
         saved: saved != null,
         selected: selected,
         enabled: enabled,
-        action: action,
+        action: read ?? action,
+        read: read,
+        manage: action,
         select: canSelect ? select : null,
       );
     }
@@ -1101,7 +1132,7 @@ class _SourcesScreenState extends State<SourcesScreen> {
       borderRadius: CNRadius.card,
       child: InkWell(
         borderRadius: CNRadius.card,
-        onTap: action,
+        onTap: read ?? action,
         hoverColor: palette.hover,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 44),
@@ -1190,12 +1221,21 @@ class _SourcesScreenState extends State<SourcesScreen> {
                       ],
                     )
                   : issue == null
-                  ? Center(
-                      child: TextButton(
-                        style: actionStyle,
-                        onPressed: action,
-                        child: Text(saved != null ? '在书库显示' : '加入资料库'),
-                      ),
+                  ? Wrap(
+                      alignment: WrapAlignment.center,
+                      children: [
+                        if (read != null)
+                          TextButton(
+                            style: actionStyle,
+                            onPressed: read,
+                            child: const Text('临时阅读'),
+                          ),
+                        TextButton(
+                          style: actionStyle,
+                          onPressed: action,
+                          child: Text(saved != null ? '在书库显示' : '加入资料库'),
+                        ),
+                      ],
                     )
                   : null,
             ),
@@ -1243,7 +1283,7 @@ class _SourceColumns extends StatelessWidget {
           const SizedBox(width: 16),
           SizedBox(width: 64, child: status),
         ],
-        SizedBox(width: 110, child: actions),
+        SizedBox(width: 138, child: actions),
       ],
     ),
   );
