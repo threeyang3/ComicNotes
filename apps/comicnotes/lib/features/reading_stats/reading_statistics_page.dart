@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../library/library_macos_chrome.dart';
 import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageTools, LibraryPageToolsBuilder;
 import '../privacy/privacy_space_controller.dart';
@@ -23,7 +24,7 @@ PreferredSizeWidget _statisticsAppBar(
   final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
   if (CNCompactWindowToolbar.usesCompactLayout(context) &&
       Navigator.canPop(context)) {
-    return CNCompactWindowToolbar(
+    return LibraryCompactWindowToolbar(
       onBack: () => Navigator.maybePop(context),
       title: label,
       actions: actions,

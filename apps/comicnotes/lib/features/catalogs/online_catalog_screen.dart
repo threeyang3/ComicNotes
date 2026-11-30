@@ -8,6 +8,7 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/material.dart';
 
+import '../library/library_macos_chrome.dart';
 import '../sources/source_errors.dart';
 import 'online_catalog_controller.dart';
 import 'online_catalog_dialogs.dart';
@@ -247,7 +248,7 @@ class _OnlineCatalogScreenState extends State<OnlineCatalogScreen> {
     ];
     const title = Text('在线书库', maxLines: 1, overflow: TextOverflow.ellipsis);
     return compact
-        ? CNCompactWindowToolbar(
+        ? LibraryCompactWindowToolbar(
             onBack: () => Navigator.maybePop(context),
             title: title,
             actions: actions,

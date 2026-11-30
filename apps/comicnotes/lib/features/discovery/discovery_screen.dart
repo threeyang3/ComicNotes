@@ -7,6 +7,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import '../library/edition_tags.dart';
 import '../library/import_title.dart';
+import '../library/library_macos_chrome.dart';
 import '../privacy/privacy_space_controller.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
@@ -254,7 +255,7 @@ class _DiscoveryScreenState extends State<DiscoveryScreen> {
       ];
       return Scaffold(
         appBar: CNCompactWindowToolbar.usesCompactLayout(context)
-            ? CNCompactWindowToolbar(
+            ? LibraryCompactWindowToolbar(
                 onBack: () => Navigator.maybePop(context),
                 title: const Text(
                   '漫画目录',

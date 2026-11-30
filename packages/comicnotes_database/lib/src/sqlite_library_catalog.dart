@@ -2930,14 +2930,16 @@ class SqliteLibraryCatalog
   static String _mirrorId(String type, List<String> parts) =>
       'sync-$type-${base64Url.encode(utf8.encode(jsonEncode(parts)))}';
 
+  PreparedStatement? _recordOriginStatement;
+
   bool _recordOrigins(DocumentId documentId, Iterable<String> locations) {
     var changed = false;
     for (final location in locations) {
       if (location.isEmpty || location.contains('\u0000')) continue;
-      _database.execute(
+      final insert = _recordOriginStatement ??= _database.prepare(
         'INSERT OR IGNORE INTO library_import_locations VALUES (?, ?)',
-        [documentId.value, location],
       );
+      insert.execute([documentId.value, location]);
       changed |= _database.updatedRows > 0;
     }
     return changed;
@@ -3365,6 +3367,7 @@ class SqliteLibraryCatalog
     _remoteRelocationAtFileStatement?.dispose();
     _saveRemoteReferenceStatement?.dispose();
     _incomingDocumentStatement?.dispose();
+    _recordOriginStatement?.dispose();
     _database.dispose();
   }
 

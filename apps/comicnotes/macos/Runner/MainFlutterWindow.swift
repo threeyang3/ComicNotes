@@ -266,6 +266,15 @@ private final class ManjianReaderGestures {
 }
 
 class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDelegate, ASWebAuthenticationPresentationContextProviding {
+  struct LibraryWindowLayout: Equatable {
+    static let windowed = LibraryWindowLayout(fullscreen: false, topInset: 0)
+
+    let fullscreen: Bool
+    let topInset: Double
+
+    var methodArguments: [String: Any] { ["fullscreen": fullscreen, "topInset": topInset] }
+  }
+
   private var glassDisplayObserver: NSObjectProtocol?
   private var glassPowerObserver: NSObjectProtocol?
   private var localFileAccess: MacFileAccess?
@@ -285,6 +294,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var livePanel: ManjianLivePanel?
   private var noteEditor: ManjianNoteEditor?
   private var settingsWindow: ManjianSettingsWindow?
+  private var libraryWindowChannel: FlutterMethodChannel?
   private var readerWindowChannel: FlutterMethodChannel?
   private var privacyWindowChannel: FlutterMethodChannel?
   private var readerBackdropOwners: Set<Int> = []
@@ -303,6 +313,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   private var readerSharePicker: NSSharingServicePicker?
   private var fullscreenTransitionTarget: Bool?
   private var pendingReaderFullscreen: Bool?
+  private var detachedFullscreenToolbar: NSToolbar?
+  private weak var libraryFullscreenTitlebar: NSWindow?
+  private var libraryFullscreenTitlebarAlphaObserver: NSKeyValueObservation?
+  private(set) var libraryWindowLayout = LibraryWindowLayout.windowed
   private var cloudAuthLocalInstallEnabled: Bool {
     #if DEBUG
     Bundle.main.bundleIdentifier == "com.example.comicnotes" &&
@@ -381,6 +395,15 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     libraryFolders = LibraryFolders(messenger: flutterViewController.engine.binaryMessenger) { [weak self] in
       self?.livePanel?.window ?? NSApp.keyWindow ?? self?.attachedSheet ?? self
     }
+    let libraryWindowChannel = FlutterMethodChannel(
+      name: "comicnotes/library-window",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    self.libraryWindowChannel = libraryWindowChannel
+    libraryWindowChannel.setMethodCallHandler { [weak self] call, result in
+      guard call.method == "getLibraryWindowLayout" else { result(FlutterMethodNotImplemented); return }
+      result((self?.libraryWindowLayout ?? .windowed).methodArguments)
+    }
     let readerWindowChannel = FlutterMethodChannel(name: "comicnotes/reader-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
     self.readerWindowChannel = readerWindowChannel
     privacyWindowChannel = FlutterMethodChannel(name: "comicnotes/privacy-window", binaryMessenger: flutterViewController.engine.binaryMessenger)
@@ -419,6 +442,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       if active { self.readerPresentationOwners.insert(owner) }
       else { self.readerPresentationOwners.remove(owner) }
       self.updateReaderPresentation()
+      if self.fullscreenTransitionTarget == nil {
+        self.updateLibraryFullscreen(self.styleMask.contains(.fullScreen))
+      }
       result(nil)
     }
     readerGestures = ManjianReaderGestures(messenger: flutterViewController.engine.binaryMessenger)
@@ -984,12 +1010,17 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowDidBecomeKey(_ notification: Notification) {
     (NSApp.delegate as? AppDelegate)?.hideBackgroundMenu()
     updateReaderPresentation()
+    refreshLibraryWindowLayout()
   }
 
   func windowDidResignKey(_ notification: Notification) {
     readerGestures?.cancel()
     restoreReaderPresentation()
   }
+
+  func windowDidMove(_ notification: Notification) { refreshLibraryWindowLayout() }
+  func windowDidResize(_ notification: Notification) { refreshLibraryWindowLayout() }
+  func windowDidChangeScreen(_ notification: Notification) { refreshLibraryWindowLayout() }
 
   func windowWillBeginSheet(_ notification: Notification) {
     readerGestures?.cancel()
@@ -1120,8 +1151,13 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   }
 
   private func finishFullscreenTransition(_ fullscreen: Bool) {
+    if !fullscreen, let detachedFullscreenToolbar {
+      toolbar = detachedFullscreenToolbar
+      self.detachedFullscreenToolbar = nil
+    }
     toolbar?.isVisible = !fullscreen
     fullscreenTransitionTarget = nil
+    updateLibraryFullscreen(fullscreen)
     if fullscreen, let proposedFullscreenPresentation {
       presentationBeforeReading = proposedFullscreenPresentation
     }
@@ -1140,7 +1176,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     _ window: NSWindow,
     willUseFullScreenPresentationOptions proposedOptions: NSApplication.PresentationOptions
   ) -> NSApplication.PresentationOptions {
-    guard !readerPresentationOwners.isEmpty else { return proposedOptions }
+    guard !readerPresentationOwners.isEmpty else { return proposedOptions.subtracting(.autoHideToolbar) }
     let options = readerPresentationOptions(proposedOptions)
     if options != proposedOptions {
       proposedFullscreenPresentation = proposedOptions
@@ -1151,9 +1187,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowWillEnterFullScreen(_ notification: Notification) {
     restoreReaderPresentation()
     fullscreenTransitionTarget = true
-    // Flutter draws the reader controls. The empty window toolbar would
-    // otherwise reserve a strip above the content in native fullscreen.
-    toolbar?.isVisible = false
+    if readerPresentationOwners.isEmpty {
+      detachToolbarForLibraryFullscreen()
+    } else {
+      toolbar?.isVisible = false
+    }
   }
   func windowWillExitFullScreen(_ notification: Notification) {
     restoreReaderPresentation()
@@ -1163,6 +1201,70 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
   func windowDidExitFullScreen(_ notification: Notification) { finishFullscreenTransition(false) }
   func windowDidFailToEnterFullScreen(_ window: NSWindow) { finishFullscreenTransition(false) }
   func windowDidFailToExitFullScreen(_ window: NSWindow) { finishFullscreenTransition(true) }
+
+  private func detachToolbarForLibraryFullscreen() {
+    guard let toolbar else { return }
+    // AppKit can reveal an attached toolbar with the menu bar in fullscreen.
+    detachedFullscreenToolbar = toolbar
+    self.toolbar = nil
+  }
+
+  private func updateLibraryFullscreen(_ fullscreen: Bool) {
+    let showingLibraryFullscreen = fullscreen && readerPresentationOwners.isEmpty
+    if showingLibraryFullscreen { detachToolbarForLibraryFullscreen() }
+    observeLibraryFullscreenTitlebar(fullscreen: showingLibraryFullscreen)
+  }
+
+  private func refreshLibraryWindowLayout() {
+    observeLibraryFullscreenTitlebar(fullscreen: libraryWindowLayout.fullscreen)
+  }
+
+  private func observeLibraryFullscreenTitlebar(fullscreen: Bool) {
+    guard fullscreenTransitionTarget == nil else { return }
+    // AppKit moves the standard controls to a separate reveal window in fullscreen.
+    let buttonWindow = fullscreen ? standardWindowButton(.closeButton)?.window : nil
+    let titlebar = buttonWindow === self ? nil : buttonWindow
+    if titlebar !== libraryFullscreenTitlebar {
+      let center = NotificationCenter.default
+      let geometryChanges = [NSWindow.didMoveNotification, NSWindow.didResizeNotification]
+      if let previous = libraryFullscreenTitlebar {
+        for name in geometryChanges { center.removeObserver(self, name: name, object: previous) }
+      }
+      libraryFullscreenTitlebarAlphaObserver?.invalidate()
+      libraryFullscreenTitlebarAlphaObserver = nil
+      libraryFullscreenTitlebar = titlebar
+      if let titlebar {
+        libraryFullscreenTitlebarAlphaObserver = titlebar.observe(\.alphaValue) { [weak self] _, _ in
+          guard let self else { return }
+          self.publishLibraryWindowLayout(fullscreen: self.libraryWindowLayout.fullscreen)
+        }
+        for name in geometryChanges {
+          center.addObserver(self, selector: #selector(libraryFullscreenTitlebarGeometryChanged(_:)),
+                             name: name, object: titlebar)
+        }
+      }
+    }
+    publishLibraryWindowLayout(fullscreen: fullscreen)
+  }
+
+  @objc private func libraryFullscreenTitlebarGeometryChanged(_ notification: Notification) {
+    publishLibraryWindowLayout(fullscreen: libraryWindowLayout.fullscreen)
+  }
+
+  private func publishLibraryWindowLayout(fullscreen: Bool) {
+    guard fullscreenTransitionTarget == nil else { return }
+    var inset: Double = 0
+    if fullscreen, let view = contentView, let titlebar = libraryFullscreenTitlebar,
+       titlebar.alphaValue > 0 {
+      let contentFrame = convertToScreen(view.convert(view.bounds, to: nil))
+      let overlap = contentFrame.intersection(titlebar.frame)
+      if !overlap.isEmpty, overlap.maxY == contentFrame.maxY { inset = Double(overlap.height) }
+    }
+    let layout = LibraryWindowLayout(fullscreen: fullscreen, topInset: inset)
+    guard libraryWindowLayout != layout else { return }
+    libraryWindowLayout = layout
+    libraryWindowChannel?.invokeMethod("libraryWindowLayoutChanged", arguments: layout.methodArguments)
+  }
 }
 
 final class ManjianWindowBackdrop: NSView {

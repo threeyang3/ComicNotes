@@ -1,6 +1,7 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import 'library_macos_chrome.dart';
 import 'windows_library_window_chrome.dart';
 
 class SeriesWindowToolbar extends StatelessWidget
@@ -30,7 +31,7 @@ class SeriesWindowToolbar extends StatelessWidget
     final metrics = windowsTitlebar;
     final route = ModalRoute.of(context);
     if (chrome == null || metrics == null || route == null) {
-      return CNCompactWindowToolbar(
+      return LibraryCompactWindowToolbar(
         onBack: onBack,
         glassActions: false,
         actions: actions,

@@ -164,7 +164,8 @@ import 'series_detail_screen.dart';
 import 'private_series_detail_screen.dart';
 import 'series_detail_snapshot.dart';
 import 'library_browse_controls.dart';
-import 'library_macos_chrome.dart' show libraryBrowseSymbolSize;
+import 'library_macos_chrome.dart'
+    show LibraryCompactWindowToolbar, libraryBrowseSymbolSize;
 import 'library_series_views.dart';
 import 'series_volume_sort.dart';
 import 'add_publication_dialog.dart';
@@ -1549,7 +1550,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => Scaffold(
-          appBar: CNCompactWindowToolbar(
+          appBar: LibraryCompactWindowToolbar(
             onBack: () => Navigator.pop(context),
             title: const Text('下载队列'),
             actions: const [],
@@ -1663,7 +1664,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       },
       child: Scaffold(
         appBar: compactToolbar
-            ? CNCompactWindowToolbar(
+            ? LibraryCompactWindowToolbar(
                 title: title,
                 onBack: privacy.lock,
                 actions: actions,

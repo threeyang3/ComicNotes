@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/library/library_window_toolbar.dart';
 import 'package:comicnotes/features/library/library_macos_chrome.dart';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes/features/library/volume_card_actions.dart';
 import 'package:comicnotes/features/library/series_resource_overview.dart';
 import 'package:comicnotes/features/library/series_resource_overview_panel.dart';
@@ -13,7 +16,156 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+const _libraryWindowChannel = MethodChannel('comicnotes/library-window');
+
+Future<void> _emitLibraryWindowLayout(
+  WidgetTester tester, {
+  required bool fullscreen,
+  required double topInset,
+}) => tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+  _libraryWindowChannel.name,
+  const StandardMethodCodec().encodeMethodCall(
+    MethodCall('libraryWindowLayoutChanged', {
+      'fullscreen': fullscreen,
+      'topInset': topInset,
+    }),
+  ),
+  (_) {},
+);
+
 void main() {
+  testWidgets(
+    'macOS library and detail bar avoid the revealed fullscreen title bar',
+    (tester) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final oldAvailable = CNCompactWindowToolbar.available;
+      CNCompactWindowToolbar.available = true;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1220, 850);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(() => CNCompactWindowToolbar.available = oldAvailable);
+      var initialReads = 0;
+      messenger.setMockMethodCallHandler(_libraryWindowChannel, (call) async {
+        expect(call.method, 'getLibraryWindowLayout');
+        initialReads++;
+        return {'fullscreen': true, 'topInset': 44.0};
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(_libraryWindowChannel, null),
+      );
+
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library);
+      addTearDown(preferences.dispose);
+      const seriesId = SeriesId('native-fullscreen-series');
+      await tester.pumpWidget(
+        ComicNotesApp(
+          appPreferences: preferences,
+          catalog: MemoryLibraryCatalog([
+            LibraryEntry(
+              series: Series(id: seriesId, title: '全屏验收'),
+              publication: Publication(
+                id: const PublicationId('fullscreen-publication'),
+                seriesId: seriesId,
+                title: '第 1 卷',
+                number: 1,
+              ),
+              document: Document(
+                id: const DocumentId('fullscreen-document'),
+                format: DocumentFormat.cbz,
+                pageCount: 20,
+              ),
+            ),
+          ]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(initialReads, 1);
+
+      Future<void> emitLayout(bool fullscreen, double topInset) async {
+        await _emitLibraryWindowLayout(
+          tester,
+          fullscreen: fullscreen,
+          topInset: topInset,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final windowSpace = find.byKey(
+        const ValueKey('library-native-window-controls-space'),
+      );
+      final sidebar = find.byKey(const ValueKey('sidebar-collapse'));
+      final revealedSidebar = tester.getTopLeft(sidebar);
+      await emitLayout(true, 0);
+      final fullscreenSidebar = tester.getTopLeft(sidebar);
+      expect(revealedSidebar - fullscreenSidebar, const Offset(0, 44));
+      expect(windowSpace, findsNothing);
+      await emitLayout(false, 0);
+      expect(tester.getSize(windowSpace).width, 65);
+      expect(
+        tester.getTopLeft(sidebar) - fullscreenSidebar,
+        const Offset(65, 0),
+      );
+      await emitLayout(true, 0);
+      expect(tester.getTopLeft(sidebar), fullscreenSidebar);
+
+      await tester.tap(
+        find.byKey(const ValueKey('media-poster-native-fullscreen-series')),
+      );
+      await tester.pumpAndSettle();
+      final detailBar = find.descendant(
+        of: find.byType(CNCompactWindowToolbar),
+        matching: find.byType(AppBar),
+      );
+      final detailBarElement = tester.element(detailBar);
+      final fullscreenDetailBar = tester.getTopLeft(detailBar);
+      expect(tester.widget<AppBar>(detailBar).leadingWidth, 30);
+      await emitLayout(true, 52);
+      expect(tester.element(detailBar), same(detailBarElement));
+      expect(
+        tester.getTopLeft(detailBar) - fullscreenDetailBar,
+        const Offset(0, 52),
+      );
+      await emitLayout(true, 0);
+      expect(tester.getTopLeft(detailBar), fullscreenDetailBar);
+      await emitLayout(true, 36);
+      await emitLayout(false, 36);
+      expect(tester.widget<AppBar>(detailBar).leadingWidth, 95);
+      expect(tester.getTopLeft(detailBar), fullscreenDetailBar);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(windowSpace, findsOneWidget);
+      expect(initialReads, 1);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'macOS window layout events take priority over the pending initial reply',
+    (tester) async {
+      final initialReply = Completer<Map<String, Object>>();
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(_libraryWindowChannel, (call) async {
+        expect(call.method, 'getLibraryWindowLayout');
+        return initialReply.future;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(_libraryWindowChannel, null),
+      );
+
+      final window = MacLibraryWindowLayout();
+      addTearDown(window.dispose);
+      await _emitLibraryWindowLayout(tester, fullscreen: true, topInset: 36);
+      initialReply.complete({'fullscreen': false, 'topInset': 0.0});
+      await tester.pump();
+
+      expect(window.value, (fullscreen: true, topInset: 36.0));
+    },
+  );
+
   testWidgets(
     'macOS viewport changes lay out the existing library shell',
     (tester) async {

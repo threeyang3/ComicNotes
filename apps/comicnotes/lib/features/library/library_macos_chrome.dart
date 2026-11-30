@@ -1,5 +1,113 @@
+import 'dart:async';
+
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class MacLibraryWindowLayout
+    extends ValueNotifier<({bool fullscreen, double topInset})> {
+  MacLibraryWindowLayout() : super((fullscreen: false, topInset: 0)) {
+    _channel.setMethodCallHandler((call) async {
+      if (call.method != 'libraryWindowLayoutChanged') return;
+      final layout = _parseLayout(call.arguments);
+      if (layout == null) return;
+      _receivedLayoutEvent = true;
+      value = layout;
+    });
+    unawaited(_loadInitialLayout());
+  }
+
+  static const _channel = MethodChannel('comicnotes/library-window');
+  bool _receivedLayoutEvent = false;
+  bool _disposed = false;
+
+  static ({bool fullscreen, double topInset})? _parseLayout(Object? payload) {
+    if (payload case {
+      'fullscreen': final bool fullscreen,
+      'topInset': final num inset,
+    }) {
+      final points = inset.toDouble();
+      return (
+        fullscreen: fullscreen,
+        topInset: fullscreen && points.isFinite && points > 0 ? points : 0,
+      );
+    }
+    return null;
+  }
+
+  Future<void> _loadInitialLayout() async {
+    try {
+      final layout = _parseLayout(
+        await _channel.invokeMethod<Object>('getLibraryWindowLayout'),
+      );
+      if (!_disposed && !_receivedLayoutEvent && layout != null) {
+        value = layout;
+      }
+    } on MissingPluginException {
+      // Keep the windowed layout when the native bridge is unavailable.
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+}
+
+class MacLibraryFullscreenScope extends InheritedWidget {
+  const MacLibraryFullscreenScope({
+    super.key,
+    required this.fullscreen,
+    required super.child,
+  });
+
+  final bool fullscreen;
+
+  static bool isFullscreen(BuildContext context) =>
+      Theme.of(context).platform == TargetPlatform.macOS &&
+      context
+              .dependOnInheritedWidgetOfExactType<MacLibraryFullscreenScope>()
+              ?.fullscreen ==
+          true;
+
+  @override
+  bool updateShouldNotify(MacLibraryFullscreenScope oldWidget) =>
+      oldWidget.fullscreen != fullscreen;
+}
+
+/// The compact bar for routes presented in the library window.
+class LibraryCompactWindowToolbar extends StatelessWidget
+    implements PreferredSizeWidget {
+  const LibraryCompactWindowToolbar({
+    super.key,
+    required this.onBack,
+    required this.actions,
+    this.title,
+    this.glassActions = true,
+  });
+
+  final VoidCallback onBack;
+  final List<Widget> actions;
+  final Widget? title;
+  final bool glassActions;
+
+  @override
+  Size get preferredSize =>
+      const Size.fromHeight(CNCompactWindowToolbar.height);
+
+  @override
+  Widget build(BuildContext context) => CNCompactWindowToolbar(
+    onBack: onBack,
+    actions: actions,
+    title: title,
+    glassActions: glassActions,
+    reserveWindowButtons: MacLibraryFullscreenScope.isFullscreen(context)
+        ? false
+        : null,
+  );
+}
 
 bool usesDesktopLibraryChrome(BuildContext context) =>
     CNTheme.usesDesktopControls(context);
