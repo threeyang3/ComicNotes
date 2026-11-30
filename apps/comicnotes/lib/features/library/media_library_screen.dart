@@ -33,6 +33,7 @@ class MediaLibraryScreen extends StatefulWidget {
     this.title = '媒体库',
     this.emptyState,
     this.extraActions = const [],
+    this.combineSearchAndStatus = false,
     this.showWantedCategory = true,
     this.onRead,
     this.singleBooks = false,
@@ -61,6 +62,7 @@ class MediaLibraryScreen extends StatefulWidget {
   final String title;
   final Widget? emptyState;
   final List<Widget> extraActions;
+  final bool combineSearchAndStatus;
   final bool showWantedCategory;
   final ValueChanged<SeriesSummary> onShowSeries;
   final ValueChanged<LibraryEntry>? onRead;
@@ -354,6 +356,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                           preferPersonalRating: _preferPersonal,
                           showInlineControls: desktopLayout == null,
                           showWantedCategory: widget.showWantedCategory,
+                          combineSearchAndStatus: widget.combineSearchAndStatus,
                           windowsWorkspace: windowsWorkspace,
                           onChanged: _change,
                           onToggleExpanded: () =>

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -56,6 +57,19 @@ final class OrganizationCoverAssets {
     final digest = organizationCoverDigest(value);
     return digest == null ? value : _file(digest).uri.toString();
   }
+
+  Future<Set<String>> findMissing(Set<String> digests) async {
+    if (digests.isEmpty) return const {};
+    return Isolate.run(
+      () => {
+        for (final digest in digests)
+          if (read(digest) == null) digest,
+      },
+    );
+  }
+
+  Future<Uint8List?> readAsync(String digest) =>
+      Isolate.run(() => read(digest));
 
   Uint8List? read(String digest) {
     try {

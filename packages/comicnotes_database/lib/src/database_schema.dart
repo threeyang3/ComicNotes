@@ -3,7 +3,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'schema_v31.dart' as legacy;
 import 'schema_series_browse.dart';
 
-const comicNotesSchemaVersion = 43;
+const comicNotesSchemaVersion = 44;
 
 /// Each committed stage is independently recoverable. No historic record or
 /// whole-file verification proof is deleted by the sampled-evidence upgrade.
@@ -326,6 +326,14 @@ void migrateComicNotesDatabase(Database database) {
         'CREATE INDEX IF NOT EXISTS shelf_series_by_series ON shelf_series(series_id,shelf_id)',
       );
       createShelfBrowseRevision(database);
+    });
+    version = 43;
+  }
+  if (version == 43) {
+    _migrate(database, 44, () {
+      database.execute(
+        'CREATE INDEX IF NOT EXISTS document_replicas_by_document ON document_replicas(document_id)',
+      );
     });
   }
 }

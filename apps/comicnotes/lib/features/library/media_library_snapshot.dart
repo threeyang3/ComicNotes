@@ -11,8 +11,8 @@ typedef MediaLibrarySnapshotData = ({
   Object metadataRevision,
 });
 
-/// Short-lived data for the media destination. It owns no files, background
-/// work, or global cache; the caller releases it when leaving the destination.
+/// Short-lived browse data for the home and media destinations. The caller
+/// releases this snapshot when neither destination is visible.
 class MediaLibrarySnapshot {
   MediaLibrarySnapshot({
     required this.catalog,

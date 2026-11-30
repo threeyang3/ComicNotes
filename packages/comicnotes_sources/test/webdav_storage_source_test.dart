@@ -293,6 +293,7 @@ void main() {
       final moved = <String>[];
       final updatedInPlace = <String>[];
       final deleted = <String>[];
+      void Function()? onImageListing;
       final source = await _fixture((request) async {
         expect(request.headers.value(HttpHeaders.authorizationHeader), _auth);
         final path = Uri.decodeComponent(request.uri.path);
@@ -300,6 +301,7 @@ void main() {
         final response = request.response;
         switch (request.method) {
           case 'PROPFIND':
+            if (path == imageDirectory) onImageListing?.call();
             if (!directories.contains(path)) {
               response.statusCode = HttpStatus.notFound;
               break;
@@ -399,10 +401,15 @@ void main() {
       expect(await sync.listManifests(), [manifest]);
       expect(await sync.readManifest(manifest), updated);
 
-      final image = Uint8List.fromList([1, 2, 3, 4]);
+      final image = Uint8List(96 * 1024)..[0] = 1;
       final digest = sha256.convert(image).toString();
       expect(await sync.readImage(digest), isNull);
-      await sync.writeImage(digest, image);
+      final uploadBuffer = Uint8List.fromList(image);
+      onImageListing = () => uploadBuffer[0] = 9;
+      await sync.writeImage(digest, uploadBuffer);
+      onImageListing = null;
+      expect(uploadBuffer[0], 9);
+      expect(files['$imageDirectory$digest.png']!.first, image.first);
       expect(await sync.readImage(digest), image);
       expect(await sync.listManifests(), [manifest]);
       await sync.writeImage(digest, image);
@@ -414,7 +421,7 @@ void main() {
         sync.writeImage(digest, Uint8List.fromList([9])),
         _failsWith(SourceErrorKind.integrity),
       );
-      files['$imageDirectory$digest.png'] = [9];
+      files['$imageDirectory$digest.png'] = Uint8List.fromList(image)..[0] = 9;
       await expectLater(
         sync.readImage(digest),
         _failsWith(SourceErrorKind.integrity),

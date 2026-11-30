@@ -135,6 +135,120 @@ DocumentReplica _baiduReplica(DocumentId doc, SourceId source, String fsid) =>
     );
 
 void main() {
+  test('batch organization validation rejects the original peer IDs', () {
+    final catalog = SqliteLibraryCatalog(sqlite3.openInMemory());
+    addTearDown(catalog.close);
+    final book = _local('local', original: '/books/local.cbz');
+    catalog.add(book);
+    final entries = [
+      book,
+      _local('valid-alias', original: '/peer/valid.cbz'),
+      _local('conflict', original: '/peer/first.cbz'),
+      _local('missing', original: '/peer/missing.cbz'),
+      _local('conflict', original: '/peer/second.cbz', fingerprint: 'b' * 64),
+    ];
+    final aliases = {'valid-alias': 'local', 'conflict': 'local'};
+    expect(catalog.rejectedOrganizationDocuments(entries, aliases), {
+      'conflict',
+      'missing',
+    });
+  });
+
+  test('binding a pending volume exports newly learned version evidence', () {
+    final db = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(db);
+    addTearDown(catalog.close);
+    final book = _remote('pending');
+    catalog.importRemote(book, beforeCommit: () {});
+    const registered = SourceId('registered');
+    const connected = SourceId('connected');
+    _saveBaiduAccount(db, registered, 'registered-account');
+    _saveBaiduAccount(db, connected, 'connected-account');
+    SqliteDocumentStore(
+      db,
+    ).saveReplica(_baiduReplica(book.document.id, registered, '12345'));
+    expect(catalog.exportRemoteReferences().single.revision, isNull);
+    catalog.mergeRemoteReferences([
+      LibraryRemoteReference(
+        documentId: 'pending',
+        provider: 'baidu',
+        accountId: 'connected-account',
+        fileId: '23456',
+        size: 4096,
+        revision: 'first',
+      ),
+    ]);
+    const sources = {('baidu', 'connected-account'): connected};
+    for (final expectedChanges in [1, 0]) {
+      final result = catalog.reconcileAndExportRemoteReferences(sources);
+      expect(result.bindings, expectedChanges);
+      expect(result.references, hasLength(2));
+      for (final link in result.references) {
+        expect((link.size, link.revision), (4096, 'first'));
+      }
+    }
+  });
+
+  test('remote reference export only updates missing evidence', () {
+    final database = sqlite3.openInMemory();
+    final catalog = SqliteLibraryCatalog(database);
+    addTearDown(catalog.close);
+    final book = _local('book', original: '/books/first.cbz');
+    const source = SourceId('remote-account');
+    catalog.add(book);
+    const duplicateSource = SourceId('duplicate-remote-account');
+    for (final localSource in [source, duplicateSource]) {
+      _saveBaiduAccount(database, localSource, 'account');
+      SqliteDocumentStore(
+        database,
+      ).saveReplica(_baiduReplica(book.document.id, localSource, '12345'));
+    }
+
+    int seriesRevision() =>
+        database.select(
+              'SELECT revision FROM series_browse_revisions WHERE series_id=?',
+              [book.series.id.value],
+            ).single['revision']
+            as int;
+
+    final observer = catalog.observeBrowseChanges(() {});
+    addTearDown(observer.dispose);
+    LibraryRemoteReference exportOnce({required bool writes}) {
+      final beforeSeries = seriesRevision();
+      final beforeEntries = observer.entriesRevision;
+      final reference = catalog.commitOrganizationChanges(
+        () => catalog.exportRemoteReferences().single,
+        notify: false,
+      );
+      expect(seriesRevision(), beforeSeries + (writes ? 1 : 0));
+      expect(observer.entriesRevision, beforeEntries);
+      return reference;
+    }
+
+    final inserted = exportOnce(writes: true);
+    expect((inserted.size, inserted.revision), (null, null));
+    final unchanged = exportOnce(writes: false);
+    expect((unchanged.size, unchanged.revision), (null, null));
+
+    void updateDocumentEvidence(int size, String? revision) => database.execute(
+      'UPDATE documents SET expected_remote_size=?, expected_remote_revision=? '
+      'WHERE id=?',
+      [size, revision, book.document.id.value],
+    );
+
+    updateDocumentEvidence(4096, null);
+    final sized = exportOnce(writes: true);
+    expect((sized.size, sized.revision), (4096, null));
+
+    updateDocumentEvidence(8192, 'first-version');
+    final versioned = exportOnce(writes: true);
+    expect((versioned.size, versioned.revision), (4096, 'first-version'));
+
+    updateDocumentEvidence(8192, 'later-version');
+    final repeated = exportOnce(writes: false);
+    expect((repeated.size, repeated.revision), (4096, 'first-version'));
+  });
+
   test(
     'verified replacement retires only the old file across stale snapshots and aliases',
     () {

@@ -935,8 +935,8 @@ class SqliteLibraryCatalog
       )
       .firstOrNull;
 
-  static const _currentSharedChapters = '''
-    SELECT c.* FROM document_shared_chapters c JOIN documents d ON d.id=c.document_id
+  static const _currentSharedChapterRows = '''
+    FROM document_shared_chapters c JOIN documents d ON d.id=c.document_id
     AND d.format=c.format AND d.fingerprint=c.fingerprint AND d.page_count=c.page_count
     WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
   ''';
@@ -952,20 +952,28 @@ class SqliteLibraryCatalog
       ]);
 
   LibraryChapterDirectory? _sharedChapterDirectory(DocumentId id) {
-    final row = _database.select('$_currentSharedChapters AND d.id=?', [
-      id.value,
-    ]).firstOrNull;
+    final row = _database.select(
+      'SELECT c.* $_currentSharedChapterRows AND d.id=?',
+      [id.value],
+    ).firstOrNull;
     return row == null ? null : _readSharedChapterDirectory(row);
   }
 
-  List<LibraryChapterDirectory> exportChapterDirectories() =>
-      _withEditorialStates(
-        _database
-            .select('''$_currentSharedChapters
-              AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
-              ORDER BY c.document_id''')
-            .map(_readSharedChapterDirectory),
-      );
+  List<LibraryChapterDirectory> exportChapterDirectories() {
+    final rows = _database.select('''
+      SELECT c.*, (SELECT e.state FROM document_editorial_state e
+        WHERE e.document_id=c.document_id AND e.fingerprint=c.fingerprint) AS editorial_state
+      $_currentSharedChapterRows
+      AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
+      ORDER BY c.document_id''');
+    return [
+      for (final row in rows)
+        _withEditorialState(
+          _readSharedChapterDirectory(row),
+          row['editorial_state'] as String?,
+        ),
+    ];
+  }
 
   int mergeChapterDirectories(Iterable<LibraryChapterDirectory> directories) =>
       commitOrganizationChanges(() {
@@ -983,11 +991,16 @@ class SqliteLibraryCatalog
               identity['fingerprint'] != directory.fingerprint ||
               identity['page_count'] != directory.pageCount)
             continue;
-          final beforeEditorial = editorialState(id).revision;
-          if (_mergeEditorialDirectory(directory, id)) {
-            if (editorialState(id).revision != beforeEditorial) changed++;
+          final current = _editorialStateForIdentity(
+            id,
+            directory.fingerprint,
+            directory.pageCount,
+          );
+          if (directory.editorial case final incoming?) {
+            if (_mergeEditorialDirectory(id, current, incoming)) changed++;
             continue;
           }
+          if (current.heads.isNotEmpty) continue;
           final existing = _sharedChapterDirectory(id);
           final chapters = jsonEncode(chaptersToJson(directory.chapters));
           if (existing != null) {
@@ -1930,25 +1943,21 @@ class SqliteLibraryCatalog
     );
   }
 
-  static const _latestRemoteRelocation = '''
-    SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
-    AND d.format=r.format AND d.fingerprint=r.fingerprint AND d.page_count=r.page_count
-    WHERE r.document_id=? AND (previous_file_id=? OR file_id=?)
-  ''';
+  PreparedStatement? _remoteRelocationAtFileStatement;
 
   Row? _remoteRelocationAtFile(
     String document,
-    String provider,
-    String account,
+    String accountKey,
     String file,
-  ) => _database
-      .select(
-        '''
-        $_latestRemoteRelocation AND account_key=? ORDER BY updated_at_us DESC,r.id DESC LIMIT 1
-      ''',
-        [document, file, file, _remoteAccountKey(provider, account)],
-      )
-      .firstOrNull;
+  ) {
+    final statement = _remoteRelocationAtFileStatement ??= _database.prepare('''
+        SELECT r.* FROM library_remote_relocations r JOIN documents d ON d.id=r.document_id
+        AND d.format=r.format AND d.fingerprint=r.fingerprint AND d.page_count=r.page_count
+        WHERE r.document_id=? AND (previous_file_id=? OR file_id=?) AND account_key=?
+        ORDER BY updated_at_us DESC,r.id DESC LIMIT 1
+      ''');
+    return statement.select([document, file, file, accountKey]).firstOrNull;
+  }
 
   Row? _referenceRelocation(
     LibraryRemoteReference reference,
@@ -1956,8 +1965,7 @@ class SqliteLibraryCatalog
   ) => reference.provider == 'baidu' || reference.provider == 'quark'
       ? _remoteRelocationAtFile(
           document,
-          reference.provider,
-          reference.accountId,
+          _remoteAccountKey(reference.provider, reference.accountId),
           reference.fileId,
         )
       : null;
@@ -1973,14 +1981,7 @@ class SqliteLibraryCatalog
     var file = link.fsid;
     final visited = <String>{};
     while (visited.add(file)) {
-      final latest = _database
-          .select(
-            '''
-        $_latestRemoteRelocation AND account_key=? ORDER BY updated_at_us DESC,r.id DESC LIMIT 1
-      ''',
-            [document, file, file, link.accountKey],
-          )
-          .firstOrNull;
+      final latest = _remoteRelocationAtFile(document, link.accountKey, file);
       if (latest == null || latest['previous_file_id'] != file) return file;
       file = latest['file_id'] as String;
     }
@@ -1995,12 +1996,7 @@ class SqliteLibraryCatalog
   }) {
     final accountKey = _remoteAccountKey(provider, account);
     for (final file in files) {
-      final latest = _remoteRelocationAtFile(
-        document,
-        provider,
-        account,
-        file,
-      )!;
+      final latest = _remoteRelocationAtFile(document, accountKey, file)!;
       if (latest['previous_file_id'] == file) {
         final retired = LibraryRemoteReference(
           documentId: document,
@@ -2165,7 +2161,10 @@ class SqliteLibraryCatalog
   List<LibraryRemoteReference> exportRemoteReferences({
     bool allowQuarkLocal = false,
   }) {
-    for (final row in _database.select("""
+    // The existing registration is stable within a catalog transaction. A
+    // matching Baidu file with no new evidence has nothing to register.
+    for (final row in _database.select(
+      """
       SELECT a.provider,a.account_id,a.auth_profile_id,a.quark_pin_verifier,
         r.location,r.document_id,d.expected_remote_size,d.expected_remote_revision
       FROM document_replicas r JOIN source_accounts a ON r.source_id=a.id
@@ -2175,7 +2174,18 @@ class SqliteLibraryCatalog
         AND r.id NOT LIKE 'baidu-upload-%'
         AND EXISTS (SELECT 1 FROM publication_documents WHERE document_id=d.id)
         AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=d.id)
-      """)) {
+        AND (?=0 OR a.provider<>'baidu' OR NOT EXISTS (
+          SELECT 1 FROM library_remote_replicas registered
+          WHERE registered.document_id=d.id AND registered.provider='baidu'
+            AND registered.account_id=a.account_id
+            AND substr(r.location,1,5)='file:'
+            AND registered.file_id=substr(r.location,6)
+            AND (registered.size IS NOT NULL OR d.expected_remote_size IS NULL)
+            AND (registered.revision IS NOT NULL OR d.expected_remote_revision IS NULL)
+        ))
+      """,
+      [_organizationDepth],
+    )) {
       _recordRemoteReference(row, allowQuarkLocal: allowQuarkLocal);
     }
     return [
@@ -2249,23 +2259,29 @@ class SqliteLibraryCatalog
     _saveRemoteReference(reference, reference.documentId);
   }
 
-  void _saveRemoteReference(LibraryRemoteReference reference, String document) {
-    _database.execute(
-      """
-      INSERT INTO library_remote_replicas VALUES (?,?,?,?,?,?)
+  PreparedStatement? _saveRemoteReferenceStatement;
+
+  bool _saveRemoteReference(LibraryRemoteReference reference, String document) {
+    final statement = _saveRemoteReferenceStatement ??= _database.prepare("""
+      INSERT INTO library_remote_replicas
+      SELECT ?1,?2,?3,?4,?5,?6
+      WHERE EXISTS (SELECT 1 FROM publication_documents WHERE document_id=?1)
+        AND NOT EXISTS (SELECT 1 FROM catalog_resources WHERE document_id=?1)
       ON CONFLICT(document_id,provider,account_id,file_id) DO UPDATE SET
         size=COALESCE(library_remote_replicas.size,excluded.size),
         revision=COALESCE(library_remote_replicas.revision,excluded.revision)
-      """,
-      [
-        document,
-        reference.provider,
-        reference.accountId,
-        reference.fileId,
-        reference.size,
-        reference.revision,
-      ],
-    );
+      WHERE (library_remote_replicas.size IS NULL AND excluded.size IS NOT NULL)
+         OR (library_remote_replicas.revision IS NULL AND excluded.revision IS NOT NULL)
+      """);
+    statement.execute([
+      document,
+      reference.provider,
+      reference.accountId,
+      reference.fileId,
+      reference.size,
+      reference.revision,
+    ]);
+    return _database.updatedRows > 0;
   }
 
   int mergeRemoteReferences(
@@ -2286,36 +2302,9 @@ class SqliteLibraryCatalog
       // A verified move supersedes stale size/revision evidence as well as
       // old positive references from snapshots that predate the move.
       if (_referenceRelocation(reference, document) != null) continue;
-      if (_database
-          .select(
-            '''SELECT 1 FROM publication_documents pd WHERE pd.document_id=?
-          AND NOT EXISTS (SELECT 1 FROM catalog_resources cr WHERE cr.document_id=pd.document_id)''',
-            [document],
-          )
-          .isEmpty)
-        continue;
-      final prior = _database
-          .select(
-            """
-        SELECT size,revision FROM library_remote_replicas
-        WHERE document_id=? AND provider=? AND account_id=? AND file_id=?
-        """,
-            [
-              document,
-              reference.provider,
-              reference.accountId,
-              reference.fileId,
-            ],
-          )
-          .firstOrNull;
       // The descriptor's first known version belongs to the registered book.
       // A later version cannot rebind established pages to changed bytes.
-      if (prior != null &&
-          (prior['size'] != null || reference.size == null) &&
-          (prior['revision'] != null || reference.revision == null))
-        continue;
-      _saveRemoteReference(reference, document);
-      changed++;
+      if (_saveRemoteReference(reference, document)) changed++;
     }
     return changed;
   }, notify: false);
@@ -2323,16 +2312,43 @@ class SqliteLibraryCatalog
   int reconcileRemoteReferences(
     Map<(String, String), SourceId> authorized, {
     bool allowQuarkLocal = false,
+  }) => commitOrganizationChanges(
+    () => _bindRemoteReferences(
+      authorized,
+      exportRemoteReferences(allowQuarkLocal: allowQuarkLocal),
+    ),
+    notify: false,
+  );
+
+  ({int bindings, List<LibraryRemoteReference> references})
+  reconcileAndExportRemoteReferences(
+    Map<(String, String), SourceId> authorized, {
+    bool allowQuarkLocal = false,
   }) => commitOrganizationChanges(() {
+    final registered = exportRemoteReferences(allowQuarkLocal: allowQuarkLocal);
+    final bindings = _bindRemoteReferences(authorized, registered);
+    // Binding a pending document can enrich version evidence for its other
+    // registrations. With unchanged bindings the first export is already final.
+    return (
+      bindings: bindings,
+      references: bindings == 0
+          ? registered
+          : exportRemoteReferences(allowQuarkLocal: allowQuarkLocal),
+    );
+  }, notify: false);
+
+  int _bindRemoteReferences(
+    Map<(String, String), SourceId> authorized,
+    List<LibraryRemoteReference> registered,
+  ) {
     final wanted = <String, (DocumentReplica, LibraryRemoteReference)>{};
     final ambiguous = <(SourceId, String)>{};
     final seen = <(SourceId, String)>{};
-    for (final link in exportRemoteReferences(
-      allowQuarkLocal: allowQuarkLocal,
-    )) {
+    for (final link in registered) {
       final source = authorized[(link.provider, link.accountId)];
       if (source == null) continue;
-      final object = (source, link.locator);
+      final locator = link.locator;
+      final object = (source, locator);
       if (!seen.add(object)) ambiguous.add(object);
       if (link.isQuarkLocal &&
           _database
@@ -2362,15 +2378,16 @@ class SqliteLibraryCatalog
         continue;
       }
       if (row['page_count'] != 0 && row['fingerprint'] == null) continue;
+      final boundId = link.boundId;
       final replica = DocumentReplica(
-        id: DocumentReplicaId(link.boundId),
+        id: DocumentReplicaId(boundId),
         documentId: DocumentId(link.documentId),
         sourceId: source,
-        locator: SourceLocator(link.locator),
+        locator: SourceLocator(locator),
         kind: DocumentReplicaKind.remote,
         fingerprint: row['fingerprint'] as String?,
       );
-      wanted[link.boundId] = (replica, link);
+      wanted[boundId] = (replica, link);
     }
     wanted.removeWhere(
       (_, value) => ambiguous.contains((value.$1.sourceId, value.$1.location)),
@@ -2408,7 +2425,7 @@ class SqliteLibraryCatalog
       changed++;
     }
     return changed;
-  }, notify: false);
+  }
 
   /// Remove library membership and remember every known identity for this
   /// record. The document and its pages stay available for existing notes.
@@ -2492,6 +2509,8 @@ class SqliteLibraryCatalog
     [id.value],
   ).isNotEmpty;
 
+  PreparedStatement? _incomingDocumentStatement;
+
   /// Materialize records without granting file access. Imports already owned
   /// by this device keep their metadata and replicas.
   int mergeLibraryEntries(
@@ -2508,29 +2527,32 @@ class SqliteLibraryCatalog
         Iterable<LibraryRemoteReference> references,
       ) {
         for (final reference in references) {
-          if (_isRetiredRemoteReference(reference, documentId.value)) continue;
-          if (_remoteVersionKey(reference) case final key?) {
-            acceptedRemoteVersions.putIfAbsent(key, () => {}).add(documentId);
-          }
+          final key = _remoteVersionKey(reference);
+          if (key == null ||
+              _isRetiredRemoteReference(reference, documentId.value))
+            continue;
+          acceptedRemoteVersions.putIfAbsent(key, () => {}).add(documentId);
         }
       }
 
+      // Always re-read the row: an earlier entry in this same exchange can
+      // insert the document or fill in its previously unknown version.
+      final lookup = _incomingDocumentStatement ??= _database.prepare('''
+        SELECT d.id, d.format, d.page_count, d.fingerprint,
+               synced.document_id IS NOT NULL AS synced
+        FROM (SELECT ? AS id) incoming
+        LEFT JOIN documents d ON d.id=incoming.id
+        LEFT JOIN library_synced_documents synced ON synced.document_id=d.id
+        WHERE NOT EXISTS (SELECT 1 FROM library_deleted_documents WHERE document_id=incoming.id)
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources WHERE document_id=incoming.id)
+      ''');
       for (final entry in incoming) {
         final document = entry.document;
-        if (document.pageCount < 0 ||
-            _libraryRecordDeleted(document.id) ||
-            onlineCatalogs.isCatalogDocument(document.id))
-          continue;
+        if (document.pageCount < 0) continue;
+        final exact = lookup.select([document.id.value]).firstOrNull;
+        if (exact == null) continue;
         final references = portableReferences[document.id] ?? const [];
-        final exact = _database
-            .select(
-              '''SELECT d.*, synced.document_id IS NOT NULL AS synced
-          FROM documents d LEFT JOIN library_synced_documents synced
-          ON synced.document_id = d.id WHERE d.id = ?''',
-              [document.id.value],
-            )
-            .firstOrNull;
-        if (exact != null) {
+        if (exact['id'] != null) {
           if (!_compatibleSyncDocument(exact, document)) continue;
           var enriched = false;
           if (exact['synced'] == 1 &&
@@ -2605,9 +2627,9 @@ class SqliteLibraryCatalog
         .firstOrNull;
     final documentId = alias?['document_id'] as String? ?? document.id.value;
     for (final reference in references) {
-      if (_isRetiredRemoteReference(reference, documentId)) continue;
       final key = _remoteVersionKey(reference);
-      if (key == null) continue;
+      if (key == null || _isRetiredRemoteReference(reference, documentId))
+        continue;
       for (final row in _database.select(
         """
         SELECT d.* FROM library_remote_replicas r
@@ -2668,6 +2690,39 @@ class SqliteLibraryCatalog
       local,
     ]).firstOrNull;
     return row != null && _compatibleSyncDocument(row, document);
+  }
+
+  /// Peer IDs whose local document is missing, belongs to the online catalog,
+  /// or has an incompatible version. Keep the peer ID when resolving aliases.
+  Set<String> rejectedOrganizationDocuments(
+    List<LibraryEntry> entries,
+    Map<String, String> aliases,
+  ) {
+    if (entries.isEmpty) return const {};
+    final localIds = {
+      for (final entry in entries)
+        aliases[entry.document.id.value] ?? entry.document.id.value,
+    };
+    final known = {
+      for (final row in _database.select(
+        '''
+        SELECT id,format,fingerprint,page_count FROM documents d
+        WHERE id IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM catalog_resources WHERE document_id=d.id)
+      ''',
+        [jsonEncode(localIds.toList())],
+      ))
+        row['id'] as String: row,
+    };
+    final rejected = <String>{};
+    for (final entry in entries) {
+      final id = entry.document.id.value;
+      final row = known[aliases[id] ?? id];
+      if (row == null || !_compatibleSyncDocument(row, entry.document)) {
+        rejected.add(id);
+      }
+    }
+    return rejected;
   }
 
   bool _mergeBaiduUpload(DocumentId id, LibraryEntry entry) {
@@ -3307,6 +3362,9 @@ class SqliteLibraryCatalog
   void close() {
     unawaited(_organizationChanges.close());
     unawaited(_chapterDirectoryChanges.close());
+    _remoteRelocationAtFileStatement?.dispose();
+    _saveRemoteReferenceStatement?.dispose();
+    _incomingDocumentStatement?.dispose();
     _database.dispose();
   }
 

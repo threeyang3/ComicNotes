@@ -219,9 +219,8 @@ class ReadingProgressSyncController extends ChangeNotifier {
           ? _exportLibrarySections(own?.library ?? const [])
           : own?.librarySections ?? const <String, Object?>{};
       if (outgoingProgress.isNotEmpty || librarySections.isNotEmpty) {
-        final snapshot = _encodeReadingSyncSnapshot(
-          outgoingProgress,
-          librarySections,
+        final snapshot = jsonEncode(
+          encodeReadingSyncPayload(outgoingProgress, librarySections),
         );
         if (snapshot != batch.ownSnapshot) {
           await _transport.writeSnapshot(snapshot);
@@ -456,12 +455,14 @@ String encodeReadingSyncSnapshot(
   Map<ProgressSyncIdentity, ProgressSyncValue> values, {
   List<Map<String, Object?>>? library,
   List<String>? libraryDeleted,
-}) => _encodeReadingSyncSnapshot(values, {
-  'library': ?library,
-  'libraryDeleted': ?libraryDeleted,
-});
+}) => jsonEncode(
+  encodeReadingSyncPayload(values, {
+    'library': ?library,
+    'libraryDeleted': ?libraryDeleted,
+  }),
+);
 
-String _encodeReadingSyncSnapshot(
+Map<String, Object?> encodeReadingSyncPayload(
   Map<ProgressSyncIdentity, ProgressSyncValue> values,
   Map<String, Object?> librarySections,
 ) {
@@ -473,7 +474,7 @@ String _encodeReadingSyncSnapshot(
       if (byFingerprint != 0) return byFingerprint;
       return a.key.pageCount.compareTo(b.key.pageCount);
     });
-  return jsonEncode({
+  return {
     'version': 1,
     ...librarySections,
     'progress': [
@@ -487,5 +488,5 @@ String _encodeReadingSyncSnapshot(
           entry.value.updatedAt.toUtc().toIso8601String(),
         ],
     ],
-  });
+  };
 }

@@ -9,6 +9,26 @@ import 'package:test/test.dart';
 import 'schema_test_utils.dart';
 
 void main() {
+  test('v44 indexes replica lookup for an existing library', () {
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    migrateComicNotesDatabase(db);
+    db.execute('DROP INDEX document_replicas_by_document');
+    db.userVersion = 43;
+
+    migrateComicNotesDatabase(db);
+
+    final plan = db.select(
+      'EXPLAIN QUERY PLAN SELECT id FROM document_replicas WHERE document_id=?',
+      ['volume'],
+    );
+    expect(
+      plan.map((row) => row['detail']).join(' '),
+      contains('USING INDEX document_replicas_by_document'),
+    );
+    expect(db.userVersion, comicNotesSchemaVersion);
+  });
+
   test('v43 indexes existing series memberships without rewriting shelves', () {
     final db = sqlite3.openInMemory();
     final catalog = SqliteLibraryCatalog(db);

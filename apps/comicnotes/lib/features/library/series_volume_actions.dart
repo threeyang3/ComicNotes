@@ -128,7 +128,7 @@ class SeriesVolumeActions<T> extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (showChapters != null) _chaptersButton(context, showChapters),
+        if (showChapters != null) SeriesChaptersButton(onPressed: showChapters),
         if (showChapters != null && sort != null) const SizedBox(width: 4),
         if (sort != null)
           SeriesVolumeMenuButton<T>(
@@ -142,26 +142,53 @@ class SeriesVolumeActions<T> extends StatelessWidget {
       ],
     );
   }
+}
 
-  Widget _chaptersButton(BuildContext context, VoidCallback showChapters) {
+class SeriesChaptersButton extends StatelessWidget {
+  const SeriesChaptersButton({
+    super.key,
+    required this.onPressed,
+    this.showLabel = false,
+    this.style,
+  });
+
+  final VoidCallback onPressed;
+  final bool showLabel;
+  final ButtonStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
     const key = ValueKey('series-chapters-action');
+    const label = '聚合目录';
     const glyph = CNSystemSymbol(
       'list.bullet.rectangle',
       fallback: CupertinoIcons.list_bullet_below_rectangle,
       size: 20,
     );
+    if (showLabel) {
+      return TextButton.icon(
+        key: key,
+        onPressed: onPressed,
+        style: style ?? seriesReadingMenuStyle(context),
+        icon: glyph,
+        label: const Text(label),
+      );
+    }
     final mac = usesDesktopLibraryChrome(context);
     final touch = CNTheme.usesTouchLayout(context);
-    return IconButton(
-      key: key,
-      tooltip: '聚合目录',
-      onPressed: showChapters,
-      style: mac
-          ? macLibraryIconStyle(context, size: const Size.square(32))
-          : touch
-          ? seriesVolumeTouchStyle(context)
-          : CNCompactWindowToolbar.buttonStyle(context),
-      icon: glyph,
+    return Tooltip(
+      message: label,
+      excludeFromSemantics: true,
+      child: IconButton(
+        key: key,
+        onPressed: onPressed,
+        style: mac
+            ? macLibraryIconStyle(context, size: const Size.square(32))
+            : touch
+            ? seriesVolumeTouchStyle(context)
+            : CNCompactWindowToolbar.buttonStyle(context),
+        icon: Semantics(label: label, child: glyph),
+      ),
     );
   }
 }

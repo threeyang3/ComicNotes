@@ -739,6 +739,355 @@ void main() {
     expect(catalog.entries.length, 2);
   });
 
+  test('organization capture only writes a new or changed journal', () {
+    final (db: db, catalog: catalog, store: _) = _setup();
+    var journalWrites = 0;
+    final updates = db.updatesSync.listen((update) {
+      if (update.tableName == 'library_organization_sync') journalWrites++;
+    });
+    addTearDown(updates.cancel);
+    const actor = '00000000-0000-4000-8000-000000000001';
+    final cover = 'manjian-cover:${'a' * 64}';
+    OrganizationSnapshot capture({bool includeCover = true}) => catalog
+        .organization
+        .capture(actor, encodeCover: (value) => includeCover ? value : null);
+    String baseline() =>
+        db
+                .select('SELECT materialized FROM library_organization_sync')
+                .single['materialized']
+            as String;
+
+    expect(capture().isEmpty, isTrue);
+    expect(journalWrites, 1);
+    expect(capture().isEmpty, isTrue);
+    expect(journalWrites, 1);
+
+    final ordinary = _addOrdinary(catalog);
+    catalog.commitOrganizationChanges(() {
+      db.execute('UPDATE series SET cover_uri=?, title=? WHERE id=?', [
+        cover,
+        'Changed in the same transaction',
+        ordinary.series.id.value,
+      ]);
+      expect(capture().coverDigests, ['a' * 64]);
+      expect(baseline(), contains('Changed in the same transaction'));
+    });
+    expect(journalWrites, 2);
+    expect(baseline(), contains(cover));
+    capture();
+    expect(journalWrites, 2);
+
+    // A missing, non-existence field can change the baseline alone.
+    final withoutCover = capture(includeCover: false);
+    expect(withoutCover.coverDigests, ['a' * 64]);
+    expect(baseline(), isNot(contains(cover)));
+    expect(journalWrites, 3);
+    capture(includeCover: false);
+    expect(journalWrites, 3);
+
+    const shelfId = ShelfId('organization-shelf');
+    catalog.saveShelf(Shelf(id: shelfId, title: 'Temporary shelf'));
+    capture(includeCover: false);
+    catalog.deleteShelf(shelfId);
+    final afterDeletion = capture(includeCover: false).toJson() as List;
+    final shelfExistence = afterDeletion.singleWhere(
+      (field) =>
+          jsonEncode(field[0]) == '["shelves","organization-shelf","exists"]',
+    );
+    expect(shelfExistence[1].single[1], isFalse);
+    expect(journalWrites, 5);
+  });
+
+  test('organization capture prunes local-only revisions from the journal', () {
+    final (db: db, catalog: catalog, store: store) = _setup();
+    final resource = _register(store);
+    const actor = '00000000-0000-4000-8000-000000000001';
+    OrganizationSnapshot capture() =>
+        catalog.organization.capture(actor, encodeCover: (_) => null);
+    final initial = capture();
+    final originalRevisions = jsonEncode(initial.toJson());
+    final revisedJson = [
+      ...(initial.toJson() as List),
+      [
+        ['documents', resource.documentId.value, 'title'],
+        [
+          [
+            {actor: 1},
+            'Never share device-local data',
+            false,
+          ],
+        ],
+      ],
+    ];
+    db.execute('UPDATE library_organization_sync SET revisions=?', [
+      jsonEncode(revisedJson),
+    ]);
+
+    expect(jsonEncode(capture().toJson()), originalRevisions);
+    expect(
+      db
+          .select('SELECT revisions FROM library_organization_sync')
+          .single['revisions'],
+      originalRevisions,
+    );
+  });
+
+  test('prepared organization reloads either changed journal text', () async {
+    final (db: db, catalog: catalog, store: _) = _setup();
+    final book = _addOrdinary(catalog);
+    catalog.saveShelf(
+      Shelf(id: const ShelfId('prepared, "shelf"'), title: 'Prepared shelf'),
+      initialSeries: book.series.id,
+    );
+    const actor = '00000000-0000-4000-8000-000000000001';
+    final organization = catalog.organization;
+    OrganizationSnapshot capture(SqliteLibraryOrganization source) =>
+        source.capture(actor, encodeCover: (_) => null);
+    final original = jsonEncode(capture(organization).toJson());
+    final prepared = await organization.prepareForExchange();
+    expect(prepared, isNot(same(organization)));
+    final cached = capture(prepared);
+    expect(capture(prepared), same(cached));
+
+    final originalText = db
+        .select('SELECT * FROM library_organization_sync')
+        .single;
+    for (final column in ['materialized', 'revisions']) {
+      db.execute('SAVEPOINT change_journal_text');
+      try {
+        // Even a semantically identical replacement must fail an exact text match.
+        db.execute('UPDATE library_organization_sync SET $column=?', [
+          '${originalText[column]} ',
+        ]);
+        final reloaded = capture(prepared);
+        expect(reloaded, isNot(same(cached)), reason: column);
+        expect(jsonEncode(reloaded.toJson()), original, reason: column);
+      } finally {
+        db.execute('ROLLBACK TO change_journal_text');
+        db.execute('RELEASE change_journal_text');
+      }
+      expect(capture(prepared), same(cached), reason: column);
+    }
+
+    db.execute('UPDATE series SET title=? WHERE id=?', [
+      'Persisted while the exchange was prepared',
+      book.series.id.value,
+    ]);
+    final persisted = jsonEncode(capture(organization).toJson());
+    expect(persisted, isNot(original));
+    expect(jsonEncode(capture(prepared).toJson()), persisted);
+    final next = await organization.prepareForExchange();
+    final nextCached = capture(next);
+    expect(capture(next), same(nextCached));
+    expect(jsonEncode(nextCached.toJson()), persisted);
+  });
+
+  test(
+    'prepared organization is isolated from edits to exported links',
+    () async {
+      final (db: db, catalog: catalog, store: _) = _setup();
+      final book = _addOrdinary(catalog);
+      const actor = '00000000-0000-4000-8000-000000000001';
+      final organization = catalog.organization;
+      organization.capture(actor, encodeCover: (_) => null);
+      final prepared = await organization.prepareForExchange();
+      final cached = prepared.capture(actor, encodeCover: (_) => null);
+      final dump = cached.toJson() as List;
+      final original = jsonEncode(dump);
+      final links =
+          dump
+                  .singleWhere(
+                    (field) => field[0][0] == 'document_publications',
+                  )[1]
+                  .single[1]
+              as List;
+      final originalOrder = links.single[1];
+      links.single[1] = 17;
+      links.add(['other-publication', 1]);
+      expect(jsonEncode(dump), isNot(original));
+      expect(jsonEncode(cached.toJson()), original);
+
+      db.execute(
+        'UPDATE publication_documents SET sort_order=17 WHERE document_id=?',
+        [book.document.id.value],
+      );
+      expect(
+        prepared.merge(
+          const [],
+          encodeCover: (_) => null,
+          decodeCover: (value) => value,
+        ),
+        1,
+      );
+      expect(
+        db
+            .select('SELECT sort_order FROM publication_documents')
+            .single['sort_order'],
+        originalOrder,
+      );
+      expect(prepared.capture(actor, encodeCover: (_) => null), same(cached));
+    },
+  );
+
+  test(
+    'repeated organization heads still repair unjournaled projection changes',
+    () {
+      final (db: db, catalog: catalog, store: _) = _setup();
+      final book = _addOrdinary(catalog);
+      const actor = '00000000-0000-4000-8000-000000000001';
+      final organization = catalog.organization;
+      final snapshot = organization.capture(actor, encodeCover: (_) => null);
+      int merge() => organization.merge(
+        [snapshot, snapshot],
+        encodeCover: (_) => null,
+        decodeCover: (value) => value,
+      );
+      var journalWrites = 0;
+      final updates = db.updatesSync.listen((update) {
+        if (update.tableName == 'library_organization_sync') journalWrites++;
+      });
+      addTearDown(updates.cancel);
+
+      expect(merge(), 0);
+      expect(journalWrites, 0);
+      catalog.commitOrganizationChanges(() {
+        db.execute('UPDATE series SET title=? WHERE id=?', [
+          'Unjournaled intermediate title',
+          book.series.id.value,
+        ]);
+        db.execute(
+          'UPDATE publication_documents SET sort_order=17 WHERE document_id=?',
+          [book.document.id.value],
+        );
+        expect(merge(), 2);
+      });
+      expect(catalog.entries.single.series.title, book.series.title);
+      expect(merge(), 0);
+      expect(journalWrites, 0);
+    },
+  );
+
+  test('failed organization materialization rolls back before retry', () {
+    final (db: db, catalog: catalog, store: _) = _setup();
+    final book = _addOrdinary(catalog);
+    const actor = '00000000-0000-4000-8000-000000000001';
+    final organization = catalog.organization;
+    OrganizationSnapshot capture() =>
+        organization.capture(actor, encodeCover: (_) => null);
+    final original = jsonEncode(capture().toJson());
+    late OrganizationSnapshot incoming;
+    expect(
+      () => catalog.commitOrganizationChanges(() {
+        db.execute('UPDATE series SET title=? WHERE id=?', [
+          'Incoming series',
+          book.series.id.value,
+        ]);
+        db.execute('UPDATE publications SET title=? WHERE id=?', [
+          'Incoming publication',
+          book.publication.id.value,
+        ]);
+        incoming = capture();
+        throw StateError('Keep the incoming snapshot and roll back');
+      }),
+      throwsStateError,
+    );
+
+    int merge() => organization.merge(
+      [incoming],
+      encodeCover: (_) => null,
+      decodeCover: (value) => value,
+    );
+    db.execute('''
+      CREATE TEMP TRIGGER reject_publication_update BEFORE UPDATE ON publications
+      BEGIN SELECT RAISE(ABORT, 'Test rejected a publication update'); END
+    ''');
+    expect(merge, throwsA(isA<SqliteException>()));
+    expect(catalog.entries.single.series.title, book.series.title);
+    expect(jsonEncode(capture().toJson()), original);
+
+    db.execute('DROP TRIGGER reject_publication_update');
+    expect(merge(), 2);
+    expect(catalog.entries.single.publication.title, 'Incoming publication');
+  });
+
+  test(
+    'organization conflict query retains only distinct concurrent values',
+    () {
+      final (db: _, catalog: catalog, store: _) = _setup();
+      final book = _addOrdinary(catalog);
+      const a = '00000000-0000-4000-8000-000000000001';
+      const b = '00000000-0000-4000-8000-000000000002';
+      final organization = catalog.organization;
+      organization.capture(a, encodeCover: (_) => null);
+      final snapshot = OrganizationSnapshot.fromJson([
+        [
+          ['series', book.series.id.value, 'title'],
+          [
+            [
+              {a: 2},
+              'Concurrent series A',
+              false,
+            ],
+            [
+              {a: 1, b: 1},
+              'Concurrent series B',
+              true,
+            ],
+          ],
+        ],
+        [
+          ['series', book.series.id.value, 'description'],
+          [
+            [
+              {a: 2},
+              'Equal concurrent value',
+              false,
+            ],
+            [
+              {a: 1, b: 1},
+              'Equal concurrent value',
+              true,
+            ],
+          ],
+        ],
+        [
+          ['publications', book.publication.id.value, 'title'],
+          [
+            [
+              {a: 2},
+              'Concurrent publication A',
+              true,
+            ],
+            [
+              {a: 1, b: 1},
+              'Concurrent publication B',
+              false,
+            ],
+          ],
+        ],
+      ]);
+      organization.merge(
+        [snapshot],
+        encodeCover: (_) => null,
+        decodeCover: (value) => value,
+      );
+
+      final conflicts = organization.conflicts;
+      expect(conflicts.map((item) => (item.table, item.objectId, item.field)), [
+        ('publications', book.publication.id.value, 'title'),
+        ('series', book.series.id.value, 'title'),
+      ]);
+      expect(conflicts.first.values, [
+        'Concurrent publication A',
+        'Concurrent publication B',
+      ]);
+      expect(conflicts.last.values, [
+        'Concurrent series B',
+        'Concurrent series A',
+      ]);
+    },
+  );
+
   test('legacy remote references cannot bind a promoted catalog document', () {
     final (db: db, catalog: catalog, store: store) = _setup();
     final ordinary = _addOrdinary(catalog);

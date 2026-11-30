@@ -117,6 +117,15 @@ void main() {
       expect(find.text('CBZ · 2 页').hitTestable(), findsOneWidget);
       expect(find.text('开始阅读').hitTestable(), findsOneWidget);
       expect(find.text('文件详情').hitTestable(), findsOneWidget);
+      final chapters = find.widgetWithText(TextButton, '聚合目录');
+      expect(chapters.hitTestable(), findsOneWidget);
+      await tester.tap(chapters);
+      await tester.pumpAndSettle();
+      final closeChapters = find.byTooltip('关闭聚合目录');
+      expect(closeChapters.hitTestable(), findsOneWidget);
+      await tester.tap(closeChapters);
+      await tester.pumpAndSettle();
+      expect(compact, findsOneWidget);
       await tester.tap(find.byTooltip('更多操作'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('查看完整作品详情'));
