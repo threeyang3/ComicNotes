@@ -13,18 +13,38 @@ extension EditorialCatalog on SqliteLibraryCatalog {
         entry.document.pageCount < 1) {
       throw StateError('请先打开并验证这份漫画，再整理资料与目录。');
     }
+    return _editorialStateForIdentity(
+      id,
+      fingerprint,
+      entry.document.pageCount,
+    );
+  }
+
+  EditorialState _editorialStateForIdentity(
+    DocumentId id,
+    String fingerprint,
+    int pageCount,
+  ) {
     final row = _database.select(
       'SELECT state FROM document_editorial_state WHERE document_id=? AND fingerprint=?',
       [id.value, fingerprint],
     ).firstOrNull;
-    final state = row == null
-        ? EditorialState(
-            fingerprint: fingerprint,
-            pageCount: entry.document.pageCount,
-          )
-        : EditorialState.fromJson(jsonDecode(row['state'] as String));
-    if (state.fingerprint != fingerprint ||
-        state.pageCount != entry.document.pageCount) {
+    return _decodeEditorialState(
+      row?['state'] as String?,
+      fingerprint,
+      pageCount,
+    );
+  }
+
+  EditorialState _decodeEditorialState(
+    String? json,
+    String fingerprint,
+    int pageCount,
+  ) {
+    if (json == null)
+      return EditorialState(fingerprint: fingerprint, pageCount: pageCount);
+    final state = EditorialState.fromJson(jsonDecode(json));
+    if (state.fingerprint != fingerprint || state.pageCount != pageCount) {
       throw StateError('保存的目录页数不匹配，已保留原修订，请核对文件版本。');
     }
     return state;
@@ -577,18 +597,17 @@ extension EditorialCatalog on SqliteLibraryCatalog {
     ];
   }
 
-  List<LibraryChapterDirectory> _withEditorialStates(
-    Iterable<LibraryChapterDirectory> directories,
-  ) {
-    return [
-      for (final directory in directories) _withEditorialState(directory),
-    ];
-  }
-
   LibraryChapterDirectory _withEditorialState(
     LibraryChapterDirectory directory,
+    String? json,
   ) {
-    final state = editorialState(directory.documentId);
+    if (json == null) return directory;
+    final state = _decodeEditorialState(
+      json,
+      directory.fingerprint,
+      directory.pageCount,
+    );
+    if (state.heads.isEmpty) return directory;
     return LibraryChapterDirectory(
       documentId: directory.documentId,
       format: directory.format,
@@ -596,19 +615,17 @@ extension EditorialCatalog on SqliteLibraryCatalog {
       pageCount: directory.pageCount,
       updatedAt: directory.updatedAt,
       chapters: directory.chapters,
-      editorial: state.heads.isEmpty ? null : state,
+      editorial: state,
     );
   }
 
-  /// Returns true when handled, even if a duplicate or legacy payload is ignored.
   bool _mergeEditorialDirectory(
-    LibraryChapterDirectory directory,
     DocumentId id,
+    EditorialState current,
+    EditorialState incoming,
   ) {
-    final current = editorialState(id), incoming = directory.editorial;
-    if (incoming == null) return current.heads.isNotEmpty;
     final merged = current.merge(incoming);
-    if (merged.revision == current.revision) return true;
+    if (merged.revision == current.revision) return false;
     final selected =
         _database.select(
               'SELECT selected_head FROM document_editorial_state WHERE document_id=? AND fingerprint=?',

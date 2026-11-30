@@ -775,8 +775,11 @@ final class WebDavSyncStorage {
   }) async {
     final name = _imageName(sha256);
     final bytes = await _read(_images, name, maximumImageBytes, cancellation);
-    if (bytes != null) _checkImage(sha256, bytes);
-    return bytes;
+    if (bytes == null) return null;
+    final image = await _verifiedImage(sha256, bytes);
+    _source.session.check();
+    cancellation?.throwIfCancelled();
+    return image;
   }
 
   Future<void> writeImage(
@@ -786,12 +789,14 @@ final class WebDavSyncStorage {
   }) async {
     final name = _imageName(sha256);
     _checkSize(bytes, maximumImageBytes);
-    _checkImage(sha256, bytes);
-    if (await _imagePresent(sha256, name, bytes.length, cancellation)) return;
+    _source.session.check();
+    cancellation?.throwIfCancelled();
+    final image = await _verifiedImage(sha256, bytes);
+    if (await _imagePresent(sha256, name, image.length, cancellation)) return;
     final published = await _publish(
       _images,
       name,
-      bytes,
+      image,
       contentType: 'image/png',
       overwrite: false,
       cancellation: cancellation,
@@ -800,7 +805,7 @@ final class WebDavSyncStorage {
         await readImage(sha256, cancellation: cancellation) == null) {
       throw _changed;
     }
-    (await _imageListing)?[name] = bytes.length;
+    (await _imageListing)?[name] = image.length;
   }
 
   Future<Map<String, int?>?> _listImages(
@@ -985,13 +990,26 @@ final class WebDavSyncStorage {
     }
   }
 
-  static void _checkImage(String hash, Uint8List bytes) {
-    if (sha256.convert(bytes).toString() != hash) {
+  static Future<Uint8List> _verifiedImage(String hash, Uint8List bytes) async {
+    // Freeze caller-owned bytes before yielding. The hashing isolate returns
+    // the same large snapshot that will be published.
+    if (bytes.lengthInBytes < 64 * 1024) {
+      return _checkDigest(hash, Uint8List.fromList(bytes));
+    }
+    final snapshot = TransferableTypedData.fromList([bytes]);
+    return Isolate.run(
+      () => _checkDigest(hash, snapshot.materialize().asUint8List()),
+    );
+  }
+
+  static Uint8List _checkDigest(String hash, Uint8List image) {
+    if (sha256.convert(image).toString() != hash) {
       throw const SourceException(
         kind: SourceErrorKind.integrity,
         message: 'WebDAV sync image digest did not match',
         retryable: false,
       );
     }
+    return image;
   }
 }

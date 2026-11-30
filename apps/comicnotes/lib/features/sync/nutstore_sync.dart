@@ -215,7 +215,12 @@ class NutstoreSyncController extends ChangeNotifier {
     if (data != null) schedule();
   }
 
-  int reconcileRemoteReferences() {
+  int reconcileRemoteReferences() => catalog.reconcileRemoteReferences(
+    _authorizedRemoteSources(),
+    allowQuarkLocal: quarkAccountSyncEnabled,
+  );
+
+  Map<(String, String), SourceId> _authorizedRemoteSources() {
     final connected = <(String, String), List<SourceId>>{};
     for (final account in accounts.all()) {
       final localQuark = account.authProfileId == quarkLocalAuthProfileId;
@@ -242,10 +247,10 @@ class NutstoreSyncController extends ChangeNotifier {
           .putIfAbsent((account.provider, account.accountId), () => [])
           .add(account.id);
     }
-    return catalog.reconcileRemoteReferences({
+    return {
       for (final entry in connected.entries)
         if (entry.value.length == 1) entry.key: entry.value.single,
-    }, allowQuarkLocal: quarkAccountSyncEnabled);
+    };
   }
 
   final NotesSyncData notes;
@@ -705,7 +710,12 @@ class NutstoreSyncController extends ChangeNotifier {
         continue;
       }
       final text = utf8.decode(bytes);
-      snapshotsByName[name] = _NutstoreSnapshot.decode(text);
+      snapshotsByName[name] = await compute(
+        _NutstoreSnapshot.decode,
+        text,
+        debugLabel: 'Decode library sync manifest',
+      );
+      token.throwIfCancelled();
       if (name == ownName) ownText = text;
     }
     final snapshots = snapshotsByName.values;
@@ -782,10 +792,11 @@ class NutstoreSyncController extends ChangeNotifier {
     final coverDigests = {
       for (final snapshot in snapshots) ...snapshot.organization.coverDigests,
     };
+    final coversToRestore = await _covers.findMissing(coverDigests);
+    token.throwIfCancelled();
     var restoredCovers = 0;
     var missingCovers = 0;
-    for (final digest in coverDigests) {
-      if (_covers.read(digest) != null) continue;
+    for (final digest in coversToRestore) {
       try {
         final bytes = await fetchAsset(digest);
         if (bytes != null && _covers.write(digest, bytes)) {
@@ -831,9 +842,11 @@ class NutstoreSyncController extends ChangeNotifier {
     }
     // Capture user changes against the last materialized baseline before
     // inserting any peer record. Applying peer state never advances clocks.
+    final journal = await catalog.organization.prepareForExchange();
+    token.throwIfCancelled();
     final capturedAt = DateTime.now().toUtc();
     final result = catalog.commitOrganizationChanges(() {
-      catalog.organization.capture(device, encodeCover: _covers.encode);
+      journal.capture(device, encodeCover: _covers.encode);
       final deletions = tombstones.isEmpty
           ? 0
           : catalog.mergeLibraryDeletions(tombstones);
@@ -855,13 +868,12 @@ class NutstoreSyncController extends ChangeNotifier {
             );
       final exclusions = {
         for (final snapshot in snapshots)
-          snapshot: {
-            for (final entry in snapshot.library)
-              if (!catalog.acceptsOrganizationDocument(entry.document, aliases))
-                entry.document.id.value,
-          },
+          snapshot: catalog.rejectedOrganizationDocuments(
+            snapshot.library,
+            aliases,
+          ),
       };
-      final organization = catalog.organization.merge(
+      final organization = journal.merge(
         snapshots.map(
           (snapshot) => catalog.remapOrganizationIdentities(
             snapshot.organization.excludingDocuments(exclusions[snapshot]!),
@@ -892,22 +904,20 @@ class NutstoreSyncController extends ChangeNotifier {
             if (!exclusions[snapshot]!.contains(reference.documentId))
               reference,
       ], allowQuarkLocal: quarkAccountSyncEnabled);
-      final bindings = reconcileRemoteReferences();
-      final progress = catalog.mergeReadingProgress(incomingProgress);
-      final outgoing = catalog.organization.capture(
-        device,
-        encodeCover: _covers.encode,
+      final bound = catalog.reconcileAndExportRemoteReferences(
+        _authorizedRemoteSources(),
+        allowQuarkLocal: quarkAccountSyncEnabled,
       );
+      final progress = catalog.mergeReadingProgress(incomingProgress);
+      final outgoing = journal.capture(device, encodeCover: _covers.encode);
       final latest = {...incomingProgress};
       mergeLatestReadingProgress(latest, catalog.exportReadingProgress());
-      final reading = encodeReadingSyncSnapshot(
-        latest,
-        library: encodeLibraryEntries(
-          catalog.exportLibraryEntries(includeSynced: true),
-        ),
-        libraryDeleted: encodeLibraryDeletions(
-          catalog.exportLibraryDeletions(),
-        ),
+      final reading = (
+        progress: latest,
+        entries: catalog
+            .exportLibraryEntries(includeSynced: true)
+            .toList(growable: false),
+        deleted: catalog.exportLibraryDeletions().toList(growable: false),
       );
       if (privateLibrary != null) {
         privateLibrary.linkVerifiedSeries({
@@ -928,12 +938,10 @@ class NutstoreSyncController extends ChangeNotifier {
             organization +
             relocated +
             references +
-            bindings,
+            bound.bindings,
         progress: progress,
         outgoing: outgoing,
-        remoteReferences: catalog.exportRemoteReferences(
-          allowQuarkLocal: quarkAccountSyncEnabled,
-        ),
+        remoteReferences: bound.references,
       );
     }, notify: false);
     if (result.library + result.progress + configChanges + restoredCovers > 0) {
@@ -945,7 +953,8 @@ class NutstoreSyncController extends ChangeNotifier {
     var missingLocalAttachments = 0;
     if (publish) {
       for (final digest in result.outgoing.coverDigests.toSet()) {
-        final bytes = _covers.read(digest);
+        final bytes = await _covers.readAsync(digest);
+        token.throwIfCancelled();
         if (bytes == null) continue;
         try {
           await store.writeImage(digest, bytes, cancellation: token);
@@ -966,17 +975,6 @@ class NutstoreSyncController extends ChangeNotifier {
       );
       missingLocalAttachments = outgoingNotes.missingAttachments;
       token.throwIfCancelled();
-      final text = jsonEncode({
-        'version': outgoingNotes.version,
-        'organization': result.outgoing.toJson(),
-        'remoteReferences': result.remoteReferences
-            .where((link) => _v2RemoteProvider(link.provider))
-            .map((link) => link.toJson())
-            .toList(),
-        'notes': outgoingNotes.toJson(),
-        'reading': jsonDecode(result.reading),
-        'accounts': result.accounts,
-      });
       if (privateLibrary != null) {
         await _publishPrivateLibrary(
           privateLibrary,
@@ -986,11 +984,19 @@ class NutstoreSyncController extends ChangeNotifier {
           token,
         );
       }
-      if (text != ownText) {
-        _NutstoreSnapshot.decode(text);
+      final bytes = await compute(_encodeChangedLibraryManifest, (
+        reading: result.reading,
+        organization: result.outgoing,
+        references: result.remoteReferences,
+        notes: outgoingNotes,
+        accounts: result.accounts,
+        previous: ownText,
+      ), debugLabel: 'Encode library sync manifest');
+      token.throwIfCancelled();
+      if (bytes != null) {
         await store.writeManifest(
           ownName,
-          utf8.encode(text),
+          bytes,
           replaceExisting: ownText != null,
           cancellation: token,
         );
@@ -1948,6 +1954,41 @@ List<LibraryChapterDirectory> _decodeChapterEditsManifest(String text) {
     }
   }
   throw const FormatException('Invalid chapter edits manifest');
+}
+
+Uint8List? _encodeChangedLibraryManifest(
+  ({
+    ({
+      Map<ProgressSyncIdentity, ProgressSyncValue> progress,
+      List<LibraryEntry> entries,
+      List<DocumentId> deleted,
+    })
+    reading,
+    OrganizationSnapshot organization,
+    List<LibraryRemoteReference> references,
+    NotesSyncManifest notes,
+    List<Map<String, Object?>> accounts,
+    String? previous,
+  })
+  snapshot,
+) {
+  final text = jsonEncode({
+    'version': snapshot.notes.version,
+    'organization': snapshot.organization.toJson(),
+    'remoteReferences': [
+      for (final link in snapshot.references)
+        if (_v2RemoteProvider(link.provider)) link.toJson(),
+    ],
+    'notes': snapshot.notes.toJson(),
+    'reading': encodeReadingSyncPayload(snapshot.reading.progress, {
+      'library': encodeLibraryEntries(snapshot.reading.entries),
+      'libraryDeleted': encodeLibraryDeletions(snapshot.reading.deleted),
+    }),
+    'accounts': snapshot.accounts,
+  });
+  if (text == snapshot.previous) return null;
+  _NutstoreSnapshot.decode(text);
+  return utf8.encode(text);
 }
 
 class _NutstoreSnapshot {

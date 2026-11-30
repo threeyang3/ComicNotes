@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +10,33 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 void main() {
+  test('revoking the source while hashing prevents image delivery', () async {
+    final root = await Directory.systemTemp.createTemp('manjian-image-revoke.');
+    addTearDown(() => root.delete(recursive: true));
+    final folder = _LocalFolder(root);
+    final source = WebDavStorageSource.forFolderSync(
+      id: const SourceId('image-revoke'),
+      folder: folder,
+    );
+    addTearDown(source.dispose);
+    final store = source.syncStorage(WebDavStorageSource.root);
+    await store.ensureDirectories();
+    final image = Uint8List(1024 * 1024);
+    final digest = sha256.convert(image).toString();
+    await store.writeImage(digest, image);
+    folder.afterRead = () => Timer.run(source.session.revoke);
+    await expectLater(
+      store.readImage(digest),
+      throwsA(
+        isA<SourceException>().having(
+          (error) => error.kind,
+          'kind',
+          SourceErrorKind.cancelled,
+        ),
+      ),
+    );
+  });
+
   for (final incremental in [false, true]) {
     test('exchanges file-backed snapshots (incremental=$incremental)', () async {
       final folder = await Directory.systemTemp.createTemp(
@@ -294,6 +322,7 @@ final class _LocalFolder implements SyncFolderAccess {
   final Directory root;
   final bool failRead;
   String? failListing;
+  void Function()? afterRead;
 
   String _path(List<String> segments) => p.joinAll([root.path, ...segments]);
 
@@ -328,6 +357,7 @@ final class _LocalFolder implements SyncFolderAccess {
       return bytes;
     } finally {
       await handle.close();
+      afterRead?.call();
     }
   }
 

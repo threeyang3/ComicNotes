@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:sqlite3/sqlite3.dart';
 
@@ -150,17 +151,67 @@ final class OrganizationConflict {
 typedef OrganizationCoverEncoder = String? Function(String);
 typedef OrganizationCoverDecoder = String Function(String);
 
+typedef _JournalText = ({String materialized, String revisions});
+typedef _JournalState = ({
+  Map<_Field, _Cell> baseline,
+  OrganizationSnapshot snapshot,
+  bool exists,
+});
+
+_JournalState _decodeJournal(_JournalText text, bool remarks) => (
+  baseline: {
+    for (final value in jsonDecode(text.materialized) as List)
+      _Field.parse(value[0] as List<Object?>, remarks: remarks): _Cell(
+        value[1],
+        value[2] as bool,
+      ),
+  },
+  snapshot: OrganizationSnapshot.fromJson(
+    jsonDecode(text.revisions),
+    remarks: remarks,
+  ),
+  exists: true,
+);
+
+// Keep the SQLite handle on its owning isolate.
+Future<_JournalState> _decodeJournalInBackground(
+  _JournalText text,
+  bool remarks,
+) => Isolate.run(
+  () => _decodeJournal(text, remarks),
+  debugName: 'Decode organization journal',
+);
+
 /// Reads the product tables directly so existing UI, Agent and discovery
 /// writes enter the same journal. The baseline is the last materialized view,
 /// including explicit nulls. Changes are recorded before applying incoming data.
 final class SqliteLibraryOrganization {
-  SqliteLibraryOrganization(this._db) : _remarks = false;
-  SqliteLibraryOrganization.remarks(this._db) : _remarks = true;
+  SqliteLibraryOrganization(Database db) : this._(db, false);
+  SqliteLibraryOrganization.remarks(Database db) : this._(db, true);
+  SqliteLibraryOrganization._(this._db, this._remarks, [this._prepared]);
   final Database _db;
   final bool _remarks;
+  final ({_JournalText text, _JournalState state})? _prepared;
   Map<String, _Table> get _activeTables => _remarks ? _remarkTables : _tables;
   String get _journal =>
       _remarks ? 'library_remarks_sync' : 'library_organization_sync';
+
+  /// For the successive capture, merge and capture in one sync exchange.
+  /// Each transaction still compares the actual persisted journal before reuse.
+  Future<SqliteLibraryOrganization> prepareForExchange() async {
+    final text = _readJournal();
+    if (text == null) return this;
+    try {
+      final state = await _decodeJournalInBackground(text, _remarks);
+      return SqliteLibraryOrganization._(_db, _remarks, (
+        text: text,
+        state: state,
+      ));
+    } catch (_) {
+      // Recheck the authoritative row inside the transaction, including errors.
+      return this;
+    }
+  }
 
   OrganizationSnapshot capture(
     String device, {
@@ -173,11 +224,14 @@ final class SqliteLibraryOrganization {
       for (final entry in previous.snapshot._fields.entries)
         if (!_excludedField(local, entry.key)) entry.key: entry.value,
     };
+    var needsSave =
+        !previous.exists || fields.length != previous.snapshot._fields.length;
     for (final field in {...previous.baseline.keys, ...current.keys}) {
-      if (_excludedField(local, field)) continue;
       final before = previous.baseline[field];
       final after = current[field];
-      if (before?.json == after?.json ||
+      if (before != null && before.sameValue(after)) continue;
+      needsSave = true;
+      if (_excludedField(local, field) ||
           after == null && field.name != _exists) {
         continue;
       }
@@ -191,6 +245,7 @@ final class SqliteLibraryOrganization {
         ),
       ];
     }
+    if (!needsSave) return previous.snapshot;
     final snapshot = OrganizationSnapshot._(fields);
     _save(current, snapshot);
     return snapshot;
@@ -211,16 +266,20 @@ final class SqliteLibraryOrganization {
       for (final entry in previous.snapshot._fields.entries)
         if (!_excludedField(local, entry.key)) entry.key: entry.value,
     };
+    var headsChanged = fields.length != previous.snapshot._fields.length;
     final localBefore = _read(encodeCover);
     for (final snapshot in incoming) {
       for (final MapEntry(key: original, value: versions)
           in snapshot._fields.entries) {
         final field = original.remapDocument(documentAliases);
         if (_excludedField(local, field)) continue;
+        final heads = fields[field] ?? const <_Version>[];
         final mapped = versions.map(
           (version) => version.remapDocument(field, documentAliases),
         );
-        fields[field] = _mergeHeads(fields[field] ?? [], mapped);
+        final merged = _mergeHeads(heads, mapped);
+        if (!identical(heads, merged)) headsChanged = true;
+        fields[field] = merged;
       }
     }
     _materialize(fields, encodeCover, decodeCover, retiredDocuments);
@@ -230,20 +289,35 @@ final class SqliteLibraryOrganization {
         if (fields.containsKey(field) || previous.baseline.containsKey(field))
           field: value,
     };
-    _save(baseline, OrganizationSnapshot._(fields));
+    if (!previous.exists ||
+        headsChanged ||
+        baseline.length != previous.baseline.length ||
+        !baseline.entries.every(
+          (entry) => entry.value.sameValue(previous.baseline[entry.key]),
+        )) {
+      _save(baseline, OrganizationSnapshot._(fields));
+    }
     return {
       for (final field in {...current.keys, ...localBefore.keys})
-        if (current[field]?.json != localBefore[field]?.json)
-          (field.table.name, jsonEncode(field.ids)),
+        if (current[field]?.sameValue(localBefore[field]) != true)
+          (field.table.name, field.rowKey),
     }.length;
   });
 
   List<OrganizationConflict> get conflicts {
-    final fields = _load().snapshot._fields;
+    final candidates = _db.select('''
+      SELECT register.value AS payload
+      FROM $_journal AS journal, json_each(journal.revisions) AS register
+      WHERE journal.singleton=1 AND json_array_length(register.value, '\$[1]') > 1
+    ''');
+    final fields = OrganizationSnapshot.fromJson([
+      for (final row in candidates) jsonDecode(row['payload'] as String),
+    ], remarks: _remarks)._fields;
     return [
       for (final field in fields.keys.toList()..sort())
-        if (_distinctValues(fields[field]!).length > 1)
-          OrganizationConflict._(field, _distinctValues(fields[field]!)),
+        if (_distinctValues(fields[field]!) case final values
+            when values.length > 1)
+          OrganizationConflict._(field, values),
     ];
   }
 
@@ -274,28 +348,32 @@ final class SqliteLibraryOrganization {
     return 1;
   });
 
-  ({Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot}) _load() {
+  _JournalText? _readJournal() {
     final row = _db
         .select(
           'SELECT materialized,revisions FROM $_journal WHERE singleton=1',
         )
         .firstOrNull;
-    if (row == null) {
-      return (baseline: {}, snapshot: const OrganizationSnapshot.empty());
+    return row == null
+        ? null
+        : (
+            materialized: row['materialized'] as String,
+            revisions: row['revisions'] as String,
+          );
+  }
+
+  _JournalState _load() {
+    final text = _readJournal();
+    if (text == null) {
+      return (
+        baseline: {},
+        snapshot: const OrganizationSnapshot.empty(),
+        exists: false,
+      );
     }
-    return (
-      baseline: {
-        for (final value in jsonDecode(row['materialized'] as String) as List)
-          _Field.parse(value[0] as List<Object?>, remarks: _remarks): _Cell(
-            value[1],
-            value[2] as bool,
-          ),
-      },
-      snapshot: OrganizationSnapshot.fromJson(
-        jsonDecode(row['revisions'] as String),
-        remarks: _remarks,
-      ),
-    );
+    final prepared = _prepared;
+    if (prepared != null && prepared.text == text) return prepared.state;
+    return _decodeJournal(text, _remarks);
   }
 
   void _save(Map<_Field, _Cell> baseline, OrganizationSnapshot snapshot) {
@@ -325,6 +403,9 @@ final class SqliteLibraryOrganization {
           };
     final result = <_Field, _Cell>{};
     for (final table in _activeTables.values) {
+      final series = table.name == 'series';
+      final editions = table.name == 'document_editions';
+      final metadata = table.name == 'series_metadata';
       for (final row in _db.select('SELECT * FROM ${table.name}')) {
         if (local.excludes(table.name, row)) continue;
         final ids = [for (final id in table.ids) row[id] as String];
@@ -335,13 +416,13 @@ final class SqliteLibraryOrganization {
             value = encodeCover(value);
             if (value == null) continue;
           }
-          if (table.name == 'series_metadata' && name == 'data') {
+          if (metadata && name == 'data') {
             value = _metadataJson(value as String, encodeCover: encodeCover);
           }
           final manual =
               _remarks ||
-              (table.name == 'series' && locked.contains((ids.single, name))) ||
-              (table.name == 'document_editions' && row['manual'] == 1);
+              (series && locked.contains((ids.single, name))) ||
+              (editions && row['manual'] == 1);
           result[_Field(table, ids, name)] = _Cell(value, manual);
         }
       }
@@ -361,7 +442,7 @@ final class SqliteLibraryOrganization {
       final id = row['id'] as String;
       if (local.documents.contains(id)) continue;
       result[_Field(_documentLinks, [id], 'links')] = _Cell(
-        links[id] ?? [],
+        links[id] ?? const [],
         false,
       );
     }
@@ -375,108 +456,133 @@ final class SqliteLibraryOrganization {
     Set<String> retiredDocuments,
   ) {
     final local = CatalogLocalScope(_db);
-    for (final table in _activeTables.values) {
-      final rows = <String, Map<String, Object?>>{};
-      for (final MapEntry(key: field, value: heads) in fields.entries) {
-        if (field.table != table) continue;
-        rows.putIfAbsent(
-          jsonEncode(field.ids),
-          () => {
-            for (var i = 0; i < table.ids.length; i++)
-              table.ids[i]: field.ids[i],
-          },
-        )[field.name] = heads.first.value;
-      }
-      for (final row in rows.values) {
-        if (local.excludes(table.name, row)) continue;
-        final exists = row.remove(_exists);
-        if (exists == false) {
-          if (table.deletable) _delete(table, row);
-          continue;
-        }
-        if (exists != true) continue;
-        if (table.name == 'documents' && !_existsIn('documents', row['id'])) {
-          // V1 reading data validates document format, identity, page count
-          // and fingerprint before the editable fields may be materialized.
-          continue;
-        }
-        if (!_parentsExist(table, row)) continue;
-        if (row['cover_uri'] case final String cover) {
-          row['cover_uri'] = decodeCover(cover);
-        }
-        if (row['data'] case final String data
-            when table.name == 'series_metadata') {
-          row['data'] = _metadataJson(data, decodeCover: decodeCover);
-        }
-        final keys = row.keys.toList();
-        final updates = keys.where((key) => !table.ids.contains(key)).toList();
-        final filter = table.ids.map((k) => '$k=?').join(' AND ');
-        final ids = table.ids.map((id) => row[id]).toList();
-        final previous = _db
-            .select('SELECT * FROM ${table.name} WHERE $filter', ids)
-            .firstOrNull;
-        if (previous != null) {
-          final changed = updates.where((key) {
-            if (previous[key] case final String localCover
-                when key == 'cover_uri' && encodeCover(localCover) == null) {
-              // An old local cover could be unavailable or outside the
-              // managed store. Keep the existing choice until resolved.
-              return false;
-            }
-            return previous[key] != row[key];
-          }).toList();
-          if (changed.isEmpty) continue;
-          _db.execute(
-            'UPDATE ${table.name} SET ${changed.map((k) => "$k=?").join(",")} WHERE $filter',
-            [...changed.map((k) => row[k]), ...ids],
-          );
-        } else {
-          if (!table.requiredFields.every(row.containsKey)) continue;
-          if (table.name == 'series') {
-            row['updated_at'] = row['created_at'];
-            keys.add('updated_at');
-          }
-          _db.execute(
-            'INSERT INTO ${table.name}(${keys.join(",")}) VALUES (${keys.map((_) => "?").join(",")})',
-            [for (final key in keys) row[key]],
-          );
-        }
-      }
-    }
-    if (_remarks) return;
+    final rowsByTable = <_Table, Map<String, Map<String, Object?>>>{};
     for (final MapEntry(key: field, value: heads) in fields.entries) {
-      if (field.table != _documentLinks) continue;
-      final id = field.ids.single;
-      if (local.documents.contains(id)) continue;
-      final links = heads.first.value as List<Object?>;
-      if (retiredDocuments.contains(id) || !_existsIn('documents', id))
-        continue;
-      if (!links.every((link) => _existsIn('publications', (link as List)[0])))
-        continue;
-      final prior = [
-        for (final row in _db.select(
-          'SELECT publication_id,sort_order FROM publication_documents WHERE document_id=? ORDER BY publication_id',
-          [id],
-        ))
-          [row['publication_id'], row['sort_order']],
-      ];
-      if (jsonEncode(prior) == jsonEncode(links)) continue;
-      _db.execute('DELETE FROM publication_documents WHERE document_id=?', [
-        id,
-      ]);
-      for (final link in links) {
-        final values = link as List;
-        _db.execute('INSERT INTO publication_documents VALUES (?,?,?)', [
-          values[0],
+      final table = field.table;
+      if (table == _documentLinks) continue;
+      final rows = rowsByTable.putIfAbsent(table, () => {});
+      rows.putIfAbsent(
+        field.rowKey,
+        () => {
+          for (var i = 0; i < table.ids.length; i++) table.ids[i]: field.ids[i],
+        },
+      )[field.name] = heads.first.value;
+    }
+    final queries = <String, PreparedStatement>{};
+    PreparedStatement prepare(String sql) =>
+        queries.putIfAbsent(sql, () => _db.prepare(sql));
+    bool existsIn(String table, Object? id) =>
+        prepare('SELECT 1 FROM $table WHERE id=?').select([id]).isNotEmpty;
+    try {
+      for (final table in _activeTables.values) {
+        final rows = rowsByTable[table];
+        if (rows == null) continue;
+        final filter = table.ids.map((k) => '$k=?').join(' AND ');
+        for (final row in rows.values) {
+          if (local.excludes(table.name, row)) continue;
+          final exists = row.remove(_exists);
+          if (exists == false) {
+            if (table.deletable) _delete(table, row);
+            continue;
+          }
+          if (exists != true) continue;
+          final ids = table.ids.map((id) => row[id]).toList();
+          Row? readRow() => prepare(
+            'SELECT * FROM ${table.name} WHERE $filter',
+          ).select(ids).firstOrNull;
+          final transformsValues =
+              row['cover_uri'] is String || table.name == 'series_metadata';
+          final untransformed = transformsValues ? null : readRow();
+          if (table.name == 'documents' && untransformed == null) {
+            // V1 reading data validates document format, identity, page count
+            // and fingerprint before the editable fields may be materialized.
+            continue;
+          }
+          if (untransformed != null &&
+              row.entries.every(
+                (entry) => untransformed[entry.key] == entry.value,
+              )) {
+            continue;
+          }
+          if (!_parentsExist(row, existsIn)) continue;
+          if (row['cover_uri'] case final String cover) {
+            row['cover_uri'] = decodeCover(cover);
+          }
+          if (row['data'] case final String data
+              when table.name == 'series_metadata') {
+            row['data'] = _metadataJson(data, decodeCover: decodeCover);
+          }
+          final keys = row.keys.toList();
+          final updates = keys
+              .where((key) => !table.ids.contains(key))
+              .toList();
+          final previous = transformsValues ? readRow() : untransformed;
+          if (previous != null) {
+            final changed = updates.where((key) {
+              if (previous[key] case final String localCover
+                  when key == 'cover_uri' && encodeCover(localCover) == null) {
+                // An old local cover could be unavailable or outside the
+                // managed store. Keep the existing choice until resolved.
+                return false;
+              }
+              return previous[key] != row[key];
+            }).toList();
+            if (changed.isEmpty) continue;
+            _db.execute(
+              'UPDATE ${table.name} SET ${changed.map((k) => "$k=?").join(",")} WHERE $filter',
+              [...changed.map((k) => row[k]), ...ids],
+            );
+          } else {
+            if (!table.requiredFields.every(row.containsKey)) continue;
+            if (table.name == 'series') {
+              row['updated_at'] = row['created_at'];
+              keys.add('updated_at');
+            }
+            _db.execute(
+              'INSERT INTO ${table.name}(${keys.join(",")}) VALUES (${keys.map((_) => "?").join(",")})',
+              [for (final key in keys) row[key]],
+            );
+          }
+        }
+      }
+      if (_remarks) return;
+      for (final MapEntry(key: field, value: heads) in fields.entries) {
+        if (field.table != _documentLinks) continue;
+        final id = field.ids.single;
+        if (local.documents.contains(id)) continue;
+        final links = heads.first.value as List<Object?>;
+        if (retiredDocuments.contains(id)) continue;
+        final prior = [
+          for (final row in prepare(
+            'SELECT publication_id,sort_order FROM publication_documents WHERE document_id=? ORDER BY publication_id',
+          ).select([id]))
+            [row['publication_id'], row['sort_order']],
+        ];
+        if (_sameWireValue(prior, links) ||
+            !existsIn('documents', id) ||
+            !links.every(
+              (link) => existsIn('publications', (link as List)[0]),
+            )) {
+          continue;
+        }
+        _db.execute('DELETE FROM publication_documents WHERE document_id=?', [
           id,
-          values[1],
         ]);
+        for (final link in links) {
+          final values = link as List;
+          _db.execute('INSERT INTO publication_documents VALUES (?,?,?)', [
+            values[0],
+            id,
+            values[1],
+          ]);
+        }
+      }
+    } finally {
+      for (final query in queries.values) {
+        query.dispose();
       }
     }
   }
-
-  bool _existsIn(String table, Object? id) =>
-      _db.select('SELECT 1 FROM $table WHERE id=?', [id]).isNotEmpty;
 
   static bool _excludedField(CatalogLocalScope local, _Field field) =>
       local.excludes(field.table.name, {
@@ -484,15 +590,18 @@ final class SqliteLibraryOrganization {
           field.table.ids[i]: field.ids[i],
       });
 
-  bool _parentsExist(_Table table, Map<String, Object?> row) {
+  static bool _parentsExist(
+    Map<String, Object?> row,
+    bool Function(String, Object?) existsIn,
+  ) {
     final shelf = row['shelf_id'];
     final series = row['series_id'];
     final document = row['document_id'];
     final publication = row['publication_id'];
-    return (shelf == null || _existsIn('shelves', shelf)) &&
-        (series == null || _existsIn('series', series)) &&
-        (publication == null || _existsIn('publications', publication)) &&
-        (document == null || _existsIn('documents', document));
+    return (shelf == null || existsIn('shelves', shelf)) &&
+        (series == null || existsIn('series', series)) &&
+        (publication == null || existsIn('publications', publication)) &&
+        (document == null || existsIn('documents', document));
   }
 
   void _delete(_Table table, Map<String, Object?> row) => _db.execute(
@@ -520,7 +629,23 @@ final class _Cell {
   const _Cell(this.value, this.manual);
   final Object? value;
   final bool manual;
-  String get json => jsonEncode([value, manual]);
+  bool sameValue(_Cell? other) =>
+      other != null &&
+      manual == other.manual &&
+      _sameWireValue(value, other.value);
+}
+
+bool _sameWireValue(Object? a, Object? b) {
+  if (identical(a, b)) return true;
+  if (a is String) return a == b;
+  if (a is List<Object?> && b is List<Object?>) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!_sameWireValue(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  return jsonEncode(a) == jsonEncode(b);
 }
 
 final class _Field implements Comparable<_Field> {
@@ -533,9 +658,12 @@ final class _Field implements Comparable<_Field> {
     if (path.length < 3 || path.any((id) => id is! String)) {
       throw const FormatException('Invalid organization identity');
     }
-    final table = (remarks
-        ? _remarkTables
-        : {..._tables, _documentLinks.name: _documentLinks})[path.first];
+    final tableName = path.first;
+    final table = remarks
+        ? _remarkTables[tableName]
+        : tableName == _documentLinks.name
+        ? _documentLinks
+        : _tables[tableName];
     final ids = path.sublist(1, path.length - 1).cast<String>();
     final name = path.last as String;
     if (table == null ||
@@ -566,14 +694,40 @@ final class _Field implements Comparable<_Field> {
   }
 
   List<String> get path => [table.name, ...ids, name];
-  late final _key = jsonEncode(path);
+  String get rowKey => ids.length == 1 ? ids.single : jsonEncode(ids);
+  late final _sortKey = jsonEncode(path);
+  late final int _hash = _computeHash();
+
+  int _computeHash() {
+    // Prepared journals carry their keys between isolates. The combination
+    // stays the same wherever these strings are read.
+    const mask = 0x3fffffff;
+    var hash = table.name.hashCode;
+    for (final id in ids) {
+      hash = (31 * hash + id.hashCode) & mask;
+    }
+    return (31 * hash + name.hashCode) & mask;
+  }
 
   @override
-  bool operator ==(Object other) => other is _Field && other._key == _key;
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! _Field ||
+        other.table.name != table.name ||
+        other.name != name ||
+        other.ids.length != ids.length) {
+      return false;
+    }
+    for (var index = 0; index < ids.length; index++) {
+      if (other.ids[index] != ids[index]) return false;
+    }
+    return true;
+  }
+
   @override
-  int get hashCode => _key.hashCode;
+  int get hashCode => _hash;
   @override
-  int compareTo(_Field other) => _key.compareTo(other._key);
+  int compareTo(_Field other) => _sortKey.compareTo(other._sortKey);
 }
 
 final class _Version {
@@ -618,15 +772,29 @@ final class _Version {
 
   Object toJson() => [
     {for (final key in clock.keys.toList()..sort()) key: clock[key]},
-    value,
+    // Links are the only list-valued register. Give JSON consumers their own pairs.
+    if (value case final List<Object?> links)
+      [
+        for (final link in links) [...link as List<Object?>],
+      ]
+    else
+      value,
     manual,
   ];
 
   bool observes(_Version other) =>
       other.clock.entries.every((e) => (clock[e.key] ?? 0) >= e.value);
 
+  bool sameRevision(_Version other) =>
+      manual == other.manual &&
+      clock.length == other.clock.length &&
+      clock.entries.every((entry) => other.clock[entry.key] == entry.value) &&
+      _sameWireValue(value, other.value);
+
   _Version remapDocument(_Field field, Map<String, String> aliases) {
-    if (field.name != 'cover_uri' || value is! String) return this;
+    if (aliases.isEmpty || field.name != 'cover_uri' || value is! String) {
+      return this;
+    }
     final uri = Uri.tryParse(value as String);
     final mapped = aliases[uri?.path];
     if (uri?.scheme != 'comicnotes-document' || mapped == null) return this;
@@ -640,9 +808,16 @@ final class _Version {
 
 final _uuid = RegExp(r'^[a-fA-F0-9-]{36}$');
 
-List<_Version> _mergeHeads(Iterable<_Version> a, Iterable<_Version> b) {
+List<_Version> _mergeHeads(List<_Version> a, Iterable<_Version> b) {
+  final versions = [...a, ...b];
+  if (versions.length < 2) return versions;
+  if (a.length == 1 &&
+      versions.length == 2 &&
+      a.single.sameRevision(versions.last)) {
+    return a;
+  }
   final distinct = {
-    for (final version in [...a, ...b]) jsonEncode(version.toJson()): version,
+    for (final version in versions) jsonEncode(version.toJson()): version,
   };
   return distinct.values
       .where(
