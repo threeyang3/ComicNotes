@@ -46,7 +46,9 @@ void main() {
       expect(field['required'], isTrue);
       expect(field['maxLength'], 80);
       expect(saved.views.single.name, 'Mac 筛选');
-      expect(find.text('Mac 筛选'), findsOneWidget);
+      expect(find.text('Mac 筛选'), findsNothing);
+      final savedViews = tester.getSemantics(find.byTooltip('已保存视图'));
+      expect(savedViews.getSemanticsData().value, 'Mac 筛选');
       expect(CNModalActivity.active.value, isFalse);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -107,10 +109,14 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
       await tester.pumpAndSettle();
-      expect(find.text('已修改'), findsOneWidget);
+      final modifiedView = find.descendant(
+        of: find.byTooltip('已保存视图'),
+        matching: find.byType(Badge),
+      );
+      expect(modifiedView, findsOneWidget);
       expect(SavedNoteViews(file: viewsFile).views.single.filter.text, '摘录');
       await _choose(tester, '已保存视图', '更新此视图');
-      expect(find.text('已修改'), findsNothing);
+      expect(modifiedView, findsNothing);
       expect(SavedNoteViews(file: viewsFile).views.single.filter.text, 'later');
 
       await _choose(tester, '已保存视图', '重命名视图…');
@@ -142,7 +148,7 @@ void main() {
       expect(find.text('0 则笔记'), findsOneWidget);
       expect(find.text('已保存视图的来源范围暂不可用。可修改来源范围后更新视图。'), findsOneWidget);
       await _choose(tester, '参考出处', '同名漫画 / same-name');
-      expect(find.text('已修改'), findsOneWidget);
+      expect(modifiedView, findsOneWidget);
       expect(find.text('已保存视图的来源范围暂不可用。可修改来源范围后更新视图。'), findsNothing);
       expect(tester.takeException(), isNull);
     },

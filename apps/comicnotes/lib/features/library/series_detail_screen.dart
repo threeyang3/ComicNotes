@@ -272,6 +272,7 @@ class SeriesDetailScreen extends StatelessWidget {
       covers: covers,
       coverRefresh: coverRefresh,
       onRead: onContinue ?? () => onOpen(entry),
+      onShowChapters: _readingChaptersAction(summary),
       hasResume: onContinue != null,
       wantToRead: wantToRead,
       onToggleWantToRead: onToggleWantToRead,
@@ -299,6 +300,15 @@ class SeriesDetailScreen extends StatelessWidget {
             ),
       showMatch: model != null,
     );
+  }
+
+  VoidCallback? _readingChaptersAction(SeriesSummary? scope) {
+    final showChapters = onShowReadingChapters;
+    return scope != null &&
+            showChapters != null &&
+            scope.documents.any(supportsSeriesChapters)
+        ? () => showChapters(null, scope)
+        : null;
   }
 
   LibraryEntry? _standaloneEntry(BuildContext context) {
@@ -1310,6 +1320,9 @@ class SeriesDetailScreen extends StatelessWidget {
                     readingEditions: readingEditions,
                     readingEdition: readingEdition,
                     preferredReadingEdition: preferredReadingEdition,
+                    onShowReadingDirectory: _readingChaptersAction(
+                      chapterSummary,
+                    ),
                     onManageResources: onSelected == null
                         ? null
                         : () => onSelected(SeriesWorkspacePage.resources),
@@ -2565,6 +2578,7 @@ class SeriesDetailScreen extends StatelessWidget {
     List<SeriesReadingEdition> readingEditions = const [],
     SeriesReadingEdition? readingEdition,
     String? preferredReadingEdition,
+    VoidCallback? onShowReadingDirectory,
     VoidCallback? onManageResources,
   }) {
     final palette = CNPalette.of(context);
@@ -2640,6 +2654,11 @@ class SeriesDetailScreen extends StatelessWidget {
                 () => appPreferences.setSeriesReadingRailSize(size),
               ),
               onGroupSelected: selectGroup,
+            ),
+          if (onShowReadingDirectory != null)
+            SeriesChaptersButton(
+              onPressed: onShowReadingDirectory,
+              showLabel: true,
             ),
         ],
       );

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -75,10 +76,12 @@ typedef _DirectoryEdition = ({
 
 class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   final _chapters = <DocumentId, List<ComicChapter>>{};
+  final _previews = <DocumentId, SeriesChapterPreview>{};
   final _errors = <DocumentId, String>{};
   final _checked = <DocumentId>{};
   final _editions = <String, _DirectoryEdition>{};
   final _filesByEdition = <String, Map<int, LibraryEntry>>{};
+  final _pending = Queue<LibraryEntry>();
   late String _selectedEdition;
   late int _selectedVolume;
   late bool _showAll;
@@ -132,28 +135,38 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   }
 
   void _load() {
+    final entries = _showAll ? _files.values : [?_files[_selectedVolume]];
+    _pending
+      ..clear()
+      ..addAll(entries);
+    // A scope change can keep the same volume visible. Finish that read and
+    // continue with the new queue instead of opening the same file twice.
+    final loading = _loading;
+    if (loading != null &&
+        entries.any((entry) => entry.document.id == loading)) {
+      return;
+    }
     _request?.cancel();
     final request = CancellationController();
     _request = request;
     _loading = null;
-    final entries = _showAll
-        ? _files.values.toList()
-        : [?_files[_selectedVolume]];
-    for (final entry in entries) {
-      final id = entry.document.id;
-      if (supportsSeriesChapters(entry) && !_chapters.containsKey(id)) {
-        final saved = widget.loader.cached(id);
-        if (saved != null) _chapters[id] = saved;
-      }
-    }
-    unawaited(_loadEntries(entries, request.token));
+    _previews.clear();
+    unawaited(_loadEntries(request.token));
   }
 
-  Future<void> _loadEntries(
-    List<LibraryEntry> entries,
-    CancellationToken token,
-  ) async {
-    for (final entry in entries) {
+  SeriesChapterPreview _preview(DocumentId id) =>
+      _previews.putIfAbsent(id, () => widget.loader.preview(id));
+
+  Future<void> _loadEntries(CancellationToken token) async {
+    final cacheWork = Stopwatch();
+    while (_pending.isNotEmpty) {
+      if (cacheWork.elapsed >= const Duration(milliseconds: 8)) {
+        // Even a warm directory can spend several frames decoding a long series.
+        await WidgetsBinding.instance.endOfFrame;
+        cacheWork.reset();
+      }
+      if (!mounted || token.isCancelled) return;
+      final entry = _pending.removeFirst();
       final id = entry.document.id;
       if (!supportsSeriesChapters(entry) ||
           _checked.contains(id) ||
@@ -162,15 +175,21 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
       }
       setState(() => _loading = id);
       try {
-        final chapters = await widget.loader.load(id, token);
+        cacheWork.start();
+        final preview = _preview(id);
+        cacheWork.stop();
+        final chapters = await widget.loader.load(id, token, preview: preview);
         if (!mounted || token.isCancelled) return;
         setState(() {
+          _previews.remove(id);
           _chapters[id] = chapters;
           _checked.add(id);
         });
       } catch (error) {
         if (!mounted || token.isCancelled) return;
+        cacheWork.stop();
         setState(() {
+          _previews.remove(id);
           _chapters.remove(id);
           _errors[id] = sourceMessage(error);
         });
@@ -187,6 +206,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
 
   @override
   Widget build(BuildContext context) {
+    const closeLabel = '关闭聚合目录';
     final palette = CNPalette.of(context);
     final missingVolume = !_showAll && !_files.containsKey(_selectedVolume);
     final visibleVolumes = _showAll ? _files.keys.toList() : [_selectedVolume];
@@ -214,14 +234,21 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
               ],
             ),
           ),
-          IconButton(
-            tooltip: '关闭聚合目录',
-            onPressed: () {
-              _request?.cancel();
-              Navigator.of(context).pop();
-            },
-            icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 19),
-            color: palette.textSecondary,
+          Tooltip(
+            message: closeLabel,
+            excludeFromSemantics: true,
+            child: IconButton(
+              onPressed: () {
+                _request?.cancel();
+                Navigator.of(context).pop();
+              },
+              icon: const Icon(
+                CupertinoIcons.xmark_circle_fill,
+                semanticLabel: closeLabel,
+                size: 19,
+              ),
+              color: palette.textSecondary,
+            ),
           ),
         ],
       ),
@@ -381,7 +408,11 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     final variants = _editions[_selectedEdition]!.volumes[index]!
         .where(supportsSeriesChapters)
         .toList();
-    final chapters = _chapters[id];
+    final chapters =
+        _chapters[id] ??
+        (supportsSeriesChapters(entry) && !_errors.containsKey(id)
+            ? _preview(id).chapters
+            : null);
     final palette = CNPalette.of(context);
     final secondary = TextStyle(fontSize: 13, color: palette.textSecondary);
     return Padding(

@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../covers/comic_cover.dart';
 import '../covers/cover_cache.dart';
+import 'series_volume_actions.dart';
 import 'series_window_toolbar.dart';
 import 'windows_library_window_chrome.dart';
 
@@ -19,6 +20,7 @@ class StandaloneComicDetail extends StatefulWidget {
     required this.loadMetadata,
     required this.buildSeriesDetail,
     required this.onRead,
+    this.onShowChapters,
     required this.hasResume,
     required this.wantToRead,
     required this.onToggleWantToRead,
@@ -36,6 +38,7 @@ class StandaloneComicDetail extends StatefulWidget {
   final Future<ComicInfo?> Function(DocumentId) loadMetadata;
   final WidgetBuilder buildSeriesDetail;
   final VoidCallback onRead;
+  final VoidCallback? onShowChapters;
   final bool hasResume;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
@@ -265,6 +268,12 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
               onPressed: widget.onRead,
               label: Text(widget.hasResume ? '继续阅读' : '开始阅读'),
             ),
+            if (widget.onShowChapters case final showChapters?)
+              SeriesChaptersButton(
+                onPressed: showChapters,
+                showLabel: true,
+                style: secondaryStyle,
+              ),
             if (widget.onToggleWantToRead case final toggle?)
               OutlinedButton.icon(
                 style: secondaryStyle,

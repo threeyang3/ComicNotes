@@ -304,8 +304,8 @@ void main() {
         }
         expect(count.left, greaterThan(titleRect.right));
         expect(search.left, greaterThan(count.right));
-        expect(savedViews.left, greaterThan(search.right));
-        expect(actions.left, greaterThan(savedViews.right));
+        expect(actions.left, greaterThan(search.right));
+        expect(actions.contains(savedViews.center), isTrue);
         _expectWindowsFont(tester, find.text(noteTitle).first);
       }
       expect(tester.takeException(), isNull, reason: section);

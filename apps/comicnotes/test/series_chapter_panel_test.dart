@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:typed_data';
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, SemanticsAction;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/series_chapter_loader.dart';
 import 'package:comicnotes/features/library/series_chapter_panel.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
@@ -18,6 +20,219 @@ import 'package:image/image.dart' as image;
 import 'fixtures/library_navigation.dart';
 
 void main() {
+  testWidgets(
+    'large directory shows saved chapters while a file is pending',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const seriesId = SeriesId('large-chapter-series');
+      final series = Series(id: seriesId, title: '长篇目录');
+      const volumeCount = 240;
+      const first = DocumentId('volume-1');
+      final catalog = _CountingChapterCatalog([
+        for (var volume = 1; volume <= volumeCount; volume++)
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('publication-$volume'),
+              seriesId: seriesId,
+              number: volume,
+              title: '第 $volume 卷',
+            ),
+            document: Document(
+              id: DocumentId('volume-$volume'),
+              format: DocumentFormat.cbz,
+              pageCount: 20,
+            ),
+          ),
+      ]);
+      for (var volume = 2; volume <= volumeCount; volume++) {
+        catalog.saveChapterCache(
+          DocumentId('volume-$volume'),
+          DocumentChapterCacheEntry(
+            sourceVersion: 'fixture',
+            chapters: [(title: '第 $volume 卷章节', pageIndex: 2)],
+          ),
+        );
+      }
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      final pending = Completer<ComicDocument>();
+      final requested = <DocumentId>[];
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: preferences,
+          openDocument: (id) {
+            requested.add(id);
+            expect(id, first);
+            return pending.future;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('media-poster-large-chapter-series')),
+      );
+      await tester.pumpAndSettle();
+      expect(catalog.cacheReads, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
+      await tester.pumpAndSettle();
+
+      expect(requested, [first]);
+      expect(find.text('正在读取目录…'), findsOneWidget);
+      expect(find.text('第 2 卷章节').hitTestable(), findsOneWidget);
+      expect(catalog.cacheReads.length, lessThan(volumeCount));
+      expect(catalog.cacheReads.values, everyElement(1));
+
+      Finder scope(String label) =>
+          find.descendant(of: find.byType(Dialog), matching: find.text(label));
+      await tester.tap(scope('单卷目录'));
+      await tester.pumpAndSettle();
+      expect(requested, [first]);
+      expect(find.text('第 2 卷章节'), findsNothing);
+      await tester.tap(scope('全部卷册'));
+      await tester.pumpAndSettle();
+      expect(requested, [first]);
+      expect(find.text('第 2 卷章节').hitTestable(), findsOneWidget);
+
+      var closed = false;
+      pending.complete(
+        _DirectoryDocument(
+          first,
+          const ComicChapter(title: '第一话', pageIndex: 3),
+          () => closed = true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('第一话').hitTestable(), findsOneWidget);
+      expect(closed, isTrue);
+      expect(requested, [first]);
+      expect(catalog.cacheReads.length, volumeCount);
+      expect(catalog.cacheReads[first], 2);
+      expect(
+        catalog.cacheReads.entries
+            .where((entry) => entry.key != first)
+            .map((entry) => entry.value),
+        everyElement(1),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'late chapter reads are discarded after edition changes and pop',
+    (tester) async {
+      const seriesId = SeriesId('pending-editions');
+      const taiwan = DocumentId('taiwan');
+      const japan = DocumentId('japan');
+      final series = Series(id: seriesId, title: '不同版别');
+      final catalog = MemoryLibraryCatalog([
+        for (final (id, edition) in [(taiwan, '台版'), (japan, '日版')])
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: const PublicationId('volume'),
+              seriesId: seriesId,
+              number: 1,
+              title: '第 1 卷',
+            ),
+            document: Document(
+              id: id,
+              format: DocumentFormat.cbz,
+              pageCount: 20,
+            ),
+            edition: edition,
+          ),
+      ]);
+      final pending = {
+        taiwan: Completer<ComicDocument>(),
+        japan: Completer<ComicDocument>(),
+      };
+      final tokens = <DocumentId, CancellationToken>{};
+      final closed = <DocumentId>[];
+      final loader = SeriesChapterLoader(
+        catalog: catalog,
+        openDocument: (_) async =>
+            throw StateError('Expected cancellable read'),
+        openVolumeDocument: (id, token) {
+          expect(tokens.containsKey(id), isFalse);
+          tokens[id] = token;
+          return pending[id]!.future;
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSeriesChapters(
+                  context,
+                  summary: catalog.seriesSummaries.single,
+                  initialEditionScope: summarizeSeries([
+                    catalog.entries.first,
+                  ]).single,
+                  loader: loader,
+                ),
+                child: const Text('查看目录'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('查看目录'));
+      await tester.pumpAndSettle();
+      final close = find.bySemanticsLabel('关闭聚合目录');
+      expect(close, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(close)
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
+      expect(tokens.keys, [taiwan]);
+      await tester.tap(find.byTooltip('选择目录版别'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(CNCheckedMenuItem<String>, '日版'));
+      await tester.pumpAndSettle();
+      expect(tokens.keys, [taiwan, japan]);
+      expect(tokens[taiwan]!.isCancelled, isTrue);
+      expect(tokens[japan]!.isCancelled, isFalse);
+
+      void finish(DocumentId id) => pending[id]!.complete(
+        _DirectoryDocument(
+          id,
+          ComicChapter(title: '${id.value} 迟到目录', pageIndex: 4),
+          () => closed.add(id),
+        ),
+      );
+      finish(taiwan);
+      await tester.pumpAndSettle();
+      expect(closed, [taiwan]);
+      expect(catalog.chapterCache(taiwan), isNull);
+      expect(find.text('taiwan 迟到目录'), findsNothing);
+      expect(find.text('正在读取目录…'), findsOneWidget);
+
+      Navigator.of(tester.element(find.byType(Dialog))).pop();
+      await tester.pumpAndSettle();
+      expect(tokens[japan]!.isCancelled, isTrue);
+      finish(japan);
+      await tester.pumpAndSettle();
+      expect(closed, [taiwan, japan]);
+      expect(catalog.chapterCache(japan), isNull);
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets(
     'series detail reads a single volume or an ordered chapter list',
     (tester) async {
@@ -124,13 +339,20 @@ void main() {
         lessThan(tester.getTopLeft(inDialog('第 3 话开头')).dy),
       );
       expect(inDialog('重试'), findsNothing);
-      await tester.tap(find.byTooltip('关闭聚合目录'));
+      tester.semantics.tap(find.semantics.byLabel('关闭聚合目录'));
       await tester.pumpAndSettle();
       // Navigation is a visible sibling of sorting, never a setting in it.
       final chaptersAction = find.byKey(
         const ValueKey('series-chapters-action'),
       );
       expect(chaptersAction, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel('聚合目录'))
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isTrue,
+      );
       await tester.tap(find.byTooltip('卷册排序'));
       await tester.pumpAndSettle();
       expect(
@@ -414,6 +636,21 @@ void main() {
       expect(find.text('P.4'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  }
+}
+
+class _CountingChapterCatalog extends MemoryLibraryCatalog {
+  _CountingChapterCatalog(super.seed);
+
+  final cacheReads = <DocumentId, int>{};
+
+  @override
+  DocumentChapterCacheEntry? chapterCache(
+    DocumentId id, {
+    bool offline = false,
+  }) {
+    cacheReads.update(id, (reads) => reads + 1, ifAbsent: () => 1);
+    return super.chapterCache(id, offline: offline);
   }
 }
 

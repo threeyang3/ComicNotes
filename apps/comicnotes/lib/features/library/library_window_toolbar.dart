@@ -1,4 +1,5 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'adaptive_library_navigation.dart';
@@ -7,6 +8,8 @@ import 'windows_library_window_chrome.dart';
 
 /// Inserts the iPad shell actions into a page's own functional toolbar.
 typedef LibraryPageToolsBuilder = Widget Function(List<Widget> actions);
+
+typedef LibraryWindowCount = ({String label, String? semanticsLabel});
 
 const libraryCoverSizeLabels = ['小封面', '中封面', '大封面', '特大封面'];
 
@@ -507,6 +510,7 @@ class LibraryWindowToolbar extends StatelessWidget
     super.key,
     required this.title,
     this.countLabel,
+    this.liveCount,
     required this.collapsed,
     required this.onToggleSidebar,
     required this.onImport,
@@ -528,6 +532,7 @@ class LibraryWindowToolbar extends StatelessWidget
   });
   final String title;
   final String? countLabel;
+  final ValueListenable<LibraryWindowCount?>? liveCount;
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources, onOpenLocal;
@@ -720,40 +725,55 @@ class LibraryWindowToolbar extends StatelessWidget
                   child: MediaQuery.withClampedTextScaling(
                     maxScaleFactor: 1.3,
                     child: LayoutBuilder(
-                      builder: (context, titleBounds) => Row(
-                        spacing: 8,
-                        crossAxisAlignment: CrossAxisAlignment.baseline,
-                        textBaseline: TextBaseline.alphabetic,
-                        children: [
-                          Flexible(
-                            child: Semantics(
-                              header: true,
-                              child: Text(
-                                title,
-                                key: const ValueKey('library-window-title'),
+                      builder: (context, titleBounds) {
+                        Widget titleRow(LibraryWindowCount? count) => Row(
+                          spacing: 8,
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Flexible(
+                              child: Semantics(
+                                header: true,
+                                child: Text(
+                                  title,
+                                  key: const ValueKey('library-window-title'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleMedium
+                                      ?.copyWith(
+                                        fontSize: 19,
+                                        fontWeight: FontWeight.w700,
+                                        color: palette.textPrimary,
+                                      ),
+                                ),
+                              ),
+                            ),
+                            if (count != null)
+                              Text(
+                                count.label,
+                                key: const ValueKey('library-window-count'),
+                                semanticsLabel: count.semanticsLabel,
                                 maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.titleMedium
-                                    ?.copyWith(
-                                      fontSize: 19,
-                                      fontWeight: FontWeight.w700,
-                                      color: palette.textPrimary,
-                                    ),
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: palette.textSecondary,
+                                ),
                               ),
-                            ),
-                          ),
-                          if (titleBounds.maxWidth >= 144 && countLabel != null)
-                            Text(
-                              countLabel!,
-                              key: const ValueKey('library-window-count'),
-                              maxLines: 1,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: palette.textSecondary,
-                              ),
-                            ),
-                        ],
-                      ),
+                          ],
+                        );
+                        if (titleBounds.maxWidth < 144) return titleRow(null);
+                        if (liveCount case final count?) {
+                          return ValueListenableBuilder(
+                            valueListenable: count,
+                            builder: (context, value, _) => titleRow(value),
+                          );
+                        }
+                        return titleRow(
+                          countLabel == null
+                              ? null
+                              : (label: countLabel!, semanticsLabel: null),
+                        );
+                      },
                     ),
                   ),
                 ),

@@ -434,12 +434,12 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         },
         home: Builder(
           builder: (context) {
-            final size = MediaQuery.sizeOf(context);
-            final androidPhone =
-                widget.androidTablet &&
-                Theme.of(context).platform == TargetPlatform.android &&
-                size.width < 600 &&
-                size.width < size.height;
+            var androidPhone = false;
+            if (widget.androidTablet &&
+                Theme.of(context).platform == TargetPlatform.android) {
+              final size = MediaQuery.sizeOf(context);
+              androidPhone = size.width < 600 && size.width < size.height;
+            }
             final phone = widget.iPhone || androidPhone;
             final workspace = LibraryScreen(
               windowsLibraryChrome: _windowsLibraryChrome,

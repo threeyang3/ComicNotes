@@ -24,6 +24,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
     required this.onToggleExpanded,
     this.showInlineControls = true,
     this.showWantedCategory = true,
+    this.combineSearchAndStatus = false,
     this.windowsWorkspace = false,
   });
 
@@ -34,6 +35,7 @@ class MediaLibraryFilterPanel extends StatelessWidget {
       preferPersonalRating,
       showInlineControls,
       showWantedCategory,
+      combineSearchAndStatus,
       windowsWorkspace;
   final ValueChanged<MediaLibraryFilter> onChanged;
   final VoidCallback onToggleExpanded;
@@ -52,6 +54,10 @@ class MediaLibraryFilterPanel extends StatelessWidget {
           )
         : const TextStyle(fontSize: 13);
     final filterCount = filter.conditionCount;
+    final combinedControls = combineSearchAndStatus && !showInlineControls;
+    final searchIconBounds = combinedControls
+        ? BoxConstraints.tightFor(width: 32, height: height)
+        : null;
     final searchField = TextField(
       key: const ValueKey('media-search'),
       controller: search,
@@ -72,6 +78,8 @@ class MediaLibraryFilterPanel extends StatelessWidget {
           ).copyWith(
             counterText: '',
             constraints: BoxConstraints(minHeight: height),
+            prefixIconConstraints: searchIconBounds,
+            suffixIconConstraints: searchIconBounds,
             hintStyle: windowsWorkspace
                 ? searchStyle.copyWith(color: palette.textSecondary)
                 : null,
@@ -168,6 +176,25 @@ class MediaLibraryFilterPanel extends StatelessWidget {
                       ),
                     ),
                   ),
+                  categories,
+                ],
+              );
+            },
+          )
+        else if (combinedControls)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              final inline = constraints.maxWidth >= 480 * scale;
+              return Flex(
+                direction: inline ? Axis.horizontal : Axis.vertical,
+                crossAxisAlignment: inline
+                    ? CrossAxisAlignment.center
+                    : CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                spacing: inline ? 12 : 8,
+                children: [
+                  Flexible(flex: inline ? 1 : 0, child: searchField),
                   categories,
                 ],
               );

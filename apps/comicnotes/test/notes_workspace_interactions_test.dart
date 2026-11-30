@@ -495,7 +495,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('作品 · 系列甲'), findsOneWidget);
     expect(find.text('1 则笔记'), findsOneWidget);
-    expect(find.text('已修改'), findsOneWidget);
+    final modifiedView = find.descendant(
+      of: find.byTooltip('已保存视图'),
+      matching: find.byType(Badge),
+    );
+    expect(modifiedView, findsOneWidget);
     expect(_card(0), findsOneWidget);
     expect(_card(1), findsNothing);
     expect(_card(3), findsNothing);
@@ -503,7 +507,7 @@ void main() {
     await tester.tap(find.byTooltip('移除来源筛选'));
     await tester.pumpAndSettle();
     expect(find.text('2 则笔记'), findsOneWidget);
-    expect(find.text('已修改'), findsNothing);
+    expect(modifiedView, findsNothing);
     expect(_card(3), findsOneWidget);
     expect(saved.views.single.filter.sameAs(view.filter), isTrue);
   });

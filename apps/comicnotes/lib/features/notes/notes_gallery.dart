@@ -13,7 +13,8 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import '../../platform/directory_access.dart';
 import '../../platform/mobile_file_transfer.dart';
-import '../library/library_window_toolbar.dart' show LibraryPageTools;
+import '../library/library_window_toolbar.dart'
+    show LibraryPageTools, LibraryWindowCount;
 import 'note_attachments.dart';
 import 'note_editor.dart';
 import 'note_export_service.dart';
@@ -95,6 +96,7 @@ class NotesGallery extends StatefulWidget {
     this.syncRevision = 0,
     this.pageTools,
     this.showHeading = true,
+    this.windowCount,
     this.phone = false,
     this.onOpenVocabulary,
     this.privacy,
@@ -108,6 +110,7 @@ class NotesGallery extends StatefulWidget {
   final int syncRevision;
   final Widget Function(List<Widget> actions)? pageTools;
   final bool showHeading;
+  final ValueNotifier<LibraryWindowCount?>? windowCount;
   final bool phone;
   final PrivacySpaceController? privacy;
 
@@ -301,6 +304,11 @@ class NotesGalleryState extends State<NotesGallery> {
       _tags.isNotEmpty ||
       _kind != null ||
       _reviewStatus != null;
+
+  LibraryWindowCount get _workspaceCount => (
+    label: '$_total 则笔记',
+    semanticsLabel: _hasSearchFilters ? '筛选结果，共 $_total 则笔记' : null,
+  );
 
   bool _inViewRange(DocumentId id, NoteViewRange range) =>
       switch (range.identity) {
@@ -2932,14 +2940,21 @@ class NotesGalleryState extends State<NotesGallery> {
     _reload(reset: false);
   }
 
-  Widget _savedViewMenu({bool compact = false, ButtonStyle? style}) {
-    final palette = CNPalette.of(context);
+  Widget _savedViewMenu(ButtonStyle style) {
+    const label = '已保存视图';
     final active = _activeView;
     final modified =
         active != null && !_currentViewFilter.sameAs(active.filter);
+    final icon = CNSystemSymbol(
+      active == null ? 'bookmark' : 'bookmark.fill',
+      fallback: active == null
+          ? CupertinoIcons.bookmark
+          : CupertinoIcons.bookmark_fill,
+      size: CNTheme.usesTouchLayout(context) ? 22 : 19,
+    );
     return CNPopupMenuButton<({_SavedViewAction action, SavedNoteView? view})>(
-      tooltip: '已保存视图',
-      style: style ?? CNCompactWindowToolbar.buttonStyle(context),
+      tooltip: label,
+      style: style,
       borderRadius: CNRadius.control,
       onSelected: _savedViewAction,
       itemBuilder: (_) => [
@@ -2983,55 +2998,16 @@ class NotesGalleryState extends State<NotesGallery> {
           ],
         ],
       ],
-      icon: widget.phone
-          ? const CNSystemSymbol(
-              'bookmark',
-              fallback: CupertinoIcons.bookmark,
-              size: 22,
-            )
-          : compact
-          ? const Icon(CupertinoIcons.bookmark, size: 16)
-          : null,
-      child: compact
-          ? null
-          : IconTheme.merge(
-              data: IconThemeData(color: palette.textSecondary),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(CupertinoIcons.bookmark, size: 15),
-                    const SizedBox(width: 5),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 132),
-                      child: Text(
-                        active?.name ?? '已保存视图',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: palette.textPrimary,
-                        ),
-                      ),
-                    ),
-                    if (modified) ...[
-                      const SizedBox(width: 5),
-                      Text(
-                        '已修改',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(width: 6),
-                    const Icon(CupertinoIcons.chevron_down, size: 9),
-                  ],
-                ),
-              ),
-            ),
+      icon: Semantics(
+        label: label,
+        selected: active != null,
+        value: active == null
+            ? null
+            : '${active.name}${modified ? '，已修改' : ''}',
+        child: modified
+            ? Badge(backgroundColor: CNPalette.of(context).accent, child: icon)
+            : icon,
+      ),
     );
   }
 
@@ -3339,32 +3315,36 @@ class NotesGalleryState extends State<NotesGallery> {
         : buildTools == null
         ? CNCompactWindowToolbar.buttonStyle(context)
         : LibraryPageTools.buttonStyle(context);
-    final actions = _workspaceActions(wideFilters: wideFilters, style: style);
+    final actions = [
+      if (!_trash && !widget.phone) _savedViewMenu(style),
+      ..._workspaceActions(wideFilters: wideFilters, style: style),
+    ];
+    final showHeading = widget.showHeading || _trash;
+    final count = _workspaceCount;
     final heading = [
-      if (widget.showHeading || _trash)
-        Semantics(
-          header: true,
-          child: Text(
-            _trash
-                ? '笔记回收站'
-                : widget.phone
-                ? '笔记'
-                : '笔记工作区',
-            key: const ValueKey('notes-workspace-title'),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.titleLarge!.copyWith(
-              fontSize: widget.phone ? 34 : 18,
-              height: 1.25,
-              letterSpacing: 0,
-              fontWeight: FontWeight.w700,
-            ),
+      Semantics(
+        header: true,
+        child: Text(
+          _trash
+              ? '笔记回收站'
+              : widget.phone
+              ? '笔记'
+              : '笔记工作区',
+          key: const ValueKey('notes-workspace-title'),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleLarge!.copyWith(
+            fontSize: widget.phone ? 34 : 18,
+            height: 1.25,
+            letterSpacing: 0,
+            fontWeight: FontWeight.w700,
           ),
         ),
+      ),
       Text(
-        '$_total 则笔记',
+        count.label,
         key: const ValueKey('notes-workspace-count'),
-        semanticsLabel: _hasSearchFilters ? '筛选结果，共 $_total 则笔记' : null,
+        semanticsLabel: count.semanticsLabel,
         style: TextStyle(
           fontSize: 12,
           color: CNPalette.of(context).textSecondary,
@@ -3388,14 +3368,17 @@ class NotesGalleryState extends State<NotesGallery> {
           )
         : KeyedSubtree(
             key: _pageToolsKey,
-            child: KeyedSubtree(
-              key: actionsKey,
-              child: buildTools([
-                if (!_trash) _savedViewMenu(compact: true, style: style),
-                ...actions,
-              ]),
-            ),
+            child: KeyedSubtree(key: actionsKey, child: buildTools(actions)),
           );
+    final search = widget.phone && !_trash
+        ? Row(
+            spacing: 8,
+            children: [
+              Expanded(child: _workspaceSearch()),
+              CNGlassCapsule(child: _savedViewMenu(style)),
+            ],
+          )
+        : _workspaceSearch();
     return Padding(
       key: const ValueKey('notes-workspace-header'),
       padding: widget.phone
@@ -3409,44 +3392,30 @@ class NotesGalleryState extends State<NotesGallery> {
               spacing: 12,
               children: [
                 ...heading,
-                Expanded(child: _workspaceSearch()),
-                if (!_trash) _savedViewMenu(),
+                Expanded(child: search),
                 controls,
               ],
             )
           else ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 10,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: heading,
-                  ),
-                ),
-                if (!_trash && buildTools == null) ...[
-                  const SizedBox(width: 8),
-                  if (widget.phone)
-                    CNGlassCapsule(
-                      child: _savedViewMenu(compact: true, style: style),
-                    )
-                  else
-                    _savedViewMenu(compact: width < 480),
-                ],
-              ],
-            ),
-            const SizedBox(height: 10),
+            if (showHeading) ...[
+              Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: heading,
+              ),
+              const SizedBox(height: 10),
+            ],
             if (inlineActions)
               Row(
                 children: [
-                  Expanded(child: _workspaceSearch()),
+                  Expanded(child: search),
                   const SizedBox(width: 12),
                   controls,
                 ],
               )
             else ...[
-              _workspaceSearch(),
+              search,
               const SizedBox(height: 8),
               // Scroll only when the window is narrower than the actions.
               if (buildTools == null)
@@ -3576,6 +3545,16 @@ class NotesGalleryState extends State<NotesGallery> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
+      final windowCount = widget.windowCount;
+      if (windowCount != null &&
+          windowCount.value != (_trash ? null : _workspaceCount)) {
+        // The title bar is a sibling of the gallery in the desktop shell.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.windowCount == windowCount) {
+            windowCount.value = _trash ? null : _workspaceCount;
+          }
+        });
+      }
       final wide = constraints.maxWidth >= 1050,
           filters = constraints.maxWidth >= 800;
       final showFilters = filters && _wideFiltersOpen;

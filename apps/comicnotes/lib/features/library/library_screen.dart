@@ -576,6 +576,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibraryPublicationFilter _publicationFilter = LibraryPublicationFilter.all;
   LibraryAuthorFilter _authorFilter = const LibraryAuthorFilter.all();
   final _notesKey = GlobalKey<NotesGalleryState>();
+  final _notesWindowCount = ValueNotifier<LibraryWindowCount?>(null);
   String? _openingTitle;
   CancellationController? _openingRequest;
   bool get _opening => _openingTitle != null;
@@ -632,17 +633,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _bangumi?.cachedCollection(id)?.tags;
 
   MediaLibrarySnapshotData _readMediaSnapshot() {
-    final store = widget.sources?.discovery?.store;
+    final home = _filter == '主页';
+    final store = home ? null : widget.sources?.discovery?.store;
+    final account = home ? null : _bangumi;
     if (_mediaSnapshot == null ||
         !identical(_mediaSnapshot!.catalog, _catalog) ||
-        !identical(_mediaSnapshot!.metadataStore, store)) {
+        !identical(_mediaSnapshot!.metadataStore, store) ||
+        !identical(_mediaPersonalAccount, account)) {
       _releaseMediaSnapshot();
       _mediaSnapshot = MediaLibrarySnapshot(
         catalog: _catalog,
         metadataStore: store,
         onChanged: _refreshMediaSnapshot,
       );
-      _mediaPersonalAccount = _bangumi;
+      _mediaPersonalAccount = account;
       _mediaPersonalAccount?.addListener(_refreshMediaPersonal);
       _mediaPersonalRevision++;
     }
@@ -681,7 +685,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _showsMediaLibrary && ModalRoute.of(context)?.isCurrent != false;
 
   void _refreshMediaSnapshot() {
-    if (mounted && _mediaVisible) setState(() {});
+    if (mounted &&
+        (_filter == '主页' || _showsMediaLibrary) &&
+        ModalRoute.of(context)?.isCurrent != false) {
+      setState(() {});
+    }
   }
 
   void _refreshMediaPersonal() {
@@ -1196,6 +1204,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _directoryEditionRequest?.cancel();
     _storageRevision.dispose();
     _seriesNotesRevision.dispose();
+    _notesWindowCount.dispose();
     if (widget.readingStatistics == null) _readingStatistics.dispose();
     if (widget.personalReviews == null) _personalReviews.dispose();
     _globalSearch.dispose();
@@ -1408,9 +1417,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _beforeSearch = _filter;
       _beforeSearchManagement = _sectionManagement;
     }
-    if (_showsMediaLibrary && !_usesMediaLayout(value, management)) {
+    if (value != '主页' && !_usesMediaLayout(value, management)) {
       _releaseMediaSnapshot();
     }
+    if (_filter != '笔记' && value == '笔记') _notesWindowCount.value = null;
     setState(() {
       _filter = value;
       _sectionManagement = management;
@@ -2222,6 +2232,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         pageTools: pageTools,
         title: pageTitle,
         emptyState: mediaEmptyState(),
+        combineSearchAndStatus:
+            _filter == '全部' &&
+            !touch &&
+            Theme.of(context).platform == TargetPlatform.macOS,
         showWantedCategory: _filter != '欲读清单',
         extraActions: [
           if (touch) ?unitAction,
@@ -2363,6 +2377,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   title: pageTitle,
                   quietDestinations: _filter == '主页',
                   countLabel: countLabel,
+                  liveCount: _filter == '笔记' ? _notesWindowCount : null,
                   windowsTitlebar: windowsTitlebar,
                   onWindowsDragRegionChanged: windowsRoute == null
                       ? null
@@ -2538,7 +2553,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         phone: phone,
                         showHeading: touch,
                         pageTools: pageTools,
-                        series: summarizeSeries(visibleEntries),
+                        series: visibleMedia,
                         layout: phone
                             ? HomeLayout.readingFocus
                             : _appPreferences.value.homeLayout,
@@ -2551,7 +2566,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         volumeCountMode: volumeCountMode,
                         showPublicationStatusOnCovers:
                             _appPreferences.value.showPublicationStatusOnCovers,
-                        wantToRead: wantToRead,
+                        wantToRead: media.wantToRead,
                         covers: _covers,
                         activitySummary: LibraryHomeActivity(
                           statistics: _readingStatistics,
@@ -2605,6 +2620,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         privacy: widget.privacy,
                         phone: phone,
                         showHeading: touch || windowsChrome,
+                        windowCount: touch || windowsChrome
+                            ? null
+                            : _notesWindowCount,
                         onOpenVocabulary: _catalog is SqliteLibraryCatalog
                             ? _openVocabulary
                             : null,

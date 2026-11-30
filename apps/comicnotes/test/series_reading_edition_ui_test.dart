@@ -292,6 +292,10 @@ void main() {
         ]),
         opened,
       );
+      final aggregate = find.byKey(const ValueKey('series-chapters-action'));
+      expect(aggregate.hitTestable(), findsOneWidget);
+      expect(find.text('聚合目录').hitTestable(), findsOneWidget);
+      expect(opened, isEmpty);
       await Scrollable.ensureVisible(
         tester.element(_row('tw-3')),
         alignment: .3,
@@ -311,6 +315,13 @@ void main() {
       expect(find.text('tw-3 章节'), findsOneWidget);
       expect(find.text('jp-2 章节'), findsNothing);
       expect(find.byTooltip('选择目录版别'), findsNothing);
+      await _tap(tester, find.byTooltip('关闭聚合目录'));
+      await tester.ensureVisible(aggregate);
+      await _tap(tester, aggregate);
+      expect(find.text('tw-1 章节'), findsOneWidget);
+      expect(find.text('tw-3 章节'), findsOneWidget);
+      expect(find.text('jp-2 章节'), findsNothing);
+      expect(opened, [const DocumentId('tw-3'), const DocumentId('tw-1')]);
       await _tap(tester, find.text('tw-3 章节'));
       expect(opened.last, const DocumentId('tw-3'));
       final reader = tester.widget<ComicReaderScreen>(
@@ -320,6 +331,10 @@ void main() {
       expect(reader.initialPage, 2);
       await _unmount(tester);
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.iOS,
+    }),
   );
 
   testWidgets(

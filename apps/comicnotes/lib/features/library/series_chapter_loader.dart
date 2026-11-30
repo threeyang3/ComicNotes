@@ -3,6 +3,11 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
+typedef SeriesChapterPreview = ({
+  DocumentChapterCacheEntry? entry,
+  List<ComicChapter>? chapters,
+});
+
 class SeriesChapterLoader {
   SeriesChapterLoader({
     required LibraryCatalog catalog,
@@ -19,18 +24,22 @@ class SeriesChapterLoader {
   final Future<ComicDocument> Function(DocumentId, CancellationToken)?
   openVolumeDocument;
 
-  List<ComicChapter>? cached(DocumentId id) =>
-      _chapters(cache?.chapterCache(id));
+  SeriesChapterPreview preview(DocumentId id) {
+    final entry = cache?.chapterCache(id);
+    return (entry: entry, chapters: _chapters(entry));
+  }
 
   Future<List<ComicChapter>> load(
     DocumentId id,
-    CancellationToken token,
-  ) async {
+    CancellationToken token, {
+    SeriesChapterPreview? preview,
+  }) async {
     token.throwIfCancelled();
-    final saved = cache?.chapterCache(id);
+    final cached = preview ?? this.preview(id);
+    final saved = cached.entry;
     final opener = this.opener;
     if (saved != null) {
-      if (opener == null) return _chapters(saved)!;
+      if (opener == null) return cached.chapters!;
       final String? version;
       try {
         version = await opener.chapterSourceVersion(id, cancellation: token);
@@ -42,7 +51,7 @@ class SeriesChapterLoader {
       if (version != null &&
           saved.sourceVersion == version &&
           saved.fingerprint != null) {
-        return _chapters(saved)!;
+        return cached.chapters!;
       }
     }
 

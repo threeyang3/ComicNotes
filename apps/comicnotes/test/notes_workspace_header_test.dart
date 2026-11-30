@@ -1,7 +1,8 @@
-import 'package:comicnotes/features/notes/note_layout_glyph.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/notes/note_layout_glyph.dart';
 import 'package:comicnotes/features/notes/notes_gallery.dart';
 import 'package:comicnotes/features/notes/saved_note_views.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'fixtures/library_navigation.dart';
 
 const _header = ValueKey('notes-workspace-header');
 const _title = ValueKey('notes-workspace-title');
@@ -79,6 +82,7 @@ void main() {
           ),
         );
         final header = tester.getRect(find.byKey(_header));
+        final saved = tester.getRect(find.byTooltip('已保存视图'));
 
         expect(
           title.top,
@@ -89,11 +93,9 @@ void main() {
         expect(count.left, greaterThan(title.right));
         expect(search.width, greaterThanOrEqualTo(width >= 512 ? 180 : 280));
         expect(actions.right, lessThanOrEqualTo(width - 16));
+        expect(actions.contains(saved.center), isTrue);
         if (width >= 800) {
-          final saved = tester.getRect(find.byTooltip('已保存视图'));
           expect(search.left, greaterThan(count.right));
-          expect(saved.left, greaterThan(search.right));
-          expect(actions.left, greaterThan(saved.right));
           for (final control in [title, count, saved, actions]) {
             expect(control.center.dy, closeTo(search.center.dy, 1));
           }
@@ -153,18 +155,62 @@ void main() {
     },
   );
 
-  testWidgets('wide macOS keeps separate title and search rows', (
-    tester,
-  ) async {
-    _viewport(tester);
-    await _mount(tester, platform: TargetPlatform.macOS);
-    final title = tester.getRect(find.byKey(_title));
-    final saved = tester.getRect(find.byTooltip('已保存视图'));
-    final search = tester.getRect(find.byKey(_search));
-    expect(title.center.dy, closeTo(saved.center.dy, 1));
-    expect(title.bottom, lessThan(search.top));
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'macOS notes publish the filtered count beside the window title',
+    (tester) async {
+      _viewport(tester);
+      await _mount(tester, withLibraryShell: true);
+      final title = tester.getRect(
+        find.byKey(const ValueKey('library-window-title')),
+      );
+      final count = find.byKey(const ValueKey('library-window-count'));
+      final actions = tester.getRect(find.byKey(_actions));
+      final saved = tester.getRect(find.byTooltip('已保存视图'));
+      final search = tester.getRect(find.byKey(_search));
+      expect(find.byKey(_title), findsNothing);
+      expect(find.byKey(_count), findsNothing);
+      expect(find.text('笔记工作区'), findsOneWidget);
+      expect(find.text('已保存视图'), findsNothing);
+      expect(tester.widget<Text>(count).data, '6 则笔记');
+      expect(tester.getRect(count).left, greaterThan(title.right));
+      expect(title.bottom, lessThan(search.top));
+      expect(
+        search.top - tester.getRect(find.byKey(_header)).top,
+        lessThan(20),
+      );
+      expect(saved.center.dy, closeTo(search.center.dy, 1));
+      expect(actions.contains(saved.center), isTrue);
+      final savedViewControl = find.bySemanticsLabel('已保存视图');
+      expect(savedViewControl, findsOneWidget);
+      expect(
+        tester
+            .getSemantics(savedViewControl)
+            .getSemanticsData()
+            .hasAction(ui.SemanticsAction.tap),
+        isTrue,
+      );
+      tester.semantics.tap(find.semantics.byLabel('已保存视图'));
+      await tester.pumpAndSettle();
+      expect(find.text('保存当前筛选…').hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(_search), '雨后');
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(count).data, '2 则笔记');
+      expect(tester.widget<Text>(count).semanticsLabel, '筛选结果，共 2 则笔记');
+      await tester.tap(find.byTooltip('回收站'));
+      await tester.pumpAndSettle();
+      expect(count, findsNothing);
+      expect(tester.widget<Text>(find.byKey(_count)).data, '0 则笔记');
+      await tester.tap(find.byTooltip('返回笔记'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(count).data, '2 则笔记');
+      expect(tester.takeException(), isNull);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.macOS}),
+  );
 
   testWidgets('wide filter rail can be closed and reopened', (tester) async {
     _viewport(tester);
@@ -224,7 +270,7 @@ void main() {
 
     tester.view.physicalSize = const Size(900, 900);
     await tester.pumpAndSettle();
-    expect(find.text(viewName), findsOneWidget);
+    expect(find.text(viewName), findsNothing);
     expect(
       tester.widget<TextField>(find.byKey(_search)).controller!.text,
       '雨后',
@@ -234,11 +280,17 @@ void main() {
     await tester.pumpAndSettle();
     tester.view.physicalSize = const Size(480, 900);
     await tester.pumpAndSettle();
-    expect(find.text('已修改'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byTooltip('已保存视图'),
+        matching: find.byType(Badge),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('6 则笔记'), findsOneWidget);
     await tester.tap(find.byTooltip('已保存视图'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text(viewName).last);
+    await tester.tap(find.text(viewName));
     await tester.pumpAndSettle();
     expect(find.text('2 则笔记'), findsOneWidget);
 
@@ -332,7 +384,7 @@ Future<void> _mount(
   bool dark = false,
   double scale = 1,
   GlobalKey? repaint,
-  TargetPlatform platform = TargetPlatform.windows,
+  bool withLibraryShell = false,
 }) async {
   final entry = LibraryEntry(
     series: Series(id: const SeriesId('series'), title: '画面的余韵'),
@@ -363,10 +415,21 @@ Future<void> _mount(
         updatedAt: DateTime.utc(2026),
       ),
   ]);
+  if (withLibraryShell) {
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: MemoryLibraryCatalog([entry]),
+        annotationStore: notes,
+      ),
+    );
+    await tapLibraryDestination(tester, '笔记');
+    await tester.pumpAndSettle();
+    return;
+  }
   await tester.pumpWidget(
     MaterialApp(
       theme: (dark ? CNTheme.dark() : CNTheme.light()).copyWith(
-        platform: platform,
+        platform: TargetPlatform.windows,
       ),
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(

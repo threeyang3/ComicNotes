@@ -8,6 +8,7 @@ import 'package:comicnotes/features/library/library_home_feature.dart';
 import 'package:comicnotes/features/library/series_detail_screen.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
@@ -15,6 +16,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 LibraryEntry _entry(
   String seriesId,
@@ -50,6 +52,18 @@ LibraryEntry _entry(
           completed: completed,
         ),
 );
+
+class _CountingHomeCatalog extends SqliteLibraryCatalog {
+  _CountingHomeCatalog(super.database);
+
+  int browseReads = 0;
+
+  @override
+  List<LibraryEntry> get summaryEntries {
+    browseReads++;
+    return super.summaryEntries;
+  }
+}
 
 Widget _app(
   List<SeriesSummary> series, {
@@ -97,6 +111,46 @@ Widget _app(
 Finder _key(String value) => find.byKey(ValueKey(value));
 
 void main() {
+  testWidgets(
+    'home reuses committed library rows during resize and preference changes',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final catalog = _CountingHomeCatalog(sqlite3.openInMemory());
+      addTearDown(catalog.close);
+      final preferences = AppPreferencesStore();
+      addTearDown(preferences.dispose);
+      catalog.add(_entry('first', 'file-1'));
+      await tester.pumpWidget(
+        ComicNotesApp(catalog: catalog, appPreferences: preferences),
+      );
+      await tester.pumpAndSettle();
+      final firstReads = catalog.browseReads;
+      expect(firstReads, greaterThan(0));
+
+      for (var i = 0; i < 4; i++) {
+        tester.view.physicalSize = Size(1280.0 + i * 42, 900);
+        await tester.pumpAndSettle();
+      }
+      expect(catalog.browseReads, firstReads, reason: 'window resizing');
+      for (var i = 0; i < 4; i++) {
+        preferences.setSidebarCollapsed(i.isEven);
+        await tester.pumpAndSettle();
+      }
+      expect(catalog.browseReads, firstReads);
+
+      catalog.add(_entry('second', 'file-2'));
+      await tester.pumpAndSettle();
+      final home = tester.widget<LibraryHome>(find.byType(LibraryHome));
+      expect(home.series.map((item) => item.series.title), contains('second'));
+      expect(catalog.browseReads, firstReads + 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   const capture = bool.fromEnvironment('UI_CAPTURE');
   setUpAll(() async {
     if (capture) {

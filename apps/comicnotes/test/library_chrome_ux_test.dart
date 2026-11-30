@@ -1,3 +1,5 @@
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes/features/library/library_window_toolbar.dart';
 import 'package:comicnotes/features/library/library_macos_chrome.dart';
 import 'package:comicnotes/features/library/resizable_sidebar.dart';
@@ -12,6 +14,35 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets(
+    'macOS viewport changes lay out the existing library shell',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 780);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+      await tester.pumpAndSettle();
+
+      final library = find.byType(LibraryScreen);
+      final toolbar = find.byType(LibraryWindowToolbar);
+      final initialLibrary = tester.widget<LibraryScreen>(library);
+      final initialToolbar = tester.widget<LibraryWindowToolbar>(toolbar);
+      expect(tester.getSize(toolbar).width, 1200);
+
+      tester.view.physicalSize = const Size(1320, 860);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(toolbar).width, 1320);
+      expect(tester.widget<LibraryScreen>(library), same(initialLibrary));
+      expect(
+        tester.widget<LibraryWindowToolbar>(toolbar),
+        same(initialToolbar),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
   testWidgets(
     'macOS toolbar button uses a capsule and respects the group outline',
     (tester) async {

@@ -149,8 +149,13 @@ void main() {
       final manage = librarySectionManagement;
       final controls = [toggle, sort, filter, coverSize, cardFields, manage];
       final search = find.byKey(const ValueKey('media-search'));
+      final statuses = find.byKey(const ValueKey('media-category-group'));
       final all = find.byKey(const ValueKey('media-category-all'));
       final wanted = find.byKey(const ValueKey('media-category-wanted'));
+      final editable = find.descendant(
+        of: search,
+        matching: find.byType(EditableText),
+      );
       final seriesCard = find.byKey(
         ValueKey('media-poster-${_seriesId.value}'),
       );
@@ -188,6 +193,10 @@ void main() {
       }
       final horizontalOrder = controls.map((item) => tester.getCenter(item).dx);
       expect(horizontalOrder, orderedEquals(horizontalOrder.toList()..sort()));
+      final statusBounds = tester.getRect(statuses);
+      final searchBounds = tester.getRect(search);
+      expect(searchBounds.right, lessThan(statusBounds.left));
+      expect(statusBounds.center.dy, closeTo(searchBounds.center.dy, .1));
       await _tap(tester, sort);
       await _tap(tester, find.byKey(const ValueKey('media-sort-title')));
       await tester.enterText(search, _title);
@@ -234,9 +243,22 @@ void main() {
         );
       }
 
+      await tester.showKeyboard(search);
+      final searchFocus = tester.widget<EditableText>(editable).focusNode;
       tester.view.physicalSize = const Size(420, 720);
       await tester.pumpAndSettle();
       expect(toggle.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(search).bottom,
+        lessThan(tester.getRect(statuses).top),
+      );
+      expect(tester.getRect(statuses).left, tester.getRect(search).left);
+      expect(wanted.hitTestable(), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(editable).focusNode,
+        same(searchFocus),
+      );
+      expect(searchFocus.hasFocus, isTrue);
       final narrowControls = controlBounds();
       final narrowContent = contentBounds();
       await tester.tap(toggle);
