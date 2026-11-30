@@ -665,6 +665,11 @@ class LibraryWindowToolbar extends StatelessWidget
         ),
       );
     }
+    final nativeControlsWidth =
+        CNCompactWindowToolbar.available &&
+            !MacLibraryFullscreenScope.isFullscreen(context)
+        ? 65.0
+        : 0.0;
     Widget rightControls(Widget? inlineUnit) => Row(
       key: const ValueKey('library-window-actions'),
       mainAxisSize: MainAxisSize.min,
@@ -703,8 +708,7 @@ class LibraryWindowToolbar extends StatelessWidget
         height: 36,
         child: LayoutBuilder(
           builder: (context, bounds) {
-            final available =
-                bounds.maxWidth - (CNCompactWindowToolbar.available ? 65 : 0);
+            final available = bounds.maxWidth - nativeControlsWidth;
             // Keep the switch outside the scroller when the actions can clip.
             final pinUnit = unitAction != null && available < 540;
             final leadingReserve = search != null
@@ -714,10 +718,10 @@ class LibraryWindowToolbar extends StatelessWidget
                 : 144.0;
             return Row(
               children: [
-                if (CNCompactWindowToolbar.available)
-                  const SizedBox(
-                    key: ValueKey('library-native-window-controls-space'),
-                    width: 65,
+                if (nativeControlsWidth > 0)
+                  SizedBox(
+                    key: const ValueKey('library-native-window-controls-space'),
+                    width: nativeControlsWidth,
                   ),
                 leadingControls,
                 const SizedBox(width: 12),

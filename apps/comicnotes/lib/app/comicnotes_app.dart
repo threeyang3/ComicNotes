@@ -19,6 +19,7 @@ import 'dart:async';
 import 'package:path/path.dart' as p;
 
 import '../features/library/adaptive_library_navigation.dart';
+import '../features/library/library_macos_chrome.dart';
 import '../features/library/library_screen.dart';
 import '../features/library/windows_library_window_chrome.dart';
 import '../features/accounts/account_model.dart';
@@ -143,6 +144,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   TranslationSettingsStore _readTranslationSettings() => _translationSettings;
 
   final _nativeAppearance = const NativeAppearance();
+  final _macLibraryWindowLayout =
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS
+      ? MacLibraryWindowLayout()
+      : null;
   late final _windowsLibraryChrome =
       !kIsWeb && defaultTargetPlatform == TargetPlatform.windows
       ? WindowsLibraryWindowChrome()
@@ -308,6 +313,7 @@ class _ComicNotesAppState extends State<ComicNotesApp>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _windowsLibraryChrome?.dispose();
+    _macLibraryWindowLayout?.dispose();
     if (_usesNativePrivacyWindow) {
       _privacyWindow.setMethodCallHandler(null);
     }
@@ -420,7 +426,20 @@ class _ComicNotesAppState extends State<ComicNotesApp>
           );
           final workspace = CNWindowGlassScope(
             enabled: _windowMaterialActive,
-            child: navigation,
+            child: switch (_macLibraryWindowLayout) {
+              final layout? => ValueListenableBuilder(
+                valueListenable: layout,
+                child: navigation,
+                builder: (context, state, child) => MacLibraryFullscreenScope(
+                  fullscreen: state.fullscreen,
+                  child: Padding(
+                    padding: EdgeInsets.only(top: state.topInset),
+                    child: child,
+                  ),
+                ),
+              ),
+              null => navigation,
+            },
           );
           final overlayStyle = widget.androidTablet
               ? Theme.of(context).appBarTheme.systemOverlayStyle

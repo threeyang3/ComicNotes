@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../settings/app_preferences.dart' show ShelfGlyph;
 import 'edition_tags.dart';
 import 'library_context_menu.dart';
+import 'library_macos_chrome.dart';
 import 'volume_display_name.dart';
 
 enum LibraryShelfAction { rename, changeIcon, moveUp, moveDown, delete }
@@ -308,7 +309,7 @@ class _ShelfBatchScreenState extends State<ShelfBatchScreen> {
     final title = widget.selectionFixed ? '管理所选漫画' : '批量管理漫画';
     return Scaffold(
       appBar: CNCompactWindowToolbar.usesCompactLayout(context)
-          ? CNCompactWindowToolbar(
+          ? LibraryCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: Text(
                 title,

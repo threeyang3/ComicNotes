@@ -9,6 +9,7 @@ import '../discovery/series_metadata_panel.dart' show SeriesCredits;
 import '../settings/app_preferences.dart';
 import 'library_context_menu.dart';
 import 'library_file_locations.dart';
+import 'library_macos_chrome.dart';
 import 'series_cinematic_hero.dart';
 import 'series_cover.dart';
 import 'series_detail_header.dart';
@@ -121,7 +122,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: CNWindowGlassScope.color(context, palette.canvas),
       appBar: CNCompactWindowToolbar.usesCompactLayout(context) && !touch
-          ? CNCompactWindowToolbar(
+          ? LibraryCompactWindowToolbar(
               title: title,
               onBack: () => Navigator.of(context).pop(),
               glassActions: false,

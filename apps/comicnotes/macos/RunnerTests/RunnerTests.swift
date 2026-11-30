@@ -20,6 +20,87 @@ class RunnerTests: XCTestCase {
   }
 
   @MainActor
+  func testLibraryFullscreenDetachesToolbarAndRestoresItWhenWindowed() {
+    let window = MainFlutterWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    let toolbar = NSToolbar(identifier: "TestLibraryToolbar")
+    window.toolbar = toolbar
+    window.toolbarStyle = .unified
+    let enter = Notification(name: NSWindow.willEnterFullScreenNotification, object: window)
+    let entered = Notification(name: NSWindow.didEnterFullScreenNotification, object: window)
+    let exited = Notification(name: NSWindow.didExitFullScreenNotification, object: window)
+    let options: NSApplication.PresentationOptions = [.fullScreen, .autoHideDock, .autoHideMenuBar]
+    XCTAssertEqual(window.window(window, willUseFullScreenPresentationOptions: options.union(.autoHideToolbar)), options)
+
+    window.windowWillEnterFullScreen(enter)
+    XCTAssertNil(window.toolbar)
+    XCTAssertFalse(window.libraryWindowLayout.fullscreen)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    window.windowDidFailToEnterFullScreen(window)
+    XCTAssertTrue(window.toolbar === toolbar)
+    XCTAssertTrue(toolbar.isVisible)
+    XCTAssertFalse(window.libraryWindowLayout.fullscreen)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+
+    window.windowWillEnterFullScreen(enter)
+    window.windowDidEnterFullScreen(entered)
+    XCTAssertTrue(window.libraryWindowLayout.fullscreen)
+    XCTAssertNil(window.toolbar)
+    window.windowDidFailToExitFullScreen(window)
+    XCTAssertTrue(window.libraryWindowLayout.fullscreen)
+    XCTAssertNil(window.toolbar)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+    window.windowDidExitFullScreen(exited)
+    XCTAssertFalse(window.libraryWindowLayout.fullscreen)
+    XCTAssertTrue(window.toolbar === toolbar)
+    XCTAssertTrue(toolbar.isVisible)
+    XCTAssertEqual(window.toolbarStyle, .unified)
+    XCTAssertTrue(window.styleMask.contains(.fullSizeContentView))
+  }
+
+  @MainActor
+  func testLibraryFullscreenTopInsetFollowsNativeTitlebarReveal() {
+    let window = LibraryFullscreenTestWindow(
+      contentRect: NSRect(x: 50, y: 50, width: 400, height: 300),
+      styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false
+    )
+    let contentView = window.contentView!
+    let contentFrame = window.convertToScreen(contentView.convert(contentView.bounds, to: nil))
+    let titlebar = NSWindow(
+      contentRect: NSRect(x: contentFrame.minX, y: contentFrame.maxY - 32, width: 400, height: 32),
+      styleMask: .borderless, backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    titlebar.isReleasedWhenClosed = false
+    defer { titlebar.close(); window.close() }
+    let button = NSButton()
+    titlebar.contentView?.addSubview(button)
+    window.fullscreenCloseButton = button
+    titlebar.alphaValue = 0
+
+    window.windowDidEnterFullScreen(Notification(name: NSWindow.didEnterFullScreenNotification, object: window))
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 0)
+    titlebar.alphaValue = 0.25
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 32)
+    titlebar.setFrameOrigin(NSPoint(x: contentFrame.minX, y: contentFrame.maxY - 20))
+    NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: titlebar)
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 20)
+    titlebar.alphaValue = 0
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 0)
+
+    titlebar.alphaValue = 1
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 20)
+    window.windowDidExitFullScreen(Notification(name: NSWindow.didExitFullScreenNotification, object: window))
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 0)
+    titlebar.alphaValue = 0.25
+    XCTAssertEqual(window.libraryWindowLayout.topInset, 0)
+  }
+
+  @MainActor
   func testNativeServiceSearchReturnsToTheSameResultsAfterConfiguration() throws {
     let messenger = SettingsTestMessenger()
     let channel = FlutterMethodChannel(name: "comicnotes/settings", binaryMessenger: messenger)
@@ -234,6 +315,15 @@ class RunnerTests: XCTestCase {
   }
 }
 
+
+private final class LibraryFullscreenTestWindow: MainFlutterWindow {
+  weak var fullscreenCloseButton: NSButton?
+
+  override func standardWindowButton(_ button: NSWindow.ButtonType) -> NSButton? {
+    if button == .closeButton, let fullscreenCloseButton { return fullscreenCloseButton }
+    return super.standardWindowButton(button)
+  }
+}
 
 private final class SettingsTestMessenger: NSObject, FlutterBinaryMessenger {
   var lastAction: String?

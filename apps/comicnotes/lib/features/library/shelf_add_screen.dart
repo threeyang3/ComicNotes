@@ -7,6 +7,7 @@ import 'publication_status.dart';
 import 'author_filter.dart';
 import 'author_filter_button.dart';
 import 'edition_tags.dart';
+import 'library_macos_chrome.dart';
 import 'publication_section.dart';
 import 'shelf_filter.dart';
 import 'volume_display_name.dart';
@@ -188,7 +189,7 @@ class _ShelfAddScreenState extends State<ShelfAddScreen> {
     final title = '添加到「${widget.shelf.title}」';
     return Scaffold(
       appBar: CNCompactWindowToolbar.usesCompactLayout(context)
-          ? CNCompactWindowToolbar(
+          ? LibraryCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: Text(title),
               actions: const [],

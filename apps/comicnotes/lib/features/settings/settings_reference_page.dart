@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
 
+import '../library/library_macos_chrome.dart';
+
 double settingsHorizontalInset(double width) =>
     width < 560 ? CNSpace.sm : CNSpace.xl;
 
@@ -59,7 +61,7 @@ class SettingsReferencePage extends StatelessWidget {
       appBar:
           CNTheme.usesDesktopControls(context) &&
               CNCompactWindowToolbar.usesCompactLayout(context)
-          ? CNCompactWindowToolbar(
+          ? LibraryCompactWindowToolbar(
               onBack: () => Navigator.maybePop(context),
               title: label,
               actions: const [],
