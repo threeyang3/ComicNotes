@@ -10,6 +10,24 @@ Future<void> flush() => Future<void>.delayed(Duration.zero);
 
 void main() {
   test(
+    'a late listener still receives a page error after closing the reader',
+    () async {
+      final pending = Completer<Uint8List>();
+      final cache = ReaderPageCache(
+        pageCount: 1,
+        readPage: (_) => pending.future,
+      );
+      final request = cache.request(0);
+      cache.dispose();
+      final error = StateError('document closed');
+      pending.completeError(error);
+      await flush();
+      await expectLater(request.future, throwsA(same(error)));
+      request.dispose();
+    },
+  );
+
+  test(
     'the last consumer cancels a ZIP read, and a new consumer can retry',
     () async {
       final tokens = <CancellationToken>[];

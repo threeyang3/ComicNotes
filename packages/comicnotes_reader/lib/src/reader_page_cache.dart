@@ -137,8 +137,6 @@ class ReaderPageCache {
 
   void _dropUnused(_PageRead read) {
     if (read.hasDemand || read.result.isCompleted) return;
-    // A disposed FutureBuilder need not attach an error handler again.
-    read.result.future.ignore();
     if (read.started && read.cancellation == null) return;
     if (identical(_pending[read.page], read)) _pending.remove(read.page);
     if (read.started) {
@@ -213,9 +211,6 @@ class ReaderPageCache {
           request = _PageRead(page, _generation)..speculative = true;
           _pending[page] = request;
           _speculation = request;
-          // Speculation has no external consumer. Its failure must still be
-          // observed; a later foreground request can independently retry it.
-          unawaited(request.result.future.then<void>((_) {}, onError: (_) {}));
           break;
         }
       }
@@ -339,10 +334,6 @@ class ReaderPageCache {
     _focusRequests = [];
     for (final request in _pending.values.toList()) {
       if (!request.started) {
-        // A page can disappear before its FutureBuilder attaches. Disposal is
-        // still observable by callers, but must not create an unhandled error
-        // for a request whose view has already gone away.
-        request.result.future.ignore();
         request.result.completeError(StateError('Reader cache is closed'));
       } else {
         request.speculative = false;
@@ -361,7 +352,11 @@ class ReaderPageCache {
 }
 
 class _PageRead {
-  _PageRead(this.page, this.generation);
+  _PageRead(this.page, this.generation) {
+    // A shared read can fail before the viewport subscribes or after it leaves.
+    // Keep the original future (and its error) available to every consumer.
+    result.future.ignore();
+  }
 
   final int page;
   final result = Completer<Uint8List>();
