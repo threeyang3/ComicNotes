@@ -96,6 +96,13 @@ jobs:
         with:
           flutter-version: '3.44.9'
           cache: true
+      - name: Install the Chinese font for layout tests
+        if: runner.environment == 'github-hosted'
+        run: |
+          if [[ ! -r /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fi
       - run: bash tools/check_comicnotes.sh
   macos:
     needs: scope
