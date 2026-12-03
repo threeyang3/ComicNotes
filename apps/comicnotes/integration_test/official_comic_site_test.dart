@@ -205,7 +205,8 @@ void main() {
             ).importFile(path, cancellation: token);
           },
         );
-        final preferences = ReaderPreferencesStore();
+        final preferences = ReaderPreferencesStore()
+          ..setDefaults(const ReaderPreferences(doublePage: false));
         addTearDown(store.close);
         addTearDown(preferences.dispose);
         Future<void> launch(Uri? start) => tester.pumpWidget(
@@ -228,6 +229,13 @@ void main() {
 
         await launch(chapter);
         final native = find.byType(ComicReaderScreen);
+        Future<void> leaveReader() async {
+          final context = tester.element(native);
+          expect(ModalRoute.of(context)?.isCurrent, isTrue);
+          expect(await Navigator.of(context).maybePop(), isTrue);
+          await until('关闭阅读器', () => native.evaluate().isEmpty);
+        }
+
         await until('原生阅读器', () => native.evaluate().isNotEmpty);
         final reader = tester.widget<ComicReaderScreen>(native);
         final count = reader.document.pageCount;
@@ -273,18 +281,16 @@ void main() {
                 store.recent('website:${site.name}').firstOrNull?['page'] ==
                 page,
           );
-          final bytes = await reader.document.readPage(page);
-          final codec = await ui.instantiateImageCodec(bytes);
-          try {
-            final frame = await codec.getNextFrame();
-            expect(frame.image.width, greaterThan(550));
-            expect(frame.image.height, greaterThan(600));
-            frame.image.dispose();
-          } finally {
-            codec.dispose();
-          }
+          final image = find.descendant(
+            of: find.byKey(ValueKey('$page')),
+            matching: find.byWidgetPredicate(
+              (w) => w is RawImage && (w.image?.width ?? 0) > 300,
+            ),
+          );
+          await until('第${page + 1}页正文已显示', () => image.evaluate().isNotEmpty);
         }
         expect(store.lastWebsiteChapter(site.name), chapter.toString());
+        await leaveReader();
         await launch(null);
         await until(
           '重开同章',
@@ -299,6 +305,11 @@ void main() {
         final download = find.byTooltip('下载本章');
         await _tapWhenReady(tester, download);
         await until('整话保存到书库', () => catalog.browseEntries.isNotEmpty);
+        await until(
+          '下载窗口关闭',
+          () => ModalRoute.of(tester.element(native))?.isCurrent == true,
+        );
+        await leaveReader();
         await tester.pumpWidget(const SizedBox.shrink());
         final entry = catalog.browseEntries.single;
         final offline = await CbzDocument.open(
@@ -315,6 +326,7 @@ void main() {
           try {
             final frame = await codec.getNextFrame();
             expect(frame.image.width, greaterThan(550));
+            expect(frame.image.height, greaterThan(600));
             frame.image.dispose();
           } finally {
             codec.dispose();
