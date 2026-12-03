@@ -1,0 +1,33 @@
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:flutter/material.dart';
+
+import '../library/library_macos_chrome.dart';
+
+PreferredSizeWidget webComicBar(
+  BuildContext context,
+  String title, [
+  List<Widget> actions = const [],
+]) {
+  final label = Text(title, maxLines: 1, overflow: TextOverflow.ellipsis);
+  return CNCompactWindowToolbar.usesCompactLayout(context) &&
+          Navigator.canPop(context)
+      ? LibraryCompactWindowToolbar(
+          title: label,
+          onBack: () => Navigator.maybePop(context),
+          actions: [
+            if (actions.isNotEmpty)
+              IconButtonTheme(
+                data: IconButtonThemeData(
+                  style: CNCompactWindowToolbar.buttonStyle(
+                    context,
+                  ).copyWith(iconSize: const WidgetStatePropertyAll(18)),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: actions),
+              ),
+          ],
+        )
+      : AppBar(title: label, actions: actions);
+}
+
+String webComicError(Object error) =>
+    error is FormatException ? error.message : '书源未能完成请求，请检查网络或更新书源后重试。';

@@ -56,6 +56,8 @@ dependencies:
   sqlite3_flutter_libs: ^0.5.42
   mailer: ^7.2.0
   archive: ^4.2.0
+  flutter_qjs_next: ^1.5.2
+  flutter_inappwebview: ^6.1.5
 
 dev_dependencies:
   integration_test:
@@ -69,6 +71,11 @@ flutter:
     enable-swift-package-manager: false
   uses-material-design: true
   assets:
+    - assets/web_comics/venera_host.js
+    - assets/web_comics/comic_essay.js
+    - assets/web_comics/twi4.js
+    - assets/web_comics/website_home.js
+    - assets/web_comics/website_browse.js
     - assets/reader/WAIFU2X-NOTICE.txt
     - assets/cloud_providers/README.md
     - assets/series_links/README.md

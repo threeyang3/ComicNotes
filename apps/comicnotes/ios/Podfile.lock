@@ -7,8 +7,18 @@ PODS:
   - file_selector_ios (0.0.1):
     - Flutter
   - Flutter (1.0.0)
+  - flutter_inappwebview_ios (0.0.1):
+    - Flutter
+    - flutter_inappwebview_ios/Core (= 0.0.1)
+    - OrderedSet (~> 6.0.3)
+  - flutter_inappwebview_ios/Core (0.0.1):
+    - Flutter
+    - OrderedSet (~> 6.0.3)
+  - flutter_qjs_next (1.5.2):
+    - Flutter
   - integration_test (0.0.1):
     - Flutter
+  - OrderedSet (6.0.3)
   - sqlite3 (3.52.0):
     - sqlite3/common (= 3.52.0)
   - sqlite3/common (3.52.0)
@@ -40,11 +50,14 @@ DEPENDENCIES:
   - comicnotes_ipad (from `.symlinks/plugins/comicnotes_ipad/ios`)
   - file_selector_ios (from `.symlinks/plugins/file_selector_ios/ios`)
   - Flutter (from `Flutter`)
+  - flutter_inappwebview_ios (from `.symlinks/plugins/flutter_inappwebview_ios/ios`)
+  - flutter_qjs_next (from `.symlinks/plugins/flutter_qjs_next/ios`)
   - integration_test (from `.symlinks/plugins/integration_test/ios`)
   - sqlite3_flutter_libs (from `.symlinks/plugins/sqlite3_flutter_libs/darwin`)
 
 SPEC REPOS:
   trunk:
+    - OrderedSet
     - sqlite3
 
 EXTERNAL SOURCES:
@@ -56,6 +69,10 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/file_selector_ios/ios"
   Flutter:
     :path: Flutter
+  flutter_inappwebview_ios:
+    :path: ".symlinks/plugins/flutter_inappwebview_ios/ios"
+  flutter_qjs_next:
+    :path: ".symlinks/plugins/flutter_qjs_next/ios"
   integration_test:
     :path: ".symlinks/plugins/integration_test/ios"
   sqlite3_flutter_libs:
@@ -66,7 +83,10 @@ SPEC CHECKSUMS:
   comicnotes_ipad: e2ea4cabd45df116082e08a40fa9bd61af84bdca
   file_selector_ios: ec57ec07954363dd730b642e765e58f199bb621a
   Flutter: cabc95a1d2626b1b06e7179b784ebcf0c0cde467
+  flutter_inappwebview_ios: b89ba3482b96fb25e00c967aae065701b66e9b99
+  flutter_qjs_next: a88a873636c4055de1fd0f5d533982bdfd0d8716
   integration_test: 4a889634ef21a45d28d50d622cf412dc6d9f586e
+  OrderedSet: e539b66b644ff081c73a262d24ad552a69be3a94
   sqlite3: a51c07cf16e023d6c48abd5e5791a61a47354921
   sqlite3_flutter_libs: b3e120efe9a82017e5552a620f696589ed4f62ab
 

@@ -31,8 +31,11 @@ class LocalImportSeries {
     };
   }
 
-  void remember(Series series) {
-    final metadata = seriesMetadata?.call(series.id);
+  void remember(
+    Series series, {
+    SeriesMetadata? Function(SeriesId)? metadataFor,
+  }) {
+    final metadata = (metadataFor ?? seriesMetadata)?.call(series.id);
     final names = {
       series.title,
       ?series.originalTitle,

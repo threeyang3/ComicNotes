@@ -266,12 +266,16 @@ class LocalComicImporter {
     this.replicaStore,
     this.originalFiles = const IPadOriginalFiles(),
     this.temporarySources = false,
+    this.freshDownload = false,
+    this.batchSeriesMetadata,
     SeriesMetadata? Function(SeriesId)? seriesMetadata,
     Future<List<SeriesMetadata>> Function(String)? lookupSeriesMetadata,
-  }) : _series = LocalImportSeries(
+  }) : assert(!freshDownload || temporarySources),
+       _series = LocalImportSeries(
          seriesMetadata: seriesMetadata,
          lookupSeriesMetadata: lookupSeriesMetadata,
        ) {
+    if (freshDownload && catalog is SqliteLibraryCatalog) return;
     final seenSeries = <SeriesId>{};
     for (final entry in catalog.browseEntries) {
       for (final path in entry.originLocations) {
@@ -320,6 +324,11 @@ class LocalComicImporter {
   final DocumentReplicaStore? replicaStore;
   final IPadOriginalFiles originalFiles;
   final bool temporarySources;
+
+  /// Website archives have a unique staging path and no prior path claims.
+  final bool freshDownload;
+  final Map<SeriesId, SeriesMetadata> Function(Iterable<SeriesId>)?
+  batchSeriesMetadata;
   final knownPaths = <String, DocumentId>{};
   final importedOrigins = <String, String>{};
   final LocalImportSeries _series;
@@ -607,7 +616,10 @@ class LocalComicImporter {
     CancellationToken? cancellation, {
     bool requireUnique = false,
   }) async {
-    final candidates = _content[identity];
+    final db = catalog;
+    final candidates = freshDownload && db is SqliteLibraryCatalog
+        ? db.documentsWithContent(identity.$1, identity.$2, identity.$3)
+        : _content[identity];
     if (candidates == null) return null;
     final comparison = _LocalArchiveComparison(
       incoming: importedPath,
@@ -798,6 +810,16 @@ class LocalComicImporter {
             );
           }
           return LocalComicImportResult(existing, existing: true);
+        }
+      }
+      if (catalog case final SqliteLibraryCatalog database when freshDownload) {
+        final series = database.importableSeries();
+        final metadata = batchSeriesMetadata?.call(series.map((s) => s.id));
+        for (final item in series) {
+          _series.remember(
+            item,
+            metadataFor: metadata == null ? null : (id) => metadata[id],
+          );
         }
       }
       final fileName = p.basename(origin);

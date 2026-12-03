@@ -78,6 +78,43 @@ void main() {
   });
 
   testWidgets(
+    'home sidebar opens online comics with all built-in website entries',
+    (tester) async {
+      _view(tester);
+      await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+      await tester.pumpAndSettle();
+      await tapLibrarySidebar(tester, '在线漫画');
+      await tester.pumpAndSettle();
+      expect(find.text('拷贝漫画'), findsOneWidget);
+      expect(find.text('包子漫画'), findsOneWidget);
+      expect(find.text('コミックエッセイ劇場'), findsOneWidget);
+      expect(find.text('ツイ４（星海社）'), findsOneWidget);
+      expect(find.text('MangaDex'), findsOneWidget);
+      expect(find.text('导入书源'), findsOneWidget);
+      await tester.tap(find.byTooltip('打开作品链接'));
+      await tester.pumpAndSettle();
+      final open = find.widgetWithText(FilledButton, '打开');
+      await tester.enterText(
+        find.byType(TextField),
+        'https://www.baozimh.com.example.org/comic/other',
+      );
+      await tester.pump();
+      expect(tester.widget<FilledButton>(open).onPressed, isNull);
+      await tester.enterText(
+        find.byType(TextField),
+        'https://www.baozimh.com/comic/yuanzun-weitianchuanmei_q3py2w',
+      );
+      await tester.pump();
+      expect(tester.widget<FilledButton>(open).onPressed, isNotNull);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('拷贝漫画'), findsNothing);
+    },
+  );
+
+  testWidgets(
     'window import menu offers every route without a duplicate library action',
     (tester) async {
       _view(tester);

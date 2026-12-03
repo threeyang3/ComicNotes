@@ -86,6 +86,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onAdd,
     this.onSources,
     this.onOnlineCatalogs,
+    this.onWebComics,
     this.onCloseSearch,
     this.search,
     required this.actions,
@@ -94,7 +95,7 @@ class PhoneLibraryTools extends StatelessWidget {
 
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
   final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
-  final VoidCallback? onOnlineCatalogs;
+  final VoidCallback? onOnlineCatalogs, onWebComics;
   final VoidCallback? onAdd;
   final Widget? search;
   final List<Widget> actions;
@@ -182,6 +183,7 @@ class PhoneLibraryTools extends StatelessWidget {
                 onAdd: onAdd,
                 onSources: onSources,
                 onOnlineCatalogs: onOnlineCatalogs,
+                onWebComics: onWebComics,
                 style: style,
                 iconSize: 23,
                 icon: CNSystemSymbol(
@@ -210,6 +212,7 @@ class LibraryPageTools extends StatelessWidget {
     required this.onAdd,
     required this.onSources,
     this.onOnlineCatalogs,
+    this.onWebComics,
     required this.onSearch,
     required this.actions,
     this.onReceiveFromComputer,
@@ -221,7 +224,7 @@ class LibraryPageTools extends StatelessWidget {
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources, onReceiveFromComputer, onSearch, onOpenLocal;
-  final VoidCallback? onOnlineCatalogs;
+  final VoidCallback? onOnlineCatalogs, onWebComics;
   final List<Widget> actions;
   final Widget? search;
   final LibraryToolbarDestinations? destinations;
@@ -268,6 +271,7 @@ class LibraryPageTools extends StatelessWidget {
         onAdd: onAdd,
         onSources: onSources,
         onOnlineCatalogs: onOnlineCatalogs,
+        onWebComics: onWebComics,
         onReceiveFromComputer: onReceiveFromComputer,
         style: style,
         iconSize: 22,
@@ -422,6 +426,7 @@ Widget _importMenu({
   VoidCallback? onAdd,
   required VoidCallback? onSources,
   VoidCallback? onOnlineCatalogs,
+  VoidCallback? onWebComics,
   VoidCallback? onReceiveFromComputer,
   required ButtonStyle style,
   required double iconSize,
@@ -449,6 +454,8 @@ Widget _importMenu({
         onAdd?.call();
       case 'cloud':
         onSources?.call();
+      case 'webComics':
+        onWebComics?.call();
       case 'opds':
         onOnlineCatalogs?.call();
     }
@@ -463,6 +470,8 @@ Widget _importMenu({
       const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
     if (onSources != null)
       const PopupMenuItem(value: 'cloud', child: Text('浏览网盘漫画…')),
+    if (onWebComics != null)
+      const PopupMenuItem(value: 'webComics', child: Text('漫画网站…')),
     if (onOnlineCatalogs != null)
       const PopupMenuItem(value: 'opds', child: Text('在线书库（OPDS）…')),
     if (onAdd != null) ...[
@@ -519,6 +528,7 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onAdd,
     required this.onSources,
     this.onOnlineCatalogs,
+    this.onWebComics,
     this.onSearch,
     this.search,
     this.unitAction,
@@ -536,7 +546,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
   final VoidCallback? onSources, onOpenLocal;
-  final VoidCallback? onOnlineCatalogs;
+  final VoidCallback? onOnlineCatalogs, onWebComics;
   final VoidCallback? onSearch;
   final Widget? search, actions, trailing;
   final LibraryUnitButton? unitAction;
@@ -637,6 +647,7 @@ class LibraryWindowToolbar extends StatelessWidget
       onAdd: onAdd,
       onSources: onSources,
       onOnlineCatalogs: onOnlineCatalogs,
+      onWebComics: onWebComics,
       style: style,
       iconSize: 19,
       position: mac ? PopupMenuPosition.under : null,

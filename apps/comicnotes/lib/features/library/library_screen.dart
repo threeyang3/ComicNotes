@@ -30,6 +30,8 @@ import '../translation/translation_settings_scope.dart';
 import '../translation/vocabulary_source.dart';
 import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
+import '../web_comics/web_comic_screen.dart';
+import '../web_comics/web_comic_store.dart';
 import '../catalogs/online_catalog_dialogs.dart';
 import '../catalogs/online_catalog_connections_dialog.dart';
 import '../covers/cover_crop.dart';
@@ -1384,6 +1386,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool management = false,
   }) async {
     _cancelStartupRestore();
+    if (value == '在线漫画') {
+      AdaptiveLibraryNavigation.maybeOf(context)?.controller.close();
+      await _openWebComics();
+      return;
+    }
     if (value == _privateSpaceSection && _filter == _privateSpaceSection) {
       return;
     }
@@ -1920,6 +1927,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onAdd: widget.androidPhone ? addPublication : null,
             onSources: openSources,
             onOnlineCatalogs: openOnlineCatalogs,
+            onWebComics: _openWebComics,
           )
         : touch
         ? (actions) => LibraryPageTools(
@@ -1937,6 +1945,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onAdd: addPublication,
             onSources: openSources,
             onOnlineCatalogs: openOnlineCatalogs,
+            onWebComics: _openWebComics,
             onSearch: showsMedia ? null : _openSearch,
             search: search,
             actions: [if (_sectionManagement) ?managementAction, ...actions],
@@ -2393,6 +2402,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   onAdd: addPublication,
                   onSources: openSources,
                   onOnlineCatalogs: openOnlineCatalogs,
+                  onWebComics: _openWebComics,
                   onSearch: windowsChrome || (!showsMedia && search == null)
                       ? _openSearch
                       : null,
@@ -4792,6 +4802,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LocalComicImporter _localImporter({
     bool temporarySources = false,
     bool identifyOnline = false,
+    bool freshDownload = false,
   }) {
     final discovery = widget.sources?.discovery;
     return LocalComicImporter(
@@ -4808,6 +4819,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
       listDirectory: _localFiles.listDirectory,
       onMetadata: _bookMetadata.remember,
       temporarySources: temporarySources,
+      freshDownload: freshDownload,
+      batchSeriesMetadata: discovery == null || !freshDownload
+          ? null
+          : (ids) => discovery.store
+                .metadataForSeries(ids.map((id) => id.value))
+                .map(
+                  (id, data) => MapEntry(SeriesId(id), SeriesMetadata(data)),
+                ),
       seriesMetadata: discovery == null
           ? null
           : (id) {
@@ -5492,6 +5511,37 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
     finishDownloadEnqueue(context, queue, results, failure: failure);
     return false;
+  }
+
+  Future<void> _openWebComics() async {
+    final directory = widget.documentsDirectory;
+    final store = WebComicStore(
+      directory == null
+          ? null
+          : p.join(p.dirname(directory), 'web-comics.sqlite'),
+      importDownload: directory == null
+          ? null
+          : (path, token) async {
+              await _localImporter(
+                temporarySources: true,
+                freshDownload: true,
+              ).importFile(path, cancellation: token);
+              _refreshStorage();
+            },
+    );
+    try {
+      final route = MaterialPageRoute<void>(
+        builder: (_) => WebComicScreen(
+          store: store,
+          preferences: _readerPreferences,
+          appPreferences: _appPreferences.value,
+        ),
+      );
+      await Navigator.push(context, route);
+      await route.completed;
+    } finally {
+      store.close();
+    }
   }
 
   Future<void> _openOnlineCatalogs() async {
