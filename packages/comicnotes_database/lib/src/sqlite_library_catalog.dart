@@ -292,6 +292,29 @@ class SqliteLibraryCatalog
   @override
   List<LibraryEntry> get summaryEntries => _readEntries(loadPages: false);
 
+  List<DocumentId> documentsWithContent(
+    DocumentFormat format,
+    String fingerprint,
+    int pages,
+  ) => _database
+      .select(
+        'SELECT id FROM documents WHERE format=? AND fingerprint=? AND page_count=?',
+        [format.name, fingerprint, pages],
+      )
+      .map((row) => DocumentId(row['id'] as String))
+      .toList();
+
+  /// Names eligible for the same series matching as browseEntries, without
+  /// materializing every publication, replica, edition and import location.
+  List<Series> importableSeries() => _database
+      .select('''
+    SELECT s.* FROM series s WHERE EXISTS (
+      SELECT 1 FROM publications p JOIN publication_documents pd ON pd.publication_id=p.id
+      WHERE p.series_id=s.id)
+  ''')
+      .map(_seriesFromRow)
+      .toList();
+
   @override
   LibraryEntry? summaryForDocument(DocumentId id) =>
       _readEntries(

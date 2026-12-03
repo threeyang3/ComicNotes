@@ -1,3 +1,4 @@
+import 'dart:ui' show Size;
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -162,6 +163,23 @@ class ReaderPreferencesStore extends ChangeNotifier {
   // The serialized stock defaults identify older files with no user override.
   static const _stockDefaults = ReaderPreferences();
   final ReaderPreferences _deviceDefaults;
+  bool get defaultSplitWide => _deviceDefaults.splitWide;
+
+  static ReaderPreferences automaticComicLayout(
+    Size viewport, {
+    required bool phone,
+    required bool manga,
+  }) {
+    final base = ReaderPreferences(
+      doublePage:
+          !phone &&
+          viewport.width >= 900 &&
+          viewport.width >= viewport.height * 1.45,
+      splitWide: phone,
+    );
+    return manga ? ReaderPreset.manga.apply(base) : base;
+  }
+
   ReaderPreferences? _defaults;
   final _series = <String, ReaderPreferences>{};
   ReaderAnnotationDisplay _defaultAnnotationDisplay =

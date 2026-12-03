@@ -952,14 +952,11 @@ class ReaderLauncher {
         fileEdition(entry) == '日版' ||
         _kana.hasMatch(entry.series.originalTitle ?? '') ||
         _kana.hasMatch(entry.series.title);
-    final base = ReaderPreferences(
-      doublePage:
-          !iPhone &&
-          viewport.width >= 900 &&
-          viewport.width >= viewport.height * 1.45,
-      splitWide: iPhone,
+    final automatic = ReaderPreferencesStore.automaticComicLayout(
+      viewport,
+      phone: iPhone,
+      manga: manga,
     );
-    final automatic = manga ? ReaderPreset.manga.apply(base) : base;
     return preferences?.forSeries(
           entry.series.id.value,
           automatic: automatic,

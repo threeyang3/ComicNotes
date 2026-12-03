@@ -5,6 +5,8 @@
 list(APPEND FLUTTER_PLUGIN_LIST
   comicnotes_editorial_native
   file_selector_windows
+  flutter_inappwebview_windows
+  flutter_qjs_next
   sqlite3_flutter_libs
 )
 

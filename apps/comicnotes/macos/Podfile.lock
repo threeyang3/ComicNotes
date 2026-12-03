@@ -4,7 +4,13 @@ PODS:
     - FlutterMacOS
   - file_selector_macos (0.0.1):
     - FlutterMacOS
+  - flutter_inappwebview_macos (0.0.1):
+    - FlutterMacOS
+    - OrderedSet (~> 6.0.3)
+  - flutter_qjs_next (1.5.2):
+    - FlutterMacOS
   - FlutterMacOS (1.0.0)
+  - OrderedSet (6.0.3)
   - sqlite3 (3.52.0):
     - sqlite3/common (= 3.52.0)
   - sqlite3/common (3.52.0)
@@ -34,11 +40,14 @@ PODS:
 DEPENDENCIES:
   - comicnotes_editorial_native (from `Flutter/ephemeral/.symlinks/plugins/comicnotes_editorial_native/darwin`)
   - file_selector_macos (from `Flutter/ephemeral/.symlinks/plugins/file_selector_macos/macos`)
+  - flutter_inappwebview_macos (from `Flutter/ephemeral/.symlinks/plugins/flutter_inappwebview_macos/macos`)
+  - flutter_qjs_next (from `Flutter/ephemeral/.symlinks/plugins/flutter_qjs_next/macos`)
   - FlutterMacOS (from `Flutter/ephemeral`)
   - sqlite3_flutter_libs (from `Flutter/ephemeral/.symlinks/plugins/sqlite3_flutter_libs/darwin`)
 
 SPEC REPOS:
   trunk:
+    - OrderedSet
     - sqlite3
 
 EXTERNAL SOURCES:
@@ -46,6 +55,10 @@ EXTERNAL SOURCES:
     :path: Flutter/ephemeral/.symlinks/plugins/comicnotes_editorial_native/darwin
   file_selector_macos:
     :path: Flutter/ephemeral/.symlinks/plugins/file_selector_macos/macos
+  flutter_inappwebview_macos:
+    :path: Flutter/ephemeral/.symlinks/plugins/flutter_inappwebview_macos/macos
+  flutter_qjs_next:
+    :path: Flutter/ephemeral/.symlinks/plugins/flutter_qjs_next/macos
   FlutterMacOS:
     :path: Flutter/ephemeral
   sqlite3_flutter_libs:
@@ -54,7 +67,10 @@ EXTERNAL SOURCES:
 SPEC CHECKSUMS:
   comicnotes_editorial_native: fd588a1a11283d7b6e21bb3838647cd75299ba38
   file_selector_macos: 9e9e068e90ebee155097d00e89ae91edb2374db7
+  flutter_inappwebview_macos: c2d68649f9f8f1831bfcd98d73fd6256366d9d1d
+  flutter_qjs_next: ba9738680ffc0bd1ae68e9010ba1325370e4ccad
   FlutterMacOS: d0db08ddef1a9af05a5ec4b724367152bb0500b1
+  OrderedSet: e539b66b644ff081c73a262d24ad552a69be3a94
   sqlite3: a51c07cf16e023d6c48abd5e5791a61a47354921
   sqlite3_flutter_libs: b3e120efe9a82017e5552a620f696589ed4f62ab
 

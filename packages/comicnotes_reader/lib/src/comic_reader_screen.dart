@@ -95,6 +95,7 @@ class ComicReaderScreen extends StatefulWidget {
     super.key,
     required this.document,
     this.initialPage = 0,
+    this.conserveNetwork = false,
     this.initialSplitHalfFromLeft,
     this.sourceAnnotation,
     this.lookupOnly = false,
@@ -115,6 +116,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onRevealAnnotation,
     this.chapterProvider,
     this.onEditDocument,
+    this.onDownloadChapter,
     this.onTranslate,
     this.onRegionCreated,
     this.createAnnotation,
@@ -183,6 +185,7 @@ class ComicReaderScreen extends StatefulWidget {
   final ValueChanged<bool>? onReadingPausedChanged;
   final ReaderFullscreenSession? fullscreenSession;
   final ComicDocument document;
+  final bool conserveNetwork;
 
   /// Show opening feedback until the initial viewport renders or fails.
   final bool showOpeningIndicator;
@@ -233,6 +236,7 @@ class ComicReaderScreen extends StatefulWidget {
   onRevealAnnotation;
   final List<ComicChapter> Function()? chapterProvider;
   final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
+  final VoidCallback? onDownloadChapter;
 
   /// Optional, on-demand translation UI. No translation work happens unless
   /// the user chooses an operation under Reading → Japanese reading aid.
@@ -319,6 +323,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     readPage: widget.document.readPage,
     readPageCancellable: widget.document.cancellablePageRead,
     pageCount: widget.document.pageCount,
+    ahead: widget.conserveNetwork ? 1 : 6,
+    behind: widget.conserveNetwork ? 0 : 2,
+    maxConcurrentReads: widget.conserveNetwork ? 2 : 3,
     onEvicted: _readerImages.evict,
     onCached: _scheduleNextDecode,
   );
@@ -3371,6 +3378,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               : '选择区域添加批注',
         ),
       ),
+      if (widget.onDownloadChapter case final download?)
+        PopupMenuItem(value: download, child: const Text('下载本章')),
       if (widget.onTranslate != null)
         PopupMenuItem(
           enabled: _canCapture,
@@ -5314,6 +5323,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           height: 16,
           margin: const EdgeInsets.symmetric(horizontal: 4),
           color: palette.separator.withValues(alpha: .5),
+        ),
+      if (!phone && widget.onDownloadChapter != null)
+        IconButton(
+          tooltip: '下载本章',
+          onPressed: _volumeBusy ? null : widget.onDownloadChapter,
+          style: toolbarButton,
+          icon: CNSystemSymbol(
+            'arrow.down.circle',
+            fallback: CupertinoIcons.arrow_down_circle,
+            size: iconSize,
+          ),
         ),
       if (!phone && widget.onTranslate != null)
         Tooltip(

@@ -1,0 +1,445 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:comicnotes/features/web_comics/venera_session.dart';
+import 'package:comicnotes/features/web_comics/web_comic_document.dart';
+import 'package:comicnotes/features/web_comics/web_comic_download.dart';
+import 'package:comicnotes_core/comicnotes_core.dart' show DocumentId;
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show CbzDocument, CancellationController;
+import 'package:comicnotes/features/web_comics/web_comic_http.dart';
+import 'package:comicnotes/features/web_comics/web_comic_screen.dart';
+import 'package:comicnotes/features/web_comics/web_comic_store.dart';
+import 'package:comicnotes/features/web_comics/web_source_catalog.dart'
+    show BuiltInWebSource;
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
+import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:integration_test/integration_test.dart';
+
+class _Network extends HttpOverrides {}
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  webComicChecks();
+}
+
+const _sampleSource = r'''
+class Sample extends ComicSource {
+  key = 'sample'
+  name = '示例网站'
+  version = '1'
+  settings = {language: {type: 'select', default: '中文', options: [{value:'中文'},{value:'日文'}]}}
+  search = {load: async (query, options, page) => {
+    const doc = new HtmlDocument('<p><b>漫画</b></p>');
+    const title = query + doc.querySelector('b').text;
+    doc.dispose();
+    return {comics: [new Comic({id: '1', title})], maxPage: 3}
+  }}
+  comic = {
+    loadInfo: async () => new ComicDetails({title:'漫画', chapters: new Map([[this.loadSetting('language'), new Map([['c1', '第一话']])]])}),
+    loadEp: async () => ({images: ['https://example.org/page1.jpg']}),
+    onImageLoad: url => ({url, headers: {Referer:'https://example.org/'}})
+  }
+}''';
+
+Future<void> _until(WidgetTester tester, Finder target) async {
+  for (var i = 0; i < 100 && target.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    await tester.pump(const Duration(milliseconds: 40));
+  }
+  expect(target, findsWidgets);
+  await tester.pump(const Duration(milliseconds: 350));
+}
+
+void webComicChecks() {
+  test(
+    'incremental website pages keep stable positions and cancel pending reads',
+    () async {
+      const files = [
+        'https://cdn.example.org/first.webp',
+        'https://cdn.example.org/second.webp',
+      ];
+      final pending = Completer<String>();
+      var requests = 0;
+      final partial = WebComicDocument.website(
+        'website:example',
+        'work',
+        'episode',
+        [files.first],
+        publishedCount: 2,
+        resolve: (page, token) {
+          expect(page, 1);
+          requests++;
+          return pending.future;
+        },
+      );
+      addTearDown(partial.close);
+      final complete = WebComicDocument.website(
+        'website:example',
+        'work',
+        'episode',
+        files,
+        publishedCount: 2,
+      );
+      addTearDown(complete.close);
+      expect(partial.pageCount, 2);
+      expect(partial.pageAt(1).id, complete.pageAt(1).id);
+      expect(requests, 0);
+      final read = partial.readPage(1);
+      expect(requests, 1);
+      partial.close();
+      pending.complete(files.last);
+      await expectLater(read, throwsStateError);
+    },
+  );
+  test(
+    'loads an imported script, default settings, HTML selectors and grouped chapters',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('manjian-web-comic-');
+      addTearDown(() => dir.delete(recursive: true));
+      final session = await VeneraSession.open(_sampleSource);
+      addTearDown(session.close);
+      final store = WebComicStore('${dir.path}/sources.sqlite');
+      addTearDown(store.close);
+      store.save(session.metadata, _sampleSource);
+      expect(store.script('sample'), _sampleSource);
+      await session.call('init');
+      final found = await session.call('search', ['测试', 1]) as Map;
+      expect(found['more'], true);
+      expect(found['comics'].single['title'], '测试漫画');
+      final details = await session.call('details', ['1']) as Map;
+      expect(details['chapters'].single, {
+        'id': 'c1',
+        'title': '第一话',
+        'group': '中文',
+      });
+      await session.call('settings', [
+        {'language': '日文'},
+      ]);
+      final changed = await session.call('details', ['1']) as Map;
+      expect(changed['chapters'].single['group'], '日文');
+      final images = await session.call('chapter', ['1', 'c1']) as List;
+      final doc = WebComicDocument(session, '1', 'c1', images.cast<String>());
+      addTearDown(doc.close);
+      expect(doc.pageCount, 1);
+      expect(
+        (await session.call('image', [images.first, '1', 'c1'])
+            as Map)['headers']['Referer'],
+        'https://example.org/',
+      );
+      store.remember('sample', '1', 'c1', '漫画', '第一话', 'version-a', 4);
+      expect(store.resume('sample', '1', 'c1', 'version-a'), 4);
+      expect(store.resume('sample', '1', 'c1', 'version-b'), 0);
+      await expectLater(
+        VeneraSession.open('class Broken extends ComicSource {}'),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'imported source opens from its list through search and chapters into the native reader',
+    (tester) async {
+      final store = WebComicStore(null);
+      addTearDown(store.close);
+      store.save(
+        {'key': 'sample', 'name': '示例网站', 'version': '1'},
+        _sampleSource.replaceFirst(
+          "['c1', '第一话']",
+          "['c1', '第一话'], ['c2', '第二话'], ['c3', '第三话']",
+        ),
+      );
+      final prefs = ReaderPreferencesStore();
+      addTearDown(prefs.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: WebComicScreen(
+            store: store,
+            preferences: prefs,
+            appPreferences: const AppPreferences(),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('示例网站'));
+      await _until(tester, find.byType(TextField));
+      await tester.enterText(find.byType(TextField), '测试');
+      await tester.tap(find.byTooltip('搜索'));
+      await _until(tester, find.text('测试漫画'));
+      await tester.tap(find.text('测试漫画'));
+      await _until(tester, find.text('第一话'));
+      await tester.tap(find.text('第一话'));
+      await _until(tester, find.byType(ComicReaderScreen));
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.pageCount, 1);
+      expect(reader.conserveNetwork, isTrue);
+      reader.onPreferencesChanged!(
+        const ReaderPreferences(doublePage: true, direction: 'rightToLeft'),
+      );
+      await tester.pump();
+      final configured = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(configured.preferences.doublePage, isTrue);
+      expect(configured.preferences.direction, 'rightToLeft');
+      expect(prefs.forSeries('web:sample:1').direction, 'rightToLeft');
+      expect(configured.nextVolumeTitle, '第二话');
+      configured.onChooseVolume!();
+      await _until(tester, find.text('选择章节'));
+      await tester.tap(find.widgetWithText(ListTile, '第三话').last);
+      await _until(
+        tester,
+        find.byWidgetPredicate(
+          (w) => w is ComicReaderScreen && w.subtitle!.endsWith('第三话'),
+        ),
+      );
+      final third = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(third.fullscreenSession, same(configured.fullscreenSession));
+      expect(third.previousVolumeTitle, '第二话');
+      expect(third.onNextVolume, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'an existing Japanese source keeps one entry, its own catalog and reading history',
+    (tester) async {
+      const id = 'seikaisha_twi4';
+      const title = 'ツイ４（星海社）';
+      // The live source test runs outside this widget test's fake clock.
+      addTearDown(() => rootBundle.evict(twi4Asset));
+      final store = WebComicStore(null);
+      addTearDown(store.close);
+      final script = _sampleSource
+          .replaceFirst("'sample'", "'$id'")
+          .replaceFirst('示例网站', title);
+      store.save({'key': id, 'name': title, 'version': '1'}, script);
+      final preferences = ReaderPreferencesStore();
+      addTearDown(preferences.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: CNTheme.light(),
+          home: WebComicScreen(
+            store: store,
+            preferences: preferences,
+            appPreferences: const AppPreferences(),
+          ),
+        ),
+      );
+      expect(find.text(title), findsOneWidget);
+      await tester.tap(find.text(title));
+      await _until(tester, find.text('漫画'));
+      expect(store.script(id), script);
+      await tester.enterText(find.byType(TextField), '测试');
+      await tester.tap(find.byTooltip('搜索'));
+      await _until(tester, find.text('测试漫画'));
+      await tester.tap(find.text('浏览作品'));
+      await _until(tester, find.text('漫画'));
+      store.remember(id, '1', 'c1', '已读作品', '第一话', 'a', 4);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('移除本地脚本'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('移除'));
+      await tester.pumpAndSettle();
+      expect(store.sources, isEmpty);
+      expect(find.text(title), findsOneWidget);
+      await tester.tap(find.text(title));
+      await _until(tester, find.text('已读作品'));
+      expect(find.text('第一话 · 第 5 页'), findsOneWidget);
+      expect(find.text('浏览作品'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+
+  test(
+    'original MangaDex source searches, lists translations and reads JPEG pages',
+    () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final http = WebComicHttp();
+        addTearDown(http.close);
+        final script = await BuiltInWebSource.mangaDex.loadScript(http);
+        final session = await VeneraSession.open(script);
+        addTearDown(session.close);
+        await session.call('init');
+        final search =
+            await session.call('search', ['Joshi Shougakusei no Oujo-sama', 1])
+                as Map;
+        expect(search['comics'], isNotEmpty);
+        final comic =
+            (search['comics'] as List).firstWhere(
+                  (c) => c['id'] == 'c7a0af34-4d98-4458-a0b2-c977c760d3a7',
+                )['id']
+                as String;
+        const chapter = '3633123a-bf08-44cf-8659-b1ec97d4db75';
+        final details = await session.call('details', [comic]) as Map;
+        final row = (details['chapters'] as List).singleWhere(
+          (c) => c['id'] == chapter,
+        );
+        expect(row['credit'], isNotEmpty);
+        final images = (await session.call('chapter', [comic, chapter]) as List)
+            .cast<String>();
+        final doc = WebComicDocument(session, comic, chapter, images);
+        addTearDown(doc.close);
+        final first = await doc.readPage(0);
+        final second = await doc.readPage(1);
+        expect(await doc.readPage(0), same(first));
+        expect(first.length, greaterThan(1000));
+        expect(second.length, greaterThan(1000));
+        // Report transfer sizes without exposing temporary CDN access URLs.
+        for (final bytes in [first, second]) {
+          final codec = await ui.instantiateImageCodec(bytes);
+          final image = (await codec.getNextFrame()).image;
+          expect(image.width, greaterThan(100));
+          image.dispose();
+          codec.dispose();
+        }
+        debugPrint(
+          '${details['title']} · ${row['group']} · ${doc.pageCount} pages · ${first.length} / ${second.length} bytes',
+        );
+      }, _Network());
+    },
+    skip: !const bool.fromEnvironment('MANJIAN_LIVE_WEB_COMIC'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'KADOKAWA catalog, pagination, search and first two public episodes',
+    () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final session = await VeneraSession.open(
+          await rootBundle.loadString(comicEssayAsset),
+        );
+        addTearDown(session.close);
+        expect(session.metadata['key'], 'kadokawa_comic_essay');
+        final catalog = await session.call('search', ['', 1]) as Map;
+        final next = await session.call('search', ['', 2]) as Map;
+        expect(catalog['more'], true);
+        expect(next['comics'], isNotEmpty);
+        expect(
+          next['comics'].first['id'],
+          isNot(catalog['comics'].first['id']),
+        );
+        final search = await session.call('search', ['ねことじいちゃん', 1]) as Map;
+        final work = (search['comics'] as List).firstWhere(
+          (r) => r['id'] == '6',
+        );
+        expect(
+          work['cover'],
+          startsWith('https://www.comic-essay.com/archives/'),
+        );
+        final details = await session.call('details', [work['id']]) as Map;
+        expect(details['title'], contains('ねことじいちゃん'));
+        final chapters = details['chapters'] as List;
+        expect(chapters.length, greaterThan(1));
+        for (final row in chapters.take(2)) {
+          final images =
+              (await session.call('chapter', [work['id'], row['id']]) as List)
+                  .cast<String>();
+          final doc = WebComicDocument(session, work['id'], row['id'], images);
+          try {
+            final codec = await ui.instantiateImageCodec(await doc.readPage(0));
+            final frame = await codec.getNextFrame();
+            expect(frame.image.width, greaterThan(100));
+            expect(frame.image.height, greaterThan(100));
+            debugPrint(
+              "${details['title']} · ${row['title']} · ${frame.image.width}×${frame.image.height}",
+            );
+            frame.image.dispose();
+            codec.dispose();
+          } finally {
+            doc.close();
+          }
+        }
+      }, _Network());
+    },
+    skip: !const bool.fromEnvironment('MANJIAN_LIVE_WEB_COMIC'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
+    'Japanese publisher Twi4 opens two consecutive public episodes',
+    () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final session = await VeneraSession.open(
+          await rootBundle.loadString(twi4Asset),
+        );
+        addTearDown(session.close);
+        await session.call('init');
+        final results = await session.call('search', ['トモちゃん', 1]) as Map;
+        final book = (results['comics'] as List).firstWhere(
+          (row) => row['id'] == 'tomochan',
+        );
+        final details = await session.call('details', [book['id']]) as Map;
+        final chapters = (details['chapters'] as List).take(2).toList();
+        expect(chapters.map((c) => c['id']), ['0001', '0002']);
+        final dir = await Directory.systemTemp.createTemp(
+          'manjian-twi4-offline-',
+        );
+        addTearDown(() => dir.delete(recursive: true));
+        final file = File('${dir.path}/twi4.cbz');
+        await downloadWebComic(
+          series: details['title'] as String,
+          title: '第1至2话',
+          temporaryParent: dir,
+          chapters: [
+            for (final row in chapters)
+              WebDownloadChapter(row['id'], row['title']),
+          ],
+          open: (chapter, _) async {
+            final images =
+                (await session.call('chapter', [book['id'], chapter.id])
+                        as List)
+                    .cast<String>();
+            return WebComicDocument(session, book['id'], chapter.id, images);
+          },
+          importFile: (path, _) async {
+            await File(path).copy(file.path);
+          },
+          token: CancellationController().token,
+          onProgress: (_, _, _) {},
+        );
+        session.close();
+        final local = await CbzDocument.open(
+          file.path,
+          id: const DocumentId('twi4-offline'),
+        );
+        addTearDown(local.close);
+        expect(local.pageCount, 2);
+        expect(local.embeddedComicInfo!.chapters.map((c) => c.pageIndex), [
+          0,
+          1,
+        ]);
+        for (var i = 0; i < local.pageCount; i++) {
+          final codec = await ui.instantiateImageCodec(await local.readPage(i));
+          final image = (await codec.getNextFrame()).image;
+          expect(image.width, greaterThan(100));
+          expect(image.height, greaterThan(100));
+          debugPrint(
+            "${chapters[i]['title']} · 离线 CBZ · ${image.width}×${image.height}",
+          );
+          image.dispose();
+          codec.dispose();
+        }
+      }, _Network());
+    },
+    skip: !const bool.fromEnvironment('MANJIAN_LIVE_WEB_COMIC'),
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+}
