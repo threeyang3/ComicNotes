@@ -101,6 +101,9 @@ void main() {
       r'[作品 \[A\] · 作品详情](<manjian://series?v=1&series=series-id>)',
     );
 
+    await tester.ensureVisible(find.text('全部版本'));
+    await tester.tap(find.text('全部版本'));
+    await tester.pumpAndSettle();
     for (final (id, option) in [('tw', '复制单本首页链接'), ('jp', '复制 Markdown 链接')]) {
       await tester.longPress(find.byKey(ValueKey(DocumentId(id))));
       await tester.pumpAndSettle();
