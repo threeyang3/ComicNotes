@@ -665,7 +665,15 @@ final class QuarkApi {
       if (payload['status'] != 0 && payload['status'] != 1) {
         throw _badResponse;
       }
-      await cancellation.wait(Future<void>.delayed(const Duration(seconds: 1)));
+      final delayMs = switch (attempt) {
+        0 => 150,
+        1 => 300,
+        2 => 500,
+        _ => 1000,
+      };
+      await cancellation.wait(
+        Future<void>.delayed(Duration(milliseconds: delayMs)),
+      );
     }
     throw const SourceException(
       kind: SourceErrorKind.timeout,

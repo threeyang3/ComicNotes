@@ -169,10 +169,13 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
         ),
   ];
 
+  List<T>? _cachedFilteredItems;
+
   List<T> _filteredItems() {
-    if (widget.filters.isEmpty) return widget.items;
+    if (_cachedFilteredItems case final cached?) return cached;
+    if (widget.filters.isEmpty) return _cachedFilteredItems = widget.items;
     final columns = {for (final column in _allColumns) column.column: column};
-    return widget.items
+    return _cachedFilteredItems = widget.items
         .where(
           (item) => widget.filters.every((filter) {
             final column = columns[filter.column];
@@ -198,6 +201,7 @@ class LibraryTableState<T> extends State<LibraryTable<T>> {
   @override
   void didUpdateWidget(covariant LibraryTable<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _cachedFilteredItems = null;
     _sortedItems = null;
     if (oldWidget.sortResetKey != widget.sortResetKey ||
         (_sortColumn != null &&

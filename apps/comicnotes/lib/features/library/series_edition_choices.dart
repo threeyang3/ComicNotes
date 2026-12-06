@@ -22,7 +22,9 @@ class SeriesEditionChoices extends StatelessWidget {
     if (groups.length < 2) return const SizedBox.shrink();
     const limit = 3;
     final visible = groups.take(limit).toList();
-    if (selected.isExact && !visible.contains(selected)) {
+    if (selected.selectsEdition &&
+        catalog.counts.containsKey(selected) &&
+        !visible.contains(selected)) {
       visible[visible.length - 1] = selected;
     }
     final palette = CNPalette.of(context);

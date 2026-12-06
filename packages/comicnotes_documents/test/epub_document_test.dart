@@ -191,6 +191,51 @@ void main() {
     addTearDown(edited.close);
     expect(edited.hasMatchingNativeNavigation(chapters), isTrue);
   });
+
+  test('fast reopen preserves TOC chapters using fragment anchors', () async {
+    final directory = await Directory.systemTemp.createTemp('comicnotes_epub');
+    addTearDown(() => directory.delete(recursive: true));
+    final files = _files(withNav: true);
+    files['OPS/pages/two.xhtml'] = utf8.encode(
+      '<html><body><div id="ch1"><img src="../images/z.jpg"/></div></body></html>',
+    );
+    files['OPS/pages/one.xhtml'] = utf8.encode(
+      '<html><body><div id="ch2"><img src="../images/a.jpg"/></div></body></html>',
+    );
+    files['OPS/nav.xhtml'] = utf8.encode(
+      '''<html xmlns="http://www.w3.org/1999/xhtml"
+      xmlns:epub="http://www.idpf.org/2007/ops"><head><title>TOC</title></head><body>
+      <nav epub:type="toc"><ol>
+        <li><a href="pages/two.xhtml#ch1">Chapter 1</a></li>
+        <li><a href="pages/one.xhtml#ch2">Chapter 2</a></li>
+      </ol></nav></body></html>''',
+    );
+    final file = await File(
+      '${directory.path}/fragment-toc.epub',
+    ).writeAsBytes(_zip(files));
+
+    final initial = await EpubComicDocument.openSource(
+      await LocalFileDataSource.open(file.path),
+      id: const DocumentId('epub-frag'),
+    );
+    addTearDown(initial.close);
+    expect(
+      initial.embeddedComicInfo?.chapters.map((c) => (c.title, c.pageIndex)),
+      [('Chapter 1', 0), ('Chapter 2', 1)],
+    );
+
+    final reopened = await EpubComicDocument.openSource(
+      await LocalFileDataSource.open(file.path),
+      id: const DocumentId('epub-frag'),
+      expectedFingerprint: initial.fingerprint,
+      pageMap: initial.documentPages,
+    );
+    addTearDown(reopened.close);
+    expect(
+      reopened.embeddedComicInfo?.chapters.map((c) => (c.title, c.pageIndex)),
+      [('Chapter 1', 0), ('Chapter 2', 1)],
+    );
+  });
 }
 
 Future<EpubComicDocument> _openFiles(

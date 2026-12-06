@@ -1,6 +1,8 @@
 name: ComicNotes quality
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -20,7 +22,7 @@ jobs:
   scope:
     # Draft pushes stay local; marking the PR ready runs the same quality checks.
     # converted_to_draft also cancels an older run through workflow concurrency.
-    if: github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ vars.COMICNOTES_QUALITY_RUNNER && format('{0}-linux', vars.COMICNOTES_QUALITY_RUNNER) || 'ubuntu-latest' }}
     outputs:
       dart: ${{ steps.scope.outputs.dart }}
@@ -31,8 +33,8 @@ jobs:
           fetch-depth: 0
       - id: scope
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event_name == 'push' && github.sha || github.event.pull_request.head.sha }}
           MANUAL_MACOS: ${{ inputs.macos }}
           EVENT: ${{ github.event_name }}
         run: |
@@ -42,11 +44,16 @@ jobs:
             exit 0
           fi
 
-          # Review-ready PRs keep the existing path-scoped quality checks.
+          if [[ "$EVENT" == push ]] && { [[ -z "$BASE_SHA" || "$BASE_SHA" == 0000000000000000000000000000000000000000 ]] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; }; then
+            printf 'dart=true\nmacos=false\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Review-ready PRs and main pushes keep path-scoped quality checks.
           changes="$RUNNER_TEMP/comicnotes-changes"
           git diff --name-only --no-renames "$BASE_SHA...$HEAD_SHA" -- \
             ':(glob)apps/comicnotes/**' ':(glob)packages/comicnotes_*/**' \
-            ':(glob)pubspec.*' analysis_options.yaml tools/check_comicnotes.sh \
+            ':(glob)pubspec.*' apps/comicnotes/analysis_options.yaml tools/check_comicnotes.sh \
             tools/check_cloud_auth_macos.sh \
             ':(glob)tools/keychain_smoke/**' ':(glob)tools/keychain_helper/**' \
             tools/install_manjian_local.sh .github/workflows/comicnotes-quality.yml \

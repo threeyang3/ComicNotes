@@ -181,7 +181,8 @@ class NotesGalleryState extends State<NotesGallery> {
   AnnotationId? _selectionAnchor;
   bool _selectingDetail = false;
   final _previewRatios = <AnnotationId, double>{};
-  bool _previewRelayoutPending = false;
+  Timer? _previewRelayoutTimer;
+  final Map<Object, double> _footerExtentCache = {};
   bool _publishing = false;
   AnnotationId? _copying;
   int _page = 0, _total = 0;
@@ -1483,10 +1484,16 @@ class NotesGalleryState extends State<NotesGallery> {
       builder: (context, snapshot) {
         if (snapshot.data != null) {
           if (!full) _rememberPreviewRatio(item.note.id, snapshot.data!);
-          final image = Image.memory(
-            snapshot.data!,
+          final maxEdge = full ? 1400 : 400;
+          final image = Image(
+            image: ResizeImage(
+              MemoryImage(snapshot.data!),
+              width: maxEdge,
+              height: maxEdge,
+              policy: ResizeImagePolicy.fit,
+              allowUpscaling: false,
+            ),
             fit: BoxFit.contain,
-            cacheWidth: full ? 1400 : 400,
           );
           final preview = full
               ? GestureDetector(
@@ -1531,10 +1538,9 @@ class NotesGalleryState extends State<NotesGallery> {
     final ratio = noteThumbnailAspectRatio(bytes);
     if (ratio == null || _previewRatios[id] == ratio) return;
     _previewRatios[id] = ratio;
-    if (_previewRelayoutPending) return;
-    _previewRelayoutPending = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _previewRelayoutPending = false;
+    if (_previewRelayoutTimer?.isActive == true) return;
+    _previewRelayoutTimer = Timer(const Duration(milliseconds: 48), () {
+      _previewRelayoutTimer = null;
       if (mounted) setState(() {});
     });
   }
@@ -1543,6 +1549,8 @@ class NotesGalleryState extends State<NotesGallery> {
     context: context,
     builder: (context) {
       final mac = CNTheme.usesDesktopControls(context);
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final maxCacheWidth = (1000 * dpr * 2).ceil().clamp(1000, 3200);
       final close = IconButton(
         tooltip: '关闭完整图片',
         onPressed: () => Navigator.pop(context),
@@ -1569,7 +1577,16 @@ class NotesGalleryState extends State<NotesGallery> {
                   minScale: .1,
                   maxScale: 8,
                   child: Center(
-                    child: Image.memory(bytes, fit: BoxFit.contain),
+                    child: Image(
+                      image: ResizeImage(
+                        MemoryImage(bytes),
+                        width: maxCacheWidth,
+                        height: maxCacheWidth,
+                        policy: ResizeImagePolicy.fit,
+                        allowUpscaling: false,
+                      ),
+                      fit: BoxFit.contain,
+                    ),
                   ),
                 ),
               ),
@@ -2087,6 +2104,18 @@ class NotesGalleryState extends State<NotesGallery> {
     final direction = Directionality.of(context);
     final bodySmall =
         Theme.of(context).textTheme.bodySmall ?? const TextStyle(fontSize: 12);
+    final cacheKey = (
+      item.note.id,
+      item.note.updatedAt,
+      item.entry.series.title,
+      item.sourceAvailable,
+      item.note.tags.length,
+      textWidth.round(),
+      scaler,
+      direction,
+      bodySmall.fontSize,
+    );
+    if (_footerExtentCache[cacheKey] case final cached?) return cached;
     double measure(String text, TextStyle style, {int maxLines = 1}) {
       final painter = TextPainter(
         text: TextSpan(text: text, style: style),
@@ -2118,6 +2147,8 @@ class NotesGalleryState extends State<NotesGallery> {
         const TextStyle(fontSize: 11),
       );
     }
+    if (_footerExtentCache.length >= 256) _footerExtentCache.clear();
+    _footerExtentCache[cacheKey] = height;
     return height;
   }
 
@@ -3627,6 +3658,7 @@ class NotesGalleryState extends State<NotesGallery> {
   @override
   void dispose() {
     _debounce?.cancel();
+    _previewRelayoutTimer?.cancel();
     _preferences.removeListener(_displayChanged);
     widget.privacy?.removeListener(_privacyChanged);
     if (widget.preferences == null) _preferences.dispose();

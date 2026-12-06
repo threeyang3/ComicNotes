@@ -135,6 +135,15 @@ class _OfficialHomeState extends State<_OfficialHome> {
     text: widget.content.page.queryParameters[widget.content.param],
   );
   final _failedCovers = <Uri>{};
+
+  @override
+  void didUpdateWidget(_OfficialHome oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.content != widget.content) {
+      _failedCovers.clear();
+    }
+  }
+
   @override
   void dispose() {
     _query.dispose();

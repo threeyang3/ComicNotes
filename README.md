@@ -4,13 +4,13 @@
 
 ## 阅读漫画，留下自己的注脚。
 
-漫笺是一款漫画书库、阅读器与画面笔记工具，提供 **macOS、iPadOS、Android 和 Windows 私有测试版**。Android 预览适配手机与平板。
+漫笺是一款漫画书库、阅读器与画面笔记工具，支持 **macOS、iPadOS、Android 和 Windows**（Android 适配手机与平板）。
 
-[Android 手机和平板预览](docs/guide/android-tablet-testing.md) · [Android 源码构建](docs/development.md#android-构建) · [Windows 桌面预览](docs/guide/windows-desktop-preview.md)
+[Android 手机和平板指南](docs/guide/android-tablet-testing.md) · [源码构建指南](docs/development.md) · [Windows 桌面说明](docs/guide/windows-desktop-preview.md) · [贡献指南](CONTRIBUTING.md)
 
-把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Codex 查询和管理本机书库。
+把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
 
-**当前测试包为 macOS Beta 12（`0.1.0+56`）、iPad Beta 5（`0.1.0+22`）、Android 预览 2（`0.1.0+36`）和 Windows 桌面预览 4（`0.1.0+36`）。** 有权限的测试者可从私有 GitHub Releases 获取。截图基线为 2026-11-16 的 `main` 提交 `120c845f`，安装与授权请以随包说明为准。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) · [截图基线](https://github.com/threeyang3/ComicNotes/commit/120c845f6786b8f71eeca9eff8556c94b2f4cacf)
+**版本构建与发布包可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** 截图基线为 `120c845f`。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
 [在线说明网站](https://threeyang.top/ComicNotes/) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [聚合目录与元数据](docs/guide/metadata-and-chapters.md) · [MCP 接入](docs/manjian-agent.md)
 
@@ -145,9 +145,9 @@ Mac 主要在 Apple Silicon 上验收，工程最低系统声明为 macOS 12.0�
 | 从 Codex 查询或整理本机书库 | [MCP 与 Agent 接入](docs/manjian-agent.md) |
 | 网盘、离线、同步范围、恢复 | [数据与同步](docs/guide/data-and-sync.md) |
 | 测试版边界与常见问题 | [FAQ](docs/guide/faq.md) |
-| 开发、架构和历史验收 | [开发说明](docs/development.md) · [历史开发记录](docs/development-status.md) |
+| 开发、架构与贡献 | [开发说明](docs/development.md) · [依赖架构](docs/architecture/dependencies.md) · [贡献指南](CONTRIBUTING.md) |
 | 替换真实截图、维护网站 | [配图清单](docs/screenshots.md) · [网站维护](website/README.md) |
 
-遇到问题，请通过获取测试包时的反馈渠道提供应用版本、macOS 与芯片型号、复现步骤，以及是否涉及本地／网盘文件。截图请遮住账号、凭据和私人路径。已有仓库权限也可以[提交 Issue](https://github.com/threeyang3/ComicNotes/issues)。
+遇到问题欢迎直接[提交 Issue](https://github.com/threeyang3/ComicNotes/issues)，请附带应用版本、操作系统与芯片型号以及复现步骤（截图与日志请遮挡账号、凭据与个人路径）。安全问题请参考 [SECURITY.md](SECURITY.md)。
 
-项目公开分发许可尚未确定，不以“开源”作当前宣传。工程与仓库名保留 **ComicNotes**，用户可见产品名为 **漫笺 · Manjian**。
+工程与仓库名保留 **ComicNotes**，用户可见产品名为 **漫笺 · Manjian**。开源许可协议将在仓库根目录 `LICENSE` 文件中正式声明。

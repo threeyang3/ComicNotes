@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 const _settingsChannel = MethodChannel('comicnotes/settings');
 const _platformChannel = MethodChannel('comicnotes/platform');
-const _guideAddress = 'https://manjian-reading-notes.threeyang9.chatgpt.site';
+const _guideAddress = 'https://threeyang.top/ComicNotes/';
 const _guideSearch = ValueKey('user-guide-search');
 const _openFailure = '无法打开说明网站。';
 

@@ -30,6 +30,8 @@ final class BaiduRandomAccessDataSource
   bool _closed = false;
   int? _size;
   String? _revision;
+  BaiduDownloadLink? _resolvedForLink;
+  Uri? _resolvedCdnUri;
   Future<String?>? _initialRevision;
   bool _initialRevisionPinned = false;
 
@@ -119,7 +121,8 @@ final class BaiduRandomAccessDataSource
         ? sourceLength - offset
         : maxLength;
 
-    for (var attempt = 0; attempt < 2; attempt++) {
+    var refreshedLink = false;
+    for (var attempt = 0; attempt < 3; attempt++) {
       cancellation?.throwIfCancelled();
       final link = await downloadLinks.link(fsid, cancellation: cancellation);
       if (link.size != sourceLength ||
@@ -130,24 +133,41 @@ final class BaiduRandomAccessDataSource
           retryable: false,
         );
       }
-      final token = await credentials.accessToken(cancellation: cancellation);
+      final useCachedRedirect =
+          _resolvedCdnUri != null && identical(_resolvedForLink, link);
+      final targetUri = useCachedRedirect
+          ? _resolvedCdnUri!
+          : link.authorizedWith(
+              await credentials.accessToken(cancellation: cancellation),
+            );
       BaiduReadBudget.current?.request();
       final response = await transport.getRange(
-        link.authorizedWith(token),
+        targetUri,
         headers: {
           'User-Agent': 'pan.baidu.com',
+          'Accept-Encoding': 'identity',
           'Range': 'bytes=$offset-${offset + requestedLength - 1}',
         },
         maxBytes: requestedLength + 1,
         cancellation: cancellation,
       );
       cancellation?.throwIfCancelled();
-      // Moving a file may invalidate its old temporary URL even when the
-      // file ID still works. Revalidate it once before reporting it missing.
-      if (const {401, 403, 404}.contains(response.statusCode) && attempt == 0) {
-        BaiduReadBudget.current?.link();
-        await downloadLinks.invalidateRejected(fsid, link);
-        continue;
+      if (const {401, 403, 404, 410}.contains(response.statusCode)) {
+        if (useCachedRedirect) {
+          _resolvedCdnUri = null;
+          _resolvedForLink = null;
+          continue;
+        }
+        // Moving a file may invalidate its old temporary URL even when the
+        // file ID still works. Revalidate it once before reporting it missing.
+        if (!refreshedLink) {
+          refreshedLink = true;
+          _resolvedCdnUri = null;
+          _resolvedForLink = null;
+          BaiduReadBudget.current?.link();
+          await downloadLinks.invalidateRejected(fsid, link);
+          continue;
+        }
       }
       if (response.statusCode != 206) {
         if (response.statusCode == 200) {
@@ -161,6 +181,10 @@ final class BaiduRandomAccessDataSource
           response.statusCode,
           'Baidu Range request',
         );
+      }
+      if (response.resolvedUri case final resolved?) {
+        _resolvedForLink = link;
+        _resolvedCdnUri = resolved;
       }
       final contentRange = _parseContentRange(response.header('content-range'));
       if (contentRange == null ||

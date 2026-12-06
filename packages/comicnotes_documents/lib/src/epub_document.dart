@@ -127,40 +127,52 @@ class EpubComicDocument extends ComicDocument
           throw const ComicDocumentException('EPUB 阅读顺序引用了不存在的资源。');
         spineItems.add(item);
       }
+      final coverLocator = cover == null ? null : archive.locator(cover);
+      final rtl = spine.getAttribute('page-progression-direction') == 'rtl';
       final pageSources = classifiedPages ?? <_EpubSpinePage>[];
+      var usedFastReopen = false;
       if (classifiedPages == null) {
-        await archive.warmAdjacentResources(
-          spineItems
-              .where((item) => _pageMarkupTypes.contains(item.type))
-              .map((item) => item.path),
-          maxEntryBytes: _epubXmlLimit,
-        );
         final imageResources = {
           for (final item in manifest.values)
             if (_imageTypes.contains(item.type)) item.path,
         };
-        await for (final (item, markup) in _readSpineItems(
-          archive,
-          spineItems,
-        )) {
-          pageSources.addAll(
-            _spinePages(archive, item, markup, imageResources),
+        final fastPages = _tryFastReopenPages(
+          archive: archive,
+          spineItems: spineItems,
+          imageResources: imageResources,
+          pageMap: pageMap,
+          rtl: rtl,
+          coverLocator: coverLocator,
+          expectedFingerprint: expectedFingerprint,
+        );
+        if (fastPages != null) {
+          usedFastReopen = true;
+          pageSources.addAll(fastPages);
+        } else {
+          await archive.warmAdjacentResources(
+            spineItems
+                .where((item) => _pageMarkupTypes.contains(item.type))
+                .map((item) => item.path),
+            maxEntryBytes: _epubXmlLimit,
           );
+          await for (final (item, markup) in _readSpineItems(
+            archive,
+            spineItems,
+          )) {
+            pageSources.addAll(
+              _spinePages(archive, item, markup, imageResources),
+            );
+          }
         }
       }
       if (pageSources.isEmpty) {
         throw const ComicDocumentException('EPUB 没有可阅读的漫画页。');
       }
-      final coverLocator = cover == null ? null : archive.locator(cover);
-      final rtl = spine.getAttribute('page-progression-direction') == 'rtl';
-      final fingerprintInput = [
-        rtl,
-        for (final page in pageSources)
-          [page.logicalName, page.locator.toJson()],
-        if (coverLocator != null) coverLocator.toJson(),
-      ];
-      final digest = sha256.convert(utf8.encode(jsonEncode(fingerprintInput)));
-      final fingerprint = 'epub-v1:$digest';
+      final fingerprint = _computeFingerprint(
+        rtl: rtl,
+        pageSources: pageSources,
+        coverLocator: coverLocator,
+      );
       if (expectedFingerprint != null && expectedFingerprint != fingerprint) {
         throw const ComicDocumentException('EPUB 内容或阅读顺序已改变，请重新导入。');
       }
@@ -182,6 +194,7 @@ class EpubComicDocument extends ComicDocument
         package,
         packagePath,
         _EpubTargetIndex(targets),
+        lazyFragments: usedFastReopen,
       );
       return EpubComicDocument._(
         archive,
@@ -248,6 +261,81 @@ class EpubComicDocument extends ComicDocument
                     entry.$2.pageIndex == expected[entry.$1].pageIndex,
               ),
         );
+  }
+
+  static String _computeFingerprint({
+    required bool rtl,
+    required List<_EpubSpinePage> pageSources,
+    required SourcePageLocator? coverLocator,
+  }) {
+    final fingerprintInput = [
+      rtl,
+      for (final page in pageSources) [page.logicalName, page.locator.toJson()],
+      if (coverLocator != null) coverLocator.toJson(),
+    ];
+    final digest = sha256.convert(utf8.encode(jsonEncode(fingerprintInput)));
+    return 'epub-v1:$digest';
+  }
+
+  /// Cryptographically verified reopen fast path: when every spine item maps
+  /// 1:1 to an already-indexed page, verify the live ZIP central directory
+  /// locators against [expectedFingerprint] via SHA-256 instead of re-reading
+  /// and XML-parsing every spine XHTML over the network.
+  static List<_EpubSpinePage>? _tryFastReopenPages({
+    required ZipResourceArchive archive,
+    required List<_Item> spineItems,
+    required Set<String> imageResources,
+    required List<DocumentPage> pageMap,
+    required bool rtl,
+    required SourcePageLocator? coverLocator,
+    required String? expectedFingerprint,
+  }) {
+    if (expectedFingerprint == null ||
+        !expectedFingerprint.startsWith('epub-v1:') ||
+        spineItems.isEmpty ||
+        pageMap.length != spineItems.length) {
+      return null;
+    }
+    final byIndex = List<DocumentPage?>.filled(spineItems.length, null);
+    for (final page in pageMap) {
+      if (page.pageIndex < 0 ||
+          page.pageIndex >= spineItems.length ||
+          byIndex[page.pageIndex] != null ||
+          !page.locator.isArchive) {
+        return null;
+      }
+      byIndex[page.pageIndex] = page;
+    }
+    final seenSpinePaths = <String>{};
+    final candidate = <_EpubSpinePage>[];
+    for (var i = 0; i < spineItems.length; i++) {
+      final item = spineItems[i];
+      if (!seenSpinePaths.add(item.path)) return null;
+      final isMarkup = _pageMarkupTypes.contains(item.type);
+      final isImage = _imageTypes.contains(item.type);
+      if (!isMarkup && !isImage) return null;
+      final imagePath = byIndex[i]!.locator.entryName;
+      if (!imageResources.contains(imagePath) || !archive.contains(imagePath)) {
+        return null;
+      }
+      final liveLocator = archive.locator(imagePath);
+      candidate.add((
+        logicalName: item.path,
+        locator: liveLocator,
+        target: _EpubPageTarget(
+          path: item.path,
+          contentDocument: isMarkup,
+          image: null,
+          fragments: const {},
+        ),
+      ));
+    }
+    final computed = _computeFingerprint(
+      rtl: rtl,
+      pageSources: candidate,
+      coverLocator: coverLocator,
+    );
+    return computed == expectedFingerprint ? candidate : null;
   }
 
   static Iterable<XmlElement> _elements(XmlNode node, String name) => node

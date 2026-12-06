@@ -97,7 +97,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   Uri? _originalPage;
   WebComicHttp? _searchHttp;
   bool _usesNativeSearch(Uri url) =>
-      widget.site == OfficialComicSite.copyManga &&
+      widget.site.isCopyManga &&
       widget.site.isSearch(url) &&
       url != _originalPage;
   bool get _nativeSearch => _usesNativeSearch(_initial);
@@ -204,7 +204,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     final http = _searchHttp = WebComicHttp();
     final page = _initial;
     try {
-      final results = await _copySearchPage(http, page);
+      final results = await _copySearchPage(http, page, site: widget.site);
       if (!mounted || _searchHttp != http) return;
       setState(() {
         _home = results;
@@ -624,7 +624,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
           widget.store.isJapaneseWork(source, comic) ||
           webComicReadsRightToLeft(source, manifest['title'] as String),
       chapterUrl: chapter,
-      publishedCount: site == OfficialComicSite.copyManga ? total : null,
+      publishedCount: site.isCopyManga ? total : null,
       resolve: pageList?.resolve,
       pageCache: widget.store.pageCache,
       pagination: multipart
@@ -809,6 +809,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       if (!ready.isCompleted) {
         ready.completeError(const ComicDocumentException('章节加载已结束。'));
       }
+      ready.future.then((doc) => doc.close()).ignore();
       rethrow;
     }
   }
@@ -962,7 +963,30 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
         return;
       }
       unawaited(_openPage(controller, url));
-      if (_backgroundWebView) return;
+      if (_backgroundWebView) {
+        if (!_loadingBrowse &&
+            !_refreshingHome &&
+            _currentChapter == null &&
+            widget.site.accepts(url) &&
+            widget.site.chapter(url) == null &&
+            !widget.site.isBrowse(url)) {
+          final nav = _navigation;
+          unawaited(
+            Future<void>.delayed(const Duration(seconds: 5), () {
+              if (!mounted ||
+                  _navigation != nav ||
+                  !_loading ||
+                  !_backgroundWebView ||
+                  _currentChapter != null ||
+                  _message != null) {
+                return;
+              }
+              _failure(url, '网站跳转到了其他页面，可以重试或查看原网页。');
+            }),
+          );
+        }
+        return;
+      }
       final back = await controller.canGoBack();
       if (mounted && _owns(controller)) {
         setState(() {

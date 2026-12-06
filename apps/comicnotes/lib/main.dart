@@ -22,6 +22,7 @@ export 'app/comicnotes_app.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  _configureImageCache();
   final testRoot = _windowsTestRoot();
   unawaited(LocalErrorLog().install(_errorLogDirectory(testRoot)));
   runApp(
@@ -30,6 +31,15 @@ void main() {
       errorMessage: _startupError(),
     ),
   );
+}
+
+void _configureImageCache() {
+  final imageCache = PaintingBinding.instance.imageCache;
+  final isDesktop = Platform.isMacOS || Platform.isWindows || Platform.isLinux;
+  imageCache.maximumSize = isDesktop ? 1500 : 800;
+  imageCache.maximumSizeBytes = isDesktop
+      ? 256 * 1024 * 1024
+      : 128 * 1024 * 1024;
 }
 
 Future<Directory> _errorLogDirectory(String? testRoot) async {

@@ -181,13 +181,21 @@ class CbzDocument
         'The CBZ archive contains no comic pages',
       );
     }
-    pages.sort((a, b) {
-      final compared = _naturalCompare(a.name, b.name);
+    final keyed = [
+      for (final entry in pages) (entry: entry, parts: _parts(entry.name)),
+    ];
+    keyed.sort((a, b) {
+      final compared = _compareParts(a.parts, b.parts);
       return compared == 0
-          ? a.archiveOrder.compareTo(b.archiveOrder)
+          ? a.entry.archiveOrder.compareTo(b.entry.archiveOrder)
           : compared;
     });
-    return (pages, infoCount == 1 ? comicInfo : null, _fingerprint(pages));
+    final sortedPages = [for (final item in keyed) item.entry];
+    return (
+      sortedPages,
+      infoCount == 1 ? comicInfo : null,
+      _fingerprint(sortedPages),
+    );
   }
 
   // ComicInfo is independent of the page identities and fingerprint.
@@ -759,9 +767,9 @@ class CbzDocument
     return value;
   }
 
-  static int _naturalCompare(String left, String right) {
-    final leftParts = _parts(left);
-    final rightParts = _parts(right);
+  static final _naturalPartPattern = RegExp(r'\d+|\D+');
+
+  static int _compareParts(List<Object> leftParts, List<Object> rightParts) {
     for (var i = 0; i < leftParts.length && i < rightParts.length; i++) {
       final a = leftParts[i];
       final b = rightParts[i];
@@ -773,7 +781,7 @@ class CbzDocument
     return leftParts.length.compareTo(rightParts.length);
   }
 
-  static List<Object> _parts(String value) => RegExp(r'\d+|\D+')
+  static List<Object> _parts(String value) => _naturalPartPattern
       .allMatches(value.toLowerCase())
       .map((match) => int.tryParse(match.group(0)!) ?? match.group(0)!)
       .toList();

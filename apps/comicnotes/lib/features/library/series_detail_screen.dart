@@ -50,7 +50,6 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show ViewportOffset;
 import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'series_volume_sort.dart';
@@ -1691,35 +1690,39 @@ class SeriesDetailScreen extends StatelessWidget {
                   if (portrait) {
                     return volumeSelection((context, controls) {
                       final wide = posterWidth != null;
-                      final scroll = SingleChildScrollView(
+                      final scroll = CustomScrollView(
                         key: const PageStorageKey('series-reading-scroll'),
                         controller: scrollController,
-                        padding: EdgeInsetsDirectional.fromSTEB(
-                          wide ? 0 : contentInset,
-                          16,
-                          wide ? 20 : contentInset,
-                          24,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (wide)
-                              posterInformation(context)
-                            else ...[
-                              compactPortraitHeader(context, width),
-                              const SizedBox(height: CNSpace.md),
-                              portraitDock(
-                                context,
-                                onSelected,
-                                selection: controls,
-                              ),
-                            ],
-                            const SizedBox(height: 20),
-                            // Reuse the existing grouped volume and selection slivers.
-                            // Only the outer scroll view accepts vertical input.
-                            ShrinkWrappingViewport(
-                              offset: ViewportOffset.zero(),
+                        slivers: [
+                          SliverPadding(
+                            padding: EdgeInsetsDirectional.fromSTEB(
+                              wide ? 0 : contentInset,
+                              16,
+                              wide ? 20 : contentInset,
+                              24,
+                            ),
+                            sliver: SliverMainAxisGroup(
                               slivers: [
+                                SliverToBoxAdapter(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (wide)
+                                        posterInformation(context)
+                                      else ...[
+                                        compactPortraitHeader(context, width),
+                                        const SizedBox(height: CNSpace.md),
+                                        portraitDock(
+                                          context,
+                                          onSelected,
+                                          selection: controls,
+                                        ),
+                                      ],
+                                      const SizedBox(height: 20),
+                                    ],
+                                  ),
+                                ),
                                 volumeSlivers(
                                   context,
                                   controls,
@@ -1729,8 +1732,8 @@ class SeriesDetailScreen extends StatelessWidget {
                                 activity,
                               ],
                             ),
-                          ],
-                        ),
+                          ),
+                        ],
                       );
                       final content = wide
                           ? Row(

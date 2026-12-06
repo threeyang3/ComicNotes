@@ -721,9 +721,7 @@ void main() {
           fixedReading.bottom,
           lessThanOrEqualTo(tester.getRect(scroll).bottom),
         );
-        final rightScroll = tester
-            .widget<SingleChildScrollView>(scroll)
-            .controller!;
+        final rightScroll = tester.widget<CustomScrollView>(scroll).controller!;
         await tester.drag(scroll, const Offset(0, -400));
         await tester.pumpAndSettle();
         expect(rightScroll.offset, greaterThan(0));
@@ -1734,7 +1732,7 @@ Future<void> _captureWorkspacePages(
           const PageStorageKey('series-reading-scroll'),
         );
         expect(scroll, findsOneWidget);
-        expect(tester.widget(scroll), isA<SingleChildScrollView>());
+        expect(tester.widget(scroll), isA<CustomScrollView>());
         expect(
           find.byType(SeriesPosterColumn),
           viewport.width >= 980 ? findsOneWidget : findsNothing,

@@ -130,7 +130,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   Future<void> _choose(BuildContext context) async {
     final tags = selected.isExact ? <String>{} : selected.tags.toSet();
     var untagged = !selected.isExact && selected.isUntagged;
-    var inverted = selected.isInverted;
+    var inverted = !selected.isExact && selected.isInverted;
     final result = await showDialog<SeriesEditionFilter>(
       context: context,
       builder: (_) => StatefulBuilder(

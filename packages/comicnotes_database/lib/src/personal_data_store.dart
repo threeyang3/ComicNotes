@@ -480,13 +480,29 @@ final class SqlitePersonalDataStore {
   }
 
   List<List<PersonalDataVersion>> conflicts({String? kind}) {
+    _checkOpen();
+    if (kind != null && !personalDataKinds.contains(kind)) {
+      throw ArgumentError.value(kind);
+    }
+    final kindFilter = kind == null ? '' : 'WHERE kind=? ';
+    final rows = database.select(
+      'SELECT v.* FROM personal_data_versions v '
+      'JOIN ('
+      '  SELECT kind, record_id FROM personal_data_versions '
+      '  $kindFilter'
+      '  GROUP BY kind, record_id HAVING COUNT(*) > 1'
+      ') c ON c.kind = v.kind AND c.record_id = v.record_id '
+      'ORDER BY v.kind, v.record_id, v.version_key',
+      [if (kind != null) kind],
+    );
     final grouped = <String, List<PersonalDataVersion>>{};
-    for (final row in allVersions(kind: kind)) {
-      grouped.putIfAbsent(row.identityKey, () => []).add(row);
+    for (final row in rows) {
+      final version = _read(row);
+      grouped.putIfAbsent(version.identityKey, () => []).add(version);
     }
     return [
-      for (final rows in grouped.values)
-        if (_isConflict(rows)) List.unmodifiable(rows),
+      for (final versions in grouped.values)
+        if (_isConflict(versions)) List.unmodifiable(versions),
     ];
   }
 

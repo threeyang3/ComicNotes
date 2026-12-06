@@ -12,11 +12,13 @@ final class BaiduHttpResponse {
     required this.statusCode,
     required this.headers,
     required this.body,
+    this.resolvedUri,
   });
 
   final int statusCode;
   final Map<String, String> headers;
   final Uint8List body;
+  final Uri? resolvedUri;
 
   String? header(String name) => headers[name.toLowerCase()];
 }
@@ -273,10 +275,12 @@ final class HttpBaiduHttpTransport
         }
         builder.add(chunk);
       }
+      operation.completed = true;
       return BaiduHttpResponse(
         statusCode: response.statusCode,
         headers: responseHeaders,
         body: builder.takeBytes(),
+        resolvedUri: operation.resolvedUri,
       );
     } catch (error) {
       final failure = BaiduErrorMapper.fromException(error, 'HTTP request');
@@ -376,12 +380,24 @@ final class HttpBaiduHttpTransport
         timeout,
       );
       if (response.statusCode < 300 || response.statusCode >= 400) {
+        if (current != uri) operation.resolvedUri = current;
         return response;
       }
       final location = response.headers.value(HttpHeaders.locationHeader);
-      // Even an endless redirect body has a zero-byte budget.
-      _discard(response);
-      request.abort();
+      if (response.contentLength >= 0 && response.contentLength <= 8192) {
+        final drainIterator = StreamIterator<List<int>>(response);
+        try {
+          while (await operation.wait(drainIterator.moveNext(), timeout)) {}
+        } catch (_) {
+          unawaited(drainIterator.cancel().catchError((Object _) {}));
+          request.abort();
+          operation.check();
+        }
+      } else {
+        // Even an endless redirect body has a zero-byte budget.
+        _discard(response);
+        request.abort();
+      }
       operation.request = null;
       if (!cdn || location == null || redirects == 5) {
         throw const SourceException(
@@ -417,8 +433,10 @@ final class _HttpOperation {
   void Function(Object)? _onStop;
   HttpClientRequest? request;
   StreamIterator<List<int>>? iterator;
+  Uri? resolvedUri;
   bool ended = false;
   bool dispatched = false;
+  bool completed = false;
 
   void check() {
     if (_stopError case final error?) throw error;
@@ -453,13 +471,18 @@ final class _HttpOperation {
 
   void cleanup() {
     ended = true;
-    try {
-      request?.abort();
-    } catch (_) {}
-    final current = iterator;
-    iterator = null;
-    if (current != null) {
-      unawaited(current.cancel().catchError((Object _) {}));
+    if (!completed) {
+      try {
+        request?.abort();
+      } catch (_) {}
+      final current = iterator;
+      iterator = null;
+      if (current != null) {
+        unawaited(current.cancel().catchError((Object _) {}));
+      }
+    } else {
+      request = null;
+      iterator = null;
     }
   }
 }

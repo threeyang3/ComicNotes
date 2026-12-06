@@ -113,7 +113,8 @@ void main() {
       await tester.pumpAndSettle();
       await tapLibrarySidebar(tester, '在线漫画');
       await tester.pumpAndSettle();
-      expect(find.text('拷贝漫画'), findsOneWidget);
+      expect(find.text('拷贝漫画（国内）'), findsOneWidget);
+      expect(find.text('拷贝漫画（海外）'), findsOneWidget);
       expect(find.text('包子漫画'), findsOneWidget);
       expect(find.text('コミックエッセイ劇場'), findsOneWidget);
       expect(find.text('ツイ４（星海社）'), findsOneWidget);

@@ -15,7 +15,8 @@ import 'source_exception.dart';
 final class CachedRandomAccessDataSource
     implements
         CancellableRandomAccessDataSource,
-        VersionedRandomAccessDataSource {
+        VersionedRandomAccessDataSource,
+        InitialSourceRevision {
   CachedRandomAccessDataSource(
     this._upstream, {
     this.blockSize = 256 * 1024,
@@ -50,12 +51,27 @@ final class CachedRandomAccessDataSource
   Future<void>? _closeFuture;
   bool _closed = false;
   PersistentRangeCacheSession? _disk;
+  bool _initialRevisionLoaded = false;
+  String? _initialRevision;
 
   /// Counts compressed/source bytes, not decoded image memory or HTTP metadata.
   int get persistentHitBytes => _disk?.hitBytes ?? 0;
   int get persistentHitBlocks => _disk?.hitBlocks ?? 0;
   int upstreamReadBytes = 0;
   int upstreamReadRequests = 0;
+
+  @override
+  Future<String?> initialContentRevision() async {
+    _ensureOpen();
+    if (_initialRevisionLoaded) return _initialRevision;
+    final input = _upstream;
+    final revision = input is InitialSourceRevision
+        ? await _lifetime.token.wait(input.initialContentRevision())
+        : null;
+    _ensureOpen();
+    _initialRevisionLoaded = true;
+    return _initialRevision = revision;
+  }
 
   @override
   Future<String?> contentRevision() async {
@@ -98,6 +114,10 @@ final class CachedRandomAccessDataSource
         ? await _lifetime.token.wait(input.initialContentRevision())
         : null;
     _ensureOpen();
+    if (cache != null && input is InitialSourceRevision) {
+      _initialRevisionLoaded = true;
+      _initialRevision = revision;
+    }
     final value = await input.length();
     _ensureOpen();
     if (value < 0) throw StateError('Source returned a negative length');

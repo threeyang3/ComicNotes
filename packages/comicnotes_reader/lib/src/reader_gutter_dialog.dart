@@ -34,7 +34,8 @@ typedef ReaderGutterSelection = ({
 });
 
 class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
-  bool get _paired => widget.pages.length == 2;
+  late List<ReaderGutterPreviewPage> _pages;
+  bool get _paired => _pages.length == 2;
   late ReaderGutterMode _mode = widget.mode;
   late ReaderGutterBounds _bounds =
       widget.bounds?.forSpread(paired: _paired) ??
@@ -43,6 +44,49 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
           : const ReaderGutterBounds(.5, .5));
   bool _preview = false;
   bool? _dragLeft;
+
+  @override
+  void initState() {
+    super.initState();
+    _pages = _clonePages(widget.pages);
+  }
+
+  @override
+  void didUpdateWidget(ReaderGutterDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.pages, widget.pages)) {
+      final oldPages = _pages;
+      _pages = _clonePages(widget.pages);
+      for (final page in oldPages) {
+        page.image.dispose();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final page in _pages) {
+      page.image.dispose();
+    }
+    super.dispose();
+  }
+
+  static List<ReaderGutterPreviewPage> _clonePages(
+    List<ReaderGutterPreviewPage> pages,
+  ) {
+    final clones = <ReaderGutterPreviewPage>[];
+    try {
+      for (final page in pages) {
+        clones.add((image: page.image.clone(), rotation: page.rotation));
+      }
+      return clones;
+    } catch (_) {
+      for (final page in clones) {
+        page.image.dispose();
+      }
+      rethrow;
+    }
+  }
 
   double _aspect(ReaderGutterPreviewPage page) => page.rotation.aspectRatio;
 
@@ -63,7 +107,7 @@ class _ReaderGutterDialogState extends State<ReaderGutterDialog> {
   }
 
   Widget _previewPane(BuildContext context) {
-    final pages = widget.pages;
+    final pages = _pages;
     final widest = pages.fold(0.0, (sum, page) => sum + _aspect(page));
     final maxHeight = math.min(290.0, MediaQuery.sizeOf(context).height * .28);
     final width = math.min(620.0, maxHeight * widest);

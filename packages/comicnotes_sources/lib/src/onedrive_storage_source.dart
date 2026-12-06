@@ -385,6 +385,7 @@ final class OneDriveStorageSource
     required int offset,
     required int count,
     required CancellationToken cancellation,
+    void Function(Uri)? onResolvedUri,
   }) async {
     var current = url;
     for (var redirect = 0; redirect <= 4; redirect++) {
@@ -399,7 +400,12 @@ final class OneDriveStorageSource
         maxBytes: count,
         cancellation: cancellation,
       );
-      if (!_redirects.contains(response.status)) return response;
+      if (!_redirects.contains(response.status)) {
+        if (current != url && response.status == HttpStatus.partialContent) {
+          onResolvedUri?.call(current);
+        }
+        return response;
+      }
       current = _downloadUri(
         response.headers[HttpHeaders.locationHeader],
         relativeTo: current,
@@ -491,6 +497,7 @@ final class _OneDriveFile
   final _lifetime = CancellationController();
   Future<_OneDriveItem>? _refreshing;
   Future<Uri>? _download;
+  Uri? _resolvedDownload;
   static final _contentRange = RegExp(r'^bytes ([0-9]+)-([0-9]+)/([0-9]+)$');
 
   @override
@@ -544,23 +551,42 @@ final class _OneDriveFile
     final unregisterClose = _lifetime.token.onCancel(read.cancel);
     final unregisterCancel = cancellation?.onCancel(read.cancel);
     try {
-      for (var attempt = 0; ; attempt++) {
+      var renewed = false;
+      for (var attempt = 0; attempt < 3; attempt++) {
         final item = _item;
-        final url = await read.token.wait(_download ??= _resolveLink(item));
+        final cachedRedirect = _resolvedDownload;
+        final Uri url;
+        if (cachedRedirect != null) {
+          url = cachedRedirect;
+        } else {
+          final pending = _download ??= _resolveLink(item);
+          url = await read.token.wait(pending);
+        }
         final response = await source._range(
           url,
           offset: offset,
           count: count,
           cancellation: read.token,
+          onResolvedUri: (resolved) {
+            if (identical(item, _item)) _resolvedDownload = resolved;
+          },
         );
-        if (attempt == 0 && const {401, 403, 404}.contains(response.status)) {
+        if (cachedRedirect != null &&
+            const {401, 403, 404}.contains(response.status)) {
+          if (identical(item, _item)) _resolvedDownload = null;
+          continue;
+        }
+        if (!renewed && const {401, 403, 404}.contains(response.status)) {
+          renewed = true;
           if (identical(item, _item)) {
+            _resolvedDownload = null;
             await read.token.wait(_renew());
           }
           continue;
         }
         return _rangeBody(response, offset, count, size);
       }
+      throw oneDriveProtocol('OneDrive download retries exhausted');
     } finally {
       unregisterClose();
       unregisterCancel?.call();
@@ -596,6 +622,7 @@ final class _OneDriveFile
       );
     }
     _download = null;
+    _resolvedDownload = null;
     return _item = item;
   }
 

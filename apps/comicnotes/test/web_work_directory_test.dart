@@ -46,6 +46,9 @@ void main() {
 
       await tester.drag(find.byType(CustomScrollView), const Offset(0, -1250));
       await tester.pumpAndSettle();
+      // Scroll far enough down that the directory-start sentinel unmounts.
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -3000));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('正序'));
       await tester.pumpAndSettle();
       expect(find.text('285話').hitTestable(), findsOneWidget);

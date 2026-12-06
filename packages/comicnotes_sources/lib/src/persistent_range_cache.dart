@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -39,6 +40,7 @@ final class PersistentRangeCache {
   final DiskCacheBudget? budget;
   final LinkedHashMap<String, _DiskBlock> _entries = LinkedHashMap();
   final _readers = <String, int>{};
+  final _pendingBlocks = <String, Uint8List>{};
   Future<void>? _initializing;
   Future<void> _writes = Future.value();
   int? _generation;
@@ -153,6 +155,11 @@ final class PersistentRangeCache {
 
   Future<Uint8List?> _read(String key, int block, int? expectedLength) async {
     final name = '$key.$block.block';
+    if (_pendingBlocks[name] case final pending?) {
+      if (expectedLength == null || pending.length == expectedLength) {
+        return pending;
+      }
+    }
     final entry = _entries.remove(name);
     if (entry == null) return null;
     _entries[name] = entry;
@@ -196,7 +203,7 @@ final class PersistentRangeCache {
         return null;
       }
       final payload = Uint8List.sublistView(bytes, 32);
-      final digest = sha256.convert(payload).bytes;
+      final digest = await _sha256Bytes(payload);
       for (var i = 0; i < 32; i++) {
         if (bytes[i] != digest[i]) {
           discard = true;
@@ -242,11 +249,16 @@ final class PersistentRangeCache {
         size + _pendingBytes > maxPendingBytes) {
       return Future.value();
     }
+    final name = '$key.$block.block';
     _pendingBytes += size;
+    _pendingBlocks[name] = bytes;
     final task = _writes.then((_) => _publish(key, block, bytes));
     // Every accepted write is owned by its session until close, and buffered
     // bytes stay bounded even when the network is faster than the disk.
-    _writes = task.whenComplete(() => _pendingBytes -= size);
+    _writes = task.whenComplete(() {
+      _pendingBytes -= size;
+      if (identical(_pendingBlocks[name], bytes)) _pendingBlocks.remove(name);
+    });
     return _writes;
   }
 
@@ -276,9 +288,10 @@ final class PersistentRangeCache {
           FileSystemEntityType.directory) {
         return;
       }
+      final digest = await _sha256Bytes(bytes);
       final output = await temporary.open(mode: FileMode.write);
       try {
-        await output.writeFrom(sha256.convert(bytes).bytes);
+        await output.writeFrom(digest);
         await output.writeFrom(bytes);
       } finally {
         await output.close();
@@ -377,6 +390,19 @@ final class PersistentRangeCacheSession {
       _release();
     }
   }
+}
+
+const _isolateHashThreshold = 512 * 1024;
+
+Future<List<int>> _sha256Bytes(Uint8List bytes) {
+  if (bytes.length < _isolateHashThreshold) {
+    return Future.value(sha256.convert(bytes).bytes);
+  }
+  final payload = TransferableTypedData.fromList([bytes]);
+  return Isolate.run(
+    () => sha256.convert(payload.materialize().asUint8List()).bytes,
+    debugName: 'RangeCache SHA-256',
+  );
 }
 
 final class _DiskBlock {

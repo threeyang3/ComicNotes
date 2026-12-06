@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
@@ -153,4 +154,39 @@ void main() {
       expect(remote.requestCount, 1);
     },
   );
+
+  test(
+    'initialContentRevision returns null when upstream only implements VersionedRandomAccessDataSource',
+    () async {
+      final cache = CachedRandomAccessDataSource(
+        _WeakVersionedSource(),
+        blockSize: 4,
+        maxCachedBytes: 8,
+      );
+      addTearDown(cache.close);
+      expect(await cache.contentRevision(), 'weak-mtime-1');
+      expect(await cache.initialContentRevision(), isNull);
+    },
+  );
+}
+
+final class _WeakVersionedSource implements VersionedRandomAccessDataSource {
+  @override
+  String get identifier => 'weak';
+
+  @override
+  bool get supportsRandomAccess => true;
+
+  @override
+  Future<int> length() async => 4;
+
+  @override
+  Future<Uint8List> read(int offset, int maxLength) async =>
+      Uint8List.fromList([0, 1, 2, 3].sublist(offset, offset + maxLength));
+
+  @override
+  Future<String?> contentRevision() async => 'weak-mtime-1';
+
+  @override
+  Future<void> close() async {}
 }

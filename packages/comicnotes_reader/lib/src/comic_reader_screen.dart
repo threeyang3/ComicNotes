@@ -1197,6 +1197,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   Size _decodeViewportSize = Size.zero;
   static const _continuousPageMaxWidth = 1100.0;
   double _zoomScale = 1, _brightness = 1;
+  final ValueNotifier<double> _zoomScaleNotifier = ValueNotifier<double>(1);
+  final ValueNotifier<double> _brightnessNotifier = ValueNotifier<double>(1);
+  Timer? _brightnessSaveTimer;
+  bool _continuousPageUpdateScheduled = false;
   late ReaderTone _tone;
   ReaderLineEnhancement _lineEnhancement = ReaderLineEnhancement.off;
   late ReaderAnnotationDisplay _annotationDisplay;
@@ -1265,6 +1269,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _swapSplitHalves = value.swapSplitHalves;
     _coverAlone = value.coverAlone;
     _brightness = value.brightness;
+    _brightnessNotifier.value = _brightness;
     _tone = value.tone;
     _lineEnhancement = value.lineEnhancement;
     _annotationDisplay = value.annotationDisplay;
@@ -1352,10 +1357,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final scale = _transform.value.getMaxScaleOnAxis();
     if (scale != _zoomScale) {
       final wasZoomed = _isZoomed;
-      setState(() {
-        _zoomScale = scale;
-        if (wasZoomed && !_isZoomed) _clearPageDetail();
-      });
+      _zoomScale = scale;
+      _zoomScaleNotifier.value = scale;
+      final nowZoomed = _isZoomed;
+      if (wasZoomed != nowZoomed) {
+        setState(() {
+          if (wasZoomed && !nowZoomed) _clearPageDetail();
+        });
+      }
     }
     if (_isZoomed) {
       _schedulePageDetail();
@@ -1375,6 +1384,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final scene = _transform.toScene(point);
     setState(() {
       _zoomScale = target;
+      _zoomScaleNotifier.value = target;
       if (!_isZoomed) _clearPageDetail();
       _transform.value = target == 1
           ? Matrix4.identity()
@@ -2232,12 +2242,14 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     return viewport?.localToGlobal(viewport.size.center(Offset.zero));
   }
 
-  _ReaderAnchor? _capturePosition() {
+  _ReaderAnchor? _capturePosition({int? knownPage}) {
     final center = _viewportCenter;
     if (center == null) return null;
-    final page = _layout == ReaderLayout.continuous
-        ? _closestContinuousPage(center)
-        : _page;
+    final page =
+        knownPage ??
+        (_layout == ReaderLayout.continuous
+            ? _closestContinuousPage(center)
+            : _page);
     final point = _geometryFor(page)?.pointAt(center);
     if (point == null) return null;
     return (page: page, id: _pageIdAt(page), point: point);
@@ -2468,8 +2480,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         : null;
   }
 
-  void _setReadingBrightness(double value) {
-    setState(() => _brightness = value.clamp(.2, 1));
+  void _setReadingBrightness(double value, {bool save = true}) {
+    final next = value.clamp(.2, 1.0);
+    if (_brightness != next) {
+      _brightness = next;
+      _brightnessNotifier.value = next;
+    }
+    _brightnessSaveTimer?.cancel();
+    if (save) {
+      _brightnessSaveTimer = null;
+      _savePreferences();
+    } else {
+      _brightnessSaveTimer = Timer(const Duration(milliseconds: 120), () {
+        _brightnessSaveTimer = null;
+        if (mounted) _savePreferences();
+      });
+    }
+  }
+
+  void _flushBrightnessSave() {
+    final timer = _brightnessSaveTimer;
+    if (timer == null) return;
+    timer.cancel();
+    _brightnessSaveTimer = null;
     _savePreferences();
   }
 
@@ -2665,14 +2698,18 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     ],
   );
 
-  Widget _readingBrightnessSlider() => readerSliderOverlay(
-    Slider(
-      value: _brightness,
-      min: .2,
-      max: 1,
-      divisions: 16,
-      label: '${(_brightness * 100).round()}%',
-      onChanged: _setReadingBrightness,
+  Widget _readingBrightnessSlider() => ValueListenableBuilder<double>(
+    valueListenable: _brightnessNotifier,
+    builder: (context, brightness, _) => readerSliderOverlay(
+      Slider(
+        value: brightness,
+        min: .2,
+        max: 1,
+        divisions: 16,
+        label: '${(brightness * 100).round()}%',
+        onChanged: (value) => _setReadingBrightness(value, save: false),
+        onChangeEnd: (_) => _flushBrightnessSave(),
+      ),
     ),
   );
 
@@ -3128,51 +3165,57 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         '连续滚动适合宽度，选择将在翻页模式中生效。',
         style: Theme.of(context).textTheme.bodySmall,
       ),
-    Wrap(
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        const Text('缩放'),
-        const SizedBox(width: 8),
-        IconButton(
-          tooltip: '缩小',
-          onPressed: _zoomScale <= 1 ? null : () => _zoom(_zoomScale / 1.25),
-          icon: const CNSystemSymbol(
-            'minus.magnifyingglass',
-            fallback: CupertinoIcons.zoom_out,
-            size: 18,
+    ValueListenableBuilder<double>(
+      valueListenable: _zoomScaleNotifier,
+      builder: (context, zoomScale, _) => Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('缩放'),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: '缩小',
+            onPressed: zoomScale <= 1 ? null : () => _zoom(zoomScale / 1.25),
+            icon: const CNSystemSymbol(
+              'minus.magnifyingglass',
+              fallback: CupertinoIcons.zoom_out,
+              size: 18,
+            ),
           ),
-        ),
-        Text('${(_zoomScale * 100).round()}%'),
-        IconButton(
-          tooltip: '放大',
-          onPressed: _zoomScale >= 4 ? null : () => _zoom(_zoomScale * 1.25),
-          icon: const CNSystemSymbol(
-            'plus.magnifyingglass',
-            fallback: CupertinoIcons.zoom_in,
-            size: 18,
+          Text('${(zoomScale * 100).round()}%'),
+          IconButton(
+            tooltip: '放大',
+            onPressed: zoomScale >= 4 ? null : () => _zoom(zoomScale * 1.25),
+            icon: const CNSystemSymbol(
+              'plus.magnifyingglass',
+              fallback: CupertinoIcons.zoom_in,
+              size: 18,
+            ),
           ),
-        ),
-        TextButton(
-          onPressed: _zoomScale <= 1 ? null : () => _zoom(1),
-          child: const Text('重置缩放'),
-        ),
-      ],
+          TextButton(
+            onPressed: zoomScale <= 1 ? null : () => _zoom(1),
+            child: const Text('重置缩放'),
+          ),
+        ],
+      ),
     ),
     const Divider(height: 20),
-    Wrap(
-      spacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        const Text('阅读亮度'),
-        Text(
-          '${(_brightness * 100).round()}%',
-          key: const ValueKey('reader-brightness-value'),
-        ),
-        TextButton(
-          onPressed: _brightness == 1 ? null : () => _setReadingBrightness(1),
-          child: const Text('恢复 100%'),
-        ),
-      ],
+    ValueListenableBuilder<double>(
+      valueListenable: _brightnessNotifier,
+      builder: (context, brightness, _) => Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const Text('阅读亮度'),
+          Text(
+            '${(brightness * 100).round()}%',
+            key: const ValueKey('reader-brightness-value'),
+          ),
+          TextButton(
+            onPressed: brightness == 1 ? null : () => _setReadingBrightness(1),
+            child: const Text('恢复 100%'),
+          ),
+        ],
+      ),
     ),
     _readingBrightnessSlider(),
     _controlHeading(context, '页面色调'),
@@ -3987,15 +4030,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   child: child,
                 ),
               ),
-              if (_brightness < 1)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: ColoredBox(
-                      key: const ValueKey('reader-dimming'),
-                      color: Colors.black.withValues(alpha: 1 - _brightness),
-                    ),
-                  ),
-                ),
+              ValueListenableBuilder<double>(
+                valueListenable: _brightnessNotifier,
+                builder: (context, brightness, _) => brightness < 1
+                    ? Positioned.fill(
+                        child: IgnorePointer(
+                          child: ColoredBox(
+                            key: const ValueKey('reader-dimming'),
+                            color: Colors.black.withValues(
+                              alpha: 1 - brightness,
+                            ),
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
             ],
           ),
         ),
@@ -4062,6 +4111,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _page = page;
       _clearNextDecodes(visible: _pagesFor(page));
       _zoomScale = 1;
+      _zoomScaleNotifier.value = 1;
       _transform.value = Matrix4.identity();
       _splitHalf = initialSplitHalf;
       _currentPageIsSplit = _isSplitPage(page);
@@ -5253,6 +5303,9 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     _pageReveal.dispose();
     _returnHomePull.dispose();
     _transform.dispose();
+    _flushBrightnessSave();
+    _zoomScaleNotifier.dispose();
+    _brightnessNotifier.dispose();
     _focusNode.dispose();
     _pageController.dispose();
     _continuousController.dispose();
@@ -5586,8 +5639,11 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                             if (notification is ScrollUpdateNotification &&
                                 !_restoringScroll &&
                                 !_revealingSource &&
-                                _pendingAnchor == null) {
+                                _pendingAnchor == null &&
+                                !_continuousPageUpdateScheduled) {
+                              _continuousPageUpdateScheduled = true;
                               WidgetsBinding.instance.addPostFrameCallback((_) {
+                                _continuousPageUpdateScheduled = false;
                                 _updateContinuousPage();
                               });
                             }
@@ -6663,7 +6719,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final center = _viewportCenter;
     if (center == null) return;
     final closestPage = _closestContinuousPage(center);
-    _lastAnchor = _capturePosition();
+    _lastAnchor = _capturePosition(knownPage: closestPage);
     if (closestPage == _page) return;
     _translationGeneration++;
     final backwards = closestPage < _page;
@@ -6790,8 +6846,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           if (_detectedGutters.length > 80) {
             _detectedGutters.remove(_detectedGutters.keys.first);
           }
+          if (result != null) setState(() {});
         }
-        setState(() {});
       }
     }
   }
@@ -6800,20 +6856,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final pages = _pagesFor(_page);
     final key = _gutterKey(pages);
     final preview = <ReaderGutterPreviewPage>[];
-    if (key != null) {
-      for (final page in pages) {
-        final box = _imageKeys[page]?.currentContext?.findRenderObject();
-        final painter = box is RenderCustomPaint ? box.painter : null;
-        final image = box is RenderImage
-            ? box.image
-            : (painter is ReaderCropPainter ? painter.image : null);
-        if (image == null) break;
-        preview.add((image: image.clone(), rotation: _rotationFor(page)));
-      }
-    }
-    final ready = preview.length == pages.length;
+    var ready = false;
     final ReaderGutterSelection? selection;
     try {
+      if (key != null) {
+        for (final page in pages) {
+          final box = _imageKeys[page]?.currentContext?.findRenderObject();
+          final painter = box is RenderCustomPaint ? box.painter : null;
+          final image = box is RenderImage
+              ? box.image
+              : (painter is ReaderCropPainter ? painter.image : null);
+          if (image == null) break;
+          preview.add((image: image.clone(), rotation: _rotationFor(page)));
+        }
+      }
+      ready = preview.length == pages.length;
       selection = await _showReaderDialog<ReaderGutterSelection>(
         (context) => ReaderGutterDialog(
           mode: _gutterMode,
@@ -7862,12 +7919,16 @@ class _ProjectedPageImageState extends State<_ProjectedPageImage> {
   ImageStream? _stream;
   late final ImageStreamListener _listener = ImageStreamListener(
     (info, _) {
+      if (!mounted) {
+        info.dispose();
+        return;
+      }
       final image = info.image.clone();
       info.dispose();
       final oldImage = _image;
-      if (mounted) setState(() => _image = image);
-      oldImage?.dispose();
+      setState(() => _image = image);
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        oldImage?.dispose();
         if (mounted) widget.onAspectRatioChanged(image.width / image.height);
       });
     },
@@ -7979,17 +8040,37 @@ class _InteractivePageFramePreview extends StatelessWidget {
   final bool fade;
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(
-      painter: _InteractivePageFramePainter(
-        frame,
-        progress,
-        axis,
-        reverse,
-        fade,
+  Widget build(BuildContext context) {
+    if (fade) {
+      return FadeTransition(
+        opacity: ReverseAnimation(progress),
+        child: RepaintBoundary(
+          child: CustomPaint(painter: _StaticPageFramePainter(frame)),
+        ),
+      );
+    }
+    return RepaintBoundary(
+      child: CustomPaint(
+        painter: _InteractivePageFramePainter(frame, progress, axis, reverse),
       ),
-    ),
-  );
+    );
+  }
+}
+
+class _StaticPageFramePainter extends CustomPainter {
+  const _StaticPageFramePainter(this.frame);
+
+  final ReaderCurlFrame frame;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (frame.isDisposed || frame.size.isEmpty) return;
+    canvas.drawPicture(frame.picture);
+  }
+
+  @override
+  bool shouldRepaint(_StaticPageFramePainter oldDelegate) =>
+      frame != oldDelegate.frame;
 }
 
 class _InteractivePageFramePainter extends CustomPainter {
@@ -7998,29 +8079,18 @@ class _InteractivePageFramePainter extends CustomPainter {
     this.progress,
     this.axis,
     this.reverse,
-    this.fade,
   ) : super(repaint: progress);
 
   final ReaderCurlFrame frame;
   final Animation<double> progress;
   final Axis axis;
   final bool reverse;
-  final bool fade;
 
   @override
   void paint(Canvas canvas, Size size) {
     if (frame.isDisposed || frame.size.isEmpty) return;
     final t = progress.value.clamp(0.0, 1.0);
     if (t >= 1) return;
-    if (fade) {
-      canvas.saveLayer(
-        Offset.zero & size,
-        Paint()..color = Colors.white.withValues(alpha: 1 - t),
-      );
-      canvas.drawPicture(frame.picture);
-      canvas.restore();
-      return;
-    }
     final direction = reverse ? -1.0 : 1.0;
     final offset = axis == Axis.horizontal
         ? Offset(-direction * size.width * t, 0)
@@ -8036,6 +8106,5 @@ class _InteractivePageFramePainter extends CustomPainter {
       frame != oldDelegate.frame ||
       progress != oldDelegate.progress ||
       axis != oldDelegate.axis ||
-      reverse != oldDelegate.reverse ||
-      fade != oldDelegate.fade;
+      reverse != oldDelegate.reverse;
 }

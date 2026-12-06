@@ -899,6 +899,8 @@ class SeriesSynopsis extends StatefulWidget {
 class _SeriesSynopsisState extends State<SeriesSynopsis> {
   static const _inlineToggleSize = Size(30, 20);
   bool _expanded = false;
+  Object? _layoutCacheKey;
+  ({bool canExpand, ({String text, Rect button})? compact})? _layoutCache;
 
   ({String text, Rect button}) _compactSynopsis(
     TextPainter painter,
@@ -972,21 +974,42 @@ class _SeriesSynopsisState extends State<SeriesSynopsis> {
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(
-            text: widget.description,
-            style: DefaultTextStyle.of(context).style.merge(style),
-          ),
-          textDirection: Directionality.of(context),
-          textScaler: MediaQuery.textScalerOf(context),
-          locale: Localizations.maybeLocaleOf(context),
-          maxLines: widget.previewLines,
-        )..layout(maxWidth: constraints.maxWidth);
-        final canExpand = painter.didExceedMaxLines;
-        final compact = widget.compactPreview && canExpand
-            ? _compactSynopsis(painter, constraints.maxWidth)
-            : null;
-        painter.dispose();
+        final direction = Directionality.of(context);
+        final scaler = MediaQuery.textScalerOf(context);
+        final locale = Localizations.maybeLocaleOf(context);
+        final mergedStyle = DefaultTextStyle.of(context).style.merge(style);
+        final cacheKey = (
+          widget.description,
+          widget.previewLines,
+          widget.compactPreview,
+          _expanded,
+          constraints.maxWidth,
+          scaler,
+          direction,
+          locale,
+          mergedStyle,
+        );
+        late final bool canExpand;
+        late final ({String text, Rect button})? compact;
+        if (_layoutCacheKey == cacheKey && _layoutCache != null) {
+          canExpand = _layoutCache!.canExpand;
+          compact = _layoutCache!.compact;
+        } else {
+          final painter = TextPainter(
+            text: TextSpan(text: widget.description, style: mergedStyle),
+            textDirection: direction,
+            textScaler: scaler,
+            locale: locale,
+            maxLines: widget.previewLines,
+          )..layout(maxWidth: constraints.maxWidth);
+          canExpand = painter.didExceedMaxLines;
+          compact = widget.compactPreview && canExpand
+              ? _compactSynopsis(painter, constraints.maxWidth)
+              : null;
+          painter.dispose();
+          _layoutCacheKey = cacheKey;
+          _layoutCache = (canExpand: canExpand, compact: compact);
+        }
         final toggleTooltip = _expanded ? '收起简介' : '展开简介';
         final touch = CNTheme.usesTouchLayout(context);
         final toggleMark = Container(
