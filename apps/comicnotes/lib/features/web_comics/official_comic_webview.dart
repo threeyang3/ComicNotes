@@ -149,7 +149,7 @@ class _CopyPageList {
           functionBody: """
           if (location.origin !== origin || location.pathname !== path) return [];
           return await new Promise(resolve => {
-            let timer, lastSize = offset, lastGrowth = Date.now();
+            let timer, lastY = -1, lastSize = offset, lastGrowth = Date.now(), lastRewind = 0;
             const finish = urls => {
               clearTimeout(timer);
               if (window.__manjianPageBatch?.id === id) delete window.__manjianPageBatch;
@@ -164,12 +164,27 @@ class _CopyPageList {
               if (size >= target || Date.now() - lastGrowth >= 12000) {
                 const urls = [];
                 for (let i = offset; i < size; i++) {
-                  urls.push(nodes[i].getAttribute('data-src') || nodes[i].src);
+                  const raw = nodes[i].getAttribute('data-src') || nodes[i].getAttribute('src');
+                  if (!raw) break;
+                  try { urls.push(new URL(raw, document.baseURI).href); }
+                  catch (_) { break; }
                 }
-                finish(urls);
-                return;
+                if (urls.length || Date.now() - lastGrowth >= 12000) {
+                  finish(urls);
+                  return;
+                }
               }
-              window.scrollBy(0, Math.max(1, Math.round(innerHeight * 0.65)));
+              // A slow image can expand after we've passed the site's trigger.
+              // At the bottom, scrolling further produces no scroll event.
+              // Revisit the start of the last three published pages before advancing.
+              const y = window.scrollY;
+              if (size && y === lastY && Date.now() - Math.max(lastRewind, lastGrowth) >= 900) {
+                nodes[Math.max(0, size - 3)].scrollIntoView({block: 'start'});
+                lastRewind = Date.now();
+              } else {
+                window.scrollBy(0, Math.max(1, Math.round(innerHeight * 0.65)));
+              }
+              lastY = y;
               timer = setTimeout(step, 180);
             }
             step();
@@ -192,7 +207,9 @@ class _CopyPageList {
           return;
         }
       }
-      throw const ComicDocumentException('网站暂未提供后续页图，请稍后重试。');
+      throw ComicPageUnavailable(
+        '网站已提供前 $offset 页，暂未载入第 ${offset + 1} 页。请稍后重试。',
+      );
     } finally {
       stop();
     }

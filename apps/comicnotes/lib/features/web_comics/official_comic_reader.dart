@@ -22,6 +22,7 @@ import 'shared_web_read.dart';
 import 'web_comic_document.dart';
 import 'web_comic_download.dart';
 import 'web_comic_download_dialog.dart';
+import 'web_comic_http.dart';
 import 'web_comic_reader_route.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
@@ -32,6 +33,7 @@ import 'web_source_catalog.dart';
 import 'web_work_directory.dart';
 
 part 'official_comic_home.dart';
+part 'official_comic_search.dart';
 part 'official_comic_directory.dart';
 part 'official_comic_webview.dart';
 
@@ -93,6 +95,12 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   bool _refreshingHome = false;
   late bool _loadingBrowse, _backgroundWebView;
   Uri? _originalPage;
+  WebComicHttp? _searchHttp;
+  bool _usesNativeSearch(Uri url) =>
+      widget.site == OfficialComicSite.copyManga &&
+      widget.site.isSearch(url) &&
+      url != _originalPage;
+  bool get _nativeSearch => _usesNativeSearch(_initial);
   _WebsiteDirectory? _directory;
   String? _directoryGroup;
   ReaderFullscreenSession? _fullscreen;
@@ -141,6 +149,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
 
   @override
   void dispose() {
+    _searchHttp?.close();
     _fullscreen?.close();
     final pending = _requested?.ready;
     if (pending != null && !pending.isCompleted) {
@@ -184,7 +193,34 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
         }
       }
     }
-    if (_home == null || _refreshingHome) _ensureEnvironment();
+    if (_nativeSearch) {
+      unawaited(_searchCopy());
+    } else if (_home == null || _refreshingHome) {
+      _ensureEnvironment();
+    }
+  }
+
+  Future<void> _searchCopy() async {
+    final http = _searchHttp = WebComicHttp();
+    final page = _initial;
+    try {
+      final results = await _copySearchPage(http, page);
+      if (!mounted || _searchHttp != http) return;
+      setState(() {
+        _home = results;
+        _loading = _loadingBrowse = false;
+      });
+    } catch (error) {
+      if (mounted && _searchHttp == http) {
+        _failure(
+          page,
+          error is ComicDocumentException ? error.message : '未能取得搜索结果，请重试。',
+        );
+      }
+    } finally {
+      if (_searchHttp == http) _searchHttp = null;
+      http.close();
+    }
   }
 
   void _ensureEnvironment() {
@@ -197,9 +233,12 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       (widget.site.isBrowse(url) || widget.site.catalogIdentity(url) != null);
 
   Future<void> _visit(Uri url) async {
-    _ensureEnvironment();
+    _searchHttp?.close();
+    _searchHttp = null;
     final background = _needsBackgroundWebView(url);
-    final web = background == _backgroundWebView ? _web : null;
+    final web = !_usesNativeSearch(url) && background == _backgroundWebView
+        ? _web
+        : null;
     setState(() {
       _web = web;
       _refreshingHome =
@@ -221,6 +260,11 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       _failed = null;
       _loading = true;
     });
+    if (_nativeSearch) {
+      await _searchCopy();
+      return;
+    }
+    _ensureEnvironment();
     await web?.loadUrl(urlRequest: URLRequest(url: WebUri.uri(url)));
   }
 
@@ -311,6 +355,14 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   }
 
   Future<void> _turnPage(String id) async {
+    if (_nativeSearch) {
+      await _visit(
+        _initial.replace(
+          queryParameters: {..._initial.queryParameters, 'page': id},
+        ),
+      );
+      return;
+    }
     final web = _web, content = _home;
     if (web == null || content == null || _loadingBrowse) return;
     final generation = ++_navigation;
@@ -1061,8 +1113,9 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
             if (_showLoadProgress && _home == null)
               ValueListenableBuilder<int>(
                 valueListenable: _loadPercent,
-                builder: (_, percent, _) =>
-                    LinearProgressIndicator(value: percent / 100),
+                builder: (_, percent, _) => LinearProgressIndicator(
+                  value: _nativeSearch ? null : percent / 100,
+                ),
               ),
             Expanded(
               child: Stack(
@@ -1070,7 +1123,8 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
                 children: [
                   if (_runtimeError != null)
                     CNEmptyState(title: '无法启动网站阅读器', description: _runtimeError)
-                  else if (_directory == null &&
+                  else if (!_nativeSearch &&
+                      _directory == null &&
                       (_refreshingHome ||
                           _home == null ||
                           _home!.controls.isNotEmpty) &&

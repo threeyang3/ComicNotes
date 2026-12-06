@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show IOException;
 import 'dart:typed_data';
 
 import 'package:comicnotes_catalogs/comicnotes_catalogs.dart';
@@ -293,14 +294,23 @@ class WebComicDocument extends ComicDocument
     Map headers,
     CancellationToken token,
   ) async {
-    final result = await _http.read(
-      url,
-      headers: headers,
-      limit: 16 * 1024 * 1024,
-      cancellation: token,
-    );
+    final ({Uint8List bytes, int status, Map<String, String> headers}) result;
+    try {
+      result = await _http.read(
+        url,
+        headers: headers,
+        limit: 16 * 1024 * 1024,
+        cancellation: token,
+      );
+    } on TimeoutException {
+      throw const ComicPageUnavailable('网站图片加载超时，请重试。');
+    } on IOException {
+      throw const ComicPageUnavailable('未能连接图片服务器，请检查网络后重试。');
+    } on FormatException {
+      throw const ComicPageUnavailable('网站图片地址或响应超出阅读器支持的范围。');
+    }
     if (result.status != 200) {
-      throw ComicDocumentException('网站未返回本页图片（HTTP ${result.status}）。');
+      throw ComicPageUnavailable('网站未返回本页图片（HTTP ${result.status}）。');
     }
     token.throwIfCancelled();
     final bytes = result.bytes;
@@ -313,10 +323,14 @@ class WebComicDocument extends ComicDocument
           header.width < 1 ||
           header.height < 1 ||
           header.width * header.height > 40000000) {
-        throw const ComicDocumentException('WebP 图片超出阅读上限。');
+        throw const ComicPageUnavailable('网站 WebP 图片无效或超出阅读上限。');
       }
     } else {
-      inspectCatalogImage(bytes);
+      try {
+        inspectCatalogImage(bytes);
+      } on CatalogException {
+        throw const ComicPageUnavailable('网站返回的内容无法作为漫画图片显示。');
+      }
     }
     return bytes;
   }
