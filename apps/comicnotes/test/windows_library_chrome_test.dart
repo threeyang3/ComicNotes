@@ -139,6 +139,69 @@ void main() {
   );
 
   testWidgets(
+    'Windows online comics keeps the integrated caption and restores the library drag region',
+    (tester) async {
+      final calls = await _mountWindowsWorkspace(tester);
+
+      List<bool> integrationChanges() => [
+        for (final call in calls)
+          if (call.method == 'setIntegratedTitlebar')
+            (call.arguments as Map)['enabled'] as bool,
+      ];
+
+      void expectPublishedDragRegion(Rect region) {
+        expect(
+          calls
+              .lastWhere((call) => call.method == 'updateDragRegion')
+              .arguments,
+          {
+            'left': region.left,
+            'top': region.top,
+            'width': region.width,
+            'height': region.height,
+          },
+        );
+      }
+
+      final libraryDrag = find.byKey(_drag);
+      final homeRegion = tester.getRect(libraryDrag);
+      await tapLibrarySidebar(tester, '在线漫画');
+      await tester.pumpAndSettle();
+
+      expect(integrationChanges(), [true]);
+      final onlineDrag = find.byKey(
+        const ValueKey('web-comic-window-drag-region'),
+      );
+      final caption = find.byKey(
+        const ValueKey('web-comic-window-caption-space'),
+      );
+      final dragRegion = tester.getRect(onlineDrag);
+      final captionRegion = tester.getRect(caption);
+      expect(dragRegion.width, greaterThan(0));
+      expect(dragRegion.top, homeRegion.top);
+      expect(dragRegion.right, captionRegion.left);
+      expect(captionRegion.width, 138);
+      expect(captionRegion.right, tester.getSize(find.byType(Scaffold)).width);
+      expectPublishedDragRegion(dragRegion);
+
+      final backTooltip = MaterialLocalizations.of(
+        tester.element(onlineDrag),
+      ).backButtonTooltip;
+      final back = find.byTooltip(backTooltip).hitTestable();
+      expect(back, findsOneWidget);
+      expect(tester.getRect(back).right, lessThanOrEqualTo(dragRegion.left));
+      await tester.tap(back);
+      await tester.pumpAndSettle();
+
+      expect(integrationChanges(), [true]);
+      expect(onlineDrag, findsNothing);
+      expect(tester.getRect(libraryDrag), homeRegion);
+      expectPublishedDragRegion(homeRegion);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
+
+  testWidgets(
     'Windows groups destinations in the sidebar and preserves narrow navigation',
     (tester) async {
       final preferences = AppPreferencesStore()

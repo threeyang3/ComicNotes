@@ -10,7 +10,7 @@ typedef WindowsLibraryTitlebarMetrics = ({
   double trailingInset,
 });
 
-/// Integrates the system caption for the library and its public series details.
+/// Integrates the system caption for library and online catalog pages.
 class WindowsLibraryWindowChrome extends NavigatorObserver {
   WindowsLibraryWindowChrome() {
     _channel.setMethodCallHandler(_handleMessage);
@@ -19,6 +19,9 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
   static const _channel = MethodChannel('comicnotes/window-chrome');
   static const seriesRouteSettings = RouteSettings(
     name: 'windows-series-detail',
+  );
+  static const onlineRouteSettings = RouteSettings(
+    name: 'windows-online-catalog',
   );
   final metrics = ValueNotifier<WindowsLibraryTitlebarMetrics?>(null);
   Route<dynamic>? _topRoute;
@@ -57,6 +60,7 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
   bool _canIntegrate(Route<dynamic>? route) =>
       route is PageRoute &&
       (route.settings == seriesRouteSettings ||
+          route.settings == onlineRouteSettings ||
           route.isFirst && _workspaceEnabled);
 
   void setWorkspaceEnabled(bool enabled) {
@@ -161,6 +165,21 @@ class WindowsLibraryWindowChrome extends NavigatorObserver {
       unawaited(_invoke('setIntegratedTitlebar', {'enabled': false}));
     }
   }
+}
+
+class WindowsLibraryWindowChromeScope
+    extends InheritedNotifier<ValueNotifier<WindowsLibraryTitlebarMetrics?>> {
+  WindowsLibraryWindowChromeScope({
+    super.key,
+    required this.chrome,
+    required super.child,
+  }) : super(notifier: chrome.metrics);
+
+  final WindowsLibraryWindowChrome chrome;
+
+  static WindowsLibraryWindowChrome? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<WindowsLibraryWindowChromeScope>()
+      ?.chrome;
 }
 
 /// Places Flutter controls before the blank drag area and native buttons.

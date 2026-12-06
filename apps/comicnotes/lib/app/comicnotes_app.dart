@@ -441,14 +441,21 @@ class _ComicNotesAppState extends State<ComicNotesApp>
               null => navigation,
             },
           );
+          final window = switch (_windowsLibraryChrome) {
+            final chrome? => WindowsLibraryWindowChromeScope(
+              chrome: chrome,
+              child: workspace,
+            ),
+            null => workspace,
+          };
           final overlayStyle = widget.androidTablet
               ? Theme.of(context).appBarTheme.systemOverlayStyle
               : null;
           return overlayStyle == null
-              ? workspace
+              ? window
               : AnnotatedRegion<SystemUiOverlayStyle>(
                   value: overlayStyle,
-                  child: workspace,
+                  child: window,
                 );
         },
         home: Builder(
