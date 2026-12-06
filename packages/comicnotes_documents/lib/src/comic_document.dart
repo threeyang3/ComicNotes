@@ -89,6 +89,11 @@ class ComicDocumentException implements Exception {
   String toString() => 'ComicDocumentException: $message';
 }
 
+/// A page-level failure with a user-facing message safe to show in the reader.
+class ComicPageUnavailable extends ComicDocumentException {
+  const ComicPageUnavailable(super.message);
+}
+
 class ComicDocumentFingerprintMismatch extends ComicDocumentException {
   const ComicDocumentFingerprintMismatch({
     required this.expected,

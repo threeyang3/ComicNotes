@@ -33,14 +33,19 @@ class WebComicHttp {
     HttpClientRequest? request;
     StreamIterator<List<int>>? bodyStream;
     final stopped = Completer<Never>();
-    void stop() {
+    void stop([Object? cause]) {
       request?.abort();
       final stream = bodyStream;
       if (stream != null) unawaited(stream.cancel());
-      if (!stopped.isCompleted) stopped.completeError(StateError('请求已取消或超时。'));
+      if (!stopped.isCompleted) {
+        stopped.completeError(cause ?? StateError('请求已取消。'));
+      }
     }
 
-    final timer = Timer(const Duration(seconds: 22), stop);
+    final timer = Timer(
+      const Duration(seconds: 22),
+      () => stop(TimeoutException('网站响应超时。')),
+    );
     final unsubscribe = cancellation?.onCancel(stop);
     final release = _lifetime.token.onCancel(stop);
     Future<({Uint8List bytes, int status, Map<String, String> headers})>

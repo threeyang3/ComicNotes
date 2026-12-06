@@ -322,14 +322,20 @@ void main() {
         baseUrl: WebUri.uri(chapter),
         data: '''
       <title>排版测试 - 第一话 - 网站</title>
-      <span class="comicCount">10</span><ul class="comicContent-list" style="height:8000px"></ul>
+      <style>.comicContent-list li { height: 46vh; }</style>
+      <span class="comicCount">10</span><ul class="comicContent-list"></ul>
       <script>
         const list = document.querySelector('ul');
         function addPage(i) {
           list.insertAdjacentHTML('beforeend', '<li><img data-src="https://test.mangafunb.fun/'+i+'.png"></li>');
         }
         for (let i=0; i<6; i++) addPage(i);
-        addEventListener('scroll', () => { for (let i=6; i<10; i++) addPage(i); }, {once:true});
+        let reachedEnd = false;
+        addEventListener('scroll', () => {
+          if (list.children.length !== 6) return;
+          if (scrollY + innerHeight >= document.scrollingElement.scrollHeight - 2) reachedEnd = true;
+          else if (reachedEnd) { for (let i=6; i<10; i++) addPage(i); }
+        });
       </script>
     ''',
       );

@@ -7559,6 +7559,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   );
 
   static String _pageError(Object? error) {
+    if (error is ComicPageUnavailable) return error.message;
     if (error is SourceException) {
       return switch (error.kind) {
         SourceErrorKind.cancelled => '来源已断开或请求已取消，请从书库重新打开。',

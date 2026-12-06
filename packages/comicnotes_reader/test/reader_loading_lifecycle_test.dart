@@ -116,6 +116,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(book.attempts, 2);
       expect(frames, isEmpty);
+      expect(find.text('网站图片加载超时，请重试。'), findsOneWidget);
       expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -421,7 +422,8 @@ class _FlakyDocument extends _DelayedDocument {
 
   @override
   Future<Uint8List> readPage(int index) async {
-    if (++attempts <= 2) throw StateError('Temporary read failure');
+    if (++attempts == 1) throw StateError('Temporary read failure');
+    if (attempts == 2) throw const ComicPageUnavailable('网站图片加载超时，请重试。');
     return _bytes;
   }
 }
