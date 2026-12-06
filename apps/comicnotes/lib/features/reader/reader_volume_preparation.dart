@@ -58,27 +58,36 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   final fit = continuous
       ? BoxFit.fitWidth
       : ReaderFit.values.byName(preferences.fit).boxFit;
-  final prepared = await Future.wait([
-    for (final index in pages)
-      _preparePage(
-        document,
-        index,
-        readerViewportDecode(
-          slot,
-          devicePixelRatio: devicePixelRatio,
-          fit: fit,
-          rotated:
-              pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
-              false,
-          splitWide:
-              !continuous && !preferences.doublePage && preferences.splitWide,
+  final providers = <ImageProvider>[];
+  try {
+    final prepared = await Future.wait([
+      for (final index in pages)
+        _preparePage(
+          document,
+          index,
+          readerViewportDecode(
+            slot,
+            devicePixelRatio: devicePixelRatio,
+            fit: fit,
+            rotated:
+                pageRotations[document.pageAt(index).id]?.quarterTurns.isOdd ??
+                false,
+            splitWide:
+                !continuous && !preferences.doublePage && preferences.splitWide,
+          ),
+          cancellation,
+          availablePages[index],
+          providers,
         ),
-        cancellation,
-        availablePages[index],
-      ),
-  ], eagerError: false);
-  cancellation.throwIfCancelled();
-  return Map.fromEntries(prepared);
+    ], eagerError: false);
+    cancellation.throwIfCancelled();
+    return Map.fromEntries(prepared);
+  } catch (_) {
+    for (final provider in providers) {
+      unawaited(provider.evict());
+    }
+    rethrow;
+  }
 }
 
 Future<MapEntry<int, Uint8List>> _preparePage(
@@ -87,6 +96,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   ReaderViewportDecode target,
   CancellationToken cancellation,
   Uint8List? available,
+  List<ImageProvider> providers,
 ) async {
   cancellation.throwIfCancelled();
   final Uint8List data;
@@ -106,6 +116,7 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   }
   cancellation.throwIfCancelled();
   final provider = readerViewportImageProvider(data, target);
+  providers.add(provider);
   final stream = provider.resolve(ImageConfiguration.empty);
   final decoded = Completer<void>();
   final listener = ImageStreamListener(

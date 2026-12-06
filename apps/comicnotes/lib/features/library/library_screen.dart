@@ -3978,11 +3978,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
     var backgroundClosed = false;
     var choosingBackground = false;
-    final backgroundLoaded = backgrounds?.loadSelection(summary.series.id).then(
-      (selection) {
-        if (!backgroundClosed) backgroundSelection.value = selection;
-      },
-    );
+    final backgroundLoaded = backgrounds
+        ?.loadSelection(summary.series.id)
+        .then(
+          (selection) {
+            if (!backgroundClosed) backgroundSelection.value = selection;
+          },
+          onError: (Object error, StackTrace _) {
+            debugPrint('Failed to load series background: $error');
+          },
+        );
     unawaited(backgroundLoaded);
     final catalog = _catalog;
     final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
@@ -4512,18 +4517,30 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   : () async {
                       if (repairingCovers) return;
                       refresh(() => repairingCovers = true);
-                      final result = await widget.preparations!.repairCovers(
-                        fullSummary.documents.map((entry) => entry.document.id),
-                      );
-                      if (!context.mounted) return;
-                      refresh(() {
-                        repairingCovers = false;
-                        coverRefresh++;
-                      });
-                      _showMessage(
-                        '卷册封面已就绪 ${result.ready} 张'
-                        '${result.failed == 0 ? '' : ' · ${result.failed} 张未能取得'}',
-                      );
+                      try {
+                        final result = await widget.preparations!.repairCovers(
+                          fullSummary.documents.map(
+                            (entry) => entry.document.id,
+                          ),
+                        );
+                        if (!context.mounted) return;
+                        refresh(() => coverRefresh++);
+                        _showMessage(
+                          '卷册封面已就绪 ${result.ready} 张'
+                          '${result.failed == 0 ? '' : ' · ${result.failed} 张未能取得'}',
+                        );
+                      } catch (_) {
+                        if (context.mounted) {
+                          _showMessage(
+                            '卷册封面修复失败，请重试。',
+                            kind: CNNoticeKind.error,
+                          );
+                        }
+                      } finally {
+                        if (context.mounted) {
+                          refresh(() => repairingCovers = false);
+                        }
+                      }
                     },
               fillingMangaTag: fillingMangaTag,
               fillingDirectoryEditions: fillingDirectoryEditions,

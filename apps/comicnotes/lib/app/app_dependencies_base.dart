@@ -184,6 +184,9 @@ Future<AppDependencies> openAppDependencies({
   final rangeActivity = cacheActivities[StorageCacheKind.remoteRanges]!;
   final persistentCache = PersistentRangeCache(
     Directory(cachePath(StorageCacheKind.remoteRanges)),
+    maxBytes: 1024 * 1024 * 1024,
+    maxEntries: 16384,
+    maxPendingBytes: 24 * 1024 * 1024,
     acquire: rangeActivity.acquire,
     generation: () => rangeActivity.generation,
     budget: cacheBudget,
@@ -204,6 +207,7 @@ Future<AppDependencies> openAppDependencies({
   final database = !isolated && Platform.isMacOS
       ? await openLibraryDatabase(directory)
       : sqlite3.open(p.join(directory.path, 'comicnotes.sqlite'));
+  _configureDatabasePragmas(database);
   unawaited(cacheBudget.trim());
   final personalStores = PersonalDataStores.open(
     database,
@@ -801,5 +805,18 @@ Future<void> validatePageImage(Uint8List bytes) async {
     throw const ComicDocumentException('First image cannot be decoded');
   } finally {
     codec?.dispose();
+  }
+}
+
+void _configureDatabasePragmas(Database database) {
+  database
+    ..execute('PRAGMA busy_timeout = 5000')
+    ..execute('PRAGMA temp_store = MEMORY');
+  try {
+    database
+      ..execute('PRAGMA journal_mode = WAL')
+      ..execute('PRAGMA synchronous = NORMAL');
+  } catch (_) {
+    // In-memory or read-only databases may reject WAL mode; ignore gracefully.
   }
 }

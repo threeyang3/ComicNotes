@@ -512,9 +512,11 @@ class _CNPosterCardState extends State<CNPosterCard> {
                     width: .5,
                   ),
                 ),
-                child: card.onTap != null || card.revealTitleOnCover
-                    ? _interactiveCover(cover, titleStyle)
-                    : cover,
+                child: RepaintBoundary(
+                  child: card.onTap != null || card.revealTitleOnCover
+                      ? _interactiveCover(cover, titleStyle)
+                      : cover,
+                ),
               ),
             ),
           ),

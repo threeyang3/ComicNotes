@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -148,17 +149,11 @@ class ReaderSuperResolutionController extends ChangeNotifier {
         target.bytes,
       );
       if (bytes == null || !_retains(target)) return;
-      final codec = await ui.instantiateImageCodec(bytes);
-      try {
-        if (!_retains(target)) return;
-        final image = (await codec.getNextFrame()).image;
-        if (_retains(target)) {
-          target.image = image;
-        } else {
-          image.dispose();
-        }
-      } finally {
-        codec.dispose();
+      final image = await _decodeBounded(bytes);
+      if (_retains(target)) {
+        target.image = image;
+      } else {
+        image.dispose();
       }
     } catch (_) {
       // Unsupported or failed pages use the original. Retry only on a new target.
@@ -168,6 +163,46 @@ class ReaderSuperResolutionController extends ChangeNotifier {
         _startNext();
         notifyListeners();
       }
+    }
+  }
+
+  static const _maxDecodedPixels = 16 * 1000 * 1000;
+  static const _maxDecodedEdge = 8192;
+
+  static Future<ui.Image> _decodeBounded(Uint8List bytes) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+    ui.ImageDescriptor? descriptor;
+    ui.Codec? codec;
+    try {
+      descriptor = await ui.ImageDescriptor.encoded(buffer);
+      int? targetWidth;
+      int? targetHeight;
+      final width = descriptor.width;
+      final height = descriptor.height;
+      if (width > 0 && height > 0) {
+        var scale = 1.0;
+        final pixels = width * height;
+        if (pixels > _maxDecodedPixels) {
+          scale = math.min(scale, math.sqrt(_maxDecodedPixels / pixels));
+        }
+        final longest = math.max(width, height);
+        if (longest > _maxDecodedEdge) {
+          scale = math.min(scale, _maxDecodedEdge / longest);
+        }
+        if (scale < 1.0) {
+          targetWidth = math.max(1, (width * scale).floor());
+          targetHeight = math.max(1, (height * scale).floor());
+        }
+      }
+      codec = await descriptor.instantiateCodec(
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+      );
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec?.dispose();
+      descriptor?.dispose();
+      buffer.dispose();
     }
   }
 

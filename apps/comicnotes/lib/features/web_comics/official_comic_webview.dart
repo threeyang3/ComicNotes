@@ -49,7 +49,7 @@ extension OfficialWebViewPolicy on OfficialComicSite {
   // Only the chapter's published page elements are used. Keep the URLs in
   // their display order and leave lazy images on the CDN until the reader asks.
   String get pageManifestScript {
-    final copy = this == OfficialComicSite.copyManga;
+    final copy = isCopyManga;
     return """
     (() => {
       const copy = $copy;
@@ -278,16 +278,27 @@ class _BackgroundWebsiteViewState extends State<_BackgroundWebsiteView> {
         onReceivedError: config.onReceivedError,
       ),
     );
-    _started = _browser.run().catchError((Object _) {
-      if (mounted) widget.onError();
-    });
+    _started = _browser
+        .run()
+        .then((_) {
+          _running = true;
+        })
+        .catchError((Object _) {
+          if (mounted) widget.onError();
+        });
   }
+
+  bool _running = false;
 
   @override
   void dispose() {
     // run() sets the plugin's running flag asynchronously. Disposing before
     // it completes would leave the new browser alive after a quick back.
-    unawaited(_started.then((_) => _browser.dispose()));
+    unawaited(
+      _started.then((_) {
+        if (_running) return _browser.dispose().catchError((Object _) {});
+      }),
+    );
     super.dispose();
   }
 

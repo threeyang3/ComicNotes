@@ -1,6 +1,7 @@
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import 'reader_preferences.dart';
@@ -192,10 +193,10 @@ class _AnnotationPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_AnnotationPainter oldDelegate) =>
-      oldDelegate.regions != regions ||
-      oldDelegate.points != points ||
+      !listEquals(oldDelegate.regions, regions) ||
+      !listEquals(oldDelegate.points, points) ||
       oldDelegate.displayMode != displayMode ||
-      oldDelegate.draftRegions != draftRegions ||
+      !listEquals(oldDelegate.draftRegions, draftRegions) ||
       oldDelegate.draftPoint != draftPoint ||
       oldDelegate.activeRegion != activeRegion;
 }

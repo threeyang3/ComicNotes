@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -166,6 +167,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       _personalTags.clear();
     }
     if (oldWidget.viewState != widget.viewState) {
+      _searchDebounce?.cancel();
       _search.text = _filter.query;
     }
     if (metadataChanged ||
@@ -273,18 +275,45 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     );
   }
 
-  void _change(MediaLibraryFilter value) => setState(() {
-    _filter = value;
-    _select();
-  });
+  Timer? _searchDebounce;
+
+  void _change(MediaLibraryFilter value) {
+    final queryOnlyChange =
+        value.query != _filter.query &&
+        value.copyWith(query: _filter.query) == _filter;
+    final hadPendingSearch = _searchDebounce?.isActive ?? false;
+    _searchDebounce?.cancel();
+    if (queryOnlyChange && value.query.isNotEmpty) {
+      _searchDebounce = Timer(const Duration(milliseconds: 120), () {
+        if (!mounted) return;
+        setState(() {
+          _filter = value;
+          _select();
+        });
+      });
+      return;
+    }
+    if (hadPendingSearch &&
+        !queryOnlyChange &&
+        value.query == _filter.query &&
+        _search.text != value.query) {
+      value = value.copyWith(query: _search.text);
+    }
+    setState(() {
+      _filter = value;
+      _select();
+    });
+  }
 
   void _clear() {
+    _searchDebounce?.cancel();
     _search.clear();
     _change(MediaLibraryFilter(sort: _filter.sort));
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _search.dispose();
     _scroll.dispose();
     super.dispose();

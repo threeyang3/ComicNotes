@@ -134,9 +134,14 @@ class LibraryHome extends StatelessWidget {
     final wanted = available
         .where((item) => wantToRead.contains(item.series.id))
         .toList();
+    final latestAddedBySeries = {
+      for (final item in available) item.series.id: _latestAdded(item),
+    };
     final recent = [...available]
       ..sort((a, b) {
-        final time = _latestAdded(b).compareTo(_latestAdded(a));
+        final time = latestAddedBySeries[b.series.id]!.compareTo(
+          latestAddedBySeries[a.series.id]!,
+        );
         return time != 0
             ? time
             : a.series.id.value.compareTo(b.series.id.value);

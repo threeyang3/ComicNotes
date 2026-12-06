@@ -94,7 +94,7 @@ class _ResizableSidebarState extends State<ResizableSidebar> {
     try {
       file.parent.createSync(recursive: true);
       final temporary = File('${file.path}.tmp');
-      temporary.writeAsStringSync('$_width', flush: true);
+      temporary.writeAsStringSync('$_width');
       temporary.renameSync(file.path);
     } on FileSystemException {
       /* Keep this session's width. */

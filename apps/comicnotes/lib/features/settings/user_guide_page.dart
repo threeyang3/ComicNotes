@@ -4,8 +4,7 @@ import 'package:flutter/material.dart';
 import 'settings_reference_page.dart';
 import 'user_guide_content.dart';
 
-const userGuideWebsite =
-    'https://manjian-reading-notes.threeyang9.chatgpt.site';
+const userGuideWebsite = 'https://threeyang.top/ComicNotes/';
 
 Future<void> showUserGuide(BuildContext context) => Navigator.of(
   context,

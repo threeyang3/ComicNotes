@@ -1,8 +1,15 @@
 enum OfficialComicSite {
-  copyManga('拷贝漫画', 'www.copy20.com', {
+  copyMangaCn('拷贝漫画（国内）', 'www.copy4000.com', {
+    'www.copy4000.com',
+    'copy4000.com',
+  }),
+  copyManga('拷贝漫画（海外）', 'www.mangacopy.com', {
+    'www.mangacopy.com',
+    'mangacopy.com',
     'www.copy20.com',
     'copy20.com',
-    'www.copy4000.com',
+    'www.2026copy.com',
+    '2026copy.com',
   }),
   baozi('包子漫画', 'www.baozimh.com', {
     'www.baozimh.com',
@@ -13,8 +20,11 @@ enum OfficialComicSite {
   const OfficialComicSite(this.title, this.homeHost, this.hosts);
   final String title, homeHost;
   final Set<String> hosts;
+  bool get isCopyManga => this == copyManga || this == copyMangaCn;
+
   static OfficialComicSite? forSource(String key) => switch (key) {
     'copy_manga' => copyManga,
+    'copy_manga_cn' => copyMangaCn,
     'baozi' => baozi,
     _ => null,
   };
@@ -43,7 +53,7 @@ enum OfficialComicSite {
     if (uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.port != 443) {
       return false;
     }
-    final domains = this == copyManga
+    final domains = isCopyManga
         ? ['mangafunb.fun']
         : ['baozimh.com', 'bzcdn.net', 'twmanga.com'];
     return domains.any(
@@ -58,7 +68,7 @@ enum OfficialComicSite {
       uri.userInfo.isEmpty &&
       uri.port == 443;
 
-  String workId(Uri chapter) => chapter.pathSegments[this == copyManga ? 1 : 2];
+  String workId(Uri chapter) => chapter.pathSegments[isCopyManga ? 1 : 2];
 
   Uri? workPage(Uri? url) =>
       accepts(url) && RegExp(r'^/comic/[^/]+/?$').hasMatch(url!.path)
@@ -83,7 +93,7 @@ enum OfficialComicSite {
           'comic',
           if (this == baozi) 'chapter',
           comic,
-          if (this == copyManga) 'chapter',
+          if (isCopyManga) 'chapter',
           episode,
         ],
       ),
@@ -127,7 +137,7 @@ enum OfficialComicSite {
         address.length > 8192) {
       return false;
     }
-    final cdn = this == copyManga ? 'mangafunb.fun' : 'bzcdn.net';
+    final cdn = isCopyManga ? 'mangafunb.fun' : 'bzcdn.net';
     return (uri.host == cdn || uri.host.endsWith('.$cdn')) &&
         !uri.path.startsWith('/static/');
   }
@@ -135,7 +145,7 @@ enum OfficialComicSite {
   Uri? chapter(Uri? uri) {
     if (uri == null || !accepts(uri)) return null;
     final isChapter = switch (this) {
-      copyManga => RegExp(
+      copyManga || copyMangaCn => RegExp(
         r'^/comic/[^/]+/chapter/[a-zA-Z0-9-]+/?$',
       ).hasMatch(uri.path),
       baozi => RegExp(

@@ -93,6 +93,7 @@ BEGIN
             VALUE "FileDescription", "漫笺" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "manjian" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Manjian Contributors." "\0"
             VALUE "OriginalFilename", "manjian.exe" "\0"
             VALUE "ProductName", "Manjian" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

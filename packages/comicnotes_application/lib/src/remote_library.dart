@@ -323,9 +323,11 @@ class AddRemotePublication {
         check();
         if (onCoverPrepared != null) {
           try {
-            // Reuse the already open archive/PDF rather than opening the entire
-            // document again just to obtain its cover after preparation.
-            preparedCover = await document.coverBytes();
+            // Reuse page 0 bytes when the document has no separate cover
+            // presentation rather than re-reading/re-rendering page 0.
+            preparedCover = first != null && document is! ComicPresentation
+                ? first
+                : await document.coverBytes();
           } catch (_) {
             // Artwork is derived data; a missing cover cannot fail the import.
           }

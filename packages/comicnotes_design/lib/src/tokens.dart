@@ -355,45 +355,76 @@ class _CNWorkspaceTheme extends ThemeExtension<_CNWorkspaceTheme> {
 
 /// Semantic surfaces adapt to brightness; artwork retains its colors.
 class CNPalette {
-  CNPalette._(this.dark, this.skin) : _colors = skin._tones(dark);
+  CNPalette._(this.dark, this.skin) : _colors = skin._tones(dark) {
+    final c = _colors;
+    canvas = c?.canvas ?? (dark ? CNColors.canvas : const Color(0xFFFCFCFC));
+    sidebar = c?.sidebar ?? (dark ? CNColors.sidebar : const Color(0xFFF1F1F3));
+    surfaceElevated =
+        c?.panel ?? (dark ? CNColors.surfaceElevated : Colors.white);
+    textPrimary =
+        c?.ink ?? (dark ? CNColors.textPrimary : const Color(0xFF202024));
+    textSecondary =
+        c?.mutedInk ??
+        (dark ? CNColors.textSecondary : const Color(0xFF64646B));
+    separator = c == null
+        ? (dark ? CNColors.separator : const Color(0xFFE2E2E7))
+        : Color.lerp(sidebar, textPrimary, dark ? .14 : .13)!;
+    textTertiary = c == null
+        ? (dark ? CNColors.textTertiary : const Color(0xFF74747C))
+        : Color.lerp(textSecondary, canvas, dark ? .26 : .22)!;
+    accent = c?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF));
+    final preferred = dark ? canvas : Colors.white;
+    if (_contrastRatio(accent, preferred) >= 4.5) {
+      onAccent = preferred;
+    } else {
+      onAccent = _contrastRatio(accent, Colors.black) >= 4.5
+          ? Colors.black
+          : Colors.white;
+    }
+    selected =
+        c?.selected ??
+        (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5));
+    hover = c == null
+        ? (dark ? CNColors.hover : const Color(0xFFE9E9ED))
+        : Color.lerp(sidebar, textPrimary, dark ? .08 : .07)!;
+    progressTrack = c == null
+        ? (dark ? CNColors.progressTrack : const Color(0xFFE3E3E8))
+        : Color.lerp(sidebar, textPrimary, dark ? .18 : .15)!;
+    success = dark ? const Color(0xFF71DB90) : const Color(0xFF1F7A45);
+    warning = dark ? const Color(0xFFFFC978) : const Color(0xFF9C5B0C);
+    destructive = dark ? const Color(0xFFFF968F) : const Color(0xFFC53030);
+  }
+
+  static final Map<(CNSkin, bool), CNPalette> _cache = {};
+
   factory CNPalette.forSkin(CNSkin skin, {required bool dark}) =>
-      CNPalette._(dark, skin);
+      _cache.putIfAbsent((skin, dark), () => CNPalette._(dark, skin));
+
   final bool dark;
   final CNSkin skin;
   final _SkinTones? _colors;
+  late final Color canvas;
+  late final Color sidebar;
+  late final Color surfaceElevated;
+  late final Color separator;
+  late final Color textPrimary;
+  late final Color textSecondary;
+  late final Color textTertiary;
+  late final Color accent;
+  late final Color onAccent;
+  late final Color selected;
+  late final Color hover;
+  late final Color progressTrack;
+  late final Color success;
+  late final Color warning;
+  late final Color destructive;
+
   static CNPalette of(BuildContext context) {
     final theme = Theme.of(context);
-    return CNPalette._(
-      theme.brightness == Brightness.dark,
+    return CNPalette.forSkin(
       theme.extension<_CNWorkspaceTheme>()?.skin ?? CNSkin.classic,
+      dark: theme.brightness == Brightness.dark,
     );
-  }
-
-  Color get canvas =>
-      _colors?.canvas ?? (dark ? CNColors.canvas : const Color(0xFFFCFCFC));
-  Color get sidebar =>
-      _colors?.sidebar ?? (dark ? CNColors.sidebar : const Color(0xFFF1F1F3));
-  Color get surfaceElevated =>
-      _colors?.panel ?? (dark ? CNColors.surfaceElevated : Colors.white);
-  Color get separator => _colors == null
-      ? (dark ? CNColors.separator : const Color(0xFFE2E2E7))
-      : Color.lerp(sidebar, textPrimary, dark ? .14 : .13)!;
-  Color get textPrimary =>
-      _colors?.ink ?? (dark ? CNColors.textPrimary : const Color(0xFF202024));
-  Color get textSecondary =>
-      _colors?.mutedInk ??
-      (dark ? CNColors.textSecondary : const Color(0xFF64646B));
-  Color get textTertiary => _colors == null
-      ? (dark ? CNColors.textTertiary : const Color(0xFF74747C))
-      : Color.lerp(textSecondary, canvas, dark ? .26 : .22)!;
-  Color get accent =>
-      _colors?.accent ?? (dark ? CNColors.accent : const Color(0xFF007AFF));
-  Color get onAccent {
-    final preferred = dark ? canvas : Colors.white;
-    if (_contrastRatio(accent, preferred) >= 4.5) return preferred;
-    return _contrastRatio(accent, Colors.black) >= 4.5
-        ? Colors.black
-        : Colors.white;
   }
 
   Color accentTextOn(Color background) {
@@ -403,20 +434,6 @@ class CNPalette {
         ? tintedInk
         : textPrimary;
   }
-
-  Color get selected =>
-      _colors?.selected ??
-      (dark ? const Color(0xFF3C3C3F) : const Color(0xFFE0E0E5));
-  Color get hover => _colors == null
-      ? (dark ? CNColors.hover : const Color(0xFFE9E9ED))
-      : Color.lerp(sidebar, textPrimary, dark ? .08 : .07)!;
-  Color get progressTrack => _colors == null
-      ? (dark ? CNColors.progressTrack : const Color(0xFFE3E3E8))
-      : Color.lerp(sidebar, textPrimary, dark ? .18 : .15)!;
-  Color get success => dark ? const Color(0xFF71DB90) : const Color(0xFF1F7A45);
-  Color get warning => dark ? const Color(0xFFFFC978) : const Color(0xFF9C5B0C);
-  Color get destructive =>
-      dark ? const Color(0xFFFF968F) : const Color(0xFFC53030);
 }
 
 double _contrastRatio(Color a, Color b) {

@@ -45,6 +45,7 @@ class WebWorkDirectory<T extends Object> extends StatefulWidget {
 class _WebWorkDirectoryState<T extends Object>
     extends State<WebWorkDirectory<T>> {
   final _filter = TextEditingController();
+  final _scroll = ScrollController();
   final _directoryStart = GlobalKey();
   String _query = '';
   bool _reversed = false;
@@ -52,6 +53,7 @@ class _WebWorkDirectoryState<T extends Object>
   @override
   void dispose() {
     _filter.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -63,10 +65,15 @@ class _WebWorkDirectoryState<T extends Object>
   }
 
   void _showFirstMatch() {
-    Scrollable.ensureVisible(
-      _directoryStart.currentContext!,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-    );
+    final target = _directoryStart.currentContext;
+    if (target != null) {
+      Scrollable.ensureVisible(
+        target,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    } else if (_scroll.hasClients) {
+      _scroll.jumpTo(0);
+    }
   }
 
   Widget _toolbar(int count, bool narrow) {
@@ -166,6 +173,7 @@ class _WebWorkDirectoryState<T extends Object>
         return Padding(
           padding: EdgeInsets.symmetric(horizontal: inset),
           child: CustomScrollView(
+            controller: _scroll,
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.only(

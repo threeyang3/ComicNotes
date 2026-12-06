@@ -8,6 +8,7 @@ String _offlineLabel(List<WebOfflineVolume> volumes) {
       for (final part in volume.parts)
         if (part.start == part.chapterStart) part.origin.episode: part.chapter,
   };
+  if (chapters.isEmpty) return '已下载 · ${linked.first.file.title}';
   return chapters.length == 1
       ? '已下载 · ${chapters.values.first}'
       : '已下载 ${chapters.length} 章 · ${chapters.values.first} 等';

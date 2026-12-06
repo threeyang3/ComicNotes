@@ -1,11 +1,17 @@
 part of 'official_comic_reader.dart';
 
 // Use the same anonymous JSON endpoint and page size as the site's search form.
-Future<_HomeContents> _copySearchPage(WebComicHttp http, Uri page) async {
-  const site = OfficialComicSite.copyManga;
+Future<_HomeContents> _copySearchPage(
+  WebComicHttp http,
+  Uri page, {
+  required OfficialComicSite site,
+}) async {
   final query = page.queryParameters['q'] ?? '';
   final type = page.queryParameters['q_type'] ?? '';
-  final number = int.tryParse(page.queryParameters['page'] ?? '1') ?? 1;
+  final number = (int.tryParse(page.queryParameters['page'] ?? '1') ?? 1).clamp(
+    1,
+    10000,
+  );
   const size = 12;
   final offset = (number - 1) * size;
   final response = await http.read(

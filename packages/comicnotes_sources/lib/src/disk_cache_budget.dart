@@ -19,7 +19,7 @@ final class DiskCacheBudget {
   final _entries = <String, _CacheFile>{};
   final _readers = <String, int>{};
   Future<void> _operations = Future.value();
-  int _maxBytes, _reserved = 0, _bytes = 0;
+  int _maxBytes, _reserved = 0, _bytes = 0, _pendingOperations = 0;
   bool _initialized = false;
 
   bool retains(File file) => !_initialized || _entries.containsKey(_path(file));
@@ -49,28 +49,42 @@ final class DiskCacheBudget {
     ];
   });
 
-  Future<void Function()?> protect(File file) => _serialize(() async {
-    if (!await _initialize()) return null;
-    final path = _path(file);
-    final entry = _entries.remove(path);
-    if (entry == null) return null;
-    _entries[path] = entry;
-    final now = DateTime.now();
-    entry.touched = now;
-    if (now.difference(entry.persisted) > const Duration(minutes: 1)) {
-      if (!await _safeParent(p.dirname(path)) ||
-          await FileSystemEntity.type(path, followLinks: false) !=
-              FileSystemEntityType.file) {
-        _forget(path);
-        return null;
+  Future<void Function()?> protect(File file) {
+    if (_initialized && _pendingOperations == 0) {
+      final path = _path(file);
+      final entry = _entries[path];
+      if (entry == null) return Future.value();
+      final now = DateTime.now();
+      if (now.difference(entry.persisted) <= const Duration(minutes: 1)) {
+        _entries.remove(path);
+        _entries[path] = entry;
+        entry.touched = now;
+        return Future.value(_retain(path));
       }
-      entry.persisted = now;
-      try {
-        await file.setLastModified(now);
-      } on FileSystemException {}
     }
-    return _retain(path);
-  });
+    return _serialize(() async {
+      if (!await _initialize()) return null;
+      final path = _path(file);
+      final entry = _entries.remove(path);
+      if (entry == null) return null;
+      _entries[path] = entry;
+      final now = DateTime.now();
+      entry.touched = now;
+      if (now.difference(entry.persisted) > const Duration(minutes: 1)) {
+        if (!await _safeParent(p.dirname(path)) ||
+            await FileSystemEntity.type(path, followLinks: false) !=
+                FileSystemEntityType.file) {
+          _forget(path);
+          return null;
+        }
+        entry.persisted = now;
+        try {
+          await file.setLastModified(now);
+        } on FileSystemException {}
+      }
+      return _retain(path);
+    });
+  }
 
   void Function() _retain(String path) {
     _readers[path] = (_readers[path] ?? 0) + 1;
@@ -121,7 +135,10 @@ final class DiskCacheBudget {
   });
 
   Future<T> _serialize<T>(Future<T> Function() operation) {
-    final task = _operations.then((_) => operation());
+    _pendingOperations++;
+    final task = _operations.then((_) => operation()).whenComplete(() {
+      _pendingOperations--;
+    });
     _operations = task.then<void>(
       (_) {},
       onError: (Object _, StackTrace __) {},

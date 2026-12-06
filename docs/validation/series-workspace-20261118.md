@@ -90,4 +90,4 @@
 
 ![窄窗阅读首页](series-workspace-20261118/reading-narrow-large-text.png)
 
-[使用说明](../guide/media-library-and-cinematic-detail.md) · [原背景与备份实现](custom-series-background-20261118.md) · [原网页参考](https://manjian-series-workspace-20261118.threeyang9.chatgpt.site/)
+[使用说明](../guide/media-library-and-cinematic-detail.md) · [原背景与备份实现](custom-series-background-20261118.md)

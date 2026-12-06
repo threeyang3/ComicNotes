@@ -443,6 +443,7 @@ final class WebDavStorageSource
     HttpClientRequest? request;
     HttpClientResponse? unconsumed;
     StreamIterator<List<int>>? stream;
+    var completed = false;
     var sendCredentials = true;
     try {
       for (var redirects = 0; ; redirects++) {
@@ -482,8 +483,21 @@ final class WebDavStorageSource
         stop.token.throwIfCancelled();
         if (_redirectStatuses.contains(response.statusCode)) {
           if (!allowRedirects) throw _protocol;
-          _discard(response);
           unconsumed = null;
+          if (response.contentLength >= 0 && response.contentLength <= 8192) {
+            final drainIterator = stream = StreamIterator<List<int>>(response);
+            try {
+              while (await stop.token.wait(drainIterator.moveNext())) {}
+              stream = null;
+            } catch (_) {
+              stream = null;
+              unawaited(drainIterator.cancel().catchError((Object _) {}));
+              opened.abort();
+              if (timedOut || stop.token.isCancelled) rethrow;
+            }
+          } else {
+            _discard(response);
+          }
           final location = response.headers.value(HttpHeaders.locationHeader);
           if (location == null || redirects == 4) throw _protocol;
           uri = uri.resolve(location);
@@ -505,6 +519,20 @@ final class WebDavStorageSource
           throw _statusError(response.statusCode);
         }
         if (!readBody) {
+          if (response.contentLength >= 0 && response.contentLength <= 8192) {
+            unconsumed = null;
+            final drainIterator = stream = StreamIterator<List<int>>(response);
+            try {
+              while (await stop.token.wait(drainIterator.moveNext())) {}
+              stream = null;
+              completed = true;
+            } catch (_) {
+              stream = null;
+              unawaited(drainIterator.cancel().catchError((Object _) {}));
+              opened.abort();
+              if (timedOut || stop.token.isCancelled) rethrow;
+            }
+          }
           return _DavResponse(
             Uint8List(0),
             response.headers['link'],
@@ -532,6 +560,7 @@ final class WebDavStorageSource
           }
           bytes.add(chunk);
         }
+        completed = true;
         return _DavResponse(
           bytes.takeBytes(),
           response.headers['link'],
@@ -568,10 +597,14 @@ final class WebDavStorageSource
       deadline.cancel();
       unregisterSession();
       unregisterCaller?.call();
-      request?.abort();
-      if (unconsumed != null) _discard(unconsumed);
-      final active = stream;
-      if (active != null) unawaited(active.cancel().catchError((Object _) {}));
+      if (!completed) {
+        request?.abort();
+        if (unconsumed != null) _discard(unconsumed);
+        final active = stream;
+        if (active != null) {
+          unawaited(active.cancel().catchError((Object _) {}));
+        }
+      }
     }
   }
 

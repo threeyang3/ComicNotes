@@ -141,15 +141,14 @@ class ReaderLauncher {
     }
     final settings = appPreferences?.value;
     final seriesId = current.series.id.value;
-    final artbookEdition = PublicationSection.artbook.includes(current)
-        ? settings?.readingEditionFor((seriesId: seriesId, media: '画集'))
-        : null;
+    final media = PublicationSection.artbook.includes(current) ? '画集' : null;
     return target.preferred(
       current,
       remembered: remembered,
-      selectedEdition:
-          artbookEdition ??
-          settings?.readingEditionFor((seriesId: seriesId, media: null)),
+      selectedEdition: settings?.readingEditionFor((
+        seriesId: seriesId,
+        media: media,
+      )),
     );
   }
 

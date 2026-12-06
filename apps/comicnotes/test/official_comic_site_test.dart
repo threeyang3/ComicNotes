@@ -67,16 +67,46 @@ void main() {
   );
 
   test(
-    'CopyManga keeps its chapter id across catalog mirrors and page fragments',
+    'CopyManga keeps domestic and overseas sites separate with full chapter support',
     () {
-      const site = OfficialComicSite.copyManga;
-      final uri = Uri.parse(
+      const overseas = OfficialComicSite.copyManga;
+      const domestic = OfficialComicSite.copyMangaCn;
+
+      expect(overseas.isCopyManga, isTrue);
+      expect(domestic.isCopyManga, isTrue);
+      expect(OfficialComicSite.baozi.isCopyManga, isFalse);
+
+      final domesticUri = Uri.parse(
         'https://www.copy4000.com/comic/work/chapter/abc-123/#p=3',
       );
-      expect(site.catalogIdentity(uri), (comic: 'work', episode: 'abc-123'));
-      expect(site.chapter(uri)?.fragment, 'p=3');
-      expect(site.sourceKey, 'website:copyManga');
-      expect(site.catalogIdentity(site.work('work')), isNull);
+      expect(domestic.accepts(domesticUri), isTrue);
+      expect(overseas.accepts(domesticUri), isFalse);
+      expect(domestic.catalogIdentity(domesticUri), (
+        comic: 'work',
+        episode: 'abc-123',
+      ));
+      expect(domestic.chapter(domesticUri)?.fragment, 'p=3');
+      expect(domestic.sourceKey, 'website:copyMangaCn');
+      expect(domestic.catalogIdentity(domestic.work('work')), isNull);
+
+      for (final host in [
+        'www.mangacopy.com',
+        'www.copy20.com',
+        'www.2026copy.com',
+      ]) {
+        final overseasUri = Uri.parse(
+          'https://$host/comic/work/chapter/abc-123/#p=3',
+        );
+        expect(overseas.accepts(overseasUri), isTrue);
+        expect(domestic.accepts(overseasUri), isFalse);
+        expect(overseas.catalogIdentity(overseasUri), (
+          comic: 'work',
+          episode: 'abc-123',
+        ));
+        expect(overseas.chapter(overseasUri)?.fragment, 'p=3');
+      }
+      expect(overseas.sourceKey, 'website:copyManga');
+      expect(overseas.catalogIdentity(overseas.work('work')), isNull);
     },
   );
 }

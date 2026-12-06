@@ -30,8 +30,8 @@ class HomeResumeCard extends StatelessWidget {
   final ValueChanged<Offset> onMenu;
   final String? positionTooltip;
 
-  static final _darkTint = _coverTint(gain: .49, bias: 7);
-  static final _lightTint = _coverTint(gain: .62, bias: 100);
+  static final _darkTint = _coverTint(gain: .49, bias: 7, alpha: .62);
+  static final _lightTint = _coverTint(gain: .62, bias: 100, alpha: .56);
 
   @override
   Widget build(BuildContext context) {
@@ -222,14 +222,17 @@ class HomeResumeCard extends StatelessWidget {
     );
   }
 
-  Widget _glow(CNPalette palette, Color base, Size coverSize) => IgnorePointer(
-    child: ExcludeSemantics(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Opacity(
-            opacity: palette.dark ? .62 : .56,
-            child: ColorFiltered(
+  Widget _glow(
+    CNPalette palette,
+    Color base,
+    Size coverSize,
+  ) => RepaintBoundary(
+    child: IgnorePointer(
+      child: ExcludeSemantics(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ColorFiltered(
               colorFilter: palette.dark ? _darkTint : _lightTint,
               child: ImageFiltered(
                 imageFilter: ui.ImageFilter.blur(
@@ -244,27 +247,31 @@ class HomeResumeCard extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: AlignmentDirectional.centerStart,
-                end: AlignmentDirectional.centerEnd,
-                colors: [
-                  base.withValues(alpha: .14),
-                  base.withValues(alpha: palette.dark ? .42 : .38),
-                  base.withValues(alpha: palette.dark ? .28 : .32),
-                ],
-                stops: const [0, .42, 1],
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: AlignmentDirectional.centerStart,
+                  end: AlignmentDirectional.centerEnd,
+                  colors: [
+                    base.withValues(alpha: .14),
+                    base.withValues(alpha: palette.dark ? .42 : .38),
+                    base.withValues(alpha: palette.dark ? .28 : .32),
+                  ],
+                  stops: const [0, .42, 1],
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
 
-  static ColorFilter _coverTint({required double gain, required double bias}) {
+  static ColorFilter _coverTint({
+    required double gain,
+    required double bias,
+    double alpha = 1,
+  }) {
     // Saturate the actual cover colors while keeping white artwork from
     // lifting dark text surfaces and black artwork from darkening light ones.
     const saturation = 1.48;
@@ -292,7 +299,7 @@ class HomeResumeCard extends StatelessWidget {
       0,
       0,
       0,
-      1,
+      alpha,
       0,
     ]);
   }

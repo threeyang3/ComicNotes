@@ -241,13 +241,16 @@ class _WebComicScreenState extends State<WebComicScreen> {
     final installed = widget.store.sources
         .where((r) => r['id'] == source)
         .firstOrNull;
+    final preset = BuiltInWebSource.forId(source);
+    if (installed == null && preset == null) {
+      cnShowNotice(from, const CNNotice(title: '该漫画源已被移除，请重新导入后再打开。'));
+      return Future.value();
+    }
     return _open(
       source,
       from: from,
       installed: installed != null,
-      title:
-          installed?['name'] as String? ??
-          BuiltInWebSource.forId(source)!.title,
+      title: installed?['name'] as String? ?? preset!.title,
       resume: resume,
       favorite: favorite,
     );

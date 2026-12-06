@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -248,6 +249,11 @@ class PdfComicDocument extends ComicDocument
     );
   }
 
+  static Future<String> _sha256File(String path) => Isolate.run(
+    () async => (await sha256.bind(File(path).openRead()).first).toString(),
+    debugName: 'PDF SHA-256',
+  );
+
   static Future<PdfComicDocument> open(
     LocalFileDataSource source, {
     required DocumentId id,
@@ -258,7 +264,7 @@ class PdfComicDocument extends ComicDocument
     try {
       var computed = expectedFingerprint?.startsWith('pdf-range-v1:') == true
           ? await _rangeFingerprint(source)
-          : 'pdf-sha256:${await sha256.bind(File(source.identifier).openRead()).first}';
+          : 'pdf-sha256:${await _sha256File(source.identifier)}';
       if (expectedFingerprint != null &&
           computed.startsWith('pdf-range-v1:') &&
           expectedFingerprint.startsWith('$computed:')) {

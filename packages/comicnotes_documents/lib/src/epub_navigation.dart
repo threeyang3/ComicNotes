@@ -36,6 +36,9 @@ class _EpubTargetIndex {
       if (target.image == null || target.image == 0) {
         _add((target.path, null), index);
       }
+      if (target.contentDocument && target.image == null) {
+        _markupPaths.add(target.path);
+      }
       for (final id in target.fragments) {
         _add((target.path, id), index);
       }
@@ -43,6 +46,7 @@ class _EpubTargetIndex {
   }
 
   final _lookup = <(String, String?), int?>{};
+  final _markupPaths = <String>{};
 
   void _add((String, String?) target, int index) {
     _lookup[target] = _lookup.containsKey(target) ? null : index;
@@ -50,19 +54,27 @@ class _EpubTargetIndex {
 
   int? at(String path, String? fragment) => _lookup[(path, fragment)];
 
-  int? href(String base, String href) {
+  bool canLazyLoadFragments(String path) => _markupPaths.contains(path);
+
+  (String path, String? fragment)? parseHref(String base, String href) {
     try {
       final uri = Uri.parse(href);
       final path = uri.path.isEmpty && uri.hasFragment
           ? base
           : EpubComicDocument._resolve(base, href);
       final id = uri.hasFragment ? Uri.decodeComponent(uri.fragment) : null;
-      return at(path, id == '' ? null : id);
+      return (path, id == '' ? null : id);
     } on FormatException {
       return null;
     } on ComicDocumentException {
       return null;
     }
+  }
+
+  int? href(String base, String href) {
+    final parsed = parseHref(base, href);
+    if (parsed == null) return null;
+    return at(parsed.$1, parsed.$2);
   }
 }
 
@@ -152,9 +164,42 @@ Future<_EpubNavigation> _readEpubNavigation(
   ZipResourceArchive archive,
   XmlDocument package,
   String packagePath,
-  _EpubTargetIndex index,
-) async {
+  _EpubTargetIndex index, {
+  bool lazyFragments = false,
+}) async {
   final layout = _EpubPackageNavigation(package, packagePath);
+  final fragmentCache = <String, Future<Set<String>>>{};
+
+  Future<Set<String>> loadFragments(String targetPath) =>
+      fragmentCache.putIfAbsent(targetPath, () async {
+        final xml = await _epubXml(archive, targetPath);
+        final ids = <String, int>{};
+        for (final node in EpubComicDocument._elements(xml, '*')) {
+          final id = node.getAttribute('id');
+          if (id != null && id.isNotEmpty) {
+            ids.update(id, (n) => n + 1, ifAbsent: () => 1);
+          }
+        }
+        return ids.keys.where((id) => ids[id] == 1).toSet();
+      });
+
+  Future<int?> resolveHref(String base, String href) async {
+    final parsed = index.parseHref(base, href);
+    if (parsed == null) return null;
+    final (targetPath, fragment) = parsed;
+    final direct = index.at(targetPath, fragment);
+    if (direct != null ||
+        !lazyFragments ||
+        fragment == null ||
+        !index.canLazyLoadFragments(targetPath)) {
+      return direct;
+    }
+    final page = index.at(targetPath, null);
+    if (page == null) return null;
+    final ids = await loadFragments(targetPath);
+    return ids.contains(fragment) ? page : null;
+  }
+
   Future<List<ComicChapter>?> read({required bool xhtml}) async {
     try {
       final item = xhtml ? layout.nav : layout.ncx;
@@ -183,7 +228,7 @@ Future<_EpubNavigation> _readEpubNavigation(
                   .firstOrNull
                   ?.innerText;
         final title = label?.trim() ?? '';
-        final page = href == null ? null : index.href(path, href);
+        final page = href == null ? null : await resolveHref(path, href);
         if (page != null && title.isNotEmpty && title.length <= 4096) {
           chapters.add(ComicChapter(title: title, pageIndex: page));
         }
@@ -195,10 +240,8 @@ Future<_EpubNavigation> _readEpubNavigation(
     }
   }
 
-  return _EpubNavigation(
-    xhtml: await read(xhtml: true),
-    ncx: await read(xhtml: false),
-  );
+  final (xhtml, ncx) = await (read(xhtml: true), read(xhtml: false)).wait;
+  return _EpubNavigation(xhtml: xhtml, ncx: ncx);
 }
 
 XmlElement _epubElement(

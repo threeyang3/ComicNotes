@@ -1,0 +1,33 @@
+name: Bug Report · 问题反馈
+description: 报告应用崩溃、渲染异常、性能卡顿或功能缺陷
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简明扼要地描述你遇到的问题以及预期行为。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境
+      description: 应用版本、操作系统版本与芯片型号（例如 macOS 15.x Apple M2 / Windows 11 / Android 15）。
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: 补充信息 / 截图 / 日志
+      description: 如有截图或日志，请务必遮挡账号、凭据、个人路径与版权素材。

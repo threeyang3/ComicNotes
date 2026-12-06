@@ -373,14 +373,38 @@ class NoteAttachments {
     return p.join(_path(note), imageName);
   }
 
-  Future<NoteAttachmentInspection> inspect(Annotation note) async {
+  static const _isolateHashThreshold = 64 * 1024;
+
+  static Future<String> _sha256Hex(Uint8List bytes) {
+    if (bytes.length < _isolateHashThreshold) {
+      return Future.value(sha256.convert(bytes).toString());
+    }
+    final payload = TransferableTypedData.fromList([bytes]);
+    return Isolate.run(
+      () => sha256.convert(payload.materialize().asUint8List()).toString(),
+      debugName: 'NoteAttachment SHA-256',
+    );
+  }
+
+  Future<
+    ({
+      NoteAttachmentInspection inspection,
+      Map<String, Object?>? metadata,
+      Uint8List? bytes,
+    })
+  >
+  _inspectWithBytes(Annotation note) async {
     if (note.kind == AnnotationKind.bookmark) {
-      return const NoteAttachmentInspection(
-        state: NoteAttachmentState.notRequired,
+      return (
+        inspection: const NoteAttachmentInspection(
+          state: NoteAttachmentState.notRequired,
+        ),
+        metadata: null,
+        bytes: null,
       );
     }
-    Map<String, dynamic>? metadata;
-    Map<String, Object?> provenance = const {};
+    Map<String, Object?>? metadata;
+    var provenance = const <String, Object?>{};
     var byteLength = 0;
     try {
       if (await FileSystemEntity.type(_path(note), followLinks: false) ==
@@ -389,20 +413,28 @@ class NoteAttachments {
       }
       metadata = await _metadata(note);
       if (metadata == null) {
-        return const NoteAttachmentInspection(
-          state: NoteAttachmentState.missing,
-          message: '尚无持久化图片或附件元数据缺失',
+        return (
+          inspection: const NoteAttachmentInspection(
+            state: NoteAttachmentState.missing,
+            message: '尚无持久化图片或附件元数据缺失',
+          ),
+          metadata: null,
+          bytes: null,
         );
       }
       if (metadata['source'] is Map) {
         provenance = Map<String, Object?>.from(metadata['source'] as Map);
       }
       if (!_matchesAnchor(note, metadata)) {
-        return NoteAttachmentInspection(
-          state: NoteAttachmentState.anchorMismatch,
-          provenance: provenance,
-          hasMetadata: true,
-          message: '附件与笔记的原始出处不匹配',
+        return (
+          inspection: NoteAttachmentInspection(
+            state: NoteAttachmentState.anchorMismatch,
+            provenance: provenance,
+            hasMetadata: true,
+            message: '附件与笔记的原始出处不匹配',
+          ),
+          metadata: metadata,
+          bytes: null,
         );
       }
       if (metadata['anchor'] != _anchor(note)) {
@@ -411,11 +443,15 @@ class NoteAttachments {
       final file = File(_imagePath(note, metadata));
       final type = await FileSystemEntity.type(file.path, followLinks: false);
       if (type == FileSystemEntityType.notFound) {
-        return NoteAttachmentInspection(
-          state: NoteAttachmentState.missing,
-          provenance: provenance,
-          hasMetadata: true,
-          message: '笔记图片文件缺失',
+        return (
+          inspection: NoteAttachmentInspection(
+            state: NoteAttachmentState.missing,
+            provenance: provenance,
+            hasMetadata: true,
+            message: '笔记图片文件缺失',
+          ),
+          metadata: metadata,
+          bytes: null,
         );
       }
       if (type != FileSystemEntityType.file) {
@@ -423,29 +459,44 @@ class NoteAttachments {
       }
       final bytes = await file.readAsBytes();
       byteLength = bytes.length;
-      if (sha256.convert(bytes).toString() != metadata['sha256']) {
+      if (await _sha256Hex(bytes) != metadata['sha256']) {
         throw const FormatException('笔记图片校验失败');
       }
       AnnotationImageQuality.values.byName(metadata['quality'] as String);
-      return NoteAttachmentInspection(
-        state: NoteAttachmentState.healthy,
-        byteLength: byteLength,
-        provenance: provenance,
-        hasMetadata: true,
+      if (metadata['warning'] != null && metadata['warning'] is! String) {
+        throw const FormatException('笔记图片元数据格式错误');
+      }
+      return (
+        inspection: NoteAttachmentInspection(
+          state: NoteAttachmentState.healthy,
+          byteLength: byteLength,
+          provenance: provenance,
+          hasMetadata: true,
+        ),
+        metadata: metadata,
+        bytes: bytes,
       );
     } catch (error) {
-      return NoteAttachmentInspection(
-        state: NoteAttachmentState.corrupt,
-        byteLength: byteLength,
-        provenance: provenance,
-        hasMetadata: metadata != null,
-        message: error is FormatException ? error.message : '无法读取笔记图片',
+      return (
+        inspection: NoteAttachmentInspection(
+          state: NoteAttachmentState.corrupt,
+          byteLength: byteLength,
+          provenance: provenance,
+          hasMetadata: metadata != null,
+          message: error is FormatException ? error.message : '无法读取笔记图片',
+        ),
+        metadata: metadata,
+        bytes: null,
       );
     }
   }
 
+  Future<NoteAttachmentInspection> inspect(Annotation note) async =>
+      (await _inspectWithBytes(note)).inspection;
+
   Future<ResolvedAnnotationImage?> read(Annotation note) async {
-    final status = await inspect(note);
+    final result = await _inspectWithBytes(note);
+    final status = result.inspection;
     switch (status.state) {
       case NoteAttachmentState.missing:
       case NoteAttachmentState.anchorMismatch:
@@ -454,12 +505,9 @@ class NoteAttachments {
       case NoteAttachmentState.corrupt:
         throw FormatException(status.message ?? '笔记图片校验失败');
       case NoteAttachmentState.healthy:
-        final metadata = await _metadata(note);
-        if (metadata == null || !_matchesAnchor(note, metadata)) return null;
-        final bytes = await File(_imagePath(note, metadata)).readAsBytes();
-        if (sha256.convert(bytes).toString() != metadata['sha256']) {
-          throw const FormatException('笔记图片校验失败');
-        }
+        final metadata = result.metadata;
+        final bytes = result.bytes;
+        if (metadata == null || bytes == null) return null;
         return ResolvedAnnotationImage(
           bytes: bytes,
           alreadyCropped: true,

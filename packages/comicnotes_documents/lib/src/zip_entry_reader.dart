@@ -90,12 +90,12 @@ Future<Uint8List> _readZipEntry(
     try {
       cancellation?.throwIfCancelled();
       closing?.throwIfCancelled();
-      final bytes = await _decodeOnWorker(
+      final transferred = await _decodeOnWorker(
         TransferableTypedData.fromList([compressed]),
         entry,
       );
       cancellation?.throwIfCancelled();
-      return bytes;
+      return transferred.materialize().asUint8List();
     } finally {
       finish();
     }
@@ -110,11 +110,13 @@ Future<Uint8List> _readZipEntry(
   }
 }
 
-Future<Uint8List> _decodeOnWorker(
+Future<TransferableTypedData> _decodeOnWorker(
   TransferableTypedData input,
   _ZipEntry entry,
 ) => Isolate.run(
-  () => _decodeZipEntry(input.materialize().asUint8List(), entry),
+  () => TransferableTypedData.fromList([
+    _decodeZipEntry(input.materialize().asUint8List(), entry),
+  ]),
   debugName: 'ZIP inflate and CRC',
 );
 

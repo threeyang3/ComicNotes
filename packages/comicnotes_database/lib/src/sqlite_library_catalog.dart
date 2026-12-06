@@ -611,11 +611,26 @@ class SqliteLibraryCatalog
         );
       }
     }
+    final pagesByDocument = <String, List<DocumentPage>>{};
+    if (!forSync && loadPages && rows.isNotEmpty) {
+      final ids = rows.map((row) => row['document_id'] as String).toSet();
+      for (final pageRow in _database.select(
+        '''SELECT * FROM document_pages
+        WHERE document_id IN (SELECT value FROM json_each(?))
+        AND locator_json IS NOT NULL
+        ORDER BY document_id, page_index''',
+        [jsonEncode(ids.toList())],
+      )) {
+        pagesByDocument
+            .putIfAbsent(pageRow['document_id'] as String, () => [])
+            .add(_pageFromRow(pageRow));
+      }
+    }
     return rows.map((row) {
       final documentId = row['document_id'] as String;
       final pages = forSync || !loadPages
           ? const <DocumentPage>[]
-          : _pagesForDocument(documentId);
+          : (pagesByDocument[documentId] ?? const <DocumentPage>[]);
       return LibraryEntry(
         originLocations: List.unmodifiable(
           originLocations[documentId] ?? const <String>[],
@@ -3458,23 +3473,25 @@ class SqliteLibraryCatalog
   static DateTime? _dateOrNull(String? value) =>
       value == null ? null : DateTime.tryParse(value);
 
+  DocumentPage _pageFromRow(Row row) => DocumentPage(
+    id: PageId(row['page_id'] as String),
+    pageIndex: row['page_index'] as int,
+    sourceName: row['source_name'] as String,
+    fingerprint: row['fingerprint'] as String?,
+    locator: SourcePageLocator.fromJson(
+      Map<String, Object?>.from(
+        jsonDecode(row['locator_json'] as String) as Map,
+      ),
+    ),
+  );
+
   List<DocumentPage> _pagesForDocument(String documentId) => [
     for (final row in _database.select(
       '''SELECT * FROM document_pages WHERE document_id = ?
       AND locator_json IS NOT NULL ORDER BY page_index''',
       [documentId],
     ))
-      DocumentPage(
-        id: PageId(row['page_id'] as String),
-        pageIndex: row['page_index'] as int,
-        sourceName: row['source_name'] as String,
-        fingerprint: row['fingerprint'] as String?,
-        locator: SourcePageLocator.fromJson(
-          Map<String, Object?>.from(
-            jsonDecode(row['locator_json'] as String) as Map,
-          ),
-        ),
-      ),
+      _pageFromRow(row),
   ];
 }
 
