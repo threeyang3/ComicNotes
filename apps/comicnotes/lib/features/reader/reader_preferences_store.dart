@@ -331,9 +331,16 @@ class ReaderPreferencesStore extends ChangeNotifier {
         _defaults ??
         automatic ??
         _deviceDefaults;
-    return reading.withAnnotationDisplay(
-      _seriesAnnotationDisplays[id] ?? _defaultAnnotationDisplay,
-    );
+    final display = _seriesAnnotationDisplays[id] ?? _defaultAnnotationDisplay;
+    // A saved brightness or layout can still leave the direction automatic.
+    if (reading.direction == null && automatic?.direction != null) {
+      return ReaderPreferences.fromJson({
+        ...reading.toJson(),
+        'direction': automatic!.direction,
+        'annotationDisplay': display.name,
+      });
+    }
+    return reading.withAnnotationDisplay(display);
   }
 
   /// Known import identity wins over a managed/offline copy's cache path.

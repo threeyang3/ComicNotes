@@ -41,6 +41,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
   Map<PageId, ReaderPageRotation> pageRotations = const {},
   required CancellationToken cancellation,
   List<int> standalonePages = const [],
+  Map<int, Uint8List> availablePages = const {},
 }) async {
   cancellation.throwIfCancelled();
   final pages = _firstScreenPages(
@@ -73,6 +74,7 @@ Future<Map<int, Uint8List>> prepareVolumeFirstScreen(
               !continuous && !preferences.doublePage && preferences.splitWide,
         ),
         cancellation,
+        availablePages[index],
       ),
   ], eagerError: false);
   cancellation.throwIfCancelled();
@@ -84,11 +86,17 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   int index,
   ReaderViewportDecode target,
   CancellationToken cancellation,
+  Uint8List? available,
 ) async {
   cancellation.throwIfCancelled();
   final Uint8List data;
   try {
-    data = await document.readPage(index);
+    final read = document.cancellablePageRead;
+    data =
+        available ??
+        await (read == null
+            ? document.readPage(index)
+            : read(index, cancellation));
   } on SourceException {
     rethrow;
   } on ComicDocumentFingerprintMismatch {
@@ -117,10 +125,16 @@ Future<MapEntry<int, Uint8List>> _preparePage(
   stream.addListener(listener);
   try {
     await cancellation.wait(decoded.future);
+  } catch (_) {
+    unawaited(provider.evict());
+    rethrow;
   } finally {
     stream.removeListener(listener);
   }
-  cancellation.throwIfCancelled();
+  if (cancellation.isCancelled) {
+    unawaited(provider.evict());
+    cancellation.throwIfCancelled();
+  }
   return MapEntry(index, data);
 }
 
@@ -161,6 +175,7 @@ class PreparedVolumeDocument extends ComicDocument
   final _inFlight = <Object, Future<Uint8List>>{};
   static final _coverKey = Object();
   bool _readsStopped = false;
+  Completer<void>? _drained;
   Future<void>? _closing;
 
   @override
@@ -240,6 +255,7 @@ class PreparedVolumeDocument extends ComicDocument
       completion.completeError(error, stack);
     } finally {
       if (identical(_inFlight[key], completion.future)) _inFlight.remove(key);
+      if (_inFlight.isEmpty) _drained?.complete();
     }
   }
 
@@ -305,10 +321,12 @@ class PreparedVolumeDocument extends ComicDocument
       try {
         stopPendingReads();
       } finally {
-        await Future.wait([
-          for (final read in _inFlight.values.toList(growable: false))
-            read.then<void>((_) {}, onError: (Object _, StackTrace _) {}),
-        ]);
+        // Closing only needs completion. A page error belongs to the reader
+        // that requested it, which can be running in a different error zone.
+        if (_inFlight.isNotEmpty) {
+          _drained = Completer<void>();
+          await _drained!.future;
+        }
         await _inner.close();
       }
       completion.complete();

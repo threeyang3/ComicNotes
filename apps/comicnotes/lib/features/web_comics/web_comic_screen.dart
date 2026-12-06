@@ -11,6 +11,9 @@ import 'web_comic_http.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
 import 'web_source_browser.dart';
+import 'web_favorites.dart';
+import 'web_offline_library.dart';
+import 'web_reading_history.dart';
 import 'web_source_catalog.dart';
 
 export 'official_comic_reader.dart'
@@ -25,10 +28,14 @@ class WebComicScreen extends StatefulWidget {
     required this.store,
     required this.preferences,
     required this.appPreferences,
+    this.favoritesOnly = false,
+    this.offline,
   });
   final WebComicStore store;
   final ReaderPreferencesStore preferences;
   final AppPreferences appPreferences;
+  final bool favoritesOnly;
+  final WebOfflineLibrary? offline;
   @override
   State<WebComicScreen> createState() => _WebComicScreenState();
 }
@@ -37,10 +44,8 @@ class _WebComicScreenState extends State<WebComicScreen> {
   bool _busy = false;
   String? _error;
   final _downloads = WebComicHttp();
-  VeneraSession? _active;
   @override
   void dispose() {
-    _active?.close();
     _downloads.close();
     super.dispose();
   }
@@ -89,16 +94,21 @@ class _WebComicScreenState extends State<WebComicScreen> {
     await _openSite(site, start: selected);
   }
 
-  Future<void> _openSite(OfficialComicSite site, {Uri? start}) async {
+  Future<void> _openSite(
+    OfficialComicSite site, {
+    Uri? start,
+    BuildContext? from,
+  }) async {
     await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => OfficialComicReader(
+      from ?? context,
+      webComicEntryRoute<void>(
+        (_) => OfficialComicReader(
           site: site,
           store: widget.store,
           preferences: widget.preferences,
           appPreferences: widget.appPreferences,
           start: start,
+          returnToDirectory: from != null && site.chapter(start) != null,
         ),
       ),
     );
@@ -162,49 +172,107 @@ class _WebComicScreenState extends State<WebComicScreen> {
     }
   }
 
-  Future<void> _open(String id, {required bool installed}) async {
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    VeneraSession? session;
-    try {
-      final preset = BuiltInWebSource.forId(id);
-      final script = installed
-          ? widget.store.script(id)
-          : await preset!.loadScript(_downloads);
-      if (!mounted) return;
-      session = await VeneraSession.open(script);
-      if (!mounted) return;
-      _active = session;
-      await session.call('settings', [widget.store.settings(id)]);
-      await session.call('init');
-      if (!mounted) return;
-      if (ModalRoute.of(context)?.isCurrent != true) return;
-      if (!installed && preset!.needsDownload) {
-        widget.store.save(session.metadata, script);
-      }
-      final active = session;
-      await Navigator.push(
-        context,
-        MaterialPageRoute<void>(
-          builder: (_) => WebSourceBrowser(
-            session: active,
-            browseCatalog: preset?.browseCatalog ?? false,
-            store: widget.store,
-            preferences: widget.preferences,
-            appPreferences: widget.appPreferences,
-          ),
+  Future<void> _open(
+    String id, {
+    required bool installed,
+    BuildContext? from,
+    required String title,
+    WebHistoryEntry? resume,
+    WebFavorite? favorite,
+  }) async {
+    final preset = BuiltInWebSource.forId(id);
+    await Navigator.push(
+      from ?? context,
+      webComicEntryRoute<void>(
+        (_) => WebSourceEntry(
+          title: title,
+          loadScript: () async => installed
+              ? widget.store.script(id)
+              : await preset!.loadScript(_downloads),
+          persistScript: !installed && preset?.needsDownload == true,
+          browseCatalog: preset?.browseCatalog == true,
+          store: widget.store,
+          preferences: widget.preferences,
+          appPreferences: widget.appPreferences,
+          resume: resume,
+          favorite: favorite,
         ),
-      );
-    } catch (e) {
-      if (mounted) setState(() => _error = webComicError(e));
-    } finally {
-      if (identical(_active, session)) _active = null;
-      session?.close();
-      if (mounted) setState(() => _busy = false);
-    }
+      ),
+    );
+    if (mounted) setState(() {});
   }
+
+  Map<String, String> get _sourceNames => {
+    for (final site in OfficialComicSite.values) site.sourceKey: site.title,
+    for (final preset in BuiltInWebSource.values) preset.id: preset.title,
+    for (final row in widget.store.sources)
+      row['id'] as String: row['name'] as String,
+  };
+
+  Future<void> _openWork(
+    BuildContext from,
+    String source, {
+    WebFavorite? favorite,
+    WebHistoryEntry? resume,
+  }) {
+    final site = OfficialComicSite.values
+        .where((s) => s.sourceKey == source)
+        .firstOrNull;
+    if (site != null) {
+      final comic = resume?.comic ?? favorite!.comic;
+      final saved = favorite?.workUrl;
+      final directory = site.workPage(saved) == site.work(comic)
+          ? saved
+          : site.work(comic);
+      return _openSite(
+        site,
+        from: from,
+        start:
+            (resume == null
+                ? null
+                : site.historyChapter(
+                    comic,
+                    resume.episode,
+                    resume.chapterUrl,
+                  )) ??
+            directory,
+      );
+    }
+    final installed = widget.store.sources
+        .where((r) => r['id'] == source)
+        .firstOrNull;
+    return _open(
+      source,
+      from: from,
+      installed: installed != null,
+      title:
+          installed?['name'] as String? ??
+          BuiltInWebSource.forId(source)!.title,
+      resume: resume,
+      favorite: favorite,
+    );
+  }
+
+  Future<void> _resume(BuildContext from, WebHistoryEntry entry) =>
+      _openWork(from, entry.source, resume: entry);
+
+  Future<void> _history() async {
+    await showWebReadingHistory(
+      context,
+      store: widget.store,
+      sourceNames: _sourceNames,
+      resume: _resume,
+    );
+    if (mounted) setState(() {});
+  }
+
+  Widget _favorites() => WebFavoritesScreen(
+    offline: widget.offline,
+    store: widget.store,
+    sourceNames: _sourceNames,
+    resume: _resume,
+    open: (from, work) => _openWork(from, work.source, favorite: work),
+  );
 
   Future<void> _remove(String id, String title, {required bool builtIn}) async {
     final confirmed = await cnConfirm(
@@ -236,6 +304,7 @@ class _WebComicScreenState extends State<WebComicScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.favoritesOnly) return _favorites();
     final installed = {
       for (final row in widget.store.sources) row['id'] as String: row,
     };
@@ -247,7 +316,13 @@ class _WebComicScreenState extends State<WebComicScreen> {
         CNCompactWindowToolbar.usesCompactLayout(context) &&
         Navigator.canPop(context);
     return Scaffold(
+      backgroundColor: CNPalette.of(context).canvas,
       appBar: webComicBar(context, '在线漫画', [
+        IconButton(
+          tooltip: '阅读历史',
+          onPressed: _busy ? null : _history,
+          icon: const Icon(CupertinoIcons.clock),
+        ),
         IconButton(
           tooltip: '打开作品链接',
           onPressed: _busy ? null : _openLink,
@@ -280,9 +355,30 @@ class _WebComicScreenState extends State<WebComicScreen> {
               Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
             Expanded(
               child: ListView.separated(
-                itemCount: OfficialComicSite.values.length + sources.length,
+                itemCount: 1 + OfficialComicSite.values.length + sources.length,
                 separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (_, i) {
+                itemBuilder: (_, index) {
+                  if (index == 0) {
+                    return ListTile(
+                      leading: const SizedBox(
+                        width: 52,
+                        child: Icon(CupertinoIcons.star),
+                      ),
+                      title: const Text('在线收藏'),
+                      trailing: const Icon(
+                        CupertinoIcons.chevron_right,
+                        size: 15,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      onTap: _busy
+                          ? null
+                          : () => Navigator.push(
+                              context,
+                              webComicEntryRoute<void>((_) => _favorites()),
+                            ),
+                    );
+                  }
+                  final i = index - 1;
                   if (i < OfficialComicSite.values.length) {
                     final site = OfficialComicSite.values[i];
                     final last = widget.store
@@ -310,7 +406,8 @@ class _WebComicScreenState extends State<WebComicScreen> {
                   return _sourceTile(
                     title: title,
                     subtitle: preset?.description ?? '版本 ${source!['version']}',
-                    open: () => _open(id, installed: source != null),
+                    open: () =>
+                        _open(id, title: title, installed: source != null),
                     action: source == null
                         ? null
                         : IconButton(

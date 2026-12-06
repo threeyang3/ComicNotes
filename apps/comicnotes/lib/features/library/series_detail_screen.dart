@@ -25,6 +25,7 @@ import 'series_volume_groups.dart';
 import 'publication_section.dart';
 import 'publication_status.dart';
 import 'series_volume_editions.dart';
+import 'series_edition_choices.dart';
 import 'series_reading_editions.dart';
 import 'series_volume_selection.dart';
 import 'series_cover.dart';
@@ -118,15 +119,17 @@ class SeriesDetailScreen extends StatelessWidget {
     this.offline,
     this.downloadQueue,
     required this.summary,
-    required this.seriesDocumentCount,
+    required this.seriesDocuments,
     required this.filteredDocuments,
-    required this.resourceOverview,
     required this.fileAvailability,
     required this.sort,
     required this.onSort,
     required this.volumeGroupAnchor,
     required this.onVolumeGroupChanged,
     required this.editionFilter,
+    required this.editionCatalog,
+    this.linkedReading,
+    required this.onResetReadingEdition,
     required this.onEditionFilterChanged,
     required this.hiddenVersionPublications,
     required this.onOpen,
@@ -179,15 +182,18 @@ class SeriesDetailScreen extends StatelessWidget {
   final VoidCallback? onMoveToPrivacySpace;
   final VoidCallback? onLockPrivacySpace, onRemoveFromPrivacySpace;
   final SeriesSummary summary;
-  final int seriesDocumentCount;
+  final List<LibraryEntry> seriesDocuments;
   final List<LibraryEntry> filteredDocuments;
-  final SeriesResourceOverview resourceOverview;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final SeriesVolumeSort sort;
   final ValueChanged<SeriesVolumeSort> onSort;
   final DocumentId? volumeGroupAnchor;
   final ValueChanged<DocumentId> onVolumeGroupChanged;
   final SeriesEditionFilter editionFilter;
+  final SeriesEditionCatalog editionCatalog;
+  final ({SeriesSummary summary, SeriesEditionFilter group, bool fallback})?
+  linkedReading;
+  final VoidCallback onResetReadingEdition;
   final ValueChanged<SeriesEditionFilter> onEditionFilterChanged;
   final Set<PublicationId> hiddenVersionPublications;
   final VoidCallback onEdit;
@@ -316,7 +322,7 @@ class SeriesDetailScreen extends StatelessWidget {
     if (!CNTheme.usesDesktopControls(context) ||
         _privateWorkspace ||
         initialPage != SeriesWorkspacePage.reading ||
-        seriesDocumentCount != 1 ||
+        seriesDocuments.length != 1 ||
         summary.publications.length != 1 ||
         summary.documents.length != 1) {
       return null;
@@ -367,20 +373,26 @@ class SeriesDetailScreen extends StatelessWidget {
     WindowsLibraryTitlebarMetrics? windowsTitlebar,
   ) {
     final cinematic = _cinematic;
-    final seriesSections = _byPublicationSection(summary.documents);
+    final readingSource = linkedReading?.summary ?? summary;
+    final seriesSections = _byPublicationSection(readingSource.documents);
     final primarySection =
         PublicationSection.values
             .where(seriesSections.containsKey)
             .firstOrNull ??
         PublicationSection.main;
     final primaryDocuments = seriesSections[primarySection] ?? const [];
-    final primarySummary = primarySeriesReadingScope(summary);
+    final primarySummary = primarySeriesReadingScope(readingSource);
     final readingStatusEditions = cinematic
         ? const <SeriesResourceEdition>[]
-        : resourceOverview.primaryReadingEditions;
-    final readingEditions = seriesReadingEditions(
-      seriesSections[PublicationSection.main] ?? const [],
-    );
+        : SeriesResourceOverview(
+            seriesDocuments,
+            availableLocalDocuments: storage.availableLocal,
+          ).primaryReadingEditions;
+    final readingEditions = linkedReading != null
+        ? const <SeriesReadingEdition>[]
+        : seriesReadingEditions(
+            seriesSections[PublicationSection.main] ?? const [],
+          );
     final preferredReadingEdition =
         appPreferences.value.seriesReadingEditions[summary.series.id.value];
     final readingEdition = selectSeriesReadingEdition(
@@ -391,6 +403,10 @@ class SeriesDetailScreen extends StatelessWidget {
         readingEdition?.summary ??
         summarizeSeries(primaryDocuments).singleOrNull ??
         primarySummary;
+    final linkedGroup = linkedReading?.group;
+    final editionLabel =
+        linkedGroup?.label ??
+        (readingEdition?.isUnlabelled == false ? readingEdition?.label : null);
     final readingDocuments = readingSummary.documents
         .map((entry) => entry.document.id)
         .toSet();
@@ -398,7 +414,7 @@ class SeriesDetailScreen extends StatelessWidget {
         .map((entry) => entry.publication.id)
         .toSet();
     final readingHiddenPublications = {
-      for (final entry in primaryDocuments)
+      for (final entry in summary.documents)
         if (!readingDocuments.contains(entry.document.id) &&
             readingPublications.contains(entry.publication.id))
           entry.publication.id,
@@ -692,14 +708,12 @@ class SeriesDetailScreen extends StatelessWidget {
             ? readingSynopsis(compactPreview: horizontal || posterInformation)
             : null,
         synopsisTags: readingMetadata?.synopsisTags,
-        readingEditionLabel: horizontal && readingEdition?.isUnlabelled == false
-            ? readingEdition?.label
-            : null,
+        readingEditionLabel: horizontal ? editionLabel : null,
         readingContext: cinematic && !posterInformation
             ? _lastRead(
                 context,
                 readingSummary,
-                edition: horizontal ? null : readingEdition,
+                editionLabel: horizontal ? null : editionLabel,
               )
             : null,
         wantToRead: wantToRead,
@@ -877,7 +891,7 @@ class SeriesDetailScreen extends StatelessWidget {
                 ],
           positionLabel: position,
           readingContext:
-              _lastRead(context, readingSummary, edition: readingEdition) ??
+              _lastRead(context, readingSummary, editionLabel: editionLabel) ??
               const SizedBox.shrink(),
           progressFraction: current == null ? 0 : current.progressFraction,
           overallProgress: totalPages == 0 ? 0 : pagesRead / totalPages,
@@ -1166,7 +1180,7 @@ class SeriesDetailScreen extends StatelessWidget {
           readingHome &&
           (section == null || section == PublicationSection.main);
       final scopeKey = (
-        readingHome ? readingEdition?.key : editionFilter,
+        readingHome ? linkedGroup ?? readingEdition?.key : editionFilter,
         section,
       );
       final chapterSummary = readingHome
@@ -1235,11 +1249,30 @@ class SeriesDetailScreen extends StatelessWidget {
             compact: compact,
           );
           final header = SliverToBoxAdapter(child: headerContent);
-          final resources = SliverToBoxAdapter(
+          final editionChoices = SliverToBoxAdapter(
+            child: SeriesEditionChoices(
+              catalog: editionCatalog,
+              selected: editionFilter,
+              onChanged: onEditionFilterChanged,
+            ),
+          );
+          final singleEdition = editionFilter.isExact
+              ? editionFilter
+              : editionCatalog.groups.singleOrNull;
+          late final resources = SliverToBoxAdapter(
             key: const ValueKey('series-resource-overview-section'),
             child: SeriesResourceOverviewPanel(
               key: ValueKey(summary.series.id),
-              overview: resourceOverview,
+              scope: SeriesResourceEdition.fromEntries(
+                storageScope == null && singleEdition?.isUntagged == false
+                    ? singleEdition!.label
+                    : null,
+                filteredDocuments,
+                storage.availableLocal,
+              ),
+              scopeLabel: editionFilter.isAll
+                  ? singleEdition?.label ?? editionFilter.label
+                  : editionFilter.label,
             ),
           );
           final synopsis = SliverToBoxAdapter(
@@ -1305,6 +1338,7 @@ class SeriesDetailScreen extends StatelessWidget {
           }) {
             return SliverMainAxisGroup(
               slivers: [
+                if (!workspace && !readingHome) editionChoices,
                 SliverToBoxAdapter(
                   child: _volumeListHeading(
                     context,
@@ -1320,6 +1354,7 @@ class SeriesDetailScreen extends StatelessWidget {
                     readingEditions: readingEditions,
                     readingEdition: readingEdition,
                     preferredReadingEdition: preferredReadingEdition,
+                    linkedGroup: linkedGroup,
                     onShowReadingDirectory: _readingChaptersAction(
                       chapterSummary,
                     ),
@@ -1623,6 +1658,7 @@ class SeriesDetailScreen extends StatelessWidget {
                                 ),
                               ),
                             ),
+                            editionChoices,
                             resources,
                             volumes(),
                           ],
@@ -1899,18 +1935,17 @@ class SeriesDetailScreen extends StatelessWidget {
             }
           : _byPublicationSection(filteredDocuments);
       final anchor = volumeGroupAnchor;
-      final initial = anchor == null
+      final anchorEntry = anchor == null
           ? null
-          : sections.entries
-                .where(
-                  (group) =>
-                      group.value.any((entry) => entry.document.id == anchor),
-                )
-                .firstOrNull
-                ?.key;
+          : summary.documents
+                .where((entry) => entry.document.id == anchor)
+                .firstOrNull;
+      final initial = anchorEntry == null
+          ? null
+          : PublicationSection.forType(anchorEntry.publication.type);
       return _SeriesPublicationScope(
         sections: sections.keys.toSet(),
-        initial: initial,
+        initial: sections.containsKey(initial) ? initial : null,
         builder: (section, selectSection) => sectionVolumePage(
           readingHome: readingHome,
           workspace: workspace,
@@ -2405,7 +2440,7 @@ class SeriesDetailScreen extends StatelessWidget {
   Widget? _lastRead(
     BuildContext context,
     SeriesSummary readingSummary, {
-    SeriesReadingEdition? edition,
+    String? editionLabel,
   }) {
     final entry = readingSummary.lastRead;
     final date = entry?.progress?.updatedAt.toLocal();
@@ -2414,7 +2449,6 @@ class SeriesDetailScreen extends StatelessWidget {
       TimeOfDay.fromDateTime(date),
       alwaysUse24HourFormat: true,
     );
-    final editionLabel = edition?.isUnlabelled == false ? edition?.label : null;
     final editionSuffix = editionLabel == null ? '' : ' · $editionLabel';
     final color = CNPalette.of(context).textSecondary;
     return Row(
@@ -2578,6 +2612,7 @@ class SeriesDetailScreen extends StatelessWidget {
     List<SeriesReadingEdition> readingEditions = const [],
     SeriesReadingEdition? readingEdition,
     String? preferredReadingEdition,
+    SeriesEditionFilter? linkedGroup,
     VoidCallback? onShowReadingDirectory,
     VoidCallback? onManageResources,
   }) {
@@ -2630,7 +2665,36 @@ class SeriesDetailScreen extends StatelessWidget {
           heading,
           if (selection.active) ?selection.toggleButton,
           ?publicationSections,
-          if (showReadingEditions && readingEditions.isNotEmpty)
+          if (linkedGroup != null)
+            SeriesVolumeMenuButton<SeriesEditionFilter>(
+              key: const ValueKey('series-reading-edition-menu'),
+              tooltip: '切换阅读版本',
+              symbol: 'doc.on.doc',
+              icon: CupertinoIcons.doc_on_doc,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: const SeriesEditionFilter.all(),
+                  child: Text(
+                    storageScope == '画集' || storageScope == '轻小说'
+                        ? '恢复阅读首页原设置'
+                        : '自动选择（优先台版）',
+                  ),
+                ),
+                const PopupMenuDivider(),
+                for (final group in editionCatalog.groups)
+                  CNCheckedMenuItem(
+                    value: group,
+                    checked: group == linkedGroup,
+                    child: Text(
+                      '${group.label} · ${editionCatalog.counts[group]} 个文件',
+                    ),
+                  ),
+              ],
+              onSelected: (group) => group.isAll
+                  ? _saveDisplaySetting(context, onResetReadingEdition)
+                  : onEditionFilterChanged(group),
+            )
+          else if (showReadingEditions && readingEditions.isNotEmpty)
             SeriesReadingEditionMenu(
               editions: readingEditions,
               selected: readingEdition,
@@ -2706,11 +2770,13 @@ class SeriesDetailScreen extends StatelessWidget {
                         ],
                       ),
               ),
-            if (showReadingEditions &&
-                preferredReadingEdition != null &&
-                readingEdition?.key != preferredReadingEdition)
+            if (linkedGroup != null
+                ? linkedReading!.fallback
+                : showReadingEditions &&
+                      preferredReadingEdition != null &&
+                      readingEdition?.key != preferredReadingEdition)
               Text(
-                '原选版本当前不可用，暂显示${readingEdition?.label ?? '可用版本'}。',
+                '原选版本当前不可用，暂显示${linkedGroup?.label ?? readingEdition?.label ?? '可用版本'}。',
                 key: const ValueKey('series-reading-edition-fallback'),
                 style: CNTypography.caption.copyWith(
                   color: palette.textSecondary,
@@ -2725,10 +2791,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final preferences = appPreferences.value;
     final currentLayout = preferences.seriesVolumeLayout;
     final gallery = currentLayout.galleryCoverWidth != null;
-    final editionOptions = seriesEditionOptions(
-      summary.documents,
-      selected: editionFilter,
-    );
+    final editionOptions = editionCatalog.tagOptions(editionFilter);
     final VoidCallback? showChapters;
     if (showSections && section != null && onShowReadingChapters != null) {
       final sectionEntries = groups.expand((group) => group.entries);
@@ -3037,7 +3100,7 @@ class SeriesDetailScreen extends StatelessWidget {
               );
             },
           ),
-          if (!editionFilter.isAll)
+          if (!editionFilter.isAll && !editionFilter.isExact)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Wrap(

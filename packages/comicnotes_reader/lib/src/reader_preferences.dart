@@ -129,7 +129,7 @@ enum ReaderTurnEffect {
 
 /// Reading recipes, not assumptions about a book's country or language.
 enum ReaderPreset {
-  manga('日漫 · 从右往左', '从右往左翻页和阅读，单／双页单独设置'),
+  manga('日漫 · 从右往左', '向右滑动或点左侧进入下一页，双页先读右页'),
   leftToRight('页漫 · 从左往右', '从左往右翻页，适合整页'),
   webtoon('条漫 · 纵向连续', '从上往下滚动，适合宽度');
 

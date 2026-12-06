@@ -7,6 +7,74 @@ import 'package:sqlite3/sqlite3.dart';
 
 void main() {
   test(
+    'favorites survive reopen and source removal, scoped to the saved work',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('manjian-favorite-');
+      addTearDown(() => dir.delete(recursive: true));
+      final path = p.join(dir.path, 'web.sqlite');
+      final site = WebFavorite(
+        source: 'website:baozi',
+        comic: 'book',
+        sourceName: '包子漫画',
+        title: '同名作品',
+        workUrl: Uri.parse('https://www.twmanga.com/comic/book'),
+      );
+      const script = WebFavorite(
+        source: 'sample',
+        comic: 'book',
+        sourceName: '示例',
+        title: '同名作品',
+      );
+      final original = WebComicStore(path);
+      try {
+        original.save({
+          'key': 'sample',
+          'name': '示例',
+          'version': '1',
+        }, 'fixture');
+        original.favorites
+          ..save(site)
+          ..save(script)
+          ..save(site);
+        original.remember(
+          script.source,
+          script.comic,
+          'ep1',
+          script.title,
+          '第一话',
+          'a',
+          2,
+        );
+        original.remember(
+          script.source,
+          script.comic,
+          'ep2',
+          script.title,
+          '第二话',
+          'b',
+          7,
+        );
+        original.remove(script.source);
+      } finally {
+        original.close();
+      }
+      final reopened = WebComicStore(path);
+      addTearDown(reopened.close);
+      expect(reopened.favorites.contains(script), isTrue);
+      final entries = reopened.favorites.entries(limit: 4);
+      expect(entries.length, 2);
+      expect(entries.first.progress?.page, 7);
+      expect(entries.first.progress?.episode, 'ep2');
+      expect(entries.last.work.workUrl, site.workUrl);
+      expect(entries.last.progress, isNull);
+      reopened.favorites.remove(script);
+      expect(reopened.favorites.contains(script), isFalse);
+      expect(reopened.favorites.contains(site), isTrue);
+      expect(reopened.history(source: script.source).length, 2);
+    },
+  );
+
+  test(
     'existing history is indexed and the source list reflects changes',
     () async {
       final dir = await Directory.systemTemp.createTemp('manjian-web-history-');
@@ -24,8 +92,14 @@ void main() {
       final store = WebComicStore(path);
       addTearDown(store.close);
       expect(store.recent('site').single['page'], 2);
+      expect(store.history().single.title, '作品');
       expect(store.position('site', 'book', 'ep', 'v1'), (page: 2, half: null));
       expect(store.sources, isEmpty);
+      store.rememberJapaneseWork('site', 'book');
+      final reopened = WebComicStore(path);
+      addTearDown(reopened.close);
+      expect(reopened.isJapaneseWork('site', 'book'), isTrue);
+      expect(reopened.isJapaneseWork('other', 'book'), isFalse);
       store.save({'key': 'site', 'name': '书源', 'version': '1'}, 'first');
       expect(store.sources.single['version'], '1');
       store.save({'key': 'site', 'name': '书源', 'version': '2'}, 'second');
@@ -41,6 +115,48 @@ void main() {
         check.select("PRAGMA index_list('history')").map((r) => r['name']),
         contains('history_recent'),
       );
+    },
+  );
+  test(
+    'history pages span sources and homepage snapshots survive a reopen',
+    () async {
+      final dir = await Directory.systemTemp.createTemp(
+        'manjian-home-history-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final path = p.join(dir.path, 'web.sqlite');
+      final writer = WebComicStore(path);
+      try {
+        for (var i = 0; i < 45; i++) {
+          writer.remember(
+            'source${i % 2}',
+            'comic',
+            'ep$i',
+            '作品',
+            '话$i',
+            'v1',
+            i,
+          );
+        }
+        writer.remember('source0', 'comic', 'ep0', '作品', '话0', 'v1', 8);
+        writer.cacheHome('baozi', 'homepage');
+      } finally {
+        writer.close();
+      }
+      final store = WebComicStore(path);
+      addTearDown(store.close);
+      final head = store.history();
+      expect(head.first.episode, 'ep0');
+      expect(head.first.page, 8);
+      final scoped = store.history(source: 'source1', limit: 7);
+      final older = store.history(source: 'source1', before: scoped.last);
+      expect([...scoped, ...older].every((r) => r.source == 'source1'), isTrue);
+      expect([...scoped, ...older].map((r) => r.episode).toSet().length, 22);
+      final tail = store.history(before: head.last);
+      expect(tail.length, 5);
+      expect([...head, ...tail].map((r) => r.episode).toSet().length, 45);
+      expect(store.cachedHome('baozi')?.snapshot, 'homepage');
+      expect(store.cachedHome('other'), isNull);
     },
   );
   test(

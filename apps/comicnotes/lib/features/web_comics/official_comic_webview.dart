@@ -29,7 +29,9 @@ extension OfficialWebViewPolicy on OfficialComicSite {
     return [
       ContentBlocker(
         trigger: ContentBlockerTrigger(
-          urlFilter: '/cover/',
+          // Flutter loads visible covers. The native extractor only needs the
+          // image attributes, regardless of the CDN's current path format.
+          urlFilter: '.*',
           ifTopUrl: [
             for (final host in hosts) ...[
               '^https://${RegExp.escape(host)}/\$',
@@ -195,4 +197,83 @@ class _CopyPageList {
       stop();
     }
   }
+}
+
+// A hidden platform widget has a zero-sized WKWebView on macOS. The headless
+// browser owns a real viewport without adding the website to the Flutter route.
+class _BackgroundWebsiteView extends StatefulWidget {
+  const _BackgroundWebsiteView({
+    super.key,
+    required this.configuration,
+    required this.size,
+    required this.onError,
+  });
+  final PlatformInAppWebViewWidgetCreationParams configuration;
+  final Size size;
+  final VoidCallback onError;
+  @override
+  State<_BackgroundWebsiteView> createState() => _BackgroundWebsiteViewState();
+}
+
+class _BackgroundWebsiteViewState extends State<_BackgroundWebsiteView> {
+  late final HeadlessInAppWebView _browser;
+  late final Future<void> _started;
+
+  @override
+  void initState() {
+    super.initState();
+    final config = widget.configuration;
+    _browser = HeadlessInAppWebView.fromPlatformCreationParams(
+      params: PlatformHeadlessInAppWebViewCreationParams(
+        initialSize: widget.size,
+        initialSettings: config.initialSettings,
+        initialUrlRequest: config.initialUrlRequest,
+        initialUserScripts: UnmodifiableListView([
+          UserScript(
+            injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
+            // WebKit's headless macOS view is still attached to the window.
+            // Suppress paint while keeping the layout used by lazy chapters.
+            source: '''
+              (() => {
+                const conceal = () => document.documentElement.style.setProperty('opacity', '0', 'important');
+                if (document.documentElement) { conceal(); return; }
+                const first = new MutationObserver(() => {
+                  if (document.documentElement) { conceal(); first.disconnect(); }
+                });
+                first.observe(document, {childList: true});
+              })();
+            ''',
+          ),
+        ]),
+        webViewEnvironment: config.webViewEnvironment,
+        controllerFromPlatform: config.controllerFromPlatform,
+        onWebViewCreated: (controller) {
+          if (mounted) config.onWebViewCreated?.call(controller);
+        },
+        shouldOverrideUrlLoading: config.shouldOverrideUrlLoading,
+        onCreateWindow: config.onCreateWindow,
+        onLoadStart: config.onLoadStart,
+        onProgressChanged: config.onProgressChanged,
+        onPageCommitVisible: config.onPageCommitVisible,
+        onLoadStop: config.onLoadStop,
+        onUpdateVisitedHistory: config.onUpdateVisitedHistory,
+        onReceivedHttpError: config.onReceivedHttpError,
+        onReceivedError: config.onReceivedError,
+      ),
+    );
+    _started = _browser.run().catchError((Object _) {
+      if (mounted) widget.onError();
+    });
+  }
+
+  @override
+  void dispose() {
+    // run() sets the plugin's running flag asynchronously. Disposing before
+    // it completes would leave the new browser alive after a quick back.
+    unawaited(_started.then((_) => _browser.dispose()));
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

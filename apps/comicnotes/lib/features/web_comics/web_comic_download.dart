@@ -9,8 +9,23 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import 'web_comic_document.dart';
+
+typedef DownloadedWebPart = ({
+  String source,
+  String comic,
+  String chapter,
+  int chapterStart,
+  int start,
+  WebPageOrigin origin,
+});
+
 typedef ImportWebComic =
-    Future<void> Function(String path, CancellationToken token);
+    Future<void> Function(
+      String path,
+      CancellationToken token,
+      List<DownloadedWebPart> parts,
+    );
 
 class WebDownloadChapter {
   const WebDownloadChapter(this.id, this.title, {this.group = ''});
@@ -23,6 +38,17 @@ typedef OpenDownloadChapter =
       WebDownloadChapter chapter,
       CancellationToken token,
     );
+
+String webDownloadFilename(String series, String title) {
+  final name = String.fromCharCodes(
+    '$series $title'
+        .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ')
+        .trim()
+        .runes
+        .take(54),
+  );
+  return '漫画 $name.cbz';
+}
 
 /// Each archive lives in a private staging directory until the normal library
 /// importer has verified and copied it. Only one source page is held at a time.
@@ -43,16 +69,11 @@ Future<void> downloadWebComic({
     'manjian-web-download-',
   );
   try {
-    final name = String.fromCharCodes(
-      '$series $title'
-          .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), ' ')
-          .trim()
-          .runes
-          .take(54),
-    );
-    final file = File(p.join(dir.path, '漫画 $name.cbz'));
+    final file = File(p.join(dir.path, webDownloadFilename(series, title)));
+    final parts = <DownloadedWebPart>[];
     var count = 0;
     await _writeCbz(file.path, series, title, (addPage) async {
+      bool? rightToLeft;
       for (final chapter in chapters) {
         token.throwIfCancelled();
         onProgress(chapter.title, 0, 0);
@@ -62,6 +83,21 @@ Future<void> downloadWebComic({
           if (doc.pageCount < 1) {
             throw FormatException('「${chapter.title}」没有页图。');
           }
+          if (doc is WebComicDocument) {
+            var start = count;
+            for (final origin in doc.pageOrigins) {
+              parts.add((
+                source: doc.source,
+                comic: doc.comic,
+                chapter: chapter.title,
+                chapterStart: count,
+                start: start,
+                origin: origin,
+              ));
+              start += origin.pages;
+            }
+          }
+          rightToLeft ??= doc.prefersRightToLeft;
           for (var i = 0; i < doc.pageCount; i++) {
             token.throwIfCancelled();
             onProgress(chapter.title, i, doc.pageCount);
@@ -77,10 +113,11 @@ Future<void> downloadWebComic({
         }
       }
       token.throwIfCancelled();
+      return rightToLeft == true;
     });
     token.throwIfCancelled();
     onProgress('正在加入本机书库', count, count);
-    await importFile(file.path, token);
+    await importFile(file.path, token, parts);
   } finally {
     await dir.delete(recursive: true);
   }
@@ -92,7 +129,7 @@ Future<void> _writeCbz(
   String path,
   String series,
   String title,
-  Future<void> Function(Future<void> Function(Uint8List, String?)) produce,
+  Future<bool> Function(Future<void> Function(Uint8List, String?)) produce,
 ) async {
   final replies = ReceivePort(), exited = ReceivePort();
   final messages = StreamIterator<dynamic>(replies);
@@ -119,11 +156,11 @@ Future<void> _writeCbz(
     );
     done = exited.first.then((_) => replies.sendPort.send(null));
     final sender = commands = await receive() as SendPort;
-    await produce((bytes, bookmark) async {
+    final rightToLeft = await produce((bytes, bookmark) async {
       sender.send((TransferableTypedData.fromList([bytes]), bookmark));
       await receive();
     });
-    sender.send('finish');
+    sender.send((rightToLeft: rightToLeft));
     await receive();
   } finally {
     commands?.send(null);
@@ -145,8 +182,15 @@ void _archiveMain((SendPort, String, String, String) args) async {
     reply.send(commands.sendPort);
     await for (final message in commands) {
       if (message == null) return;
-      if (message == 'finish') {
-        _addComicInfo(zip, series, title, count, starts);
+      if (message case (rightToLeft: final bool rightToLeft)) {
+        _addComicInfo(
+          zip,
+          series,
+          title,
+          count,
+          starts,
+          rightToLeft: rightToLeft,
+        );
         zip.endEncode();
         output.closeSync();
         reply.send(true);
@@ -179,14 +223,16 @@ void _addComicInfo(
   String series,
   String title,
   int count,
-  Map<int, String> starts,
-) {
+  Map<int, String> starts, {
+  required bool rightToLeft,
+}) {
   final b = XmlBuilder();
   b.element(
     'ComicInfo',
     nest: () {
       b.element('Series', nest: series);
       b.element('Title', nest: title);
+      if (rightToLeft) b.element('Manga', nest: 'YesAndRightToLeft');
       b.element('PageCount', nest: count.toString());
       b.element(
         'Pages',

@@ -1,9 +1,10 @@
 part of 'official_comic_reader.dart';
 
 class _WebsiteDirectory {
-  _WebsiteDirectory(this.book, this.description, this.groups);
+  _WebsiteDirectory(this.book, this.description, this.groups, this.japanese);
   final _HomeBook book;
   final String description;
+  final bool japanese;
   final Map<String, List<WebDownloadChapter>> groups;
 
   static _WebsiteDirectory? parse(OfficialComicSite site, String raw) {
@@ -31,25 +32,35 @@ class _WebsiteDirectory {
       }
     }
     if (groups.isEmpty) return null;
-    final image = Uri.tryParse(data['cover'] as String? ?? '');
+    final rawCover = data['cover'] as String?;
+    final relative = rawCover == null || rawCover.isEmpty
+        ? null
+        : Uri.tryParse(rawCover);
+    final image = relative == null ? null : page.resolveUri(relative);
+    final metadata = (data['metadata'] as List).whereType<String>();
     return _WebsiteDirectory(
       (
         url: page,
+        author: data['author'] as String? ?? '',
         title: data['title'] as String,
         cover: image != null && site.acceptsCover(image) ? image : null,
-        subtitle: (data['metadata'] as List)
-            .whereType<String>()
-            .where((s) => s.isNotEmpty)
-            .join('  ·  '),
+        subtitle: metadata.where((s) => s.isNotEmpty).join('  ·  '),
       ),
       data['description'] as String,
       groups,
+      metadata.any(OfficialComicSite.isJapaneseCategory) ||
+          metadata.any(
+            (s) =>
+                (s.startsWith('別名') || s.startsWith('别名')) &&
+                webComicReadsRightToLeft(site.sourceKey, s),
+          ),
     );
   }
 }
 
 class _OfficialDirectory extends StatefulWidget {
   const _OfficialDirectory({
+    super.key,
     required this.store,
     required this.site,
     required this.content,
@@ -71,10 +82,10 @@ class _OfficialDirectoryState extends State<_OfficialDirectory> {
   late String _group = widget.content.groups.containsKey(widget.initialGroup)
       ? widget.initialGroup!
       : widget.content.groups.keys.first;
-  final _failed = <Uri>{};
+
   late var _resume = _readResume();
 
-  ({Uri url, String title, int page, String group})? _readResume() {
+  ({Uri url, WebDownloadChapter chapter, int page})? _readResume() {
     final site = widget.site;
     final comic = site.workPage(widget.content.book.url)!.pathSegments[1];
     final saved = widget.store.lastRead(site.sourceKey, comic);
@@ -106,9 +117,8 @@ class _OfficialDirectoryState extends State<_OfficialDirectory> {
                   site.catalogIdentity(link) == key
               ? link
               : url,
-          title: row.title,
+          chapter: row,
           page: saved['page'] as int,
-          group: row.group,
         );
       }
     }
@@ -124,110 +134,72 @@ class _OfficialDirectoryState extends State<_OfficialDirectory> {
   Widget build(BuildContext context) {
     final content = widget.content, book = content.book;
     final chapters = content.groups[_group]!;
-    final theme = Theme.of(context).textTheme;
-    return LayoutBuilder(
-      builder: (context, bounds) {
-        final inset = mediaLibraryContentInset(bounds.maxWidth);
-        return ListView.builder(
-          key: PageStorageKey((book.url, _group)),
-          padding: EdgeInsets.fromLTRB(inset, 16, inset, 28),
-          itemCount: chapters.length + 1,
-          itemBuilder: (context, i) {
-            if (i > 0) {
-              final chapter = chapters[i - 1];
-              return CNMediaRow(
-                title: chapter.title,
-                onTap: () => _open(Uri.parse(chapter.id!)),
-              );
-            }
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final resume = _resume;
+    return WebWorkDirectory<WebDownloadChapter>(
+      key: ValueKey((book.url, _group)),
+      title: book.title,
+      metadata: book.subtitle,
+      favoriteAction: WebFavoriteButton(
+        store: widget.store.favorites,
+        work: WebFavorite(
+          source: widget.site.sourceKey,
+          sourceName: widget.site.title,
+          comic: widget.site.workPage(book.url)!.pathSegments[1],
+          title: book.title,
+          cover: book.cover,
+          workUrl: book.url,
+        ),
+      ),
+      description: content.description,
+      cover: book.cover,
+      alternateCover: widget.site != OfficialComicSite.baozi
+          ? null
+          : (pixels, placeholder, failed) => _baoziCover(
+              book,
+              widget.store.baoziCovers,
+              book.author,
+              pixels,
+              placeholder,
+              failed,
+            ),
+      referer: book.url,
+      chapters: chapters,
+      chapterTitle: (row) => row.title,
+      current: resume?.chapter,
+      progress: resume == null
+          ? null
+          : '${resume.chapter.title} · 第 ${resume.page + 1} 页',
+      onOpen: (row) => _open(Uri.parse(row.id!)),
+      onRead: () {
+        if (resume == null) {
+          _open(Uri.parse(chapters.first.id!));
+          return;
+        }
+        if (_group != resume.chapter.group) _selectGroup(resume.chapter.group);
+        _open(resume.url);
+      },
+      groups: content.groups.length <= 1 && _group.isEmpty
+          ? null
+          : Wrap(
+              spacing: CNSpace.xs,
+              runSpacing: CNSpace.xxs,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SizedBox(
-                      width: 82,
-                      height: 110,
-                      child: ClipRRect(
-                        borderRadius: CNRadius.control,
-                        child: _websiteCover(
-                          book,
-                          (82 * MediaQuery.devicePixelRatioOf(context)).ceil(),
-                          book.url,
-                          _failed,
-                          showTitle: false,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(book.title, style: theme.headlineSmall),
-                          if (book.subtitle.isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: Text(
-                                book.subtitle,
-                                style: theme.bodyMedium,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (_resume case final resume?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: FilledButton.tonalIcon(
-                      icon: const Icon(CupertinoIcons.play_fill, size: 15),
-                      label: Text(
-                        '继续阅读 · ${resume.title} · 第 ${resume.page + 1} 页',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onPressed: () {
-                        if (_group != resume.group) {
-                          setState(() => _group = resume.group);
-                          widget.onGroup(_group);
-                        }
-                        _open(resume.url);
-                      },
-                    ),
-                  ),
-                if (content.description.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 12),
-                    child: Text(content.description, style: theme.bodyMedium),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 20, bottom: 8),
-                  child: Text('章节目录', style: theme.titleLarge),
-                ),
-                if (content.groups.length > 1 || _group.isNotEmpty)
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final name in content.groups.keys)
-                        ChoiceChip(
-                          label: Text(name),
-                          selected: _group == name,
-                          onSelected: (_) {
-                            setState(() => _group = name);
-                            widget.onGroup(name);
-                          },
-                        ),
-                    ],
+                for (final name in content.groups.keys)
+                  ChoiceChip(
+                    label: Text(name),
+                    selected: _group == name,
+                    onSelected: (_) => _selectGroup(name),
                   ),
               ],
-            );
-          },
-        );
-      },
+            ),
     );
+  }
+
+  void _selectGroup(String name) {
+    setState(() {
+      _group = name;
+      _resume = _readResume();
+    });
+    widget.onGroup(name);
   }
 }

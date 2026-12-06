@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart'
+    show CancellationController, CancellationToken;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../reader/reader_preferences_store.dart';
 import '../settings/app_preferences.dart';
@@ -14,8 +17,128 @@ import 'web_comic_download_dialog.dart';
 import 'web_comic_reader_route.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
+import 'web_cover_image.dart';
+import 'web_favorites.dart';
+import 'web_reading_history.dart';
+import 'web_source_catalog.dart';
+import 'web_work_directory.dart';
 
 part 'web_source_chapters.dart';
+part 'web_source_results.dart';
+
+class WebSourceEntry extends StatefulWidget {
+  const WebSourceEntry({
+    super.key,
+    required this.title,
+    required this.loadScript,
+    required this.persistScript,
+    required this.browseCatalog,
+    required this.store,
+    required this.preferences,
+    required this.appPreferences,
+    this.resume,
+    this.favorite,
+  });
+  final String title;
+  final Future<String> Function() loadScript;
+  final bool persistScript, browseCatalog;
+  final WebComicStore store;
+  final ReaderPreferencesStore preferences;
+  final AppPreferences appPreferences;
+  final WebHistoryEntry? resume;
+  final WebFavorite? favorite;
+  @override
+  State<WebSourceEntry> createState() => _WebSourceEntryState();
+}
+
+class _WebSourceEntryState extends State<WebSourceEntry> {
+  VeneraSession? _session;
+  bool _ready = false;
+  String? _error;
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  Future<void> _start() async {
+    try {
+      final script = await widget.loadScript();
+      if (!mounted) return;
+      final session = await VeneraSession.open(script);
+      if (!mounted) {
+        session.close();
+        return;
+      }
+      _session = session;
+      await session.call('settings', [
+        widget.store.settings(session.metadata['key']),
+      ]);
+      await session.call('init');
+      if (!mounted) return;
+      if (widget.persistScript) widget.store.save(session.metadata, script);
+      setState(() => _ready = true);
+    } catch (e) {
+      _session?.close();
+      _session = null;
+      if (mounted) setState(() => _error = webComicError(e));
+    }
+  }
+
+  @override
+  void dispose() {
+    _session?.close();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_ready) {
+      return Scaffold(
+        backgroundColor: CNPalette.of(context).canvas,
+        appBar: webComicBar(context, widget.title),
+        body: _error == null
+            ? const Center(child: CircularProgressIndicator())
+            : CNEmptyState(
+                title: '无法打开书源',
+                description: _error,
+                primaryAction: TextButton(
+                  onPressed: () {
+                    setState(() => _error = null);
+                    _start();
+                  },
+                  child: const Text('重试'),
+                ),
+              ),
+      );
+    }
+    final entry = widget.resume, favorite = widget.favorite;
+    if (entry != null || favorite != null) {
+      return _ChapterList(
+        preferences: widget.preferences,
+        appPreferences: widget.appPreferences,
+        session: _session!,
+        comic: entry?.comic ?? favorite!.comic,
+        store: widget.store,
+        title: entry?.title ?? favorite!.title,
+        cover: favorite?.cover,
+        resume: entry == null
+            ? null
+            : _SourceChapter(
+                entry.episode.isEmpty ? null : entry.episode,
+                entry.chapter,
+              ),
+      );
+    }
+    return WebSourceBrowser(
+      session: _session!,
+      browseCatalog: widget.browseCatalog,
+      store: widget.store,
+      preferences: widget.preferences,
+      appPreferences: widget.appPreferences,
+    );
+  }
+}
 
 class _SourceBook {
   const _SourceBook(
@@ -23,10 +146,12 @@ class _SourceBook {
     this.title,
     this.subtitle, {
     this.cover,
+    this.note,
     this.resume,
   });
   final String id, title, subtitle;
   final Uri? cover;
+  final String? note;
   final _SourceChapter? resume;
 
   factory _SourceBook.fromSearch(Map row) {
@@ -36,6 +161,7 @@ class _SourceBook {
       row['id'],
       row['title'],
       row['subtitle'],
+      note: row['catalogNote'] as String?,
       cover: uri != null && uri.scheme == 'https' && uri.host.isNotEmpty
           ? uri
           : null,
@@ -75,6 +201,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
   final _search = TextEditingController();
   final _results = <_SourceBook>[];
   bool _busy = false, _searched = false, _more = false;
+  bool _gallery = false;
   int _page = 0;
   String _query = '';
   Object? _cursor;
@@ -204,9 +331,11 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
     String comic,
     String title, {
     _SourceChapter? resume,
+    BuildContext? from,
+    Uri? cover,
   }) async {
     await Navigator.push(
-      context,
+      from ?? context,
       MaterialPageRoute<void>(
         builder: (_) => _ChapterList(
           preferences: widget.preferences,
@@ -215,6 +344,7 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
           store: widget.store,
           comic: comic,
           title: title,
+          cover: cover,
           resume: resume,
         ),
       ),
@@ -224,9 +354,42 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
 
   @override
   Widget build(BuildContext context) {
-    final recent = _searched ? const [] : widget.store.recent(_source);
+    final books = _searched
+        ? _results
+        : widget.store
+              .recent(_source)
+              .map(_SourceBook.fromHistory)
+              .toList(growable: false);
+    final heading = !_searched && books.isNotEmpty
+        ? '最近阅读'
+        : _query.isNotEmpty || !widget.browseCatalog
+        ? '搜索结果'
+        : '作品目录';
     return Scaffold(
+      backgroundColor: CNPalette.of(context).canvas,
       appBar: webComicBar(context, widget.session.metadata['name'], [
+        IconButton(
+          tooltip: '阅读历史',
+          icon: const Icon(CupertinoIcons.clock),
+          onPressed: () async {
+            await showWebReadingHistory(
+              context,
+              store: widget.store,
+              source: _source,
+              sourceNames: {_source: widget.session.metadata['name']},
+              resume: (from, entry) => _details(
+                entry.comic,
+                entry.title,
+                from: from,
+                resume: _SourceChapter(
+                  entry.episode.isEmpty ? null : entry.episode,
+                  entry.chapter,
+                ),
+              ),
+            );
+            if (mounted) setState(() {});
+          },
+        ),
         if ((widget.session.metadata['settings'] as List).isNotEmpty)
           IconButton(
             onPressed: _busy ? null : _settings,
@@ -240,19 +403,16 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              TextField(
-                controller: _search,
-                textInputAction: TextInputAction.search,
-                onSubmitted: (_) => _find(),
-                decoration: InputDecoration(
-                  isDense: true,
-                  labelText: '搜索作品',
-                  suffixIcon: IconButton(
-                    tooltip: '搜索',
-                    icon: const Icon(CupertinoIcons.search, size: 18),
-                    onPressed: _busy ? null : _find,
-                  ),
-                ),
+              _CatalogHeader(
+                heading: heading,
+                count: books.length,
+                more: _more,
+                search: _search,
+                submit: _busy ? null : _find,
+                gallery: _gallery,
+                toggle: _searched && books.isNotEmpty
+                    ? () => setState(() => _gallery = !_gallery)
+                    : null,
               ),
               if (_busy)
                 const LinearProgressIndicator(
@@ -294,13 +454,8 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                     label: const Text('浏览作品'),
                   ),
                 ),
-              if (recent.isNotEmpty)
-                const Padding(
-                  padding: EdgeInsets.only(top: 16),
-                  child: Text('最近阅读'),
-                ),
               Expanded(
-                child: !_searched && recent.isEmpty
+                child: !_searched && books.isEmpty
                     ? (widget.browseCatalog
                           ? const SizedBox.shrink()
                           : const CNEmptyState(title: '输入作品名称搜索此网站'))
@@ -309,78 +464,18 @@ class _WebSourceBrowserState extends State<WebSourceBrowser> {
                         title: '没有找到作品',
                         description: '可以换用原名或其他译名再试。',
                       )
-                    : ListView.separated(
-                        separatorBuilder: (_, _) => const Divider(height: 1),
-                        itemCount: _searched
-                            ? _results.length + (_more ? 1 : 0)
-                            : recent.length,
-                        itemBuilder: (_, i) {
-                          if (_searched && i == _results.length) {
-                            return TextButton(
-                              onPressed: _busy ? null : () => _find(next: true),
-                              child: const Text('更多结果'),
-                            );
-                          }
-                          final book = _searched
-                              ? _results[i]
-                              : _SourceBook.fromHistory(recent[i]);
-                          final cover = book.cover;
-                          return ListTile(
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 8,
-                            ),
-                            leading: cover != null
-                                ? SizedBox(
-                                    width: 40,
-                                    height: 54,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(4),
-                                      child: Image.network(
-                                        cover.toString(),
-                                        cacheWidth:
-                                            (40 *
-                                                    MediaQuery.devicePixelRatioOf(
-                                                      context,
-                                                    ))
-                                                .ceil(),
-                                        fit: BoxFit.cover,
-                                        excludeFromSemantics: true,
-                                        errorBuilder: (_, _, _) =>
-                                            CNPosterPlaceholder(
-                                              title: book.title,
-                                              seed: book.id,
-                                              showTitle: false,
-                                            ),
-                                      ),
-                                    ),
-                                  )
-                                : null,
-                            title: Text(
-                              book.title,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: book.subtitle.isEmpty
-                                ? null
-                                : Text(
-                                    book.subtitle,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                            trailing: const Icon(
-                              CupertinoIcons.chevron_right,
-                              size: 15,
-                            ),
-                            onTap: _busy
-                                ? null
-                                : () => _details(
-                                    book.id,
-                                    book.title,
-                                    resume: book.resume,
-                                  ),
-                          );
-                        },
+                    : _CatalogResults(
+                        key: ValueKey((_query, _searched)),
+                        books: books,
+                        gallery: _searched && _gallery,
+                        more: _more,
+                        next: _busy ? null : () => _find(next: true),
+                        open: (book) => _details(
+                          book.id,
+                          book.title,
+                          cover: book.cover,
+                          resume: book.resume,
+                        ),
                       ),
               ),
             ],

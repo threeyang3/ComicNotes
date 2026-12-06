@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -11,40 +12,70 @@ import 'shared_web_read.dart';
 import 'venera_session.dart';
 import 'web_comic_http.dart';
 
+typedef WebPageOrigin = ({
+  String? episode,
+  String version,
+  int pages,
+  Uri? url,
+});
+
 class WebComicDocument extends ComicDocument
-    implements CancellableComicPageReads {
-  WebComicDocument(VeneraSession session, this.comic, this.episode, this.images)
-    : pagination = null,
-      _pageCount = images.length,
-      _resolve = null,
-      session = session,
-      id = DocumentId(
-        'web-${_digest([session.metadata['key'], comic, episode])}',
-      ),
-      fingerprint = _pageVersion(images);
+    implements CancellableComicPageReads, ComicPresentation {
+  WebComicDocument(
+    VeneraSession session,
+    this.comic,
+    this.episode,
+    this.images, {
+    this.rightToLeft = false,
+    this.pageCache,
+  }) : source = session.metadata['key'],
+       chapterUrl = null,
+       _parts = null,
+       pagination = null,
+       _pageCount = images.length,
+       _resolve = null,
+       session = session,
+       id = DocumentId(
+         'web-${_digest([session.metadata['key'], comic, episode])}',
+       ),
+       fingerprint = _pageVersion(images);
 
   static Future<WebComicDocument> openSourceChapter(
     VeneraSession session,
     String comic,
     String? episode, {
     CancellationToken? token,
+    bool rightToLeft = false,
+    PersistentRangeCache? pageCache,
   }) async {
     token?.throwIfCancelled();
     final pending = session.call('chapter', [comic, episode]);
     final images = (await (token?.wait(pending) ?? pending)) as List;
     token?.throwIfCancelled();
-    return WebComicDocument(session, comic, episode, images.cast<String>());
+    return WebComicDocument(
+      session,
+      comic,
+      episode,
+      images.cast<String>(),
+      rightToLeft: rightToLeft,
+      pageCache: pageCache,
+    );
   }
 
   WebComicDocument.website(
-    String source,
+    this.source,
     this.comic,
     this.episode,
     this.images, {
     this.pagination,
+    this.chapterUrl,
+    List<WebPageOrigin>? parts,
+    this.rightToLeft = false,
+    this.pageCache,
     int? publishedCount,
     Future<String> Function(int, CancellationToken?)? resolve,
-  }) : session = null,
+  }) : _parts = parts,
+       session = null,
        _resolve = resolve,
        _pageCount = publishedCount ?? images.length,
        id = DocumentId('web-${_digest([source, comic, episode])}'),
@@ -55,7 +86,24 @@ class WebComicDocument extends ComicDocument
                _pageVersion([images.first]),
              ]);
 
+  final String source;
+  final Uri? chapterUrl;
+  final List<WebPageOrigin>? _parts;
+  List<WebPageOrigin> get pageOrigins =>
+      _parts ??
+      [
+        (
+          episode: episode,
+          version: fingerprint,
+          pages: pageCount,
+          url: chapterUrl ?? pagination?.url,
+        ),
+      ];
   final ({Uri url, Uri? previous, Uri? next})? pagination;
+  @override
+  final bool rightToLeft;
+  @override
+  Future<Uint8List> readCover() => readPage(0);
 
   /// Some chapters span several HTML pages. Only their published page lists
   /// are joined here; original image bytes still stream one at a time.
@@ -67,18 +115,18 @@ class WebComicDocument extends ComicDocument
     final part = pagination;
     if (part == null) return this;
     final seen = {part.url};
-    Future<List<List<String>>> follow(
+    Future<List<({List<String> images, WebPageOrigin origin})>> follow(
       Uri? link, {
       required bool backwards,
     }) async {
-      final groups = <List<String>>[];
+      final groups = <({List<String> images, WebPageOrigin origin})>[];
       while (link != null) {
         token.throwIfCancelled();
         if (!seen.add(link)) throw const FormatException('网站章节分页链接重复。');
         final other = await load(link, token);
         try {
           if (other.comic != comic) throw const FormatException('网站返回了其他作品。');
-          groups.add(other.images);
+          groups.add((images: other.images, origin: other.pageOrigins.single));
           link = backwards
               ? other.pagination?.previous
               : other.pagination?.next;
@@ -91,11 +139,23 @@ class WebComicDocument extends ComicDocument
 
     final before = await follow(part.previous, backwards: true);
     final after = await follow(part.next, backwards: false);
-    return WebComicDocument.website(source, comic, episode, [
-      for (final group in before.reversed) ...group,
-      ...images,
-      for (final group in after) ...group,
-    ]);
+    return WebComicDocument.website(
+      source,
+      comic,
+      episode,
+      [
+        for (final group in before.reversed) ...group.images,
+        ...images,
+        for (final group in after) ...group.images,
+      ],
+      parts: [
+        for (final group in before.reversed) group.origin,
+        ...pageOrigins,
+        for (final group in after) group.origin,
+      ],
+      rightToLeft: rightToLeft,
+      pageCache: pageCache,
+    );
   }
 
   final int _pageCount;
@@ -125,6 +185,7 @@ class WebComicDocument extends ComicDocument
   final String comic;
   final String? episode;
   final List<String> images;
+  final PersistentRangeCache? pageCache;
   final _http = WebComicHttp();
   // Reuse originals still held by the reader when downloading the open
   // chapter. Weak entries do not extend the lifetime of a page's bytes.
@@ -202,6 +263,36 @@ class WebComicDocument extends ComicDocument
       if (_closed) throw StateError('阅读已结束。');
       token.throwIfCancelled();
     }
+    // Keep image variants separate even if their filenames (used for reading
+    // progress) match. Refresh mutable, unversioned CDN addresses daily.
+    final disk = await pageCache?.open(
+      identity: id.value,
+      revision: _digest([
+        url,
+        headers,
+        DateTime.now().millisecondsSinceEpoch ~/ Duration.millisecondsPerDay,
+      ]),
+      blockSize: 16 * 1024 * 1024,
+      length: null,
+    );
+    try {
+      token.throwIfCancelled();
+      final hit = await disk?.read(index);
+      token.throwIfCancelled();
+      final bytes = hit ?? await _downloadImage(url, headers, token);
+      token.throwIfCancelled();
+      if (hit == null) disk?.write(index, bytes);
+      return _rememberPage(index, bytes);
+    } finally {
+      if (disk != null) unawaited(disk.close());
+    }
+  }
+
+  Future<Uint8List> _downloadImage(
+    String url,
+    Map headers,
+    CancellationToken token,
+  ) async {
     final result = await _http.read(
       url,
       headers: headers,
@@ -227,6 +318,10 @@ class WebComicDocument extends ComicDocument
     } else {
       inspectCatalogImage(bytes);
     }
+    return bytes;
+  }
+
+  Uint8List _rememberPage(int index, Uint8List bytes) {
     _recentPages.remove(index);
     if (_recentPages.length >= 12) _recentPages.remove(_recentPages.keys.first);
     _recentPages[index] = WeakReference(bytes);

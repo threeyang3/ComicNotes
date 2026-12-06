@@ -368,6 +368,7 @@ String _cacheLabel(StorageCacheKind kind) => switch (kind) {
   StorageCacheKind.covers => '漫画封面缩略图',
   StorageCacheKind.remoteDocuments => '网盘 PDF／MOBI 缓存',
   StorageCacheKind.remoteRanges => '网盘漫画阅读缓存',
+  StorageCacheKind.webPages => '在线漫画页图',
   StorageCacheKind.linkIcons => '作品链接图标',
 };
 

@@ -23,6 +23,7 @@ const Network = {
 };
 // Request group attribution in the same MangaDex feed response as the chapters.
 const webCredits = new Map();
+let webMangaLanguage;
 async function fetch(url, init = {}) {
   const feed = /^https:\/\/api\.mangadex\.org\/manga\/[a-f0-9-]+\/feed(?:\?|$)/i.test(url);
   if (feed && !url.includes('scanlation_group')) url += (url.includes('?') ? '&' : '?') + 'includes[]=scanlation_group';
@@ -30,6 +31,11 @@ async function fetch(url, init = {}) {
   return {status: r.status, ok: r.status >= 200 && r.status < 300,
     text: async () => r.body, json: async () => {
       const result = JSON.parse(r.body);
+      const work = result?.data;
+      if (work?.type === 'manga' && typeof work.attributes?.originalLanguage === 'string' &&
+          /^https:\/\/api\.mangadex\.org\/manga\/[a-f0-9-]+(?:\?|$)/i.test(url)) {
+        webMangaLanguage = {id: work.id, language: work.attributes.originalLanguage};
+      }
       if (feed) for (const row of result.data ?? []) {
         const names = (row.relationships ?? []).filter(item => item.type === 'scanlation_group')
           .map(item => item.attributes?.name).filter(Boolean);
@@ -95,10 +101,12 @@ async function webCall(source, method, args) {
       return {more: source.search.load ? page < result.maxPage : next != null, next,
         comics: result.comics.filter(c => c.id != null && c.title).map(c => ({
           id: String(c.id), title: String(c.title), subtitle: String(c.subtitle ?? c.subTitle ?? ''),
+          ...(typeof c.catalogNote === 'string' && c.catalogNote ? {catalogNote: c.catalogNote} : {}),
           ...(typeof c.cover === 'string' && c.cover.startsWith('https://') ? {cover: c.cover} : {})}))};
     }
     case 'details': {
       webCredits.clear();
+      webMangaLanguage = null;
       const d = await source.comic.loadInfo(args[0]);
       const chapters = [];
       if (d.chapters == null) chapters.push({id: null, title: '开始阅读', group: ''});
@@ -108,7 +116,10 @@ async function webCall(source, method, args) {
           chapters.push({id: String(id), title: String(title), group: String(key)});
       }
       for (const chapter of chapters) if (webCredits.has(chapter.id)) chapter.credit = webCredits.get(chapter.id);
-      return {title: String(d.title ?? ''), description: String(d.description ?? ''), chapters};
+      const originalLanguage = d.originalLanguage ??
+        (webMangaLanguage?.id === args[0] ? webMangaLanguage.language : null);
+      return {title: String(d.title ?? ''), description: String(d.description ?? ''),
+        originalLanguage: typeof originalLanguage === 'string' ? originalLanguage : null, chapters};
     }
     case 'chapter': {
       const result = await source.comic.loadEp(...args);

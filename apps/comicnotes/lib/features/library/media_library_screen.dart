@@ -36,6 +36,7 @@ class MediaLibraryScreen extends StatefulWidget {
     this.combineSearchAndStatus = false,
     this.showWantedCategory = true,
     this.onRead,
+    this.selectedReadingScope,
     this.singleBooks = false,
     this.bookEditionLabels = const {},
     this.onShowBookMenu,
@@ -66,6 +67,7 @@ class MediaLibraryScreen extends StatefulWidget {
   final bool showWantedCategory;
   final ValueChanged<SeriesSummary> onShowSeries;
   final ValueChanged<LibraryEntry>? onRead;
+  final SeriesSummary? Function(SeriesSummary)? selectedReadingScope;
   final bool singleBooks;
   final Map<DocumentId, String> bookEditionLabels;
   final Future<void> Function(BuildContext, LibraryEntry, Offset)?
@@ -169,6 +171,12 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     if (metadataChanged ||
         personalChanged ||
         oldWidget.singleBooks != widget.singleBooks ||
+        (!widget.singleBooks &&
+            (oldWidget.selectedReadingScope != widget.selectedReadingScope ||
+                oldWidget.preferences.seriesResourceEditions !=
+                    widget.preferences.seriesResourceEditions ||
+                oldWidget.preferences.readingEditionsWhileFiltering !=
+                    widget.preferences.readingEditionsWhileFiltering)) ||
         !mapEquals(oldWidget.bookEditionLabels, widget.bookEditionLabels) ||
         !_sameSeries(oldWidget.series, widget.series) ||
         oldWidget.preferences.communityTagVisibility !=
@@ -204,6 +212,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     _index = MediaLibraryIndex(
       widget.series,
       singleBooks: widget.singleBooks,
+      selectedReadingScope: widget.selectedReadingScope,
       bookEditionLabels: widget.bookEditionLabels,
       metadataFor: (id) {
         if (!_metadata.containsKey(id)) {

@@ -25,6 +25,24 @@ final _cancelledRead = throwsA(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+    'closing from another error zone drains an abandoned page read',
+    () async {
+      final raw = _Document();
+      final prepared = PreparedVolumeDocument(raw, {});
+      final uncaught = <Object>[];
+      runZonedGuarded(() {
+        prepared.readPage(1).ignore();
+      }, (error, _) => uncaught.add(error));
+      final closing = prepared.close();
+      raw.pending[1]!.completeError(StateError('abandoned page'));
+      await Future<void>.delayed(Duration.zero);
+      expect(uncaught, isEmpty);
+      await closing.timeout(const Duration(seconds: 1));
+      expect(raw.closes, 1);
+    },
+  );
+
   for (final warming in [false, true]) {
     test(
       'prepared bytes respect source revocation (warming: $warming)',

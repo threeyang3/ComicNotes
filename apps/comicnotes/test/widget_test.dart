@@ -447,6 +447,9 @@ void main() {
     expect(find.text('Shared Series'), findsOneWidget);
     await tester.tap(find.text('Shared Series'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('全部版本'));
+    await tester.tap(find.text('全部版本'));
+    await tester.pumpAndSettle();
     for (final (document, label) in [
       (firstDocument, '第 1 卷'),
       (alternateDocument, '第 1 卷'),

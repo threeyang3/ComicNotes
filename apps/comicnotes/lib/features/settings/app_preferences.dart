@@ -5,6 +5,7 @@ import 'package:comicnotes_design/comicnotes_design.dart' show CNSkin;
 import 'package:flutter/foundation.dart' show listEquals, mapEquals, setEquals;
 import 'package:flutter/material.dart';
 
+import '../library/series_edition_filter.dart';
 import 'app_shortcuts.dart';
 
 enum AppStartupPage { home, library, lastRead, search, notes }
@@ -171,6 +172,8 @@ class AppPreferences {
     this.seriesVolumeCountMode = SeriesVolumeCountMode.allEditions,
     this.seriesDetailStyle = SeriesDetailStyle.classic,
     this.seriesReadingEditions = const {},
+    this.seriesResourceEditions = const {},
+    this.readingEditionsWhileFiltering = const {},
     this.seriesVolumesPerPage = 10,
     this.seriesReadingRailSize = SeriesReadingRailSize.followPageSize,
     this.seriesVolumeLayout = SeriesVolumeLayout.adaptive,
@@ -235,6 +238,17 @@ class AppPreferences {
   final SeriesVolumeCountMode seriesVolumeCountMode;
   final SeriesDetailStyle seriesDetailStyle;
   final Map<String, String> seriesReadingEditions;
+  final Map<SeriesEditionScope, SeriesEditionFilter> seriesResourceEditions;
+  final Map<SeriesEditionScope, SeriesEditionFilter>
+  readingEditionsWhileFiltering;
+
+  SeriesEditionFilter? readingEditionFor(SeriesEditionScope scope) {
+    final filter = seriesResourceEditions[scope];
+    return filter?.selectsEdition == true
+        ? filter
+        : readingEditionsWhileFiltering[scope];
+  }
+
   final int seriesVolumesPerPage;
   final SeriesReadingRailSize seriesReadingRailSize;
   final SeriesVolumeLayout seriesVolumeLayout;
@@ -287,6 +301,8 @@ class AppPreferences {
     SeriesVolumeCountMode? seriesVolumeCountMode,
     SeriesDetailStyle? seriesDetailStyle,
     Map<String, String>? seriesReadingEditions,
+    Map<SeriesEditionScope, SeriesEditionFilter>? seriesResourceEditions,
+    Map<SeriesEditionScope, SeriesEditionFilter>? readingEditionsWhileFiltering,
     int? seriesVolumesPerPage,
     SeriesReadingRailSize? seriesReadingRailSize,
     SeriesVolumeLayout? seriesVolumeLayout,
@@ -338,6 +354,10 @@ class AppPreferences {
     seriesVolumeCountMode: seriesVolumeCountMode ?? this.seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle ?? this.seriesDetailStyle,
     seriesReadingEditions: seriesReadingEditions ?? this.seriesReadingEditions,
+    seriesResourceEditions:
+        seriesResourceEditions ?? this.seriesResourceEditions,
+    readingEditionsWhileFiltering:
+        readingEditionsWhileFiltering ?? this.readingEditionsWhileFiltering,
     seriesVolumesPerPage: seriesVolumesPerPage ?? this.seriesVolumesPerPage,
     seriesReadingRailSize: seriesReadingRailSize ?? this.seriesReadingRailSize,
     seriesVolumeLayout: seriesVolumeLayout ?? this.seriesVolumeLayout,
@@ -407,6 +427,8 @@ class AppPreferences {
     seriesVolumeCountMode: seriesVolumeCountMode,
     seriesDetailStyle: seriesDetailStyle,
     seriesReadingEditions: seriesReadingEditions,
+    seriesResourceEditions: seriesResourceEditions,
+    readingEditionsWhileFiltering: readingEditionsWhileFiltering,
     seriesVolumesPerPage: seriesVolumesPerPage,
     seriesReadingRailSize: seriesReadingRailSize,
     seriesVolumeLayout: seriesVolumeLayout,
@@ -451,6 +473,13 @@ class AppPreferences {
   }) => AppPreferences(
     seriesReadingEditions: _readSeriesReadingEditions(
       json['seriesReadingEditions'],
+    ),
+    seriesResourceEditions: _readResourceEditions(
+      json['seriesResourceEditions'],
+    ),
+    readingEditionsWhileFiltering: _readResourceEditions(
+      json['seriesResourceEditions'],
+      reading: true,
     ),
     shortcuts: AppShortcut.fromJson(json['shortcuts']),
     theme:
@@ -746,6 +775,32 @@ class AppPreferences {
               entry.key as String: entry.value as String,
       });
 
+  static Map<SeriesEditionScope, SeriesEditionFilter> _readResourceEditions(
+    Object? data, {
+    bool reading = false,
+  }) {
+    final result = <SeriesEditionScope, SeriesEditionFilter>{};
+    if (data is List) {
+      for (final item in data) {
+        if (item is! Map) continue;
+        final id = item['seriesId'];
+        final media = item['media'];
+        if (id is! String ||
+            id.isEmpty ||
+            (media != null && media is! String)) {
+          continue;
+        }
+        final filter = SeriesEditionFilter.fromJson(
+          item[reading ? 'readingEdition' : 'filter'],
+        );
+        if (filter != null && (!reading || filter.selectsEdition)) {
+          result[(seriesId: id, media: media as String?)] = filter;
+        }
+      }
+    }
+    return Map.unmodifiable(result);
+  }
+
   Map<String, Object> toJson() => {
     'theme': theme.name,
     if (shortcuts.isNotEmpty)
@@ -780,6 +835,17 @@ class AppPreferences {
     'seriesDetailStyle': seriesDetailStyle.name,
     if (seriesReadingEditions.isNotEmpty)
       'seriesReadingEditions': seriesReadingEditions,
+    if (seriesResourceEditions.isNotEmpty)
+      'seriesResourceEditions': [
+        for (final entry in seriesResourceEditions.entries)
+          {
+            'seriesId': entry.key.seriesId,
+            if (entry.key.media != null) 'media': entry.key.media,
+            'filter': entry.value.toJson(),
+            if (readingEditionsWhileFiltering[entry.key] case final choice?)
+              'readingEdition': choice.toJson(),
+          },
+      ],
     'seriesVolumesPerPage': seriesVolumesPerPage,
     'seriesReadingRailSize': seriesReadingRailSize.name,
     'seriesVolumeLayout': seriesVolumeLayout.name,
@@ -925,6 +991,43 @@ class AppPreferencesStore extends ChangeNotifier {
     _save(_value.copyWith(seriesReadingEditions: Map.unmodifiable(next)));
   }
 
+  void setSeriesResourceEdition(
+    SeriesEditionScope scope,
+    SeriesEditionFilter filter,
+  ) {
+    if (_value.seriesResourceEditions[scope] == filter) return;
+    final previous = _value.readingEditionFor(scope);
+    final retained = {..._value.readingEditionsWhileFiltering}..remove(scope);
+    if (!filter.selectsEdition && previous != null) retained[scope] = previous;
+    _save(
+      _value.copyWith(
+        readingEditionsWhileFiltering: Map.unmodifiable(retained),
+        seriesResourceEditions: Map.unmodifiable({
+          ..._value.seriesResourceEditions,
+          scope: filter,
+        }),
+      ),
+    );
+  }
+
+  void resetResourceReadingEdition(SeriesEditionScope scope) {
+    final resource = {..._value.seriesResourceEditions};
+    if (resource[scope]?.selectsEdition == true) resource.remove(scope);
+    _save(
+      _value.copyWith(
+        seriesResourceEditions: Map.unmodifiable(resource),
+        readingEditionsWhileFiltering: Map.unmodifiable(
+          {..._value.readingEditionsWhileFiltering}..remove(scope),
+        ),
+        seriesReadingEditions: scope.media == null
+            ? Map.unmodifiable(
+                {..._value.seriesReadingEditions}..remove(scope.seriesId),
+              )
+            : _value.seriesReadingEditions,
+      ),
+    );
+  }
+
   void setSeriesCinematicVolumeLayout(SeriesVolumeLayout value) =>
       _save(_value.copyWith(seriesCinematicVolumeLayout: value));
   void setSeriesVolumeCaptionLayout(SeriesVolumeCaptionLayout value) =>
@@ -1059,6 +1162,11 @@ class AppPreferencesStore extends ChangeNotifier {
         next.seriesReadingRailSize == _value.seriesReadingRailSize &&
         next.seriesDetailStyle == _value.seriesDetailStyle &&
         mapEquals(next.seriesReadingEditions, _value.seriesReadingEditions) &&
+        mapEquals(next.seriesResourceEditions, _value.seriesResourceEditions) &&
+        mapEquals(
+          next.readingEditionsWhileFiltering,
+          _value.readingEditionsWhileFiltering,
+        ) &&
         next.seriesVolumeLayout == _value.seriesVolumeLayout &&
         next.seriesCinematicVolumeLayout ==
             _value.seriesCinematicVolumeLayout &&

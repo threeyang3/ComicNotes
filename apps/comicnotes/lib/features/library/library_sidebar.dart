@@ -133,6 +133,13 @@ class LibrarySidebar extends StatelessWidget {
                       false,
                       () => onSelected('在线漫画'),
                     ),
+                    item(
+                      '在线收藏',
+                      'star',
+                      CupertinoIcons.star,
+                      false,
+                      () => onSelected('在线收藏'),
+                    ),
                     if (showArtbookSection)
                       item(
                         '画集',

@@ -117,7 +117,7 @@ void main() {
           title: '第一卷',
           chapters: [WebDownloadChapter('id', bookmark)],
           open: (_, _) async => _Pages(pages),
-          importFile: (path, token) async {
+          importFile: (path, token, _) async {
             final importer = LocalComicImporter(
               catalog: catalog,
               directory: library.path,
@@ -163,6 +163,11 @@ void main() {
     addTearDown(merged.close);
     expect(calls, [part(1), part(3)]);
     expect(merged.images, ['page-1', 'page-2', 'page-3']);
+    expect(
+      merged.pageOrigins.map((part) => (part.episode, part.pages, part.url)),
+      [('1', 1, part(1)), ('2', 1, part(2)), ('3', 1, part(3))],
+    );
+    expect(merged.pageOrigins[1].version, middle.fingerprint);
     await expectLater(
       middle.completeWebsiteChapter(
         'source',
@@ -175,7 +180,9 @@ void main() {
   test(
     'publishes one locally readable volume with ordered originals and chapter bookmarks',
     () async {
-      final catalog = MemoryLibraryCatalog();
+      final catalogPath = p.join(root.path, 'library.sqlite');
+      final catalog = SqliteLibraryCatalog(sqlite3.open(catalogPath));
+      addTearDown(catalog.close);
       final library = await Directory(p.join(root.path, 'library')).create();
       for (var attempt = 0; attempt < 2; attempt++) {
         final docs = [
@@ -187,11 +194,12 @@ void main() {
           title: '第一卷',
           chapters: chapters,
           open: (chapter, token) async => docs[chapters.indexOf(chapter)],
-          importFile: (path, token) async {
+          importFile: (path, token, _) async {
             await LocalComicImporter(
               catalog: catalog,
               directory: library.path,
               temporarySources: true,
+              freshDownload: true,
             ).importFile(path, cancellation: token);
           },
           token: CancellationController().token,
@@ -203,7 +211,10 @@ void main() {
         expect(docs.every((d) => d.closed), isTrue);
         expect(await staging.list().toList(), isEmpty);
       }
-      final entry = catalog.browseEntries.single;
+      final reopened = SqliteLibraryCatalog(sqlite3.open(catalogPath));
+      addTearDown(reopened.close);
+      final entry = reopened.browseEntries.single;
+      expect(entry.series.title, '漫画 <一>');
       final offline = await CbzDocument.open(
         entry.replica!.location,
         id: entry.document.id,
@@ -236,7 +247,7 @@ void main() {
             title: '本话',
             chapters: chapters.take(1).toList(),
             open: (_, _) async => doc,
-            importFile: (_, _) async {
+            importFile: (_, _, _) async {
               imported = true;
             },
             closeDocuments: false,

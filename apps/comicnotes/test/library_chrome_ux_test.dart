@@ -470,10 +470,10 @@ void main() {
               child: SizedBox(
                 width: 700,
                 child: SeriesResourceOverviewPanel(
-                  overview: SeriesResourceOverview(
-                    entries,
-                    availableLocalDocuments: {const DocumentId('d1')},
-                  ),
+                  scope: SeriesResourceEdition.fromEntries('日版', entries, {
+                    const DocumentId('d1'),
+                  }),
+                  scopeLabel: '日版',
                 ),
               ),
             ),

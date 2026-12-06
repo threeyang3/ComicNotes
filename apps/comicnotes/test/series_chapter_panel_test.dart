@@ -494,7 +494,7 @@ void main() {
       expect(chapter(digitalOne), findsNothing);
       await tester.tap(find.byTooltip('选择目录版别'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text(scanned));
+      await tester.tap(find.text(scanned).hitTestable());
       await tester.pumpAndSettle();
       expect(inDialog(scanned), findsOneWidget);
       expect(inDialog('此版别没有这一卷'), findsOneWidget);

@@ -193,11 +193,11 @@ void main() {
           .widget<SeriesResourceOverviewPanel>(
             find.byType(SeriesResourceOverviewPanel),
           )
-          .overview;
-      expect(overview.fileCount, 2);
+          .scope;
+      expect(overview.fileCount, 1);
       expect(overview.localFileCount, 1);
       final resourceBar = find.byType(SeriesResourceOverviewPanel);
-      for (final label in ['已入库 2 个文件', '本机可读 1 个文件']) {
+      for (final label in ['已入库 1 个文件', '本机可读 1 个文件']) {
         expect(
           find.descendant(of: resourceBar, matching: find.byTooltip(label)),
           findsOneWidget,

@@ -1,9 +1,11 @@
 import 'dart:io';
+
 import 'dart:typed_data';
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/series_detail_header.dart';
 import 'package:comicnotes/features/library/series_reading_editions.dart';
+import 'package:comicnotes/features/library/series_volume_editions.dart';
 import 'package:comicnotes/features/library/series_volume_rail.dart';
 import 'package:comicnotes/features/library/series_volume_row.dart';
 import 'package:comicnotes/features/settings/app_preferences.dart';
@@ -125,6 +127,9 @@ void main() {
         expect(_row('tw-2'), findsOneWidget);
         expect(_row('art-1'), findsNothing);
         expect(_row('special'), findsNothing);
+        if (style == SeriesDetailStyle.classic) {
+          await _tap(tester, find.text('全部版本'));
+        }
         final sectionOrder = [
           for (final name in ['main', 'special', 'artbook', 'reference'])
             tester.getTopLeft(_section(name)).dx,
@@ -158,6 +163,7 @@ void main() {
             tester,
             find.byKey(const ValueKey('series-workspace-page-resources')),
           );
+          await _tap(tester, find.text('全部版本'));
           expect(_row('art-alt'), findsOneWidget);
           expect(_row('tw-1'), findsNothing);
         }
@@ -246,8 +252,8 @@ void main() {
         tester,
         find.byKey(const ValueKey('series-workspace-page-resources')),
       );
-      expect(_row('tw-1'), findsOneWidget);
       expect(_row('jp-1'), findsOneWidget);
+      expect(_row('tw-1'), findsNothing);
       await _tap(
         tester,
         find.byKey(const ValueKey('series-edition-filter-menu')),
@@ -277,6 +283,226 @@ void main() {
       await _unmount(tester);
     },
   );
+
+  testWidgets('One Piece resumes the exact resource edition after restart', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync('one-piece-reading-');
+    addTearDown(() => root.deleteSync(recursive: true));
+    final file = File('${root.path}/preferences.json');
+    const spread = '集英社 · 日版 · 彩版 · 双页';
+    const single = '集英社 · 日版 · 彩版 · 单页';
+    final choice = SeriesEditionFilter.exact(spread.split(' · '));
+    final entries = [
+      _entry('tw-1', 1, edition: '东立 · 台版', page: 12, day: 23),
+      _entry('jp-spread-1', 1, edition: spread),
+      _entry('jp-spread-2', 2, edition: spread, page: 6),
+      _entry('jp-single-2', 2, edition: single, page: 13, day: 24),
+    ];
+    final opened = <DocumentId>[];
+    Future<void> start({
+      AppStartupPage page = AppStartupPage.library,
+      SeriesDetailStyle style = SeriesDetailStyle.cinematic,
+    }) async {
+      final preferences = AppPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      preferences.setSeriesDetailStyle(style);
+      preferences.setStartupPage(page);
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(entries),
+          appPreferences: preferences,
+          openDocument: (id) async {
+            opened.add(id);
+            return _Pages(id);
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    void checkReader() {
+      final reader = tester.widget<ComicReaderScreen>(
+        find.byType(ComicReaderScreen),
+      );
+      expect(reader.document.id, const DocumentId('jp-spread-2'));
+      expect(reader.initialPage, 6);
+    }
+
+    _viewport(tester, const Size(1200, 1000));
+    await start();
+    await _enterSeries(tester);
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('series-workspace-page-resources')),
+    );
+    await _tap(tester, find.byKey(ValueKey(('edition-choice', choice))));
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('series-workspace-page-reading')),
+    );
+    expect(_headerPage('7 / 20'), findsOneWidget);
+    await _unmount(tester);
+
+    await start();
+    await _enterSeries(tester);
+    expect(_row('jp-spread-2'), findsOneWidget);
+    expect(_row('jp-single-2'), findsNothing);
+    expect(_row('tw-1'), findsNothing);
+    await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
+    checkReader();
+    await _unmount(tester);
+
+    await start(style: SeriesDetailStyle.classic);
+    await _enterSeries(tester);
+    await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
+    checkReader();
+    await _unmount(tester);
+
+    await start();
+    await _tap(tester, libraryDestination('媒体库'));
+    await _tap(tester, find.byKey(ValueKey('media-read-${_seriesId.value}')));
+    checkReader();
+    await _unmount(tester);
+
+    await start(page: AppStartupPage.home);
+    await _tap(
+      tester,
+      find.byKey(ValueKey('home-reading-open:${_seriesId.value}')),
+    );
+    checkReader();
+    expect(opened, List.filled(4, const DocumentId('jp-spread-2')));
+    await _unmount(tester);
+  });
+
+  testWidgets(
+    'One Piece continues from the last page to the selected color edition',
+    (tester) async {
+      const spread = '双页 · 彩版 · 日版 · 电子版 · 集英社';
+      const one = '海贼王 第001卷 ROMANCE DAWN - 冒険の夜明け';
+      const two = '海贼王 第002卷 VERSUS!!バギー海賊団';
+      final entries = [
+        _entry(
+          'spread-1',
+          null,
+          edition: spread,
+          type: PublicationType.volume,
+          publicationId: 'jp-one',
+          title: one,
+          fileTitle: '$one -',
+          page: 18,
+        ),
+        _entry(
+          'spread-2',
+          null,
+          edition: spread,
+          type: PublicationType.volume,
+          publicationId: 'jp-two',
+          title: two,
+          fileTitle: two,
+        ),
+        _entry(
+          'single-2',
+          2,
+          edition: '单页 · 彩版 · 日版 · 电子版 · 集英社',
+          page: 8,
+          day: 22,
+        ),
+        _entry('tw-2', 2, edition: '东立 · 台版 · 数位版 · 黑白单页', page: 14, day: 24),
+      ];
+      final opened = <DocumentId>[];
+      final catalog = MemoryLibraryCatalog(entries);
+      await _open(tester, catalog, opened);
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+      await _tap(
+        tester,
+        find.byKey(
+          ValueKey((
+            'edition-choice',
+            SeriesEditionFilter.exact(spread.split(' · ')),
+          )),
+        ),
+      );
+      await _tap(
+        tester,
+        find.byKey(const ValueKey('series-workspace-page-reading')),
+      );
+      await _tap(tester, find.widgetWithText(FilledButton, '继续阅读'));
+      ComicReaderScreen reader() =>
+          tester.widget(find.byType(ComicReaderScreen));
+      expect(reader().document.id, const DocumentId('spread-1'));
+      expect(reader().initialPage, 18);
+      final nextPage = find.byTooltip('下一页').hitTestable();
+      await _waitForReader(tester, () => nextPage.evaluate().isNotEmpty);
+      await _tap(tester, nextPage);
+      final nextBook = find.text('继续阅读下一本').hitTestable();
+      await _waitForReader(tester, () => nextBook.evaluate().isNotEmpty);
+      await _tap(tester, nextBook);
+      await _waitForReader(
+        tester,
+        () => reader().document.id == const DocumentId('spread-2'),
+      );
+      expect(find.text('选择下一卷版本'), findsNothing);
+      expect(reader().document.id, const DocumentId('spread-2'));
+      expect(reader().initialPage, 0);
+      expect(opened, const [DocumentId('spread-1'), DocumentId('spread-2')]);
+      expect(
+        catalog
+            .browseDocument(const DocumentId('single-2'))!
+            .progress!
+            .pageIndex,
+        8,
+      );
+      expect(
+        catalog.browseDocument(const DocumentId('tw-2'))!.progress!.pageIndex,
+        14,
+      );
+      await _unmount(tester);
+    },
+  );
+
+  testWidgets('an unread resource edition starts at its own first page', (
+    tester,
+  ) async {
+    final opened = <DocumentId>[];
+    final prefs = await _open(
+      tester,
+      MemoryLibraryCatalog([
+        _entry('tw-1', 1, edition: '台版', page: 8),
+        _entry('jp-2', 2, edition: '日版'),
+      ]),
+      opened,
+    );
+    final scope = (seriesId: _seriesId.value, media: null);
+    final edition = SeriesEditionFilter.exact(['日版']);
+    prefs.setSeriesResourceEdition(scope, edition);
+    await tester.pumpAndSettle();
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('series-workspace-page-resources')),
+    );
+    await _tap(tester, find.text('全部版本'));
+    expect(
+      AppPreferences.fromJson(prefs.value.toJson()).readingEditionFor(scope),
+      edition,
+    );
+    await _tap(
+      tester,
+      find.byKey(const ValueKey('series-workspace-page-reading')),
+    );
+    expect(_row('tw-1'), findsNothing);
+    expect(find.widgetWithText(FilledButton, '继续阅读'), findsNothing);
+    await _tap(tester, find.widgetWithText(FilledButton, '开始阅读'));
+    final reader = tester.widget<ComicReaderScreen>(
+      find.byType(ComicReaderScreen),
+    );
+    expect(reader.document.id, const DocumentId('jp-2'));
+    expect(reader.initialPage, 0);
+    await _unmount(tester);
+  });
 
   testWidgets(
     'reading chapters keep the chosen edition and jump to its exact file',
@@ -534,7 +760,7 @@ void main() {
 }
 
 const _seriesId = SeriesId('reading-edition-series');
-const _title = '阅读版本测试';
+const _title = '海贼王';
 LibraryEntry _entry(
   String id,
   int? number, {
@@ -544,6 +770,7 @@ LibraryEntry _entry(
   PublicationType? type,
   String? title,
   String? publicationId,
+  String? fileTitle,
 }) {
   final documentId = DocumentId(id);
   return LibraryEntry(
@@ -564,6 +791,7 @@ LibraryEntry _entry(
       format: DocumentFormat.cbz,
       pageCount: 20,
       fingerprint: 'fixture-$id',
+      title: fileTitle,
     ),
     edition: edition,
     editionIsManual: true,
@@ -658,6 +886,17 @@ Future<void> _tap(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
+}
+
+Future<void> _waitForReader(WidgetTester tester, bool Function() ready) async {
+  for (var i = 0; i < 100; i++) {
+    if (ready()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(ready(), isTrue, reason: 'Reader did not finish loading its page');
 }
 
 Future<void> _unmount(WidgetTester tester) async {

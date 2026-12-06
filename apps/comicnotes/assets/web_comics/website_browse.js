@@ -14,7 +14,8 @@
       const title = text(card.querySelector(copy ? '.twoLines' : 'h3'));
       const update = text(card.querySelector(copy ? '.exemptComicItem-txt-span' : '.comics-card__info small'));
       const tags = [...card.querySelectorAll('.tabs .tab')].map(text).join(' · ');
-      return {url:link?.href,title,update,tags,cover:src(card.querySelector(copy ? 'img' : 'amp-img:not([placeholder])'))};
+      const author = copy ? '' : text(card.querySelector('.comics-card__info small.tags'));
+      return {url:link?.href,title,update,tags,author,cover:src(card.querySelector(copy ? 'img' : 'amp-img:not([placeholder])'))};
     }).filter(c => c.url && c.title);
     if (!items.length) {
       // CopyManga's template already shows zero results and an active page 1.
@@ -68,5 +69,5 @@
   const metadata = copy ? [...title.closest('ul').querySelectorAll('li')].filter(li => li.querySelector('.comicParticulars-right-txt,.comicParticulars-tag')).map(text) :
     [...document.querySelectorAll('.comics-detail__author, .comics-detail__info .tab')].map(text);
   const image = document.querySelector(copy ? '.comicParticulars-left-img img' : 'amp-img[src*="/cover/"]:not([placeholder]):not([fallback])');
-  return JSON.stringify({url,title:text(title),cover:src(image),metadata,description:text(document.querySelector(copy ? '.intro' : '.comics-detail__desc')),groups});
+  return JSON.stringify({url,title:text(title),author:copy ? undefined : text(document.querySelector('.comics-detail__author')),cover:src(image) || document.querySelector('meta[property="og:image"]')?.content,metadata,description:text(document.querySelector(copy ? '.intro' : '.comics-detail__desc')),groups});
 })()

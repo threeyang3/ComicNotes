@@ -71,6 +71,37 @@ void main() {
     },
   );
 
+  test(
+    'a quick back-turn keeps the next nearby transfer for the return turn',
+    () async {
+      final reads = <int>[];
+      final pending = Completer<Uint8List>();
+      final cache = ReaderPageCache(
+        pageCount: 10,
+        ahead: 4,
+        behind: 1,
+        maxConcurrentReads: 2,
+        readPage: (_) => throw StateError('expected the cancellable API'),
+        readPageCancellable: (page, token) {
+          reads.add(page);
+          return page == 3
+              ? token.wait(pending.future)
+              : Future.value(Uint8List.fromList([page]));
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([2]);
+      await flush();
+      expect(reads, [2, 3]);
+      cache.focus([1], backwards: true);
+      expect(await cache.get(1), [1]);
+      cache.focus([2]);
+      pending.complete(Uint8List.fromList([3]));
+      expect(await cache.get(3), [3]);
+      expect(reads.where((page) => page == 3), hasLength(1));
+    },
+  );
+
   test('jumping to a new spread cancels irrelevant speculative work', () async {
     final tokens = <int, CancellationToken>{};
     final pending = Completer<Uint8List>();
@@ -647,6 +678,38 @@ void main() {
       expect(await cache.get(10), [10]);
       expect(reads.length, 9);
       cache.dispose();
+    },
+  );
+
+  test(
+    'independent pages overlap one neighbor after a visible turn catches up',
+    () async {
+      final reads = <int>[];
+      final blocked = Completer<Uint8List>();
+      final cache = ReaderPageCache(
+        pageCount: 12,
+        maxConcurrentReads: 2,
+        overlapAdjacentPage: true,
+        readPage: (page) async {
+          reads.add(page);
+          return page == 1 ? blocked.future : Uint8List.fromList([page]);
+        },
+      );
+      addTearDown(cache.dispose);
+      cache.focus([0]);
+      await flush();
+      expect(reads, [0, 1]);
+      cache.setReadAheadPaused(true);
+      cache.focus([1]);
+      await flush();
+      expect(reads, [0, 1]);
+      cache.setReadAheadPaused(false);
+      await flush();
+      expect(reads, [0, 1, 2]);
+      blocked.complete(Uint8List.fromList([1]));
+      await flush();
+      expect(reads.where((page) => page == 1 || page == 2), [1, 2]);
+      expect(cache.cachedPage(3), isNotNull);
     },
   );
 

@@ -20,52 +20,26 @@ void main() {
       edition: '台版',
       type: PublicationType.special,
     );
-    final overview = SeriesResourceOverview(
-      [special, taiwanThree, taiwanOne, japanese],
-      availableLocalDocuments: {japanese.document.id},
-    );
+    Future<void> showFiles(List<LibraryEntry> entries, String edition) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SeriesResourceOverviewPanel(
+              scope: SeriesResourceEdition.fromEntries(edition, entries, {
+                japanese.document.id,
+              }),
+              scopeLabel: edition,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('查看文件'));
+      await tester.pumpAndSettle();
+    }
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(body: SeriesResourceOverviewPanel(overview: overview)),
-      ),
-    );
-    Finder registered(int count) => find.byTooltip('已入库 $count 个文件');
-    Finder local(int count) => find.byTooltip('本机可读 $count 个文件');
-    final edition = find.byTooltip('资源版本范围');
-    final gap = find.text('第 2 卷未登记');
-    final gapIcon = find.byTooltip('第 2 卷未登记');
-    final resourceTile = find.byKey(const ValueKey('series-resource-overview'));
-    final availableWidth = tester.getSize(find.byType(Scaffold)).width;
-    expect(tester.getSize(resourceTile).width, availableWidth);
-    expect(find.text('资源概览'), findsNothing);
-    expect(
-      find.descendant(of: registered(3), matching: find.text('3')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: local(0), matching: find.text('0')),
-      findsOneWidget,
-    );
-    expect(
-      tester.getCenter(registered(3)).dx,
-      lessThan(tester.getCenter(local(0)).dx),
-    );
-    expect(
-      tester.getCenter(local(0)).dx,
-      lessThan(tester.getCenter(edition).dx),
-    );
-    expect(
-      tester.getCenter(local(0)).dy,
-      closeTo(tester.getCenter(registered(3)).dy, 1),
-    );
-    expect(gapIcon, findsOneWidget);
-    expect(gap, findsNothing);
-
-    await tester.tap(find.byTooltip('资源详情'));
-    await tester.pumpAndSettle();
-    expect(tester.getSize(resourceTile).width, availableWidth);
-    expect(gap, findsOneWidget);
+    await showFiles([special, taiwanThree, taiwanOne], '台版');
+    expect(find.text('台版 · 3 个文件'), findsOneWidget);
+    expect(find.text('第 2 卷未登记'), findsOneWidget);
     final first = find.text('第 1 卷');
     final third = find.text('第 3 卷');
     final review = find.text('特殊或待核对（1）');
@@ -82,7 +56,6 @@ void main() {
       tester.getTopLeft(missing.first).dx,
       greaterThan(tester.getTopLeft(first).dx),
     );
-
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(288, 720);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -93,20 +66,53 @@ void main() {
       greaterThan(tester.getBottomLeft(first).dy),
     );
     expect(tester.getRect(filename).right, lessThan(288));
-    expect(tester.takeException(), isNull);
-
-    await tester.tap(edition);
+    await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('日'));
-    await tester.pumpAndSettle();
-    expect(registered(1), findsOneWidget);
-    expect(local(1), findsOneWidget);
-    expect(gap, findsNothing);
-    expect(gapIcon, findsNothing);
-    expect(find.text('第 2 卷'), findsOneWidget);
+    expect(find.text('文件清单'), findsNothing);
+    await showFiles([japanese], '日版');
+    expect(find.text('日版 · 1 个文件'), findsOneWidget);
     expect(find.text('有本机副本'), findsOneWidget);
     expect(review, findsNothing);
+    expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'a long inventory builds visible rows and reaches the last file',
+    (tester) async {
+      final entries = [
+        for (var number = 1; number <= 220; number++)
+          _entry('file-$number', number: number, edition: '东立'),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SeriesResourceOverviewPanel(
+              scope: SeriesResourceEdition.fromEntries('东立', entries, {}),
+              scopeLabel: '东立',
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('查看文件'));
+      await tester.pumpAndSettle();
+      expect(find.text('东立 · 220 个文件'), findsOneWidget);
+      expect(find.text('第 220 卷'), findsNothing);
+      expect(find.text('无本机副本').evaluate().length, lessThan(40));
+      final scroll = tester.state<ScrollableState>(
+        find.descendant(
+          of: find.byType(ListView),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(find.text('第 220 卷').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看文件').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   test(
     'groups distinct documents and counts each numbered edition slot once',

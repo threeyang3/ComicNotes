@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/edition_tags.dart';
 import 'package:comicnotes/features/library/series_volume_editions.dart';
@@ -13,6 +15,239 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fixtures/library_navigation.dart';
 
 void main() {
+  testWidgets('resource editions reopen per work after a cold start', (
+    tester,
+  ) async {
+    final root = Directory.systemTemp.createTempSync(
+      'resource-edition-restart-',
+    );
+    addTearDown(() => root.deleteSync(recursive: true));
+    final documents = Directory('${root.path}/documents')..createSync();
+    final preferences = File('${root.path}/app-preferences.json')
+      ..writeAsStringSync(
+        '{"version":1,"startupPage":"library","seriesDetailStyle":"cinematic"}',
+      );
+    final onePiece = Series(id: const SeriesId('one-piece'), title: '海贼王');
+    final other = Series(id: const SeriesId('other'), title: '另一部作品');
+    const jp = '集英社 · 日版 · 彩版 · 双页';
+    final japanese = SeriesEditionFilter.exact(jp.split(' · '));
+    final entries = [
+      for (final series in [onePiece, other])
+        for (final (id, number, edition) in [
+          ('tw-1', 1, '东立 · 台版'),
+          ('tw-2', 2, '东立 · 台版'),
+          ('jp', 1, jp),
+        ])
+          LibraryEntry(
+            series: series,
+            publication: Publication(
+              id: PublicationId('${series.id.value}-$number'),
+              seriesId: series.id,
+              number: number,
+              title: '第 $number 卷',
+            ),
+            document: Document(
+              id: DocumentId('${series.id.value}-$id'),
+              format: DocumentFormat.cbz,
+              pageCount: 12,
+            ),
+            edition: edition,
+            editionIsManual: true,
+          ),
+    ];
+    _viewport(tester, const Size(1200, 1000));
+    Future<void> start({bool missingJapanese = false}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(
+            entries
+                .where(
+                  (e) =>
+                      !missingJapanese || e.document.id.value != 'one-piece-jp',
+                )
+                .toList(),
+          ),
+          documentsDirectory: documents.path,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> resources(Series series) async {
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is CNPosterCard && w.title == series.title,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await start();
+    await resources(onePiece);
+    expect(_row('one-piece-jp'), findsNothing);
+    await tester.tap(find.byKey(ValueKey(('edition-choice', japanese))));
+    await tester.pumpAndSettle();
+    expect(_row('one-piece-jp'), findsOneWidget);
+    expect(_row('one-piece-tw-1'), findsNothing);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await resources(other);
+    expect(_row('other-jp'), findsNothing);
+    await tester.tap(find.text('全部版本'));
+    await tester.pumpAndSettle();
+
+    await start();
+    await resources(onePiece);
+    expect(_row('one-piece-jp'), findsOneWidget);
+    expect(_row('one-piece-tw-1'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await resources(other);
+    expect(_row('other-jp'), findsOneWidget);
+    expect(_row('other-tw-1'), findsOneWidget);
+
+    final saved = preferences.readAsStringSync();
+    await start(missingJapanese: true);
+    await resources(onePiece);
+    expect(_row('one-piece-tw-1'), findsOneWidget);
+    expect(preferences.readAsStringSync(), saved);
+    await start();
+    await resources(onePiece);
+    expect(_row('one-piece-jp'), findsOneWidget);
+    expect(_row('one-piece-tw-1'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  test(
+    'filter modes and media scopes survive unrelated preference changes',
+    () {
+      final store = AppPreferencesStore();
+      addTearDown(store.dispose);
+      final filters = [
+        SeriesEditionFilter.byTags(['日版', '彩版']).inverted(),
+        const SeriesEditionFilter.untagged(),
+        SeriesEditionFilter.exact([]),
+      ];
+      for (final (i, media) in [null, '画集', '轻小说'].indexed) {
+        store.setSeriesResourceEdition((
+          seriesId: 'series',
+          media: media,
+        ), filters[i]);
+      }
+      store.setSeriesReadingEdition('series', '["台版"]');
+      store.setVisibleLibraryColumns(
+        singleBooks: false,
+        columns: {'title'},
+        styles: {},
+      );
+      final json = store.value.toJson();
+      (json['seriesResourceEditions'] as List).add({
+        'seriesId': 'bad',
+        'filter': {
+          'mode': 'tags',
+          'tags': [1],
+        },
+      });
+      final restored = AppPreferences.fromJson(json);
+      expect(
+        restored.seriesResourceEditions,
+        store.value.seriesResourceEditions,
+      );
+      expect(restored.seriesResourceEditions.length, 3);
+      expect(restored.seriesReadingEditions, {'series': '["台版"]'});
+    },
+  );
+
+  testWidgets(
+    'resources select complete editions and use the same files in the inventory',
+    (tester) async {
+      const mono = '东立 · 台版 · 黑白 · 单页';
+      const spread = '东立 · 台版 · 黑白 · 单页 · 4K';
+      final catalog = MemoryLibraryCatalog([
+        _entry('mono-6', 6, edition: mono),
+        _entry('mono-7', 7, edition: '单页 · 黑白 · 台版 · 东立'),
+        _entry('hires-6', 6, edition: spread),
+        _entry('japan-6', 6, edition: '集英社 · 日版 · 彩版 · 双页'),
+        _entry('unknown-6', 6),
+      ]);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      await _open(tester, catalog, preferences: preferences);
+      await tester.tap(
+        find.byKey(const ValueKey('series-workspace-page-resources')),
+      );
+      await tester.pumpAndSettle();
+      expect(_row('mono-6'), findsOneWidget);
+      expect(_row('mono-7'), findsOneWidget);
+      expect(_row('hires-6'), findsNothing);
+      expect(_row('japan-6'), findsNothing);
+      expect(_row('unknown-6'), findsNothing);
+      await tester.tap(find.text('查看文件'));
+      await tester.pumpAndSettle();
+      expect(find.text('无本机副本'), findsNWidgets(2));
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      final hires = SeriesEditionFilter.exact(spread.split(' · '));
+      final choice = find.byKey(ValueKey(('edition-choice', hires)));
+      await tester.tap(choice);
+      await tester.pumpAndSettle();
+      expect(_row('hires-6'), findsOneWidget);
+      expect(_row('mono-6'), findsNothing);
+      expect(find.byTooltip('已入库 1 个文件'), findsOneWidget);
+      tester.view.physicalSize = const Size(350, 1000);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('更多版本…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, '未标注'));
+      await tester.pumpAndSettle();
+      expect(_row('unknown-6'), findsOneWidget);
+      expect(_row('hires-6'), findsNothing);
+      await tester.tap(find.text('全部版本'));
+      await tester.pumpAndSettle();
+      expect(_row('mono-6'), findsOneWidget);
+      expect(_row('japan-6'), findsOneWidget);
+      expect(find.byTooltip('已入库 5 个文件'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'the last read complete edition wins and an explicit all survives refresh',
+    () {
+      final tw = _entry('tw-1', 1, edition: '东立 · 台版');
+      final tw2 = _entry('tw-2', 2, edition: '台版 · 东立');
+      final jp = _entry('jp-1', 1, edition: '日版 · 集英社');
+      final groups = SeriesEditionCatalog([
+        tw,
+        tw2,
+        jp,
+        jp,
+      ], lastRead: jp.document.id);
+      final japanese = SeriesEditionFilter.exact(['日版', '集英社']);
+      expect(groups.resolve(null), japanese);
+      expect(groups.counts[japanese], 1);
+      expect(groups.resolve(const SeriesEditionFilter.all()).isAll, isTrue);
+      final refreshed = SeriesEditionCatalog([tw, tw2, _entry('unknown', 3)]);
+      expect(
+        refreshed.resolve(japanese),
+        SeriesEditionFilter.exact(['台版', '东立']),
+      );
+      final advanced = SeriesEditionFilter.byTags(['日版']);
+      expect(refreshed.resolve(advanced), advanced);
+    },
+  );
+
   testWidgets('artbook browsing has its own edition filter', (tester) async {
     final catalog = MemoryLibraryCatalog([
       _entry('main-taiwan', 1, edition: '台版'),

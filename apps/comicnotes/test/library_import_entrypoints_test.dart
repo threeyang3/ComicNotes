@@ -11,6 +11,7 @@ import 'package:comicnotes/features/library/local_import_dialog.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/sources/sources_controller.dart';
 import 'package:comicnotes/features/sources/sources_screen.dart';
+import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -81,7 +82,34 @@ void main() {
     'home sidebar opens online comics with all built-in website entries',
     (tester) async {
       _view(tester);
-      await tester.pumpWidget(ComicNotesApp(catalog: MemoryLibraryCatalog()));
+      const work = WebFavorite(
+        source: 'retired',
+        sourceName: '示例书源',
+        comic: 'book',
+        title: '收藏的作品',
+      );
+      final storePath = p.join(temporary.path, 'web-comics.sqlite');
+      final saved = WebComicStore(storePath);
+      try {
+        saved.favorites.save(work);
+        saved.remember(
+          work.source,
+          work.comic,
+          'c',
+          work.title,
+          '第一话',
+          'v1',
+          6,
+        );
+      } finally {
+        saved.close();
+      }
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: MemoryLibraryCatalog(),
+          documentsDirectory: p.join(temporary.path, 'documents'),
+        ),
+      );
       await tester.pumpAndSettle();
       await tapLibrarySidebar(tester, '在线漫画');
       await tester.pumpAndSettle();
@@ -111,6 +139,27 @@ void main() {
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('拷贝漫画'), findsNothing);
+      await tapLibrarySidebar(tester, '在线收藏');
+      await tester.pumpAndSettle();
+      expect(find.text('收藏的作品'), findsOneWidget);
+      expect(
+        find.textContaining('示例书源 · 第一话 · 第 7 页 · 需重新导入书源'),
+        findsOneWidget,
+      );
+      expect(find.text('包子漫画'), findsNothing);
+      expect(find.byTooltip('在线续读'), findsNothing);
+      await tester.tap(find.byTooltip('取消收藏'));
+      await tester.pumpAndSettle();
+      expect(find.text('还没有在线收藏'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      final reopened = WebComicStore(storePath);
+      try {
+        expect(reopened.favorites.contains(work), isFalse);
+        expect(reopened.history().single.page, 6);
+      } finally {
+        reopened.close();
+      }
     },
   );
 

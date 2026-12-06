@@ -1,5 +1,15 @@
 import 'dart:async';
+import 'package:comicnotes/app/comicnotes_app.dart';
+import 'package:comicnotes/features/library/local_comic_import.dart';
+import 'package:comicnotes/features/web_comics/web_offline_library.dart';
+import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:path/path.dart' as p;
+import '../test/fixtures/library_navigation.dart';
 import 'dart:io';
+import 'package:image/image.dart' as img;
+import '../test/support/web_chapter_images.dart';
 import 'dart:ui' as ui;
 
 import 'package:comicnotes/features/web_comics/venera_session.dart';
@@ -12,7 +22,7 @@ import 'package:comicnotes/features/web_comics/web_comic_http.dart';
 import 'package:comicnotes/features/web_comics/web_comic_screen.dart';
 import 'package:comicnotes/features/web_comics/web_comic_store.dart';
 import 'package:comicnotes/features/web_comics/web_source_catalog.dart'
-    show BuiltInWebSource;
+    show BuiltInWebSource, webComicReadsRightToLeft;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
@@ -20,8 +30,11 @@ import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart'
+    show MethodChannel, MethodCall, rootBundle;
 import 'package:integration_test/integration_test.dart';
+
+part 'web_offline_favorites_check.dart';
 
 class _Network extends HttpOverrides {}
 
@@ -43,7 +56,7 @@ class Sample extends ComicSource {
     return {comics: [new Comic({id: '1', title})], maxPage: 3}
   }}
   comic = {
-    loadInfo: async () => new ComicDetails({title:'漫画', chapters: new Map([[this.loadSetting('language'), new Map([['c1', '第一话']])]])}),
+    loadInfo: async () => new ComicDetails({title:'漫画', originalLanguage:'ja', chapters: new Map([[this.loadSetting('language'), new Map([['c1', '第一话']])]])}),
     loadEp: async () => ({images: ['https://example.org/page1.jpg']}),
     onImageLoad: url => ({url, headers: {Referer:'https://example.org/'}})
   }
@@ -149,71 +162,211 @@ void webComicChecks() {
   testWidgets(
     'imported source opens from its list through search and chapters into the native reader',
     (tester) async {
-      final store = WebComicStore(null);
-      addTearDown(store.close);
-      store.save(
-        {'key': 'sample', 'name': '示例网站', 'version': '1'},
-        _sampleSource.replaceFirst(
-          "['c1', '第一话']",
-          "['c1', '第一话'], ['c2', '第二话'], ['c3', '第三话']",
-        ),
-      );
-      final prefs = ReaderPreferencesStore();
-      addTearDown(prefs.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: CNTheme.light(),
-          home: WebComicScreen(
-            store: store,
-            preferences: prefs,
-            appPreferences: const AppPreferences(),
+      final pixels = img.encodePng(img.Image(width: 32, height: 48));
+      final server = (await tester.runAsync(
+        () => HttpServer.bind(InternetAddress.loopbackIPv4, 0),
+      ))!;
+      addTearDown(() => server.close(force: true));
+      var failedPages = 0;
+      server.listen((request) {
+        if (request.uri.path == '/c2.png') {
+          failedPages++;
+          request.response.statusCode = 503;
+        } else {
+          request.response.add(pixels);
+        }
+        unawaited(request.response.close());
+      });
+      await HttpOverrides.runWithHttpOverrides(() async {
+        const presentation = MethodChannel('comicnotes/reader-presentation');
+        final windowEvents = <MethodCall>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(presentation, (call) async {
+          windowEvents.add(call);
+          return null;
+        });
+        addTearDown(
+          () => messenger.setMockMethodCallHandler(presentation, null),
+        );
+        final store = WebComicStore(null);
+        addTearDown(store.close);
+        store.save(
+          {'key': 'sample', 'name': '示例网站', 'version': '1'},
+          _sampleSource
+              .replaceFirst(
+                "['c1', '第一话']",
+                "['c1', '第一话'], ['c2', '第二话'], ['c3', '第三话']",
+              )
+              .replaceFirst(
+                "loadEp: async () => ({images: ['https://example.org/page1.jpg']})",
+                "loadEp: async (_, ep) => ({images:['https://example.org/'+ep+'.png']})",
+              ),
+        );
+        final prefs = ReaderPreferencesStore()
+          ..setDefaults(const ReaderPreferences(brightness: .8));
+        addTearDown(prefs.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CNTheme.light(),
+            home: WebComicScreen(
+              store: store,
+              preferences: prefs,
+              appPreferences: const AppPreferences(),
+            ),
           ),
-        ),
-      );
+        );
 
-      await tester.tap(find.text('示例网站'));
-      await _until(tester, find.byType(TextField));
-      await tester.enterText(find.byType(TextField), '测试');
-      await tester.tap(find.byTooltip('搜索'));
-      await _until(tester, find.text('测试漫画'));
-      await tester.tap(find.text('测试漫画'));
-      await _until(tester, find.text('第一话'));
-      await tester.tap(find.text('第一话'));
-      await _until(tester, find.byType(ComicReaderScreen));
-      final reader = tester.widget<ComicReaderScreen>(
-        find.byType(ComicReaderScreen),
-      );
-      expect(reader.document.pageCount, 1);
-      expect(reader.conserveNetwork, isTrue);
-      reader.onPreferencesChanged!(
-        const ReaderPreferences(doublePage: true, direction: 'rightToLeft'),
-      );
-      await tester.pump();
-      final configured = tester.widget<ComicReaderScreen>(
-        find.byType(ComicReaderScreen),
-      );
-      expect(configured.preferences.doublePage, isTrue);
-      expect(configured.preferences.direction, 'rightToLeft');
-      expect(prefs.forSeries('web:sample:1').direction, 'rightToLeft');
-      expect(configured.nextVolumeTitle, '第二话');
-      configured.onChooseVolume!();
-      await _until(tester, find.text('选择章节'));
-      await tester.tap(find.widgetWithText(ListTile, '第三话').last);
-      await _until(
-        tester,
-        find.byWidgetPredicate(
-          (w) => w is ComicReaderScreen && w.subtitle!.endsWith('第三话'),
-        ),
-      );
-      final third = tester.widget<ComicReaderScreen>(
-        find.byType(ComicReaderScreen),
-      );
-      expect(third.fullscreenSession, same(configured.fullscreenSession));
-      expect(third.previousVolumeTitle, '第二话');
-      expect(third.onNextVolume, isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump();
+        await tester.tap(find.text('示例网站'));
+        await tester.pump();
+        expect(find.byTooltip('导入书源'), findsNothing);
+        expect(find.text('包子漫画'), findsNothing);
+        await _until(tester, find.byType(TextField));
+        store.remember('other', 'book', 'ch', '别的书源', '第一话', 'v1', 0);
+        await tester.tap(find.byTooltip('阅读历史'));
+        await tester.pumpAndSettle();
+        expect(find.text('还没有在线阅读记录'), findsOneWidget);
+        expect(find.text('别的书源'), findsNothing);
+        Navigator.pop(tester.element(find.text('还没有在线阅读记录')));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), '测试');
+        await tester.tap(find.byTooltip('搜索'));
+        await _until(tester, find.text('测试漫画'));
+        await tester.tap(find.text('测试漫画'));
+        await _until(tester, find.text('第一话'));
+        await tester.tap(find.text('收藏'));
+        await tester.pump();
+        expect(find.text('已收藏'), findsOneWidget);
+        await tester.tap(find.text('第一话'));
+        await _until(tester, find.byType(ComicReaderScreen));
+        final reader = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(reader.document.pageCount, 1);
+        expect(reader.conserveNetwork, isTrue);
+        expect(tester.widget<PageView>(find.byType(PageView)).reverse, isTrue);
+        reader.onPreferencesChanged!(
+          const ReaderPreferences(doublePage: true, direction: 'leftToRight'),
+        );
+        await tester.pump();
+        final configured = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(configured.preferences.doublePage, isTrue);
+        expect(configured.preferences.direction, 'leftToRight');
+        expect(prefs.forSeries('web:sample:1').direction, 'leftToRight');
+        expect(configured.nextVolumeTitle, '第二话');
+        final readingRoute = ModalRoute.of(
+          tester.element(find.byType(ComicReaderScreen)),
+        );
+        final idleReader = find.byWidgetPredicate(
+          (w) => w is ComicReaderScreen && w.volumeLoadingLabel == null,
+        );
+        configured.onNextVolume!();
+        await tester.pump();
+        final changing = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(changing.document, same(configured.document));
+        expect(changing.volumeLoadingLabel, contains('第二话'));
+        changing.onCancelVolume!();
+        await _until(tester, idleReader);
+        expect(
+          tester.widget<ComicReaderScreen>(idleReader).document,
+          same(configured.document),
+        );
+        configured.onNextVolume!();
+        await tester.pump();
+        await _until(tester, idleReader);
+        expect(failedPages, greaterThan(0));
+        expect(
+          tester.widget<ComicReaderScreen>(idleReader).document,
+          same(configured.document),
+        );
+        configured.onChooseVolume!();
+        await _until(tester, find.text('选择章节'));
+        await tester.tap(find.widgetWithText(ListTile, '第三话').last);
+        await _until(
+          tester,
+          find.byWidgetPredicate(
+            (w) => w is ComicReaderScreen && w.subtitle!.endsWith('第三话'),
+          ),
+        );
+        final third = tester.widget<ComicReaderScreen>(
+          find.byType(ComicReaderScreen),
+        );
+        expect(
+          ModalRoute.of(tester.element(find.byType(ComicReaderScreen))),
+          same(readingRoute),
+        );
+        expect(third.fullscreenSession, same(configured.fullscreenSession));
+        expect(tester.widget<PageView>(find.byType(PageView)).reverse, isFalse);
+        expect(third.previousVolumeTitle, '第二话');
+        expect(third.onNextVolume, isNull);
+        expect(windowEvents.single.arguments['active'], isTrue);
+        final owner = windowEvents.single.arguments['owner'];
+        Navigator.of(tester.element(find.byType(ComicReaderScreen))).pop();
+        await tester.pumpAndSettle();
+        expect(windowEvents.map((call) => call.arguments), [
+          {'owner': owner, 'active': true},
+          {'owner': owner, 'active': false},
+        ]);
+        // Start from the aggregate history, including progress predating this UI.
+        Navigator.of(
+          tester.element(find.byType(Scaffold).last),
+        ).popUntil((r) => r.isFirst);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('在线收藏'));
+        await tester.pumpAndSettle();
+        final savedRow = tester.widget<CNMediaRow>(
+          find.widgetWithText(CNMediaRow, '测试漫画'),
+        );
+        expect(savedRow.subtitle, contains('示例网站'));
+        expect(savedRow.subtitle, contains('第三话'));
+        await tester.tap(find.text('测试漫画'));
+        await _until(tester, find.text('已收藏'));
+        expect(find.text('章节目录'), findsOneWidget);
+        expect(find.byType(ComicReaderScreen), findsNothing);
+        Navigator.pop(tester.element(find.text('章节目录')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('在线续读'));
+        await _until(tester, find.byType(ComicReaderScreen));
+        expect(
+          tester
+              .widget<ComicReaderScreen>(find.byType(ComicReaderScreen))
+              .subtitle,
+          endsWith('第三话'),
+        );
+        Navigator.of(
+          tester.element(find.byType(ComicReaderScreen)),
+        ).popUntil((route) => route.isFirst);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('在线收藏'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('取消收藏'));
+        await tester.pump();
+        expect(find.text('还没有在线收藏'), findsOneWidget);
+        Navigator.pop(tester.element(find.text('还没有在线收藏')));
+        await tester.pumpAndSettle();
+        store.remember('sample', '1', 'c3', '测试漫画', '第三话', 'legacy', 0);
+        await tester.tap(find.byTooltip('阅读历史'));
+        await tester.pumpAndSettle();
+        final record = find.byWidgetPredicate(
+          (w) => w is CNMediaRow && w.subtitle!.contains('第三话'),
+        );
+        expect(record, findsOneWidget);
+        await tester.tap(record);
+        await _until(tester, find.byType(ComicReaderScreen));
+        expect(
+          tester
+              .widget<ComicReaderScreen>(find.byType(ComicReaderScreen))
+              .subtitle,
+          endsWith('第三话'),
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+      }, ChapterImageFixture(server.port, host: "example.org"));
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
   );
 
   testWidgets(
@@ -289,6 +442,7 @@ void webComicChecks() {
                 as String;
         const chapter = '3633123a-bf08-44cf-8659-b1ec97d4db75';
         final details = await session.call('details', [comic]) as Map;
+        expect(details['originalLanguage'], 'ja');
         final row = (details['chapters'] as List).singleWhere(
           (c) => c['id'] == chapter,
         );
@@ -402,14 +556,17 @@ void webComicChecks() {
             for (final row in chapters)
               WebDownloadChapter(row['id'], row['title']),
           ],
-          open: (chapter, _) async {
-            final images =
-                (await session.call('chapter', [book['id'], chapter.id])
-                        as List)
-                    .cast<String>();
-            return WebComicDocument(session, book['id'], chapter.id, images);
-          },
-          importFile: (path, _) async {
+          open: (chapter, token) => WebComicDocument.openSourceChapter(
+            session,
+            book['id'],
+            chapter.id,
+            token: token,
+            rightToLeft: webComicReadsRightToLeft(
+              session.metadata['key'],
+              book['title'],
+            ),
+          ),
+          importFile: (path, _, _) async {
             await File(path).copy(file.path);
           },
           token: CancellationController().token,
@@ -422,6 +579,7 @@ void webComicChecks() {
         );
         addTearDown(local.close);
         expect(local.pageCount, 2);
+        expect(local.rightToLeft, isTrue);
         expect(local.embeddedComicInfo!.chapters.map((c) => c.pageIndex), [
           0,
           1,
@@ -442,4 +600,5 @@ void webComicChecks() {
     skip: !const bool.fromEnvironment('MANJIAN_LIVE_WEB_COMIC'),
     timeout: const Timeout(Duration(minutes: 2)),
   );
+  _offlineFavoriteChecks();
 }
