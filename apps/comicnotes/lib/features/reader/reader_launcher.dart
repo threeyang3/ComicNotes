@@ -26,10 +26,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 
 import '../notes/note_editor.dart';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart'
-    show MethodChannel, MissingPluginException, PlatformException;
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -56,6 +53,8 @@ import 'reader_volume_preparation.dart';
 import '../notes/note_previews.dart' show notePageIndex, readNoteSourceImage;
 import '../library/document_edition_editor.dart' show fileEdition;
 import '../library/library_file_locations.dart';
+import '../library/edition_tags.dart' show editionLabelsForEntry;
+import '../library/publication_section.dart';
 import '../reading_stats/reading_activity_scope.dart';
 import '../reading_stats/reading_statistics_store.dart';
 import '../settings/app_preferences.dart';
@@ -64,11 +63,6 @@ import '../search/content_search_store.dart';
 import '../search/content_search_target.dart';
 
 class ReaderLauncher {
-  static const _readerPresentation = MethodChannel(
-    'comicnotes/reader-presentation',
-  );
-  static int _nextPresentationOwner = 0;
-
   const ReaderLauncher({
     required this.catalog,
     required this.annotationStore,
@@ -136,14 +130,28 @@ class ReaderLauncher {
     ReaderVolumeTarget target,
     LibraryEntry current, {
     DocumentId? remembered,
-  }) => _usesNovelEditions(current)
-      ? preferredLightNovelVolume(
-          lightNovels!,
-          target,
-          current,
-          remembered: remembered,
-        )
-      : target.preferred(current, remembered: remembered);
+  }) {
+    if (_usesNovelEditions(current)) {
+      return preferredLightNovelVolume(
+        lightNovels!,
+        target,
+        current,
+        remembered: remembered,
+      );
+    }
+    final settings = appPreferences?.value;
+    final seriesId = current.series.id.value;
+    final artbookEdition = PublicationSection.artbook.includes(current)
+        ? settings?.readingEditionFor((seriesId: seriesId, media: '画集'))
+        : null;
+    return target.preferred(
+      current,
+      remembered: remembered,
+      selectedEdition:
+          artbookEdition ??
+          settings?.readingEditionFor((seriesId: seriesId, media: null)),
+    );
+  }
 
   /// Open a saved text selection as a separate lookup route. Back returns to
   /// the caller's exact reading position and any existing draft stays mounted.
@@ -323,7 +331,6 @@ class ReaderLauncher {
     }
     _ReaderVolume? volume;
     final fullscreen = ReaderFullscreenSession();
-    int? presentationOwner;
     CancellationController? pending;
     var switching = false;
     String? loadingLabel;
@@ -784,10 +791,7 @@ class ReaderLauncher {
       });
       finishLoading();
       final closed = navigator.push<void>(route);
-      if (defaultTargetPlatform == TargetPlatform.macOS) {
-        presentationOwner = ++_nextPresentationOwner;
-        unawaited(_setReaderPresentation(presentationOwner, active: true));
-      }
+      fullscreen.beginReading();
       onReaderShown?.call();
       await closed;
       if (_isTemporary) await route.completed;
@@ -811,29 +815,10 @@ class ReaderLauncher {
         _message(context, fromStart ? '无法查阅链接指定的单本。$message' : message);
       }
     } finally {
-      if (presentationOwner != null) {
-        await _setReaderPresentation(presentationOwner, active: false);
-      }
-      fullscreen.close();
+      await fullscreen.close();
       pending?.cancel();
       finishLoading();
       await volume?.closeIfUnhanded();
-    }
-  }
-
-  static Future<void> _setReaderPresentation(
-    int owner, {
-    required bool active,
-  }) async {
-    try {
-      await _readerPresentation.invokeMethod<void>('setActive', {
-        'owner': owner,
-        'active': active,
-      });
-    } on MissingPluginException {
-      // App embedders without the native macOS window use their own presentation.
-    } on PlatformException catch (error) {
-      debugPrint('Unable to update macOS reader presentation: ${error.code}');
     }
   }
 
@@ -1953,7 +1938,12 @@ class ReaderLauncher {
               for (final entry in target.candidates)
                 ListTile(
                   onTap: () => Navigator.pop(context, entry),
-                  title: Text(readerVolumeTitle(entry)),
+                  title: Text(
+                    [
+                      readerVolumeTitle(entry, includeEdition: false),
+                      ...editionLabelsForEntry(entry),
+                    ].join(' · '),
+                  ),
                   subtitle: Text(readerVolumeDetails(entry)),
                 ),
             ],

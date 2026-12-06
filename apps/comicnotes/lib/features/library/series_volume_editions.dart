@@ -1,66 +1,21 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
-import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 
 import 'edition_tags.dart';
+import 'series_edition_filter.dart';
+import 'publication_section.dart';
 import 'library_macos_chrome.dart';
 import 'series_volume_actions.dart';
 
-/// The labels shown on a file are also its searchable version attributes.
-class SeriesEditionFilter {
-  const SeriesEditionFilter.all() : this._(const <String>{}, isUntagged: false);
-  const SeriesEditionFilter.untagged()
-    : this._(const <String>{}, isUntagged: true);
-  factory SeriesEditionFilter.byTags(Iterable<String> tags) =>
-      SeriesEditionFilter._(
-        Set.unmodifiable(tags.toSet().toList()..sort()),
-        isUntagged: false,
-      );
-  const SeriesEditionFilter._(
-    this.tags, {
-    required this.isUntagged,
-    this.isInverted = false,
-  });
+export 'series_edition_filter.dart';
 
-  final Set<String> tags;
-  final bool isUntagged;
-  final bool isInverted;
-  bool get isAll => !isUntagged && tags.isEmpty;
-  String get label {
-    if (isAll) return '全部版本';
-    final condition = isUntagged ? '未标注' : tags.join(' · ');
-    return isInverted ? '排除 $condition' : condition;
-  }
-
-  SeriesEditionFilter inverted() => isAll
-      ? this
-      : SeriesEditionFilter._(
-          tags,
-          isUntagged: isUntagged,
-          isInverted: !isInverted,
-        );
-
+extension SeriesEditionEntryMatch on SeriesEditionFilter {
   bool matches(LibraryEntry entry) {
     if (isAll) return true;
-    final labels = editionLabelsForEntry(entry);
-    final matchesCondition = isUntagged
-        ? labels.isEmpty
-        : tags.every(labels.contains);
-    return matchesCondition != isInverted;
+    return matchesLabels(editionLabelsForEntry(entry));
   }
-
-  @override
-  bool operator ==(Object other) =>
-      other is SeriesEditionFilter &&
-      other.isUntagged == isUntagged &&
-      other.isInverted == isInverted &&
-      setEquals(other.tags, tags);
-
-  @override
-  int get hashCode =>
-      Object.hash(isUntagged, isInverted, Object.hashAllUnordered(tags));
 }
 
 class SeriesEditionOption {
@@ -71,35 +26,87 @@ class SeriesEditionOption {
   final int count;
 }
 
+/// Groups the same visible tags regardless of their order in the source.
+class SeriesEditionCatalog {
+  SeriesEditionCatalog(Iterable<LibraryEntry> entries, {DocumentId? lastRead}) {
+    for (final entry in entries) {
+      final id = entry.document.id;
+      if (_files.containsKey(id)) continue;
+      final group = SeriesEditionFilter.exact(editionLabelsForEntry(entry));
+      _files[id] = group;
+      counts.update(group, (count) => count + 1, ifAbsent: () => 1);
+      for (final tag in group.tags) {
+        _tags.update(tag, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    groups = counts.keys.toList()
+      ..sort((a, b) {
+        if (a.isUntagged != b.isUntagged) return a.isUntagged ? 1 : -1;
+        final byCount = counts[b]!.compareTo(counts[a]!);
+        return byCount == 0 ? a.label.compareTo(b.label) : byCount;
+      });
+    defaultFilter = groups.length > 1
+        ? _files[lastRead] ?? groups.first
+        : const SeriesEditionFilter.all();
+  }
+
+  final _files = <DocumentId, SeriesEditionFilter>{};
+  final _tags = <String, int>{};
+  final counts = <SeriesEditionFilter, int>{};
+  late final List<SeriesEditionFilter> groups;
+  late final SeriesEditionFilter defaultFilter;
+
+  SeriesEditionFilter resolve(SeriesEditionFilter? choice) =>
+      choice == null || choice.isExact && !counts.containsKey(choice)
+      ? defaultFilter
+      : choice;
+
+  bool matches(SeriesEditionFilter filter, LibraryEntry entry) {
+    final group = _files[entry.document.id];
+    return group != null && filter.matchesLabels(group.tags);
+  }
+
+  List<SeriesEditionOption> tagOptions(SeriesEditionFilter selected) {
+    final labels = {..._tags.keys, ...selected.tags}.toList()..sort();
+    final untagged = counts[SeriesEditionFilter.exact(const [])] ?? 0;
+    return [
+      for (final tag in labels) SeriesEditionOption(tag, _tags[tag] ?? 0),
+      if (untagged > 0 || selected.isUntagged)
+        SeriesEditionOption(null, untagged),
+    ];
+  }
+}
+
+/// Resolves a saved whole edition using the same fallback as the resource page.
+SeriesSummary resourceReadingScope(
+  SeriesSummary summary,
+  SeriesEditionFilter choice,
+) {
+  final catalog = SeriesEditionCatalog(
+    summary.documents,
+    lastRead: primarySeriesReadingScope(summary).lastRead?.document.id,
+  );
+  return primarySeriesReadingScope(
+    filterSeriesEdition(summary, catalog.resolve(choice), catalog: catalog),
+  );
+}
+
 List<SeriesEditionOption> seriesEditionOptions(
   Iterable<LibraryEntry> entries, {
   SeriesEditionFilter selected = const SeriesEditionFilter.all(),
-}) {
-  final seen = <DocumentId>{};
-  final counts = <String, int>{for (final tag in selected.tags) tag: 0};
-  var untagged = 0;
-  for (final entry in entries) {
-    if (!seen.add(entry.document.id)) continue;
-    final tags = editionLabelsForEntry(entry);
-    if (tags.isEmpty) untagged++;
-    for (final tag in tags) {
-      counts.update(tag, (count) => count + 1, ifAbsent: () => 1);
-    }
-  }
-  return [
-    for (final tag in counts.keys.toList()..sort())
-      SeriesEditionOption(tag, counts[tag]!),
-    if (untagged > 0 || selected.isUntagged)
-      SeriesEditionOption(null, untagged),
-  ];
-}
+}) => SeriesEditionCatalog(entries).tagOptions(selected);
 
 SeriesSummary filterSeriesEdition(
   SeriesSummary summary,
-  SeriesEditionFilter filter,
-) {
+  SeriesEditionFilter filter, {
+  SeriesEditionCatalog? catalog,
+}) {
   if (filter.isAll) return summary;
-  final entries = summary.documents.where(filter.matches).toList();
+  final entries = summary.documents
+      .where(
+        (entry) => catalog?.matches(filter, entry) ?? filter.matches(entry),
+      )
+      .toList();
   return entries.isEmpty
       ? SeriesSummary(
           series: summary.series,
@@ -121,8 +128,8 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   final ValueChanged<SeriesEditionFilter> onChanged;
 
   Future<void> _choose(BuildContext context) async {
-    final tags = selected.tags.toSet();
-    var untagged = selected.isUntagged;
+    final tags = selected.isExact ? <String>{} : selected.tags.toSet();
+    var untagged = !selected.isExact && selected.isUntagged;
     var inverted = selected.isInverted;
     final result = await showDialog<SeriesEditionFilter>(
       context: context,
@@ -224,7 +231,7 @@ class SeriesEditionFilterMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
-    final active = !selected.isAll;
+    final active = !selected.isAll && !selected.isExact;
     final touch = CNTheme.usesTouchLayout(context);
     return KeyedSubtree(
       key: ValueKey(selected),

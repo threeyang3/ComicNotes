@@ -60,6 +60,25 @@ enum BuiltInWebSource {
 
 const maxSourceScriptBytes = 1024 * 1024;
 
+final _kana = RegExp(r'[ぁ-ゖァ-ヺ]');
+
+bool webComicReadsRightToLeft(
+  String source,
+  String title, {
+  String? originalLanguage,
+}) {
+  if (BuiltInWebSource.forId(source)?.rightToLeft == true) return true;
+  final language = originalLanguage
+      ?.trim()
+      .toLowerCase()
+      .split(RegExp('[-_]'))
+      .first;
+  if (language != null && language.isNotEmpty) {
+    return language == 'ja' || language == 'jpn';
+  }
+  return _kana.hasMatch(title);
+}
+
 Future<String> downloadSourceScript(
   WebComicHttp http,
   String url, {

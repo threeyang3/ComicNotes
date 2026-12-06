@@ -247,7 +247,9 @@ class _VolumeRow extends StatelessWidget {
       includeTitle: includeTitle,
       includeFormat: hasSimilarFile,
     );
-    final needsNumberConfirmation = readerVolumeSuggestedNumber(entry) != null;
+    final needsNumberConfirmation =
+        !candidate.target.isNumbered &&
+        readerVolumeSuggestedNumber(entry) != null;
     return ListTile(
       key: ValueKey(entry.document.id),
       dense: true,

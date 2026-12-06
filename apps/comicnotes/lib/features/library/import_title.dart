@@ -31,6 +31,19 @@ class ImportTitle {
         _explicitVolume.firstMatch(stem)?.start != 0;
   }
 
+  /// Only an explicit volume marker immediately following the known work title.
+  static int? explicitSeriesVolume(String title, String series) {
+    final stem = fileStem(title);
+    final match = _explicitVolume.firstMatch(stem);
+    if (match == null ||
+        match.start == 0 ||
+        _titleKey(_cleanSeriesTitle(stem.substring(0, match.start))) !=
+            _titleKey(series)) {
+      return null;
+    }
+    return _number(match.group(1) ?? match.group(2)!);
+  }
+
   static String volumeLabel(int number) => '第 $number 卷';
 
   static ImportTitle forLocalPath(

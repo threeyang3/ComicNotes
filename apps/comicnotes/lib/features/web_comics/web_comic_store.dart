@@ -1,14 +1,36 @@
 import 'dart:convert';
 
+import 'package:comicnotes_sources/comicnotes_sources.dart'
+    show PersistentRangeCache;
 import 'package:sqlite3/sqlite3.dart';
 
 import 'web_comic_download.dart';
+import 'baozi_publisher_covers.dart';
+
+part 'web_favorites_store.dart';
+part 'web_archive_store.dart';
 
 typedef WebReadingPosition = ({int page, int? half});
 
+class WebHistoryEntry {
+  WebHistoryEntry(Row row)
+    : id = row['rowid'],
+      seen = row['seen'],
+      source = row['source'],
+      comic = row['comic'],
+      episode = row['episode'],
+      title = row['title'],
+      chapter = row['chapter'],
+      page = row['page'],
+      chapterUrl = Uri.tryParse(row['chapter_url'] as String? ?? '');
+  final int id, seen, page;
+  final String source, comic, episode, title, chapter;
+  final Uri? chapterUrl;
+}
+
 /// Local to this device. Opening the website browser loads only source labels.
 class WebComicStore {
-  WebComicStore(this.path, {this.importDownload})
+  WebComicStore(this.path, {this.importDownload, this.pageCache})
     : _db = path == null ? sqlite3.openInMemory() : sqlite3.open(path) {
     _db.execute(
       'CREATE TABLE IF NOT EXISTS sources (id TEXT PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL, script TEXT NOT NULL)',
@@ -18,6 +40,9 @@ class WebComicStore {
     );
     _db.execute(
       'CREATE TABLE IF NOT EXISTS website_history (site TEXT PRIMARY KEY, chapter_url TEXT NOT NULL)',
+    );
+    _db.execute(
+      'CREATE TABLE IF NOT EXISTS website_japanese_works (source TEXT NOT NULL, comic TEXT NOT NULL, PRIMARY KEY(source, comic)) WITHOUT ROWID',
     );
     _db.execute(
       'CREATE TABLE IF NOT EXISTS history (source TEXT NOT NULL, comic TEXT NOT NULL, episode TEXT NOT NULL, title TEXT NOT NULL, chapter TEXT NOT NULL, version TEXT NOT NULL, page INTEGER NOT NULL, seen INTEGER NOT NULL, split_half INTEGER, chapter_url TEXT, PRIMARY KEY(source, comic, episode))',
@@ -38,10 +63,21 @@ class WebComicStore {
     _db.execute(
       'CREATE INDEX IF NOT EXISTS history_recent ON history(source, seen DESC)',
     );
+    _db.execute('CREATE INDEX IF NOT EXISTS history_seen ON history(seen)');
+    _db.execute(
+      'CREATE TABLE IF NOT EXISTS website_home_cache '
+      '(site TEXT PRIMARY KEY, snapshot TEXT NOT NULL, updated INTEGER NOT NULL)',
+    );
   }
+  final PersistentRangeCache? pageCache;
   final String? path;
   final ImportWebComic? importDownload;
   final Database _db;
+  late final archives = WebArchiveStore(_db);
+  late final favorites = WebFavoritesStore(_db);
+  BaoziPublisherCovers? _publisherCovers;
+  BaoziPublisherCovers get baoziCovers =>
+      _publisherCovers ??= BaoziPublisherCovers(_db);
   List<Row>? _sourceLabels;
   final _recent = <String, List<Row>>{};
   List<Row> get sources => _sourceLabels ??= _db.select(
@@ -83,8 +119,52 @@ class WebComicStore {
     'SELECT * FROM history WHERE source=? ORDER BY seen DESC LIMIT 8',
     [source],
   );
+  List<WebHistoryEntry> history({
+    WebHistoryEntry? before,
+    int limit = 40,
+    String? source,
+  }) {
+    final conditions = [
+      if (source != null) 'source=?',
+      if (before != null) '(seen,rowid) < (?,?)',
+    ];
+    return _db
+        .select(
+          'SELECT rowid,* FROM history ${conditions.isEmpty ? "" : "WHERE ${conditions.join(" AND ")}"} ORDER BY seen DESC,rowid DESC LIMIT ?',
+          [
+            ?source,
+            if (before != null) ...[before.seen, before.id],
+            limit,
+          ],
+        )
+        .map(WebHistoryEntry.new)
+        .toList();
+  }
+
+  ({String snapshot, DateTime updated})? cachedHome(String site) {
+    final row = _db.select(
+      'SELECT snapshot,updated FROM website_home_cache WHERE site=?',
+      [site],
+    ).firstOrNull;
+    return row == null
+        ? null
+        : (
+            snapshot: row['snapshot'] as String,
+            updated: DateTime.fromMillisecondsSinceEpoch(row['updated'] as int),
+          );
+  }
+
+  void cacheHome(String site, String snapshot) {
+    if (snapshot.length > 512 * 1024) return;
+    _db.execute('INSERT OR REPLACE INTO website_home_cache VALUES(?,?,?)', [
+      site,
+      snapshot,
+      DateTime.now().millisecondsSinceEpoch,
+    ]);
+  }
+
   Row? lastRead(String source, String comic) => _db.select(
-    'SELECT episode,chapter,page,chapter_url FROM history WHERE source=? AND comic=? ORDER BY seen DESC LIMIT 1',
+    'SELECT episode,chapter,page,chapter_url,version,seen FROM history WHERE source=? AND comic=? ORDER BY seen DESC LIMIT 1',
     [source, comic],
   ).firstOrNull;
 
@@ -113,6 +193,7 @@ class WebComicStore {
     int page, {
     int? half,
     Uri? chapterUrl,
+    DateTime? seenAt,
   }) {
     _db.execute(
       'INSERT OR REPLACE INTO history(source,comic,episode,title,chapter,version,page,seen,split_half,chapter_url) VALUES(?,?,?,?,?,?,?,?,?,?)',
@@ -124,7 +205,7 @@ class WebComicStore {
         chapter,
         version,
         page,
-        DateTime.now().microsecondsSinceEpoch,
+        (seenAt ?? DateTime.now()).microsecondsSinceEpoch,
         half,
         chapterUrl?.toString(),
       ],
@@ -138,10 +219,23 @@ class WebComicStore {
           ]).firstOrNull?['chapter_url']
           as String?;
 
+  void rememberJapaneseWork(String source, String comic) => _db.execute(
+    'INSERT OR IGNORE INTO website_japanese_works VALUES(?,?)',
+    [source, comic],
+  );
+
+  bool isJapaneseWork(String source, String comic) => _db.select(
+    'SELECT 1 FROM website_japanese_works WHERE source=? AND comic=?',
+    [source, comic],
+  ).isNotEmpty;
+
   void rememberWebsiteChapter(String site, String url) => _db.execute(
     'INSERT OR REPLACE INTO website_history VALUES(?,?)',
     [site, url],
   );
 
-  void close() => _db.dispose();
+  void close() {
+    _publisherCovers?.close();
+    _db.dispose();
+  }
 }

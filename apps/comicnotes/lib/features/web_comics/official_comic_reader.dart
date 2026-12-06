@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection' show UnmodifiableListView;
 import 'dart:convert';
 import 'dart:io' show Platform;
 
@@ -16,6 +17,7 @@ import '../library/library_macos_chrome.dart' show mediaLibraryContentInset;
 import '../reader/reader_preferences_store.dart';
 import '../settings/app_preferences.dart';
 import 'official_comic_site.dart';
+import 'baozi_publisher_covers.dart';
 import 'shared_web_read.dart';
 import 'web_comic_document.dart';
 import 'web_comic_download.dart';
@@ -23,6 +25,11 @@ import 'web_comic_download_dialog.dart';
 import 'web_comic_reader_route.dart';
 import 'web_comic_store.dart';
 import 'web_comic_ui.dart';
+import 'web_cover_image.dart';
+import 'web_favorites.dart';
+import 'web_reading_history.dart';
+import 'web_source_catalog.dart';
+import 'web_work_directory.dart';
 
 part 'official_comic_home.dart';
 part 'official_comic_directory.dart';
@@ -40,7 +47,23 @@ class OfficialComicReader extends StatefulWidget {
     this.onHome,
     this.returnToDirectory = false,
     this.readingGroup,
-  });
+  }) : _preparing = null;
+
+  OfficialComicReader._prepare(
+    OfficialComicReader parent,
+    Uri url,
+    Completer<WebReaderChapter<Uri>> ready,
+  ) : site = parent.site,
+      store = parent.store,
+      preferences = parent.preferences,
+      appPreferences = parent.appPreferences,
+      readingGroup = parent.readingGroup,
+      start = url,
+      returnToDirectory = false,
+      onHome = null,
+      onWebViewCreated = null,
+      _preparing = ready;
+  final Completer<WebReaderChapter<Uri>>? _preparing;
   final OfficialComicSite site;
   final WebComicStore store;
   final ReaderPreferencesStore preferences;
@@ -67,7 +90,8 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   String? _message;
   bool _loading = true, _canBack = false;
   _HomeContents? _home;
-  late bool _loadingBrowse;
+  bool _refreshingHome = false;
+  late bool _loadingBrowse, _backgroundWebView;
   Uri? _originalPage;
   _WebsiteDirectory? _directory;
   String? _directoryGroup;
@@ -83,6 +107,7 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   bool get _showLoadProgress =>
       _loading && !_reading && !_choosingDownload && _runtimeError == null;
   WebViewEnvironment? _environment;
+  Future<void>? _windowsStartup;
   String? _runtimeError;
 
   Future<void> _prepareWindows() async {
@@ -103,6 +128,10 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       }
     } catch (_) {
       if (mounted) {
+        final ready = widget._preparing;
+        if (ready != null && !ready.isCompleted) {
+          ready.completeError(const ComicDocumentException('无法启动章节加载器。'));
+        }
         setState(
           () => _runtimeError = '请确认已安装 Microsoft Edge WebView2 运行时，再返回重试。',
         );
@@ -126,7 +155,6 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
   @override
   void initState() {
     super.initState();
-    if (Platform.isWindows) unawaited(_prepareWindows());
     final lastChapter = widget.store.lastWebsiteChapter(widget.site.name);
     _initial = widget.start != null && widget.site.accepts(widget.start)
         ? widget.start!
@@ -135,21 +163,57 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     _currentChapter = widget.site.chapter(_initial);
     _catalog = widget.site.workPage(_initial);
     _loadingBrowse = widget.site.isBrowse(_initial);
+    _backgroundWebView = _needsBackgroundWebView(_initial);
+    if (widget.site.isHome(_initial)) {
+      final cached = widget.store.cachedHome(widget.site.name);
+      if (cached != null) {
+        try {
+          final home = _HomeContents.parse(widget.site, cached.snapshot);
+          if (home != null &&
+              widget.site.isHome(home.page) &&
+              home.controls.isEmpty) {
+            _home = home;
+            _refreshingHome =
+                DateTime.now().difference(cached.updated) >=
+                const Duration(minutes: 10);
+            _loading = _refreshingHome;
+            _loadingBrowse = false;
+          }
+        } on Object {
+          // Reload snapshots that no longer match the site's card structure.
+        }
+      }
+    }
+    if (_home == null || _refreshingHome) _ensureEnvironment();
   }
 
+  void _ensureEnvironment() {
+    if (Platform.isWindows) _windowsStartup ??= _prepareWindows();
+  }
+
+  bool _needsBackgroundWebView(Uri? url) =>
+      url != null &&
+      _originalPage?.toString() != url.toString() &&
+      (widget.site.isBrowse(url) || widget.site.catalogIdentity(url) != null);
+
   Future<void> _visit(Uri url) async {
-    final web = _web;
+    _ensureEnvironment();
+    final background = _needsBackgroundWebView(url);
+    final web = background == _backgroundWebView ? _web : null;
     setState(() {
-      _home = null;
+      _web = web;
+      _refreshingHome =
+          background &&
+          widget.site.isHome(url) &&
+          widget.site.isHome(_home?.page);
+      if (!_refreshingHome) _home = null;
       _directory = null;
       _catalog = widget.site.workPage(url);
+      _backgroundWebView = background;
       _loadingBrowse =
-          _originalPage?.toString() != url.toString() &&
-          widget.site.isBrowse(url);
-      if (web == null) {
-        _browserInstance++;
-        _initial = url;
-      }
+          background && widget.site.isBrowse(url) && !_refreshingHome;
+      _initial = url;
+      if (web == null) _browserInstance++;
       _navigation++;
       _extracting = null;
       _currentChapter = widget.site.chapter(url);
@@ -178,8 +242,30 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       final script = await (widget.site.isHome(url)
           ? _homeScript
           : _browseScript);
+      var waitForDom = widget.site.isHome(url);
       while (_active(controller, generation)) {
-        final raw = await controller.evaluateJavascript(source: script);
+        final raw = waitForDom
+            ? (await controller.callAsyncJavaScript(
+                functionBody:
+                    '''
+                if (document.readyState === 'loading') {
+                  await new Promise(resolve => {
+                    const done = () => {
+                      clearTimeout(timer);
+                      document.removeEventListener('DOMContentLoaded', done);
+                      resolve();
+                    };
+                    const timer = setTimeout(done, 1500);
+                    document.addEventListener('DOMContentLoaded', done, {once:true});
+                  });
+                }
+                return (
+                  $script
+                );
+              ''',
+              ))?.value
+            : await controller.evaluateJavascript(source: script);
+        waitForDom = false;
         if (!_active(controller, generation)) return;
         if (raw is String) {
           final content = isWork ? null : _HomeContents.parse(widget.site, raw);
@@ -189,10 +275,22 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
           if ((content?.page ?? directory?.book.url) ==
                   Uri.parse(url.toString()) &&
               (content != null || directory != null)) {
+            if (content != null &&
+                widget.site.isHome(content.page) &&
+                content.controls.isEmpty) {
+              widget.store.cacheHome(widget.site.name, raw);
+            }
             setState(() {
+              _refreshingHome = false;
               _home = content;
               _directory = directory;
               _catalog = widget.site.workPage(url);
+              if (directory?.japanese == true) {
+                widget.store.rememberJapaneseWork(
+                  widget.site.sourceKey,
+                  _catalog!.pathSegments[1],
+                );
+              }
               if (content == null || content.controls.isEmpty) _web = null;
               _canBack = _loading = _loadingBrowse = false;
               _failed = null;
@@ -256,14 +354,21 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
 
   Future<void> _openFromHome(Uri url) async {
     final navigator = Navigator.of(context);
+    final work = widget.site.workPage(url);
+    if (work != null && _home?.japaneseWorks.contains(work) == true) {
+      widget.store.rememberJapaneseWork(
+        widget.site.sourceKey,
+        work.pathSegments[1],
+      );
+    }
     if (widget.site.isSearch(_home?.page) && widget.site.isSearch(url)) {
       await _visit(url);
       return;
     }
     final homeRoute = ModalRoute.of(context)!;
     await navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => OfficialComicReader(
+      webComicEntryRoute<void>(
+        (_) => OfficialComicReader(
           site: widget.site,
           store: widget.store,
           preferences: widget.preferences,
@@ -284,10 +389,21 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
         ),
       ),
     );
+    if (mounted &&
+        work != null &&
+        _home != null &&
+        widget.site == OfficialComicSite.baozi) {
+      setState(() {});
+    }
   }
 
   void _failure(Uri? url, String reason) {
     if (!mounted || !widget.site.accepts(url)) return;
+    final preparing = widget._preparing;
+    if (preparing != null && !preparing.isCompleted) {
+      preparing.completeError(ComicDocumentException(reason));
+      return;
+    }
     if (!_reading && _requested == null) {
       _fullscreen?.close();
       _fullscreen = null;
@@ -300,6 +416,10 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       _navigation++;
       _extracting = null;
       _failed = url;
+      if (_refreshingHome) {
+        _refreshingHome = false;
+        _web = null;
+      }
       _message = reason;
       _loading = false;
     });
@@ -448,8 +568,13 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
       comic,
       chapter.pathSegments.lastWhere((segment) => segment.isNotEmpty),
       images,
+      rightToLeft:
+          widget.store.isJapaneseWork(source, comic) ||
+          webComicReadsRightToLeft(source, manifest['title'] as String),
+      chapterUrl: chapter,
       publishedCount: site == OfficialComicSite.copyManga ? total : null,
       resolve: pageList?.resolve,
+      pageCache: widget.store.pageCache,
       pagination: multipart
           ? (url: chapter, previous: prevPart, next: nextPart)
           : null,
@@ -481,64 +606,83 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     final before = listed(-1), after = listed(1);
     Uri? linkFor(WebDownloadChapter? entry) =>
         entry == null ? null : Uri.parse(entry.id!);
-    Uri? target;
+    final store = widget.store;
+    final prepared = WebReaderChapter<Uri>(
+      document: document,
+      chapterUrl: chapter,
+      chapters: index < 0 || group == null
+          ? null
+          : (
+              selected: index,
+              count: group.length,
+              at: (int i) => Uri.parse(group[i].id!),
+              title: (int i) => group[i].title,
+            ),
+      openCompleteChapter: !multipart
+          ? null
+          : (_, token) async {
+              try {
+                return await document.completeWebsiteChapter(
+                  source,
+                  token,
+                  _loadDownloadPage,
+                );
+              } finally {
+                _requested = null;
+              }
+            },
+      onOpened: () =>
+          store.rememberWebsiteChapter(site.name, chapter.toString()),
+      title: manifest['title'] as String,
+      label: manifest['label'] as String,
+      previous: prevPart ?? (index >= 0 ? linkFor(before) : previous),
+      next: nextPart ?? (index >= 0 ? linkFor(after) : next),
+      previousTitle: index >= 0 && prevPart == null
+          ? before?.title
+          : manifest['previousTitle'] as String?,
+      nextTitle: index >= 0 && nextPart == null
+          ? after?.title
+          : manifest['nextTitle'] as String?,
+    );
+    final preparing = widget._preparing;
+    if (preparing != null) {
+      if (preparing.isCompleted) {
+        document.close();
+      } else {
+        preparing.complete(prepared);
+      }
+      return;
+    }
+    prepared.release = () {
+      if (mounted && _keepPageList) {
+        setState(() {
+          _keepPageList = false;
+          _web = null;
+        });
+      }
+    };
     try {
-      target = await openWebComicReader<Uri>(
+      await openWebComicReader<Uri>(
         context,
-        document: document,
-        fullscreen: _fullscreen ??= ReaderFullscreenSession(),
-        chapterUrl: chapter,
-        chapters: index < 0 || group == null
-            ? null
-            : (
-                selected: index,
-                count: group.length,
-                at: (int i) => Uri.parse(group[i].id!),
-                title: (int i) => group[i].title,
-              ),
-        keepWebsiteLayout: partial || multipart,
-        openCompleteChapter: !multipart
-            ? null
-            : (_, token) async {
-                try {
-                  return await document.completeWebsiteChapter(
-                    source,
-                    token,
-                    _loadDownloadPage,
-                  );
-                } finally {
-                  _requested = null;
-                }
-              },
+        first: prepared,
+        load: _prepareAdjacent,
         source: source,
-        onOpened: () =>
-            widget.store.rememberWebsiteChapter(site.name, chapter.toString()),
-        title: manifest['title'] as String,
-        label: manifest['label'] as String,
         store: widget.store,
         preferences: widget.preferences,
         appPreferences: widget.appPreferences,
-        previous: prevPart ?? (index >= 0 ? linkFor(before) : previous),
-        next: nextPart ?? (index >= 0 ? linkFor(after) : next),
-        previousTitle: index >= 0 && prevPart == null
-            ? before?.title
-            : manifest['previousTitle'] as String?,
-        nextTitle: index >= 0 && nextPart == null
-            ? after?.title
-            : manifest['nextTitle'] as String?,
+        fullscreen: _fullscreen ??= ReaderFullscreenSession(),
       );
     } finally {
-      if (target == null) {
-        _fullscreen?.close();
-        _fullscreen = null;
-      }
-      if (mounted && target == null && widget.returnToDirectory) {
+      _fullscreen?.close();
+      _fullscreen = null;
+      if (mounted && widget.returnToDirectory) {
         Navigator.of(context).pop();
       } else if (mounted) {
         setState(() {
           _browserInstance++;
-          _initial = target ?? work;
+          _initial = work;
           _loadingBrowse = site.isBrowse(_initial);
+          _backgroundWebView = _needsBackgroundWebView(_initial);
           _currentChapter = site.chapter(_initial);
           _extracting = null;
           _navigation++;
@@ -548,6 +692,47 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
           _keepPageList = false;
         });
       }
+    }
+  }
+
+  // Prepare the next chapter using its own headless browser. The currently
+  // open chapter keeps its lazy-page resolver if the new load fails or is cancelled.
+  Future<WebReaderChapter<Uri>> _prepareAdjacent(
+    Uri url,
+    CancellationToken token,
+  ) async {
+    token.throwIfCancelled();
+    final ready = Completer<WebReaderChapter<Uri>>();
+    final parent = widget;
+    final entry = OverlayEntry(
+      builder: (_) =>
+          Offstage(child: OfficialComicReader._prepare(parent, url, ready)),
+    );
+    Overlay.of(context).insert(entry);
+    void release() {
+      entry.remove();
+      entry.dispose();
+    }
+
+    try {
+      final result = await token.wait(
+        ready.future.timeout(const Duration(seconds: 45)),
+      );
+      if (result.document.pagination != null ||
+          result.document.pageCount > result.document.images.length) {
+        result.release = release;
+      } else {
+        release();
+      }
+      return result;
+    } catch (_) {
+      if (!ready.isCompleted) {
+        ready.completeError(const ComicDocumentException('章节加载已结束。'));
+      }
+      // A completed result can race cancellation before ownership transfers.
+      ready.future.then((chapter) => chapter.document.close()).ignore();
+      release();
+      rethrow;
     }
   }
 
@@ -645,263 +830,334 @@ class _OfficialComicReaderState extends State<OfficialComicReader> {
     }
   }
 
+  InAppWebView _websiteView() => InAppWebView(
+    key: ValueKey(_browserInstance),
+    webViewEnvironment: _environment,
+    initialUrlRequest: URLRequest(url: WebUri.uri(_initial)),
+    initialSettings: InAppWebViewSettings(
+      allowFileAccess: false,
+      allowContentAccess: false,
+      contentBlockers: [
+        ...widget.site.chapterImageRules,
+        if (_backgroundWebView) ...widget.site.browseCoverRules,
+      ],
+      supportMultipleWindows: true,
+      useShouldOverrideUrlLoading: true,
+      disableDefaultErrorPage: true,
+      incognito: !Platform.isAndroid,
+    ),
+    onWebViewCreated: (controller) {
+      _web = controller;
+      widget.onWebViewCreated?.call(controller);
+    },
+    shouldOverrideUrlLoading: (_, action) async =>
+        action.isForMainFrame && !widget.site.accepts(action.request.url)
+        ? NavigationActionPolicy.CANCEL
+        : NavigationActionPolicy.ALLOW,
+    onCreateWindow: (controller, action) async {
+      final url = action.request.url;
+      if (mounted &&
+          _canLoadChapter &&
+          _owns(controller) &&
+          url != null &&
+          widget.site.accepts(url)) {
+        await _visit(url);
+      }
+      return false;
+    },
+    onLoadStart: (controller, url) {
+      if (mounted &&
+          _canLoadChapter &&
+          _owns(controller) &&
+          widget.site.accepts(url)) {
+        _loadPercent.value = 0;
+        setState(() {
+          _navigation++;
+          _extracting = null;
+          if (!_backgroundWebView && _needsBackgroundWebView(url)) {
+            _backgroundWebView = true;
+            _initial = url!;
+            _web = null;
+            _browserInstance++;
+          }
+          _loadingBrowse =
+              !_refreshingHome &&
+              _originalPage?.toString() != url.toString() &&
+              (widget.site.isBrowse(url) ||
+                  (_loadingBrowse && widget.site.catalogIdentity(url) == null));
+          _currentChapter = widget.site.chapter(url);
+          _catalog = widget.site.workPage(url);
+          _loading = true;
+          _failed = null;
+          _message = null;
+        });
+      }
+    },
+    onProgressChanged: (controller, percent) {
+      if (mounted && _showLoadProgress && _owns(controller)) {
+        _loadPercent.value = percent;
+      }
+    },
+    onPageCommitVisible: (controller, url) => _openPage(controller, url),
+    onLoadStop: (controller, url) async {
+      if (!mounted || !_canLoadChapter || !_owns(controller)) {
+        return;
+      }
+      if ((_loadingBrowse || _refreshingHome) &&
+          widget.site.accepts(url) &&
+          !widget.site.isBrowse(url)) {
+        _failure(url, '网站跳转到了其他页面，可以重试或查看原网页。');
+        return;
+      }
+      unawaited(_openPage(controller, url));
+      if (_backgroundWebView) return;
+      final back = await controller.canGoBack();
+      if (mounted && _owns(controller)) {
+        setState(() {
+          _catalog = widget.site.workPage(url);
+          _canBack = back;
+          _loading = false;
+        });
+      }
+    },
+    onUpdateVisitedHistory: (controller, url, _) {
+      if (!_loading && mounted && _owns(controller)) {
+        unawaited(_openPage(controller, url));
+      }
+    },
+    onReceivedHttpError: (controller, request, response) async {
+      if (_canLoadChapter &&
+          _owns(controller) &&
+          request.isForMainFrame == true) {
+        // A homepage may briefly return a browser verification
+        // document before normal navigation publishes the cards.
+        if ((_loadingBrowse || _refreshingHome) &&
+            widget.site.isBrowse(request.url)) {
+          unawaited(_openPage(controller, request.url));
+          return;
+        }
+        // Baozi's public chapter link can show a temporary status
+        // document and then navigate itself to the chapter. Give
+        // that navigation time before completing a download in error.
+        if (widget.site == OfficialComicSite.baozi &&
+            response.statusCode == 403 &&
+            (request.url.path == '/user/page_direct' ||
+                widget.site.chapter(request.url) != null)) {
+          final generation = _navigation;
+          await Future<void>.delayed(const Duration(seconds: 12));
+          if (!_active(controller, generation) ||
+              _requested?.ready.isCompleted == true) {
+            return;
+          }
+          final current = await controller.getUrl();
+          if (!_active(controller, generation) ||
+              current?.toString() != request.url.toString()) {
+            return;
+          }
+        }
+        _failure(request.url, '网站返回 HTTP ${response.statusCode}。');
+      }
+    },
+    onReceivedError: (controller, request, error) {
+      if (_canLoadChapter &&
+          _owns(controller) &&
+          request.isForMainFrame == true &&
+          error.type != WebResourceErrorType.CANCELLED) {
+        _failure(request.url, error.description);
+      }
+    },
+  );
+
+  Widget _backgroundView(BuildContext context) => _BackgroundWebsiteView(
+    key: ValueKey(_browserInstance),
+    configuration: _websiteView().platform.params,
+    size: MediaQuery.sizeOf(context),
+    onError: () => _failure(_initial, '无法启动后台网页。'),
+  );
+
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: webComicBar(context, widget.site.title, [
-      if (widget.store.importDownload != null &&
-          (_directory != null || (_originalPage != null && _catalog != null)))
-        IconButton(
-          tooltip: '下载章节或整卷',
-          icon: const Icon(CupertinoIcons.arrow_down_circle),
-          onPressed: _choosingDownload ? null : _downloadCatalog,
-        ),
-      if (_home == null && _directory == null && !_loadingBrowse)
-        IconButton(
-          tooltip: '网站上一页',
-          onPressed: _canBack ? () => _web?.goBack() : null,
-          icon: const Icon(CupertinoIcons.chevron_left),
-        ),
-      if (widget.site.isHome(_home?.page))
-        IconButton(
-          tooltip: '刷新首页',
-          icon: const Icon(CupertinoIcons.arrow_clockwise),
-          onPressed: () => _visit(widget.site.home),
-        )
-      else
-        IconButton(
-          tooltip: '网站首页',
-          onPressed:
-              widget.onHome ??
-              () {
-                _originalPage = null;
-                _visit(widget.site.home);
-              },
-          icon: const Icon(CupertinoIcons.house),
-        ),
-    ]),
-    body: SafeArea(
-      child: Column(
-        children: [
-          if (_showLoadProgress)
-            ValueListenableBuilder<int>(
-              valueListenable: _loadPercent,
-              builder: (_, percent, _) =>
-                  LinearProgressIndicator(value: percent / 100),
-            ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_runtimeError != null)
-                  CNEmptyState(title: '无法启动网站阅读器', description: _runtimeError)
-                else if (_directory == null &&
-                    (_home == null || _home!.controls.isNotEmpty) &&
-                    (!_reading || _keepPageList) &&
-                    (!Platform.isWindows || _environment != null))
-                  Offstage(
-                    offstage: _home != null,
-                    child: InAppWebView(
-                      key: ValueKey(_browserInstance),
-                      webViewEnvironment: _environment,
-                      initialUrlRequest: URLRequest(url: WebUri.uri(_initial)),
-                      initialSettings: InAppWebViewSettings(
-                        allowFileAccess: false,
-                        allowContentAccess: false,
-                        contentBlockers: [
-                          ...widget.site.chapterImageRules,
-                          if (_originalPage == null)
-                            ...widget.site.browseCoverRules,
-                        ],
-                        supportMultipleWindows: true,
-                        useShouldOverrideUrlLoading: true,
-                        disableDefaultErrorPage: true,
-                        incognito: !Platform.isAndroid,
-                      ),
-                      onWebViewCreated: (controller) {
-                        _web = controller;
-                        widget.onWebViewCreated?.call(controller);
-                      },
-                      shouldOverrideUrlLoading: (_, action) async =>
-                          action.isForMainFrame &&
-                              !widget.site.accepts(action.request.url)
-                          ? NavigationActionPolicy.CANCEL
-                          : NavigationActionPolicy.ALLOW,
-                      onCreateWindow: (controller, action) async {
-                        final url = action.request.url;
-                        if (mounted &&
-                            _canLoadChapter &&
-                            _owns(controller) &&
-                            url != null &&
-                            widget.site.accepts(url)) {
-                          await _visit(url);
-                        }
-                        return false;
-                      },
-                      onLoadStart: (controller, url) {
-                        if (mounted &&
-                            _canLoadChapter &&
-                            _owns(controller) &&
-                            widget.site.accepts(url)) {
-                          _loadPercent.value = 0;
-                          setState(() {
-                            _navigation++;
-                            _extracting = null;
-                            _loadingBrowse =
-                                _originalPage?.toString() != url.toString() &&
-                                widget.site.isBrowse(url);
-                            _currentChapter = widget.site.chapter(url);
-                            _catalog = widget.site.workPage(url);
-                            _loading = true;
-                            _failed = null;
-                            _message = null;
-                          });
-                        }
-                      },
-                      onProgressChanged: (controller, percent) {
-                        if (mounted && _showLoadProgress && _owns(controller)) {
-                          _loadPercent.value = percent;
-                        }
-                      },
-                      onPageCommitVisible: (controller, url) =>
-                          _openPage(controller, url),
-                      onLoadStop: (controller, url) async {
-                        if (!mounted ||
-                            !_canLoadChapter ||
-                            !_owns(controller)) {
-                          return;
-                        }
-                        unawaited(_openPage(controller, url));
-                        final back = await controller.canGoBack();
-                        if (mounted && _owns(controller)) {
-                          setState(() {
-                            _catalog = widget.site.workPage(url);
-                            _canBack = back;
-                            _loading = false;
-                          });
-                        }
-                      },
-                      onUpdateVisitedHistory: (controller, url, _) {
-                        if (!_loading && mounted && _owns(controller)) {
-                          unawaited(_openPage(controller, url));
-                        }
-                      },
-                      onReceivedHttpError: (controller, request, response) async {
-                        if (_canLoadChapter &&
-                            _owns(controller) &&
-                            request.isForMainFrame == true) {
-                          // A homepage may briefly return a browser verification
-                          // document before normal navigation publishes the cards.
-                          if (_loadingBrowse &&
-                              widget.site.isBrowse(request.url)) {
-                            unawaited(_openPage(controller, request.url));
-                            return;
-                          }
-                          // Baozi's public chapter link can show a temporary status
-                          // document and then navigate itself to the chapter. Give
-                          // that navigation time before completing a download in error.
-                          if (widget.site == OfficialComicSite.baozi &&
-                              response.statusCode == 403 &&
-                              (request.url.path == '/user/page_direct' ||
-                                  widget.site.chapter(request.url) != null)) {
-                            final generation = _navigation;
-                            await Future<void>.delayed(
-                              const Duration(seconds: 12),
-                            );
-                            if (!_active(controller, generation) ||
-                                _requested?.ready.isCompleted == true) {
-                              return;
-                            }
-                            final current = await controller.getUrl();
-                            if (!_active(controller, generation) ||
-                                current?.toString() != request.url.toString()) {
-                              return;
-                            }
-                          }
-                          _failure(
-                            request.url,
-                            '网站返回 HTTP ${response.statusCode}。',
-                          );
-                        }
-                      },
-                      onReceivedError: (controller, request, error) {
-                        if (_canLoadChapter &&
-                            _owns(controller) &&
-                            request.isForMainFrame == true &&
-                            error.type != WebResourceErrorType.CANCELLED) {
-                          _failure(request.url, error.description);
-                        }
-                      },
-                    ),
-                  ),
-                if (_home case final home?)
-                  _OfficialHome(
-                    content: home,
-                    open: _openFromHome,
-                    showUpdates: widget.site == OfficialComicSite.baozi,
-                    turnPage: _turnPage,
-                  ),
-                if (_directory case final directory?)
-                  _OfficialDirectory(
-                    store: widget.store,
+  Widget build(BuildContext context) {
+    if (widget._preparing != null) {
+      if ((_reading && !_keepPageList) ||
+          (Platform.isWindows && _environment == null)) {
+        return const SizedBox.shrink();
+      }
+      return _backgroundView(context);
+    }
+    return Scaffold(
+      backgroundColor: CNPalette.of(context).canvas,
+      appBar: webComicBar(context, widget.site.title, [
+        if (widget.site.isHome(_initial))
+          IconButton(
+            tooltip: '阅读历史',
+            icon: const Icon(CupertinoIcons.clock),
+            onPressed: () => showWebReadingHistory(
+              context,
+              store: widget.store,
+              source: widget.site.sourceKey,
+              sourceNames: {widget.site.sourceKey: widget.site.title},
+              resume: (from, entry) => Navigator.push(
+                from,
+                webComicEntryRoute<void>(
+                  (_) => OfficialComicReader(
                     site: widget.site,
-                    content: directory,
-                    open: _openFromHome,
-                    initialGroup: _directoryGroup,
-                    onGroup: (name) => _directoryGroup = name,
+                    store: widget.store,
+                    preferences: widget.preferences,
+                    appPreferences: widget.appPreferences,
+                    start:
+                        widget.site.historyChapter(
+                          entry.comic,
+                          entry.episode,
+                          entry.chapterUrl,
+                        ) ??
+                        widget.site.work(entry.comic),
+                    returnToDirectory: true,
                   ),
-                if ((_currentChapter != null ||
-                        _loadingBrowse ||
-                        (widget.returnToDirectory &&
-                            _directory == null &&
-                            _home == null)) &&
-                    _runtimeError == null &&
-                    _message == null)
-                  ColoredBox(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    child: Center(
-                      child: Text(_loadingBrowse ? '正在读取网站内容…' : '正在打开章节…'),
-                    ),
-                  ),
-                if (_message != null)
-                  ColoredBox(
-                    color: Theme.of(context).scaffoldBackgroundColor,
-                    child: CNEmptyState(
-                      title: '无法打开${widget.site.title}',
-                      description:
-                          '${_failed?.host ?? widget.site.homeHost}\n$_message',
-                      secondaryAction: _loadingBrowse
-                          ? TextButton(
-                              onPressed: () {
-                                final url = _failed ?? _initial;
-                                _originalPage = url;
-                                _web = null;
-                                _visit(url);
-                              },
-                              child: const Text('查看原网页'),
-                            )
-                          : _currentChapter == null
-                          ? null
-                          : TextButton(
-                              onPressed: () {
-                                _visit(
-                                  widget.site.work(
-                                    widget.site.workId(_currentChapter!),
-                                  ),
-                                );
-                              },
-                              child: const Text('返回作品目录'),
-                            ),
-                      primaryAction: FilledButton(
-                        onPressed: () => _visit(_failed ?? _initial),
-                        child: const Text('重试'),
-                      ),
-                    ),
-                  ),
-              ],
+                ),
+              ),
             ),
           ),
-        ],
+
+        if (widget.store.importDownload != null &&
+            (_directory != null || (_originalPage != null && _catalog != null)))
+          IconButton(
+            tooltip: '下载章节或整卷',
+            icon: const Icon(CupertinoIcons.arrow_down_circle),
+            onPressed: _choosingDownload ? null : _downloadCatalog,
+          ),
+        if (_home == null && _directory == null && !_loadingBrowse)
+          IconButton(
+            tooltip: '网站上一页',
+            onPressed: _canBack ? () => _web?.goBack() : null,
+            icon: const Icon(CupertinoIcons.chevron_left),
+          ),
+        if (widget.site.isHome(_home?.page))
+          IconButton(
+            tooltip: '刷新首页',
+            icon: const Icon(CupertinoIcons.arrow_clockwise),
+            onPressed: _refreshingHome ? null : () => _visit(widget.site.home),
+          )
+        else
+          IconButton(
+            tooltip: '网站首页',
+            onPressed:
+                widget.onHome ??
+                () {
+                  _originalPage = null;
+                  _visit(widget.site.home);
+                },
+            icon: const Icon(CupertinoIcons.house),
+          ),
+      ]),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (widget.site.isHome(_home?.page) && _message != null)
+              TextButton.icon(
+                onPressed: () => _visit(widget.site.home),
+                icon: const Icon(CupertinoIcons.arrow_clockwise, size: 15),
+                label: const Text('首页更新失败，重试'),
+              ),
+            if (_showLoadProgress && _home == null)
+              ValueListenableBuilder<int>(
+                valueListenable: _loadPercent,
+                builder: (_, percent, _) =>
+                    LinearProgressIndicator(value: percent / 100),
+              ),
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (_runtimeError != null)
+                    CNEmptyState(title: '无法启动网站阅读器', description: _runtimeError)
+                  else if (_directory == null &&
+                      (_refreshingHome ||
+                          _home == null ||
+                          _home!.controls.isNotEmpty) &&
+                      (!_reading || _keepPageList) &&
+                      (!Platform.isWindows || _environment != null))
+                    if (_backgroundWebView)
+                      _backgroundView(context)
+                    else
+                      _websiteView(),
+                  if (_home case final home?)
+                    _OfficialHome(
+                      content: home,
+                      publisherCovers: widget.site == OfficialComicSite.baozi
+                          ? widget.store.baoziCovers
+                          : null,
+                      open: _openFromHome,
+                      showUpdates: widget.site == OfficialComicSite.baozi,
+                      turnPage: _turnPage,
+                    ),
+                  if (_directory case final directory?)
+                    _OfficialDirectory(
+                      key: ValueKey(directory.book.url),
+                      store: widget.store,
+                      site: widget.site,
+                      content: directory,
+                      open: _openFromHome,
+                      initialGroup: _directoryGroup,
+                      onGroup: (name) => _directoryGroup = name,
+                    ),
+                  if ((_currentChapter != null ||
+                          _loadingBrowse ||
+                          ((_backgroundWebView || widget.returnToDirectory) &&
+                              _directory == null &&
+                              _home == null)) &&
+                      _runtimeError == null &&
+                      _message == null)
+                    ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: Center(
+                        child: Text(_loadingBrowse ? '正在读取网站内容…' : '正在打开章节…'),
+                      ),
+                    ),
+                  if (_message != null && !widget.site.isHome(_home?.page))
+                    ColoredBox(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: CNEmptyState(
+                        title: '无法打开${widget.site.title}',
+                        description:
+                            '${_failed?.host ?? widget.site.homeHost}\n$_message',
+                        secondaryAction: _loadingBrowse
+                            ? TextButton(
+                                onPressed: () {
+                                  final url = _failed ?? _initial;
+                                  _originalPage = url;
+                                  _web = null;
+                                  _visit(url);
+                                },
+                                child: const Text('查看原网页'),
+                              )
+                            : _currentChapter == null
+                            ? null
+                            : TextButton(
+                                onPressed: () {
+                                  _visit(
+                                    widget.site.work(
+                                      widget.site.workId(_currentChapter!),
+                                    ),
+                                  );
+                                },
+                                child: const Text('返回作品目录'),
+                              ),
+                        primaryAction: FilledButton(
+                          onPressed: () => _visit(
+                            _loadingBrowse && !widget.site.isBrowse(_failed)
+                                ? _initial
+                                : _failed ?? _initial,
+                          ),
+                          child: const Text('重试'),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

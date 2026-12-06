@@ -33,7 +33,7 @@ class SeriesResourceOverview {
         ...knownEditions,
         if (byEdition.containsKey(null)) null,
       ])
-        SeriesResourceEdition._fromEntries(
+        SeriesResourceEdition.fromEntries(
           edition,
           byEdition[edition]!,
           availableLocalDocuments,
@@ -75,7 +75,7 @@ class SeriesResourceOverview {
 }
 
 class SeriesResourceEdition {
-  factory SeriesResourceEdition._fromEntries(
+  factory SeriesResourceEdition.fromEntries(
     String? edition,
     List<LibraryEntry> entries,
     Set<DocumentId> availableLocalDocuments,

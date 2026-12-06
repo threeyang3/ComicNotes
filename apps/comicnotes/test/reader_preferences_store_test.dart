@@ -543,6 +543,14 @@ void main() {
       withCustomDefaults.forSeries('new', automatic: automatic).doublePage,
       isTrue,
     );
+    expect(
+      withCustomDefaults.forSeries('new', automatic: automatic).direction,
+      'rightToLeft',
+    );
+    expect(
+      withCustomDefaults.forSeries('unsplit', automatic: automatic).direction,
+      'rightToLeft',
+    );
     expect(withCustomDefaults.forSeries('unsplit').doublePage, isFalse);
   });
 

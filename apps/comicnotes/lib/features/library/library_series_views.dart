@@ -23,13 +23,13 @@ import 'package:flutter/material.dart';
 import 'series_volume_layout.dart';
 
 ({String volume, String position, LibraryEntry? editionEntry})?
-_latestSeriesReading(SeriesSummary summary) {
-  final reading = primarySeriesReadingScope(summary);
+_latestSeriesReading(SeriesSummary summary, [SeriesSummary? selected]) {
+  final reading = selected ?? primarySeriesReadingScope(summary);
   final entry = reading.lastRead;
   final progress = entry?.progress;
   if (entry == null || progress == null) return null;
   final volume = volumeDisplayName(entry, includeVolumeTitle: true);
-  final hasOtherEdition = reading.documents.any(
+  final hasOtherEdition = (selected == null ? reading : summary).documents.any(
     (candidate) =>
         candidate.publication.id == entry.publication.id &&
         candidate.document.id != entry.document.id,
@@ -59,6 +59,7 @@ class LibrarySeriesGrid extends StatelessWidget {
     required this.onRead,
     required this.onOpen,
     this.artbooks = false,
+    this.selectedReadingScope,
     this.batchSelection,
     this.onToggleBatchItem,
     this.covers,
@@ -72,6 +73,7 @@ class LibrarySeriesGrid extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
+  final SeriesSummary? Function(SeriesSummary)? selectedReadingScope;
   final SeriesVolumeCountMode volumeCountMode;
   final ValueChanged<SeriesSummary> onOpen;
   final Set<Object>? batchSelection;
@@ -90,7 +92,12 @@ class LibrarySeriesGrid extends StatelessWidget {
         summary.series.id.value: index,
     };
     final hasEditionTags = series.any(
-      (summary) => _latestSeriesReading(summary)?.editionEntry != null,
+      (summary) =>
+          _latestSeriesReading(
+            summary,
+            selectedReadingScope?.call(summary),
+          )?.editionEntry !=
+          null,
     );
     return ShelfGrid(
       coverWidth: coverWidth,
@@ -108,6 +115,7 @@ class LibrarySeriesGrid extends StatelessWidget {
         showPublicationStatusOnCovers: showPublicationStatusOnCovers,
         key: ValueKey(series[index].series.id.value),
         summary: series[index],
+        selectedReading: selectedReadingScope?.call(series[index]),
         artbooks: artbooks,
         volumeCountMode: volumeCountMode,
         revealTitleOnCover: revealTitleOnCover,
@@ -130,6 +138,7 @@ class _PublicationTile extends StatelessWidget {
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.summary,
+    this.selectedReading,
     required this.volumeCountMode,
     required this.revealTitleOnCover,
     required this.onOpen,
@@ -146,6 +155,7 @@ class _PublicationTile extends StatelessWidget {
   final bool wantToRead;
   final VoidCallback onToggleWantToRead;
   final SeriesSummary summary;
+  final SeriesSummary? selectedReading;
   final SeriesVolumeCountMode volumeCountMode;
   final bool revealTitleOnCover;
   final VoidCallback onOpen;
@@ -159,9 +169,10 @@ class _PublicationTile extends StatelessWidget {
     final title = artbooks && summary.publicationCount == 1
         ? primary.publication.title
         : summary.series.title;
-    final recent = _latestSeriesReading(summary);
+    final recent = _latestSeriesReading(summary, selectedReading);
     final recentEdition = recent?.editionEntry;
-    final seriesProgress = primarySeriesReadingScope(summary).progress;
+    final seriesProgress =
+        (selectedReading ?? primarySeriesReadingScope(summary)).progress;
     final seriesPercent = '${(seriesProgress * 100).round()}%';
     final count = seriesVolumeCount(summary, volumeCountMode);
     final countLabel = seriesCollectionCountLabel(summary, volumeCountMode);
@@ -174,7 +185,7 @@ class _PublicationTile extends StatelessWidget {
     void showMenuAt(Offset point) => _showSeriesMenu(
       context,
       point,
-      summary,
+      selectedReading ?? summary,
       onOpen,
       onRead,
       wantToRead,
@@ -302,6 +313,7 @@ class LibrarySeriesList extends StatelessWidget {
     required this.onEditMetadata,
     required this.onRead,
     this.artbooks = false,
+    this.selectedReadingScope,
     this.batchSelection,
     this.onToggleBatchItem,
     this.covers,
@@ -309,6 +321,7 @@ class LibrarySeriesList extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final ValueChanged<SeriesSummary> onToggleWantToRead;
   final List<SeriesSummary> series;
+  final SeriesSummary? Function(SeriesSummary)? selectedReadingScope;
   final SeriesVolumeCountMode volumeCountMode;
   final Set<DocumentId> availableLocal;
   final Map<String, Set<String>> tagsBySeries;
@@ -331,8 +344,11 @@ class LibrarySeriesList extends StatelessWidget {
   final bool artbooks;
   final Set<Object>? batchSelection;
   final ValueChanged<Object>? onToggleBatchItem;
+  SeriesSummary _reading(SeriesSummary summary) =>
+      selectedReadingScope?.call(summary) ?? primarySeriesReadingScope(summary);
+
   String _progress(SeriesSummary summary) {
-    final reading = primarySeriesReadingScope(summary);
+    final reading = _reading(summary);
     if (reading.publications.isEmpty ||
         reading.unreadCount == reading.publicationCount) {
       return '未读';
@@ -344,7 +360,10 @@ class LibrarySeriesList extends StatelessWidget {
   }
 
   String? _recentPosition(SeriesSummary summary) {
-    final recent = _latestSeriesReading(summary);
+    final recent = _latestSeriesReading(
+      summary,
+      selectedReadingScope?.call(summary),
+    );
     return recent == null
         ? null
         : [
@@ -422,7 +441,10 @@ class LibrarySeriesList extends StatelessWidget {
         value: (summary) => _recentPosition(summary) ?? '—',
         sortValue: _recentPosition,
         buildValue: (summary) {
-          final recent = _latestSeriesReading(summary);
+          final recent = _latestSeriesReading(
+            summary,
+            selectedReadingScope?.call(summary),
+          );
           final entry = recent?.editionEntry;
           if (entry == null) return null;
           final tags = editionLabelsForEntry(entry);
@@ -453,10 +475,9 @@ class LibrarySeriesList extends StatelessWidget {
         width: 76,
         minTableWidth: 346,
         value: _progress,
-        sortValue: (summary) => primarySeriesReadingScope(summary).progress,
+        sortValue: (summary) => _reading(summary).progress,
         fields: (summary) => {
-          '百分比':
-              '${(primarySeriesReadingScope(summary).progress * 100).round()}',
+          '百分比': '${(_reading(summary).progress * 100).round()}',
         },
       ),
       LibraryTableColumn(
@@ -482,7 +503,7 @@ class LibrarySeriesList extends StatelessWidget {
     onContextMenu: (context, summary, point) => _showSeriesMenu(
       context,
       point,
-      summary,
+      _reading(summary),
       () => onOpen(summary),
       () => onRead(summary),
       wantToRead.contains(summary.series.id),
@@ -495,9 +516,7 @@ class LibrarySeriesList extends StatelessWidget {
       itemBuilder: (_) => seriesOverviewMenuItems(
         context,
         series: summary.series,
-        resume:
-            primarySeriesReadingScope(summary).lastRead?.hasResumePosition ==
-            true,
+        resume: _reading(summary).lastRead?.hasResumePosition == true,
         wantToRead: wantToRead.contains(summary.series.id),
         onRead: () => onRead(summary),
         onDetails: () => onOpen(summary),
@@ -533,7 +552,8 @@ class LibrarySeriesList extends StatelessWidget {
           ),
           if (!artbooks && summary.hasPublicationStatus)
             ('连载状态', info.publicationStatus.label),
-          if (_latestSeriesReading(summary) case final recent?) ...[
+          if (_latestSeriesReading(summary, selectedReadingScope?.call(summary))
+              case final recent?) ...[
             ('最近读到', '${recent.volume} · ${recent.position}'),
             if (recent.editionEntry case final entry?)
               if (editionLabelsForEntry(entry) case final tags

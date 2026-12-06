@@ -3,6 +3,14 @@ import 'package:flutter/material.dart';
 
 import '../library/library_macos_chrome.dart';
 
+// The first frame after selecting a source belongs to its native page,
+// including while the source is still starting.
+PageRoute<T> webComicEntryRoute<T>(WidgetBuilder build) => PageRouteBuilder<T>(
+  transitionDuration: Duration.zero,
+  reverseTransitionDuration: Duration.zero,
+  pageBuilder: (context, _, _) => build(context),
+);
+
 PreferredSizeWidget webComicBar(
   BuildContext context,
   String title, [

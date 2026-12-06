@@ -8,6 +8,7 @@ enum StorageCacheKind {
   covers('covers'),
   remoteDocuments('remote-pdf-cache'),
   remoteRanges('remote-range-cache'),
+  webPages('web-comic-page-cache'),
   linkIcons('series-link-icons');
 
   const StorageCacheKind(this.directoryName);
@@ -101,6 +102,17 @@ class LocalStorageService {
   final DiskCacheBudget? _cacheBudget;
   final int Function()? _readCacheLimitMiB;
   final void Function(int)? _writeCacheLimitMiB;
+
+  late final webComicPages = PersistentRangeCache(
+    Directory(
+      p.join(_supportDirectory.path, StorageCacheKind.webPages.directoryName),
+    ),
+    maxBytes: 256 * 1024 * 1024,
+    maxPendingBytes: 20 * 1024 * 1024,
+    acquire: _activities[StorageCacheKind.webPages]?.acquire,
+    generation: () => _activities[StorageCacheKind.webPages]?.generation ?? 0,
+    budget: _cacheBudget,
+  );
 
   int? get automaticCacheLimitMiB => _readCacheLimitMiB?.call();
 

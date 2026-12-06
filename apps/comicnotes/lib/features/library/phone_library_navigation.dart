@@ -215,6 +215,7 @@ Future<String?> showPhoneLibraryShelves(
       ('媒体库', '所有作品', CupertinoIcons.square_grid_2x2),
       ('全部', '漫画', CupertinoIcons.book),
       ('在线漫画', '在线漫画', CupertinoIcons.globe),
+      ('在线收藏', '在线收藏', CupertinoIcons.star),
       if (showArtbooks) ('画集', '画集', CupertinoIcons.photo_on_rectangle),
       if (showLightNovels) ('轻小说', '轻小说', CupertinoIcons.book),
       ('欲读清单', '欲读清单', CupertinoIcons.bookmark),

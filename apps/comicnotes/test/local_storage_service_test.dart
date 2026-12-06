@@ -59,6 +59,7 @@ void main() {
       StorageCacheKind.remoteDocuments: 29,
       StorageCacheKind.remoteRanges: 37,
       StorageCacheKind.linkIcons: 31,
+      StorageCacheKind.webPages: 0,
     });
     expect(usage.totalBytes, 189);
     expect(usage.incomplete, isFalse);

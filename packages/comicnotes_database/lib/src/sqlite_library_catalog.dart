@@ -36,6 +36,19 @@ typedef _RemoteVersionKey = ({
   String revision,
 });
 
+typedef ManagedComicArchive = ({
+  String id,
+  String seriesId,
+  String series,
+  String title,
+  String filename,
+  int pageCount,
+  int? localPage,
+  DateTime? lastRead,
+  String path,
+  String fingerprint,
+});
+
 class SqliteLibraryCatalog
     with ShelfBatchOperations
     implements
@@ -303,6 +316,52 @@ class SqliteLibraryCatalog
       )
       .map((row) => DocumentId(row['id'] as String))
       .toList();
+
+  /// Device-local archives for the visible online favorites. Keep this lookup
+  /// independent of full library summaries and their editorial/sync metadata.
+  List<ManagedComicArchive> managedWebArchives(
+    Set<String> titles,
+    Set<String> documents,
+  ) {
+    if (titles.isEmpty && documents.isEmpty) return [];
+    String marks(Set<String> items) => List.filled(items.length, '?').join(',');
+    final conditions = [
+      if (titles.isNotEmpty)
+        "(s.title IN (${marks(titles)}) AND d.original_filename GLOB '漫画 *.cbz')",
+      if (documents.isNotEmpty) 'd.id IN (${marks(documents)})',
+    ];
+    return _database
+        .select(
+          """
+      SELECT d.id, d.title, d.original_filename, d.fingerprint, s.title AS series, s.id AS series_id, r.location,
+             d.page_count, progress.page_index, progress.updated_at
+      FROM series s JOIN publications p ON p.series_id=s.id
+      JOIN publication_documents pd ON pd.publication_id=p.id JOIN documents d ON d.id=pd.document_id
+      JOIN document_replicas r ON r.document_id=d.id
+      LEFT JOIN reading_progress progress ON progress.document_id=d.id
+      WHERE d.format='cbz' AND r.source_id='local' AND r.kind='managedLocal' AND r.availability='available'
+        AND (${conditions.join(' OR ')}) ORDER BY d.created_at DESC,d.id
+    """,
+          [...titles, ...documents],
+        )
+        .map(
+          (r) => (
+            id: r['id'] as String,
+            seriesId: r['series_id'] as String,
+            series: r['series'] as String,
+            title: r['title'] as String? ?? '',
+            pageCount: r['page_count'] as int,
+            localPage: r['page_index'] as int?,
+            lastRead: r['updated_at'] == null
+                ? null
+                : DateTime.parse(r['updated_at'] as String),
+            filename: r['original_filename'] as String? ?? '',
+            path: r['location'] as String,
+            fingerprint: r['fingerprint'] as String? ?? '',
+          ),
+        )
+        .toList(growable: false);
+  }
 
   /// Names eligible for the same series matching as browseEntries, without
   /// materializing every publication, replica, edition and import location.

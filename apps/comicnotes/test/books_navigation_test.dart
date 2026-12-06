@@ -74,8 +74,8 @@ void main() {
         find.byType(CNSidebarItem),
       );
       final labels = destinations.map((item) => item.label);
-      expect(labels.take(5), ['主页', '漫画', '在线漫画', '画集', '轻小说']);
-      expect(labels.skip(5), unorderedEquals(['欲读清单', '文件', '笔记', '设置']));
+      expect(labels.take(6), ['主页', '漫画', '在线漫画', '在线收藏', '画集', '轻小说']);
+      expect(labels.skip(6), unorderedEquals(['欲读清单', '文件', '笔记', '设置']));
       expect(destinations.where((e) => e.selected).single.label, '主页');
       final railScroll = find.descendant(
         of: find.byType(CNSidebar),

@@ -503,6 +503,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(series.title));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('全部版本'));
+    await tester.tap(find.text('全部版本'));
+    await tester.pumpAndSettle();
     Finder inVolume(DocumentId id, Finder matching) =>
         find.descendant(of: find.byKey(ValueKey(id)), matching: matching);
     final progressLabel = inVolume(tw, find.text('123 / 163'));

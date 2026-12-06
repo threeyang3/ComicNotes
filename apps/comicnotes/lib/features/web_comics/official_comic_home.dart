@@ -3,7 +3,13 @@ part of 'official_comic_reader.dart';
 typedef _PageControl = ({String id, bool active, bool disabled});
 
 typedef _HomeLink = ({String label, Uri url});
-typedef _HomeBook = ({String title, Uri url, Uri? cover, String subtitle});
+typedef _HomeBook = ({
+  String title,
+  Uri url,
+  Uri? cover,
+  String author,
+  String subtitle,
+});
 typedef _HomeSection = ({String title, _HomeLink? more, List<_HomeBook> books});
 
 class _HomeContents {
@@ -15,6 +21,7 @@ class _HomeContents {
     this.param,
     this.hint,
     this.controls,
+    this.japaneseWorks,
   );
   final Uri page;
   final List<_HomeSection> sections;
@@ -22,6 +29,7 @@ class _HomeContents {
   final Uri? search;
   final String param, hint;
   final List<_PageControl> controls;
+  final Set<Uri> japaneseWorks;
 
   static _HomeContents? parse(OfficialComicSite site, String json) {
     final data = jsonDecode(json) as Map;
@@ -47,19 +55,31 @@ class _HomeContents {
     }
 
     final groups = <_HomeSection>[];
+    final japaneseWorks = <Uri>{};
     for (final group in data['sections'] as List) {
       final books = <_HomeBook>[];
+      final japaneseSection = OfficialComicSite.isJapaneseCategory(
+        group['title'] as String,
+      );
       for (final item in group['items'] as List) {
         final work = url(item['url'] as String?);
-        if (work == null || site.workPage(work) == null) continue;
+        final canonical = site.workPage(work);
+        if (work == null || canonical == null) continue;
+        final tags = item['tags'] as String?;
+        if (japaneseSection ||
+            (tags != null &&
+                tags.split(' · ').any(OfficialComicSite.isJapaneseCategory))) {
+          japaneseWorks.add(canonical);
+        }
         final image = url(item['cover'] as String?);
         books.add((
           title: item['title'] as String,
           url: work,
+          author: item['author'] as String? ?? '',
           cover: image != null && site.acceptsCover(image) ? image : null,
           subtitle: [
             item['update'],
-            item['tags'],
+            tags,
           ].whereType<String>().where((v) => v.isNotEmpty).join(' · '),
         ));
       }
@@ -88,6 +108,7 @@ class _HomeContents {
             disabled: c['disabled'] == true,
           ),
       ],
+      japaneseWorks,
     );
   }
 }
@@ -98,11 +119,13 @@ class _OfficialHome extends StatefulWidget {
     required this.open,
     required this.showUpdates,
     this.turnPage,
+    this.publisherCovers,
   });
   final _HomeContents content;
   final ValueChanged<Uri> open;
   final bool showUpdates;
   final ValueChanged<String>? turnPage;
+  final BaoziPublisherCovers? publisherCovers;
   @override
   State<_OfficialHome> createState() => _OfficialHomeState();
 }
@@ -274,13 +297,26 @@ class _OfficialHomeState extends State<_OfficialHome> {
     );
   }
 
-  Widget _cover(_HomeBook book, int pixels) => _websiteCover(
-    book,
-    pixels,
-    widget.content.page,
-    _failedCovers,
-    showTitle: !widget.showUpdates,
-  );
+  Widget _cover(_HomeBook book, int pixels) {
+    final content = widget.content;
+    final query = content.page.queryParameters[content.param]?.trim();
+    // A publisher search is limited to the exact or sole search result.
+    final hasCredit =
+        query != null &&
+        query.isNotEmpty &&
+        (query == book.title ||
+            (content.sections.length == 1 &&
+                content.sections.single.books.length == 1));
+    return _websiteCover(
+      book,
+      pixels,
+      content.page,
+      _failedCovers,
+      showTitle: !widget.showUpdates,
+      publisherCovers: widget.publisherCovers,
+      author: hasCredit ? book.author : '',
+    );
+  }
 
   Widget _card(_HomeBook book, int pixels) => CNPosterCard(
     title: book.title,
@@ -314,6 +350,8 @@ Widget _websiteCover(
   Uri page,
   Set<Uri> failed, {
   required bool showTitle,
+  BaoziPublisherCovers? publisherCovers,
+  required String author,
 }) {
   final placeholder = CNPosterPlaceholder(
     title: book.title,
@@ -321,17 +359,42 @@ Widget _websiteCover(
     showTitle: showTitle,
   );
   final url = book.cover;
-  if (url == null || failed.contains(url)) return placeholder;
+  Widget alternate(bool failed) => publisherCovers == null
+      ? placeholder
+      : _baoziCover(book, publisherCovers, author, pixels, placeholder, failed);
+  if (url == null || failed.contains(url)) return alternate(true);
   return Image.network(
     url.toString(),
     cacheWidth: pixels,
     fit: BoxFit.cover,
     headers: {'Referer': page.toString()},
     excludeFromSemantics: true,
-    frameBuilder: (_, child, frame, _) => frame == null ? placeholder : child,
+    frameBuilder: (_, child, frame, _) =>
+        frame == null ? alternate(false) : child,
     errorBuilder: (_, _, _) {
       failed.add(url);
-      return placeholder;
+      return alternate(true);
     },
+  );
+}
+
+Widget _baoziCover(
+  _HomeBook book,
+  BaoziPublisherCovers covers,
+  String author,
+  int pixels,
+  Widget placeholder,
+  bool failed,
+) {
+  final key = BaoziPublisherCovers.workKey(book.url, book.cover, book.title);
+  return BaoziCoverFallback(
+    key: ValueKey(key),
+    workKey: key,
+    covers: covers,
+    title: book.title,
+    author: author,
+    pixels: pixels,
+    placeholder: placeholder,
+    failed: failed,
   );
 }

@@ -85,6 +85,7 @@ class MediaLibraryItem {
     this.searchText, {
     this.book,
     String? bookEditionLabel,
+    SeriesSummary? selectedReadingScope,
   }) : _bookEditionLabel = bookEditionLabel {
     if (book case final entry?) {
       addedAt = entry.document.createdAt;
@@ -99,6 +100,7 @@ class MediaLibraryItem {
           : entry.progressFraction;
       return;
     }
+    _reading = selectedReadingScope ?? primarySeriesReadingScope(summary);
     var latestAdded = summary.documents.first.document.createdAt;
     for (final entry in summary.documents) {
       if (entry.document.createdAt.isAfter(latestAdded)) {
@@ -154,7 +156,7 @@ class MediaLibraryItem {
   final SeriesSummary summary;
   final LibraryEntry? book;
   final String? _bookEditionLabel;
-  late final SeriesSummary _reading = primarySeriesReadingScope(summary);
+  late final SeriesSummary _reading;
   final Set<String> tags;
   final DateTime? publicationDate;
   final double? communityRating, personalRating;
@@ -214,6 +216,7 @@ class MediaLibraryIndex {
   MediaLibraryIndex(
     Iterable<SeriesSummary> series, {
     bool singleBooks = false,
+    SeriesSummary? Function(SeriesSummary)? selectedReadingScope,
     Map<DocumentId, String> bookEditionLabels = const {},
     Map<String, dynamic>? Function(String seriesId)? metadataFor,
     num? Function(int subjectId)? personalRatingFor,
@@ -289,6 +292,9 @@ class MediaLibraryIndex {
             personalRating,
             searchText,
             book: book,
+            selectedReadingScope: singleBooks
+                ? null
+                : selectedReadingScope?.call(summary),
             bookEditionLabel: bookEditionLabels[book?.document.id],
           ),
         );

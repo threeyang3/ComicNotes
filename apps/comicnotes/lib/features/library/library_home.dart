@@ -26,6 +26,7 @@ class LibraryHome extends StatelessWidget {
   const LibraryHome({
     super.key,
     required this.series,
+    this.selectedReadingScope,
     required this.wantToRead,
     this.covers,
     required this.onRead,
@@ -52,6 +53,7 @@ class LibraryHome extends StatelessWidget {
   });
 
   final List<SeriesSummary> series;
+  final SeriesSummary? Function(SeriesSummary)? selectedReadingScope;
   final Set<SeriesId> wantToRead;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead;
@@ -114,8 +116,11 @@ class LibraryHome extends StatelessWidget {
         .where((item) => item.documents.isNotEmpty)
         .toList();
     final reading = <({SeriesSummary series, LibraryEntry entry})>[];
+    final scopes = <SeriesId, SeriesSummary>{};
     for (final summary in available) {
-      final entry = _resumeEntry(summary);
+      final selected = selectedReadingScope?.call(summary);
+      if (selected != null) scopes[summary.series.id] = selected;
+      final entry = _resumeEntry(scopes[summary.series.id] ?? summary);
       if (entry != null) reading.add((series: summary, entry: entry));
     }
     reading.sort((a, b) {
@@ -165,6 +170,7 @@ class LibraryHome extends StatelessWidget {
       section: section,
       summary: summary,
       readingEntry: readingEntry,
+      readingScope: scopes[summary.series.id],
       covers: covers,
       wanted: wantToRead.contains(summary.series.id),
       opening: opening,
@@ -175,7 +181,8 @@ class LibraryHome extends StatelessWidget {
       compact: compact || asRow,
       cleanShelf: refreshedShelves,
       onRead: () {
-        final reading = primarySeriesReadingScope(summary);
+        final reading =
+            scopes[summary.series.id] ?? primarySeriesReadingScope(summary);
         onRead(
           readingEntry ??
               _resumeEntry(reading) ??
@@ -1037,11 +1044,13 @@ class _HomePoster extends StatelessWidget {
     required this.onShowSeries,
     required this.onToggleWantToRead,
     this.readingEntry,
+    this.readingScope,
     this.covers,
   });
   final String section;
   final SeriesSummary summary;
   final LibraryEntry? readingEntry;
+  final SeriesSummary? readingScope;
   final CoverCache? covers;
   final bool wanted, opening, compact, cleanShelf;
   final bool showPublicationStatusOnCovers, showComicTitle;
@@ -1062,7 +1071,8 @@ class _HomePoster extends StatelessWidget {
 
     final percentageMode = progressStyle == HomeProgressStyle.percentage;
     final progressEntry =
-        readingEntry ?? primarySeriesReadingScope(summary).lastRead;
+        readingEntry ??
+        (readingScope ?? primarySeriesReadingScope(summary)).lastRead;
     final progressVolume = progressEntry == null
         ? null
         : volumeDisplayName(progressEntry, includeVolumeTitle: true);

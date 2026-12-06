@@ -42,7 +42,11 @@ import 'reader_translation.dart';
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
   static const _channel = MethodChannel('comicnotes/reader-window');
+  static const _presentation = MethodChannel('comicnotes/reader-presentation');
+  static int _nextOwner = 0;
   static ReaderFullscreenSession? _observer;
+
+  int? _presentationOwner;
 
   bool _ownsFullscreen = false;
   bool _opening = false;
@@ -66,13 +70,41 @@ class ReaderFullscreenSession {
     await _channel.invokeMethod<bool>('exitFullscreen');
   }
 
-  void close() {
+  /// Keep the window in reader mode across chapter and volume changes.
+  void beginReading() {
+    if (_closed ||
+        _presentationOwner != null ||
+        defaultTargetPlatform != TargetPlatform.macOS) {
+      return;
+    }
+    final owner = _presentationOwner = ++_nextOwner;
+    unawaited(_setPresentation(owner, true));
+  }
+
+  static Future<void> _setPresentation(int owner, bool active) async {
+    try {
+      await _presentation.invokeMethod<void>('setActive', {
+        'owner': owner,
+        'active': active,
+      });
+    } on MissingPluginException {
+      // Other embedders manage their own window.
+    } on PlatformException catch (error) {
+      debugPrint('Unable to update macOS reader presentation: ${error.code}');
+    }
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
     _closed = true;
     if (identical(_observer, this)) {
       _observer = null;
       _channel.setMethodCallHandler(null);
     }
+    final owner = _presentationOwner;
+    final restored = owner == null ? null : _setPresentation(owner, false);
     if (_ownsFullscreen) unawaited(_exit().catchError((Object _) {}));
+    await restored;
   }
 }
 
@@ -145,6 +177,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.nextVolumeTitle,
     this.nextVolumeWarning,
     this.showVolumeEnd = false,
+    this.continueOnEndTurn = false,
     this.volumeLoadingLabel,
     this.onCancelVolume,
     this.onReturnFromVolumeEnd,
@@ -176,9 +209,14 @@ class ComicReaderScreen extends StatefulWidget {
   final VoidCallback? onPreviousVolume, onNextVolume, onChooseVolume;
   final String? previousVolumeTitle, nextVolumeTitle, nextVolumeWarning;
   final bool showVolumeEnd;
+
+  /// An extra forward turn past the last page can continue a linked chapter.
+  final bool continueOnEndTurn;
   final String? volumeLoadingLabel;
   final VoidCallback? onCancelVolume, onReturnFromVolumeEnd;
   final VoidCallback? onReturnHome;
+
+  VoidCallback? get _returnAction => onReturnHome ?? onReturnFromVolumeEnd;
 
   /// Pauses active reading while an embedded editor or native panel is used.
   /// Modal Flutter routes and application lifecycle are observed by the host.
@@ -323,9 +361,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     readPage: widget.document.readPage,
     readPageCancellable: widget.document.cancellablePageRead,
     pageCount: widget.document.pageCount,
-    ahead: widget.conserveNetwork ? 1 : 6,
-    behind: widget.conserveNetwork ? 0 : 2,
+    ahead: widget.conserveNetwork ? 4 : 6,
+    behind: widget.conserveNetwork ? 1 : 2,
     maxConcurrentReads: widget.conserveNetwork ? 2 : 3,
+    overlapAdjacentPage: widget.conserveNetwork,
     onEvicted: _readerImages.evict,
     onCached: _scheduleNextDecode,
   );
@@ -430,7 +469,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       _translationPickPage = false;
       _clearTranslationHighlight();
     }
-    if (oldWidget.onReturnHome != null && widget.onReturnHome == null) {
+    if (oldWidget._returnAction != null && widget._returnAction == null) {
       _cancelReturnHomeGesture(immediately: true);
     }
     if (_temporarilyRevealedControls &&
@@ -3491,7 +3530,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       // reader before the window has keyboard focus.
       final allowInactive = !windowIsKey && trackpad == true;
       final canReturn =
-          widget.onReturnHome != null &&
+          widget._returnAction != null &&
           (windowIsKey || allowInactive) &&
           trackpad != false &&
           _canNavigateWithPanGesture(allowInactive: allowInactive);
@@ -3581,7 +3620,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   }
 
   void _finishReturnHomeGesture() {
-    final returnHome = widget.onReturnHome;
+    final returnHome = widget._returnAction;
     final allowInactive = _returnHomeAllowsInactive;
     _touchReturnHomePointer = null;
     if (returnHome != null &&
@@ -3660,6 +3699,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 down: down,
                 distance: distance,
                 progress: (distance / _returnHomeThreshold).clamp(0, 1),
+                returnsHome: widget.onReturnHome != null,
               ),
             Transform.translate(
               key: const ValueKey('reader-return-surface'),
@@ -3886,7 +3926,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           _startRawPageTurnCandidate(event);
           if (event.kind == PointerDeviceKind.touch &&
               _usesTouchLayout &&
-              widget.onReturnHome != null &&
+              widget._returnAction != null &&
               _canNavigateWithPanGesture()) {
             _cancelReturnHomeGesture(immediately: true);
             _touchReturnHomePointer = event.pointer;
@@ -5877,6 +5917,13 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
+    final next = widget.onNextVolume;
+    if (widget.continueOnEndTurn &&
+        next != null &&
+        widget.nextVolumeWarning == null) {
+      next();
+      return;
+    }
     _showingVolumeEnd = true;
     try {
       final continueNext = await cnAlert<bool>(
@@ -5903,9 +5950,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       if (continueNext == true && _canChangeVolume) {
         widget.onNextVolume?.call();
       } else if (continueNext == false) {
-        await _closeReader(
-          onClose: widget.onReturnHome ?? widget.onReturnFromVolumeEnd,
-        );
+        await _closeReader(onClose: widget._returnAction);
       }
     } finally {
       _showingVolumeEnd = false;
@@ -5954,8 +5999,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 const Text('当前书库没有后续卷册'),
               if (widget.showVolumeEnd || returnHome != null)
                 TextButton(
-                  onPressed: () =>
-                      _closeReader(onClose: returnHome ?? returnToWork),
+                  onPressed: () => _closeReader(onClose: widget._returnAction),
                   child: Text(
                     returnHome != null
                         ? '返回主页'
@@ -7703,9 +7747,10 @@ class _ReturnHomeIndicator extends StatelessWidget {
     required this.down,
     required this.distance,
     required this.progress,
+    required this.returnsHome,
   });
 
-  final bool down;
+  final bool down, returnsHome;
   final double distance;
   final double progress;
 
@@ -7713,6 +7758,7 @@ class _ReturnHomeIndicator extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = CNPalette.of(context);
     final ready = progress >= 1;
+    final action = returnsHome ? '返回主页' : '关闭阅读器';
     final color = ready ? palette.accent : palette.textPrimary;
     final center = math.min(distance / 2, 58.0);
     final size = math.min(distance * .63, 32.0);
@@ -7739,11 +7785,15 @@ class _ReturnHomeIndicator extends StatelessWidget {
                     ),
                     strokeWidth: math.min(size / 5, 2.5),
                     strokeCap: StrokeCap.round,
-                    semanticsLabel: ready ? '松手返回主页' : '返回主页',
+                    semanticsLabel: ready ? '松手$action' : action,
                   ),
                   ExcludeSemantics(
                     child: Icon(
-                      ready ? CupertinoIcons.check_mark : CupertinoIcons.house,
+                      ready
+                          ? CupertinoIcons.check_mark
+                          : returnsHome
+                          ? CupertinoIcons.house
+                          : CupertinoIcons.chevron_back,
                       color: color,
                       size: size * .52,
                     ),

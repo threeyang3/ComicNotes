@@ -209,6 +209,8 @@ void main() {
         hasLength(10),
       );
 
+      await tester.tap(find.text('全部版本'));
+      await tester.pumpAndSettle();
       await openBatchPicker();
       await tester.tap(find.byKey(const ValueKey('edition-pick-file-1')));
       await tester.pumpAndSettle();

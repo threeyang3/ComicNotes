@@ -4,7 +4,11 @@ enum OfficialComicSite {
     'copy20.com',
     'www.copy4000.com',
   }),
-  baozi('包子漫画', 'www.baozimh.com', {'www.baozimh.com', 'www.twmanga.com'});
+  baozi('包子漫画', 'www.baozimh.com', {
+    'www.baozimh.com',
+    'www.twmanga.com',
+    'www.twbzmg.com',
+  });
 
   const OfficialComicSite(this.title, this.homeHost, this.hosts);
   final String title, homeHost;
@@ -28,6 +32,12 @@ enum OfficialComicSite {
 
   bool isBrowse(Uri? uri) =>
       isHome(uri) || isSearch(uri) || workPage(uri) != null;
+
+  static final _japaneseCategory = RegExp(
+    r'^(?:(?:地[區区]|原[產产]地|分[類类])\s*[:：]\s*|推薦|推荐|熱門|热门)?(?:日漫|日本(?:漫[畫画])?)$',
+  );
+  static bool isJapaneseCategory(String label) =>
+      _japaneseCategory.hasMatch(label.trim());
 
   bool acceptsCover(Uri uri) {
     if (uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.port != 443) {
@@ -56,6 +66,29 @@ enum OfficialComicSite {
       : null;
 
   String get sourceKey => 'website:$name';
+
+  Uri? historyChapter(String comic, String episode, Uri? saved) {
+    final verified = chapter(saved);
+    if (verified != null &&
+        workId(verified) == comic &&
+        verified.pathSegments.where((s) => s.isNotEmpty).last == episode) {
+      return verified;
+    }
+    // Older progress rows predate storage of the full chapter URL.
+    return chapter(
+      Uri(
+        scheme: 'https',
+        host: homeHost,
+        pathSegments: [
+          'comic',
+          if (this == baozi) 'chapter',
+          comic,
+          if (this == copyManga) 'chapter',
+          episode,
+        ],
+      ),
+    );
+  }
 
   String catalogEpisode(String episode) => this == baozi
       ? episode.split('.').first.split('_').take(2).join('_')

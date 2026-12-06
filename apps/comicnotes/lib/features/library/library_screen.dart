@@ -32,6 +32,8 @@ import '../catalogs/online_catalog_service.dart';
 import '../catalogs/online_catalog_screen.dart';
 import '../web_comics/web_comic_screen.dart';
 import '../web_comics/web_comic_store.dart';
+import '../web_comics/web_offline_library.dart';
+import '../web_comics/web_comic_ui.dart' show webComicEntryRoute;
 import '../catalogs/online_catalog_dialogs.dart';
 import '../catalogs/online_catalog_connections_dialog.dart';
 import '../covers/cover_crop.dart';
@@ -54,7 +56,6 @@ import 'series_related_links_bar.dart';
 import 'series_workspace_shell.dart';
 import 'series_chapter_loader.dart';
 import 'series_chapter_panel.dart';
-import 'series_resource_overview.dart';
 import 'series_volume_editions.dart';
 import 'series_cover.dart';
 import 'series_cover_picker.dart';
@@ -595,7 +596,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
   LibrarySort _sort = LibrarySort.recentRead;
   int _listSortRevision = 0;
   SeriesVolumeSort _volumeSort = SeriesVolumeSort.numberAscending;
-  final _seriesEditionFilters = <(SeriesId, String?), SeriesEditionFilter>{};
   final _volumeGroupAnchors =
       <
         (
@@ -1386,9 +1386,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     bool management = false,
   }) async {
     _cancelStartupRestore();
-    if (value == '在线漫画') {
+    if (value == '在线漫画' || value == '在线收藏') {
       AdaptiveLibraryNavigation.maybeOf(context)?.controller.close();
-      await _openWebComics();
+      await _openWebComics(favoritesOnly: value == '在线收藏');
       return;
     }
     if (value == _privateSpaceSection && _filter == _privateSpaceSection) {
@@ -1706,6 +1706,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         wantToRead: _catalog.wantToReadSeriesIds,
                         onToggleWantToRead: (summary) =>
                             _toggleWantToRead(summary.series.id),
+                        selectedReadingScope: _selectedReadingScope,
                         onRead: _openSeriesReading,
                         onOpen: _showSeries,
                       ),
@@ -2265,6 +2266,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
         ],
         series: mediaSectionSeries,
+        selectedReadingScope: _selectedReadingScope,
         wantToRead: media.wantToRead,
         metadataFor: _mediaMetadataFor,
         personalRatingFor: _mediaPersonalRatingFor,
@@ -2565,6 +2567,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         showHeading: touch,
                         pageTools: pageTools,
                         series: visibleMedia,
+                        selectedReadingScope: _selectedReadingScope,
                         layout: phone
                             ? HomeLayout.readingFocus
                             : _appPreferences.value.homeLayout,
@@ -2786,6 +2789,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onOpen: _showSeries,
                                     onEditMetadata: (summary) =>
                                         _editSeriesFromList(summary.series.id),
+                                    selectedReadingScope: _selectedReadingScope,
                                     onRead: _openSeriesReading,
                                   )
                                 : LibrarySeriesGrid(
@@ -2800,6 +2804,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                     onToggleWantToRead: (summary) =>
                                         _toggleWantToRead(summary.series.id),
                                     coverWidth: _coverWidth,
+                                    selectedReadingScope: _selectedReadingScope,
                                     onRead: _openSeriesReading,
                                     series: visibleSeries,
                                     volumeCountMode: volumeCountMode,
@@ -3499,8 +3504,29 @@ class _LibraryScreenState extends State<LibraryScreen> {
         : summarizeSeries(entries).single;
   }
 
+  final _readingScopes =
+      Expando<({SeriesEditionFilter choice, SeriesSummary reading})>();
+
+  SeriesSummary? _selectedReadingScope(SeriesSummary summary) {
+    final scope = (
+      seriesId: summary.series.id.value,
+      media: switch (_filter) {
+        '画集' || '轻小说' => _filter,
+        _ => null,
+      },
+    );
+    final choice = _appPreferences.value.readingEditionFor(scope);
+    if (choice == null) return null;
+    final cached = _readingScopes[summary];
+    if (cached != null && cached.choice == choice) return cached.reading;
+    final reading = resourceReadingScope(summary, choice);
+    _readingScopes[summary] = (choice: choice, reading: reading);
+    return reading;
+  }
+
   Future<void> _openSeriesReading(SeriesSummary summary) {
-    final reading = primarySeriesReadingScope(summary);
+    final reading =
+        _selectedReadingScope(summary) ?? primarySeriesReadingScope(summary);
     return _openEntry(reading.lastRead ?? firstSeriesEntry(reading));
   }
 
@@ -3931,8 +3957,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ? null
         : mediaScope ?? (_storageShelf || _filter == '画集' ? _filter : null);
     final editionScope = (
-      summary.series.id,
-      switch (storageScope) {
+      seriesId: seriesId.value,
+      media: switch (storageScope) {
         '画集' || '轻小说' => storageScope,
         _ => null,
       },
@@ -3961,6 +3987,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final catalog = _catalog;
     final snapshot = SeriesDetailSnapshot(catalog, summary, widget.offline);
     DocumentId? privateVolumeGroupAnchor;
+    SeriesSummary? indexedSummary;
+    late SeriesEditionCatalog editionCatalog;
 
     void removeFromPrivacySpace() {
       if (canPresent()) unawaited(_setSeriesPrivate(seriesId, false));
@@ -3994,21 +4022,48 @@ class _LibraryScreenState extends State<LibraryScreen> {
               storageScope,
             );
             final primaryReading = primarySeriesReadingScope(currentSummary);
-            final editionFilter =
-                _seriesEditionFilters[editionScope] ??
-                const SeriesEditionFilter.all();
+            if (!identical(indexedSummary, currentSummary)) {
+              editionCatalog = SeriesEditionCatalog(
+                currentSummary.documents,
+                lastRead: primaryReading.lastRead?.document.id,
+              );
+              indexedSummary = currentSummary;
+            }
+            final editionFilter = editionCatalog.resolve(
+              _appPreferences.value.seriesResourceEditions[editionScope],
+            );
             final volumeSummary = filterSeriesEdition(
               currentSummary,
               editionFilter,
+              catalog: editionCatalog,
             );
+            final savedReadingEdition = _appPreferences.value.readingEditionFor(
+              editionScope,
+            );
+            final readingFilter = editionCatalog.resolve(savedReadingEdition);
+            final linkedReading = savedReadingEdition == null
+                ? null
+                : readingFilter == editionFilter
+                ? volumeSummary
+                : filterSeriesEdition(
+                    currentSummary,
+                    readingFilter,
+                    catalog: editionCatalog,
+                  );
+            final resume = linkedReading == null
+                ? primaryReading.lastRead
+                : primarySeriesReadingScope(linkedReading).lastRead;
             final filteredPublications = volumeSummary.documents
                 .map((entry) => entry.publication.id)
                 .toSet();
+            final visibleFileIds = {
+              for (final entry in volumeSummary.documents) entry.document.id,
+            };
             final hiddenVersionPublications = <PublicationId>{
               if (!editionFilter.isAll)
                 for (final entry in fullSummary.documents)
                   if (filteredPublications.contains(entry.publication.id) &&
-                      !editionFilter.matches(entry))
+                      !visibleFileIds.contains(entry.document.id))
                     entry.publication.id,
             };
             String? sharedScopeNotice(
@@ -4087,7 +4142,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               final cancellable = preparations?.openRawCancellable;
               final selected = await showSeriesChapters(
                 context,
-                summary: readingScope ?? currentSummary,
+                summary:
+                    readingScope ??
+                    (editionFilter.isExact ? volumeSummary : currentSummary),
                 initialEditionScope: readingScope ?? volumeSummary,
                 initialVolume: entry,
                 loader: SeriesChapterLoader(
@@ -4308,18 +4365,41 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   _volumeGroupAnchors[groupKey] = anchor;
                 }
               }),
+              editionCatalog: editionCatalog,
+              linkedReading: linkedReading == null
+                  ? null
+                  : (
+                      summary: linkedReading,
+                      group: readingFilter.isAll
+                          ? editionCatalog.groups.singleOrNull ?? readingFilter
+                          : readingFilter,
+                      fallback: savedReadingEdition != readingFilter,
+                    ),
+              onResetReadingEdition: () =>
+                  _appPreferences.resetResourceReadingEdition(editionScope),
               editionFilter: editionFilter,
               hiddenVersionPublications: hiddenVersionPublications,
-              onEditionFilterChanged: (filter) =>
-                  refresh(() => _seriesEditionFilters[editionScope] = filter),
+              onEditionFilterChanged: (filter) {
+                try {
+                  _appPreferences.setSeriesResourceEdition(
+                    editionScope,
+                    filter,
+                  );
+                } on FileSystemException {
+                  cnShowNotice(
+                    context,
+                    const CNNotice(
+                      title: '版本选择未能保存，请检查本机存储权限后重试。',
+                      kind: CNNoticeKind.error,
+                    ),
+                    replaceCurrent: true,
+                  );
+                }
+              },
               summary: currentSummary,
-              seriesDocumentCount: fullSummary.documentCount,
+              seriesDocuments: fullSummary.documents,
               filteredDocuments: volumeSummary.documents,
               fileAvailability: _fileAvailability,
-              resourceOverview: SeriesResourceOverview(
-                fullSummary.documents,
-                availableLocalDocuments: storage.availableLocal,
-              ),
               onEdit: () async {
                 final current = _catalog.findSeries(summary.series.id);
                 if (current == null) return;
@@ -4513,9 +4593,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       entries,
                     ),
               onOpen: open,
-              onContinue: primaryReading.lastRead == null
-                  ? null
-                  : () => open(primaryReading.lastRead!),
+              onContinue: resume == null ? null : () => open(resume),
               shelves: shelves,
               seriesShelves: seriesShelves,
               onToggleShelf: (shelfId) {
@@ -5513,25 +5591,40 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return false;
   }
 
-  Future<void> _openWebComics() async {
+  Future<void> _openWebComics({bool favoritesOnly = false}) async {
     final directory = widget.documentsDirectory;
-    final store = WebComicStore(
+    late final WebComicStore store;
+    store = WebComicStore(
       directory == null
           ? null
           : p.join(p.dirname(directory), 'web-comics.sqlite'),
+      pageCache: widget.localStorage?.webComicPages,
       importDownload: directory == null
           ? null
-          : (path, token) async {
-              await _localImporter(
+          : (path, token, parts) async {
+              final imported = await _localImporter(
                 temporarySources: true,
                 freshDownload: true,
               ).importFile(path, cancellation: token);
+              final document = imported.entry.document;
+              store.archives.record(
+                document.id.value,
+                document.fingerprint!,
+                parts,
+              );
               _refreshStorage();
             },
     );
     try {
-      final route = MaterialPageRoute<void>(
-        builder: (_) => WebComicScreen(
+      final route = webComicEntryRoute<void>(
+        (_) => WebComicScreen(
+          favoritesOnly: favoritesOnly,
+          offline: WebOfflineLibrary(
+            store,
+            _catalog,
+            _publicSeries,
+            (entry, page) => _openEntry(entry, targetPageIndex: page),
+          ),
           store: store,
           preferences: _readerPreferences,
           appPreferences: _appPreferences.value,

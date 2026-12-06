@@ -553,7 +553,7 @@ void main() {
               'expanded-${dark ? 'dark' : 'light'}-${narrow ? 'narrow' : 'wide'}',
             );
           }
-          await tester.tap(resourceToggle);
+          await tester.tap(find.text('关闭'));
           await tester.pumpAndSettle();
           await tester.scrollUntilVisible(
             find.byKey(const ValueKey(DocumentId('d3'))),
@@ -728,6 +728,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('选择卷册范围'), findsNothing);
       Finder row(String id) => find.byKey(ValueKey(DocumentId(id)));
+      await tester.tap(find.text('全部版本'));
+      await tester.pumpAndSettle();
       List<String> order() =>
           books.map((book) => book.id).toList()..sort((a, b) {
             final first = tester.getTopLeft(row(a));
@@ -1384,7 +1386,10 @@ void main() {
     await openSeries();
     expect(wiki.requests, [link]);
     expectCompactReference(hasCount: true);
-    await tester.tap(find.byTooltip('资源详情'));
+    await tester.tap(find.text('查看文件'));
+    await tester.pumpAndSettle();
+    expect(find.text('文件清单'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();
     expect(wiki.requests, [link]);
     expectCompactReference(hasCount: true);

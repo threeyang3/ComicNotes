@@ -2,7 +2,7 @@
 class ComicEssay extends ComicSource {
   name = 'コミックエッセイ劇場';
   key = 'kadokawa_comic_essay';
-  version = '1.0.0';
+  version = '1.1.0';
   origin = 'https://www.comic-essay.com';
 
   async document(path) {
@@ -27,7 +27,12 @@ class ComicEssay extends ComicSource {
         const img = link.querySelector('img')?.attributes;
         const title = (link.querySelector('.search-list__title')?.text ?? img?.alt ?? '').trim();
         const subtitle = link.querySelector('.search-list__author, .thum-list__body--title')?.text.trim();
-        if (title) comics.push({id, title, subtitle, cover: this.archiveImage(img?.src)});
+        if (title) {
+          const status = link.querySelector('.thum-list__label--title')?.text.trim();
+          const date = link.querySelector('.thum-list__body--head__date')?.text.trim();
+          comics.push({id, title, subtitle, catalogNote: [status, date].filter(Boolean).join(' · '),
+            cover: this.archiveImage(img?.src)});
+        }
       }
       return {comics, maxPage: doc.querySelector('.pager-btn__item._next a[href]') ? page + 1 : page};
     }

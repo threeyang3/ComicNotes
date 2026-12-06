@@ -33,12 +33,14 @@ class _ChapterList extends StatefulWidget {
     required this.store,
     required this.title,
     this.resume,
+    this.cover,
   });
   final VeneraSession session;
   final ReaderPreferencesStore preferences;
   final AppPreferences appPreferences;
   final WebComicStore store;
   final String comic, title;
+  final Uri? cover;
   final _SourceChapter? resume;
   @override
   State<_ChapterList> createState() => _ChapterListState();
@@ -47,6 +49,12 @@ class _ChapterList extends StatefulWidget {
 class _ChapterListState extends State<_ChapterList> {
   List<_SourceChapter>? _chapters;
   String _description = '';
+  String? _originalLanguage;
+  bool get _rightToLeft => webComicReadsRightToLeft(
+    widget.session.metadata['key'] as String,
+    widget.title,
+    originalLanguage: _originalLanguage,
+  );
   late _SourceChapter? _pendingResume = widget.resume;
   Map? _lastRead;
   bool _busy = false;
@@ -72,6 +80,7 @@ class _ChapterListState extends State<_ChapterList> {
             .map(_SourceChapter.fromMap)
             .toList();
         _description = result['description'] as String? ?? '';
+        _originalLanguage = result['originalLanguage'] as String?;
       });
     } catch (e) {
       if (mounted) setState(() => _error = webComicError(e));
@@ -98,10 +107,10 @@ class _ChapterListState extends State<_ChapterList> {
     });
   }
 
-  Future<_SourceChapter?> _read(
+  Future<WebReaderChapter<_SourceChapter>> _prepareChapter(
     _SourceChapter chapter,
     List<_SourceChapter> group,
-    ReaderFullscreenSession fullscreen,
+    CancellationToken token,
   ) async {
     final index = group.indexOf(chapter);
     final previous = index > 0 ? group[index - 1] : null;
@@ -112,21 +121,14 @@ class _ChapterListState extends State<_ChapterList> {
       widget.session,
       widget.comic,
       chapter.id,
+      token: token,
+      rightToLeft: _rightToLeft,
+      pageCache: widget.store.pageCache,
     );
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
-      doc.close();
-      return null;
-    }
-    return openWebComicReader<_SourceChapter>(
-      context,
+    return WebReaderChapter<_SourceChapter>(
       document: doc,
-      source: widget.session.metadata['key'],
       title: widget.title,
       label: chapter.readerLabel,
-      store: widget.store,
-      preferences: widget.preferences,
-      appPreferences: widget.appPreferences,
-      fullscreen: fullscreen,
       chapters: index < 0
           ? null
           : (
@@ -152,12 +154,25 @@ class _ChapterListState extends State<_ChapterList> {
       final group =
           _chapters?.where((row) => row.group == chapter.group).toList() ??
           const <_SourceChapter>[];
-      _SourceChapter? current = chapter;
-      while (current != null &&
-          mounted &&
-          ModalRoute.of(context)?.isCurrent == true) {
-        current = await _read(current, group, fullscreen);
+      final first = await _prepareChapter(
+        chapter,
+        group,
+        CancellationController().token,
+      );
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) {
+        first.document.close();
+        return;
       }
+      await openWebComicReader<_SourceChapter>(
+        context,
+        first: first,
+        load: (target, token) => _prepareChapter(target, group, token),
+        source: widget.session.metadata['key'],
+        store: widget.store,
+        preferences: widget.preferences,
+        appPreferences: widget.appPreferences,
+        fullscreen: fullscreen,
+      );
     } catch (e) {
       if (mounted) setState(() => _error = webComicError(e));
     } finally {
@@ -183,6 +198,8 @@ class _ChapterListState extends State<_ChapterList> {
       widget.comic,
       chapter.id,
       token: token,
+      rightToLeft: _rightToLeft,
+      pageCache: widget.store.pageCache,
     ),
   );
 
@@ -193,10 +210,10 @@ class _ChapterListState extends State<_ChapterList> {
     final resume = last == null
         ? null
         : chapters.where((r) => (r.id ?? '') == last['episode']).firstOrNull;
-    final headerCount =
-        (_description.isEmpty ? 0 : 1) + (resume == null ? 0 : 1);
+
     return Scaffold(
-      appBar: webComicBar(context, widget.title, [
+      backgroundColor: CNPalette.of(context).canvas,
+      appBar: webComicBar(context, widget.session.metadata['name'], [
         if (widget.store.importDownload != null && chapters.isNotEmpty)
           IconButton(
             tooltip: '下载章节或整卷',
@@ -205,7 +222,6 @@ class _ChapterListState extends State<_ChapterList> {
           ),
       ]),
       body: SafeArea(
-        minimum: const EdgeInsets.fromLTRB(20, 8, 20, 12),
         child: Column(
           children: [
             if (_busy)
@@ -242,58 +258,31 @@ class _ChapterListState extends State<_ChapterList> {
                 ),
             if (!_busy && _chapters != null && chapters.isEmpty)
               const Expanded(child: CNEmptyState(title: '网站暂未提供可读章节'))
-            else
+            else if (chapters.isNotEmpty)
               Expanded(
-                child: ListView.separated(
-                  separatorBuilder: (_, _) => const Divider(height: 1),
-                  itemCount: chapters.length + headerCount,
-                  itemBuilder: (_, i) {
-                    if (i == 0 && resume != null) {
-                      return ListTile(
-                        leading: const Icon(CupertinoIcons.play_fill),
-                        title: const Text('继续阅读'),
-                        subtitle: Text(
-                          "${resume.title} · 第 ${last!['page'] + 1} 页",
-                        ),
-                        onTap: _busy ? null : () => _open(resume),
-                      );
-                    }
-                    if (i < headerCount) {
-                      return Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 12,
-                        ),
-                        child: Text(
-                          _description,
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }
-                    final chapter = chapters[i - headerCount];
-                    final subtitle = chapter.subtitle;
-                    return ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 4,
-                        vertical: 8,
-                      ),
-                      title: Text(
-                        chapter.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: subtitle.isEmpty
-                          ? null
-                          : Text(
-                              subtitle,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                      trailing: const Icon(CupertinoIcons.book, size: 18),
-                      onTap: _busy ? null : () => _open(chapter),
-                    );
-                  },
+                child: WebWorkDirectory<_SourceChapter>(
+                  title: widget.title,
+                  cover: widget.cover,
+                  description: _description,
+                  favoriteAction: WebFavoriteButton(
+                    store: widget.store.favorites,
+                    work: WebFavorite(
+                      source: widget.session.metadata['key'],
+                      sourceName: widget.session.metadata['name'],
+                      comic: widget.comic,
+                      title: widget.title,
+                      cover: widget.cover,
+                    ),
+                  ),
+                  chapters: chapters,
+                  chapterTitle: (chapter) => chapter.title,
+                  chapterSubtitle: (chapter) => chapter.subtitle,
+                  current: resume,
+                  progress: resume == null
+                      ? null
+                      : "${resume.title} · 第 ${last!['page'] + 1} 页",
+                  onOpen: _busy ? null : _open,
+                  onRead: _busy ? null : () => _open(resume ?? chapters.first),
                 ),
               ),
           ],

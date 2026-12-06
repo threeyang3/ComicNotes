@@ -242,7 +242,11 @@ Future<void> showWebDownload(
   if (saved == true && context.mounted) {
     cnShowNotice(
       context,
-      CNNotice(title: '已下载到本机书库 · $title', kind: CNNoticeKind.success),
+      CNNotice(
+        title: '已下载到本机书库 · $title',
+        detail: '在「漫画」中按作品名《$series》查找。',
+        kind: CNNoticeKind.success,
+      ),
     );
   }
 }

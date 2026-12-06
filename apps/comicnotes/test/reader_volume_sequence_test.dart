@@ -1,3 +1,4 @@
+import 'package:comicnotes/features/library/series_edition_filter.dart';
 import 'package:comicnotes/features/reader/reader_volume_sequence.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
@@ -155,6 +156,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'an explicit resource edition cannot cross layouts or reuse a remembered other edition',
+    () {
+      const labels = '集英社 · 日版 · 彩版 · 双页';
+      final filter = SeriesEditionFilter.exact(labels.split(' · '));
+      final current = _entry('color-1', number: 1, edition: labels);
+      final color = _entry('color-2', number: 2, edition: '双页 · 集英社 · 日版 · 彩版');
+      final single = _entry('single', number: 2, edition: '集英社 · 日版 · 彩版 · 单页');
+      final secondCopy = _entry('another-color', number: 2, edition: labels);
+      LibraryEntry? preferred(List<LibraryEntry> next, DocumentId remembered) =>
+          ReaderVolumeSequence([current, ...next], current).next!.preferred(
+            current,
+            selectedEdition: filter,
+            remembered: remembered,
+          );
+      expect(preferred([color, single], single.document.id), color);
+      expect(preferred([single], single.document.id), isNull);
+      expect(preferred([color, secondCopy], single.document.id), isNull);
+      expect(
+        preferred([color, secondCopy], secondCopy.document.id),
+        secondCopy,
+      );
+    },
+  );
+
+  test('conflicting legacy title numbers do not acquire a position', () {
+    final current = _entry('start', number: 1);
+    final other = _entry(
+      'conflict',
+      title: '漫画 第002卷 故事',
+      fileTitle: '漫画 第003卷 故事',
+    );
+    final differentSeries = _entry('different', title: '其他漫画 第002卷 故事');
+    for (final item in [other, differentSeries]) {
+      final seq = ReaderVolumeSequence([current, item], current);
+      expect(seq.next, isNull);
+      expect(seq.unordered.single.candidates, [item]);
+    }
+  });
 
   test('explicit order overrides numbers and includes positioned specials', () {
     final laterNumber = _entry('two', number: 2, order: 10);

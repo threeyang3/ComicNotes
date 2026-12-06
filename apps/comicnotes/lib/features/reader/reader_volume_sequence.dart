@@ -1,7 +1,9 @@
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 
-import '../library/edition_tags.dart' show editionIdentityLabel;
+import '../library/edition_tags.dart'
+    show editionIdentityLabel, editionLabelsForEntry;
+import '../library/series_edition_filter.dart';
 import '../library/import_title.dart' show ImportTitle;
 import '../library/publication_names.dart' show publicationFullName;
 import '../library/publication_section.dart';
@@ -25,10 +27,17 @@ class ReaderVolumeSequence {
       byVolume.putIfAbsent(_volumeKey(entry), () => []).add(entry);
     }
     final currentKey = _volumeKey(current);
-    final currentGroup = _VolumeGroup(byVolume.remove(currentKey)!);
+    final currentGroup = _VolumeGroup(
+      byVolume.remove(currentKey)!,
+      currentKey.$1,
+    );
     final groups = [
-      for (final entries in byVolume.values)
-        _VolumeGroup(entries, excludingDocument: current.document.id),
+      for (final group in byVolume.entries)
+        _VolumeGroup(
+          group.value,
+          group.key.$1,
+          excludingDocument: current.document.id,
+        ),
     ].where((group) => group.candidates.isNotEmpty).toList();
     final volumes = [currentGroup, ...groups]..sort(_compareGroups);
     final targets = List<ReaderVolumeTarget>.unmodifiable(
@@ -124,16 +133,39 @@ bool _sharesReadingSequence(LibraryEntry current, LibraryEntry entry) {
 }
 
 class ReaderVolumeTarget {
-  const ReaderVolumeTarget._(this.publication, this.candidates, this.gap);
+  const ReaderVolumeTarget._(
+    this.publication,
+    this.candidates,
+    this.gap,
+    this.isNumbered,
+  );
 
   final Publication publication;
   final List<LibraryEntry> candidates;
   final ({int first, int last})? gap;
 
   String get title => _volumeTitle(publication);
-  bool get isNumbered => confirmedVolumeNumber(publication) != null;
+  final bool isNumbered;
 
-  LibraryEntry? preferred(LibraryEntry current, {DocumentId? remembered}) {
+  LibraryEntry? preferred(
+    LibraryEntry current, {
+    DocumentId? remembered,
+    SeriesEditionFilter? selectedEdition,
+  }) {
+    if (selectedEdition != null &&
+        selectedEdition.selectsEdition &&
+        selectedEdition.matchesLabels(editionLabelsForEntry(current))) {
+      final matching = candidates
+          .where(
+            (entry) =>
+                selectedEdition.matchesLabels(editionLabelsForEntry(entry)),
+          )
+          .toList(growable: false);
+      return matching
+              .where((entry) => entry.document.id == remembered)
+              .firstOrNull ??
+          matching.singleOrNull;
+    }
     final chosen = candidates
         .where((candidate) => candidate.document.id == remembered)
         .firstOrNull;
@@ -196,33 +228,55 @@ String _volumeTitle(Publication publication) {
 }
 
 (int?, PublicationId?) _volumeKey(LibraryEntry entry) {
-  final number = confirmedVolumeNumber(entry.publication);
-  return (number, number == null ? entry.publication.id : null);
+  final publication = entry.publication;
+  int? number = confirmedVolumeNumber(publication);
+  if (number == null &&
+      publication.type == PublicationType.volume &&
+      !publication.hasDisplayTitle) {
+    // Older imports may only carry the volume in their work-qualified title.
+    // Bare numeric suffixes and conflicting file titles remain unordered.
+    final titleNumber = ImportTitle.explicitSeriesVolume(
+      publication.title,
+      entry.series.title,
+    );
+    final file = entry.document.title;
+    if (titleNumber != null &&
+        (file == null ||
+            file == publication.title ||
+            ImportTitle.explicitSeriesVolume(file, entry.series.title) ==
+                titleNumber)) {
+      number = titleNumber;
+    }
+  }
+  return (number, number == null ? publication.id : null);
 }
 
 class _VolumeGroup {
-  _VolumeGroup(List<LibraryEntry> entries, {DocumentId? excludingDocument})
-    : publication =
-          (entries.map((entry) => entry.publication).toList()
-                ..sort((a, b) => a.id.value.compareTo(b.id.value)))
-              .first,
-      candidates = List.unmodifiable(
-        <DocumentId, LibraryEntry>{
-            for (final entry in entries)
-              if (entry.document.id != excludingDocument)
-                entry.document.id: entry,
-          }.values.toList()
-          ..sort((a, b) => a.document.id.value.compareTo(b.document.id.value)),
-      ),
-      position = _readingPosition(entries);
+  _VolumeGroup(
+    List<LibraryEntry> entries,
+    this.number, {
+    DocumentId? excludingDocument,
+  }) : publication =
+           (entries.map((entry) => entry.publication).toList()
+                 ..sort((a, b) => a.id.value.compareTo(b.id.value)))
+               .first,
+       candidates = List.unmodifiable(
+         <DocumentId, LibraryEntry>{
+             for (final entry in entries)
+               if (entry.document.id != excludingDocument)
+                 entry.document.id: entry,
+           }.values.toList()
+           ..sort((a, b) => a.document.id.value.compareTo(b.document.id.value)),
+       ),
+       position = _readingPosition(entries, number);
 
   final Publication publication;
   final List<LibraryEntry> candidates;
   final int? position;
-  int? get number => confirmedVolumeNumber(publication);
+  final int? number;
 
   ReaderVolumeTarget target({({int first, int last})? gap}) =>
-      ReaderVolumeTarget._(publication, candidates, gap);
+      ReaderVolumeTarget._(publication, candidates, gap, number != null);
 }
 
 int _compareGroups(_VolumeGroup a, _VolumeGroup b) {
@@ -241,8 +295,7 @@ int _compareGroups(_VolumeGroup a, _VolumeGroup b) {
       : a.publication.id.value.compareTo(b.publication.id.value);
 }
 
-int? _readingPosition(List<LibraryEntry> entries) {
-  final number = confirmedVolumeNumber(entries.first.publication);
+int? _readingPosition(List<LibraryEntry> entries, int? number) {
   final explicit = {
     for (final entry in entries)
       if (entry.publication.sortOrder != 0 &&

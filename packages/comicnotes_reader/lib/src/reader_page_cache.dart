@@ -34,6 +34,7 @@ class ReaderPageCache {
     this.maxBytes = 32 * 1024 * 1024,
     this.maxPages = 12,
     this.maxConcurrentReads = 3,
+    this.overlapAdjacentPage = false,
     this.ahead = 6,
     this.behind = 2,
     this.onEvicted,
@@ -50,6 +51,9 @@ class ReaderPageCache {
   final int maxBytes;
   final int maxPages;
   final int maxConcurrentReads;
+
+  /// For sources where each page is an independent transfer.
+  final bool overlapAdjacentPage;
   final int ahead;
   final int behind;
   final void Function(Uint8List)? onEvicted;
@@ -288,13 +292,23 @@ class ReaderPageCache {
       for (var distance = 1; distance <= behind; distance++)
         backwards ? last + distance : first - distance,
     ].where((page) => page >= 0 && page < pageCount).toList();
-    // Keep a running speculative read when the new position would queue it
-    // again, even while pausing new reads. Memory trimming clears its interest.
+    // A single back-turn can push the next image just outside the reversed
+    // queue. Let that nearby transfer finish if a foreground slot is available.
+    // Only the new direction determines which unstarted reads get queued.
     final activeReadAhead = _speculation;
-    if (activeReadAhead != null &&
-        activeReadAhead.speculative &&
-        candidates.contains(activeReadAhead.page)) {
-      activeReadAhead.generation = generation;
+    if (activeReadAhead != null && activeReadAhead.speculative) {
+      final page = activeReadAhead.page;
+      // With overlapping page transfers, the next neighbor can already have
+      // finished. A short reversal can leave one more transfer in flight.
+      final keepDistance = overlapAdjacentPage ? ahead + 1 : 2;
+      final nearby =
+          maxConcurrentReads > 1 &&
+          ahead >= 2 &&
+          page >= first - keepDistance &&
+          page <= last + keepDistance;
+      if (nearby || candidates.contains(page)) {
+        activeReadAhead.generation = generation;
+      }
     }
     // Focus is replaceable interest, not an explicit persistent get(). Acquire
     // the new group first so a shared page keeps its queued/in-flight read.
@@ -309,6 +323,21 @@ class ReaderPageCache {
         activeReadAhead.generation != generation) {
       activeReadAhead.speculative = false;
       _dropUnused(activeReadAhead);
+    }
+    // The reader has caught up with the transfer. Give its ownership to the
+    // visible group and use a spare slot for just the next page in this turn's
+    // direction. The full queue still waits for the group to succeed.
+    if (overlapAdjacentPage &&
+        maxConcurrentReads > 1 &&
+        ahead > 0 &&
+        activeReadAhead != null &&
+        activeReadAhead.speculative &&
+        visible.contains(activeReadAhead.page)) {
+      activeReadAhead.speculative = false;
+      _speculation = null;
+      final next = backwards ? first - 1 : last + 1;
+      if (next >= 0 && next < pageCount) _queue = [next];
+      _pump();
     }
     unawaited(() async {
       try {
