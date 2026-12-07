@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="重排、字体、精确位置、文字书签、脚注与插图。"><title>文字 EPUB 阅读 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html" aria-current="page">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="epub-文字阅读与重排">EPUB 文字阅读与重排</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#打开与调整正文">打开与调整正文</a></li><li><a href="#位置进度与书签">位置、进度与书签</a></li><li><a href="#图文轻小说字体与弹注">图文轻小说、字体与弹注</a></li><li><a href="#日语正文翻译与词句学习">日语正文翻译与词句学习</a></li><li><a href="#本地网盘与体积">本地、网盘与体积</a></li><li><a href="#当前边界">当前边界</a></li><li><a href="#实现入口">实现入口</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="data-and-sync.html">数据与同步</a></p>
+<p>可重排文字 EPUB 自 macOS Beta 8 和 iPad Beta 3 起提供。文字书籍使用独立的阅读界面，图片漫画 EPUB 使用漫画阅读器。 <a href="https://github.com/threeyang3/ComicNotes/releases">私有 GitHub Releases</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/epub-reflow-20261118.md">文字 EPUB 验收记录</a></p>
+<h2 id="打开与调整正文">打开与调整正文</h2>
+<p>通过现有「导入本地文件」或已授权网盘导入 EPUB。程序根据阅读顺序中的内容判断是图片漫画还是文字书；正文含文字与插图的可重排 EPUB 进入文字阅读器。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>控件</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目录</td>
+<td>读取 EPUB 3 的导航目录或 EPUB 2 的 NCX；保留同章内的锚点跳转</td>
+</tr>
+<tr>
+<td>阅读外观</td>
+<td>分页／滚动、字号、字体、行距、页边距、纸色／浅色／深色</td>
+</tr>
+<tr>
+<td>字体</td>
+<td>系统、宋体、无衬线或出版方字体；字体来自系统或书内资源</td>
+</tr>
+<tr>
+<td>前后翻页</td>
+<td>按书籍阅读顺序移动；到卷尾后可使用已有的换卷入口</td>
+</tr>
+<tr>
+<td>书签</td>
+<td>保存当前文字位置，支持跳回、重命名和删除</td>
+</tr>
+<tr>
+<td>选中正文</td>
+<td>使用系统 WebKit 的文本选择与复制能力</td>
+</tr>
+<tr>
+<td>书内弹注</td>
+<td>点击标准 noteref 或兼容的多看注脚，弹出本书中的注释；关闭后保持原阅读位置</td>
+</tr>
+<tr>
+<td>插图</td>
+<td>按可视区域适配纵图／横图；点击独立插图可放大查看，关闭后返回原处</td>
+</tr>
+<tr>
+<td>文字笔记</td>
+<td>启用<a href="light-novel-module.html">轻小说模块</a>后，选中正文保存摘录、评论和标签，并在原文高亮</td>
+</tr>
+<tr>
+<td>日语阅读辅助</td>
+<td>在「文字与排版」底部按需开启，选中文字后翻译、查询词句或收藏到共用生词本</td>
+</tr>
+</tbody></table>
+</div>
+<p>正文会随窗口和文字设置重新排版。分页模式的底部页码是<strong>本节在当前布局下的页数</strong>，不是全书固定页码。滚动模式按当前正文节滚动，跨节仍可使用前后按钮或目录。</p>
+<h2 id="位置进度与书签">位置、进度与书签</h2>
+<p>阅读位置优先保存 EPUB CFI，即正文中的结构与文字位置；同时保存章节资源路径作为恢复失败时的后备。调整字号、行距、页边距或阅读方式时，先记录文字位置，再恢复到重排后的相应位置。文件版本发生变化时，不把旧版本的位置强行套在新内容上。</p>
+<p>书库将文字 EPUB 的内容单位显示为「节」。这是 EPUB 阅读顺序中的正文资源数量，可能包含封面、附录或非连续阅读的资源，和目录标题数量、屏幕页数均不等同。书库百分比按节粗略估算，不会为了全书页数预先排版整本书。进入最后一节不算读完，只有引擎报告已到书尾才自动标记完成。单节书籍在读完前也可以继续阅读。</p>
+<p>查阅模式不覆盖日常续读位置；选择「继续阅读」后才开始记录新的位置。普通退出和应用进入后台时保存最近的位置。加载失败可在阅读界面重试。</p>
+<p>文字位置、排版设置和文字书签保存在本机资料库中，纳入完整资料库备份。升级时会接续原阅读偏好中的 EPUB 资料。翻页更新单册的正文位置，离开前会等待最后一次保存。启用完整 iCloud Drive／坚果云同步后，可交换精确 CFI、文字书签和轻小说文字笔记，排版设置仍各设备独立。文字阅读资料使用独立的版本化同步文件。书库中的节索引不能代替精确 CFI。它们仍不属于独立漫画图片笔记备份。</p>
+<p>书签和文字笔记发生并发修改时，各版本会保留在同步设置的「检查 EPUB 书签与文字笔记冲突…」中；删除与旧清单重放也按版本处理。原书暂不可读或文件版本不符时不会跳到同名文件。<a href="data-and-sync.html#%E6%96%87%E5%AD%97-epub-%E4%B8%8E%E8%BD%BB%E5%B0%8F%E8%AF%B4%E7%AC%94%E8%AE%B0">范围、兼容和失败处理</a> · <a href="project-status.html">当前集成状态</a></p>
+<h2 id="图文轻小说字体与弹注">图文轻小说、字体与弹注</h2>
+<p>资源接口识别 JPEG、PNG、GIF、WebP 及允许的 SVG。WebP 由系统 WebKit 解码；真实 WebP 合成样本已验证资源传递，具体设备上的显示仍需原生构建验收。已上传的轻小说样本包含 JPEG／PNG，没有 WebP，不能用它证明 WebP 的设备解码结果。</p>
+<p>兼容 <code>application/x-font-ttf</code>、<code>application/x-font-truetype</code> 等常见字体 MIME 别名，并向 WebKit 提供规范的字体类型。正文换字体作用于继承字体，保留标题、彩插文字等元素明确声明的书内字体；选择「出版方字体」可恢复正文原始字体声明。</p>
+<p>弹注支持 EPUB 的 <code>epub:type=&quot;noteref&quot;</code>／<code>footnote</code>、<code>doc-noteref</code>／<code>doc-footnote</code> 语义及多看常见结构，包含同章与跨 XHTML 的注释。样本中的重复注释 ID 会优先解析为注释容器，避免误选同名无关元素。注释资源仍受本书 manifest、会话来源和内容清理规则限制；弹层不导航章节、不写阅读进度。</p>
+<p>弹注和插图弹层可用关闭按钮、遮罩或 Escape 退出。插图页面在分页时限制可视高度、保留比例；正文中的小型注释图标不会被当成整页插图放大。复杂 CSS 与真实分栏效果仍以 Mac／iPad 验收为准。</p>
+<h2 id="日语正文翻译与词句学习">日语正文翻译与词句学习</h2>
+<p>打开「文字与排版」，在底部开启「日语阅读辅助」，关闭面板后选择正文，点击「翻译 / 查词」或「加入生词本」。辅助开关只属于本次打开的书籍，默认关闭；开启、选字和打开查询窗口都不会自动请求翻译。</p>
+<p>EPUB 直接使用可选正文，不经过图片 OCR。普通翻译、DeepL 翻译和 AI 翻译复用漫画模块已有的服务、模型、提示词和 Keychain 密钥。当前默认服务的按钮优先显示，也可以明确选择其他服务执行单次翻译。AI 讲解提供读音、辞书形、词性、语法、语境和例句。现有设置和自定义提示词继续生效；在另一卷中修改设置后，下一次查询会读取最新配置。</p>
+<p>基础翻译与共用生词本不依赖轻小说模块。开启轻小说模块后，查询结果还可通过「存为文字笔记」带入编辑器，查看和修改译文、讲解、标签后保存。取消保存保留查询结果；关闭未保存的查询不会自动收藏。</p>
+<p>选区中的 ruby 注音保持原书显示，提交学习的纯文本去掉 <code>rt</code>／<code>rp</code> 注音重复内容；CFI 仍来自原始 DOM 范围。生词保存文件指纹、章节、原始选文和 CFI。从阅读器、轻小说工作区或笔记管理的生词本点击「回到 EPUB 原文」，以独立查阅界面定位；返回后继续原来的阅读位置。文件不存在或版本变化时保留词句与笔记，不改跳到同名书或另一译本。</p>
+<p>单次正文翻译最多 8,192 个 UTF-16 单元，AI 词句讲解最多 1,000，生词条目最多 2,000；长段落可翻译并保存文字笔记，或在查询框中缩小为一个词句。超限会明确提示，不截断所选正文。完整行为、数据边界见<a href="japanese-translation.html#epub-%E8%BD%BB%E5%B0%8F%E8%AF%B4%E6%97%A5%E8%AF%AD%E9%98%85%E8%AF%BB%E8%BE%85%E5%8A%A9">日语阅读辅助</a>。</p>
+<h2 id="本地网盘与体积">本地、网盘与体积</h2>
+<p>正文显示复用苹果系统的 WKWebView，排版脚本为随应用打包的 EPUB.js 0.3.93。没有打包 Chromium、额外中文字体或第二套 ZIP 解压库，也不从 CDN 下载阅读脚本。</p>
+<p>书籍仍由漫笺现有随机访问数据源、ZIP 索引与缓存读取，按需提供章节、样式、图片和字体。文字文件首次识别时会读取前面的正文资源，直到遇到文字内容；不会为生成全书页码遍历正文。图片漫画的既有页面标识、指纹和批注路径保持兼容。</p>
+<p>网盘阅读需要来源支持已有的分段读取能力。读过部分内容不表示整本已离线；需要断网阅读时，使用现有整册下载。书内资源的请求有并发、大小和缓存上限，退出阅读器后会关闭视图并等待在途资源读取结束，再释放来源。</p>
+<p>EPUB.js 主脚本的未压缩文件大小约 224 KB；这不是安装包增量的测量值。最终安装包变化需在同一设备架构、同一构建模式下比较加入功能前后的 Release 产物。</p>
+<h2 id="当前边界">当前边界</h2>
+<ul>
+<li>支持 EPUB 2／3 的可重排 XHTML 正文、书内 CSS、图片和支持的字体资源；支持标准 IDPF 字体混淆。</li>
+<li>固定版式的文字／复杂混排 EPUB 会给出明确提示，不自动转换为重排。纯图片漫画继续由图片阅读器处理。</li>
+<li>不支持 DRM、书内脚本、交互表单、远程嵌入资源、音视频和任意网页跳转。书内脚注／链接限于本书允许的资源。</li>
+<li>本阶段不含全文索引、朗读、整章／整书自动翻译和双语排版。所选正文的日语翻译与词句学习由共用阅读辅助提供，文字高亮与批注由可选轻小说模块提供。复杂竖排、公式和特殊 CSS 需要具体样书验收，不能视为完整排版兼容承诺。</li>
+<li>「整理章节与资料」仍可修改书目资料；按漫画固定页码重写目录、页面 OCR、漫画外挂资料的前两页图片核验和漫画 Kindle 图片转换不应用于文字书。</li>
+</ul>
+<h2 id="实现入口">实现入口</h2>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_documents/lib/src/epub_text_document.dart">文档类型与按需资源</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/reader/epub_reader_screen.dart">Flutter 文字阅读界面</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/reader/epub_reader_state.dart">位置、设置和书签</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/light_novel">轻小说模块与文字笔记</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/reader/epub_reader_study.dart">EPUB 日语阅读辅助</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/darwin/Classes/ComicNotesEpubView.swift">WKWebView 桥接</a></li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/assets/epub">排版脚本与第三方许可</a></li>
+</ul>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

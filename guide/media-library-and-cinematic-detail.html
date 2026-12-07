@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="完整封面、四页作品工作区、背景选择与本地馆藏筛选。"><title>媒体库与作品详情 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html" aria-current="page">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="媒体库与沉浸详情">媒体库与沉浸详情</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#开启与切换">开启与切换</a></li><li><a href="#用沉浸详情浏览漫画">用沉浸详情浏览漫画</a></li><li><a href="#设置自己的作品背景">设置自己的作品背景</a></li><li><a href="#作品内部的四个页面">作品内部的四个页面</a></li><li><a href="#opds-与馆藏如何衔接">OPDS 与馆藏如何衔接</a></li><li><a href="#用媒体库找作品">用媒体库找作品</a></li><li><a href="#性能与数据范围">性能与数据范围</a></li><li><a href="#界面预览">界面预览</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="metadata-and-chapters.html">元数据与章节</a></p>
+<p><strong>媒体库</strong>用阅读状态、搜索和海报网格浏览现有馆藏。漫画、画集、轻小说和欲读清单也采用这套浏览方式。打开作品后，可在经典详情和按阅读、资源、资料、笔记分为四页的<strong>沉浸详情</strong>之间选择。</p>
+<p>本页描述当前源码中的新增功能，安装包是否包含这些入口以对应构建说明为准。</p>
+<h2 id="开启与切换">开启与切换</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>想做什么</th>
+<th>入口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>使用沉浸详情</td>
+<td><strong>设置 → 通用 → 系列详情 → 详情样式 → 沉浸详情</strong></td>
+</tr>
+<tr>
+<td>在正在浏览的作品内切换</td>
+<td>经典详情的 <strong>卷册显示设置 → 沉浸详情</strong>，或沉浸详情右上角的 <strong>更多操作 → 经典详情</strong></td>
+</tr>
+<tr>
+<td>调整阅读首页的卷册卡片</td>
+<td>在右上角的 <strong>更多操作</strong> 中选择画廊封面尺寸或卷册标题布局</td>
+</tr>
+<tr>
+<td>设置独立作品背景</td>
+<td><strong>更多操作 → 作品背景…</strong>，或 <strong>作品资料 → 设置作品背景</strong></td>
+</tr>
+<tr>
+<td>查找漫画横幅</td>
+<td><strong>作品背景… → 查找漫画横图</strong>，选择来源并搜索，预览候选后点击 <strong>应用背景</strong></td>
+</tr>
+<tr>
+<td>恢复自动作品背景</td>
+<td>在 <strong>作品背景…</strong> 中选择 <strong>恢复自动</strong>，再点击 <strong>应用背景</strong></td>
+</tr>
+<tr>
+<td>跨分区浏览</td>
+<td>顶部工具栏的 <strong>媒体库</strong></td>
+</tr>
+<tr>
+<td>回到分区整理工具</td>
+<td>漫画、画集工具栏的 <strong>管理视图</strong>，或轻小说工具栏的 <strong>轻小说管理</strong></td>
+</tr>
+<tr>
+<td>调整海报大小</td>
+<td>工具栏的 <strong>媒体库封面尺寸</strong></td>
+</tr>
+</tbody></table>
+</div>
+<p>详情样式会保存为本机显示偏好。<strong>阅读首页横排的卷册尺寸单独保存</strong>；资源页与经典详情共用原卷册列表／画廊偏好，调整阅读首页封面大小不会改动资源管理布局。<strong>媒体库的海报尺寸也独立保存</strong>，不改变原书库和主页的封面大小。</p>
+<p><strong>主页</strong>汇总继续阅读、欲读清单和最近加入。侧栏的「漫画」「画集」和「轻小说」会各自打开对应馆藏的媒体库浏览。</p>
+<h2 id="用沉浸详情浏览漫画">用沉浸详情浏览漫画</h2>
+<p><strong>纵式布局</strong>以系列封面为主。macOS 和 Windows 上的作品内容区达到 980 逻辑像素时，左栏固定显示海报和阅读卡，右栏独立滚动，依次显示书名与原名、作品资料、简介、卷册网格、个人感受和最近笔记。简介超过两行可点文末的省略号展开。内容区较窄时，紧凑封面、作品资料、阅读卡、卷册和笔记随同一页面滚动。</p>
+<p>纵式海报四边会逐渐淡入背景。使用自动背景时，封面的色彩从左上延伸到作品资料后方。阅读卡内可继续阅读、管理欲读或书架、查看感受与笔记、选择封面与背景、标记已读。卡片显示当前卷进度、按页数统计的全系列进度、已读卷数和笔记条数。背景记录缺失时使用自动封面，图片解码失败时回退到静态渐变。</p>
+<p>阅读首页汇集已保存的作者、出版社、出版年份、评分、题材和馆藏信息。阅读按钮下方显示当前卷册位置与上次阅读时间。手机上的短简介使用整行宽度，方便阅读。下方是当前版本的卷册、个人感受和最近 3 条笔记。匹配、来源和完整资料位于作品资料页，资源概览与批处理位于资源页。</p>
+<p>阅读首页沿用「卷册与资源」上次手动选定的完整版本组合。尚未选过组合时，会沿用阅读首页的原有选择，自动模式优先台版。点卷册标题旁的叠页图标可切换版本，也可恢复「自动选择（优先台版）」。开始／继续阅读、上次阅读、馆藏与本机可读计数、卷册及目录使用同一版本范围；当前版本缺卷时不从其他版本补入。其他版本的进度保留。版本选择按作品保存在本机，所选版本暂时不可用时提示回退，恢复后沿用原选择。详情见<a href="library-and-reading.html#%E9%98%85%E8%AF%BB%E9%A6%96%E9%A1%B5%E7%9A%84%E7%89%88%E6%9C%AC%E9%80%89%E6%8B%A9">阅读首页的版本选择</a>。</p>
+<ul>
+<li><strong>阅读与续读</strong>使用同一作品、文件版本和阅读位置，已有笔记仍关联原页面。</li>
+<li><strong>卷名、阅读状态与版别</strong>随卷册显示。应用可从同卷的原始文件名补出卷名。已知页数时展示当前页；页数未知、准备中或暂不可读时，使用对应文字说明。</li>
+<li>桌面端的 <strong>卷册标题 · 对齐</strong>预留两行标题空间，让阅读状态对齐。<strong>卷册标题 · 自适应</strong>使阅读状态紧跟实际标题，标题一行放不下时才使用第二行。这个偏好适用于所有作品的阅读首页。</li>
+<li>横向卷册栏的范围按钮显示当前分页范围或「全部」。点开可选每组 10 卷、每组 20 卷、跟随卷册分页或全部显示。有多个分组时，也可在同一菜单切换范围。横向滚动可浏览所选范围内的卷册。</li>
+<li><strong>聚合目录</strong>位于「卷册与资源」的工具栏，可跨卷查章节并跳到对应页面。</li>
+<li><strong>批量选择与卷册管理</strong>在「卷册与资源」集中处理，包括重命名、封面整理、下载和移除。阅读首页的「全部卷册」可直接切换过去。</li>
+<li><strong>简介隐藏</strong>设置继续生效。经典详情仍支持简介和资源概览上移、下移或隐藏；沉浸详情的短简介放在阅读头部，资源概览集中到资源页。</li>
+<li>深浅主题、文字大小和操作控件沿用应用设置与原有样式。</li>
+</ul>
+<h2 id="设置自己的作品背景">设置自己的作品背景</h2>
+<p>打开 <strong>更多操作 → 作品背景…</strong> 或 <strong>作品资料 → 设置作品背景</strong>。点击 <strong>选取图片…</strong> 可选择不超过 40 MB 的 PNG、JPEG 或 WebP 图片。横图与竖图都可使用，导入保留原始比例。较大的图片会缩小到最长边不超过 <strong>1600 像素</strong>，保存为受管的静态图片。原文件保持不变，后续显示不再依赖原文件的位置。</p>
+<p>选取图片或在线横幅后先进入预览。可拖动 <strong>背景缩放</strong>（100%–130%）放大图像，让顶端对齐的横幅向下延伸。只有点击 <strong>应用背景</strong> 才保存并更新详情页。关闭对话框、取消文件选择或导入失败都会保留原设置。恢复自动、选择模糊底图和切换柔和渐变也先预览、再应用。</p>
+<p>要在整张背景图中取景，点击 <strong>框选背景…</strong>。选框采用当前阅读首页背景的宽高比。拖动选框或它的四角，点 <strong>查看预览</strong> 回到阅读首页预览，再点 <strong>应用背景</strong> 保存。框选保留整张背景图，可随时 <strong>重新框选…</strong>。点击 <strong>清除选框</strong> 可恢复缩放与位置控制。</p>
+<p>选用现有封面时，点 <strong>裁剪封面…</strong>，拖动 16:9 选框或切换为自由比例，然后点 <strong>保存背景</strong>。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>适合的画面与行为</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>自动封面</td>
+<td>沿用当前系列封面，随系列封面变化</td>
+</tr>
+<tr>
+<td>模糊底图</td>
+<td>以现有封面的色彩铺满阅读首页，使用模糊和底色渐变压低细节</td>
+</tr>
+<tr>
+<td>自选图片／铺满裁切</td>
+<td>保持比例填满背景，用「调整画面位置」控制水平与垂直焦点</td>
+</tr>
+<tr>
+<td>自选图片／完整横幅</td>
+<td>缩放为 100% 时显示完整构图，露出的边缘淡入底色。超宽横幅默认采用此方式</td>
+</tr>
+<tr>
+<td>柔和渐变</td>
+<td>使用随深浅主题变化的静态渐变，无需合适的图片</td>
+</tr>
+</tbody></table>
+</div>
+<p>切换「铺满裁切」和「完整横幅」时会保留已调整的画面位置和缩放比例。预览按阅读首页的视口比例缩小，并使用相同的背景渲染。宽窗口中可并排看预览和设置，窄窗口会纵向排列。作品背景显示在 <strong>沉浸详情</strong>。</p>
+<p>桌面窗口有足够空间时，自选背景采用 <strong>横式布局</strong>，书名、出版概况和阅读操作沿页首横幅底部的渐隐区排列。悬停书名可看原名。简介和标签、阅读位置和进度在横幅下方的两个面板中，随作品页宽度并排或上下排列。长简介默认显示两行，点文末的省略号展开。当前组有 4–8 卷且一行能放下时，卷册会按可用宽度等距排布。完整标签和系列封面可在 <strong>作品资料</strong> 查看，文件和本机可读数量在 <strong>卷册与资源</strong> 查看。此时 <strong>框选背景…</strong> 按横幅区域的比例取景。</p>
+<h3 id="按需搜索漫画横幅">按需搜索漫画横幅</h3>
+<p>展开 <strong>查找漫画横图</strong> 后，保留默认的 <strong>自动</strong> 来源，点击 <strong>搜索横幅</strong>。漫笺先用搜索框里的名称查询 Kitsu 和 AniList，按需尝试已有的作品原名、别名和简繁写法，搜索框里的名称会保留。根据候选的名称和来源核对作品，点击候选查看预览，确认后再点击 <strong>应用背景</strong> 保存。</p>
+<p>也可以指定 <strong>Kitsu</strong> 或 <strong>AniList</strong>，再点击 <strong>搜索横幅</strong>。状态提示会区分未匹配到作品、作品没有可用横幅、搜索失败和横幅加载失败。没有找到合适的横幅时，可以改用其他作品名称搜索、选取本地图片或使用柔和渐变。</p>
+<p>已应用的在线背景会保存本机副本和来源信息，日常显示无需再次下载。背景设置可打开来源页面。如需使用其他站点的横幅，可先把有权使用的图片保存到本机，再通过「选取图片…」导入。</p>
+<p>这是按作品保存的<strong>独立本机外观设置</strong>，不会改动作品封面、卷册封面、作品元数据、阅读位置或个人记录。重新打开详情或应用后仍保留。背景图片、显示方式、缩放比例、画面位置、取景选框、公开来源与渐变设置已纳入整库备份 v3 的导出与恢复；原有背景记录仍可读取，无效或缺失的可选背景不会阻断整库备份。<strong>当前不随书库同步跨设备传送背景</strong>，需要时可在另一设备单独设置或恢复整库备份。</p>
+<h2 id="作品内部的四个页面">作品内部的四个页面</h2>
+<p>宽窗口默认使用左侧页签，可展开查看标签名称。窄窗口在顶部显示「阅读」「资源」「资料」「笔记」四个文字页签。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>页面</th>
+<th>内容与操作</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>阅读首页</td>
+<td>横式横幅或纵式海报、继续阅读／开始阅读、欲读和书架、短简介、卷册、个人感受、最近 3 条笔记</td>
+</tr>
+<tr>
+<td>卷册与资源</td>
+<td>资源概览、版别、排序、分页、列表／画廊、多选；沿用原文件整理、目录、下载和移除操作</td>
+</tr>
+<tr>
+<td>作品资料</td>
+<td>本机名称、原名、作者、连载状态、完整简介；「编辑资料」打开原系列编辑器；来源资料、出版参考、标签、封面与背景另列</td>
+</tr>
+<tr>
+<td>笔记与记录</td>
+<td>仅当前系列的笔记／书签及搜索、个人评价、备注和该作品阅读统计入口</td>
+</tr>
+</tbody></table>
+</div>
+<p>不同页保存各自的滚动位置。选定整组版本会同步更新阅读首页。资源页切换到「全部版本」或多标签筛选时，仍可回阅读首页接读刚才的版本。排序沿用现有设置。切换页时释放上一页的组件和监听，图片继续由既有缓存管理，不让四页同时常驻。资源页重进后多选状态重置，避免在另一个页面继续操作旧的选择。</p>
+<p>笔记列表每页显示 30 条；首页只查最近 3 条正文笔记，不加载附件图像。点击笔记或书签使用原 <code>Annotation</code> 和原文档页标识，按已有查阅模式打开，不改写续读位置。后台笔记同步后会刷新当前作品的笔记范围；也可手动刷新。空作品仍能打开资料和笔记页，不会退回全书库查询。</p>
+<p>资料页先呈现本机保存内容。尚未缓存的个人 Bangumi 标签与阅读状态，需要点击「加载我的 Bangumi 标签与阅读状态」才请求；匹配资料、出版参考等沿用原有明确操作，不在打开资料页时自动执行。</p>
+<p>四页的实际 Flutter 截图、验证及性能边界见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/series-workspace-20261118.md">本轮实现记录</a>。独立背景存储和备份的原始实现见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/custom-series-background-20261118.md">背景专项记录</a>。</p>
+<h2 id="opds-与馆藏如何衔接">OPDS 与馆藏如何衔接</h2>
+<p>在线目录的浏览、收藏、最近阅读和保留版本继续使用原 OPDS 页面。在线读过或收藏的条目不会因为打开新界面就自动成为馆藏；未经充分整理的文件也不自动按标题合并成另一部作品，缺少资料仍按原有未标注状态显示。</p>
+<p>对于<strong>当前所选版本已经加入馆藏</strong>的在线条目，详情更多菜单新增 <strong>查看所属作品</strong>。它打开该版本原本所属的作品；使用沉浸详情时直接定位「卷册与资源」，使用经典详情时保留经典布局。这个管理入口在来源断连、没有离线正文时仍可用，因为它只需本机登记信息。</p>
+<p>原 <strong>打开已有馆藏</strong> 继续用于阅读。查看所属作品不会创建新版本、重新入藏、下载正文或迁移笔记。切换到未入藏的保留版本时不会沿用另一版本的管理入口。</p>
+<h2 id="用媒体库找作品">用媒体库找作品</h2>
+<p>点海报打开作品详情，用<strong>海报下方的阅读按钮</strong>开始或继续阅读。点<strong>海报上的书签</strong>可将当前作品加入或移出侧栏的「欲读清单」，三种出版类型都能收录。右键或长按也可使用阅读、收藏和资源链接操作。</p>
+<p>卡片显示的是当前馆藏的卷数和阅读情况。<strong>馆藏已读完</strong>表示已登记的卷册读完了，与作品是否仍在连载分开。阅读进度缺少页数依据时显示“页数未知”，不把未知进度显示为 0%。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>条件</th>
+<th>实际依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>全部、正在读、未读、已读、欲读</td>
+<td>按本机阅读记录、已读标记或收藏过滤；侧栏的「欲读清单」直接查看所有已收藏作品</td>
+</tr>
+<tr>
+<td>题材</td>
+<td>已保存在本机的个人收藏标签与社区标签</td>
+</tr>
+<tr>
+<td>连载</td>
+<td>系列保存的连载中、已完结或未标注状态</td>
+</tr>
+<tr>
+<td>年份</td>
+<td>已保存的作品出版日期；缺少有效作品日期时，使用已登记卷册中最早的出版日期</td>
+</tr>
+<tr>
+<td>搜索</td>
+<td>标题、原名、作者、别名、出版社及当前允许显示的标签</td>
+</tr>
+<tr>
+<td>排序</td>
+<td>最近加入、最近阅读、出版时间、评分或名称</td>
+</tr>
+</tbody></table>
+</div>
+<p>题材遵循现有的<strong>社区标签</strong>显示偏好：“自动”在有个人标签时隐藏社区标签；也可以选择始终显示或始终隐藏。隐藏的社区标签不会继续参与题材筛选和标签搜索。评分遵循已有的个人／社区评分来源偏好，有可用的另一种评分时可以回退显示。</p>
+<p>没有标签、连载状态或有效出版年份的作品归入对应的 <strong>未标注</strong>；缺少评分时不虚构分数。当前没有地区筛选，也不从语言、作者姓名、版别或出版社推断作品地区。</p>
+<p>桌面端在顶栏提供排序、筛选和封面尺寸，标题旁显示当前匹配的作品数。点击筛选可组合题材、年份等条件。连载状态只适用于有此属性的作品。点选条件后作品列表即时更新，点击「清除筛选」可恢复当前分区的所有作品。iPad 可在搜索框附近展开筛选。分区各自保留搜索、筛选与浏览位置，切换页面后可以接着浏览。可以从作品的资料编辑或匹配入口补资料。</p>
+<h2 id="性能与数据范围">性能与数据范围</h2>
+<p>新增界面不启动额外的在线资料抓取、来源全库扫描或后台任务。自动背景使用原系列封面，现有封面缺失时仍按原 <code>ComicCover</code> 流程取得封面；自定义背景只读取用户已导入的受管图片。实际阅读、下载和手动匹配资料继续遵循各自原有流程。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>范围</th>
+<th>当前实现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>封面与海报</td>
+<td>复用 <code>ComicCover</code> 和原封面缓存；图片按显示尺寸分桶解码，既有解码上限为 1024 × 1536 像素</td>
+</tr>
+<tr>
+<td>自动作品背景</td>
+<td>与完整前景封面共用封面来源任务和同尺寸分桶的解码缓存，继续复用已解码图像</td>
+</tr>
+<tr>
+<td>自定义作品背景</td>
+<td>导入时最长边不超过 1600 像素；详情直接解码这张受管图片，尺寸不随窗口或 DPR 增大；这是额外的有界图片开销</td>
+</tr>
+<tr>
+<td>阅读首页背景绘制</td>
+<td>两种背景都使用静态缩放和渐变，铺满内容视口。头部按实际内容决定高度</td>
+</tr>
+<tr>
+<td>背景加载与切换</td>
+<td>进入详情只读取当前作品的小型外观记录。模糊底图使用小尺寸的本地封面或缓存封面，不为背景下载正文</td>
+</tr>
+<tr>
+<td>作品资料</td>
+<td>阅读首页只显示缓存摘要，资料页复用原编辑器和来源面板；资料页封面只读缓存，不为预览打开正文</td>
+</tr>
+<tr>
+<td>系列页面</td>
+<td>只挂载所选页面；切页释放旧页面，滚动位置使用轻量 PageStorage 保存</td>
+</tr>
+<tr>
+<td>作品笔记</td>
+<td>按当前系列文档 ID 查询；首页最多 3 条，完整页取 31 条判断下一页、显示 30 条；搜索防抖 180 ms，不加载图片附件或全库来源目录</td>
+</tr>
+<tr>
+<td>媒体库网格</td>
+<td>使用懒构建网格，按可见区域及附近缓存范围创建海报卡片</td>
+</tr>
+<tr>
+<td>横向卷册</td>
+<td>分页时只处理当前范围。分页和全部显示均按可见区域懒构建卷册卡片</td>
+</tr>
+<tr>
+<td>本地资料快照</td>
+<td>按相关数据表的实际变更更新；写入批次或事务结束后才通知界面，不在数据库更新回调中读库</td>
+</tr>
+<tr>
+<td>元资料读取</td>
+<td>按系列 ID 分批读取已存资料，复用当前媒体库快照；事务未完成时保留上一份已提交的视图</td>
+</tr>
+<tr>
+<td>搜索、筛选与外观</td>
+<td>复用内存索引及已缓存的评分、标签；变更条件不逐部重新读库，无关外观调整不重建索引</td>
+</tr>
+<tr>
+<td>离开使用媒体库布局的页面</td>
+<td>集中释放书目快照、元资料缓存和变更监听，保留各分区的筛选等轻量界面状态</td>
+</tr>
+</tbody></table>
+</div>
+<p>这些是实现约束，不代表已经测得某台设备的耗时、帧率或总内存。首次显示封面、馆藏规模和原来源速度仍会影响实际体验。</p>
+<p>可核对的实现：<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_workspace_shell.dart">四页导航</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_detail_screen.dart">页面接线</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_workspace_notes.dart">作品笔记</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_workspace_metadata.dart">作品资料</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_cinematic_hero.dart">详情背景</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_background_picker.dart">背景选择</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_background_store.dart">背景保存与有界导入</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/backup/library_backup.dart">整库备份</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/covers/cover_image.dart">封面解码</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_volume_rail.dart">横向卷册</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/media_library_screen.dart">媒体库</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/media_library_filter.dart">筛选索引</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/media_library_snapshot.dart">本地资料快照</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_database/lib/src/library_browse_observer.dart">数据变更观察</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/discovery/discovery_store.dart">元资料批量读取</a>。</p>
+<h2 id="界面预览">界面预览</h2>
+<p>以下为 11 月 18 日的隔离验收截图，展示当时的阅读首页、主页和媒体库。当前导航入口见上文。四页完整截图见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/series-workspace-20261118.md">实现记录</a>。</p>
+<p><img src="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/series-workspace-20261118/reading-dark.png" alt="作品阅读首页：左侧导航、横图背景、完整漫画封面与卷册"></p>
+<p><img src="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/series-background-and-home-20261118/home-light.png" alt="原主页：独立保留继续阅读、欲读清单与最近加入"></p>
+<p><img src="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/media-library-review-20261118/media-library-light.png" alt="媒体库：本地分类筛选、完整海报与封面下方的阅读操作"></p>
+<p>截图来自隔离的演示书库，封面为原创几何图案，用于展示实际 Flutter 组件布局；不作为实机性能测量结果。自动背景与主页的核对见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/series-background-and-home-20261118.md">专项记录</a>，此前的性能与布局审查见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/media-library-review-20261118.md">第二轮记录</a>。旧版式截图与当时的验证范围保留在<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/media-library-styles-20261118.md">第一轮记录</a>。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

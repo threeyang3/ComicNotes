@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="主动开启后收录已加载 EPUB 章节与识别原文，核对本机覆盖范围和原文件版本。"><title>正文搜索 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html" aria-current="page">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="在已收录正文中找回原文">在已收录正文中找回原文</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#开启与搜索">开启与搜索</a></li><li><a href="#哪些内容会被收录">哪些内容会被收录</a></li><li><a href="#打开结果与文件版本">打开结果与文件版本</a></li><li><a href="#暂停清理与容量">暂停、清理与容量</a></li><li><a href="#本轮验证依据">本轮验证依据</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="japanese-translation.html">日语阅读辅助</a></p>
+<p>全局搜索增加了「正文」范围，用来查找本机已经收录的 EPUB 章节与漫画 OCR 原文。<strong>收录默认关闭，搜索结果只代表已经收录的部分。</strong> 这是当前分支新增的源码能力，实机验收、新平台版本与发行仍暂缓。</p>
+<h2 id="开启与搜索">开启与搜索</h2>
+<ol>
+<li>从窗口搜索入口进入全局搜索，切换到「正文」。</li>
+<li>打开 <strong>「收录已打开内容」</strong>。开启本身不会读取旧书、补抓章节或运行 OCR。</li>
+<li>照常阅读文字 EPUB；阅读器实际取得的章节会在本机收录。漫画需要在阅读器中主动发起文字识别／翻译，成功取得的 OCR 原文才会收录。</li>
+<li>回到搜索，输入原文关键词。可以在「正文」单独查看，也可以在「全部」中与书库、笔记结果一起查看。</li>
+</ol>
+<p>正文按字面量子串匹配，忽略大小写并合并连续空白。支持中文、日文、韩文的单字和短词；<code>%</code>、<code>_</code>、引号等按实际文字搜索，不作为通配符或查询语法。每页最多 30 处结果，关键词最多 1000 个文字单元。它不提供语义搜索、自动分词推荐或译文搜索。</p>
+<h2 id="哪些内容会被收录">哪些内容会被收录</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>本轮收录范围</th>
+<th>不表示什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>文字 EPUB</td>
+<td>文字阅读器已取得的正文章节；从该次章节资源中提取可见文本</td>
+<td>不表示整书已加载或已搜索；索引器不会为补全文字请求下一章</td>
+</tr>
+<tr>
+<td>阅读器 OCR</td>
+<td>用户主动识别的当前页／选区原文；同一页已识别的不同区域可合并</td>
+<td>一页有结果不表示整页全部对白已识别；翻页不会自动启动 OCR</td>
+</tr>
+<tr>
+<td>人工原文修订</td>
+<td>当前识别会话成功保存后，使用修订后的原文更新该页索引</td>
+<td>机器译文、人工译文、生词讲解不会混进原文搜索</td>
+</tr>
+<tr>
+<td>已有 OCR 缓存</td>
+<td>用户再次明确打开该页识别工具时，复用成功的识别结果可收录</td>
+<td>不从旧缓存的哈希键猜测出处，也不后台遍历所有旧缓存</td>
+</tr>
+</tbody></table>
+</div>
+<p>「整理章节与资料」中的独立识别面板仍用于复制文字或核对章节候选，本轮没有接入该面板的历史识别结果。图片本身、封面、CSS、脚本、隐藏节点和链接指向的资源不会变成正文条目。</p>
+<p>「正文」页显示当前馆藏中已收录的文件数、章节数和 OCR 页数。OCR 页数统计的是至少有一部分原文被收录的页面，不能当作整页完整覆盖率。无结果时会说明“已收录范围内没有匹配；未收录内容尚未搜索”。书库删除的文件、当前指纹已经不同的旧文件版本不会参与结果或覆盖统计。</p>
+<h2 id="打开结果与文件版本">打开结果与文件版本</h2>
+<p>每条结果显示原作、卷册、正文摘要、来源类型和文件版本标识。选择结果后进入查阅模式：EPUB 打开原章节，OCR 打开原页面；本轮不定位到 EPUB 句内 CFI，也不高亮 OCR 具体词框。查阅保持既有续读位置，选择“继续阅读”后才恢复正常进度记录。</p>
+<p>跳转核对原文档 ID、文件指纹及原章节路径或稳定页面 ID。OCR 再核对所选页的内容摘要，并把这次已取得的页面字节交给阅读器复用；EPUB 在阅读器正常请求原章节时核对该章节摘要，不额外读取一次。如果文件、页表或章节正文已经变化，结果失效并提示重新打开原文收录，不按同名文件或相似版本改跳。</p>
+<h2 id="暂停清理与容量">暂停、清理与容量</h2>
+<p>关闭「收录已打开内容」会停止新增收录，已有索引仍可搜索。选择 <strong>「清空本机正文索引」</strong> 会删除本机已收录正文，保留开关原状态；不会改动书库、原文件、笔记、OCR 缓存或人工修订。保持开启后，后续实际打开的章节与明确识别的页面会逐步重新收录。</p>
+<p>索引保留最多 <strong>2000 个章节或页面、合计 8 MiB 正文文本</strong>，超出后按最近收录更新时间淘汰较旧内容；搜索或打开结果本身不刷新淘汰顺序。8 MiB 是正文预算，不是整个 SQLite 文件大小；搜索结构、区域信息和其他数据库开销另占空间。单次章节资源不超过 512 KiB，过大的章节或正文会跳过并提示，不截断后声称整章已经收录。解析最多同时处理一章，另等候两章；繁忙时跳过的章节可在稍后重新打开收录。</p>
+<p>正文索引与开关保存在独立的本机 <code>content-search.sqlite</code>，可丢弃后重建；<strong>不加入跨设备同步、完整资料库备份或便携资料归档</strong>。恢复备份后需要在该设备重新开启并逐步收录。索引不可用时，书库、笔记搜索和正常阅读仍可继续。</p>
+<p>SQLite 支持 FTS5 trigram 时，较长查询使用本机索引加速；短词和不支持该扩展的环境使用上述容量范围内的字面量查询。缺少扩展不阻止资料库启动，也不要求安装额外原生组件。</p>
+<h2 id="本轮验证依据">本轮验证依据</h2>
+<p>内存数据库与专用临时目录测试覆盖：默认关闭及重开持久化、FTS 与字面量短词匹配、严格文档版本过滤、OCR 区域合并和原文修订、章节提取边界、容量淘汰、清空／暂停／失效后在途任务不回写、结果分页与精确跳转。阅读器测试记录请求次数，检查开启开关不补读旧内容、只收录正常资源请求取得的章节，以及 OCR 原页字节复用。</p>
+<p>对应实现与测试：</p>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/search/content_search_store.dart">本机正文索引</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/search/content_search_target.dart">来源校验</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/search/global_search_page.dart">搜索界面</a>。</li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/test/content_search_store_test.dart">索引测试</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/test/content_search_reader_test.dart">阅读器接线测试</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/test/content_search_ui_test.dart">正文搜索界面测试</a>。</li>
+</ul>
+<p>上述自动检查不替代真实设备、真实网盘账号、原生 OCR 或新平台的验收。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

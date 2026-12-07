@@ -1,41 +1,42 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="macOS 与 iPad 私有测试包、首次打开、导入第一本漫画、覆盖更新与反馈。"><title>开始使用 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
-<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">体验特色</a><a href="../index.html#details">细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="getting-started.html">开始使用 ↗</a></nav></div></header>
-<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html" aria-current="page">开始使用</a><a href="library-and-reading.html">书库与阅读</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">说明核对于 2026-11-16<br>macOS 测试版 · iPad 私有 Beta<br><br>源码链接可能需要开发仓库权限。</p></aside><article class="prose"><div class="breadcrumb">MANJIAN / 使用指南</div><h1 id="快速上手与安装更新">快速上手与安装更新</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#获取测试版">获取测试版</a></li><li><a href="#在-mac-安装并首次打开">在 Mac 安装并首次打开</a></li><li><a href="#ipados-私有测试">iPadOS 私有测试</a></li><li><a href="#用一本漫画走完完整流程">用一本漫画走完完整流程</a></li><li><a href="#再连接网盘和同步">再连接网盘和同步</a></li><li><a href="#覆盖安装新版会不会覆盖我的数据">覆盖安装新版，会不会覆盖我的数据？</a></li><li><a href="#提交一次有用的反馈">提交一次有用的反馈</a></li></ul></nav>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="macOS、Windows、Android 1.0.0 下载安装、首次打开、导入第一本漫画与覆盖更新。"><title>开始使用 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html" aria-current="page">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="快速上手与安装更新">快速上手与安装更新</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#获取-100-正式版">获取 1.0.0 正式版</a></li><li><a href="#在-mac-安装并首次打开">在 Mac 安装并首次打开</a></li><li><a href="#在-windows-与-android-安装和升级">在 Windows 与 Android 安装和升级</a></li><li><a href="#ipados-私有测试">iPadOS 私有测试</a></li><li><a href="#用一本漫画走完完整流程">用一本漫画走完完整流程</a></li><li><a href="#再连接网盘和同步">再连接网盘和同步</a></li><li><a href="#覆盖安装新版会不会覆盖我的数据">覆盖安装新版，会不会覆盖我的数据？</a></li><li><a href="#提交一次有用的反馈">提交一次有用的反馈</a></li></ul></nav>
 <p><a href="index.html">说明目录</a> · <a href="library-and-reading.html">书库与阅读</a> · <a href="notes-and-export.html">笔记与导出</a> · <a href="data-and-sync.html">数据、网盘与同步</a></p>
 <p>漫笺将漫画书库、阅读和画面笔记放在同一个地方。第一次使用，可以先导入一本本地漫画，读几页、收藏一个画面，再去笔记工作区找到它。这个过程不需要连接网盘、Bangumi 或其他账号。</p>
-<h2 id="获取测试版">获取测试版</h2>
-<p>测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Release 获取。macOS Beta 6 和 iPad Beta 1 均早于本说明所用的主分支基线；具体能力以测试包的版本说明为准。<a href="https://github.com/threeyang3/ComicNotes/releases">私有 GitHub Releases</a></p>
+<p>已经装好漫笺时，可在 Mac 或 iPad 的「设置 → 帮助」打开「应用内使用说明」，离线搜索操作步骤。旁边的「说明网站」在默认浏览器打开图文指南，访问私密站点需要有权限的 ChatGPT 账号。</p>
+<h2 id="获取-100-正式版">获取 1.0.0 正式版</h2>
+<p>当前最新版本为 <strong>漫笺 1.0.0（<code>1.0.0+58</code>）</strong>，可在 <a href="https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0">GitHub Releases v1.0.0</a> 直接获取 macOS、Windows 和 Android 安装包。</p>
 <div class="table-wrap"><table>
 <thead>
 <tr>
-<th>项目</th>
-<th>当前说明</th>
+<th>平台</th>
+<th>当前安装包与系统要求</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>主要使用平台</td>
-<td>macOS，主要使用与验收环境为 Apple Silicon Mac</td>
+<td>macOS</td>
+<td><code>Manjian-1.0.0+58-macOS-universal.dmg</code>（Apple Silicon + Intel 通用）；最低 macOS 12.0，主要在 Apple Silicon 上验收</td>
 </tr>
 <tr>
-<td>系统版本</td>
-<td>工程最低声明为 macOS 12.0；主要原生界面验收在 macOS 26，旧系统控件外观可能不同</td>
+<td>Windows</td>
+<td><code>Manjian-1.0.0+58-windows-x64-setup.exe</code>（Windows 10/11 x64 安装程序，沿用原 <code>AppId</code> 支持直接覆盖升级）<a href="windows-desktop-preview.html">Windows 指南</a></td>
 </tr>
 <tr>
-<td>Intel Mac</td>
-<td>macOS Beta 6 的通用 DMG 包含 arm64 与 x86_64；Intel 真机体验尚未完成全面验收</td>
+<td>Android</td>
+<td><code>Manjian-1.0.0+58-android-arm64.apk</code>（Android 8.0+ ARM64 手机与平板，沿用原包名支持直接覆盖升级）<a href="android-tablet-testing.html">Android 指南</a></td>
 </tr>
 <tr>
-<td>iPad</td>
-<td>iPadOS 15 及以上的 arm64 设备；需自行签名安装。当前支持 CBZ、图片 EPUB 和经典图片 MOBI</td>
+<td>iPadOS</td>
+<td>iPadOS 15 及以上的 arm64 设备；私有测试包需个人开发签名安装，支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI</td>
 </tr>
 <tr>
 <td>登录要求</td>
-<td>本地阅读和笔记不要求账号；使用某个网盘或同步时再连接对应服务</td>
+<td>本地阅读和笔记不要求账号；使用网盘、翻译或同步时再按需连接对应服务</td>
 </tr>
 </tbody></table>
 </div>
-<p>macOS Beta 6 使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能需要手动允许。其他构建的签名、架构和升级兼容性见随包说明。</p>
+<p>macOS 安装包使用 Ad Hoc 签名、未经 Apple 公证，首次打开需按下方步骤手动允许。可在应用的「设置 → 关于」查看并一键复制当前版本与系统诊断信息（<code>1.0.0 (58)</code>）。</p>
 <h2 id="在-mac-安装并首次打开">在 Mac 安装并首次打开</h2>
 <ol>
 <li>从维护者提供的渠道取得对应版本。如果提供的是 DMG，打开磁盘映像，把应用拖入「应用程序」；如果提供的是压缩包，先解压，再移动其中的应用。</li>
@@ -44,19 +45,25 @@
 <li>若提示应用已损坏、无法运行，或没有出现相应允许入口，把完整提示和系统版本反馈给维护者，重新取得匹配的安装包。</li>
 </ol>
 <p>首次打开后的空书库是正常状态。若你是覆盖更新后突然看到空书库，请先查看下文的<a href="#%E6%9B%B4%E6%96%B0%E5%90%8E%E6%89%BE%E4%B8%8D%E5%88%B0%E5%8E%9F%E4%B9%A6%E5%BA%93">更新后找不到原书库</a>，不要急着重新导入全部文件。</p>
+<h2 id="在-windows-与-android-安装和升级">在 Windows 与 Android 安装和升级</h2>
+<ul>
+<li><strong>Windows</strong>：下载并运行 <code>Manjian-1.0.0+58-windows-x64-setup.exe</code>。安装程序沿用原 <code>AppId</code>，从旧版预览版直接覆盖安装会保留资料库、阅读进度、笔记和本机配置。</li>
+<li><strong>Android</strong>：下载 <code>Manjian-1.0.0+58-android-arm64.apk</code> 并在设备上安装（首次侧载需允许安装未知来源应用）。沿用原包名与签名密钥，可从旧版预览直接覆盖升级。</li>
+</ul>
 <h2 id="ipados-私有测试">iPadOS 私有测试</h2>
 <p>iPad Beta 提供未签名 IPA，需要使用自己的 Apple 开发签名和适配设备的描述文件签名。首次安装时按设备提示开启开发者模式并信任开发者证书。已有 Xcode 环境的测试用户可查看<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/IPADOS.md">签名安装步骤</a>。</p>
-<p>在 iPad 的页面工具栏打开「导入漫画」，从「文件」选一本 CBZ 开始。较新的构建在文件提供器允许时提供「复制到漫笺」和「直接读取原文件」两种方式。直接读取保留原位置，离线阅读需要原文件已下载到设备。iPad 当前不支持 PDF 阅读或整册下载。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/ipad-private-testing.md">iPad 工作区与文件操作</a></p>
+<p>在 iPad 的页面工具栏打开「导入漫画」，从「文件」选一本 CBZ 开始。较新的构建在文件提供器允许时提供「复制到漫笺」和「直接读取原文件」两种方式。直接读取保留原位置，离线阅读需要原文件已下载到设备。PDF 也支持这两种导入方式。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/ipad-private-testing.md">iPad 工作区与文件操作</a></p>
 <p><img src="../assets/ipad-reader-real.webp" alt="iPad 横屏阅读界面显示《雨后书店》的页码、工具栏和点批注"></p>
 <p><em>iPadOS 模拟器中的阅读器。</em></p>
 <h2 id="用一本漫画走完完整流程">用一本漫画走完完整流程</h2>
 <h3 id="1-导入你自己的漫画">1. 导入你自己的漫画</h3>
 <p>在 Mac 窗口工具栏选择「导入漫画 → 导入本地文件…」，选一本 CBZ、PDF、图片 EPUB 或经典 MOBI 漫画。也可以选择多个文件，或用「导入本地文件夹…」递归扫描文件夹。</p>
 <p>批量导入前可以核对系列名、卷册名与卷号。漫笺会尝试从文件名识别这些信息；遇到特殊命名时，先在预览中调整。已导入的条目、失败的文件与未处理的项目会分开提示，便于补导。</p>
-<p><strong>建议第一本使用 CBZ。</strong> EPUB 与 MOBI 支持的是图片漫画，文字书的字体重排、复杂版式和 DRM 不在当前范围内。完整格式说明见<a href="library-and-reading.html">书库与阅读</a>。</p>
+<p><strong>建议第一本漫画使用 CBZ。</strong> 本次源码新增了可重排文字 EPUB 的独立阅读器；需使用包含该变更的构建，不能据此推断旧测试包已支持。MOBI 仍面向经典图片漫画。文字 EPUB 的设置、书签和验收边界见<a href="epub-reading.html">文字阅读指南</a>，完整格式说明见<a href="library-and-reading.html">书库与阅读</a>。</p>
 <h3 id="2-调整一次阅读习惯">2. 调整一次阅读习惯</h3>
 <p>打开系列，再打开卷册。根据漫画选择单页或双页、从左到右或从右到左、横向翻页或连续滚动。在「阅读」调整翻页和跨页设置，到「画面」调整适配、缩放和亮度。</p>
 <p>系列自己的阅读设置会保留；全局默认值只为没有独立设置的作品提供默认行为。默认按 <code>F</code> 隐藏或显示阅读控件，按 <code>G</code> 打开「导航」。底部进度条支持预览，拖动时先看目标页，松开后再跳转。</p>
+<p>macOS 26 或更新版本可在「设置 → 通用 → 外观与启动」开启 <strong>液态玻璃背景</strong>。主页、资料库、作品详情和设置窗口共用阅读页留白区的窗后玻璃材质，底色略浓一点，方便看清文字。它和「液态玻璃」控件材质可分别设置。系统限制透明效果时，漫笺会使用实色背景。</p>
 <h3 id="3-收藏一个画面">3. 收藏一个画面</h3>
 <p>从「添加笔记」菜单选择「收藏画面」，框选想保存的区域。它会直接保存图片与出处，不要求先写标题、感想或标签。</p>
 <p>想当场记录想法时，选择「画面笔记」。想指出一个具体细节时，选择「点批注」并在页面上点一下。也可以使用「整页笔记」或「页面书签」。写笔记期间继续翻页，草稿仍属于创建时的原页与位置。</p>
@@ -67,7 +74,7 @@
 <p>本地流程熟悉后，再到「设置 → 账号 → 管理网盘账号…」选择已有网盘。文件放在网盘里、在漫笺书库里登记，以及同步阅读笔记，是三个不同的环节。</p>
 <ul>
 <li><strong>网盘来源</strong>负责找文件、导入、读取与整册下载。</li>
-<li><strong>iCloud Drive 或坚果云同步</strong>传递书库、阅读位置、笔记和截图。两种方式在同一设备上择一启用。</li>
+<li><strong>iCloud Drive 或坚果云同步</strong>传递书库、阅读位置、笔记和截图；包含本轮改进的构建还交换个人评分、短评、阅读时间、生词和人工翻译纠正。两种方式在同一设备上择一启用。</li>
 <li><strong>完整资料库备份</strong>保留一个可用于恢复的资料副本。</li>
 </ul>
 <p>百度、115、夸克、OneDrive 和 WebDAV 的授权条件并不相同。请先查看<a href="data-and-sync.html">数据、网盘与同步</a>，尤其是你收到的测试包是否启用了百度／115 快捷授权。</p>
@@ -88,15 +95,15 @@
 <p>隔离测试包可以使用其他容器，因此这个路径不适用于所有构建。把旧版与新版名称、版本和现象反馈给维护者；保留现有资料目录和备份，便于核对。</p>
 <p>钥匙串登录与书库数据是两套存储。签名身份变化可能引起系统重新询问钥匙串访问，或要求更新网盘授权；这并不等于阅读记录被删除。当前主线已包含数据库异常启动保护和需要升级 schema 时的数据库恢复点，但它只保护数据库，不包含漫画和笔记附件，不能替代你主动创建的完整资料库备份。已有隔离环境的覆盖更新测试仍不能保证所有实际测试包及 Keychain 凭据之间无感升级；请以<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/README.md">发行验收记录</a>为准。</p>
 <h2 id="提交一次有用的反馈">提交一次有用的反馈</h2>
-<p>反馈时写明版本或构建日期、macOS 版本与芯片、使用的格式和来源，以及「原本想做什么」「实际发生什么」。附上最短复现步骤与必要截图；图片中隐藏账号信息、个人路径和登录凭据。若属于特定漫画问题，可以先提供页数、文件大小和版式特征，再与维护者确认是否需要样本。</p>
+<p>在「设置 → 关于」点击版本号条目即可一键复制当前应用版本与系统信息（例如 <code>漫笺 1.0.0 (58)</code>）。反馈时附上该信息、使用的格式和来源，以及「原本想做什么」「实际发生什么」和最短复现步骤（截图请遮挡账号、个人路径和登录凭据）。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。</p>
 <hr>
 <h3 id="文档依据">文档依据</h3>
-<p>本文按 <code>main</code> 提交 <code>120c845f</code> 核对，安装包自身的版本说明优先。</p>
+<p>本文按 <code>main</code> 提交 <code>628b5af</code>（<strong>漫笺 1.0.0 / <code>1.0.0+58</code></strong>，2026-12-08）核对，各平台安装包自身的发布说明优先。</p>
 <ul>
 <li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/app/app_dependencies.dart">应用初始化与资料路径</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig">应用身份</a></li>
 <li><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/backup/library_backup.dart">资料库备份实现</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/documents/document_capabilities.dart">平台格式边界</a></li>
 <li><a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/macos-universal-build.md">macOS 通用构建记录</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/cloud-auth-ipad.md">网盘与 iPad 试用记录</a></li>
 <li><a href="https://github.com/threeyang3/ComicNotes/pull/49">已合并的发行保护 PR #49</a>及<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/README.md">发行准备与验收说明</a>：候选构建工具与启动保护已进入主线，公众发布仍须完成验收。</li>
 </ul>
-<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">了解漫笺 ↗</a></div></article></main>
-<footer class="site-footer"><div class="container footer-meta"><span>漫笺 · 阅读漫画，留下自己的注脚。</span><span>具体版本能力以测试包说明为准 · 资料库操作前请确认影响范围</span></div></footer></body></html>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="可选工作区、译本、原文摘录与文字笔记。"><title>轻小说模块 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html" aria-current="page">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="轻小说可选模块">轻小说可选模块</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#启用与停用">启用与停用</a></li><li><a href="#系列与卷册">系列与卷册</a></li><li><a href="#轻小说的版本信息">轻小说的版本信息</a></li><li><a href="#摘录与文字笔记">摘录与文字笔记</a></li><li><a href="#日语阅读辅助与生词本">日语阅读辅助与生词本</a></li><li><a href="#数据与备份边界">数据与备份边界</a></li><li><a href="#设备验收">设备验收</a></li></ul></nav>
+<p><a href="index.html">说明目录</a> · <a href="epub-reading.html">EPUB 文字阅读</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/light-novel-20261118.md">验证记录</a></p>
+<p>轻小说模块沿用漫笺的「系列 → 卷册 → 文件」资料关系，增加适合文字阅读的译本信息、摘录与段落笔记。需要安装包含本轮代码的应用构建；已有测试包不会自动获得功能。</p>
+<h2 id="启用与停用">启用与停用</h2>
+<p>打开侧栏「轻小说」即可进入启用流程，也可以从「设置 → 通用 → 可选模块 → 轻小说模块」启用。启用后，已分类的 EPUB 会显示在轻小说书架，阅读文字 EPUB 时也会提供文字笔记入口。</p>
+<p><strong>首版是随漫笺发布的内置可选模块，默认关闭，启用时建立本机配置。没有独立联网下载的扩展安装包。</strong> 因此停用并不缩小应用安装体积，也不删除打包的阅读脚本。基础 EPUB 重排、插图和弹注阅读不依赖轻小说模块是否启用。</p>
+<p>「停用模块」保留已安装状态，侧栏「轻小说」会显示启用入口。「移除模块入口，保留资料」移除模块启用配置，书籍、分类、译本信息、摘录和笔记仍保留。重新启用后可再次使用这些资料。</p>
+<h2 id="系列与卷册">系列与卷册</h2>
+<p>侧栏「轻小说」按作品显示海报，可搜索、开始或继续阅读，也可用封面书签将作品加入「欲读清单」。需要整理现有 EPUB 归属、卷册或译本时，点击工具栏的「轻小说管理」。整理完选择「返回媒体库浏览」。</p>
+<ul>
+<li>「导入 EPUB」复用已有本地导入流程，支持复制到漫笺，或在可提供文件授权的平台上直接读取原文件。成功处理的文字 EPUB 会加入轻小说系列；选择已经导入过的文件会复用现有记录，不复制第二份书籍。</li>
+<li>在「轻小说管理」中打开「管理轻小说系列」，可从含 EPUB 的现有系列中选择，也可取消分类。取消分类不删除书目、版本或笔记。</li>
+<li>同系列相同已确认卷号的文件集中在同一卷下，保留每个文件的独立文档 ID、指纹、读取位置和阅读状态。无已确认卷号的特典或番外保持独立条目。</li>
+<li>新导入的文字 EPUB 优先使用手动填写的书目或 EPUB 内嵌的系列和卷号。书名形如「系列名称 10」时可补推卷号。卷号紧贴书名时，可先导入系列名明确的一卷，再导入其余卷册。</li>
+<li>自动归并会同时核对系列名、作者和候选是否唯一。作者缺失或归属有歧义时，文件会保留为独立系列。可从卷册菜单打开「整理卷册 → 更改所属系列」手动选择，同名选项会显示各自作者。</li>
+<li>从 Calibre 选书时使用可重排 EPUB 文件。文字 MOBI 和 AZW3 目前无法直接阅读。</li>
+<li>书目和文件管理复用现有功能，可进入「书目资料与文件管理」调整系列或卷册信息。</li>
+</ul>
+<h2 id="轻小说的版本信息">轻小说的版本信息</h2>
+<p>版本信息属于具体文件。两个文件即使填写了完全相同的译本信息，也不会被合并。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>字段</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>正文语言</td>
+<td>简体、繁体、日文等语言信息</td>
+</tr>
+<tr>
+<td>译本类型</td>
+<td>未指定、原文版、正式译本、民间译本；不根据语言猜测授权状态</td>
+</tr>
+<tr>
+<td>译者／翻译组</td>
+<td>区分不同翻译来源</td>
+</tr>
+<tr>
+<td>出版社、文库／出版品牌</td>
+<td>保留出版信息</td>
+</tr>
+<tr>
+<td>修订信息</td>
+<td>如初版、校订日期、修订版</td>
+</tr>
+<tr>
+<td>电子特典</td>
+<td>记录附属短篇等内容差异</td>
+</tr>
+</tbody></table>
+</div>
+<p>阅读器换卷时使用这些小说版本信息判断是否能够继续同一译本。只有唯一匹配或此前明确选择过的版本才自动选择；多个候选、不同译者、修订信息不一致或信息不足时，显示卷册与版本选择。漫画原有的地区版别选择保持原逻辑。</p>
+<h2 id="摘录与文字笔记">摘录与文字笔记</h2>
+<p>在正文中选中文字，使用「保存摘录」或「写笔记」。保存内容包括原文、评论、标签、章节名称，以及用于返回原处的文字位置。正文仍可使用系统选择与复制。</p>
+<p>笔记位置使用文档 ID、内容指纹、EPUB CFI 范围、章节路径和前后文，独立于当前字号与屏幕分页。改变字号不会把笔记变成错误的页码坐标。原文保留为只读摘录，评论与标签可编辑；保存失败时编辑窗口保留草稿，修复存储问题后可以重试。</p>
+<p>在阅读器「文字笔记」面板，或模块中的「文字笔记」页，可以浏览、按系列筛选、搜索、编辑、复制、删除与回到原文。从模块工作区回跳时进入查阅模式，不覆盖平时续读位置；选择「继续阅读」后才开始更新进度。</p>
+<p>文件指纹不匹配时保留可读摘录，停止自动回跳与套用高亮，不把旧版注释移到新版或另一个译本。历史只保存章节路径的笔记可回到该章；新摘录要求文字范围。</p>
+<p>正文最多载入最近 2,000 条笔记的高亮，以限制渲染负担；其余笔记仍可浏览、编辑和回跳。同一段文字的多条笔记共用一个原文标记，删除其中一条不会清除其他笔记仍使用的标记。</p>
+<h2 id="日语阅读辅助与生词本">日语阅读辅助与生词本</h2>
+<p>阅读日文 EPUB 时，在「文字与排版」底部开启「日语阅读辅助」，选中文字后使用「翻译 / 查词」。短词句可以翻译、查询读音和语法、添加个人解释或收藏到生词本；较长段落可直接翻译。它与漫画模块共用 Apple 系统翻译、DeepL 和 AI 服务配置，也共用同一份生词本。仅打开工具不会联网，翻译由明确点击触发。</p>
+<p>启用轻小说模块后，查询窗口提供「存为文字笔记」：译文、读音、语法讲解、例句及个人笔记先带入可编辑草稿，再由读者保存。原始选文与 CFI 不随查询文本的手工修改而变化。取消编辑或写入失败时保留查询内容；不会把生成结果自动覆盖进已有笔记。</p>
+<p>工作区的「日语生词本」与阅读器、笔记管理使用同一批词条。EPUB 词条显示书名和章节，支持编辑、搜索、复制、删除及回到原文。回跳使用文件指纹与正文位置，在独立查阅界面中打开；关闭查阅后回到此前位置，不覆盖续读记录或最近阅读书籍。原书移除或版本改变时词条仍保留，不套用其他版本的 CFI。</p>
+<p>停用轻小说模块会隐藏文字笔记保存入口，基础 EPUB 翻译、词句查询及生词本继续可用。辅助入口默认关闭，按当前阅读会话开启。操作上限、上下文发送规则和设置复用见<a href="japanese-translation.html#epub-%E8%BD%BB%E5%B0%8F%E8%AF%B4%E6%97%A5%E8%AF%AD%E9%98%85%E8%AF%BB%E8%BE%85%E5%8A%A9">日语阅读辅助</a>。</p>
+<h2 id="数据与备份边界">数据与备份边界</h2>
+<p>模块状态、系列分类、译本信息与文字笔记写入独立的 <code>light-novel.json</code>。先完成原子文件替换，再发布内存状态；损坏或较新格式的文件会暂停写入，不用空数据自动覆盖。完整资料库备份包含这个文件，并已验证停用状态下的版本、摘录和评论恢复。</p>
+<p>日语词句及 EPUB 来源保存在既有 SQLite 生词本中。此前 schema 38 → 39 增加 EPUB 来源，本次 schema 40 增加个人资料同步记录与可空漫画页摘要；旧词条保持原身份。完整备份还包含共用的 <code>translation-settings.json</code>，恢复服务、模型及自定义提示词；密钥仍在 Keychain，不进入备份。旧备份缺少这个设置文件时仍可恢复。迁移面向新构建，旧构建不能直接读取更高 schema 的数据库。</p>
+<p>包含本轮改进的构建，已将轻小说文字笔记接入完整 iCloud Drive／坚果云同步：摘录、原文出处、评论、标签和删除记录共同合并，并发候选在同步设置中保留待选。模块启用状态、系列分类与译本说明仍由各设备独立保存，接收到笔记不会自动启用模块。原文回跳要求文档 ID 和文件指纹匹配，或使用资料库已由来源证据核实、且精确 EPUB 指纹一致的文档映射；存储及传输中的原始出处身份保持不变。<a href="data-and-sync.html#%E6%96%87%E5%AD%97-epub-%E4%B8%8E%E8%BD%BB%E5%B0%8F%E8%AF%B4%E7%AC%94%E8%AE%B0">同步与兼容范围</a></p>
+<p>文字笔记没有接入现有漫画截图笔记导出或 Eagle 发布。日语生词通过独立的个人资料文件参与完整 iCloud Drive／坚果云同步，保留各自 ID、删除记录和人工编辑冲突；机器缓存和服务配置不传输。完整资料库备份与漫画笔记单独备份的范围不同。<a href="content-search.html">正文搜索</a>可手动开启，只收录已经打开的 EPUB 章节和主动 OCR 页面，不自动扫描整书。朗读、整书自动翻译及新平台工程仍不在本轮范围。<a href="project-status.html">当前开发与验收状态</a></p>
+<h2 id="设备验收">设备验收</h2>
+<p>已完成数据层、实际 EPUB.js／DOM 交互和 Flutter 组件验证；当前开发环境没有 Apple SDK。正式使用前仍需在 Mac／iPad 构建中确认原生编译、WebKit 分页、字体和图片解码、选区手势、弹注焦点及插图放大。具体样本结构、测试命令与结果见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/validation/light-novel-20261118.md">验证记录</a>。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

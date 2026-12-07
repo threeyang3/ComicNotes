@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="Windows 10/11 x64 安装包、WebView2/OCR/PDF 支持与覆盖升级说明。"><title>Windows 桌面说明 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html" aria-current="page">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="漫笺-windows-桌面预览">漫笺 Windows 桌面预览</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#安装并开始阅读">安装并开始阅读</a></li><li><a href="#近期更新">近期更新</a></li><li><a href="#pdfepub-与日语辅助">PDF、EPUB 与日语辅助</a></li><li><a href="#与-mac-的差异">与 Mac 的差异</a></li></ul></nav>
+<p>Windows 版沿用桌面书库、侧栏、作品详情和阅读工具栏。文件选择、窗口按钮和全屏由 Windows 处理。预览构建面向 Windows 10/11 x64。界面使用 Windows 自带的 Segoe UI 和微软雅黑 UI。</p>
+<h2 id="安装并开始阅读">安装并开始阅读</h2>
+<ol>
+<li>从私有 GitHub Releases 下载 <code>*-windows-x64-preview-setup.exe</code>，安装后从开始菜单打开「漫笺」。使用便携 ZIP 时，解压完整目录后双击 <code>manjian.exe</code>。<a href="https://github.com/threeyang3/ComicNotes/releases/tag/v0.1.0-windows-preview.4">Windows 预发行</a> · <a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/release/WINDOWS.md">安装、更新和卸载</a></li>
+<li>点击窗口顶部「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。支持 CBZ、PDF、图片或文字 EPUB，以及无 DRM 的经典图片 MOBI。漫笺保存可离线阅读的副本。</li>
+<li>打开一卷，用方向键或 Page Up / Page Down 翻页。在「添加笔记」中保存书签、画面或点批注，之后可从侧栏「笔记」回到原页。右键漫画页可导出原页 PNG 或添加笔记。</li>
+<li>使用 Ctrl+O 导入、Ctrl+F 搜索、Ctrl+, 打开设置。「设置 → 通用」可以切换深浅色、皮肤、侧栏和书库布局。</li>
+</ol>
+<p>本机书库、阅读进度和漫画缓存保存在 <code>%LOCALAPPDATA%\Manjian\Library</code>。登录信息由当前 Windows 用户的 DPAPI 加密，备份不会复制登录信息。更新时关闭漫笺，再运行新版安装器。便携版可解压到新目录，两个发行方式都沿用原资料库。可在「设置 → 数据」备份和恢复本机资料、选择下载文件夹，或把笔记写成 Obsidian 可读的 Markdown 和 PNG。<a href="data-and-sync.html">数据与同步</a></p>
+<p>如果要让资源管理器直接打开漫画，在文件的「打开方式」中选择 <code>manjian.exe</code>。Windows 会启动漫笺，或将文件送给已打开的窗口。在「设置 → 通用 → 漫画文件的默认打开方式」启用笔记回源链接后，可从 Markdown、HTML 或 Eagle 回到相应原页。</p>
+<h2 id="近期更新">近期更新</h2>
+<ul>
+<li>作品详情使用单行窗口顶栏。左侧是返回和页面操作，中间可拖动窗口，右侧保留最小化、最大化和关闭。</li>
+<li>只有一份本机漫画文件、没有作品资料和明确卷号时，作品详情使用精简布局。封面和阅读入口集中展示，点「文件详情」可查看原文件名与路径。</li>
+<li>主工作区顶栏左侧是侧栏开关、导入和搜索，右侧保留最小化、最大化和关闭。媒体库和题材标签从侧栏进入，阅读统计和网盘来源在侧栏底部的设置上方。</li>
+<li>漫画页的搜索框与阅读状态筛选并排，状态筛选与上方操作组右对齐。笔记工作区的标题、搜索、已保存视图和笔记操作在侧栏右边，窗口较窄时会分行显示。</li>
+<li>主页集中展示续读和近期活动。媒体库可按题材、作者等条件筛选。沉浸详情提供阅读、卷册与资源、资料、笔记四页，并按窗口宽度调整布局。<a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a></li>
+<li>漫画阅读器的「画面」工具可调整背景、旋转和线条增强。从支持的远程来源导入时，漫笺会尝试恢复同目录或登记的外挂资料。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/portable-companions.md">外挂资料</a></li>
+<li>在作品详情将作品移入隐私空间，在主页用 <code>Ctrl+Shift+P</code> 解锁。Windows 锁屏或断开当前会话时，漫笺会锁定隐私空间。<a href="library-and-reading.html#%E9%9A%90%E8%97%8F%E4%BD%9C%E5%93%81%E5%B9%B6%E9%94%81%E5%AE%9A%E9%9A%90%E7%A7%81%E7%A9%BA%E9%97%B4">隐私空间</a></li>
+</ul>
+<h2 id="pdfepub-与日语辅助">PDF、EPUB 与日语辅助</h2>
+<ul>
+<li>PDF 由 Windows 自带的 PDF 引擎逐页绘制，可从支持分段读取的来源打开。目录可从书库中已保存的章节和外挂资料恢复。</li>
+<li>文字 EPUB 使用 Microsoft Edge WebView2 重排。可调整字号、行距与主题，并在再次打开时回到文字位置。如果系统缺少 WebView2，安装微软的 Evergreen Runtime 后重新打开漫笺。<a href="https://developer.microsoft.com/microsoft-edge/webview2/#download">微软 WebView2 下载</a></li>
+<li>漫画 OCR 在设备上执行，支持 Windows 已安装的日语、简体中文和繁体中文 OCR 语言组件。识别语言缺失时，从 Windows「设置 → 时间和语言 → 语言和区域」管理相应语言功能。翻译使用用户配置的 DeepL 或在线 AI 服务，由用户发起；人工修订和词句收藏仍在资料库内。<a href="japanese-translation.html">日语阅读辅助</a></li>
+</ul>
+<h2 id="与-mac-的差异">与 Mac 的差异</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>Windows 预览</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>窗口与设置</td>
+<td>使用紧凑工具栏、圆角菜单和实色面板。Windows 11 的原生标题栏跟随漫笺皮肤，系统高对比度启用后使用系统配色。窗口按钮与系统文件对话框由 Windows 管理。</td>
+</tr>
+<tr>
+<td>同步与授权</td>
+<td>可使用坚果云同步、WebDAV、OPDS 和已有的跨平台授权方式。OneDrive 可在默认浏览器中打开设备授权页。iCloud Drive 直接同步与部分 Apple 内嵌网盘授权窗口仍由 Apple 版提供。</td>
+</tr>
+<tr>
+<td>编辑原书目录</td>
+<td>可编辑书库章节和导出外挂资料。Apple 版的 PDF 内嵌书签读取、将章节嵌入 PDF／CBZ／EPUB 新副本等能力仍有差异。</td>
+</tr>
+<tr>
+<td>Kindle</td>
+<td>可转换并发送漫画。使用 QQ 邮箱的 SMTP 授权码和 Amazon 提供的 Kindle 收件地址。<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/guide/kindle-delivery.md">Kindle 设置</a></td>
+</tr>
+<tr>
+<td>本机 Agent</td>
+<td>可在「设置 → 数据 → 自动化」开启。Codex MCP 适配器另需 Node.js，按使用指南配置。<a href="manjian-agent.html">Agent 接入</a></td>
+</tr>
+</tbody></table>
+</div>
+<p>源码构建和隔离验收命令见<a href="https://github.com/threeyang3/ComicNotes/blob/main/docs/development.md#windows-%E6%A1%8C%E9%9D%A2%E6%9E%84%E5%BB%BA">开发说明</a>。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f6f5f0"><meta name="description" content="应用内许可入口、已有声明及素材来源的边界。"><title>第三方许可与来源 · 漫笺说明中心</title><link rel="icon" href="../assets/app-icon.png"><link rel="stylesheet" href="../styles.css"><script defer src="../site.js"></script></head>
+<body><a class="skip-link" href="#main">跳到正文</a><header class="site-header"><div class="container header-inner"><a class="brand" href="../index.html" aria-label="漫笺首页"><img src="../assets/app-icon.png" alt="" width="42" height="42"><span>漫笺 <small>MANJIAN 1.0</small></span></a><button class="nav-toggle" aria-expanded="false" aria-controls="site-nav" hidden>菜单</button><nav id="site-nav" class="site-nav" aria-label="主导航"><a href="../index.html#experience">功能体验</a><a href="../index.html#translation">日语翻译</a><a href="../index.html#details">打磨细节</a><a href="index.html">使用指南</a><a href="faq.html">常见问题</a><a class="nav-cta" href="../index.html#downloads">下载 1.0.0 ↗</a></nav></div></header>
+<main class="container guide-layout" id="main"><aside class="guide-sidebar"><h2>漫笺说明中心</h2><nav aria-label="使用指南"><a href="index.html">说明目录</a><a href="getting-started.html">开始使用</a><a href="windows-desktop-preview.html">Windows 桌面说明</a><a href="android-tablet-testing.html">Android 手机与平板</a><a href="library-and-reading.html">书库与阅读</a><a href="media-library-and-cinematic-detail.html">媒体库与作品详情</a><a href="epub-reading.html">文字 EPUB 阅读</a><a href="light-novel-module.html">轻小说模块</a><a href="japanese-translation.html">日语阅读辅助</a><a href="content-search.html">正文搜索</a><a href="online-catalogs.html">在线书库</a><a href="notes-and-export.html">笔记与导出</a><a href="data-and-sync.html">数据与同步</a><a href="metadata-and-chapters.html">聚合目录与卷册元数据</a><a href="manjian-agent.html">本机 MCP</a><a href="features.html">功能地图</a><a href="project-status.html">当前开发状态</a><a href="third-party-notices.html" aria-current="page">第三方许可与来源</a><a href="faq.html">常见问题</a></nav><p class="sidebar-note">漫笺 1.0.0（1.0.0+58）<br>核对于 2026-12-08<br>macOS · Windows · Android</p></aside><article class="prose"><div class="breadcrumb">MANJIAN 1.0 / 使用指南</div><h1 id="第三方代码与资源出处">第三方代码与资源出处</h1><nav class="guide-toc" aria-label="本页目录"><strong>本页内容</strong><ul><li><a href="#在应用中查看">在应用中查看</a></li><li><a href="#已保存的代码与素材记录">已保存的代码与素材记录</a></li><li><a href="#android-文档与语言能力">Android 文档与语言能力</a></li><li><a href="#windows-文档与语言能力">Windows 文档与语言能力</a></li><li><a href="#dartflutter-与工具依赖">Dart、Flutter 与工具依赖</a></li><li><a href="#仍需保留的明确边界">仍需保留的明确边界</a></li></ul></nav>
+<p>维护日期：2026-11-19。本文记录当前 Apple 应用及仓库工具中的第三方代码、素材来源和许可文本保存位置。项目自身的公开分发许可仍按 <a href="../index.html">README</a> 记为未确定；本次维护没有选择或改变项目许可。</p>
+<h2 id="在应用中查看">在应用中查看</h2>
+<p>打开「设置 → 通用 → 关于 → 第三方许可」，可以按组件或来源名称搜索，打开并复制完整文本。macOS 原生设置与应用内设置使用同一入口；关闭许可页后，原生设置窗口恢复显示。</p>
+<p><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/app/third_party_licenses.dart">许可页实现</a>只在打开页面时读取 Flutter 的 <code>LicenseRegistry</code> 和下表中的随包文本。启动应用、生成设置快照、浏览书库和输入搜索词都不会重新收集许可，不访问网络。随包文本直接读取现有文件，保留原文；读取失败显示重试入口，不把不完整列表当作成功。</p>
+<h2 id="已保存的代码与素材记录">已保存的代码与素材记录</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>内容</th>
+<th>来源与版本</th>
+<th>现有文本、打包方式</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>EPUB.js 浏览器分发</td>
+<td><a href="https://github.com/futurepress/epub.js/tree/v0.3.93">EPUB.js 0.3.93</a>，<a href="https://registry.npmjs.org/epubjs/-/epubjs-0.3.93.tgz">官方 npm 压缩包</a></td>
+<td>未改动的脚本和 <a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/assets/epub/EPUBJS-LICENSE.txt">EPUBJS-LICENSE.txt</a> 均由原生编辑包的 <a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/pubspec.yaml">Flutter assets</a> 声明。来源、归档完整性值与文件摘要见 <a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/assets/epub/README.md">资源 README</a>。</td>
+</tr>
+<tr>
+<td>EPUB.js 分发中内含的组件</td>
+<td>现有清单记录 <code>@xmldom/xmldom 0.7.5</code>、<code>core-js 3.18.3</code>、<code>d 1.0.0</code>、<code>es5-ext 0.10.24</code>、<code>event-emitter 0.3.5</code>、<code>localforage 1.10.0</code>、<code>lodash 4.17.21</code>、<code>marks-pane 1.0.9</code>、<code>path-webpack 0.0.3</code>、<code>lie 3.1.1</code>、<code>immediate 3.0.6</code></td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/assets/epub/THIRD-PARTY-NOTICES.txt">THIRD-PARTY-NOTICES.txt</a> 保存逐项来源 URL、已有署名与许可文本，并作为 Flutter asset 打包。清单来源是上游锁文件和源码映射；<code>lie</code>、<code>immediate</code> 属于内含的 localforage 分发。JSZip 未随该浏览器分发打包。</td>
+</tr>
+<tr>
+<td>MangaTag 的 Apple Vision 集成设计参考</td>
+<td><a href="https://github.com/threeyang3/MangaTag/tree/db85c44289dcdde2153a96256fd5950fd7bb951f">固定提交 db85c442</a>，<a href="https://github.com/threeyang3/MangaTag/blob/db85c44289dcdde2153a96256fd5950fd7bb951f/comicapi/book/vision_ocr.swift">参考 Swift 文件</a></td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/darwin/Resources/MangaTag-NOTICE.txt">MangaTag-NOTICE.txt</a>、<a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/darwin/Resources/MangaTag-LICENSE.txt">MangaTag-LICENSE.txt</a> 和包级 <a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/NOTICE">NOTICE</a> 已保存。前两份由 <a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/darwin/comicnotes_editorial_native.podspec">CocoaPods resource bundle</a> 及 Flutter assets 引用；许可页读取同一源文件。应用没有打包 MangaTag 的 Python／Qt 运行时。</td>
+</tr>
+<tr>
+<td>网盘服务图标</td>
+<td>百度网盘、坚果云、OneDrive、夸克、115 的服务方 App Store 页面</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/assets/cloud_providers/README.md">图标来源 README</a> 保存具体来源链接，与五份 PNG 一并声明为应用资源。许可页显示原始出处记录。</td>
+</tr>
+<tr>
+<td>系列外部链接图标</td>
+<td>Bangumi、COMICORES、Kmoe 的 favicon</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/assets/series_links/README.md">系列链接图标 README</a> 保存主页、图标 URL 和转换说明，与三份 PNG 一并声明为应用资源。许可页显示原始出处记录。</td>
+</tr>
+<tr>
+<td>漫笺应用图标</td>
+<td><a href="https://github.com/threeyang3/ComicNotes/blob/main/assets/brand/README.md">品牌资源 README</a> 记录用户选定的原始 PNG、母版和尺寸转换过程</td>
+<td>原图、生成尺寸及平台图标保存在品牌资源与 Asset Catalog 中。现有记录描述制作过程，没有为该素材增加新的第三方许可或权利人授权声明。</td>
+</tr>
+</tbody></table>
+</div>
+<p>Apple 系统框架和系统 zlib 的链接声明见上述 podspec；它们没有作为另一个 OCR 模型或浏览器引擎复制进此原生包。运行时按用户操作检索的作品背景与书库原文件也不是本仓库统一授予许可的素材。背景的来源记录由 <a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_background_selection.dart">SeriesBackgroundSelection</a> 保存，检索入口及 API 来源见 <a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/lib/features/library/series_artwork_catalog.dart">SeriesArtworkCatalog</a>。</p>
+<h2 id="android-文档与语言能力">Android 文档与语言能力</h2>
+<p>Android 版的 PDF 和文字 EPUB 分别由设备提供的 PdfRenderer 和 Android System WebView 处理。APK 包含 Google ML Kit 的日文和中文文字识别，再使用同系列本机翻译 SDK 下载日语与中文模型。识别和已安装模型的翻译在设备执行。译文提供方说明保存在应用的「第三方许可」。<a href="https://developers.google.com/ml-kit/vision/text-recognition/v2/android">文字识别</a> · <a href="https://developers.google.com/ml-kit/language/translation/android">本机翻译用法</a> · <a href="https://developers.google.com/ml-kit/language/translation/translation-terms">Google 本机翻译使用指南</a></p>
+<h2 id="windows-文档与语言能力">Windows 文档与语言能力</h2>
+<p>Windows 使用系统 PDF 渲染和 OCR 组件。文字 EPUB 使用 Microsoft Edge WebView2 Evergreen 运行时。构建只链接 Microsoft 官方 SDK 的 WebView2 Loader，发行包的 <code>licenses/WebView2</code> 目录保存 SDK 的原版许可与通知。运行时由 Windows 或用户安装。<a href="https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.2903.40">Microsoft.Web.WebView2 1.0.2903.40</a></p>
+<h2 id="dartflutter-与工具依赖">Dart、Flutter 与工具依赖</h2>
+<p>当前各工作区成员直接声明的外部运行时 pub 包包括 <code>archive</code>、<code>crypto</code>、<code>cupertino_icons</code>、<code>ffi</code>、<code>file_selector</code>、<code>html</code>、<code>image</code>、<code>mailer</code>、<code>meta</code>、<code>path</code>、<code>path_provider</code>、<code>sqlite3</code>、<code>sqlite3_flutter_libs</code>、<code>xml</code>；另使用 Flutter SDK。实际解析版本以 <a href="https://github.com/threeyang3/ComicNotes/blob/main/pubspec.lock">pubspec.lock</a> 为准，应用声明见 <a href="https://github.com/threeyang3/ComicNotes/blob/main/apps/comicnotes/pubspec.yaml">pubspec.yaml</a>。本文不再手工维护一份容易过期的传递依赖许可副本。</p>
+<p>Flutter 工具会从包的许可文件收集文本到资产包的 <code>NOTICES</code>／<code>NOTICES.Z</code>，运行时通过 <code>LicenseRegistry</code> 提供读取。仓库锁定的 Flutter 3.44.9 收集器优先读取包根目录 <code>NOTICES</code>，再读取 <code>LICENSE</code>，也处理清单显式声明的额外许可。依据：<a href="https://api.flutter.dev/flutter/foundation/LicenseRegistry-class.html">Flutter LicenseRegistry 文档</a>、<a href="https://github.com/flutter/flutter/blob/3.44.9/packages/flutter_tools/lib/src/license_collector.dart">3.44.9 收集器源码</a>。本次许可页复用这个机制，并单独加载表中命名不同的资产文本，避免把“已声明为 asset”误当成“已自动进入许可证注册表”。</p>
+<p>两个 Node 工作区另有用途：</p>
+<ul>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/tools/manjian_mcp/package.json">本机 MCP 适配器</a>使用单独安装的 MCP SDK 与 Zod，固定解析记录在旁边的 <code>package-lock.json</code>。安装方式见 <a href="manjian-agent.html">MCP 说明</a>。这套 Node 安装没有合并到 Flutter 许可页。</li>
+<li><a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/test/dom/package.json">EPUB DOM 测试</a>使用固定版本的开发依赖 jsdom；<a href="https://github.com/threeyang3/ComicNotes/blob/main/packages/comicnotes_editorial_native/test/run_epub_dom_tests.sh">测试脚本</a>在临时目录安装并清理，不将其作为应用资产打包。</li>
+</ul>
+<h2 id="仍需保留的明确边界">仍需保留的明确边界</h2>
+<ol>
+<li><strong>素材授权记录。</strong> 两组服务／站点图标已有出处链接，但仓库没有附带相应权利人的再分发授权记录；品牌图标记录同样只描述用户选择和转换过程。本页与应用内展示不会补写不存在的授权。</li>
+<li><strong>上游分发缺项。</strong> 现有 EPUB 通知注明 <code>marks-pane 1.0.9</code>、<code>path-webpack 0.0.3</code> 的 npm 分发没有单独许可文件，保存的是其元数据声明、作者信息和 MIT 文本。本次保留原记录，没有虚构新的版权署名。</li>
+<li><strong>发行产物。</strong> 本轮检查了源文件、资源声明及 Flutter 测试资产，未进行 Mac／iPad 安装包、CocoaPods 最终致谢文件或独立 Node 分发包的逐项核对。实际发行产物核对随本轮暂缓的验收继续后移，本文不将其标为完成。</li>
+</ol>
+<p>本次自动化覆盖：六份随包文本能通过实际 Flutter asset bundle 读取并逐字匹配源文件；许可页按需加载、搜索不重载、失败后只在点击时重试；共用设置和 macOS 方法通道均能分发许可入口。已有 EPUB 资源预检继续核对固定脚本摘要、宿主语法及许可文件存在性。</p>
+<div class="guide-end"><a href="index.html">← 返回说明中心</a><a href="../index.html">返回漫笺首页 ↗</a></div></article></main>
+<footer class="site-footer"><div class="container footer-meta"><span>漫笺 1.0.0 · 阅读漫画，留下自己的注脚。</span><span>macOS Universal · Windows x64 · Android arm64 · 资料库操作前建议先备份</span></div></footer></body></html>
