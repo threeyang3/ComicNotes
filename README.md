@@ -14,9 +14,9 @@
 
 [在线说明网站](https://threeyang.top/ComicNotes/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
-![漫笺主页按系列展示继续阅读、欲读清单和最近加入](docs/media/library-overview-real.webp)
+![漫笺 1.0《葬送的芙莉莲》台版作品详情页，展示 14 卷正篇、画集分区与东立台版标签](docs/media/frieren-detail-real.jpg)
 
-*macOS 实拍，使用《雨后书店》等虚构书目的演示书库。[截图来源与环境](docs/screenshots.md)*
+*macOS 实拍（漫笺 1.0.0，以《葬送的芙莉莲》东立台版演示）。[截图来源与环境](docs/screenshots.md)*
 
 ## 功能概览
 
