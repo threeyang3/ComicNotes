@@ -26,7 +26,7 @@ CBZ 支持 ZIP 内漫画图片；RAR／CBR 不能仅通过改扩展名变成 CBZ
 
 ### 支持 Windows、Android、iPad 吗？
 
-目前提供 macOS 和 iPadOS 私有测试包，以及 Windows 桌面和 Android 预览。iPad 需要个人签名，Android 测试包面向 Android 8.0 或更新版本的 ARM64 手机与平板。Linux 暂未提供测试包。[安装和平台差异](getting-started.md) · [Android 手机和平板预览](android-tablet-testing.md)
+**漫笺 1.0.0（`1.0.0+58`）**已正式提供 **macOS（Universal）**、**Windows（x64）** 和 **Android（ARM64 手机与平板，Android 8.0+）** 安装包；iPadOS 提供私有签名包（iPadOS 15+），Linux 暂未提供安装包。[下载与安装指南](getting-started.md) · [Windows 说明](windows-desktop-preview.md) · [Android 说明](android-tablet-testing.md)
 
 ## 书库与阅读
 

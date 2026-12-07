@@ -27,7 +27,8 @@ function activateTab(tab, focus = false) {
     const selected = item === tab;
     item.setAttribute('aria-selected', String(selected));
     item.tabIndex = selected ? 0 : -1;
-    document.getElementById(item.getAttribute('aria-controls')).hidden = !selected;
+    const panel = document.getElementById(item.getAttribute('aria-controls'));
+    if (panel) panel.hidden = !selected;
   });
   if (focus) tab.focus();
 }
@@ -69,5 +70,48 @@ if (guideSearch) {
     });
     const status = document.querySelector('#guide-search-status');
     if (status) status.textContent = query ? `找到 ${count} 篇相关指南` : '按主题、关键词查找指南';
+  });
+}
+
+// Accessible image lightbox for .screenshot-link elements
+const shotLinks = [...document.querySelectorAll('a.screenshot-link')];
+if (shotLinks.length) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'lightbox';
+  dialog.setAttribute('aria-label', '原图预览');
+  dialog.innerHTML = `
+    <div class="lightbox-inner">
+      <div class="lightbox-bar">
+        <span class="lightbox-caption"></span>
+        <div class="lightbox-actions">
+          <a class="lightbox-raw" target="_blank" rel="noopener noreferrer">新标签打开原图 ↗</a>
+          <button type="button" class="lightbox-close" aria-label="关闭预览">关闭</button>
+        </div>
+      </div>
+      <div class="lightbox-stage"><img alt=""></div>
+    </div>`;
+  document.body.appendChild(dialog);
+  const lbImg = dialog.querySelector('img');
+  const lbCaption = dialog.querySelector('.lightbox-caption');
+  const lbRaw = dialog.querySelector('.lightbox-raw');
+  const lbClose = dialog.querySelector('.lightbox-close');
+
+  const closeLightbox = () => { if (dialog.open) dialog.close(); };
+  lbClose.addEventListener('click', closeLightbox);
+  dialog.addEventListener('click', e => {
+    if (e.target === dialog) closeLightbox();
+  });
+
+  shotLinks.forEach(link => {
+    link.addEventListener('click', e => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      const img = link.querySelector('img');
+      lbImg.src = link.href;
+      lbImg.alt = img?.alt ?? '';
+      lbCaption.textContent = img?.alt?.replace(/^放大查看/, '') ?? '应用界面实拍';
+      lbRaw.href = link.href;
+      dialog.showModal();
+    });
   });
 }

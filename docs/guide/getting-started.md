@@ -6,20 +6,19 @@
 
 已经装好漫笺时，可在 Mac 或 iPad 的「设置 → 帮助」打开「应用内使用说明」，离线搜索操作步骤。旁边的「说明网站」在默认浏览器打开图文指南，访问私密站点需要有权限的 ChatGPT 账号。
 
-## 获取测试版
+## 获取 1.0.0 正式版
 
-测试包由维护者提供。有仓库权限的测试用户也可在私有 GitHub Releases 获取 macOS、iPadOS、Android 和 Windows 的测试包。版本号和安装要求见各平台发布说明。[私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
+当前最新版本为 **漫笺 1.0.0（`1.0.0+58`）**，可在 [GitHub Releases v1.0.0](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 直接获取 macOS、Windows 和 Android 安装包。
 
-| 项目 | 当前说明 |
+| 平台 | 当前安装包与系统要求 |
 | --- | --- |
-| 主要使用平台 | macOS，主要使用与验收环境为 Apple Silicon Mac |
-| 系统版本 | 工程最低声明为 macOS 12.0；主要原生界面验收在 macOS 26，旧系统控件外观可能不同 |
-| Intel Mac | macOS 通用 DMG 包含 arm64 与 x86_64。Intel 真机体验尚未完成全面验收 |
-| iPad | iPadOS 15 及以上的 arm64 设备；需自行签名安装。支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI |
-| Android | Android 8.0 及以上的 ARM64 手机和平板。[Android 预览说明](android-tablet-testing.md) |
-| 登录要求 | 本地阅读和笔记不要求账号；使用某个网盘或同步时再连接对应服务 |
+| macOS | `Manjian-1.0.0+58-macOS-universal.dmg`（Apple Silicon + Intel 通用）；最低 macOS 12.0，主要在 Apple Silicon 上验收 |
+| Windows | `Manjian-1.0.0+58-windows-x64-setup.exe`（Windows 10/11 x64 安装程序，沿用原 `AppId` 支持直接覆盖升级）[Windows 指南](windows-desktop-preview.md) |
+| Android | `Manjian-1.0.0+58-android-arm64.apk`（Android 8.0+ ARM64 手机与平板，沿用原包名支持直接覆盖升级）[Android 指南](android-tablet-testing.md) |
+| iPadOS | iPadOS 15 及以上的 arm64 设备；私有测试包需个人开发签名安装，支持 CBZ、PDF、图片 EPUB 和经典图片 MOBI |
+| 登录要求 | 本地阅读和笔记不要求账号；使用网盘、翻译或同步时再按需连接对应服务 |
 
-macOS 测试包使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能需要手动允许。各构建的签名、架构和升级兼容性见随包说明。
+macOS 安装包使用 Ad Hoc 签名、未经 Apple 公证，首次打开需按下方步骤手动允许。可在应用的「设置 → 关于」查看并一键复制当前版本与系统诊断信息（`1.0.0 (58)`）。
 
 ## 在 Mac 安装并首次打开
 
@@ -29,6 +28,11 @@ macOS 测试包使用 Ad Hoc 签名，未经 Apple 公证，首次打开可能�
 4. 若提示应用已损坏、无法运行，或没有出现相应允许入口，把完整提示和系统版本反馈给维护者，重新取得匹配的安装包。
 
 首次打开后的空书库是正常状态。若你是覆盖更新后突然看到空书库，请先查看下文的[更新后找不到原书库](#更新后找不到原书库)，不要急着重新导入全部文件。
+
+## 在 Windows 与 Android 安装和升级
+
+- **Windows**：下载并运行 `Manjian-1.0.0+58-windows-x64-setup.exe`。安装程序沿用原 `AppId`，从旧版预览版直接覆盖安装会保留资料库、阅读进度、笔记和本机配置。
+- **Android**：下载 `Manjian-1.0.0+58-android-arm64.apk` 并在设备上安装（首次侧载需允许安装未知来源应用）。沿用原包名与签名密钥，可从旧版预览直接覆盖升级。
 
 ## iPadOS 私有测试
 
@@ -107,13 +111,13 @@ macOS 26 或更新版本可在「设置 → 通用 → 外观与启动」开启 
 
 ## 提交一次有用的反馈
 
-反馈时写明版本或构建日期、macOS 版本与芯片、使用的格式和来源，以及「原本想做什么」「实际发生什么」。附上最短复现步骤与必要截图；图片中隐藏账号信息、个人路径和登录凭据。若属于特定漫画问题，可以先提供页数、文件大小和版式特征，再与维护者确认是否需要样本。
+在「设置 → 关于」点击版本号条目即可一键复制当前应用版本与系统信息（例如 `漫笺 1.0.0 (58)`）。反馈时附上该信息、使用的格式和来源，以及「原本想做什么」「实际发生什么」和最短复现步骤（截图请遮挡账号、个人路径和登录凭据）。若遇到启动恢复异常，可先在启动界面点击「重新尝试」或「取消待执行恢复并保留原资料」。
 
 ---
 
 ### 文档依据
 
-本文按 `main` 提交 `120c845f` 核对，安装包自身的版本说明优先。
+本文按 `main` 提交 `628b5af`（**漫笺 1.0.0 / `1.0.0+58`**，2026-12-08）核对，各平台安装包自身的发布说明优先。
 
 - [应用初始化与资料路径](../../apps/comicnotes/lib/app/app_dependencies.dart)、[应用身份](../../apps/comicnotes/macos/Runner/Configs/AppInfo.xcconfig)
 - [资料库备份实现](../../apps/comicnotes/lib/features/backup/library_backup.dart)、[平台格式边界](../../apps/comicnotes/lib/features/documents/document_capabilities.dart)

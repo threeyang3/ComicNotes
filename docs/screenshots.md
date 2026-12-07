@@ -11,6 +11,8 @@
 | 截图 | 画面内容 | 文档位置 |
 | --- | --- | --- |
 | [主页](media/library-overview-real.webp) | 按系列查看继续阅读、欲读清单和最近加入 | 项目首页、功能地图、说明网站 |
+| [媒体库（浅色）](media/media-library-real.png) | 完整封面馆藏、题材/年份/连载筛选与阅读进度 | 说明网站 |
+| [沉浸式作品详情（深色）](media/series-cinematic-real.png) | 作品背景氛围、横向卷册列表与版别标签 | 说明网站 |
 | [作品详情](media/series-detail-real.webp) | 《雨后书店》的卷册、入库状态、版别与继续阅读 | 书库指南、说明网站 |
 | [聚合目录](media/chapter-directory-real.webp) | 按卷册浏览章节和起始文件页 | 聚合目录指南、说明网站 |
 | [元数据管理](media/metadata-management-real.webp) | 从「资料」标签核对系列、卷册和当前版本，按需在线匹配 | 卷册元数据指南、说明网站 |
