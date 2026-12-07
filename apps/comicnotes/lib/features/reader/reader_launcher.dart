@@ -769,10 +769,13 @@ class ReaderLauncher {
       onSourceCloseAvailable?.call(() async {
         bool canLeave() => route.isCurrent && active() && !switching;
         bool blocked() {
-          _message(context, '请先完成当前操作，再打开漫笺链接。');
+          if (context.mounted) {
+            _message(context, '请先完成当前操作，再打开漫笺链接。');
+          }
           return false;
         }
 
+        if (!context.mounted || !route.isActive) return false;
         if (!canLeave()) return blocked();
         final editor = volume!.editorKey.currentState;
         if (editor == null) {
@@ -1567,22 +1570,24 @@ class ReaderLauncher {
                       );
                     },
                   );
+                  NormalizedRect? region;
                   try {
-                    final region = await showReaderTranslationDialog(
+                    region = await showReaderTranslationDialog(
                       context,
                       session,
                     );
-                    if (region != null &&
-                        context.mounted &&
-                        isCurrentVolume() &&
-                        request.isCurrent()) {
-                      await request.revealRegion(region);
-                    }
                   } catch (_) {
                     session.dispose();
                     if (context.mounted && isCurrentVolume()) {
                       _message(context, '无法打开翻译工具，请检查本机存储后重试。');
                     }
+                    return;
+                  }
+                  if (region != null &&
+                      context.mounted &&
+                      isCurrentVolume() &&
+                      request.isCurrent()) {
+                    await request.revealRegion(region);
                   }
                 }
               : null,

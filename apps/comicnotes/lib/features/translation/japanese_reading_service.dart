@@ -85,7 +85,10 @@ final class JapaneseReadingService {
       () => unawaited(apple.cancel(id).catchError((Object _) {})),
     );
     try {
-      final availability = await _wait(apple.availability(), token);
+      final availability = await _wait(
+        apple.availability().timeout(const Duration(seconds: 20)),
+        token,
+      );
       if (!availability.ready) {
         throw TranslationFailure(
           availability.available ? 'resources_not_ready' : 'unsupported',
@@ -95,7 +98,9 @@ final class JapaneseReadingService {
         );
       }
       final result = await _wait(
-        apple.translate(items: {'selection': text}, requestId: id),
+        apple
+            .translate(items: {'selection': text}, requestId: id)
+            .timeout(const Duration(seconds: 60)),
         token,
       );
       final translated = result['selection'];
@@ -103,6 +108,13 @@ final class JapaneseReadingService {
         throw const TranslationFailure('response', '系统没有返回此词句的译文。');
       }
       return translated;
+    } on TimeoutException {
+      unawaited(apple.cancel(id).catchError((Object _) {}));
+      throw const TranslationFailure(
+        'timeout',
+        '系统翻译超时，请稍后重试。',
+        retryable: true,
+      );
     } finally {
       unsubscribe();
       _active.remove(token);
@@ -212,6 +224,9 @@ final class JapaneseReadingService {
     }
   }
 
+  static const _maxExplanationCacheEntries = 128;
+  final _explanationCache = <String, JapanesePhraseExplanation>{};
+
   Future<JapanesePhraseExplanation> explain(
     JapaneseLookupRequest request,
     TranslationCancellation token,
@@ -224,6 +239,17 @@ final class JapaneseReadingService {
         'configuration',
         '请先配置 DeepSeek 或其他 AI 服务。',
       );
+    }
+    final cacheKey = ChatCompletionsTranslationProvider.explanationCacheKey(
+      endpoint: Uri.parse(config.endpoint),
+      model: config.model,
+      request: request,
+      explanationPrompt: config.explanationPrompt,
+    );
+    final cached = _explanationCache.remove(cacheKey);
+    if (cached != null) {
+      _explanationCache[cacheKey] = cached;
+      return cached;
     }
     _active.add(token);
     JapaneseLookupProvider? provider;
@@ -239,7 +265,15 @@ final class JapaneseReadingService {
       final created = lookupFactory(config, key);
       provider = created;
       unsubscribe = token.onCancel(created.close);
-      return await _wait(created.explain(request, cancellation: token), token);
+      final explanation = await _wait(
+        created.explain(request, cancellation: token),
+        token,
+      );
+      if (_explanationCache.length >= _maxExplanationCacheEntries) {
+        _explanationCache.remove(_explanationCache.keys.first);
+      }
+      _explanationCache[cacheKey] = explanation;
+      return explanation;
     } finally {
       unsubscribe?.call();
       provider?.close();
@@ -250,6 +284,7 @@ final class JapaneseReadingService {
   void close() {
     if (_closed) return;
     _closed = true;
+    _explanationCache.clear();
     for (final token in _active.toList()) {
       token.cancel();
     }

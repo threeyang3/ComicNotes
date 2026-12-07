@@ -292,6 +292,7 @@ class OfflineCoordinator {
         size: 0,
       );
       final prior = store.latest(id);
+      _retained.remove(id);
       if (prior != null && prior.ownsStage && !prior.ownsFinal) {
         operation = _currentOperation = prior;
         durableCheckpoint = await _readCheckpoint(prior);
@@ -311,7 +312,6 @@ class OfflineCoordinator {
         }
       }
       operation ??= draft();
-      _retained.remove(id);
       if (locationId != null) {
         try {
           await files.path(operation!.staging);
@@ -924,21 +924,29 @@ class OfflineCoordinator {
     for (final entry in oldest) {
       final o = entry.operation;
       if (_active == o.documentId) continue;
-      final current = store.latest(o.documentId);
-      if (current?.id != o.id || current!.ownsFinal || !current.ownsStage) {
-        _retained.remove(o.documentId);
-        continue;
-      }
-      if (!entry.checkpoint.expired(_now().toUtc(), maximumCheckpointAge) &&
-          fits()) {
-        continue;
-      }
+      if (!_deleting.add(o.documentId)) continue;
       try {
-        await _discardPartial(current);
-      } catch (_) {
-        // The failed deletion remains cleanupRequired and still consumes its
-        // budget. Never create more retained data by pretending it was freed.
-        await _accountUncleared(current);
+        final current = store.latest(o.documentId);
+        if (current?.id != o.id || current!.ownsFinal || !current.ownsStage) {
+          _retained.remove(o.documentId);
+          continue;
+        }
+        if (!entry.checkpoint.expired(_now().toUtc(), maximumCheckpointAge) &&
+            fits()) {
+          continue;
+        }
+        try {
+          await _discardPartial(current);
+        } catch (_) {
+          // The failed deletion remains cleanupRequired and still consumes its
+          // budget. Never create more retained data by pretending it was freed.
+          final latest = store.latest(o.documentId);
+          if (latest != null && latest.ownsStage && !latest.ownsFinal) {
+            await _accountUncleared(latest);
+          }
+        }
+      } finally {
+        _deleting.remove(o.documentId);
       }
     }
     return fits();

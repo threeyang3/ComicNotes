@@ -392,10 +392,19 @@ void main() {
   );
 
   test(
-    'timeout closes the transport without retrying or cancelling the caller',
+    'timeout cancels the attempt without retrying or cancelling the caller',
     () async {
       final late = Completer<TranslationHttpResponse>();
-      final transport = _Transport((_, _) => late.future);
+      var calls = 0;
+      late TranslationCancellation attemptToken;
+      final transport = _Transport((_, cancellation) {
+        calls++;
+        if (calls == 1) {
+          attemptToken = cancellation;
+          return late.future;
+        }
+        return Future.value(TranslationHttpResponse(200, _reply(['一', '二'])));
+      });
       final provider = _provider(
         transport,
         timeout: const Duration(milliseconds: 10),
@@ -407,11 +416,15 @@ void main() {
         throwsA(_failure('timeout')),
       );
       expect(token.isCancelled, isFalse);
-      expect(transport.closes, 1);
+      expect(attemptToken.isCancelled, isTrue);
+      expect(transport.closes, 0);
       expect(transport.requests, hasLength(1));
-      await expectLater(
-        provider.translate(_items, cancellation: TranslationCancellation()),
-        throwsA(isA<TranslationCancelled>()),
+      expect(
+        await provider.translate(
+          _items,
+          cancellation: TranslationCancellation(),
+        ),
+        {'region-a': '一', 'region-b': '二'},
       );
       late.complete(TranslationHttpResponse(200, _reply(['一', '二'])));
     },
@@ -421,7 +434,16 @@ void main() {
     'timeout remains visible when a caller races against cancellation',
     () async {
       final late = Completer<TranslationHttpResponse>();
-      final transport = _Transport((_, _) => late.future);
+      var calls = 0;
+      late TranslationCancellation firstAttemptToken;
+      final transport = _Transport((_, cancellation) {
+        calls++;
+        if (calls == 1) {
+          firstAttemptToken = cancellation;
+          return late.future;
+        }
+        return Future.value(TranslationHttpResponse(200, _reply(['一', '二'])));
+      });
       final provider = _provider(
         transport,
         timeout: const Duration(milliseconds: 10),
@@ -445,9 +467,14 @@ void main() {
         ),
       );
       expect(token.isCancelled, isFalse);
-      expect(transport.closes, 1);
+      expect(firstAttemptToken.isCancelled, isTrue);
+      expect(transport.closes, 0);
       expect(transport.requests, hasLength(1));
       late.complete(TranslationHttpResponse(200, _reply(['一', '二'])));
+      expect(await provider.translate(_items, cancellation: token), {
+        'region-a': '一',
+        'region-b': '二',
+      });
     },
   );
 

@@ -8,9 +8,10 @@ import 'models.dart';
 import 'translation_provider.dart';
 
 final class TranslationHttpResponse {
-  const TranslationHttpResponse(this.statusCode, this.body);
+  const TranslationHttpResponse(this.statusCode, this.body, {this.retryAfter});
   final int statusCode;
   final String body;
+  final Duration? retryAfter;
 }
 
 /// Small transport seam for protocol tests. Implementations must cap the
@@ -62,9 +63,18 @@ final class IoTranslationHttpTransport implements TranslationHttpTransport {
         }
         bytes.add(chunk);
       }
+      final String text;
+      try {
+        text = utf8.decode(bytes.takeBytes());
+      } on FormatException {
+        throw const TranslationFailure('protocol', '翻译服务返回了无法解析的字符编码。');
+      }
       return TranslationHttpResponse(
         response.statusCode,
-        utf8.decode(bytes.takeBytes()),
+        text,
+        retryAfter: _parseRetryAfter(
+          response.headers.value(HttpHeaders.retryAfterHeader),
+        ),
       );
     }
 
@@ -93,6 +103,13 @@ final class IoTranslationHttpTransport implements TranslationHttpTransport {
     }
   }
 
+  static Duration? _parseRetryAfter(String? header) {
+    if (header == null) return null;
+    final seconds = int.tryParse(header.trim());
+    if (seconds == null || seconds <= 0) return null;
+    return Duration(seconds: seconds.clamp(1, 10));
+  }
+
   @override
   void close() {
     _closed = true;
@@ -109,23 +126,21 @@ final class ChatCompletionsTranslationProvider
     implements TranslationProvider, JapaneseLookupProvider {
   ChatCompletionsTranslationProvider({
     required this.endpoint,
-    required this.model,
+    required String model,
     required String apiKey,
     this.translationPrompt = TranslationPrompts.defaultTranslation,
     this.explanationPrompt = TranslationPrompts.defaultExplanation,
     this.timeout = const Duration(seconds: 40),
     TranslationHttpTransport? transport,
-  }) : _apiKey = apiKey,
+  }) : model = model.trim(),
+       _apiKey = apiKey.trim(),
        _transport = transport ?? IoTranslationHttpTransport() {
     validateEndpoint(endpoint);
     TranslationPrompts.validate(translationPrompt);
     TranslationPrompts.validate(explanationPrompt);
-    if (model.trim().isEmpty ||
-        model.length > 256 ||
-        apiKey.trim().isEmpty ||
-        apiKey.length > 16384 ||
-        apiKey.contains('\n') ||
-        apiKey.contains('\r') ||
+    if (this.model.isEmpty ||
+        this.model.length > 256 ||
+        !RegExp(r'^[\x21-\x7e]{1,16384}$').hasMatch(_apiKey) ||
         timeout <= Duration.zero ||
         timeout > const Duration(minutes: 2)) {
       throw const TranslationFailure('configuration', '请填写有效的模型名称和服务密钥。');
@@ -214,9 +229,10 @@ final class ChatCompletionsTranslationProvider
     if (_active != null) {
       throw const TranslationFailure('busy', '请等待当前翻译完成，或先取消。');
     }
+    final snapshot = List<TranslationText>.unmodifiable(items);
     final ids = <String>{};
     var characters = 0;
-    for (final item in items) {
+    for (final item in snapshot) {
       characters += item.text.length;
       if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(item.id) ||
           !ids.add(item.id) ||
@@ -225,16 +241,17 @@ final class ChatCompletionsTranslationProvider
         throw const TranslationFailure('input', '翻译条目为空、过长或编号无效，请缩小选区。');
       }
     }
-    if (items.length > maximumPageItems || characters > maximumPageCharacters) {
+    if (snapshot.length > maximumPageItems ||
+        characters > maximumPageCharacters) {
       throw const TranslationFailure('input', '当前页文字过多，请改用框选翻译。');
     }
-    if (items.isEmpty) return const {};
+    if (snapshot.isEmpty) return const {};
     _active = cancellation;
     try {
       final result = <String, String>{};
       var batch = <TranslationText>[];
       var batchCharacters = 0;
-      for (final item in items) {
+      for (final item in snapshot) {
         cancellation.throwIfCancelled();
         if (batch.isNotEmpty &&
             (batch.length >= maximumBatchItems ||
@@ -354,6 +371,8 @@ final class ChatCompletionsTranslationProvider
     for (var attempt = 0; attempt < 2; attempt++) {
       cancellation.throwIfCancelled();
       final TranslationHttpResponse response;
+      final attemptCancellation = TranslationCancellation();
+      final unlink = cancellation.onCancel(attemptCancellation.cancel);
       try {
         response = await Future.any([
           _transport.post(
@@ -364,19 +383,21 @@ final class ChatCompletionsTranslationProvider
             },
             body: body,
             timeout: timeout,
-            cancellation: cancellation,
+            cancellation: attemptCancellation,
           ),
-          cancellation.whenCancelled.then<TranslationHttpResponse>(
+          attemptCancellation.whenCancelled.then<TranslationHttpResponse>(
             (_) => throw const TranslationCancelled(),
           ),
         ]).timeout(timeout);
       } on TimeoutException {
-        cancellation.cancel();
+        attemptCancellation.cancel();
         throw const TranslationFailure(
           'timeout',
           '翻译请求超时，请重试。',
           retryable: true,
         );
+      } finally {
+        unlink();
       }
       cancellation.throwIfCancelled();
       if (response.statusCode == 200) return response.body;
@@ -384,8 +405,9 @@ final class ChatCompletionsTranslationProvider
       // timeout failures are surfaced to avoid silently repeating billed work.
       if (attempt == 0 &&
           const [429, 502, 503, 504].contains(response.statusCode)) {
+        final delay = response.retryAfter ?? const Duration(milliseconds: 400);
         await Future.any([
-          Future<void>.delayed(const Duration(milliseconds: 400)),
+          Future<void>.delayed(delay),
           cancellation.whenCancelled.then<void>(
             (_) => throw const TranslationCancelled(),
           ),
@@ -395,6 +417,7 @@ final class ChatCompletionsTranslationProvider
       throw TranslationFailure(
         'http_${response.statusCode}',
         switch (response.statusCode) {
+          301 || 302 || 307 || 308 => '翻译服务返回了重定向，为保护密钥已中止，请填写最终接口地址。',
           401 || 403 => '翻译服务拒绝访问，请检查密钥和服务权限。',
           404 => '找不到翻译接口，请检查完整的 Chat Completions 地址。',
           429 => '翻译服务额度不足或请求过快，请稍后重试。',
@@ -442,6 +465,8 @@ final class ChatCompletionsTranslationProvider
       }
       if (result.length != expected.length) throw const FormatException();
       return result;
+    } on TranslationFailure {
+      rethrow;
     } on Object {
       throw const TranslationFailure(
         'protocol',
@@ -453,6 +478,8 @@ final class ChatCompletionsTranslationProvider
   static JapanesePhraseExplanation decodeExplanationResponse(String response) {
     try {
       return JapanesePhraseExplanation.fromJson(_decodeContent(response));
+    } on TranslationFailure {
+      rethrow;
     } on Object {
       throw const TranslationFailure(
         'protocol',
@@ -475,19 +502,33 @@ final class ChatCompletionsTranslationProvider
       throw const FormatException();
     }
     final choice = choices.single as Map;
-    if (choice['finish_reason'] != 'stop' || choice['message'] is! Map) {
+    final finishReason = (choice['finish_reason'] as String?)?.toLowerCase();
+    if (finishReason == 'length') {
+      throw const TranslationFailure(
+        'truncated',
+        '译文输出被模型长度限制截断，请缩小选区后重试。',
+        retryable: true,
+      );
+    }
+    if (finishReason != 'stop' || choice['message'] is! Map) {
       throw const FormatException();
     }
     final message = choice['message'] as Map;
+    final toolCalls = message['tool_calls'];
+    final refusal = message['refusal'];
     if (message['content'] is! String ||
-        message['tool_calls'] != null ||
+        (toolCalls != null && (toolCalls is! List || toolCalls.isNotEmpty)) ||
         message['server_tool_calls'] != null ||
         message['function_call'] != null ||
-        message['refusal'] != null) {
+        (refusal != null &&
+            (refusal is! String || refusal.trim().isNotEmpty))) {
       throw const FormatException();
     }
-    return jsonDecode(message['content'] as String);
+    return jsonDecode(_stripReasoningPreamble(message['content'] as String));
   }
+
+  static String _stripReasoningPreamble(String raw) =>
+      raw.trimLeft().replaceFirst(RegExp(r'^<think>[\s\S]*?</think>\s*'), '');
 
   @override
   void close() {

@@ -38,7 +38,9 @@ Future<bool> hasTranslationCredential(
   KeychainCredentialStore credentials,
 ) async =>
     settings.endpoint.isNotEmpty &&
-    (await credentials.readSecret(settings.credentialReference))?.isNotEmpty ==
+    (await credentials.readSecret(
+          settings.credentialReference,
+        ))?.trim().isNotEmpty ==
         true;
 
 Future<bool> hasDeepLCredential(

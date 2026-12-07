@@ -472,6 +472,9 @@ class CoverCache {
           _validated[target.path] = previous;
           return target;
         }
+        if (before.size <= 0 || before.size > 32 * 1024 * 1024) {
+          return null;
+        }
         // Validate cached bytes rather than leaving a permanently broken image.
         // Older caches only bounded width. Resize tall strips from these local
         // bytes, including cache-only requests, without reopening the source.
@@ -504,6 +507,8 @@ class CoverCache {
     }
     return null;
   }
+
+  static int _writeSeq = 0;
 
   static bool _sameThumbnail(FileStat a, FileStat b) =>
       a.type == FileSystemEntityType.file &&
@@ -636,7 +641,7 @@ class CoverCache {
         () => image!.toByteData(format: ui.ImageByteFormat.png),
       );
       if (png == null || !current()) return null;
-      final temporary = File('${target.path}.part');
+      final temporary = File('${target.path}.${_writeSeq++}.part');
       final reservation = await cacheBudget?.reserve(
         target.parent,
         png.lengthInBytes,
@@ -655,6 +660,8 @@ class CoverCache {
       } finally {
         try {
           if (await temporary.exists()) await temporary.delete();
+        } on FileSystemException {
+          // Best-effort temporary cleanup.
         } finally {
           await reservation?.finish(published: published, staging: temporary);
         }

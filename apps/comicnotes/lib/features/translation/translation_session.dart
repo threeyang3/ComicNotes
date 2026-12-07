@@ -127,8 +127,21 @@ class ReaderTranslationSession extends ChangeNotifier {
     }
   }
 
+  bool _configuring = false;
+
+  ReaderTranslationStage _stageForCurrentState() {
+    if (_historicalResults) return ReaderTranslationStage.unavailable;
+    if (_key == null) return ReaderTranslationStage.unconfigured;
+    if (entries.isEmpty) return ReaderTranslationStage.empty;
+    if (config.provider == ReadingTranslationProvider.online &&
+        !config.onlineConfigured) {
+      return ReaderTranslationStage.unconfigured;
+    }
+    return ReaderTranslationStage.ready;
+  }
+
   Future<void> _run(Future<void> Function(int) work) async {
-    if (_disposed || busy) return;
+    if (_disposed || busy || _configuring) return;
     final generation = ++_generation;
     _cancellation = TranslationCancellation();
     busy = true;
@@ -138,7 +151,7 @@ class ReaderTranslationSession extends ChangeNotifier {
       _check(generation);
       await work(generation);
     } on TranslationCancelled {
-      if (!_disposed) {
+      if (!_disposed && generation == _generation) {
         stage = ReaderTranslationStage.cancelled;
         message = '已取消。已保存的结果和人工修订仍保留。';
       }
@@ -161,6 +174,7 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   Future<void> start({bool forceOcr = false}) => _run((generation) async {
+    settings.reload();
     stage = ReaderTranslationStage.checking;
     _notify();
     final capabilities = await _wait(
@@ -302,13 +316,22 @@ class ReaderTranslationSession extends ChangeNotifier {
       message = entries.isEmpty ? '请先识别当前页面。' : '已显示保存的译文。';
       return;
     }
+    settings.reload();
+    if (settings.loadWarning case final warning?) {
+      stage = ReaderTranslationStage.unconfigured;
+      message = warning;
+      return;
+    }
     final value = config;
     final engine = value.engine;
     stage = ReaderTranslationStage.checking;
     _notify();
     switch (value.provider) {
       case ReadingTranslationProvider.apple:
-        appleAvailability = await _wait(apple.availability(), generation);
+        appleAvailability = await _wait(
+          apple.availability().timeout(const Duration(seconds: 20)),
+          generation,
+        );
         if (appleAvailability!.status != NativeTranslationStatus.installed) {
           stage = ReaderTranslationStage.unavailable;
           message = appleAvailability!.message;
@@ -367,9 +390,11 @@ class ReaderTranslationSession extends ChangeNotifier {
       ];
       final translated = await _wait(
         value.provider == ReadingTranslationProvider.apple
-            ? apple.translate(
-                items: {for (final item in items) item.id: item.text},
-              )
+            ? apple
+                  .translate(
+                    items: {for (final item in items) item.id: item.text},
+                  )
+                  .timeout(const Duration(seconds: 60))
             : _provider!.translate(items, cancellation: _cancellation!),
         generation,
         timing: 'translation_batch',
@@ -426,12 +451,11 @@ class ReaderTranslationSession extends ChangeNotifier {
   }
 
   void selectProvider(ReadingTranslationProvider provider) {
-    if (busy || _disposed) return;
+    if (busy || _configuring || _disposed) return;
+    settings.reload();
     settings.save(config.copyWith(provider: provider));
     _refresh();
-    stage = _historicalResults
-        ? ReaderTranslationStage.unavailable
-        : ReaderTranslationStage.ready;
+    stage = _stageForCurrentState();
     message = _historicalResults
         ? '当前显示以前保存的结果。需要重新识别成功后才能修订和翻译。'
         : switch (provider) {
@@ -528,36 +552,39 @@ class ReaderTranslationSession extends ChangeNotifier {
     String? apiKey,
     bool deleteKey = false,
   }) async {
-    if (busy || _disposed) return;
-    await configureDeepLService(
-      settings: settings,
-      credentials: credentials,
-      edit: DeepLTranslationConfiguration(
-        endpoint: endpoint,
-        apiKey: apiKey,
-        deleteKey: deleteKey,
-      ),
-      isCurrent: () => !_disposed && request.isCurrent(),
-    );
-    if (_disposed || !request.isCurrent()) return;
-    if (deleteKey) {
-      message = '所选 DeepL 服务的密钥已删除。';
+    if (busy || _configuring || _disposed) return;
+    _configuring = true;
+    try {
+      await configureDeepLService(
+        settings: settings,
+        credentials: credentials,
+        edit: DeepLTranslationConfiguration(
+          endpoint: endpoint,
+          apiKey: apiKey,
+          deleteKey: deleteKey,
+        ),
+        isCurrent: () => !_disposed && request.isCurrent(),
+      );
+      if (_disposed || busy || !request.isCurrent()) return;
+      if (deleteKey) {
+        message = '所选 DeepL 服务的密钥已删除。';
+        _notify();
+        return;
+      }
+      _refresh();
+      stage = _stageForCurrentState();
+      message = _historicalResults
+          ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
+          : switch (config.provider) {
+              ReadingTranslationProvider.apple => 'DeepL 设置已保存。页面仍使用系统翻译。',
+              ReadingTranslationProvider.online => 'DeepL 设置已保存。页面仍使用 AI 翻译。',
+              ReadingTranslationProvider.deepl =>
+                'DeepL 设置已保存。点击“翻译”将文字发送到 DeepL。',
+            };
       _notify();
-      return;
+    } finally {
+      _configuring = false;
     }
-    _refresh();
-    stage = _historicalResults
-        ? ReaderTranslationStage.unavailable
-        : ReaderTranslationStage.ready;
-    message = _historicalResults
-        ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
-        : switch (config.provider) {
-            ReadingTranslationProvider.apple => 'DeepL 设置已保存。页面仍使用系统翻译。',
-            ReadingTranslationProvider.online => 'DeepL 设置已保存。页面仍使用 AI 翻译。',
-            ReadingTranslationProvider.deepl =>
-              'DeepL 设置已保存。点击“翻译”将文字发送到 DeepL。',
-          };
-    _notify();
   }
 
   Future<void> configureOnline({
@@ -568,40 +595,43 @@ class ReaderTranslationSession extends ChangeNotifier {
     String? translationPrompt,
     String? explanationPrompt,
   }) async {
-    if (busy || _disposed) return;
-    await configureTranslationService(
-      settings: settings,
-      credentials: credentials,
-      edit: OnlineTranslationConfiguration(
-        endpoint: endpoint,
-        model: model,
-        apiKey: apiKey,
-        deleteKey: deleteKey,
-        translationPrompt: translationPrompt ?? config.translationPrompt,
-        explanationPrompt: explanationPrompt ?? config.explanationPrompt,
-      ),
-      isCurrent: () => !_disposed && request.isCurrent(),
-    );
-    if (_disposed || !request.isCurrent()) return;
-    if (deleteKey) {
-      message = '所选服务的密钥已删除。';
+    if (busy || _configuring || _disposed) return;
+    _configuring = true;
+    try {
+      await configureTranslationService(
+        settings: settings,
+        credentials: credentials,
+        edit: OnlineTranslationConfiguration(
+          endpoint: endpoint,
+          model: model,
+          apiKey: apiKey,
+          deleteKey: deleteKey,
+          translationPrompt: translationPrompt ?? config.translationPrompt,
+          explanationPrompt: explanationPrompt ?? config.explanationPrompt,
+        ),
+        isCurrent: () => !_disposed && request.isCurrent(),
+      );
+      if (_disposed || busy || !request.isCurrent()) return;
+      if (deleteKey) {
+        message = '所选服务的密钥已删除。';
+        _notify();
+        return;
+      }
+      _refresh();
+      stage = _stageForCurrentState();
+      message = _historicalResults
+          ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
+          : switch (config.provider) {
+              ReadingTranslationProvider.apple =>
+                'AI 设置已保存。页面仍使用系统翻译；可在词句查询中按需使用 AI 讲解。',
+              ReadingTranslationProvider.online => 'AI 设置已保存。点击“翻译”将文字发送到此服务。',
+              ReadingTranslationProvider.deepl =>
+                'AI 设置已保存。页面仍使用 DeepL；可在词句查询中按需使用 AI 讲解。',
+            };
       _notify();
-      return;
+    } finally {
+      _configuring = false;
     }
-    _refresh();
-    stage = _historicalResults
-        ? ReaderTranslationStage.unavailable
-        : ReaderTranslationStage.ready;
-    message = _historicalResults
-        ? '设置已保存。当前显示历史结果，需要重新识别成功后才能翻译。'
-        : switch (config.provider) {
-            ReadingTranslationProvider.apple =>
-              'AI 设置已保存。页面仍使用系统翻译；可在词句查询中按需使用 AI 讲解。',
-            ReadingTranslationProvider.online => 'AI 设置已保存。点击“翻译”将文字发送到此服务。',
-            ReadingTranslationProvider.deepl =>
-              'AI 设置已保存。页面仍使用 DeepL；可在词句查询中按需使用 AI 讲解。',
-          };
-    _notify();
   }
 
   void _refresh() {

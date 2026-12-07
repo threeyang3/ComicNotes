@@ -178,13 +178,14 @@ def cleanup_workspace(temp: Path, source: Path, repo: Path, registered: bool,
 
 
 def build_candidate(repo: Path, version: str, build: str, arch: str, *,
-                    cloud_quick_auth: bool = False) -> Path:
+                    cloud_quick_auth: bool = False,
+                    channel: str = 'beta') -> Path:
     if sys.platform != 'darwin':
         raise ReleaseError('DMG building and native signature validation require macOS; nothing was built.')
     policy = json.loads((repo / 'tools/release/policy.json').read_text())
     version_parts(f'{version}+{build}')
     if policy.get('signing') != 'adhoc' or policy.get('notarized') is not False:
-        raise ReleaseError('This script only creates unnotarized ad-hoc beta candidates.')
+        raise ReleaseError('This script only creates unnotarized ad-hoc builds.')
     if run(['git', 'status', '--porcelain'], cwd=repo).stdout.strip():
         raise ReleaseError('Commit changes first. No reset, clean, or stash will be performed.')
     commit = run(['git', 'rev-parse', 'HEAD'], cwd=repo).stdout.decode().strip()
@@ -198,7 +199,8 @@ def build_candidate(repo: Path, version: str, build: str, arch: str, *,
     output_root = repo / 'build/deliverables'
     if not is_inside(output_root, repo):
         raise ReleaseError('Build output resolves outside the repository.')
-    name = f'Manjian-{version}+{build}-macOS-{arch}-candidate'
+    suffix = '' if channel == 'release' else '-candidate'
+    name = f'Manjian-{version}+{build}-macOS-{arch}{suffix}'
     output = output_root / name
     if os.path.lexists(output):
         raise ReleaseError('This version/build already exists; increment the build instead of overwriting it.')
@@ -247,7 +249,8 @@ def build_candidate(repo: Path, version: str, build: str, arch: str, *,
         artifacts = temp / 'artifacts'
         artifacts.mkdir()
         dmg = artifacts / f'{name}.dmg'
-        run(['/usr/bin/hdiutil', 'create', '-volname', f'漫笺 {version} Beta',
+        volname = f'漫笺 {version}' if channel == 'release' else f'漫笺 {version} Beta'
+        run(['/usr/bin/hdiutil', 'create', '-volname', volname,
              '-srcfolder', str(payload), '-format', 'UDZO', str(dmg)])
         run(['/usr/bin/hdiutil', 'verify', str(dmg)])
         mount.mkdir()
@@ -290,13 +293,17 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version', required=True, help='Explicit X.Y.Z+build; use a new build for each candidate.')
     parser.add_argument('--arch', choices=['universal', 'arm64'], default='universal')
+    parser.add_argument('--channel', choices=['beta', 'release'], default='beta',
+                        help='Use release for non-beta DMG naming without -candidate/Beta suffix.')
     parser.add_argument('--cloud-quick-auth', action='store_true',
                         help='Enable existing OpenList quick authorization for a private test distribution.')
     args = parser.parse_args()
     try:
         version, build = version_parts(args.version)
         repo = Path(__file__).resolve().parents[2]
-        output = build_candidate(repo, version, build, args.arch, cloud_quick_auth=args.cloud_quick_auth)
+        output = build_candidate(repo, version, build, args.arch,
+                                 cloud_quick_auth=args.cloud_quick_auth,
+                                 channel=args.channel)
         print(f'Candidate only (not installed or published): {output}')
         print('Complete docs/release/ACCEPTANCE.md before distribution.')
         return 0

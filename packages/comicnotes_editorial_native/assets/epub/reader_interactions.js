@@ -447,7 +447,9 @@
       if (disposed || attached.has(contents)) return;
       const doc = contents.document;
       const body = contents.content || doc.body;
-      const originalFont = {value:body.style.getPropertyValue("font-family"), priority:body.style.getPropertyPriority("font-family")};
+      const originalFont = body
+        ? {value: body.style.getPropertyValue("font-family"), priority: body.style.getPropertyPriority("font-family")}
+        : {value: "", priority: ""};
       let timer = null;
       const style = doc.createElement("style");
       style.textContent = `
@@ -506,8 +508,10 @@
         doc.removeEventListener("selectionchange", changed);
         doc.removeEventListener("load", loaded, true);
         style.remove();
-        if (originalFont.value) body.style.setProperty("font-family", originalFont.value, originalFont.priority);
-        else body.style.removeProperty("font-family");
+        if (body) {
+          if (originalFont.value) body.style.setProperty("font-family", originalFont.value, originalFont.priority);
+          else body.style.removeProperty("font-family");
+        }
       }});
       fitIllustrations(contents);
     }

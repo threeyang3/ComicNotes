@@ -47,7 +47,7 @@ Future<void> showReadingStudyDialog(
       translateDeepL: service.translateDeepL,
       translateAi: service.translateAi,
       explain: service.explain,
-      prepareTranslation: service.prepare,
+      prepareTranslation: hasNativeReadingTranslation ? service.prepare : null,
       addOnly: addOnly,
       allowParagraph: allowParagraph,
       preferredProvider: () => settings.value.provider,
@@ -70,6 +70,7 @@ Future<void> showReadingStudyDialog(
           await onConfigureAi();
           return;
         }
+        if (!context.mounted) return;
         await editAiTranslationSettings(
           context,
           settings,
@@ -83,6 +84,7 @@ Future<void> showReadingStudyDialog(
           await onConfigureDeepL();
           return;
         }
+        if (!context.mounted) return;
         await editDeepLTranslationSettings(
           context,
           settings,

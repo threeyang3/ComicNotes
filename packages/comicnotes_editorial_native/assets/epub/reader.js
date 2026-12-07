@@ -351,19 +351,25 @@
       try {
         const initialTarget = target(initial.cfi || initial.href);
         await rendition.display(initialTarget);
+        if (closed || !rendition) return null;
         if (initial.cfi) {
           // The first display can position the CFI before content hooks finish
           // applying reader typography. Restore it again in the styled layout.
           await frames();
+          if (closed || !rendition) return null;
           await rendition.display(initialTarget);
         }
       } catch (error) {
+        if (closed || !rendition || !book) return null;
         if (!initial.cfi || !initial.href) throw error;
         await rendition.display(target(initial.href));
       }
+      if (closed || !rendition) return null;
       await frames();
     } finally { suppressLocation = false; }
+    if (closed || !rendition) return null;
     await measureLocation();
+    if (closed || !rendition) return null;
     emit("ready");
     return null;
   }
@@ -383,6 +389,7 @@
     else if (name === "display") await rendition.display(target(values && values.target));
     else if (name === "settings") {
       const before = (await measureLocation()) || lastLocation;
+      if (closed || !rendition) return null;
       const oldFlow = settings.flow;
       suppressLocation = true;
       try {
@@ -392,14 +399,18 @@
         }
         applyTheme();
         await frames();
+        if (closed || !rendition) return null;
         // Keep the stage relative to its host. Fixing pixel dimensions here
         // would prevent later window/iPad split-view resize from reflowing it.
         rendition.resize("100%", "100%", before && before.cfi);
         await frames();
+        if (closed || !rendition) return null;
         if (before) await rendition.display(target(before.cfi || before.href));
+        if (closed || !rendition) return null;
         await frames();
       } finally { suppressLocation = false; }
     }
+    if (closed || !rendition) return null;
     await measureLocation();
     return null;
   }

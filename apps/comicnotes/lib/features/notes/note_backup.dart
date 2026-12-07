@@ -390,10 +390,14 @@ class NoteBackup {
               ),
             ) ==
             0) {
-          await attachments.discardNew(
-            record.note,
-            expectedSha256: record.image!.digest,
-          );
+          try {
+            await attachments.discardNew(
+              record.note,
+              expectedSha256: record.image!.digest,
+            );
+          } on FileSystemException {
+            // Continue rolling back remaining attachments on cleanup errors.
+          }
         }
       }
       rethrow;

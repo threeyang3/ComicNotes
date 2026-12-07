@@ -113,7 +113,11 @@ final class PortableFileFolder implements SyncFolderAccess {
       await staged.rename(target.path);
       return true;
     } finally {
-      await temporary.delete(recursive: true);
+      try {
+        await temporary.delete(recursive: true);
+      } on FileSystemException {
+        // Staging cleanup must not mask a committed publish.
+      }
     }
   }
 

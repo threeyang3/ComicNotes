@@ -1212,7 +1212,11 @@ class AppPreferencesStore extends ChangeNotifier {
         );
         temporary.renameSync(target.path);
       } finally {
-        if (temporary.existsSync()) temporary.deleteSync();
+        try {
+          if (temporary.existsSync()) temporary.deleteSync();
+        } on FileSystemException {
+          // Best-effort temporary cleanup.
+        }
       }
     }
     _value = next;

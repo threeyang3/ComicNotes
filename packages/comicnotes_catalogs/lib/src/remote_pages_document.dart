@@ -73,45 +73,50 @@ final class RemotePagesDocument extends ComicDocument {
     bool ownsHttpClient = true,
     CancellationToken? ownerCancellation,
   }) {
-    if (resourceId.isEmpty ||
-        contentVersion.isEmpty ||
-        maxWidth < 1 ||
-        maxWidth > 8192 ||
-        maxPageBytes < 1 ||
-        maxPageBytes > 32 * 1024 * 1024 ||
-        maxCachedBytes < 0 ||
-        maxCachedBytes > 32 * 1024 * 1024) {
-      throw ArgumentError('Invalid online page identity or resource budget');
-    }
-    if (stream.count < 1 || stream.count > 20000) {
-      throw const CatalogException(
-        kind: CatalogErrorKind.unsupported,
-        message: '按页漫画的页面数量超出本机阅读上限。',
-      );
-    }
-    final mime = stream.mediaType.split(';').first.trim().toLowerCase();
-    if (!const {'image/jpeg', 'image/png', 'image/gif'}.contains(mime)) {
-      throw const CatalogException(
-        kind: CatalogErrorKind.unsupported,
-        message: '当前按页图片格式不受支持。',
-      );
-    }
-    if ((expectedPageCount != null && expectedPageCount != stream.count) ||
-        (pageMap.isNotEmpty && pageMap.length != stream.count)) {
-      throw const CatalogContentChangedException();
-    }
-    final savedIds = <PageId>{};
-    for (var i = 0; i < pageMap.length; i++) {
-      final page = pageMap[i];
-      final locator = page.locator;
-      if (page.pageIndex != i ||
-          !savedIds.add(page.id) ||
-          locator.kind != SourcePageLocatorKind.remoteImage ||
-          locator.remoteResourceId != resourceId ||
-          locator.remoteContentVersion != contentVersion ||
-          locator.remotePageIndex != i) {
+    try {
+      if (resourceId.isEmpty ||
+          contentVersion.isEmpty ||
+          maxWidth < 1 ||
+          maxWidth > 8192 ||
+          maxPageBytes < 1 ||
+          maxPageBytes > 32 * 1024 * 1024 ||
+          maxCachedBytes < 0 ||
+          maxCachedBytes > 32 * 1024 * 1024) {
+        throw ArgumentError('Invalid online page identity or resource budget');
+      }
+      if (stream.count < 1 || stream.count > 20000) {
+        throw const CatalogException(
+          kind: CatalogErrorKind.unsupported,
+          message: '按页漫画的页面数量超出本机阅读上限。',
+        );
+      }
+      final mime = stream.mediaType.split(';').first.trim().toLowerCase();
+      if (!const {'image/jpeg', 'image/png', 'image/gif'}.contains(mime)) {
+        throw const CatalogException(
+          kind: CatalogErrorKind.unsupported,
+          message: '当前按页图片格式不受支持。',
+        );
+      }
+      if ((expectedPageCount != null && expectedPageCount != stream.count) ||
+          (pageMap.isNotEmpty && pageMap.length != stream.count)) {
         throw const CatalogContentChangedException();
       }
+      final savedIds = <PageId>{};
+      for (var i = 0; i < pageMap.length; i++) {
+        final page = pageMap[i];
+        final locator = page.locator;
+        if (page.pageIndex != i ||
+            !savedIds.add(page.id) ||
+            locator.kind != SourcePageLocatorKind.remoteImage ||
+            locator.remoteResourceId != resourceId ||
+            locator.remoteContentVersion != contentVersion ||
+            locator.remotePageIndex != i) {
+          throw const CatalogContentChangedException();
+        }
+      }
+    } catch (_) {
+      if (ownsHttpClient) http.dispose();
+      rethrow;
     }
     final pages = <ComicPage>[];
     final stored = <DocumentPage>[];

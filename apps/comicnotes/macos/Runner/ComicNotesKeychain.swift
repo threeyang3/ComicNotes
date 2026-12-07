@@ -103,9 +103,17 @@ enum ComicNotesKeychain {
     do {
       let data = try JSONSerialization.data(withJSONObject: request)
       try process.run()
-      input.fileHandleForWriting.write(data)
+      defer {
+        try? input.fileHandleForWriting.close()
+        try? output.fileHandleForReading.close()
+        if process.isRunning {
+          process.terminate()
+          process.waitUntilExit()
+        }
+      }
+      try input.fileHandleForWriting.write(contentsOf: data)
       try input.fileHandleForWriting.close()
-      let response = output.fileHandleForReading.readDataToEndOfFile()
+      let response = try output.fileHandleForReading.readToEnd() ?? Data()
       process.waitUntilExit()
       guard process.terminationStatus == 0,
         let reply = try JSONSerialization.jsonObject(with: response) as? [String: Any],

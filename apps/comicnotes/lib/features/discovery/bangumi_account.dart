@@ -310,7 +310,7 @@ class BangumiAccount extends ChangeNotifier {
       request.followRedirects = false;
       request.headers.set(
         HttpHeaders.userAgentHeader,
-        'threeyang3/Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes)',
+        'threeyang3/Manjian/1.0.0 (https://github.com/threeyang3/ComicNotes)',
       );
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       final response = await request.close().timeout(_timeout);

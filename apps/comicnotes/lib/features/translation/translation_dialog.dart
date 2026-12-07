@@ -141,7 +141,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
     }
   }
 
-  Future<void> _configureOnline() async {
+  Future<void> _configureOnline() => _run(() async {
     if (session.busy) return;
     await showOnlineTranslationSettingsDialog(
       context,
@@ -157,9 +157,9 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
         explanationPrompt: edit.explanationPrompt,
       ),
     );
-  }
+  });
 
-  Future<void> _configureDeepL() async {
+  Future<void> _configureDeepL() => _run(() async {
     if (session.busy) return;
     await showDeepLSettingsDialog(
       context,
@@ -172,13 +172,13 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
         deleteKey: edit.deleteKey,
       ),
     );
-  }
+  });
 
   Future<void> _study(
     TranslationEntry entry,
     String text, {
     bool addOnly = false,
-  }) async {
+  }) => _run(() async {
     final vocabulary = session.vocabulary;
     if (session.busy || vocabulary == null) return;
     await showReadingStudyDialog(
@@ -198,7 +198,31 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       onConfigureAi: _configureOnline,
       onConfigureDeepL: _configureDeepL,
     );
-  }
+  });
+
+  Future<void> _copyAll({required bool translation}) => _run(() async {
+    final lines = [
+      for (final entry in session.entries)
+        if ((translation
+                ? (entry.effectiveTranslation ?? '')
+                : entry.effectiveSource)
+            .trim()
+            .isNotEmpty)
+          (translation ? entry.effectiveTranslation! : entry.effectiveSource)
+              .trim(),
+    ];
+    if (lines.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: lines.join('\n\n')));
+    if (mounted) {
+      cnShowNotice(
+        context,
+        CNNotice(
+          title: translation ? '已复制全部译文' : '已复制全部原文',
+          kind: CNNoticeKind.success,
+        ),
+      );
+    }
+  });
 
   String get _stageLabel => switch (session.stage) {
     ReaderTranslationStage.checking => '正在检查日文识别与翻译能力…',
@@ -250,7 +274,7 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
       ),
       content: SizedBox(
         width: 780,
-        height: 480,
+        height: (MediaQuery.sizeOf(context).height * 0.65).clamp(280.0, 560.0),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -302,6 +326,16 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
                         ? null
                         : () => unawaited(_run(session.prepareApple)),
                     child: Text(Platform.isAndroid ? '下载本机翻译语言包' : '准备系统语言资源'),
+                  ),
+                if (session.stage == ReaderTranslationStage.unconfigured &&
+                    (online || deepl))
+                  OutlinedButton(
+                    onPressed: session.busy
+                        ? null
+                        : () => unawaited(
+                            deepl ? _configureDeepL() : _configureOnline(),
+                          ),
+                    child: Text(deepl ? '配置 DeepL' : '配置 AI 服务'),
                   ),
               ],
             ),
@@ -376,6 +410,17 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
             const PopupMenuItem(value: 'deepl', child: Text('DeepL 设置…')),
             if (session.vocabulary != null)
               const PopupMenuItem(value: 'vocabulary', child: Text('生词本…')),
+            if (session.entries.isNotEmpty) ...[
+              const PopupMenuDivider(),
+              const PopupMenuItem(value: 'copy_source', child: Text('复制全部原文')),
+              if (session.entries.any(
+                (entry) => (entry.effectiveTranslation ?? '').trim().isNotEmpty,
+              ))
+                const PopupMenuItem(
+                  value: 'copy_translation',
+                  child: Text('复制全部译文'),
+                ),
+            ],
             const PopupMenuDivider(),
             const PopupMenuItem(value: 'recognize', child: Text('重新识别')),
             const PopupMenuItem(
@@ -392,8 +437,16 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
               case 'vocabulary':
                 final vocabulary = session.vocabulary;
                 if (vocabulary != null) {
-                  unawaited(showVocabularyDialog(context, store: vocabulary));
+                  unawaited(
+                    _run(
+                      () => showVocabularyDialog(context, store: vocabulary),
+                    ),
+                  );
                 }
+              case 'copy_source':
+                unawaited(_copyAll(translation: false));
+              case 'copy_translation':
+                unawaited(_copyAll(translation: true));
               case 'recognize':
                 unawaited(_run(() => session.start(forceOcr: true)));
               case 'clear':
@@ -417,6 +470,15 @@ class _ReaderTranslationDialogState extends State<ReaderTranslationDialog> {
           ),
         if (session.busy)
           OutlinedButton(onPressed: session.cancel, child: const Text('取消任务'))
+        else if (session.entries.isEmpty &&
+            (session.stage == ReaderTranslationStage.failed ||
+                session.stage == ReaderTranslationStage.empty ||
+                session.stage == ReaderTranslationStage.cancelled))
+          FilledButton(
+            onPressed: () =>
+                unawaited(_run(() => session.start(forceOcr: true))),
+            child: const Text('重试识别'),
+          )
         else
           FilledButton(
             onPressed: !session.entries.any((entry) => !entry.historicalResult)
@@ -761,22 +823,29 @@ class _TranslationTextEditorState extends State<_TranslationTextEditor> {
           ),
         ),
         const SizedBox(height: 12),
-        TextField(
-          key: const ValueKey('translation-correction-input'),
-          controller: _text,
-          autofocus: true,
-          minLines: 5,
-          maxLines: 12,
-          maxLength: widget.source ? 8000 : 16000,
-          decoration: InputDecoration(
-            labelText: widget.source ? '日文原文' : '中文译文',
-            errorText: _error,
-            border: const OutlineInputBorder(),
-            alignLabelWithHint: true,
-          ),
-          onChanged: (_) {
-            if (_error != null) setState(() => _error = null);
+        CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.enter, meta: true): _save,
+            const SingleActivator(LogicalKeyboardKey.enter, control: true):
+                _save,
           },
+          child: TextField(
+            key: const ValueKey('translation-correction-input'),
+            controller: _text,
+            autofocus: true,
+            minLines: 5,
+            maxLines: 12,
+            maxLength: widget.source ? 8000 : 16000,
+            decoration: InputDecoration(
+              labelText: widget.source ? '日文原文' : '中文译文',
+              errorText: _error,
+              border: const OutlineInputBorder(),
+              alignLabelWithHint: true,
+            ),
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
+          ),
         ),
       ],
     ),

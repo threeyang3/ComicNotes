@@ -11,36 +11,44 @@ Future<void> editAiTranslationSettings(
   TranslationSettingsStore settings, {
   KeychainCredentialStore credentials = const KeychainCredentialStore(),
   bool Function()? isCurrent,
-}) => showOnlineTranslationSettingsDialog(
-  context,
-  initialSettings: settings.value,
-  loadWarning: settings.loadWarning,
-  hasSavedKey: () => hasTranslationCredential(settings.value, credentials),
-  onSave: (edit) => configureTranslationService(
-    settings: settings,
-    credentials: credentials,
-    edit: edit,
-    isCurrent: isCurrent,
-  ),
-);
+}) {
+  settings.reload();
+  final initial = settings.value;
+  return showOnlineTranslationSettingsDialog(
+    context,
+    initialSettings: initial,
+    loadWarning: settings.loadWarning,
+    hasSavedKey: () => hasTranslationCredential(initial, credentials),
+    onSave: (edit) => configureTranslationService(
+      settings: settings,
+      credentials: credentials,
+      edit: edit,
+      isCurrent: isCurrent,
+    ),
+  );
+}
 
 Future<void> editDeepLTranslationSettings(
   BuildContext context,
   TranslationSettingsStore settings, {
   KeychainCredentialStore credentials = const KeychainCredentialStore(),
   bool Function()? isCurrent,
-}) => showDeepLSettingsDialog(
-  context,
-  initialSettings: settings.value,
-  loadWarning: settings.loadWarning,
-  hasSavedKey: (endpoint) => hasDeepLCredential(
-    settings.value.copyWith(deeplEndpoint: endpoint),
-    credentials,
-  ),
-  onSave: (edit) => configureDeepLService(
-    settings: settings,
-    credentials: credentials,
-    edit: edit,
-    isCurrent: isCurrent,
-  ),
-);
+}) {
+  settings.reload();
+  final initial = settings.value;
+  return showDeepLSettingsDialog(
+    context,
+    initialSettings: initial,
+    loadWarning: settings.loadWarning,
+    hasSavedKey: (endpoint) => hasDeepLCredential(
+      initial.copyWith(deeplEndpoint: endpoint),
+      credentials,
+    ),
+    onSave: (edit) => configureDeepLService(
+      settings: settings,
+      credentials: credentials,
+      edit: edit,
+      isCurrent: isCurrent,
+    ),
+  );
+}

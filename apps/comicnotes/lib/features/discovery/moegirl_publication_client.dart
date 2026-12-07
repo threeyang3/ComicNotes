@@ -303,7 +303,7 @@ class MoegirlPublicationClient {
     request.headers.set(HttpHeaders.acceptHeader, accept);
     request.headers.set(
       HttpHeaders.userAgentHeader,
-      'Manjian/0.1.0 (https://github.com/threeyang3) MoegirlPublication/1.0',
+      'Manjian/1.0.0 (https://github.com/threeyang3) MoegirlPublication/1.0',
     );
     final response = await request.close();
     final retryAfter =

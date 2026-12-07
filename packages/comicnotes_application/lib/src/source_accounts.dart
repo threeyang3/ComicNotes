@@ -346,6 +346,12 @@ class SourceAccounts {
     problems.remove(id);
   }
 
+  void dispose() {
+    for (final id in {..._runtimes.keys, ..._sessions.keys}) {
+      _revoke(id);
+    }
+  }
+
   Future<void> disconnect(SourceId id) {
     _epochs[id] = (_epochs[id] ?? 0) + 1;
     // Revocation cannot wait behind a pending Keychain write. The queued delete

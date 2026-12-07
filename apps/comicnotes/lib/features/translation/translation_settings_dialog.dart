@@ -59,6 +59,8 @@ class _OnlineTranslationSettingsDialogState
   );
   bool _hasSavedKey = false;
   bool _checkingKey = true;
+  int _keyGeneration = 0;
+  bool _obscureKey = true;
   bool _saving = false;
   String? _error;
 
@@ -72,18 +74,26 @@ class _OnlineTranslationSettingsDialogState
   }
 
   Future<void> _checkSavedKey() async {
+    final generation = ++_keyGeneration;
     try {
       final hasKey = await widget.hasSavedKey();
-      if (mounted) setState(() => _hasSavedKey = hasKey);
+      if (mounted && generation == _keyGeneration) {
+        setState(() => _hasSavedKey = hasKey);
+      }
     } catch (_) {
-      if (mounted) setState(() => _error = '暂时无法读取密钥状态，请重试或重新填写。');
+      if (mounted && generation == _keyGeneration) {
+        setState(() => _error = '暂时无法读取密钥状态，请重试或重新填写。');
+      }
     } finally {
-      if (mounted) setState(() => _checkingKey = false);
+      if (mounted && generation == _keyGeneration) {
+        setState(() => _checkingKey = false);
+      }
     }
   }
 
   @override
   void dispose() {
+    _keyGeneration++;
     _endpoint.dispose();
     _model.dispose();
     _key.dispose();
@@ -92,8 +102,12 @@ class _OnlineTranslationSettingsDialogState
     super.dispose();
   }
 
+  void _clearError() {
+    if (_error != null) setState(() => _error = null);
+  }
+
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || _checkingKey) return;
     setState(() {
       _saving = true;
       _error = null;
@@ -118,7 +132,8 @@ class _OnlineTranslationSettingsDialogState
   }
 
   Future<void> _deleteSavedKey() async {
-    if (_saving) return;
+    if (_saving || _checkingKey) return;
+    _keyGeneration++;
     setState(() {
       _saving = true;
       _error = null;
@@ -218,32 +233,44 @@ class _OnlineTranslationSettingsDialogState
               controller: _model,
               enabled: !_saving,
               autocorrect: false,
+              textInputAction: TextInputAction.next,
               decoration: const InputDecoration(
                 labelText: '模型名称',
                 helperText: '填写服务提供方给出的模型标识。',
                 border: OutlineInputBorder(),
               ),
+              onChanged: (_) => _clearError(),
             ),
             const SizedBox(height: 14),
             TextField(
               key: const ValueKey('translation-online-key'),
               controller: _key,
               enabled: !_saving,
-              obscureText: true,
+              obscureText: _obscureKey,
               autocorrect: false,
               enableSuggestions: false,
+              textInputAction: TextInputAction.done,
               decoration: InputDecoration(
                 labelText: 'API Key',
                 helperText: keyHint,
                 helperMaxLines: 3,
                 border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: _obscureKey ? '显示密钥' : '隐藏密钥',
+                  onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                  icon: Icon(
+                    _obscureKey ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                    size: 18,
+                  ),
+                ),
               ),
+              onChanged: (_) => _clearError(),
             ),
-            if (_hasSavedKey)
+            if (_hasSavedKey && !_endpointChanged)
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton(
-                  onPressed: _saving ? null : _deleteSavedKey,
+                  onPressed: _saving || _checkingKey ? null : _deleteSavedKey,
                   child: const Text('删除已保存密钥'),
                 ),
               ),
@@ -265,6 +292,7 @@ class _OnlineTranslationSettingsDialogState
                     labelText: '翻译提示词',
                     border: OutlineInputBorder(),
                   ),
+                  onChanged: (_) => _clearError(),
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -274,6 +302,7 @@ class _OnlineTranslationSettingsDialogState
                         : () {
                             _translationPrompt.text =
                                 TranslationPrompts.defaultTranslation;
+                            _clearError();
                           },
                     child: const Text('恢复内置翻译提示词'),
                   ),
@@ -290,6 +319,7 @@ class _OnlineTranslationSettingsDialogState
                     labelText: '讲解提示词',
                     border: OutlineInputBorder(),
                   ),
+                  onChanged: (_) => _clearError(),
                 ),
                 Align(
                   alignment: Alignment.centerLeft,
@@ -299,6 +329,7 @@ class _OnlineTranslationSettingsDialogState
                         : () {
                             _explanationPrompt.text =
                                 TranslationPrompts.defaultExplanation;
+                            _clearError();
                           },
                     child: const Text('恢复内置讲解提示词'),
                   ),
@@ -327,8 +358,8 @@ class _OnlineTranslationSettingsDialogState
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('保存配置'),
+            onPressed: _saving || _checkingKey ? null : _save,
+            child: Text(_saving ? '正在保存…' : '保存配置'),
           ),
         ],
       ),

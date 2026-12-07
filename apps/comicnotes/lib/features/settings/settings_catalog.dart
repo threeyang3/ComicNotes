@@ -3,6 +3,7 @@ import 'package:comicnotes_design/comicnotes_design.dart'
     show CNNativeGlass, CNPalette, CNSkin;
 import 'package:flutter/material.dart';
 
+import '../../app/app_version.dart';
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
@@ -383,6 +384,14 @@ final settingsSections = <SettingsSection>[
     description: '「卷册与资源」的自适应卡片随可用宽度显示一至四列。按卷号排序时，同卷的相邻版本尽量放在同一页。',
   ),
   SettingsSection('about', SettingsCategory.general, '关于', [
+    SettingsItem(
+      'appVersion',
+      '当前版本',
+      'info.circle',
+      SettingsControl.action,
+      detail: '漫笺 $manjianVersionDisplay',
+      button: '复制信息',
+    ),
     SettingsItem(
       'thirdPartyLicenses',
       '第三方许可',

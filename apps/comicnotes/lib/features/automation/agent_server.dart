@@ -40,13 +40,33 @@ class AgentServer {
       ? null
       : Uri(scheme: 'http', host: '127.0.0.1', port: _server!.port);
 
+  static const _maxConcurrentRequests = 16;
+  int _inFlight = 0;
+
   Future<void> start(String token) async {
     if (_server != null) throw StateError('Agent server already started');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
     _token = token;
     _server = server;
     server.idleTimeout = const Duration(seconds: 10);
-    server.listen((request) => unawaited(_serve(request, server.port)));
+    server.listen(
+      (request) {
+        if (_inFlight >= _maxConcurrentRequests) {
+          request.response.statusCode = HttpStatus.serviceUnavailable;
+          unawaited(request.response.close().catchError((Object _) {}));
+          return;
+        }
+        _inFlight++;
+        unawaited(
+          _serve(request, server.port).whenComplete(() {
+            _inFlight--;
+          }),
+        );
+      },
+      onError: (Object _, StackTrace _) {
+        // Ignore transient local socket errors so the server stays alive.
+      },
+    );
   }
 
   void rotateToken(String token) {
@@ -183,10 +203,14 @@ class AgentServer {
   Future<Map<String, Object?>> _readArguments(HttpRequest request) async {
     if (request.contentLength > _requestBytes) throw _bodyTooLarge;
     final bytes = BytesBuilder(copy: false);
-    await for (final chunk in request.timeout(const Duration(seconds: 10))) {
-      if (chunk.length > _requestBytes - bytes.length) throw _bodyTooLarge;
-      bytes.add(chunk);
+    Future<void> collect() async {
+      await for (final chunk in request) {
+        if (chunk.length > _requestBytes - bytes.length) throw _bodyTooLarge;
+        bytes.add(chunk);
+      }
     }
+
+    await collect().timeout(const Duration(seconds: 10));
     final decoded = jsonDecode(utf8.decode(bytes.takeBytes()));
     if (decoded is! Map<String, Object?>) {
       throw const FormatException('Expected a JSON object');

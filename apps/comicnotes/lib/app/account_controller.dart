@@ -205,6 +205,8 @@ class AccountController extends AccountModel {
       _providers[id]?.problem ?? accounts.problems[id];
   final _profiles = <SourceId, ProviderIdentity>{};
   bool _refreshingProfiles = false;
+  bool _disconnecting = false;
+  final _profileCancellation = CancellationController();
   bool _alive = true;
   Iterable<SourceAccount> get _baiduRecords =>
       accounts.records.all().where((row) => row.provider == 'baidu');
@@ -356,10 +358,11 @@ class AccountController extends AccountModel {
   ];
   @override
   Future<void> refreshProfiles() async {
-    if (_refreshingProfiles || _busy) return;
+    if (!_alive || _refreshingProfiles || _busy || _disconnecting) return;
     _refreshingProfiles = true;
     try {
       for (final record in _baiduRecords) {
+        if (!_alive) return;
         final provider = _providers[record.id];
         final identity = record.authProfileId == _openListExchange.profileId
             ? _openListExchange.identityFor
@@ -369,7 +372,7 @@ class AccountController extends AccountModel {
         if (!record.enabled || provider == null || identity == null) continue;
         try {
           final token = await provider.accessToken();
-          final profile = await identity(token, CancellationController().token);
+          final profile = await identity(token, _profileCancellation.token);
           if (!_alive) return;
           final current = accounts.records
               .all()
@@ -536,7 +539,7 @@ class AccountController extends AccountModel {
       _status = '授权未完成，请重试';
     } finally {
       _busy = false;
-      unawaited(refreshProfiles());
+      if (_alive) unawaited(refreshProfiles());
       _display = null;
       _qr = null;
       unawaited(_closeBrowser());
@@ -558,16 +561,21 @@ class AccountController extends AccountModel {
 
   @override
   Future<void> disconnect(String sourceId) async {
+    if (_disconnecting) return;
+    _disconnecting = true;
     cancel();
     try {
       await accounts.disconnect(SourceId(sourceId));
+      _profiles.remove(SourceId(sourceId));
       _status = '已从漫笺本地断开，资料保留';
     } on AccountException catch (e) {
       _status = _problem(e.problem)!;
     } catch (_) {
       _status = '断开尚未完成，请重试';
+    } finally {
+      _disconnecting = false;
+      _notify();
     }
-    _notify();
   }
 
   @override
@@ -680,6 +688,8 @@ class AccountController extends AccountModel {
   void dispose() {
     cancel();
     _alive = false;
+    _profileCancellation.cancel();
+    accounts.dispose();
     cloud.dispose();
     _authTransport.dispose();
     super.dispose();

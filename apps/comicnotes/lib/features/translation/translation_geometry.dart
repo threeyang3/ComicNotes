@@ -45,7 +45,8 @@ List<TranslationBlock> translationBlocksFromOcr(OcrResult result) {
       final first = candidate.first.box;
       final center = line.box[0] + line.box[2] / 2;
       final firstCenter = first[0] + first[2] / 2;
-      final tolerance = (line.box[2] < first[2] ? line.box[2] : first[2]) / 2;
+      final maxWidth = line.box[2] > first[2] ? line.box[2] : first[2];
+      final tolerance = maxWidth * 0.5;
       if ((center - firstCenter).abs() <= tolerance) {
         column = candidate;
         break;
@@ -64,15 +65,20 @@ List<TranslationBlock> translationBlocksFromOcr(OcrResult result) {
     column.sort((a, b) => a.box[1].compareTo(b.box[1]));
     for (final line in column) {
       final box = line.box;
+      if (box.length < 4 || box.any((value) => !value.isFinite)) continue;
+      final left = box[0].clamp(0.0, 1.0);
+      final top = box[1].clamp(0.0, 1.0);
+      final right = (box[0] + box[2]).clamp(0.0, 1.0);
+      final bottom = (box[1] + box[3]).clamp(0.0, 1.0);
+      if (right - left < 1e-6 || bottom - top < 1e-6) continue;
       final source = rotateTranslationRegion(
-        NormalizedRect(
-          box[0],
-          box[1],
-          (box[0] + box[2]).clamp(0.0, 1.0),
-          (box[1] + box[3]).clamp(0.0, 1.0),
-        ),
+        NormalizedRect(left, top, right, bottom),
         (4 - result.quarterTurns) % 4,
       );
+      final id = translationBlockId(source);
+      // Vision occasionally repeats the same observation; one source rectangle
+      // must have one editable entry, never two colliding correction records.
+      if (!ids.add(id)) continue;
       final text = line.text.trim();
       if (blocks.length >= 256 ||
           text.length > 8000 ||
@@ -82,10 +88,6 @@ List<TranslationBlock> translationBlocksFromOcr(OcrResult result) {
           '这一页的识别文字较多，请缩小框选区域后翻译。',
         );
       }
-      final id = translationBlockId(source);
-      // Vision occasionally repeats the same observation; one source rectangle
-      // must have one editable entry, never two colliding correction records.
-      if (!ids.add(id)) continue;
       blocks.add(
         TranslationBlock(
           id: id,

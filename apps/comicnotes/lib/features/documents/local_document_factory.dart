@@ -480,18 +480,32 @@ class LocalDocumentFactory
         id: id,
         copyFile: copyFile,
       );
-      return _importSidecar(
-        imported,
-        selectedPath,
-        format,
-        onChapterVersion,
-        readSidecar,
-      );
+      try {
+        return await _importSidecar(
+          imported,
+          selectedPath,
+          format,
+          onChapterVersion,
+          readSidecar,
+        );
+      } catch (_) {
+        try {
+          await imported.document.close();
+        } catch (_) {}
+        try {
+          final ownedDir = File(imported.replicaLocation).parent;
+          if (await ownedDir.exists()) await ownedDir.delete(recursive: true);
+        } on FileSystemException {
+          // Best-effort staging cleanup; preserve the original failure.
+        }
+        rethrow;
+      }
     }
     await Directory(directory).create(recursive: true);
     // A new directory prevents accidental overwrite, even for concurrent imports.
     final owned = await Directory(directory).createTemp('${format.name}-');
     final target = p.join(owned.path, 'original.${format.name}');
+    ComicDocument? opened;
     try {
       if (copyFile == null) {
         await File(selectedPath).copy(target);
@@ -499,17 +513,14 @@ class LocalDocumentFactory
         await copyFile(selectedPath, target);
       }
       final source = await LocalFileDataSource.open(target);
-      final document = await const LocalDocumentFactory().inspect(
+      final document = opened = await const LocalDocumentFactory().inspect(
         id: id,
         format: format,
         source: source,
       );
       // Text publications validate their first chapter, never decode XHTML as
       // an image or extract every chapter before adding the book to the library.
-      await _validateFirstContent(document).catchError((Object error) async {
-        await document.close();
-        throw error;
-      });
+      await _validateFirstContent(document);
       return await _importSidecar(
         ImportedComicDocument(document: document, replicaLocation: target),
         selectedPath,
@@ -518,7 +529,14 @@ class LocalDocumentFactory
         readSidecar,
       );
     } catch (_) {
-      await owned.delete(recursive: true);
+      try {
+        await opened?.close();
+      } catch (_) {}
+      try {
+        if (await owned.exists()) await owned.delete(recursive: true);
+      } on FileSystemException {
+        // Best-effort staging cleanup; preserve the original failure.
+      }
       rethrow;
     }
   }

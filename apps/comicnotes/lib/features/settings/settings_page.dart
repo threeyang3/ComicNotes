@@ -1,6 +1,8 @@
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
+import '../../app/app_version.dart';
 import '../library/library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageToolsBuilder;
 import '../reader/reader_preferences_store.dart';
@@ -126,10 +128,32 @@ class _SettingsPageState extends State<SettingsPage>
     'fileAssociations': widget.onFileAssociations,
     'backup': widget.onBackup,
     'notes': widget.onNotes,
+    'appVersion': _copyVersionInfo,
     'thirdPartyLicenses': widget.onThirdPartyLicenses,
     'userGuide': widget.onUserGuide,
     'guideWebsite': widget.onGuideWebsite,
   };
+
+  Future<void> _copyVersionInfo() async {
+    try {
+      await Clipboard.setData(
+        ClipboardData(text: manjianDiagnosticVersionSummary()),
+      );
+      if (mounted) {
+        cnShowNotice(
+          context,
+          const CNNotice(title: '已复制版本信息', kind: CNNoticeKind.success),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        cnShowNotice(
+          context,
+          const CNNotice(title: '未能复制版本信息', kind: CNNoticeKind.error),
+        );
+      }
+    }
+  }
 
   @override
   void initState() {

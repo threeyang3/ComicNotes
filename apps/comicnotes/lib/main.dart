@@ -15,6 +15,7 @@ import 'app/ipad_comicnotes_app.dart';
 import 'app/local_error_log.dart';
 import 'app/workspace_app.dart';
 import 'features/accounts/cloud_accounts.dart';
+import 'features/backup/library_backup.dart';
 import 'features/documents/quark_pdf_preview_probe.dart';
 import 'platform/openlist_web_authorization.dart';
 
@@ -29,6 +30,18 @@ void main() {
     AppBootstrap(
       initialize: (progress) => _initializeApp(progress, testRoot),
       errorMessage: _startupError(),
+      canCancelPendingRestore: testRoot != null
+          ? null
+          : () async {
+              final dir = await getApplicationSupportDirectory();
+              return LibraryBackup(dir.path).canCancelPendingRestore();
+            },
+      cancelPendingRestore: testRoot != null
+          ? null
+          : () async {
+              final dir = await getApplicationSupportDirectory();
+              await LibraryBackup(dir.path).cancelRestore();
+            },
     ),
   );
 }
