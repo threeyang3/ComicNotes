@@ -10,9 +10,9 @@
 
 把文件夹和网盘中的漫画按系列收纳、管理和阅读，用聚合目录跨卷找章节。整理书目与版别，记下喜欢的分镜，再从笔记回到原页。也可以用 MCP 从 Agent 查询和管理本机书库。
 
-**版本构建与发布包可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** 截图基线为 `120c845f`。[更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
+**漫笺 1.0.0（`1.0.0+58`）正式版已发布，提供 macOS（Universal）、Windows（x64）与 Android（arm64）安装包，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
-[在线说明网站](https://threeyang.top/ComicNotes/) · [开始使用](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [聚合目录与元数据](docs/guide/metadata-and-chapters.md) · [MCP 接入](docs/manjian-agent.md)
+[在线说明网站](https://threeyang.top/ComicNotes/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
 ![漫笺主页按系列展示继续阅读、欲读清单和最近加入](docs/media/library-overview-real.webp)
 
@@ -28,6 +28,7 @@
 | 读到一格好画面，想先留住再慢慢写 | 收藏画面、写笔记或点批注，保留回到原页的出处 |
 | 笔记越来越多，希望真正回顾起来 | 图库与列表、标签、待整理状态、保存筛选，以及跨分页连续回顾 |
 | 在 Obsidian 或 Eagle 中整理自己的资料 | 导出图片与文字，主动追加到作品随记，并保留回到原页的链接 |
+| 想读日文原版漫画或轻小说，同时顺手查词记生词 | 按需框选/整页 OCR 与对照翻译（Apple 翻译 / DeepL / AI 翻译），支持人工修订、短语解释与本机生词本 |
 | 想在 Codex 里查书库或批量整理卷册 | 启用本机 MCP，查询作品、版本、进度和笔记，预览导入或整理计划 |
 
 ## 按系列整理和阅读
@@ -105,7 +106,7 @@ Markdown、作品随记、HTML 和 Eagle 的结果保留稳定的 `manjian://` �
 
 ## 从一本本地漫画开始
 
-1. 从维护者提供的渠道获取对应 Mac 的测试包，按随包说明安装。未公证版本首次打开步骤见[安装指南](docs/guide/getting-started.md)。
+1. 从 [GitHub Releases v1.0.0](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 下载对应平台的安装包（macOS Universal DMG / Windows x64 Setup / Android arm64 APK）。首次打开及覆盖升级步骤见[安装指南](docs/guide/getting-started.md)。
 2. 打开「导入漫画」，选择「导入本地文件…」或「导入本地文件夹…」。本地阅读不需要网盘账号。
 3. 打开一卷，收藏一格画面，再到侧栏「笔记」查看、补充感想或导出。
 

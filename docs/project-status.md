@@ -2,7 +2,12 @@
 
 [说明目录](README.md) · [功能地图](guide/features.md) · [开发说明](development.md) · [首轮改进](improvements-20261119.md) · [接续改进](improvements-20261119-followup.md) · [个人资料、正文索引与阅读版本](improvements-20261119-personal-data.md)
 
-更新日期：**2026-11-19（北京时间）**。本轮开发从已核对的主分支 [`9449c51`](https://github.com/threeyang3/ComicNotes/commit/9449c51e169bc576d0dec42c7c046da6149edf5c) 开始；该基线已经包含文字 EPUB、日语辅助、在线书库、四页作品工作区和作品背景选择器。
+更新日期：**2026-12-08（北京时间）**。当前已正式发布 **漫笺 1.0.0（`1.0.0+58`）**，基于 `main` 提交 [`628b5af`](https://github.com/threeyang3/ComicNotes/commit/628b5af9)，在 [GitHub Releases v1.0.0](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 提供 **macOS（Universal DMG）**、**Windows（x64 Setup EXE）** 与 **Android（arm64 APK）** 三端安装包。
+
+### 1.0.0 版本重点（PR #132 & PR #133）
+- **正式版体验与启动保护**：新增「设置 → 关于」版本号展示与一键复制诊断信息；启动异常页提供「重新尝试」与安全的「取消待执行恢复并保留原资料」自救入口；统一三端安装包命名与 `User-Agent` 至 `1.0.0`。
+- **日语翻译与学习体验升级**：翻译引擎支持单次超时隔离、`Retry-After` 退避、过滤推理模型 `<think>` 内容与截断检测；弹窗内新增未配置直达入口、OCR 失败一键重试、批量复制全部原文/译文、`Cmd/Ctrl+Enter` 快捷保存、API 密钥显隐切换、AI 短语解释 LRU 缓存及生词本防抖优化。
+- **在线漫画与全仓稳定性**：拷贝漫画新增国内站与国外站双站点；完成多轮深度代码审查，修复 macOS 原生菜单/Keychain/OAuth 线程、EPUB WebView 释放与路径校验、封面缓存原子写入及离线/账号/本地自动化并发问题。
 
 本文件描述所在代码分支的能力。新改动的合并状态以 GitHub PR 为准，安装包能力以对应 Release 的提交和随包说明为准。旧开发报告中的「Draft」「未合并」「未推送」只描述报告当时，不作为现在的状态依据。
 
@@ -28,7 +33,7 @@ Windows 分支从 Android 预览的已提交版本 `75295ac` 开始，复用 Mac
 
 本轮推进工程检查、远程读取效率、现有设备间的阅读资料同步、书库结构、下载恢复入口、第三方许可和文档维护；接续改进增加前台读取名额、封面校验复用、有条件的下载断点接续、持久显示偏好、笔记选择修正和现有 iPad 文件流程。第三轮继续完成个人评分／短评／阅读时间、生词与人工翻译纠正同步，增加手动开启的本机正文索引，并让系列阅读首页默认优先台版、一次显示一个版本。
 
-当前私有测试包为 macOS Beta 12（`0.1.0+56`）和 iPad Beta 5（`0.1.0+22`）。实机验收范围见各平台的发行说明。 [私有 GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)
+当前正式发布为 **漫笺 1.0.0（`1.0.0+58`）**（macOS Universal / Windows x64 / Android arm64），iPadOS 保持私有签名包。各平台安装包与校验和见 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases)。
 
 macOS Beta 12 修正书库与作品详情全屏时的顶栏留白。系统菜单栏和窗口按钮展开时，内容随之下移，顶栏操作仍可点击。记录文件来源时复用 SQLite 写入语句，减少导入和同步中重复准备语句的开销。
 
