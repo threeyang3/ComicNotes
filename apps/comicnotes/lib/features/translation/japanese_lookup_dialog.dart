@@ -132,7 +132,6 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
   bool _busy = false;
   bool _saving = false;
   bool _notesEdited = false;
-  bool _showDetails = false;
   String? _status;
   String? _error;
 
@@ -146,10 +145,13 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     _notes,
   ];
 
+  final _detailsController = ExpansibleController();
+
   @override
   void dispose() {
     _generation++;
     _cancellation?.cancel();
+    _detailsController.dispose();
     _term.dispose();
     _context.dispose();
     for (final controller in _resultControllers) {
@@ -217,10 +219,13 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     required String progress,
     required String completed,
     bool translationOnly = false,
+    bool requireRequest = true,
     int? maximumCharacters,
   }) async {
     if (_busy || _saving) return;
-    final request = _request(maximumCharacters: maximumCharacters);
+    final request = requireRequest
+        ? _request(maximumCharacters: maximumCharacters)
+        : const JapaneseLookupRequest(text: '');
     if (request == null) return;
     final generation = ++_generation;
     final token = TranslationCancellation();
@@ -247,7 +252,9 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
           _explanation.text = result.explanation;
           _example.text = result.example;
           if (!_notesEdited) _notes.text = result.notes;
-          _showDetails = result.explanation.isNotEmpty;
+          if (result.explanation.isNotEmpty) {
+            _detailsController.expand();
+          }
         }
       }
       setState(() => _status = completed);
@@ -394,6 +401,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
     int? maxLength,
     ValueChanged<String>? onChanged,
     bool allowDuringQuery = false,
+    Widget? suffixIcon,
   }) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
@@ -412,10 +420,25 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
         labelText: label,
         border: const OutlineInputBorder(),
         alignLabelWithHint: true,
+        suffixIcon: suffixIcon,
       ),
       onChanged: onChanged,
     ),
   );
+
+  Future<void> _copyTranslation() async {
+    final text = _translation.text.trim();
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (mounted) {
+        cnShowNotice(
+          context,
+          const CNNotice(title: '已复制译文', kind: CNNoticeKind.success),
+        );
+      }
+    } catch (_) {}
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -579,7 +602,8 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                     onPressed: _busy || _saving ? null : _configureDeepL,
                     child: const Text('DeepL 设置'),
                   ),
-                if (widget.prepareTranslation != null)
+                if (hasNativeReadingTranslation &&
+                    widget.prepareTranslation != null)
                   TextButton(
                     onPressed: _busy || _saving
                         ? null
@@ -589,11 +613,16 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                                 await widget.prepareTranslation!(token);
                                 return null;
                               },
-                              progress: '正在准备系统语言资源…',
-                              completed: '系统语言资源已准备，请点击普通翻译。',
+                              requireRequest: false,
+                              progress: Platform.isAndroid
+                                  ? '正在下载本机翻译语言包…'
+                                  : '正在准备系统语言资源…',
+                              completed: Platform.isAndroid
+                                  ? '本机翻译语言包已就绪，请点击 Google 翻译。'
+                                  : '系统语言资源已准备，请点击普通翻译。',
                             ),
                           ),
-                    child: const Text('准备系统语言资源'),
+                    child: Text(Platform.isAndroid ? '下载本机翻译语言包' : '准备系统语言资源'),
                   ),
                 if (_busy)
                   TextButton(
@@ -622,11 +651,21 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
                 ),
               ),
             const SizedBox(height: 10),
-            _field(
-              'japanese-query-translation',
-              '释义 / 译文',
-              _translation,
-              maxLength: 16000,
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _translation,
+              builder: (_, value, _) => _field(
+                'japanese-query-translation',
+                '释义 / 译文',
+                _translation,
+                maxLength: 16000,
+                suffixIcon: value.text.trim().isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '复制译文',
+                        onPressed: _copyTranslation,
+                        icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+                      ),
+              ),
             ),
             _field(
               'japanese-query-reading',
@@ -635,8 +674,7 @@ class _JapaneseLookupDialogState extends State<JapaneseLookupDialog> {
               maxLength: 4000,
             ),
             ExpansionTile(
-              key: ValueKey(_showDetails),
-              initiallyExpanded: _showDetails,
+              controller: _detailsController,
               tilePadding: EdgeInsets.zero,
               title: const Text('原形、词性与讲解'),
               children: [

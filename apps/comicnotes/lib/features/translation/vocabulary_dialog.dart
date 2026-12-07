@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -41,9 +42,13 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   static const _pageSize = 50;
   final _search = TextEditingController();
   List<VocabularyEntry> _entries = [];
+  Map<String, int> _duplicateCounts = const {};
+  Set<String> _conflictIds = const {};
   bool _hasMore = false;
   String? _error;
   StreamSubscription<PersonalDataChange>? _changes;
+  Timer? _searchDebounce;
+  bool _initialized = false;
 
   @override
   void initState() {
@@ -58,36 +63,64 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _privacy = PrivacySpaceScope.maybeOf(context);
-    _load();
+    final nextPrivacy = PrivacySpaceScope.maybeOf(context);
+    if (!_initialized || _privacy != nextPrivacy) {
+      _initialized = true;
+      _privacy = nextPrivacy;
+      _fetchEntries();
+    }
   }
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     unawaited(_changes?.cancel());
     _search.dispose();
     super.dispose();
   }
 
-  void _load({bool more = false}) {
+  void _fetchEntries({bool more = false, bool resetWindow = false}) {
     try {
       final privacy = _privacy?.privacy;
+      final limit = more
+          ? _pageSize
+          : resetWindow
+          ? _pageSize
+          : math.max(_pageSize, _entries.length);
       final page = privacy?.unavailable == true
           ? const <VocabularyEntry>[]
           : widget.store.list(
               query: _search.text,
-              limit: _pageSize + 1,
+              limit: limit + 1,
               offset: more ? _entries.length : 0,
               excludedSeries: privacy?.hiddenSeriesIds ?? const {},
             );
-      setState(() {
-        _entries = [if (more) ..._entries, ...page.take(_pageSize)];
-        _hasMore = page.length > _pageSize;
-        _error = null;
-      });
+      final nextEntries = [if (more) ..._entries, ...page.take(limit)];
+      final duplicates = <String, int>{};
+      final conflicts = <String>{};
+      for (final entry in nextEntries) {
+        duplicates[entry.id] = widget.store.samePassageCount(entry) - 1;
+        if (widget.store.hasSyncConflict(entry.id)) conflicts.add(entry.id);
+      }
+      _entries = nextEntries;
+      _duplicateCounts = duplicates;
+      _conflictIds = conflicts;
+      _hasMore = page.length > limit;
+      _error = null;
     } catch (_) {
-      setState(() => _error = '生词本未能读取，请重试。');
+      _error = '生词本未能读取，请重试。';
     }
+  }
+
+  void _load({bool more = false, bool resetWindow = false}) {
+    setState(() => _fetchEntries(more: more, resetWindow: resetWindow));
+  }
+
+  void _onSearchChanged(String _) {
+    _searchDebounce?.cancel();
+    _searchDebounce = Timer(const Duration(milliseconds: 150), () {
+      if (mounted) _load(resetWindow: true);
+    });
   }
 
   Future<void> _edit(VocabularyEntry entry) async {
@@ -168,11 +201,12 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                 onClear: _search.text.isEmpty
                     ? null
                     : () {
+                        _searchDebounce?.cancel();
                         _search.clear();
-                        _load();
+                        _load(resetWindow: true);
                       },
               ).copyWith(counterText: ''),
-              onChanged: (_) => _load(),
+              onChanged: _onSearchChanged,
             ),
             const SizedBox(height: 10),
             Text(
@@ -216,8 +250,8 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                             );
                           }
                           final entry = _entries[index];
-                          final duplicates =
-                              widget.store.samePassageCount(entry) - 1;
+                          final duplicates = _duplicateCounts[entry.id] ?? 0;
+                          final hasConflict = _conflictIds.contains(entry.id);
                           return ListTile(
                             key: ValueKey('vocabulary-${entry.id}'),
                             contentPadding: const EdgeInsets.symmetric(
@@ -262,10 +296,13 @@ class _VocabularyDialogState extends State<VocabularyDialog> {
                                     '同一来源另有 $duplicates 条独立收藏，已分别保留。',
                                     style: const TextStyle(fontSize: 11),
                                   ),
-                                if (widget.store.hasSyncConflict(entry.id))
-                                  const Text(
+                                if (hasConflict)
+                                  Text(
                                     '有并发修改，请在同步设置核对版本。',
-                                    style: TextStyle(fontSize: 11),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: palette.warning,
+                                    ),
                                   ),
                               ],
                             ),
@@ -410,6 +447,10 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
             child: const Text('取消'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: const Text('删除词条'),
           ),
@@ -449,6 +490,9 @@ class _VocabularyEditorState extends State<_VocabularyEditor> {
         border: const OutlineInputBorder(),
         alignLabelWithHint: true,
       ),
+      onChanged: (_) {
+        if (_error != null) setState(() => _error = null);
+      },
     ),
   );
 

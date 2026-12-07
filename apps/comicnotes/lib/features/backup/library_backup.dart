@@ -561,6 +561,18 @@ class LibraryBackup {
     return true;
   }
 
+  Future<bool> canCancelPendingRestore() async {
+    if (!await File(_request).exists()) return false;
+    try {
+      final (id: id, files: _) = await _readRequest();
+      return !await Directory(
+        p.join(_parent, 'Manjian-before-restore-$id'),
+      ).exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> cancelRestore() async {
     if (!await File(_request).exists()) return;
     final (id: id, files: _) = await _readRequest();

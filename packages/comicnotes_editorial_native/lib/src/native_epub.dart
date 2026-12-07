@@ -175,7 +175,8 @@ class _NativeEpubViewState extends State<NativeEpubView> {
       readResource: widget.readResource,
     );
     if (NativeEpubView._windowsSurface) {
-      unawaited(_createWindowsSurface());
+      _desktopCreating = _createWindowsSurface();
+      unawaited(_desktopCreating);
     } else if (!NativeEpubView.supported) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_closed) {
@@ -446,9 +447,17 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     return closing;
   }
 
+  Future<void>? _desktopCreating;
+
   Future<void> _close() async {
     _closed = true;
     _pendingSettings = null;
+    final creating = _desktopCreating;
+    if (creating != null) {
+      try {
+        await creating;
+      } catch (_) {}
+    }
     final native = _channel;
     for (final response in _windowsCommands.values) {
       if (!response.isCompleted) response.complete();
@@ -456,6 +465,7 @@ class _NativeEpubViewState extends State<NativeEpubView> {
     final draining = _loader.close();
     try {
       if (_desktopCreated) {
+        _desktopCreated = false;
         await _desktopHost.invokeMethod<void>('dispose', _session);
       } else if (!NativeEpubView._windowsSurface) {
         await native?.invokeMethod<void>('dispose');

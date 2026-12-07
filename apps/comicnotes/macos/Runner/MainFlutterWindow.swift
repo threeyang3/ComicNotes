@@ -629,6 +629,10 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
           result(panel.resultValue)
         }
       } else if call.method == "directory" || call.method == "file" {
+        let parent = self.livePanel?.window ?? self
+        guard parent.attachedSheet == nil else {
+          result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+        }
         let picker = NSOpenPanel()
         let directory = call.method == "directory"
         picker.canChooseDirectories = directory
@@ -639,7 +643,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         }
         picker.allowsMultipleSelection = false
         picker.prompt = args["prompt"] as? String ?? "选择"
-        picker.beginSheetModal(for: self.livePanel?.window ?? self) { response in
+        picker.beginSheetModal(for: parent) { response in
           result(response == .OK ? picker.url?.path : nil)
         }
       } else if call.method == "update" {
@@ -686,6 +690,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
     let seriesChannel = FlutterMethodChannel(name: "comicnotes/series-editor", binaryMessenger: glassRegistrar.messenger)
     seriesChannel.setMethodCallHandler { [weak self] call, result in
       guard let self = self, let args = call.arguments as? [String:Any], ["edit", "move"].contains(call.method) else { result(FlutterMethodNotImplemented); return }
+      guard self.attachedSheet == nil else {
+        result(FlutterError(code: "sheet_open", message: "请先关闭当前窗口", details: nil)); return
+      }
       showManjianSeriesEditor(window: self, mode: call.method, args: args, result: result)
     }
 
@@ -694,7 +701,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
       guard let self = self, call.method == "create", let args = call.arguments as? [String: Any] else {
         result(FlutterMethodNotImplemented); return
       }
-      guard self.noteEditor == nil else {
+      guard self.noteEditor == nil, self.attachedSheet == nil else {
         result(FlutterError(code: "editor_open", message: "笔记窗口已打开", details: nil)); return
       }
       let editor = ManjianNoteEditor(title: args["title"] as? String ?? "", page: args["page"] as? Int ?? 1)
@@ -849,7 +856,9 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate, NSSharingServicePickerDeleg
         let generation = UUID()
         self.authorizationGeneration = generation
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, _ in
-          if self?.authorizationGeneration == generation { self?.authorizationSession = nil }
+          DispatchQueue.main.async { [weak self] in
+            if self?.authorizationGeneration == generation { self?.authorizationSession = nil }
+          }
         }
         session.presentationContextProvider = self
         session.prefersEphemeralWebBrowserSession = false
@@ -1672,7 +1681,7 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
     }
   }
   @objc func press(_ sender: NSButton) {
-    let id = sender.identifier!.rawValue
+    guard let id = sender.identifier?.rawValue else { return }
     if let menu = menus[id] {
       guard trackingMenus.isEmpty else { return }
       menu.popUp(positioning: nil, at: NSPoint(x: sender.bounds.maxX - menu.size.width, y: sender.bounds.maxY + 5), in: sender)
@@ -1731,7 +1740,10 @@ private final class ManjianGlassView: NSView, NSMenuDelegate {
     }
     channel.invokeMethod("action", arguments: arguments)
   }
-  @objc func slide(_ sender: NSSlider) { channel.invokeMethod("action", arguments: ["id":sender.identifier!.rawValue,"value":sender.doubleValue]) }
+  @objc func slide(_ sender: NSSlider) {
+    guard let id = sender.identifier?.rawValue else { return }
+    channel.invokeMethod("action", arguments: ["id": id, "value": sender.doubleValue])
+  }
 }
 
 private final class ManjianOpaqueControlSurface: NSView {
@@ -1850,9 +1862,18 @@ private func showManjianSeriesEditor(window: NSWindow, mode: String, args: [Stri
   let popup = NSPopUpButton(frame: .zero, pullsDown:false)
   if mode == "move" {
     label("目标系列")
-    for choice in choices { popup.addItem(withTitle:choice["title"] ?? ""); popup.lastItem?.representedObject = choice["id"] }
-    popup.addItem(withTitle:"新建系列…"); popup.lastItem?.representedObject = ""
-    if let index = choices.firstIndex(where: {$0["id"] == args["current"] as? String}) { popup.selectItem(at:index) }
+    let currentId = args["current"] as? String
+    var selectedItem: NSMenuItem?
+    for choice in choices {
+      let entry = NSMenuItem(title: choice["title"] ?? "", action: nil, keyEquivalent: "")
+      entry.representedObject = choice["id"]
+      popup.menu?.addItem(entry)
+      if selectedItem == nil && choice["id"] == currentId { selectedItem = entry }
+    }
+    let createEntry = NSMenuItem(title: "新建系列…", action: nil, keyEquivalent: "")
+    createEntry.representedObject = ""
+    popup.menu?.addItem(createEntry)
+    if let selectedItem { popup.select(selectedItem) }
     popup.widthAnchor.constraint(equalToConstant:360).isActive = true
     form.addArrangedSubview(popup)
   }

@@ -50,7 +50,10 @@ private final class ComicNotesEpubSurface: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
-    deinit { reader.close() }
+    deinit {
+        let reader = self.reader
+        if Thread.isMainThread { reader.close() } else { DispatchQueue.main.async { reader.close() } }
+    }
 }
 #else
 private final class ComicNotesEpubSurface: NSObject, FlutterPlatformView {
@@ -67,7 +70,10 @@ private final class ComicNotesEpubSurface: NSObject, FlutterPlatformView {
     }
 
     func view() -> UIView { container }
-    deinit { reader.close() }
+    deinit {
+        let reader = self.reader
+        if Thread.isMainThread { reader.close() } else { DispatchQueue.main.async { reader.close() } }
+    }
 }
 #endif
 
@@ -164,10 +170,15 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
     }
 
     func permits(_ url: URL) -> Bool {
-        url.scheme == "manjian-epub" && url.host == session &&
+        let path = url.path
+        let safePath = !path.contains("\\") &&
+            !path.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) &&
+            !url.pathComponents.contains(where: { $0 == "." || $0 == ".." })
+        return url.scheme == "manjian-epub" && url.host == session &&
             url.user == nil && url.password == nil && url.port == nil &&
             url.query == nil && url.fragment == nil &&
-            (url.path.hasPrefix("/book/") || url.path.hasPrefix("/reader/"))
+            safePath &&
+            (path.hasPrefix("/book/") || path.hasPrefix("/reader/"))
     }
 
     private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
@@ -258,6 +269,7 @@ private final class ComicNotesEpubReader: NSObject, WKNavigationDelegate {
     func received(_ message: WKScriptMessage) {
         guard !closed, message.frameInfo.isMainFrame, message.webView === webView,
               let page = message.frameInfo.request.url,
+              page.scheme == "manjian-epub", page.port == nil,
               page.host == session, page.path == "/reader/index.html",
               let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {

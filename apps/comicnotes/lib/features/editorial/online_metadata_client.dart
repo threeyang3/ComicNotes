@@ -224,7 +224,7 @@ class OnlineMetadataClient
       request.followRedirects = false;
       request.headers.set(
         HttpHeaders.userAgentHeader,
-        'Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes) OnlineMetadata/1.0',
+        'Manjian/1.0.0 (https://github.com/threeyang3/ComicNotes) OnlineMetadata/1.0',
       );
       request.headers.set(HttpHeaders.acceptHeader, switch (source) {
         null || OnlineMetadataSource.taiwanIsbn => 'text/html',

@@ -13,11 +13,15 @@ class AppBootstrap extends StatefulWidget {
     super.key,
     required this.initialize,
     required this.errorMessage,
+    this.canCancelPendingRestore,
+    this.cancelPendingRestore,
   });
 
   final Future<Widget> Function(ValueChanged<OfflineRecoveryProgress>)
   initialize;
   final String errorMessage;
+  final Future<bool> Function()? canCancelPendingRestore;
+  final Future<void> Function()? cancelPendingRestore;
 
   @override
   State<AppBootstrap> createState() => _AppBootstrapState();
@@ -27,6 +31,8 @@ class _AppBootstrapState extends State<AppBootstrap> {
   Widget? _app;
   OfflineRecoveryProgress? _progress;
   String? _failure;
+  bool _canCancelRestore = false;
+  bool _busy = false;
 
   @override
   void initState() {
@@ -37,20 +43,58 @@ class _AppBootstrapState extends State<AppBootstrap> {
   }
 
   Future<void> _initialize() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _failure = null;
+      _canCancelRestore = false;
+      _progress = null;
+    });
     try {
       final app = await widget.initialize((progress) {
         if (mounted) setState(() => _progress = progress);
       });
       if (mounted) setState(() => _app = app);
     } catch (error) {
+      var canCancel = false;
+      if (widget.canCancelPendingRestore != null &&
+          widget.cancelPendingRestore != null) {
+        try {
+          canCancel = await widget.canCancelPendingRestore!();
+        } catch (_) {
+          // Probe failure must not hide the primary startup error.
+        }
+      }
       if (mounted) {
         setState(() {
+          _canCancelRestore = canCancel;
           _failure = error is LibraryStartupException
               ? error.message
               : widget.errorMessage;
         });
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _cancelPendingRestoreAndRetry() async {
+    if (_busy || widget.cancelPendingRestore == null) return;
+    setState(() => _busy = true);
+    try {
+      await widget.cancelPendingRestore!();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _canCancelRestore = false;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+    await _initialize();
   }
 
   @override
@@ -67,9 +111,37 @@ class _AppBootstrapState extends State<AppBootstrap> {
           child: Padding(
             padding: const EdgeInsets.all(32),
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: _failure != null
-                  ? SelectableText(_failure!)
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SelectableText(_failure!),
+                        const SizedBox(height: 16),
+                        Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          children: [
+                            FilledButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => unawaited(_initialize()),
+                              child: const Text('重新尝试'),
+                            ),
+                            if (_canCancelRestore)
+                              OutlinedButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => unawaited(
+                                        _cancelPendingRestoreAndRetry(),
+                                      ),
+                                child: const Text('取消待执行恢复并保留原资料'),
+                              ),
+                          ],
+                        ),
+                      ],
+                    )
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [

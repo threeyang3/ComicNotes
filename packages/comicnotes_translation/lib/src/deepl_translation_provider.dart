@@ -98,10 +98,12 @@ final class DeepLTranslationProvider implements TranslationProvider {
       if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(item.id) ||
           !ids.add(item.id) ||
           item.text.trim().isEmpty ||
-          item.text.length > maximumItemCharacters ||
-          characters > maximumPageCharacters) {
+          item.text.length > maximumItemCharacters) {
         throw const TranslationFailure('input', '翻译条目为空、过长或编号无效，请缩小选区。');
       }
+    }
+    if (characters > maximumPageCharacters) {
+      throw const TranslationFailure('input', '当前页文字过多，请改用框选翻译。');
     }
     if (input.isEmpty) return const {};
     final batches = <({List<TranslationText> items, String body})>[];
@@ -154,6 +156,8 @@ final class DeepLTranslationProvider implements TranslationProvider {
     TranslationCancellation cancellation,
   ) async {
     final TranslationHttpResponse response;
+    final attemptCancellation = TranslationCancellation();
+    final unlink = cancellation.onCancel(attemptCancellation.cancel);
     try {
       response = await Future.any([
         _transport.post(
@@ -164,17 +168,16 @@ final class DeepLTranslationProvider implements TranslationProvider {
           },
           body: body,
           timeout: timeout,
-          cancellation: cancellation,
+          cancellation: attemptCancellation,
         ),
-        cancellation.whenCancelled.then<TranslationHttpResponse>(
+        attemptCancellation.whenCancelled.then<TranslationHttpResponse>(
           (_) => throw const TranslationCancelled(),
         ),
       ]).timeout(timeout);
     } on TimeoutException {
-      // Stop the underlying I/O without signalling user cancellation. Callers
-      // race this future against the same token and must receive the timeout.
-      _closed = true;
-      _transport.close();
+      // Stop only this attempt's I/O without signalling user cancellation or
+      // permanently closing the provider so subsequent retries still work.
+      attemptCancellation.cancel();
       throw const TranslationFailure(
         'timeout',
         'DeepL 翻译请求超时，请手动重试。',
@@ -189,6 +192,8 @@ final class DeepLTranslationProvider implements TranslationProvider {
         '无法连接 DeepL，请检查网络后重试。',
         retryable: true,
       );
+    } finally {
+      unlink();
     }
     cancellation.throwIfCancelled();
     if (response.statusCode == 200) return response.body;
@@ -197,10 +202,12 @@ final class DeepLTranslationProvider implements TranslationProvider {
     throw TranslationFailure(
       'http_${response.statusCode}',
       switch (response.statusCode) {
+        301 || 302 || 307 || 308 => 'DeepL 返回了重定向，为保护密钥已中止，请检查接口地址。',
         401 || 403 => 'DeepL 拒绝访问，请检查 API 密钥及其对应的标准 API / API Free 地址。',
         413 => 'DeepL 翻译请求过大，请缩小选区。',
         429 => 'DeepL 请求过快，请稍后手动重试。',
         456 => 'DeepL 字符额度或费用上限已用尽，请检查账户额度。',
+        529 => 'DeepL 服务当前繁忙，请稍后手动重试。',
         >= 500 => 'DeepL 暂时不可用，请稍后手动重试。',
         _ => 'DeepL 未接受请求，请检查 API 设置。',
       },

@@ -225,7 +225,7 @@ class BangumiMetadataProvider implements SeriesMetadataProvider {
         .timeout(const Duration(seconds: 15));
     request.headers.set(
       'User-Agent',
-      'threeyang3/Manjian/0.1.0 (https://github.com/threeyang3/ComicNotes)',
+      'threeyang3/Manjian/1.0.0 (https://github.com/threeyang3/ComicNotes)',
     );
     if (body != null) {
       request.headers.contentType = ContentType.json;

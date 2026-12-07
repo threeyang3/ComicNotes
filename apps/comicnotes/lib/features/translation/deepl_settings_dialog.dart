@@ -76,6 +76,8 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
     }
   }
 
+  bool _obscureKey = true;
+
   void _selectEndpoint(String? endpoint) {
     if (endpoint == null || endpoint == _endpoint || _saving) return;
     setState(() {
@@ -188,9 +190,13 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
               key: const ValueKey('translation-deepl-key'),
               controller: _key,
               enabled: !_saving,
-              obscureText: true,
+              obscureText: _obscureKey,
               autocorrect: false,
               enableSuggestions: false,
+              textInputAction: TextInputAction.done,
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
               decoration: InputDecoration(
                 labelText: 'DeepL API Key',
                 helperText: _checkingKey
@@ -200,6 +206,14 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
                     : '密钥单独保存在此设备的安全存储中。',
                 helperMaxLines: 3,
                 border: const OutlineInputBorder(),
+                suffixIcon: IconButton(
+                  tooltip: _obscureKey ? '显示密钥' : '隐藏密钥',
+                  onPressed: () => setState(() => _obscureKey = !_obscureKey),
+                  icon: Icon(
+                    _obscureKey ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+                    size: 18,
+                  ),
+                ),
               ),
             ),
             if (_hasSavedKey)
@@ -218,6 +232,10 @@ class _DeepLSettingsDialogState extends State<_DeepLSettingsDialog> {
                 error,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
+            ],
+            if (_saving) ...[
+              const SizedBox(height: 10),
+              const LinearProgressIndicator(minHeight: 2),
             ],
           ],
         ),

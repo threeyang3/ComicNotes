@@ -351,6 +351,7 @@ final class CatalogFileStorageSource
       while (_metadata.length > 32) _metadata.remove(_metadata.keys.first);
       return result;
     } catch (error) {
+      _metadata.remove(locator);
       throw _asSourceException(error);
     } finally {
       stopSession();
@@ -454,6 +455,7 @@ final class CatalogFileStorageSource
       }
       if (!verified) throw _badFile;
     } catch (error) {
+      _metadata.remove(locator);
       throw _asSourceException(error);
     } finally {
       stopSession();

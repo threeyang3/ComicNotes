@@ -101,11 +101,20 @@ final class OrganizationCoverAssets {
         FileSystemEntityType.directory) {
       return false;
     }
-    final stage = File('${file.path}.part');
-    if (stage.existsSync()) stage.deleteSync();
-    stage.writeAsBytesSync(bytes, flush: true);
-    stage.renameSync(file.path);
-    return true;
+    final stage = File(
+      '${file.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.part',
+    );
+    try {
+      stage.writeAsBytesSync(bytes, flush: true);
+      stage.renameSync(file.path);
+      return true;
+    } finally {
+      try {
+        if (stage.existsSync()) stage.deleteSync();
+      } on FileSystemException {
+        // Best-effort temporary cleanup.
+      }
+    }
   }
 
   File _file(String digest) => File(p.join(_assets, '$digest.png'));

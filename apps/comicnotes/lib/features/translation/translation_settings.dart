@@ -200,6 +200,14 @@ final class TranslationSettingsStore {
   TranslationSettings get value => _value;
 
   void save(TranslationSettings value) {
+    if (value.endpoint.isNotEmpty) {
+      ChatCompletionsTranslationProvider.validateEndpoint(
+        Uri.parse(value.endpoint),
+      );
+    }
+    if (value.model.length > 256) {
+      throw const TranslationFailure('configuration', '模型名称过长，请检查后重试。');
+    }
     TranslationPrompts.validate(value.translationPrompt);
     TranslationPrompts.validate(value.explanationPrompt);
     final normalized = value.copyWith(
@@ -210,7 +218,9 @@ final class TranslationSettingsStore {
     final destination = file;
     if (destination != null) {
       destination.parent.createSync(recursive: true);
-      final temporary = File('${destination.path}.tmp');
+      final temporary = File(
+        '${destination.path}.$pid.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
       try {
         temporary.writeAsStringSync(
           jsonEncode(normalized.toJson()),
@@ -218,7 +228,11 @@ final class TranslationSettingsStore {
         );
         temporary.renameSync(destination.path);
       } finally {
-        if (temporary.existsSync()) temporary.deleteSync();
+        try {
+          if (temporary.existsSync()) temporary.deleteSync();
+        } on FileSystemException {
+          // Best-effort temporary cleanup.
+        }
       }
     }
     _value = normalized;

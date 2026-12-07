@@ -213,6 +213,7 @@ void main() {
       'backup': false,
       'notes': true,
       'nutstoreSyncNow': false,
+      'appVersion': true,
     });
     await change('appearance', 'dark');
     await change('startupPage', 'lastRead');

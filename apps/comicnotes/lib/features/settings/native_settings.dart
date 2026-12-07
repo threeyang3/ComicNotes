@@ -5,6 +5,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app/app_version.dart';
 import '../reader/reader_preferences_store.dart';
 import 'app_preferences.dart';
 import 'app_shortcuts.dart';
@@ -93,6 +94,9 @@ class NativeSettingsController with WidgetsBindingObserver {
     'kindle': onKindle,
     'backup': onBackup,
     'notes': onNotes,
+    'appVersion': () => Clipboard.setData(
+      ClipboardData(text: manjianDiagnosticVersionSummary()),
+    ),
     'thirdPartyLicenses': onThirdPartyLicenses,
     'userGuide': onUserGuide,
     'guideWebsite': onGuideWebsite,

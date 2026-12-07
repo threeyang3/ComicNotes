@@ -187,9 +187,13 @@ final class OpenDocumentUseCase {
       final replica = resolver.resolve(candidates);
       final storage = _storage(replica);
       try {
+        final locator = await _authorizedLocator(
+          replica,
+          offline?.latest(documentId),
+        );
         final version = await chapterSourceVersionForReplica(
           storage,
-          replica.locator,
+          locator,
           format: document.format,
           origins: _origins(documentId, storage),
           cancellation: cancellation,
@@ -540,12 +544,14 @@ final class OpenDocumentUseCase {
     // Still await the companion: dropping it would change metadata or chapters.
     // Strict table-of-contents refresh keeps its existing sequential checks.
     ComicDocument? opened;
+    var factoryOwnsInput = false;
     try {
-      // The factory owns input after this call, including its failure cleanup.
       final pages = chaptersOnly
           ? const <DocumentPage>[]
           : pageMaps.pagesForDocument(document.id);
       final readerFactory = factory;
+      // The factory owns input after this call, including its failure cleanup.
+      factoryOwnsInput = true;
       if (deferCompanion &&
           !chaptersOnly &&
           replica.kind == DocumentReplicaKind.remote &&
@@ -656,6 +662,7 @@ final class OpenDocumentUseCase {
     } catch (_) {
       try {
         await opened?.close();
+        if (!factoryOwnsInput) await input.close();
       } catch (_) {}
       rethrow;
     }
