@@ -14,7 +14,7 @@
 
 [在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
-![漫笺 1.0《葬送的芙莉莲》台版作品详情页，展示 14 卷正篇、画集分区与东立台版标签](docs/media/frieren-detail-real.jpg)
+![漫笺 1.0《葬送的芙莉莲》台版作品详情页，展示 14 卷正篇与东立台版标签](docs/media/frieren-detail-real.jpg)
 
 *macOS 实拍（漫笺 1.0.0，以《葬送的芙莉莲》东立台版演示）。[截图来源与环境](docs/screenshots.md)*
 
@@ -55,7 +55,7 @@
 
 ## 阅读器中的画面笔记
 
-![阅读器中框选漫画的一格并撰写画面笔记](docs/media/reader-annotation-real.webp)
+![阅读器中框选《葬送的芙莉莲》的一格并撰写画面笔记](docs/media/reader-annotation-real.jpg)
 
 从日漫的右至左双页，到纵向与连续滚动；从封面独立、宽页分半，到卷末继续下一卷，阅读设置可以按系列保存，也可以继承文件夹与全局默认。
 
@@ -67,7 +67,7 @@
 
 ## 整理与导出笔记
 
-![笔记工作区中的漫画摘录、筛选工具与笔记详情](docs/media/notes-workspace-real.webp)
+![笔记工作区中的真实漫画摘录图库与笔记详情](docs/media/notes-workspace-real.jpg)
 
 笔记有一个独立工作区。先把画面放进“待整理”，再按作品、标签和类型慢慢梳理；常用条件可以保存，连续回顾覆盖整组筛选结果，而不止当前一页。保存失败时，编辑内容会保留。
 

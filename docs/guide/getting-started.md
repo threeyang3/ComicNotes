@@ -40,7 +40,7 @@ iPad Beta 提供未签名 IPA，需要使用自己的 Apple 开发签名和适�
 
 在 iPad 的页面工具栏打开「导入漫画」，从「文件」选一本 CBZ 开始。较新的构建在文件提供器允许时提供「复制到漫笺」和「直接读取原文件」两种方式。直接读取保留原位置，离线阅读需要原文件已下载到设备。PDF 也支持这两种导入方式。[iPad 工作区与文件操作](ipad-private-testing.md)
 
-![iPad 横屏阅读界面显示《雨后书店》的页码、工具栏和点批注](../media/ipad-reader-real.webp)
+![平板横屏阅读界面显示《葬送的芙莉莲》的页码与悬浮工具栏](../media/ipad-reader-real.jpg)
 
 *iPadOS 模拟器中的阅读器。*
 
