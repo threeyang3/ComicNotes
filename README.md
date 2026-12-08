@@ -12,7 +12,7 @@
 
 **漫笺 1.0.0（`1.0.0+58`）正式版已发布，提供 macOS（Universal）、Windows（x64）与 Android（arm64）安装包，可在 [GitHub Releases](https://github.com/threeyang3/ComicNotes/releases/tag/v1.0.0) 获取，也可按 [开发与构建说明](docs/development.md) 从源码自行构建。** [更新日志](CHANGELOG.md) · [安全政策](SECURITY.md)
 
-[在线说明网站](https://threeyang.top/ComicNotes/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
+[在线说明网站](https://manjian.threeyang.top/) · [下载与安装](docs/guide/getting-started.md) · [完整说明目录](docs/README.md) · [当前开发状态](docs/project-status.md) · [日语阅读辅助](docs/guide/japanese-translation.md) · [MCP 接入](docs/manjian-agent.md)
 
 ![漫笺 1.0《葬送的芙莉莲》台版作品详情页，展示 14 卷正篇、画集分区与东立台版标签](docs/media/frieren-detail-real.jpg)
 
