@@ -10,7 +10,7 @@
 
 Android 平板预览复用书库、阅读与笔记工作区。系统文件、PDF、OCR 和文字 EPUB 改用 Android 接入，覆盖范围见[Android 平板预览](android-tablet-testing.md)。
 
-![主页的继续阅读、欲读清单和最近加入](../media/library-overview-real.webp)
+![主页的继续阅读、最近笔记和最近加入漫画](../media/home-frieren-real.jpg)
 
 *macOS 实拍，书目与阅读进度为演示数据。*
 
@@ -81,7 +81,7 @@ Android 平板预览复用书库、阅读与笔记工作区。系统文件、PDF
 
 笔记与原页之间保留稳定链接。回到漫画查看摘录，默认进入查阅模式，保留日常阅读进度；选择“继续阅读”后，再开始记录新的阅读位置。作品改名不会让已有链接仅因名称变化而失效。
 
-![画面笔记的框选区域与正文编辑器](../media/reader-annotation-real.webp)
+![《葬送的芙莉莲》画面笔记的框选区域与正文编辑器](../media/reader-annotation-real.jpg)
 
 → [从第一则摘录到集中回顾](notes-and-export.md)
 
