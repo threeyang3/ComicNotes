@@ -1,7 +1,7 @@
 name: comicnotes
 description: "An independent comic library and annotation workspace."
 publish_to: 'none'
-version: 1.0.0+58
+version: 1.0.1+59
 resolution: workspace
 
 environment:
