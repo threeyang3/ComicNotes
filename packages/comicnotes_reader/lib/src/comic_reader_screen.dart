@@ -38,6 +38,7 @@ import 'reader_shortcuts.dart';
 import 'reader_slider.dart';
 import 'reader_super_resolution.dart';
 import 'reader_translation.dart';
+import 'translation_overlay.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
 class ReaderFullscreenSession {
@@ -467,6 +468,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       _translationSelection = false;
       _translationPickPage = false;
+      _translationOverlays.clear();
+      _collapsedTranslationBubbles.clear();
       _clearTranslationHighlight();
     }
     if (oldWidget._returnAction != null && widget._returnAction == null) {
@@ -586,6 +589,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   bool _translationPickPage = false;
   bool _translationOpen = false;
   int _translationGeneration = 0;
+  ReaderTranslationOverlayMode _translationOverlayMode =
+      ReaderTranslationOverlayMode.translationOnly;
+  ReaderTranslationOverlayMode _lastVisibleTranslationOverlayMode =
+      ReaderTranslationOverlayMode.translationOnly;
+  ReaderTranslationBubbleBadgeMode _translationBubbleBadgeMode =
+      ReaderTranslationBubbleBadgeMode.onHover;
+  final Map<PageId, List<ReaderTranslationOverlayEntry>> _translationOverlays =
+      {};
+  final Map<PageId, Set<String>> _collapsedTranslationBubbles = {};
   ({
     ComicDocument document,
     PageId pageId,
@@ -1441,6 +1453,8 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
       _translationSelection = false;
       _translationPickPage = false;
+      _translationOverlays.clear();
+      _collapsedTranslationBubbles.clear();
       _clearTranslationHighlight();
     });
     _focusNode.requestFocus();
@@ -1554,6 +1568,10 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
               nextSelectionRequested = true;
             }
           },
+          onOverlayUpdated: (entries) {
+            if (!mounted || !identical(widget.document, document)) return;
+            _mergeTranslationOverlays(pageId, entries);
+          },
         ),
       );
     } catch (_) {
@@ -1622,8 +1640,111 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _rotationFor(previous.page).quarterTurns == previous.quarterTurns;
   }
 
+  void _mergeTranslationOverlays(
+    PageId pageId,
+    List<ReaderTranslationOverlayEntry> incoming,
+  ) {
+    final visible = incoming.where((e) => e.hasVisibleText).toList();
+    if (visible.isEmpty) return;
+    final existing = _translationOverlays[pageId] ?? const [];
+    final mergedById = <String, ReaderTranslationOverlayEntry>{
+      for (final item in existing) item.id: item,
+      for (final item in visible) item.id: item,
+    };
+    final ordered = [
+      for (final (i, item) in mergedById.values.indexed)
+        item.copyWith(order: i + 1),
+    ];
+    if (!mounted) return;
+    setState(() {
+      _translationOverlays[pageId] = ordered;
+      final validIds = {for (final item in ordered) item.id};
+      _collapsedTranslationBubbles[pageId]?.removeWhere(
+        (id) => !validIds.contains(id),
+      );
+    });
+  }
+
+  bool get _hasTranslationOverlaysOnVisiblePages => _pagesFor(
+    _page,
+  ).any((p) => (_translationOverlays[_pageIdAt(p)] ?? const []).isNotEmpty);
+
+  bool get _hasCollapsedTranslationBubblesOnVisiblePages =>
+      _pagesFor(_page).any(
+        (p) =>
+            (_collapsedTranslationBubbles[_pageIdAt(p)] ?? const {}).isNotEmpty,
+      );
+
+  void _toggleTranslationOverlayVisibility() {
+    setState(() {
+      if (_translationOverlayMode == ReaderTranslationOverlayMode.hidden) {
+        _translationOverlayMode = _lastVisibleTranslationOverlayMode;
+      } else {
+        _lastVisibleTranslationOverlayMode = _translationOverlayMode;
+        _translationOverlayMode = ReaderTranslationOverlayMode.hidden;
+      }
+    });
+  }
+
+  void _toggleTranslationOverlayBilingual() {
+    setState(() {
+      if (_translationOverlayMode == ReaderTranslationOverlayMode.bilingual) {
+        _translationOverlayMode = ReaderTranslationOverlayMode.translationOnly;
+      } else {
+        _translationOverlayMode = ReaderTranslationOverlayMode.bilingual;
+      }
+      _lastVisibleTranslationOverlayMode = _translationOverlayMode;
+    });
+  }
+
+  void _toggleTranslationBubble(PageId pageId, String blockId) {
+    setState(() {
+      final collapsed = _collapsedTranslationBubbles.putIfAbsent(
+        pageId,
+        () => <String>{},
+      );
+      if (!collapsed.remove(blockId)) {
+        collapsed.add(blockId);
+      }
+    });
+  }
+
+  void _cycleTranslationBubbleBadgeMode() {
+    setState(() {
+      _translationBubbleBadgeMode = switch (_translationBubbleBadgeMode) {
+        ReaderTranslationBubbleBadgeMode.onHover =>
+          ReaderTranslationBubbleBadgeMode.always,
+        ReaderTranslationBubbleBadgeMode.always =>
+          ReaderTranslationBubbleBadgeMode.hidden,
+        ReaderTranslationBubbleBadgeMode.hidden =>
+          ReaderTranslationBubbleBadgeMode.onHover,
+      };
+    });
+  }
+
+  String get _translationBubbleBadgeLabel =>
+      switch (_translationBubbleBadgeMode) {
+        ReaderTranslationBubbleBadgeMode.onHover => '角标：悬停',
+        ReaderTranslationBubbleBadgeMode.always => '角标：常驻',
+        ReaderTranslationBubbleBadgeMode.hidden => '角标：隐藏',
+      };
+
+  void _expandAllTranslationBubblesOnVisiblePages() {
+    setState(() {
+      for (final p in _pagesFor(_page)) {
+        _collapsedTranslationBubbles.remove(_pageIdAt(p));
+      }
+    });
+  }
+
   Widget _translationQuickTools() {
     final palette = CNPalette.of(context);
+    final overlayVisible =
+        _translationOverlayMode != ReaderTranslationOverlayMode.hidden;
+    final bilingual =
+        _translationOverlayMode == ReaderTranslationOverlayMode.bilingual;
+    final hasOverlays = _hasTranslationOverlaysOnVisiblePages;
+    final hasCollapsed = _hasCollapsedTranslationBubblesOnVisiblePages;
     return Padding(
       key: const ValueKey('reader-translation-quick-tools'),
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
@@ -1691,6 +1812,62 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   label: const Text('上次结果'),
                 ),
               ),
+              Tooltip(
+                message: overlayVisible ? '隐藏本页全部页内译文气泡' : '在漫画页面上显示译文气泡',
+                child: TextButton.icon(
+                  key: const ValueKey('reader-translation-overlay-toggle'),
+                  onPressed: _toggleTranslationOverlayVisibility,
+                  style: overlayVisible && hasOverlays
+                      ? TextButton.styleFrom(foregroundColor: palette.accent)
+                      : null,
+                  icon: CNSystemSymbol(
+                    overlayVisible ? 'eye' : 'eye.slash',
+                    fallback: overlayVisible
+                        ? CupertinoIcons.eye
+                        : CupertinoIcons.eye_slash,
+                    size: 15,
+                  ),
+                  label: Text(overlayVisible ? '页内译文' : '已隐藏译文'),
+                ),
+              ),
+              Tooltip(
+                message: bilingual ? '切换为仅显示译文' : '切换为日汉双语对照显示',
+                child: TextButton.icon(
+                  key: const ValueKey('reader-translation-overlay-bilingual'),
+                  onPressed: _toggleTranslationOverlayBilingual,
+                  style: bilingual
+                      ? TextButton.styleFrom(foregroundColor: palette.accent)
+                      : null,
+                  icon: const CNSystemSymbol(
+                    'character.book.closed',
+                    fallback: CupertinoIcons.textformat_abc,
+                    size: 15,
+                  ),
+                  label: Text(bilingual ? '双语对照' : '仅译文'),
+                ),
+              ),
+              if (overlayVisible)
+                Tooltip(
+                  message: '切换气泡角标显示方式：悬停浮现 / 常驻 / 隐藏',
+                  child: TextButton(
+                    key: const ValueKey(
+                      'reader-translation-overlay-badge-mode',
+                    ),
+                    onPressed: _cycleTranslationBubbleBadgeMode,
+                    child: Text(_translationBubbleBadgeLabel),
+                  ),
+                ),
+              if (overlayVisible && hasCollapsed)
+                Tooltip(
+                  message: '展开本页被单独隐藏的气泡',
+                  child: TextButton(
+                    key: const ValueKey(
+                      'reader-translation-overlay-expand-all',
+                    ),
+                    onPressed: _expandAllTranslationBubblesOnVisiblePages,
+                    child: const Text('全部展开'),
+                  ),
+                ),
               IconButton(
                 key: const ValueKey('reader-translation-disable'),
                 tooltip: '关闭翻译辅助',
@@ -7086,7 +7263,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     final draftRegion = draft == null ? null : regionOnPage(draft);
     final draftPoint = draft?.pageId == pageId ? draft?.point : null;
     final enabled = allowCapture && _annotationMode && !_volumeBusy;
-    return AnnotationCanvas(
+    final canvas = AnnotationCanvas(
       enabled: enabled,
       displayMode: _annotationDisplay,
       // Keep the pointer-down corner even if a fast first movement leaves the
@@ -7124,6 +7301,44 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           : null,
       onRegionCreated: (region) =>
           _capture(page, _regionOnSourcePage(page, region, crop: crop)),
+    );
+    final rawOverlays = _translationOverlays[pageId];
+    if (rawOverlays == null ||
+        rawOverlays.isEmpty ||
+        _translationOverlayMode == ReaderTranslationOverlayMode.hidden) {
+      return canvas;
+    }
+    final positioned = <PositionedTranslationOverlay>[];
+    for (final entry in rawOverlays) {
+      final mapped = _displayRegions(page, [entry.region], crop: crop);
+      if (mapped.isNotEmpty) {
+        positioned.add((entry: entry, displayRegion: mapped.first));
+      }
+    }
+    if (positioned.isEmpty) return canvas;
+    final darkSurface =
+        Theme.of(context).brightness == Brightness.dark ||
+        _readerBackground.computeLuminance() < 0.35;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        canvas,
+        IgnorePointer(
+          ignoring: _annotationMode,
+          child: ReaderTranslationOverlay(
+            items: positioned,
+            mode: _translationOverlayMode,
+            badgeMode: _translationBubbleBadgeMode,
+            collapsedIds: _collapsedTranslationBubbles[pageId] ?? const {},
+            onToggleBubble: (blockId) =>
+                _toggleTranslationBubble(pageId, blockId),
+            onOpenPanel: _canCapture && _canReopenTranslation
+                ? () => _chooseTranslation(_ReaderTranslationAction.reopen)
+                : null,
+            darkSurface: darkSurface,
+          ),
+        ),
+      ],
     );
   }
 

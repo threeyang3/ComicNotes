@@ -3,6 +3,64 @@ import 'dart:typed_data';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
+/// Display mode for in-page translation bubbles rendered over a comic page.
+enum ReaderTranslationOverlayMode {
+  /// Hide all in-page translation bubbles and collapsed badges.
+  hidden,
+
+  /// Show only the translated text inside each in-page bubble.
+  translationOnly,
+
+  /// Show both original source text and translated text inside each bubble.
+  bilingual,
+}
+
+/// Controls when the compact corner badge (index + hide button) is shown on
+/// expanded in-page translation bubbles. Collapsed bubbles always keep their
+/// small numbered pill so they can be expanded back.
+enum ReaderTranslationBubbleBadgeMode {
+  /// Show the corner badge only when hovering a bubble.
+  onHover,
+
+  /// Always display the corner badge on expanded bubbles.
+  always,
+
+  /// Hide the corner badge on expanded bubbles (tap the bubble to collapse).
+  hidden,
+}
+
+/// One translated text block rendered over its source region on a comic page.
+class ReaderTranslationOverlayEntry {
+  const ReaderTranslationOverlayEntry({
+    required this.id,
+    required this.order,
+    required this.region,
+    required this.sourceText,
+    required this.translatedText,
+    this.isManualCorrection = false,
+  });
+
+  final String id;
+  final int order;
+  final NormalizedRect region;
+  final String sourceText;
+  final String translatedText;
+  final bool isManualCorrection;
+
+  bool get hasVisibleText =>
+      translatedText.trim().isNotEmpty || sourceText.trim().isNotEmpty;
+
+  ReaderTranslationOverlayEntry copyWith({int? order}) =>
+      ReaderTranslationOverlayEntry(
+        id: id,
+        order: order ?? this.order,
+        region: region,
+        sourceText: sourceText,
+        translatedText: translatedText,
+        isManualCorrection: isManualCorrection,
+      );
+}
+
 /// One explicit translation operation on one real page. Coordinates are in the
 /// existing unrotated source space, including when the reader shows a half page.
 /// This value never owns a document, starts OCR or creates an annotation.
@@ -18,6 +76,7 @@ class ReaderTranslationRequest {
     required this.revealRegion,
     required this.isCurrent,
     this.requestNextSelection,
+    this.onOverlayUpdated,
   });
 
   final DocumentId documentId;
@@ -46,4 +105,9 @@ class ReaderTranslationRequest {
   /// page or start OCR. The reader rechecks the source and active aid state
   /// when its onTranslate callback completes before entering selection mode.
   final void Function()? requestNextSelection;
+
+  /// Publishes translated entries for the bound page so the reader can render
+  /// them directly over the comic page as collapsible bubbles.
+  final void Function(List<ReaderTranslationOverlayEntry> entries)?
+  onOverlayUpdated;
 }
