@@ -10,6 +10,11 @@
 
 | 截图 | 画面内容 | 文档位置 |
 | --- | --- | --- |
+| [《葬送的芙莉莲》作品详情](media/frieren-detail-real.jpg) | 漫笺 1.0 真实书库实拍：14 卷东立台版、正篇/画集切换、版别徽章与聚合目录入口 | 项目首页、说明网站 |
+| [《葬送的芙莉莲》双页阅读](media/frieren-reader-real.jpg) | 漫笺 1.0 实拍：右至左双页漫画阅读、悬浮磨砂控制栏与进度条 | 说明网站 |
+| [日文阅读翻译弹窗](media/japanese-translation-real.jpg) | 漫笺 1.0 实拍：AI / DeepL / Apple 三引擎切换、原译对照、人工修订保留与词句操作 | 说明网站、日语阅读辅助指南 |
+| [真实漫画库海报墙（景深模糊）](media/library-wall-showcase.jpg) | 69 部系列海报墙全景，聚焦当前作品并对周边作品作自然景深模糊 | 说明网站 |
+| [主页续读工作台（景深模糊）](media/home-frieren-real.jpg) | 柔和封面取色续读卡片与阅读统计 | 说明网站 |
 | [主页](media/library-overview-real.webp) | 按系列查看继续阅读、欲读清单和最近加入 | 项目首页、功能地图、说明网站 |
 | [媒体库（浅色）](media/media-library-real.png) | 完整封面馆藏、题材/年份/连载筛选与阅读进度 | 说明网站 |
 | [沉浸式作品详情（深色）](media/series-cinematic-real.png) | 作品背景氛围、横向卷册列表与版别标签 | 说明网站 |
