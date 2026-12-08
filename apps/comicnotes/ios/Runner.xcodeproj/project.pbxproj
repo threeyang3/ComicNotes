@@ -89,7 +89,7 @@
 		E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoordinatedLocalFiles.swift; path = ../../apple/CoordinatedLocalFiles.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274003 /* ICloudDriveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ICloudDriveSync.swift; path = ../../apple/ICloudDriveSync.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274004 /* LibraryFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryFolders.swift; path = ../../apple/LibraryFolders.swift; sourceTree = "<group>"; };
-		E63B31ED61DD401C90274005 /* IPadOriginalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadOriginalFiles.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274005 /* IPadOriginalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OriginalFiles.swift; path = ../../apple/OriginalFiles.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274006 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 

@@ -6,6 +6,7 @@ import 'edition_tags.dart';
 import 'series_volume_count.dart';
 import 'shelf_grid.dart';
 import 'series_cover.dart';
+import 'series_resume_resolver.dart';
 import 'library_columns.dart';
 import 'library_table.dart';
 import 'library_table_filters.dart';
@@ -276,7 +277,9 @@ Future<void> _showSeriesMenu(
       context,
       series: summary.series,
       resume:
-          primarySeriesReadingScope(summary).lastRead?.hasResumePosition ==
+          resolveSeriesResume(
+            primarySeriesReadingScope(summary),
+          )?.canContinue ==
           true,
       wantToRead: wantToRead,
       onRead: onRead,
@@ -516,7 +519,7 @@ class LibrarySeriesList extends StatelessWidget {
       itemBuilder: (_) => seriesOverviewMenuItems(
         context,
         series: summary.series,
-        resume: _reading(summary).lastRead?.hasResumePosition == true,
+        resume: resolveSeriesResume(_reading(summary))?.canContinue == true,
         wantToRead: wantToRead.contains(summary.series.id),
         onRead: () => onRead(summary),
         onDetails: () => onOpen(summary),

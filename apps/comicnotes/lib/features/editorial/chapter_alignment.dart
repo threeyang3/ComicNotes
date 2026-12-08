@@ -3,14 +3,11 @@ import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 
+import 'chapter_candidates.dart';
+
 typedef TocEntry = ({String title, int printedPage});
 
-final _heading = RegExp(
-  r'^(?:第\s*[0-9一二三四五六七八九十百千〇零]+(?:\.\d+)?\s*[话話章回]|'
-  r'(?:chapter|chap\.?|episode)\s*\d+(?:\.\d+)?|'
-  r'番外(?:篇)?|特[别別]篇|序章|[终終]章|[附後后]記|附[录錄])',
-  caseSensitive: false,
-);
+final _heading = RegExp('^$chapterHeadingPattern', caseSensitive: false);
 final _printed = RegExp(r'^\d{1,5}$');
 final _trailing = RegExp(r'^(.*?)[\s.…·・:：|]{1,}(\d{1,5})$');
 final _notWord = RegExp(r'[^\p{L}\p{N}]', unicode: true);
@@ -24,7 +21,7 @@ String _word(String text) =>
 final _leadingBracket = RegExp(r'^[\[［【〔（(「『〈《|Iｌ]+\s*(?=第|番外|特[别別]篇)');
 final _closingBracket = RegExp(r'^\s*[\]］】〕）)」』〉》|]+\s*');
 final _numberedHeading = RegExp(
-  r'^第\s*([\d一二三四五六七八九十百千〇零]+(?:\.\d+)?)\s*([话話章回])',
+  r'^第\s*([\d一二三四五六七八九十百千〇零两]+(?:\.\d+)?)\s*([话話章回幕节節])',
 );
 
 String _chapterText(String text) {
@@ -258,15 +255,83 @@ List<AlignedChapter> alignChapterToc(
   ];
 }
 
+const _nearOffsets = [1, 0, -1, -2, -3, 2, 3, -4, -5];
+const _farOffsets = [-6, -7, -8, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+const _allOffsets = [..._nearOffsets, ..._farOffsets];
+
 Iterable<int> chapterProbeIndices(
   int printed,
   int tocIndex,
-  int pageCount,
-) sync* {
-  for (final offset in const [1, 0, -1, -2, -3, 2, 3, -4, -5]) {
+  int pageCount, {
+  Iterable<int> offsets = _allOffsets,
+}) sync* {
+  for (final offset in offsets) {
     final index = printed + offset;
     if (index > tocIndex && index < pageCount) yield index;
   }
+}
+
+/// Probe a representative prefix for a corroborated offset, then concentrate
+/// remaining image reads around that offset. Each file page is read once.
+Future<List<AlignedChapter>> probeAndAlignChapterToc(
+  List<TocEntry> toc, {
+  required int pageCount,
+  required int tocIndex,
+  required Future<List<OcrLine>> Function(int index) read,
+}) async {
+  if (toc.isEmpty) return const [];
+  final probes = <int, List<OcrLine>>{};
+  final anchors = toc.take(4).toList(growable: false);
+  Future<void> probe(Iterable<TocEntry> rows, Iterable<int> offsets) async {
+    for (final entry in rows) {
+      for (final page in chapterProbeIndices(
+        entry.printedPage,
+        tocIndex,
+        pageCount,
+        offsets: offsets,
+      )) {
+        if (!probes.containsKey(page)) probes[page] = await read(page);
+      }
+    }
+  }
+
+  int? consistentOffset() {
+    final aligned = alignChapterToc(
+      anchors,
+      probes,
+      pageCount: pageCount,
+      tocIndex: tocIndex,
+    );
+    final counts = <int, int>{};
+    for (final row in aligned) {
+      if (row.pageIndex case final page?) {
+        counts.update(
+          page - row.toc.printedPage,
+          (n) => n + 1,
+          ifAbsent: () => 1,
+        );
+      }
+    }
+    final supported = counts.entries.where((entry) => entry.value >= 2);
+    return supported.length == 1 ? supported.single.key : null;
+  }
+
+  await probe(anchors, _nearOffsets);
+  var offset = consistentOffset();
+  if (offset == null) {
+    await probe(anchors, _farOffsets);
+    offset = consistentOffset();
+  }
+  final remaining = toc.skip(anchors.length);
+  if (offset == null) {
+    await probe(remaining, _nearOffsets);
+  } else {
+    await probe(remaining, [
+      for (final delta in [0, -1, 1, -2, 2])
+        if (_allOffsets.contains(offset + delta)) offset + delta,
+    ]);
+  }
+  return alignChapterToc(toc, probes, pageCount: pageCount, tocIndex: tocIndex);
 }
 
 class ChapterTocScan {
@@ -316,25 +381,13 @@ Future<ChapterTocScan> scanChapterToc({
   if (bestPage == null || (tocIndex == null && best.length < 2)) {
     return const ChapterTocScan(null, []);
   }
-  final probes = <int, List<OcrLine>>{};
-  for (final entry in best) {
-    for (final page in chapterProbeIndices(
-      entry.printedPage,
-      bestPage,
-      document.pageCount,
-    )) {
-      if (!probes.containsKey(page)) {
-        probes[page] = await read(page);
-      }
-    }
-  }
   return ChapterTocScan(
     bestPage,
-    alignChapterToc(
+    await probeAndAlignChapterToc(
       best,
-      probes,
       pageCount: document.pageCount,
       tocIndex: bestPage,
+      read: read,
     ),
   );
 }
@@ -345,6 +398,7 @@ EditorialChapter anchoredBatchChapter(
   int pageIndex, {
   required int? printedPage,
   required String? evidence,
+  String? source,
 }) {
   final page = document.pageAt(pageIndex);
   return EditorialChapter(
@@ -353,12 +407,31 @@ EditorialChapter anchoredBatchChapter(
     pageIndex: pageIndex,
     pageId: page.id.value,
     resource: page.sourceName,
-    source: printedPage == null ? 'manual' : 'ocr-toc',
+    source: source ?? (printedPage == null ? 'manual' : 'ocr-toc'),
     evidence: printedPage == null
-        ? null
+        ? evidence
         : '印刷第 $printedPage 页 · ${evidence ?? '人工核对'}',
   );
 }
+
+List<ChapterCandidate> alignedTocCandidates(
+  ComicDocument document,
+  int tocPage,
+  Iterable<AlignedChapter> aligned,
+) => [
+  for (final candidate in aligned)
+    ChapterCandidate(
+      chapter: anchoredBatchChapter(
+        document,
+        candidate.toc.title,
+        candidate.pageIndex ?? tocPage,
+        printedPage: candidate.toc.printedPage,
+        evidence: candidate.evidence,
+      ),
+      printedPage: candidate.toc.printedPage,
+      pageReviewed: candidate.pageIndex != null,
+    ),
+];
 
 /// Keep chapters not part of this review. A chapter title match (including
 /// number punctuation) lets a reviewed page correct a prior bookmark.

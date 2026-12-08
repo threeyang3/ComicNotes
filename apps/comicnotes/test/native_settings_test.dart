@@ -568,8 +568,8 @@ void main() {
     () async {
       reader.setDefaults(const ReaderPreferences(fit: 'height'));
       reader.save('series', const ReaderPreferences(fit: 'width'));
-      reader.file!.deleteSync();
-      Directory(reader.file!.path).createSync();
+      await reader.flush();
+      final blocked = await Directory('${reader.file!.path}.tmp').create();
       controller = NativeSettingsController(
         appPreferences: app,
         readerPreferences: reader,
@@ -587,6 +587,8 @@ void main() {
         ((await native('getSnapshot') as Map)['reader'] as Map)['fit'],
         'height',
       );
+      await blocked.delete();
+      await reader.flush();
     },
   );
 

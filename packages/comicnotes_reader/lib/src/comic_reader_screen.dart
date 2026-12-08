@@ -38,6 +38,7 @@ import 'reader_shortcuts.dart';
 import 'reader_slider.dart';
 import 'reader_super_resolution.dart';
 import 'reader_translation.dart';
+import 'reader_wheel_paging.dart';
 import 'translation_overlay.dart';
 
 /// Owns fullscreen for a reading route, including its in-place volume changes.
@@ -149,6 +150,7 @@ class ComicReaderScreen extends StatefulWidget {
     this.onRevealAnnotation,
     this.chapterProvider,
     this.onEditDocument,
+    this.onMarkChapter,
     this.onDownloadChapter,
     this.onTranslate,
     this.onRegionCreated,
@@ -179,6 +181,8 @@ class ComicReaderScreen extends StatefulWidget {
     this.nextVolumeWarning,
     this.showVolumeEnd = false,
     this.continueOnEndTurn = false,
+    this.onAutomaticEndTurn,
+    this.continueOnEndTurnPreference,
     this.volumeLoadingLabel,
     this.onCancelVolume,
     this.onReturnFromVolumeEnd,
@@ -211,8 +215,13 @@ class ComicReaderScreen extends StatefulWidget {
   final String? previousVolumeTitle, nextVolumeTitle, nextVolumeWarning;
   final bool showVolumeEnd;
 
-  /// An extra forward turn past the last page can continue a linked chapter.
+  /// An extra forward turn past the last page can open the next reading item.
   final bool continueOnEndTurn;
+
+  /// Returns false when the candidate is no longer safe to open automatically.
+  final bool Function()? onAutomaticEndTurn;
+  final ({bool Function() read, ValueChanged<bool> write})?
+  continueOnEndTurnPreference;
   final String? volumeLoadingLabel;
   final VoidCallback? onCancelVolume, onReturnFromVolumeEnd;
   final VoidCallback? onReturnHome;
@@ -275,6 +284,7 @@ class ComicReaderScreen extends StatefulWidget {
   onRevealAnnotation;
   final List<ComicChapter> Function()? chapterProvider;
   final Future<int?> Function(int pageIndex, int quarterTurns)? onEditDocument;
+  final Future<bool> Function(int pageIndex)? onMarkChapter;
   final VoidCallback? onDownloadChapter;
 
   /// Optional, on-demand translation UI. No translation work happens unless
@@ -1204,7 +1214,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
   _ReaderAnchor? _heldAnchor, _pendingAnchor, _lastAnchor;
   bool _restoreScheduled = false, _restoringScroll = false;
   int? _scrubPage;
-  final _transform = TransformationController();
+  final _transform = ReaderWheelTransformationController();
   Size _viewportSize = Size.zero;
   Size _decodeViewportSize = Size.zero;
   static const _continuousPageMaxWidth = 1100.0;
@@ -1379,6 +1389,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       }
     }
     if (_isZoomed) {
+      _wheelPaging.reset();
       _schedulePageDetail();
       _cancelTrackpadPaging();
       if (_returnHomeLayout != null || _returnHomeCompleting) {
@@ -1915,6 +1926,29 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
         _setPage(page);
       }
       setState(() {});
+      _focusNode.requestFocus();
+    } finally {
+      _editorialOpen = false;
+      if (mounted) _publishReadingPause();
+    }
+  }
+
+  bool get _canMarkChapter =>
+      widget.onMarkChapter != null &&
+      _canCapture &&
+      !_annotationMode &&
+      !_lookupOnly &&
+      !_canCancelOpening &&
+      !_leavingReader;
+
+  Future<void> _markChapter() async {
+    if (!_canMarkChapter || _navigatorOpening || _editorialOpen) return;
+    _editorialOpen = true;
+    _publishReadingPause();
+    try {
+      final changed = await widget.onMarkChapter!(_page);
+      if (!mounted || _leavingReader || _volumeBusy) return;
+      if (changed) setState(() {});
       _focusNode.requestFocus();
     } finally {
       _editorialOpen = false;
@@ -2563,18 +2597,28 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     ValueNotifier<_NavigatorChapters> chapters,
     Future<void> Function() retryChapters,
   ) async {
-    Map<String, Object?> chapterFields({bool updating = false}) => {
-      'chapters': [
-        for (final chapter in chapters.value.entries)
-          {'title': chapter.title, 'page': chapter.pageIndex},
-      ],
-      if (updating || chapters.value.status != null)
-        'chaptersStatus': chapters.value.status,
-      if (updating || chapters.value.canRetry)
-        'retryChaptersAction': chapters.value.canRetry
-            ? _retryChaptersAction
-            : null,
-    };
+    final currentPage = _page;
+    Map<String, Object?> chapterFields({bool updating = false}) {
+      final entries = chapters.value.entries;
+      final active = readerChapterIndexForPage(entries, currentPage);
+      return {
+        'chapters': [
+          for (final (index, chapter) in entries.indexed)
+            {
+              'title': chapter.title,
+              'page': chapter.pageIndex,
+              if (index == active) 'selected': true,
+            },
+        ],
+        if (updating || chapters.value.status != null)
+          'chaptersStatus': chapters.value.status,
+        if (updating || chapters.value.canRetry)
+          'retryChaptersAction': chapters.value.canRetry
+              ? _retryChaptersAction
+              : null,
+      };
+    }
+
     final notes = <Map<String, Object?>>[];
     final bookmarks = <Map<String, Object?>>[];
     final rowById = <AnnotationId, Map<String, Object?>>{};
@@ -2603,7 +2647,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       items: [
         {
           'type': 'navigator',
-          'currentPage': _page,
+          'currentPage': currentPage,
           'pageCount': widget.document.pageCount,
           ...chapterFields(),
           'notes': notes,
@@ -3086,6 +3130,15 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ],
+              if (widget.continueOnEndTurnPreference case final preference?)
+                _controlSwitch(
+                  continueOnLocalVolumeEndTurnLabel,
+                  preference.read(),
+                  (value) {
+                    preference.write(value);
+                    refresh(() {});
+                  },
+                ),
               const Divider(height: 28),
               _controlHeading(context, '跨页设置'),
               if (_usesSpreads) ...[
@@ -3639,6 +3692,12 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
       ),
       if (widget.onDownloadChapter case final download?)
         PopupMenuItem(value: download, child: const Text('下载本章')),
+      if (widget.onMarkChapter != null)
+        PopupMenuItem(
+          value: _markChapter,
+          enabled: _canMarkChapter,
+          child: const Text('标记为章节'),
+        ),
       if (widget.onTranslate != null)
         PopupMenuItem(
           enabled: _canCapture,
@@ -4043,6 +4102,36 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
 
   bool get _usesStepDragGestures => _layout != ReaderLayout.continuous;
 
+  final _wheelPaging = ReaderWheelPaging();
+
+  bool _usesWheelPaging() =>
+      _desktopReader &&
+      _usesStepDragGestures &&
+      !_isZoomed &&
+      !HardwareKeyboard.instance.isControlPressed &&
+      !HardwareKeyboard.instance.isMetaPressed;
+
+  void _pageByWheel(PointerScrollEvent event) {
+    if (!_canNavigateWithPanGesture() ||
+        _trackpadTurn != null ||
+        _pointersDown.isNotEmpty) {
+      _wheelPaging.reset();
+      return;
+    }
+    switch (_wheelPaging.add(
+      event,
+      axis: _turnAxis,
+      rightToLeft: _direction == ComicReadingDirection.rightToLeft,
+    )) {
+      case true:
+        _nextReadingStep();
+      case false:
+        _previousReadingStep();
+      case null:
+        break;
+    }
+  }
+
   bool _isDragStart(Offset position) =>
       (Offset.zero & _viewportSize).contains(position);
 
@@ -4175,8 +4264,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
             _clearRecentControlTap();
           }
         },
-        onPointerSignal: (_) {
+        onPointerSignal: (event) {
+          final paging = _transform.pagingWheelSignal;
+          _transform.pagingWheelSignal = false;
           if (_layout == ReaderLayout.continuous) _forgetAnchor();
+          if (event is! PointerScrollEvent) return;
+          if (paging) {
+            GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+              event.respond(allowPlatformDefault: false);
+              _pageByWheel(event);
+            });
+          } else {
+            _wheelPaging.reset();
+          }
         },
         onPointerPanZoomStart: _trackpadStart,
         onPointerPanZoomUpdate: _trackpadUpdate,
@@ -4193,6 +4293,7 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                 panEnabled: !_annotationMode && _isZoomed,
                 scaleEnabled: !_annotationMode,
                 onInteractionUpdate: (_) {
+                  if (_transform.pagingWheelSignal) return;
                   if (_pageTurnFrame != null &&
                       !_rawPageTurnActive &&
                       (_isZoomed || _pointersDown.length > 1)) {
@@ -4201,10 +4302,21 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
                   _forgetAnchor();
                   _scheduleRestore();
                 },
-                child: SizedBox(
-                  width: constraints.maxWidth,
-                  height: constraints.maxHeight,
-                  child: child,
+                child: Listener(
+                  behavior: HitTestBehavior.opaque,
+                  onPointerSignal: (event) {
+                    // The child sees the event before InteractiveViewer tries
+                    // to zoom. The outer listener releases it after dispatch.
+                    _transform.pagingWheelSignal =
+                        event is PointerScrollEvent &&
+                        event.kind == PointerDeviceKind.mouse &&
+                        _usesWheelPaging();
+                  },
+                  child: SizedBox(
+                    width: constraints.maxWidth,
+                    height: constraints.maxHeight,
+                    child: child,
+                  ),
                 ),
               ),
               ValueListenableBuilder<double>(
@@ -5408,6 +5520,16 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (_volumeBusy || _leavingReader) {
       return action == null ? KeyEventResult.ignored : KeyEventResult.handled;
     }
+    // Explicitly configured reader bindings take priority over this fallback.
+    if (action == null &&
+        _canMarkChapter &&
+        const SingleActivator(
+          LogicalKeyboardKey.keyM,
+          shift: true,
+        ).accepts(event, keyboard)) {
+      unawaited(_markChapter());
+      return KeyEventResult.handled;
+    }
     if (action == null &&
         _translationEnabled &&
         event.logicalKey == LogicalKeyboardKey.keyT &&
@@ -5545,6 +5667,17 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           size: iconSize,
         ),
       ),
+      if (!phone && widget.onMarkChapter != null)
+        IconButton(
+          tooltip: '标记为章节',
+          onPressed: _canMarkChapter ? _markChapter : null,
+          style: toolbarButton,
+          icon: CNSystemSymbol(
+            'text.badge.plus',
+            fallback: CupertinoIcons.plus_square,
+            size: iconSize,
+          ),
+        ),
       IconButton(
         tooltip: '阅读',
         onPressed: _volumeBusy ? null : _openReadingSettings,
@@ -6154,16 +6287,24 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
     if (widget.continueOnEndTurn &&
         next != null &&
         widget.nextVolumeWarning == null) {
-      next();
-      return;
+      final automaticEndTurn = widget.onAutomaticEndTurn;
+      if (automaticEndTurn == null) {
+        next();
+        return;
+      }
+      if (automaticEndTurn()) return;
     }
+    final choose = widget.nextVolumeWarning == null
+        ? null
+        : widget.onChooseVolume;
+    final continuation = next ?? choose;
     _showingVolumeEnd = true;
     try {
       final continueNext = await cnAlert<bool>(
         context,
         title: '本卷已读完',
         message: [
-          widget.onNextVolume == null
+          continuation == null
               ? '当前书库没有后续卷册'
               : widget.nextVolumeTitle ?? '继续阅读同系列的下一本漫画。',
           if (widget.nextVolumeWarning case final warning?) warning,
@@ -6173,15 +6314,19 @@ class _ComicReaderScreenState extends State<ComicReaderScreen>
           CNAlertAction(
             value: false,
             label: widget.onReturnHome == null ? '结束阅读' : '返回主页',
-            isDefault: widget.onNextVolume == null,
+            isDefault: continuation == null,
           ),
-          if (widget.onNextVolume != null)
-            const CNAlertAction(value: true, label: '继续阅读下一本', isDefault: true),
+          if (continuation != null)
+            CNAlertAction(
+              value: true,
+              label: next == null ? '选择卷册…' : '继续阅读下一本',
+              isDefault: true,
+            ),
         ],
       );
       if (!mounted) return;
       if (continueNext == true && _canChangeVolume) {
-        widget.onNextVolume?.call();
+        continuation?.call();
       } else if (continueNext == false) {
         await _closeReader(onClose: widget._returnAction);
       }

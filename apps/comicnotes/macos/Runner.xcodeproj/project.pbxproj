@@ -43,6 +43,7 @@
 		E63B31ED61DD401C90274010 /* MacFileAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274000 /* MacFileAccess.swift */; };
 		E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */; };
 		E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */; };
+		E63B31ED61DD401C90274016 /* OriginalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274006 /* OriginalFiles.swift */; };
 		E63B31ED61DD401C90274013 /* ICloudDriveSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274003 /* ICloudDriveSync.swift */; };
 		E63B31ED61DD401C90274014 /* LibraryFolders.swift in Sources */ = {isa = PBXBuildFile; fileRef = E63B31ED61DD401C90274004 /* LibraryFolders.swift */; };
 /* End PBXBuildFile section */
@@ -118,6 +119,7 @@
 		E63B31ED61DD401C90274000 /* MacFileAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MacFileAccess.swift; path = MacFileAccess.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LocalFilesInbox.swift; path = ../../apple/LocalFilesInbox.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CoordinatedLocalFiles.swift; path = ../../apple/CoordinatedLocalFiles.swift; sourceTree = "<group>"; };
+		E63B31ED61DD401C90274006 /* OriginalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OriginalFiles.swift; path = ../../apple/OriginalFiles.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274003 /* ICloudDriveSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ICloudDriveSync.swift; path = ../../apple/ICloudDriveSync.swift; sourceTree = "<group>"; };
 		E63B31ED61DD401C90274004 /* LibraryFolders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryFolders.swift; path = ../../apple/LibraryFolders.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -235,6 +237,7 @@
 				F3C000000000000000000124 /* OpenListWebFlow.swift */,
 				D63B31ED61DD401C90274ED2 /* QuarkWebFlow.swift */,
 				E63B31ED61DD401C90274002 /* CoordinatedLocalFiles.swift */,
+				E63B31ED61DD401C90274006 /* OriginalFiles.swift */,
 				E63B31ED61DD401C90274003 /* ICloudDriveSync.swift */,
 				E63B31ED61DD401C90274004 /* LibraryFolders.swift */,
 				E63B31ED61DD401C90274001 /* LocalFilesInbox.swift */,
@@ -498,6 +501,7 @@
 				F3C000000000000000000123 /* OpenListWebFlow.swift in Sources */,
 				D63B31ED61DD401C90274ED3 /* QuarkWebFlow.swift in Sources */,
 				E63B31ED61DD401C90274012 /* CoordinatedLocalFiles.swift in Sources */,
+				E63B31ED61DD401C90274016 /* OriginalFiles.swift in Sources */,
 				E63B31ED61DD401C90274013 /* ICloudDriveSync.swift in Sources */,
 				E63B31ED61DD401C90274014 /* LibraryFolders.swift in Sources */,
 				E63B31ED61DD401C90274011 /* LocalFilesInbox.swift in Sources */,

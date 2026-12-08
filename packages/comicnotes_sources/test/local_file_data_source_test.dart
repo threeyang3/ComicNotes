@@ -19,4 +19,37 @@ void main() {
     await source.close();
     expect(() => source.lengthSync, throwsStateError);
   });
+
+  test(
+    'a file changed during hashing does not publish a cache record',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'local-fingerprint-test-',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final file = await File(
+        '${root.path}/document',
+      ).writeAsString('original');
+      final records = Directory('${root.path}/fingerprints');
+      final cache = LocalFileFingerprintCache(records);
+      final source = await LocalFileDataSource.open(file.path);
+      addTearDown(source.close);
+      await expectLater(
+        cache.sha256For(source, () async {
+          final modified = await file.lastModified();
+          await file.writeAsString('modified');
+          await file.setLastModified(modified.add(const Duration(seconds: 2)));
+          return 'a' * 64;
+        }),
+        throwsA(
+          isA<SourceException>().having(
+            (error) => error.kind,
+            'kind',
+            SourceErrorKind.integrity,
+          ),
+        ),
+      );
+      expect(await records.exists(), isFalse);
+    },
+  );
 }

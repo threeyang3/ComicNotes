@@ -768,7 +768,13 @@ class ComicDiscovery extends ChangeNotifier {
 
   /// True when written, false on failure, and null when another operation owns
   /// the discovery controller.
-  Future<bool?> bindMetadata(String series, SeriesMetadata selected) async {
+  Future<bool?> bindMetadata(
+    String series,
+    SeriesMetadata selected, {
+    bool? adoptCover,
+    Set<SeriesMetadataField>? fields,
+    Set<SeriesMetadataField> overwriteFields = const {},
+  }) async {
     if (busy) return null;
     _cancelInitialMatch(series);
     final op = _operation = CancellationController();
@@ -776,9 +782,26 @@ class ComicDiscovery extends ChangeNotifier {
     changed();
     try {
       await _yield(op.token);
-      final value = await _completeMetadata(selected, op.token);
+      final fetchCover =
+          adoptCover != false &&
+          (fields == null || fields.contains(SeriesMetadataField.cover));
+      final value = fetchCover
+          ? await _completeMetadata(selected, op.token)
+          : selected;
       op.token.throwIfCancelled();
-      return store.applyMetadata(series, value.data);
+      final applied = store.applyMetadata(
+        series,
+        value.data,
+        adoptCover: adoptCover,
+        fields: fields,
+        overwriteFields: overwriteFields,
+      );
+      if (applied &&
+          adoptCover == true &&
+          value.data['coverLocal'] is! String) {
+        error = '已匹配资料，封面暂未下载，请稍后重试。';
+      }
+      return applied;
     } catch (e) {
       error = '匹配未完成，请重试。';
       return false;

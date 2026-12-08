@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -12,13 +13,31 @@ Future<SeriesMetadata?> showBangumiMatchDialog(
   required Future<List<SeriesMetadata>> Function(String) search,
   List<SeriesMetadata>? initialResults,
   String confirmLabel = '匹配此作品',
-}) => showDialog<SeriesMetadata>(
+}) async => (await showBangumiMatchSelection(
+  context,
+  title: title,
+  search: search,
+  initialResults: initialResults,
+  confirmLabel: confirmLabel,
+))?.metadata;
+
+typedef BangumiMatchSelection = ({SeriesMetadata metadata, bool adoptCover});
+
+Future<BangumiMatchSelection?> showBangumiMatchSelection(
+  BuildContext context, {
+  required String title,
+  required Future<List<SeriesMetadata>> Function(String) search,
+  List<SeriesMetadata>? initialResults,
+  String confirmLabel = '匹配此作品',
+  bool? adoptCoverByDefault,
+}) => showDialog<BangumiMatchSelection>(
   context: context,
   builder: (_) => _BangumiMatchDialog(
     title: title,
     search: search,
     confirmLabel: confirmLabel,
     initialResults: initialResults,
+    adoptCoverByDefault: adoptCoverByDefault,
   ),
 );
 
@@ -28,12 +47,14 @@ class _BangumiMatchDialog extends StatefulWidget {
     required this.search,
     required this.confirmLabel,
     required this.initialResults,
+    this.adoptCoverByDefault,
   });
 
   final String title;
   final Future<List<SeriesMetadata>> Function(String) search;
   final String confirmLabel;
   final List<SeriesMetadata>? initialResults;
+  final bool? adoptCoverByDefault;
 
   @override
   State<_BangumiMatchDialog> createState() => _BangumiMatchDialogState();
@@ -48,6 +69,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
   List<SeriesMetadata>? _results;
   SeriesMetadata? _selected;
   String? _error;
+  late bool _adoptCover = widget.adoptCoverByDefault ?? false;
 
   String get _query => _field.text.trim();
 
@@ -57,6 +79,7 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     _results = widget.initialResults;
     if (_results != null) _submittedQuery = _query;
     _field.addListener(_queryChanged);
+    if (_results == null && _query.isNotEmpty) unawaited(_search());
   }
 
   @override
@@ -115,6 +138,14 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
     final mac = CNTheme.usesDesktopControls(context);
     final results = _results;
     final selected = _selected;
+    final cachedCover = selected?.data['coverLocal'];
+    final canAdoptCover =
+        selected != null &&
+        (selected.image != null ||
+            cachedCover is String &&
+                Uri.tryParse(cachedCover)?.scheme == 'file');
+    final showCoverChoice =
+        widget.adoptCoverByDefault != null && selected != null;
     final resultHeight = (MediaQuery.sizeOf(context).height - 280)
         .clamp(112.0, 420.0)
         .toDouble();
@@ -199,6 +230,18 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
                 height: resultHeight.clamp(112.0, 144.0).toDouble(),
                 child: _searchStatus(context),
               ),
+            if (showCoverChoice)
+              CheckboxListTile(
+                key: const ValueKey('bangumi-adopt-cover'),
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('同时采用此作品封面'),
+                value: canAdoptCover && _adoptCover,
+                onChanged: canAdoptCover
+                    ? (value) => setState(() => _adoptCover = value ?? false)
+                    : null,
+              ),
             Divider(height: 1, color: palette.separator),
             if (results != null && results.isNotEmpty)
               Padding(
@@ -221,7 +264,10 @@ class _BangumiMatchDialogState extends State<_BangumiMatchDialog> {
         FilledButton(
           onPressed: selected == null
               ? null
-              : () => Navigator.pop(context, selected),
+              : () => Navigator.pop<BangumiMatchSelection>(context, (
+                  metadata: selected,
+                  adoptCover: showCoverChoice && canAdoptCover && _adoptCover,
+                )),
           child: Text(widget.confirmLabel),
         ),
       ],

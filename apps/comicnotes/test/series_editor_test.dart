@@ -51,6 +51,50 @@ LibraryEntry entry() => LibraryEntry(
   ),
 );
 void main() {
+  testWidgets('edits and clears the original series title', (tester) async {
+    final book = entry();
+    final db = sqlite3.openInMemory();
+    addTearDown(db.dispose);
+    final catalog = SqliteLibraryCatalog(db)..add(book);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => editSeries(
+                context,
+                catalog,
+                catalog.findSeries(book.series.id)!,
+              ),
+              child: const Text('打开编辑'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    Future<void> editTitle(String value) async {
+      await tester.tap(find.text('打开编辑'));
+      await tester.pumpAndSettle();
+      final originalTitle = find.widgetWithText(TextFormField, '原文名（可选）');
+      await tester.enterText(originalTitle, value);
+      await tester.tap(find.widgetWithText(FilledButton, '保存'));
+      await tester.pumpAndSettle();
+    }
+
+    await editTitle('  作品の原題  ');
+    expect(catalog.findSeries(book.series.id)?.originalTitle, '作品の原題');
+    await editTitle('');
+    expect(catalog.findSeries(book.series.id)?.originalTitle, isNull);
+    expect(
+      db.select(
+        "SELECT field FROM series_field_locks WHERE series_id=? AND field='original_title'",
+        [book.series.id.value],
+      ),
+      hasLength(1),
+    );
+  });
+
   testWidgets('manual series move distinguishes authors of same-name works', (
     tester,
   ) async {
@@ -1244,13 +1288,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('取消'));
       await tester.pumpAndSettle();
-      expect(fixture.metadata.searches, 0);
+      expect(fixture.metadata.searches, 1);
       expect(fixture.identity(), before);
       await tester.tap(find.byTooltip('作品资料'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('刷新在线资料'));
       await tester.pumpAndSettle();
-      expect(fixture.metadata.searches, 1);
+      expect(fixture.metadata.searches, 2);
       if (defaultTargetPlatform == TargetPlatform.windows) {
         expect(find.text('在线资料已刷新'), findsOneWidget);
       }

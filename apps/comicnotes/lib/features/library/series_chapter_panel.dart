@@ -14,11 +14,12 @@ import 'edition_tags.dart';
 import 'publication_section.dart';
 import 'series_chapter_loader.dart';
 import 'series_cover.dart' show firstSeriesEntry;
+import 'series_reading_editions.dart' show seriesReadingEditionKey;
 import 'volume_display_name.dart';
 
 bool supportsSeriesChapters(LibraryEntry entry) =>
     switch (entry.document.format) {
-      DocumentFormat.cbz || DocumentFormat.epub => true,
+      DocumentFormat.cbz || DocumentFormat.epub || DocumentFormat.pdf => true,
       _ => false,
     };
 
@@ -30,6 +31,8 @@ Future<SeriesChapterSelection?> showSeriesChapters(
   required SeriesChapterLoader loader,
   SeriesSummary? initialEditionScope,
   LibraryEntry? initialVolume,
+  Future<bool> Function(BuildContext, LibraryEntry)? onAddDirectory,
+  Future<bool> Function(BuildContext, List<DocumentId>)? onBatchChapters,
 }) {
   final preferred = primarySeriesReadingScope(initialEditionScope ?? summary);
   final current =
@@ -46,6 +49,8 @@ Future<SeriesChapterSelection?> showSeriesChapters(
       current: current,
       showAll: initialVolume == null,
       loader: loader,
+      onAddDirectory: onAddDirectory,
+      onBatchChapters: onBatchChapters,
     ),
   );
 }
@@ -57,6 +62,8 @@ class _SeriesChapterPanel extends StatefulWidget {
     required this.current,
     required this.showAll,
     required this.loader,
+    this.onAddDirectory,
+    this.onBatchChapters,
   });
 
   final String title;
@@ -64,6 +71,8 @@ class _SeriesChapterPanel extends StatefulWidget {
   final LibraryEntry current;
   final bool showAll;
   final SeriesChapterLoader loader;
+  final Future<bool> Function(BuildContext, LibraryEntry)? onAddDirectory;
+  final Future<bool> Function(BuildContext, List<DocumentId>)? onBatchChapters;
 
   @override
   State<_SeriesChapterPanel> createState() => _SeriesChapterPanelState();
@@ -87,6 +96,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   late bool _showAll;
   CancellationController? _request;
   DocumentId? _loading;
+  bool _editing = false;
 
   Map<int, LibraryEntry> get _files => _filesByEdition[_selectedEdition]!;
 
@@ -135,6 +145,7 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
   }
 
   void _load() {
+    if (_editing) return;
     final entries = _showAll ? _files.values : [?_files[_selectedVolume]];
     _pending
       ..clear()
@@ -152,6 +163,44 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
     _loading = null;
     _previews.clear();
     unawaited(_loadEntries(request.token));
+  }
+
+  Future<void> _editDirectories(
+    List<DocumentId> documents,
+    Future<bool> Function() edit,
+  ) async {
+    if (_editing || documents.isEmpty) return;
+    _request?.cancel();
+    setState(() {
+      _editing = true;
+      _loading = null;
+      _previews.clear();
+    });
+    try {
+      if (await edit() && mounted) {
+        for (final id in documents) {
+          _chapters.remove(id);
+          _checked.remove(id);
+          _errors.remove(id);
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _editing = false);
+        _load();
+      }
+    }
+  }
+
+  List<DocumentId> _batchDocuments() {
+    final current = _files[_selectedVolume] ?? _files.values.first;
+    final edition = seriesReadingEditionKey(current);
+    return [
+      for (final entry in _files.values)
+        if (supportsSeriesChapters(entry) &&
+            seriesReadingEditionKey(entry) == edition)
+          entry.document.id,
+    ];
   }
 
   SeriesChapterPreview _preview(DocumentId id) =>
@@ -275,6 +324,24 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                 if (_editions.length > 1) _editionPicker(palette),
                 if (!_showAll && (_files.length > 1 || missingVolume))
                   _volumePicker(palette),
+                if (widget.onBatchChapters case final batch?
+                    when _files.values.any(supportsSeriesChapters))
+                  TextButton.icon(
+                    key: const ValueKey('series-directory-batch'),
+                    onPressed: _editing
+                        ? null
+                        : () {
+                            final documents = _batchDocuments();
+                            unawaited(
+                              _editDirectories(
+                                documents,
+                                () => batch(context, documents),
+                              ),
+                            );
+                          },
+                    icon: const Icon(CupertinoIcons.doc_on_doc, size: 16),
+                    label: const Text('批量扫描/整理目录'),
+                  ),
               ],
             ),
             const SizedBox(height: 10),
@@ -540,13 +607,27 @@ class _SeriesChapterPanelState extends State<_SeriesChapterPanel> {
                   ),
                 ],
               )
+            else if (chapters != null && supportsSeriesChapters(entry))
+              Row(
+                children: [
+                  Expanded(child: Text('此卷没有章节目录', style: secondary)),
+                  if (widget.onAddDirectory case final add?)
+                    TextButton(
+                      key: ValueKey('series-directory-add:${id.value}'),
+                      onPressed: _editing
+                          ? null
+                          : () => _editDirectories([
+                              id,
+                            ], () => add(context, entry)),
+                      child: const Text('添加目录'),
+                    ),
+                ],
+              )
             else
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Text(
-                  chapters != null
-                      ? '此卷没有章节目录'
-                      : !supportsSeriesChapters(entry)
+                  !supportsSeriesChapters(entry)
                       ? '此文件格式暂不支持目录预览'
                       : _loading == id
                       ? '正在读取目录…'

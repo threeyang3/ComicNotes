@@ -7,7 +7,11 @@ import 'remote_import.dart';
 
 class MemoryLibraryCatalog
     with ShelfBatchOperations
-    implements LibraryCatalog, DocumentChapterCacheStore, LibraryRemarksStore {
+    implements
+        LibraryCatalog,
+        DocumentChapterCacheStore,
+        LibraryRemarksStore,
+        LibrarySeriesBatchOperations {
   MemoryLibraryCatalog([Iterable<LibraryEntry> seed = const []])
     : _entries = [...seed];
 
@@ -419,6 +423,42 @@ class MemoryLibraryCatalog
   }
 
   @override
+  void moveSeriesPublications(
+    SeriesId source,
+    SeriesId target,
+    Iterable<PublicationId> publications, {
+    bool merge = false,
+  }) {
+    final ids = publications.toSet();
+    if (source == target || ids.isEmpty) {
+      throw ArgumentError('请选择另一个系列和至少一卷。');
+    }
+    final sourceIds = {
+      for (final entry in _entries)
+        if (entry.series.id == source) entry.publication.id,
+    };
+    if (!sourceIds.containsAll(ids) ||
+        _entries.any(
+          (entry) =>
+              entry.series.id != source && ids.contains(entry.publication.id),
+        ) ||
+        (merge && sourceIds.length != ids.length)) {
+      throw StateError('源系列的卷册已变化，请重新选择。');
+    }
+    final destination = findSeries(target);
+    if (destination == null) throw StateError('目标系列已不在书库，请重新选择。');
+    for (final id in ids) {
+      movePublication(id, destination);
+    }
+    if (merge) {
+      for (final members in _shelfMembers.values) {
+        if (members.remove(source)) members.add(target);
+      }
+      if (_wantToReadSeriesIds.remove(source)) _wantToReadSeriesIds.add(target);
+    }
+  }
+
+  @override
   void saveDocumentPages(DocumentId documentId, Iterable<DocumentPage> pages) {
     _documentPages[documentId] = List.unmodifiable(pages);
   }
@@ -456,6 +496,25 @@ class MemoryLibraryCatalog
       if (entry.document.id == id) {
         _entries[index] = entry._copyWith(readOverride: isRead);
       }
+    }
+  }
+
+  @override
+  void setSeriesDocumentsRead(
+    SeriesId seriesId,
+    Iterable<DocumentId> ids,
+    bool isRead,
+  ) {
+    final selected = ids.toSet();
+    final current = {
+      for (final entry in _entries)
+        if (entry.series.id == seriesId) entry.document.id,
+    };
+    if (!current.containsAll(selected)) {
+      throw StateError('所选文件已离开当前系列，请重新选择。');
+    }
+    for (final id in selected) {
+      setDocumentRead(id, isRead);
     }
   }
 

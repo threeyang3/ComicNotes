@@ -220,7 +220,7 @@ class NativeSettingsController with WidgetsBindingObserver {
       if (args is! Map || args['key'] is! String) {
         throw const FormatException('设置参数无效');
       }
-      _settings.change(args['key'] as String, args['value']);
+      await _settings.change(args['key'] as String, args['value']);
       final values = _values();
       _sent = jsonEncode(values);
       _currentSnapshot = _stamp(values);

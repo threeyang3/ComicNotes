@@ -64,12 +64,14 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
     bool computeContentMd5 = false,
+    LocalFileFingerprintCache? localFingerprints,
   }) => _open(
     source,
     id: id,
     pageMap: pageMap,
     expectedFingerprint: expectedFingerprint,
     computeContentMd5: computeContentMd5,
+    localFingerprints: localFingerprints,
   );
 
   /// Indexes a supported image MOBI and fetches image records on demand.
@@ -109,6 +111,7 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
     bool computeContentMd5 = false,
+    LocalFileFingerprintCache? localFingerprints,
     bool sparse = false,
     String? registeredFingerprint,
     CancellationToken? cancellation,
@@ -240,6 +243,15 @@ class MobiComicDocument extends ComicDocument implements ComicPresentation {
           bytes,
         ]);
         fingerprint = 'mobi-index-v1:${await sha256.bind(index).first}';
+      } else if (localFingerprints != null &&
+          source is LocalFileDataSource &&
+          !computeContentMd5) {
+        final digest = await localFingerprints.sha256For(
+          source,
+          () async =>
+              (await _hashSource(source, length, computeMd5: false)).sha256,
+        );
+        fingerprint = 'mobi-sha256:$digest';
       } else {
         final hashes = await _hashSource(
           source,

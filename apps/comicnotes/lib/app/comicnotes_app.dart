@@ -1,6 +1,8 @@
 import '../features/library/series_related_links_bar.dart';
 import '../features/folders/folder_settings_scope.dart';
 import '../features/editorial/editorial_quick_access.dart';
+import '../features/editorial/editorial_entry.dart'
+    show editorialSourceSuggestions;
 import '../features/sources/remote_preparation_controller.dart';
 import '../features/offline/download_queue.dart';
 import '../features/documents/local_document_factory.dart';
@@ -16,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'dart:io';
 import 'dart:async';
+import 'dart:ui' show AppExitResponse;
 import 'package:path/path.dart' as p;
 
 import '../features/library/adaptive_library_navigation.dart';
@@ -164,6 +167,11 @@ class _ComicNotesAppState extends State<ComicNotesApp>
       widget.privacy != null &&
       (defaultTargetPlatform == TargetPlatform.macOS ||
           defaultTargetPlatform == TargetPlatform.windows);
+  bool get _usesWindowLifecycle =>
+      widget.androidTablet ||
+      defaultTargetPlatform == TargetPlatform.windows ||
+      defaultTargetPlatform == TargetPlatform.macOS ||
+      defaultTargetPlatform == TargetPlatform.iOS;
 
   @override
   void initState() {
@@ -176,15 +184,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
         if (call.method == 'lock') widget.privacy?.lock();
       });
     }
-    if (widget.androidTablet ||
-        defaultTargetPlatform == TargetPlatform.windows ||
-        defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.iOS) {
-      final binding = WidgetsBinding.instance;
-      binding.addObserver(this);
-      if (binding.lifecycleState case final state?) {
-        didChangeAppLifecycleState(state);
-      }
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    if (binding.lifecycleState case final state?) {
+      didChangeAppLifecycleState(state);
     }
   }
 
@@ -193,9 +196,10 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      widget.privacy?.lock();
+      unawaited(_readerPreferences.flushBestEffort());
+      if (_usesWindowLifecycle) widget.privacy?.lock();
     }
-    if (state == AppLifecycleState.detached) return;
+    if (!_usesWindowLifecycle || state == AppLifecycleState.detached) return;
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
     if (_windowHidden == hidden) return;
@@ -205,6 +209,12 @@ class _ComicNotesAppState extends State<ComicNotesApp>
     widget.nutstoreSync?.setPollingPaused(hidden);
     widget.icloudDriveSync?.setPollingPaused(hidden);
     if (hidden) PaintingBinding.instance.imageCache.clear();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await _readerPreferences.flushBestEffort();
+    return AppExitResponse.exit;
   }
 
   @override
@@ -413,6 +423,12 @@ class _ComicNotesAppState extends State<ComicNotesApp>
                   catalog: widget.catalog,
                   openDocument: _open,
                   onChanged: _editorialChanged,
+                  editorialSuggestionsForSeries: (seriesId) =>
+                      editorialSourceSuggestions(
+                        widget.sources?.discovery?.store.metadata(
+                          seriesId.value,
+                        ),
+                      ),
                   child: widget.privacy == null
                       ? child ?? const SizedBox.shrink()
                       : PrivacySpaceScope(

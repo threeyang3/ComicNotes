@@ -22,6 +22,8 @@ class StandaloneComicDetail extends StatefulWidget {
     required this.onRead,
     this.onShowChapters,
     required this.hasResume,
+    this.readingActionLabel,
+    this.additionalAction,
     required this.wantToRead,
     required this.onToggleWantToRead,
     required this.onFileDetails,
@@ -40,6 +42,8 @@ class StandaloneComicDetail extends StatefulWidget {
   final VoidCallback onRead;
   final VoidCallback? onShowChapters;
   final bool hasResume;
+  final String? readingActionLabel;
+  final Widget? additionalAction;
   final bool wantToRead;
   final VoidCallback? onToggleWantToRead;
   final void Function(BuildContext) onFileDetails;
@@ -266,7 +270,10 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
               style: FilledButton.styleFrom(minimumSize: const Size(138, 44)),
               icon: const Icon(CupertinoIcons.book, size: 19),
               onPressed: widget.onRead,
-              label: Text(widget.hasResume ? '继续阅读' : '开始阅读'),
+              label: Text(
+                widget.readingActionLabel ??
+                    (widget.hasResume ? '继续阅读' : '开始阅读'),
+              ),
             ),
             if (widget.onShowChapters case final showChapters?)
               SeriesChaptersButton(
@@ -287,6 +294,7 @@ class _StandaloneComicDetailState extends State<StandaloneComicDetail> {
                 label: Text(widget.wantToRead ? '移出欲读清单' : '加入欲读清单'),
                 onPressed: toggle,
               ),
+            ?widget.additionalAction,
           ],
         ),
         SizedBox(height: wide ? 30 : 20),

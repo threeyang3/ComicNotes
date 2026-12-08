@@ -21,9 +21,14 @@ import '../privacy/private_library_store.dart';
 /// Snapshots for the same library directory.
 /// Credentials and disposable caches stay local.
 class LibraryBackup {
-  LibraryBackup(this.dataDirectory, {this.allowProtectedAccess});
+  LibraryBackup(
+    this.dataDirectory, {
+    this.allowProtectedAccess,
+    this.beforeCreate,
+  });
   final String dataDirectory;
   final bool Function()? allowProtectedAccess;
+  final Future<void> Function()? beforeCreate;
   String get _parent => p.dirname(dataDirectory);
   String get _request => p.join(_parent, '.manjian-restore-request.json');
   bool get hasPendingRestore => File(_request).existsSync();
@@ -84,6 +89,7 @@ class LibraryBackup {
         p.isWithin(dataDirectory, destination)) {
       throw StateError('请选择应用数据目录之外的备份位置');
     }
+    await beforeCreate?.call();
     final stage = await Directory(destination).createTemp('.manjian-backup-');
     var published = false;
     try {

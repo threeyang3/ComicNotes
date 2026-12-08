@@ -13,6 +13,7 @@ import 'library_macos_chrome.dart';
 import 'series_cinematic_hero.dart';
 import 'series_cover.dart';
 import 'series_detail_header.dart';
+import 'series_resume_resolver.dart';
 import 'series_volume_row.dart';
 import 'series_volume_sort.dart';
 import 'series_workspace_shell.dart';
@@ -72,6 +73,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
     required this.descriptionPosition,
     required this.readingStyle,
     required this.onOpen,
+    this.onOpenFromBeginning,
     required this.onRemoveFromPrivacySpace,
     required this.onLock,
     this.covers,
@@ -82,6 +84,7 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
   final SeriesInfoPosition descriptionPosition;
   final VolumeReadingStyle readingStyle;
   final ValueChanged<LibraryEntry> onOpen;
+  final ValueChanged<LibraryEntry>? onOpenFromBeginning;
   final VoidCallback onRemoveFromPrivacySpace;
   final VoidCallback onLock;
   final CoverCache? covers;
@@ -108,12 +111,20 @@ class PrivateSeriesDetailScreen extends StatelessWidget {
     final synopsis = description.isEmpty
         ? null
         : SeriesSynopsis(description: description, showTitle: false);
-    final lastRead = summary.lastRead;
+    final resume = resolveSeriesResume(summary);
+    final openResume = resume?.startsAtBeginning == true
+        ? onOpenFromBeginning ?? onOpen
+        : onOpen;
     final header = SeriesDetailHeader(
       summary: summary,
       metadataSummary: author.isEmpty ? null : SeriesCredits(author: author),
       fileAvailability: fileAvailability,
-      onContinue: lastRead == null ? null : () => onOpen(lastRead),
+      onContinue: resume == null ? null : () => openResume(resume.entry),
+      readingTarget: resume?.entry,
+      readingActionLabel: resume?.actionLabel,
+      readingPositionLabel:
+          resume?.nextVolumeLabel ??
+          (resume?.canContinue == false ? '上次阅读已结束' : null),
       onStart: summary.publications.isEmpty
           ? null
           : () => onOpen(firstSeriesEntry(summary)),

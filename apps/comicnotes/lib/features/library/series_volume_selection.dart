@@ -26,6 +26,10 @@ class SeriesVolumeSelection extends StatefulWidget {
     required this.canQueue,
     required this.canRemove,
     this.onMarkRead,
+    this.onMarkUnread,
+    this.onMove,
+    this.onDeleteLocal,
+    this.canDeleteLocal,
     required this.builder,
   });
 
@@ -34,9 +38,11 @@ class SeriesVolumeSelection extends StatefulWidget {
   final Future<bool> Function(List<LibraryEntry>)? onQueue,
       onRemove,
       onRename,
-      onCrop;
-  final bool Function(LibraryEntry)? canQueue, canRemove;
-  final bool Function(List<LibraryEntry>)? onMarkRead;
+      onCrop,
+      onMove,
+      onDeleteLocal;
+  final bool Function(LibraryEntry)? canQueue, canRemove, canDeleteLocal;
+  final bool Function(List<LibraryEntry>)? onMarkRead, onMarkUnread;
   final Widget Function(BuildContext, SeriesVolumeSelectionControls) builder;
 
   @override
@@ -54,12 +60,21 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
   bool _canRemove(LibraryEntry entry) =>
       widget.onRemove != null && widget.canRemove?.call(entry) == true;
 
+  bool _canDeleteLocal(LibraryEntry entry) =>
+      widget.onDeleteLocal != null &&
+      widget.canDeleteLocal?.call(entry) == true;
+
+  bool _canMarkUnread(LibraryEntry entry) => entry.isRead || entry.isReading;
+
   bool _canSelect(LibraryEntry entry) =>
       widget.onRename != null ||
       widget.onCrop != null ||
+      widget.onMove != null ||
       (widget.onMarkRead != null && !entry.isRead) ||
+      (widget.onMarkUnread != null && _canMarkUnread(entry)) ||
       _canQueue(entry) ||
-      _canRemove(entry);
+      _canRemove(entry) ||
+      _canDeleteLocal(entry);
 
   @override
   void didUpdateWidget(covariant SeriesVolumeSelection oldWidget) {
@@ -166,12 +181,17 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
         .toList();
     final queue = selected.where(_canQueue).toList();
     final remove = selected.where(_canRemove).toList();
+    final local = selected.where(_canDeleteLocal).toList();
     final onQueue = widget.onQueue;
     final onRemove = widget.onRemove;
     final onRename = widget.onRename;
     final onCrop = widget.onCrop;
     final onMarkRead = widget.onMarkRead;
+    final onMarkUnread = widget.onMarkUnread;
+    final onMove = widget.onMove;
+    final onDeleteLocal = widget.onDeleteLocal;
     final unread = selected.where((entry) => !entry.isRead).toList();
+    final readOrReading = selected.where(_canMarkUnread).toList();
     return Padding(
       padding: const EdgeInsets.only(top: 6, bottom: 4),
       child: Material(
@@ -230,6 +250,25 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                   icon: const Icon(CupertinoIcons.checkmark_circle, size: 16),
                   label: const Text('标记所选为已读'),
                 ),
+              if (onMarkUnread != null)
+                TextButton.icon(
+                  onPressed: !_busy && readOrReading.isNotEmpty
+                      ? () => _perform(
+                          (entries) async => onMarkUnread(entries),
+                          readOrReading,
+                        )
+                      : null,
+                  icon: const Icon(CupertinoIcons.circle, size: 15),
+                  label: const Text('标为未读'),
+                ),
+              if (onMove != null)
+                TextButton.icon(
+                  onPressed: !_busy && selected.isNotEmpty
+                      ? () => _perform(onMove, selected)
+                      : null,
+                  icon: const Icon(CupertinoIcons.folder, size: 15),
+                  label: const Text('移入其他系列…'),
+                ),
               if (onQueue != null)
                 TextButton.icon(
                   onPressed: !_busy && queue.isNotEmpty
@@ -249,6 +288,14 @@ class _SeriesVolumeSelectionState extends State<SeriesVolumeSelection> {
                       : null,
                   icon: const Icon(CupertinoIcons.trash, size: 15),
                   label: const Text('移除下载'),
+                ),
+              if (onDeleteLocal != null)
+                TextButton.icon(
+                  onPressed: !_busy && local.isNotEmpty
+                      ? () => _perform(onDeleteLocal, local)
+                      : null,
+                  icon: const Icon(CupertinoIcons.trash, size: 15),
+                  label: const Text('删除本地副本…'),
                 ),
               if (onRename != null)
                 IconButton(

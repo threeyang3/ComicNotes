@@ -2160,6 +2160,46 @@ void main() {
     },
   );
 
+  test('chapter intervals select a unique row and include the last page', () {
+    const chapters = [
+      ComicChapter(title: '第二话', pageIndex: 6),
+      ComicChapter(title: '第一话', pageIndex: 2),
+      ComicChapter(title: '第一话（子目录）', pageIndex: 2),
+    ];
+    expect(readerChapterIndexForPage(chapters, 1), isNull);
+    expect(readerChapterIndexForPage(chapters, 2), 1);
+    expect(readerChapterIndexForPage(chapters, 5), 1);
+    expect(readerChapterIndexForPage(chapters, 6), 0);
+    expect(readerChapterIndexForPage(chapters, 10), 0);
+  });
+
+  testWidgets(
+    'chapter navigator highlights the current interval',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(document: _ChapterDocument(), initialPage: 1),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+
+      bool isSelected(String title) => tester
+          .widget<ListTile>(
+            find.ancestor(
+              of: find.text(title),
+              matching: find.byType(ListTile),
+            ),
+          )
+          .selected;
+      expect(isSelected('第一话'), isTrue);
+      expect(isSelected('第二话'), isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
   testWidgets(
     'chapter navigator opens the directory before notes and pages',
     (tester) async {
@@ -2388,6 +2428,7 @@ void main() {
         MaterialApp(
           home: ComicReaderScreen(
             document: document,
+            initialPage: 1,
             onPageChanged: positions.add,
           ),
         ),
@@ -2425,7 +2466,12 @@ void main() {
       expect(navigatorItem(calls.last)['chaptersStatus'], '正在加载章节目录…');
       expect(navigatorItem(calls.last)['retryChaptersAction'], isNull);
       document.retryMetadata.complete(
-        const ComicInfo(chapters: [ComicChapter(title: '远端章节', pageIndex: 2)]),
+        const ComicInfo(
+          chapters: [
+            ComicChapter(title: '当前章节', pageIndex: 0),
+            ComicChapter(title: '远端章节', pageIndex: 2),
+          ],
+        ),
       );
       await Future.wait([firstRetry, duplicate]);
       await tester.pump();
@@ -2437,6 +2483,7 @@ void main() {
       ]);
       final updated = navigatorItem(calls.last);
       expect(updated['chapters'], [
+        {'title': '当前章节', 'page': 0, 'selected': true},
         {'title': '远端章节', 'page': 2},
       ]);
       expect(updated['chaptersStatus'], isNull);
@@ -2569,7 +2616,7 @@ void main() {
             'currentPage': 1,
             'pageCount': 4,
             'chapters': [
-              {'title': '第一话', 'page': 0},
+              {'title': '第一话', 'page': 0, 'selected': true},
               {'title': '第二话', 'page': 2},
             ],
             'notes': [],
@@ -4256,6 +4303,101 @@ void main() {
     await tester.pumpAndSettle();
     expect(currentPage, 4);
   });
+
+  for (final layout in ['horizontal', 'vertical']) {
+    testWidgets(
+      'desktop wheel pages with a threshold and debounce in $layout',
+      (tester) async {
+        await _setViewport(tester);
+        final changed = <int>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ComicReaderScreen(
+              document: _TestDocument(5, portrait: true),
+              initialPage: 1,
+              preferences: ReaderPreferences(
+                layout: layout,
+                direction: 'rightToLeft',
+                turnEffect: 'none',
+              ),
+              onPageChanged: changed.add,
+            ),
+          ),
+        );
+        await _decodeVisibleImages(tester);
+        await tester.pumpAndSettle();
+        final viewport = find.byKey(const ValueKey('reader-trackpad'));
+        final transform = tester
+            .widget<InteractiveViewer>(find.byType(InteractiveViewer))
+            .transformationController!;
+
+        Future<void> wheel(Offset delta, int milliseconds) async {
+          await tester.sendEventToBinding(
+            PointerScrollEvent(
+              kind: PointerDeviceKind.mouse,
+              position: tester.getCenter(viewport),
+              scrollDelta: delta,
+              timeStamp: Duration(milliseconds: milliseconds),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        await wheel(const Offset(0, 10), 100);
+        expect(changed, isEmpty);
+        await wheel(const Offset(0, 25), 120);
+        await wheel(const Offset(0, 80), 145);
+        expect(changed, [2]);
+        await wheel(const Offset(0, -45), 345);
+        expect(changed, [2, 1]);
+        expect(transform.value.getMaxScaleOnAxis(), 1);
+
+        await wheel(const Offset(-45, 0), 540);
+        expect(changed, layout == 'horizontal' ? [2, 1, 2] : [2, 1]);
+        final changesBeforeZoom = changed.length;
+        transform.value = Matrix4.diagonal3Values(2, 2, 1);
+        await tester.pumpAndSettle();
+        // Even when a single event zooms all the way out, it must not turn.
+        await wheel(const Offset(0, 500), 800);
+        expect(transform.value.getMaxScaleOnAxis(), closeTo(1, .0001));
+        expect(changed, hasLength(changesBeforeZoom));
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.macOS,
+        TargetPlatform.windows,
+      }),
+    );
+  }
+
+  testWidgets(
+    'desktop wheel still scrolls in the continuous layout',
+    (tester) async {
+      await _setViewport(tester);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ComicReaderScreen(
+            document: _TestDocument(5, portrait: true),
+            preferences: const ReaderPreferences(layout: 'continuous'),
+          ),
+        ),
+      );
+      await _decodeVisibleImages(tester);
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      final scroll = tester.widget<ListView>(list).controller!;
+      expect(scroll.offset, 0);
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          kind: PointerDeviceKind.mouse,
+          position: tester.getCenter(list),
+          scrollDelta: const Offset(0, 270),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(scroll.offset, 270);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
+  );
 
   testWidgets('splits a wide page into two reading steps', (tester) async {
     await _setViewport(tester);

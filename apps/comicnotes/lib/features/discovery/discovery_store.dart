@@ -11,6 +11,32 @@ import '../library/import_title.dart';
 import 'scan_report.dart';
 import 'publication_status_adoption.dart';
 
+enum SeriesMetadataField {
+  author('作者', 'author', 'author'),
+  description('简介', 'description', 'summary'),
+  originalTitle('原文名', 'original_title', 'name'),
+  cover('作品封面', 'cover_uri', 'coverLocal'),
+  tags('在线标签', null, 'tags');
+
+  const SeriesMetadataField(this.label, this._column, this._dataKey);
+
+  final String label;
+  final String? _column;
+  final String _dataKey;
+}
+
+class SeriesMetadataFieldPreview {
+  const SeriesMetadataFieldPreview({
+    required this.current,
+    required this.proposed,
+    required this.locked,
+    required this.selectedByDefault,
+  });
+
+  final Object? current, proposed;
+  final bool locked, selectedByDefault;
+}
+
 class ComicRoot {
   ComicRoot(
     this.id,
@@ -310,56 +336,135 @@ class DiscoveryStore {
     'INSERT OR REPLACE INTO metadata_cache VALUES (?,?,?)',
     [key, jsonEncode(data), DateTime.now().toUtc().toIso8601String()],
   );
+
+  Map<SeriesMetadataField, SeriesMetadataFieldPreview> seriesMetadataPreview(
+    String series,
+    Map<String, dynamic> data,
+  ) {
+    final row = _seriesFields(series);
+    if (row == null) return const {};
+    final old = metadata(series);
+    final locks = _seriesLocks(series);
+    final applied = old?['applied'] as Map?;
+    return {
+      for (final field in SeriesMetadataField.values)
+        field: _fieldPreview(field, row, locks, old, applied, data),
+    };
+  }
+
+  /// A missing cover or an unchanged Bangumi cover can follow a new match.
+  bool defaultsToBangumiCover(String series) {
+    final row = _seriesFields(series);
+    if (row == null) return false;
+    final current = row['cover_uri'];
+    final applied = metadata(series)?['applied'] as Map?;
+    return !_seriesLocks(series).contains('cover_uri') &&
+        (_isBlank(current) || current == applied?['cover_uri']);
+  }
+
+  Row? _seriesFields(String series) =>
+      db.select('SELECT * FROM series WHERE id=?', [series]).firstOrNull;
+
+  Set<String> _seriesLocks(String series) => db
+      .select('SELECT field FROM series_field_locks WHERE series_id=?', [
+        series,
+      ])
+      .map((row) => row['field'] as String)
+      .toSet();
+
+  static bool _isBlank(Object? value) => switch (value) {
+    null => true,
+    final String text => text.trim().isEmpty,
+    final List values => values.isEmpty,
+    _ => false,
+  };
+
+  static SeriesMetadataFieldPreview _fieldPreview(
+    SeriesMetadataField field,
+    Row row,
+    Set<String> locks,
+    Map<String, dynamic>? old,
+    Map? applied,
+    Map<String, dynamic> data,
+  ) {
+    final column = field._column;
+    final current = column == null ? (old?[field._dataKey]) : row[column];
+    final proposed = field == SeriesMetadataField.cover
+        ? data['image'] ?? data['coverLocal']
+        : data[field._dataKey];
+    final locked = locks.contains(column);
+    return SeriesMetadataFieldPreview(
+      current: current,
+      proposed: proposed,
+      locked: locked,
+      selectedByDefault:
+          !_isBlank(proposed) &&
+          !locked &&
+          (_isBlank(current) ||
+              (column != null && current == applied?[column])),
+    );
+  }
+
   bool applyMetadata(
     String series,
     Map<String, dynamic> data, {
     bool freshSeries = false,
+    bool? adoptCover,
+    Set<SeriesMetadataField>? fields,
+    Set<SeriesMetadataField> overwriteFields = const {},
+    bool notify = true,
   }) {
-    final row = db.select('SELECT * FROM series WHERE id=?', [
-      series,
-    ]).firstOrNull;
+    final row = _seriesFields(series);
     if (row == null) return false;
     db.execute('SAVEPOINT adopt_series_metadata');
     try {
       final old = metadata(series);
-      final locks = db
-          .select('SELECT field FROM series_field_locks WHERE series_id=?', [
-            series,
-          ])
-          .map((r) => r['field'])
-          .toSet();
-      final fields = {
-        'author': data['author'],
-        'description': data['summary'],
-        'original_title': data['name'],
-        'cover_uri': data['coverLocal'],
-      };
+      final locks = _seriesLocks(series);
       final applied = <String, dynamic>{
         ...?old?['applied'] as Map<String, dynamic>?,
       };
-      for (final entry in fields.entries) {
-        if (entry.value == null ||
-            entry.value == '' ||
-            locks.contains(entry.key)) {
+      for (final field in SeriesMetadataField.values) {
+        final column = field._column;
+        final value = data[field._dataKey];
+        if (column == null ||
+            (fields != null && !fields.contains(field)) ||
+            _isBlank(value)) {
           continue;
         }
-        if (entry.key == 'cover_uri' &&
-            !freshSeries &&
-            applied[entry.key] == null) {
+        if (field == SeriesMetadataField.cover) {
+          if (value is! String || Uri.tryParse(value)?.scheme != 'file') {
+            continue;
+          }
+          if (adoptCover == false ||
+              (fields == null &&
+                  adoptCover != true &&
+                  !freshSeries &&
+                  applied[column] == null)) {
+            continue;
+          }
+        }
+        final overwrite = overwriteFields.contains(field);
+        if (!overwrite && locks.contains(column)) continue;
+        final current = row[column];
+        if (!overwrite && !_isBlank(current) && current != applied[column]) {
           continue;
         }
-        if (row[entry.key] == null ||
-            row[entry.key] == '' ||
-            (applied.containsKey(entry.key) &&
-                row[entry.key] == applied[entry.key])) {
-          db.execute('UPDATE series SET ${entry.key}=? WHERE id=?', [
-            entry.value,
-            series,
-          ]);
-          applied[entry.key] = entry.value;
-        }
+        db.execute('UPDATE series SET $column=? WHERE id=?', [value, series]);
+        applied[column] = value;
       }
-      for (final alias in (data['aliases'] as List? ?? [])) {
+      final snapshot = {...data, 'applied': applied};
+      if (fields != null) {
+        if (!fields.contains(SeriesMetadataField.tags) ||
+            _isBlank(data['tags'])) {
+          snapshot['tags'] = old?['tags'] ?? const <String>[];
+        }
+        // The explicit workflow adopts serialization evidence via the
+        // publication reference the user selects.
+        snapshot['publicationStatus'] = old?['id'] == data['id']
+            ? (old?['publicationStatus'])
+            : null;
+      }
+      for (final alias in (snapshot['aliases'] as List? ?? [])) {
         db.execute('INSERT OR IGNORE INTO series_aliases VALUES (?,?)', [
           series,
           alias,
@@ -367,17 +472,17 @@ class DiscoveryStore {
       }
       db.execute('INSERT OR REPLACE INTO series_metadata VALUES (?,?,?)', [
         series,
-        jsonEncode({...data, 'applied': applied}),
+        jsonEncode(snapshot),
         DateTime.now().toUtc().toIso8601String(),
       ]);
-      adoptPublicationStatus(db, series);
+      if (fields == null) adoptPublicationStatus(db, series);
       db.execute('RELEASE adopt_series_metadata');
     } catch (_) {
       db.execute('ROLLBACK TO adopt_series_metadata');
       db.execute('RELEASE adopt_series_metadata');
       rethrow;
     }
-    onOrganizationChanged?.call();
+    if (notify) onOrganizationChanged?.call();
     return true;
   }
 

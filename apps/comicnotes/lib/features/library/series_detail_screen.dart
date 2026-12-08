@@ -7,6 +7,7 @@ import 'private_series_detail_screen.dart' show privateSeriesActions;
 import 'remote_file_relocation.dart';
 import 'edition_tags.dart';
 import '../discovery/comic_discovery.dart';
+import '../discovery/series_one_click_enrich_dialog.dart';
 import '../discovery/series_metadata_panel.dart'
     show SeriesCredits, SeriesMetadataAction, SeriesMetadataPanel;
 import '../discovery/wikipedia_publication_panel.dart';
@@ -27,6 +28,7 @@ import 'publication_status.dart';
 import 'series_volume_editions.dart';
 import 'series_edition_choices.dart';
 import 'series_reading_editions.dart';
+import 'series_resume_resolver.dart';
 import 'series_volume_selection.dart';
 import 'series_cover.dart';
 import 'series_background_picker.dart';
@@ -132,6 +134,7 @@ class SeriesDetailScreen extends StatelessWidget {
     required this.onEditionFilterChanged,
     required this.hiddenVersionPublications,
     required this.onOpen,
+    this.onOpenFromBeginning,
     this.onContinue,
     required this.shelves,
     required this.seriesShelves,
@@ -146,11 +149,14 @@ class SeriesDetailScreen extends StatelessWidget {
     this.onCropBookCover,
     this.onResetBookCover,
     required this.onMove,
+    this.onMoveVolumes,
+    this.onMergeSeries,
     required this.onEdition,
     this.onBatchEdition,
     required this.onBookShelves,
     required this.onToggleRead,
     this.onMarkVolumesRead,
+    this.onMarkVolumesUnread,
     this.fullSeries = false,
     this.coverRefresh = 0,
     this.repairingCovers = false,
@@ -166,8 +172,10 @@ class SeriesDetailScreen extends StatelessWidget {
     this.onRemoveDownload,
     this.onQueueVolumes,
     this.onRemoveVolumes,
+    this.onDeleteLocalVolumes,
     this.canQueueVolume,
     this.canRemoveVolume,
+    this.canDeleteLocalVolume,
     this.onPermanentlyDelete,
     this.remoteRelocationAction,
   }) : assert(
@@ -212,12 +220,16 @@ class SeriesDetailScreen extends StatelessWidget {
   final ValueChanged<LibraryEntry>? onRemarkVolume;
   final ValueChanged<LibraryEntry>? onFolderSettingsVolume;
   final ValueChanged<LibraryEntry>? onMove;
+  final Future<bool> Function(List<LibraryEntry>)? onMoveVolumes;
+  final VoidCallback? onMergeSeries;
   final ValueChanged<LibraryEntry> onEdition;
   final ValueChanged<Set<DocumentId>>? onBatchEdition;
   final ValueChanged<LibraryEntry> onBookShelves;
   final ValueChanged<LibraryEntry> onToggleRead;
-  final bool Function(List<LibraryEntry>)? onMarkVolumesRead;
+  final bool Function(List<LibraryEntry>)? onMarkVolumesRead,
+      onMarkVolumesUnread;
   final ValueChanged<LibraryEntry> onOpen;
+  final ValueChanged<LibraryEntry>? onOpenFromBeginning;
   final ValueChanged<LibraryEntry?>? onShowChapters;
   final void Function(LibraryEntry?, SeriesSummary)? onShowReadingChapters;
   final VoidCallback? onContinue;
@@ -234,8 +246,11 @@ class SeriesDetailScreen extends StatelessWidget {
   final void Function(LibraryEntry, DocumentReplica)? onUpload;
   final ValueChanged<LibraryEntry>? onRemoveLocal, onRemoveDownload;
   final Future<bool> Function(List<LibraryEntry>)? onQueueVolumes,
-      onRemoveVolumes;
-  final bool Function(LibraryEntry)? canQueueVolume, canRemoveVolume;
+      onRemoveVolumes,
+      onDeleteLocalVolumes;
+  final bool Function(LibraryEntry)? canQueueVolume,
+      canRemoveVolume,
+      canDeleteLocalVolume;
   final ValueChanged<LibraryEntry>? onPermanentlyDelete;
   final RemoteFileRelocationAction? Function(LibraryEntry)?
   remoteRelocationAction;
@@ -267,6 +282,7 @@ class SeriesDetailScreen extends StatelessWidget {
     final entry = _standaloneEntry(context);
     if (entry == null) return _buildSeriesDetail(context, windowsTitlebar);
     final model = discovery;
+    final resume = resolveSeriesResume(summary);
     return StandaloneComicDetail(
       windowsChrome: windowsChrome,
       windowsTitlebar: windowsTitlebar,
@@ -276,9 +292,15 @@ class SeriesDetailScreen extends StatelessWidget {
           _buildSeriesDetail(context, windowsTitlebar),
       covers: covers,
       coverRefresh: coverRefresh,
-      onRead: onContinue ?? () => onOpen(entry),
+      onRead:
+          onContinue ??
+          () => resume == null ? onOpen(entry) : _openResume(resume),
       onShowChapters: _readingChaptersAction(summary),
-      hasResume: onContinue != null,
+      hasResume: onContinue != null || resume?.canContinue == true,
+      readingActionLabel: resume?.actionLabel,
+      additionalAction: model == null || _privateWorkspace
+          ? null
+          : SeriesOneClickEnrichButton(model: model, series: entry.series),
       wantToRead: wantToRead,
       onToggleWantToRead: onToggleWantToRead,
       onFileDetails: (context) => showBookMetadata(
@@ -399,9 +421,12 @@ class SeriesDetailScreen extends StatelessWidget {
       preferredKey: preferredReadingEdition,
     );
     final readingSummary =
-        readingEdition?.summary ??
+        ((cinematic || preferredReadingEdition != null)
+            ? readingEdition?.summary
+            : null) ??
         summarizeSeries(primaryDocuments).singleOrNull ??
         primarySummary;
+    final resume = resolveSeriesResume(readingSummary);
     final linkedGroup = linkedReading?.group;
     final editionLabel =
         linkedGroup?.label ??
@@ -488,6 +513,13 @@ class SeriesDetailScreen extends StatelessWidget {
       CupertinoIcons.pencil,
       onEdit,
     );
+    final mergeCommand = onMergeSeries == null
+        ? null
+        : LibraryMenuCommand(
+            '合并系列…',
+            CupertinoIcons.arrow_merge,
+            onMergeSeries,
+          );
     final moveCommand = onMoveToPrivacySpace == null
         ? null
         : LibraryMenuCommand(
@@ -530,6 +562,7 @@ class SeriesDetailScreen extends StatelessWidget {
       BuildContext menuContext,
     ) => [
       editCommand.item(menuContext),
+      if (mergeCommand case final command?) command.item(menuContext),
       if (moveCommand case final command?) command.item(menuContext),
       if (manageBackground case final manage?)
         LibraryMenuCommand(
@@ -718,14 +751,25 @@ class SeriesDetailScreen extends StatelessWidget {
         wantToRead: wantToRead,
         onToggleWantToRead: onToggleWantToRead,
         summary: headerSummary,
-        onContinue: cinematic
-            ? readingSummary.lastRead == null
-                  ? null
-                  : () => onOpen(readingSummary.lastRead!)
-            : onContinue,
-        onStart: headerSummary.publications.isEmpty
+        onContinue: !cinematic && onContinue != null
+            ? onContinue
+            : resume == null
             ? null
-            : () => onOpen(firstSeriesEntry(headerSummary)),
+            : () => _openResume(resume),
+        readingTarget: resume?.entry,
+        readingActionLabel: resume?.actionLabel,
+        readingPositionLabel:
+            resume?.nextVolumeLabel ??
+            (resume?.canContinue == false ? '上次阅读已结束' : null),
+        additionalAction: !cinematic && !_privateWorkspace && discovery != null
+            ? SeriesOneClickEnrichButton(
+                model: discovery!,
+                series: headerSummary.series,
+              )
+            : null,
+        onStart: readingSummary.publications.isEmpty
+            ? null
+            : () => onOpen(firstSeriesEntry(readingSummary)),
         fileAvailability: fileAvailability,
         discovery: discovery,
         onContextMenu: showContextMenu,
@@ -773,18 +817,20 @@ class SeriesDetailScreen extends StatelessWidget {
         for (final entry in primarySummary.publications)
           editions[entry.publication.id] ?? entry,
       ];
-      final resume = readingSummary.lastRead;
       final current =
-          resume ??
+          resume?.entry ??
           (readingSummary.publications.isEmpty
               ? null
               : firstSeriesEntry(readingSummary));
       final page = current?.progress?.pageIndex;
       final pageCount = current?.document.pageCount ?? 0;
       final unit = current?.document.isReflowableEpub == true ? '节' : '页';
-      final position = page != null && current != null
-          ? '${volumeDisplayName(current)} · ${page + 1}${pageCount > 0 ? ' / $pageCount' : ' $unit'}'
-          : '未开始阅读${pageCount > 0 ? ' · 共 $pageCount $unit' : ''}';
+      final position =
+          resume?.nextVolumeLabel ??
+          (resume?.canContinue == false ? '上次阅读已结束' : null) ??
+          (page != null && current != null
+              ? '${volumeDisplayName(current)} · ${page + 1}${pageCount > 0 ? ' / $pageCount' : ' $unit'}'
+              : '未开始阅读${pageCount > 0 ? ' · 共 $pageCount $unit' : ''}');
       final volumes = entries.where(
         (entry) => entry.publication.type == PublicationType.volume,
       );
@@ -841,12 +887,10 @@ class SeriesDetailScreen extends StatelessWidget {
             changes,
         ]),
         builder: (context, _) => SeriesPortraitDock(
-          primaryLabel: unavailable
-              ? '暂不可读'
-              : resume == null
-              ? '开始阅读'
-              : '继续阅读',
-          onPrimary: current == null ? null : () => onOpen(current),
+          primaryLabel: unavailable ? '暂不可读' : resume?.actionLabel ?? '开始阅读',
+          onPrimary: current == null
+              ? null
+              : () => resume == null ? onOpen(current) : _openResume(resume),
           primaryUnavailable: unavailable,
           wantToRead: wantToRead,
           onToggleWantToRead: onToggleWantToRead,
@@ -1073,6 +1117,7 @@ class SeriesDetailScreen extends StatelessWidget {
               CupertinoIcons.ellipsis,
               (menuContext) => [
                 editCommand.item(menuContext),
+                if (mergeCommand case final command?) command.item(menuContext),
                 if (moveCommand case final command?) command.item(menuContext),
                 if (manageBackground case final manage?)
                   LibraryMenuCommand(
@@ -1326,6 +1371,10 @@ class SeriesDetailScreen extends StatelessWidget {
             canQueue: canQueueVolume,
             canRemove: canRemoveVolume,
             onMarkRead: portraitBatch ? onMarkVolumesRead : null,
+            onMarkUnread: onMarkVolumesUnread,
+            onMove: onMoveVolumes,
+            onDeleteLocal: onDeleteLocalVolumes,
+            canDeleteLocal: canDeleteLocalVolume,
             builder: builder,
           );
           Widget volumeSlivers(
@@ -2471,6 +2520,13 @@ class SeriesDetailScreen extends StatelessWidget {
     );
   }
 
+  void _openResume(SeriesResume resume) {
+    final open = resume.startsAtBeginning
+        ? onOpenFromBeginning ?? onOpen
+        : onOpen;
+    open(resume.entry);
+  }
+
   void _saveDisplaySetting(BuildContext context, VoidCallback save) {
     try {
       save();
@@ -2810,15 +2866,44 @@ class SeriesDetailScreen extends StatelessWidget {
           : () => onShowChapters!(null);
     }
     final editorial = EditorialAccessScope.maybeOf(context);
+    final metadataEntries = editionFilter.isAll
+        ? linkedReading?.summary.documents ?? filteredDocuments
+        : filteredDocuments;
+    final editionEntries = editorial?.supported != true
+        ? const <LibraryEntry>[]
+        : selectSeriesReadingEdition(
+                seriesReadingEditions(
+                  metadataEntries.where(
+                    (entry) => section == null || section.includes(entry),
+                  ),
+                ),
+                preferredKey: appPreferences
+                    .value
+                    .seriesReadingEditions[summary.series.id.value],
+              )?.documents ??
+              const <LibraryEntry>[];
     final metadataCommand =
         editorial != null && editorial.supported && summary.documents.isNotEmpty
         ? LibraryMenuCommand('卷册资料…', CupertinoIcons.doc_text, () {
             if (context.mounted) {
-              unawaited(editorial.openSeries(context, summary.series.id));
+              unawaited(
+                editorial.openSeries(
+                  context,
+                  summary.series.id,
+                  editionEntries: editionEntries,
+                ),
+              );
             }
           })
         : null;
     final batchCommands = [
+      if (editorial?.supported == true && editionEntries.isNotEmpty)
+        LibraryMenuCommand(
+          '批量补全卷册资料…',
+          CupertinoIcons.doc_on_doc,
+          () =>
+              unawaited(editorial!.openBatchMetadata(context, editionEntries)),
+        ),
       if (onBatchEdition case final batch?)
         LibraryMenuCommand(
           '批量设置版本…',

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_design/comicnotes_design.dart'
     show CNNativeGlass, CNPalette, CNSkin;
@@ -456,6 +458,14 @@ final settingsSections = <SettingsSection>[
       detail: '在 Mac 上打开阅读器时，或点击画面中央显示工具栏后，经过这段空闲时间自动隐藏。',
     ),
   ]),
+  SettingsSection('readingContinuation', SettingsCategory.reading, '跨卷阅读', [
+    SettingsItem(
+      'continueOnLocalVolumeEndTurn',
+      continueOnLocalVolumeEndTurnLabel,
+      'arrow.right.to.line',
+      SettingsControl.toggle,
+    ),
+  ]),
   SettingsSection(
     'pages',
     SettingsCategory.reading,
@@ -775,6 +785,8 @@ class SettingsMutations {
       'showLightNovelSection' => preferences.showLightNovelSection,
       'readerControlsAutoHideSeconds' =>
         preferences.readerControlsAutoHideSeconds,
+      'continueOnLocalVolumeEndTurn' =>
+        preferences.continueOnLocalVolumeEndTurn,
       'volumeReadingStyle' => preferences.volumeReadingStyle.name,
       'startupPage' => preferences.startupPage.name,
       'communityTagVisibility' => preferences.communityTagVisibility.name,
@@ -798,7 +810,7 @@ class SettingsMutations {
     };
   }
 
-  void change(String id, Object? value) {
+  FutureOr<void> change(String id, Object? value) {
     final spec = settingFor(id);
     if (spec == null ||
         !spec.available ||
@@ -827,21 +839,23 @@ class SettingsMutations {
         }
       case SettingsControl.shortcut:
         app.setShortcut(AppShortcut.forSetting(id)!, value);
-        return;
+        return null;
       case SettingsControl.action:
         throw const FormatException('此项目不是可写设置');
     }
     if (id.startsWith('reader.')) {
       final key = id.substring(7);
       if (key == 'annotationDisplay') {
-        reader.setDefaultAnnotationDisplay(
-          ReaderAnnotationDisplay.values.byName(normalized as String),
+        return reader.commitDefaults(
+          (current) => current.withAnnotationDisplay(
+            ReaderAnnotationDisplay.values.byName(normalized as String),
+          ),
+          annotationOnly: true,
         );
-        return;
       }
-      reader.setDefaults(
-        ReaderPreferences.fromJson({
-          ...reader.defaults.toJson(),
+      return reader.commitDefaults(
+        (current) => ReaderPreferences.fromJson({
+          ...current.toJson(),
           key: key == 'direction' && normalized == 'document'
               ? null
               : key == 'brightness'
@@ -849,7 +863,6 @@ class SettingsMutations {
               : normalized,
         }),
       );
-      return;
     }
     switch (id) {
       case 'appearance':
@@ -868,6 +881,8 @@ class SettingsMutations {
         app.setShowLightNovelSection(normalized as bool);
       case 'readerControlsAutoHideSeconds':
         app.setReaderControlsAutoHideSeconds(int.parse(normalized as String));
+      case 'continueOnLocalVolumeEndTurn':
+        app.setContinueOnLocalVolumeEndTurn(normalized as bool);
       case 'volumeReadingStyle':
         app.setVolumeReadingStyle(
           VolumeReadingStyle.values.byName(normalized as String),
@@ -925,5 +940,6 @@ class SettingsMutations {
       default:
         throw const FormatException('无法识别的设置');
     }
+    return null;
   }
 }

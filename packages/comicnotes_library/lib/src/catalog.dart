@@ -99,6 +99,24 @@ abstract interface class LibrarySummaryQueries {
   LibraryEntry? summaryForDocument(DocumentId id);
 }
 
+/// Organization actions that must validate the whole selection before writing.
+abstract interface class LibrarySeriesBatchOperations {
+  void setSeriesDocumentsRead(
+    SeriesId seriesId,
+    Iterable<DocumentId> ids,
+    bool isRead,
+  );
+
+  /// Moves the existing publications and all their files together. A merge
+  /// also requires that [publications] still covers the entire source series.
+  void moveSeriesPublications(
+    SeriesId source,
+    SeriesId target,
+    Iterable<PublicationId> publications, {
+    bool merge = false,
+  });
+}
+
 /// Existing cross-device identities backed by verified content evidence.
 abstract interface class LibraryDocumentAliases {
   DocumentId? lookupDocumentAlias(DocumentId peerDocument);

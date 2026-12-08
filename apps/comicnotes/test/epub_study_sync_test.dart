@@ -545,7 +545,7 @@ void main() {
 
   test(
     'atomic preference restart retains precise position and sync tombstones',
-    () {
+    () async {
       final temp = Directory.systemTemp.createTempSync(
         'epub-sync-preferences-',
       );
@@ -562,11 +562,13 @@ void main() {
       );
       final stale = preferences.epub.syncVersions.toList();
       preferences.epub.removeBookmark(_document, _fingerprint, mark.id);
+      await preferences.flush();
       final reopened = ReaderPreferencesStore(file: preferences.file);
       addTearDown(reopened.dispose);
       reopened.epub.mergeSyncVersions(stale);
       expect(reopened.epub.locationFor(_document, _fingerprint), _location);
       expect(reopened.epub.bookmarksFor(_document, _fingerprint), isEmpty);
+      await reopened.flush();
       expect(temp.listSync().length, 1);
     },
   );

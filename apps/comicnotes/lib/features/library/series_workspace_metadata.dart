@@ -10,6 +10,7 @@ import '../covers/cover_cache.dart';
 import '../covers/cover_image.dart';
 import '../discovery/bangumi_collection_panel.dart';
 import '../discovery/comic_discovery.dart';
+import '../discovery/series_one_click_enrich_dialog.dart';
 import '../discovery/series_metadata_panel.dart';
 import '../discovery/wikipedia_publication_panel.dart';
 import '../settings/app_preferences.dart';
@@ -400,6 +401,16 @@ class _SeriesWorkspaceMetadataState extends State<SeriesWorkspaceMetadata> {
                             label: const Text('编辑资料'),
                           ),
                         ),
+                        if (widget.discovery case final model?) ...[
+                          const SizedBox(height: CNSpace.sm),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: SeriesOneClickEnrichButton(
+                              model: model,
+                              series: series,
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: CNSpace.lg),
                         if (twoColumns)
                           Row(

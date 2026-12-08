@@ -6,8 +6,8 @@ import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import '../library/volume_display_name.dart';
 import 'batch_chapter_review.dart';
+import 'batch_volume_metadata_dialog.dart';
 import 'editorial_catalog_document.dart';
 import 'editorial_dialog.dart';
 import 'editorial_entry.dart';
@@ -27,12 +27,18 @@ class EditorialAccessScope extends InheritedWidget {
     required super.child,
     this.native,
     this.searcher,
+    this.editorialSuggestionsForSeries,
   });
   final LibraryCatalog catalog;
   final Future<ComicDocument> Function(DocumentId) openDocument;
   final VoidCallback onChanged;
   final NativeEditorial? native;
   final OnlineMetadataSearcher? searcher;
+  final List<MetadataSuggestion> Function(SeriesId)?
+  editorialSuggestionsForSeries;
+
+  List<MetadataSuggestion> _suggestions(LibraryEntry entry) =>
+      editorialSuggestionsForSeries?.call(entry.series.id) ?? const [];
 
   static EditorialAccessScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<EditorialAccessScope>();
@@ -57,24 +63,29 @@ class EditorialAccessScope extends InheritedWidget {
     }
   }
 
-  Future<void> edit(BuildContext context, DocumentId id) async {
+  Future<bool> edit(BuildContext context, DocumentId id) async {
     final library = catalog;
-    if (library is! SqliteLibraryCatalog) return;
+    if (library is! SqliteLibraryCatalog) return false;
     final entry = library.summaryForDocument(id);
-    if (entry == null) return;
+    if (entry == null) return false;
     final result = await openLibraryEditorial(
       context,
       catalog: library,
       entry: entry,
       openDocument: openDocument,
       native: native,
+      suggestions: _suggestions(entry),
     );
-    if (result?.saved == true) _notifySaved();
+    final saved = result?.saved == true;
+    if (saved) _notifySaved();
+    return saved;
   }
 
   Future<void> match(BuildContext context, DocumentId id) async {
     final library = catalog;
     if (library is! SqliteLibraryCatalog) return;
+    final entry = library.summaryForDocument(id);
+    if (entry == null) return;
     ComicDocument? document;
     var saved = false;
     try {
@@ -85,21 +96,16 @@ class EditorialAccessScope extends InheritedWidget {
         native: native ?? NativeEditorial(),
         localPath: null,
         readable: false,
+        suggestions: _suggestions(entry),
       );
-      final adopted = await showDialog<bool>(
+      final adopted = await showDialog<OnlineMetadataReviewResult>(
         context: context,
         builder: (_) =>
             OnlineMetadataReviewDialog(session: session, searcher: searcher),
       );
-      if (!context.mounted || adopted != true || !session.dirty) return;
-      final choice = await showDialog<_SaveChoice>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => _MatchedMetadataSave(session: session),
-      );
-      saved = choice == _SaveChoice.saved;
+      saved = adopted == OnlineMetadataReviewResult.saved;
       if (!context.mounted) return;
-      if (choice == _SaveChoice.edit) {
+      if (adopted == OnlineMetadataReviewResult.draft) {
         final result = await showEditorialDialog(
           context,
           session,
@@ -107,6 +113,7 @@ class EditorialAccessScope extends InheritedWidget {
             0,
             document.pageCount - 1,
           ),
+          startInMetadata: true,
         );
         saved = result?.saved == true;
       }
@@ -140,8 +147,7 @@ class EditorialAccessScope extends InheritedWidget {
       // Merely opening or cancelling a lookup must not rebuild the library.
       if (saved) {
         _notifySaved();
-        if (context.mounted &&
-            Theme.of(context).platform == TargetPlatform.macOS) {
+        if (context.mounted) {
           cnShowNotice(
             context,
             const CNNotice(title: '匹配资料已保存到书库', kind: CNNoticeKind.success),
@@ -151,27 +157,42 @@ class EditorialAccessScope extends InheritedWidget {
     }
   }
 
-  Future<void> openSeries(BuildContext context, SeriesId seriesId) async {
+  Future<void> openBatchMetadata(
+    BuildContext context,
+    Iterable<LibraryEntry> entries,
+  ) async {
+    final library = catalog;
+    if (library is! SqliteLibraryCatalog) return;
+    await showBatchVolumeMetadataDialog(
+      context,
+      catalog: library,
+      entries: entries,
+      native: native,
+      searcher: searcher,
+      onSaved: _notifySaved,
+    );
+  }
+
+  Future<void> openSeries(
+    BuildContext context,
+    SeriesId seriesId, {
+    Iterable<LibraryEntry>? editionEntries,
+  }) async {
     final library = catalog;
     if (library is! SqliteLibraryCatalog) return;
     final choice = await showDialog<EditorialVolumeChoice>(
       context: context,
-      builder: (_) =>
-          EditorialVolumePicker(catalog: library, seriesId: seriesId),
+      builder: (_) => EditorialVolumePicker(
+        catalog: library,
+        seriesId: seriesId,
+        canBatchMetadata: editionEntries?.isNotEmpty == true,
+      ),
     );
     if (!context.mounted || choice == null) return;
-    if (choice.batch.isNotEmpty) {
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => BatchChapterReviewDialog(
-          catalog: library,
-          ids: choice.batch,
-          openDocument: openDocument,
-          native: native ?? NativeEditorial(),
-          onSaved: _notifySaved,
-        ),
-      );
+    if (choice.batchMetadata && editionEntries != null) {
+      await openBatchMetadata(context, editionEntries);
+    } else if (choice.batch.isNotEmpty) {
+      await openBatchChapters(context, choice.batch);
     } else if (choice.id case final id?) {
       if (choice.online) {
         await match(context, id);
@@ -181,13 +202,38 @@ class EditorialAccessScope extends InheritedWidget {
     }
   }
 
+  Future<bool> openBatchChapters(
+    BuildContext context,
+    List<DocumentId> ids,
+  ) async {
+    final library = catalog;
+    if (library is! SqliteLibraryCatalog || ids.isEmpty) return false;
+    var saved = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => BatchChapterReviewDialog(
+        catalog: library,
+        ids: ids,
+        openDocument: openDocument,
+        native: native ?? NativeEditorial(),
+        onSaved: () {
+          saved = true;
+          _notifySaved();
+        },
+      ),
+    );
+    return saved;
+  }
+
   @override
   bool updateShouldNotify(EditorialAccessScope old) =>
       old.catalog != catalog ||
       old.openDocument != openDocument ||
       old.onChanged != onChanged ||
       old.native != native ||
-      old.searcher != searcher;
+      old.searcher != searcher ||
+      old.editorialSuggestionsForSeries != editorialSuggestionsForSeries;
 }
 
 class SeriesEditorialButton extends StatefulWidget {
@@ -221,100 +267,6 @@ class _SeriesEditorialButtonState extends State<SeriesEditorialButton> {
       style: CNCompactWindowToolbar.buttonStyle(context),
       onPressed: _busy ? null : () => _open(access),
       icon: const Icon(CupertinoIcons.doc_text, size: 16),
-    );
-  }
-}
-
-enum _SaveChoice { saved, edit, discard }
-
-class _MatchedMetadataSave extends StatefulWidget {
-  const _MatchedMetadataSave({required this.session});
-  final EditorialSession session;
-  @override
-  State<_MatchedMetadataSave> createState() => _MatchedMetadataSaveState();
-}
-
-class _MatchedMetadataSaveState extends State<_MatchedMetadataSave> {
-  bool _saving = false;
-  String? _error;
-
-  Future<void> _save() async {
-    if (_saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.session.save();
-      if (mounted) Navigator.pop(context, _SaveChoice.saved);
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _error = '保存未完成。可能有并发修改或存储错误；本次草稿仍保留，可进入完整整理器核对。';
-        });
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    // The book may be removed elsewhere while this dialog is open. Render the
-    // pinned identity; save performs the live version/ownership recheck.
-    final entry = widget.session.initialEntry;
-    return PopScope(
-      canPop: false,
-      child: CNDialog(
-        title: const Text('保存匹配的卷册资料'),
-        maxWidth: 540,
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '${entry.series.title} · ${volumeDisplayName(entry)}',
-              style: Theme.of(context).platform == TargetPlatform.macOS
-                  ? CNTypography.headline.copyWith(
-                      color: CNPalette.of(context).textPrimary,
-                    )
-                  : null,
-            ),
-            const SizedBox(height: 12),
-            const Text('所选候选已加入本次草稿，尚未写入书库。保存不修改漫画或网盘文件，也不覆盖个人笔记与阅读进度。'),
-            if (_saving)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: LinearProgressIndicator(),
-              ),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: DefaultTextStyle.merge(
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                  child: CNNotice(title: _error!, kind: CNNoticeKind.error),
-                ),
-              ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: _saving
-                ? null
-                : () => Navigator.pop(context, _SaveChoice.discard),
-            child: const Text('放弃本次草稿'),
-          ),
-          TextButton(
-            onPressed: _saving
-                ? null
-                : () => Navigator.pop(context, _SaveChoice.edit),
-            child: const Text('继续编辑'),
-          ),
-          FilledButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('保存到书库'),
-          ),
-        ],
-      ),
     );
   }
 }

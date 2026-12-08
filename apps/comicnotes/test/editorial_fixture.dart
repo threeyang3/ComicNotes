@@ -11,8 +11,12 @@ const editorialBook = DocumentId('editorial-book');
 const editorialSeries = SeriesId('editorial-series');
 
 class EditorialFixture {
-  EditorialFixture({ComicDocument? document})
-    : document = document ?? EditorialTestDocument() {
+  EditorialFixture({
+    ComicDocument? document,
+    DocumentFormat format = DocumentFormat.cbz,
+    DocumentReplica? replica,
+    List<String> originLocations = const [],
+  }) : document = document ?? EditorialTestDocument() {
     catalog = SqliteLibraryCatalog(database);
     catalog.add(
       LibraryEntry(
@@ -25,11 +29,13 @@ class EditorialFixture {
         ),
         document: Document(
           id: this.document.id,
-          format: DocumentFormat.cbz,
+          format: format,
           fingerprint: this.document.fingerprint,
           pageCount: this.document.pageCount,
           pages: this.document.documentPages,
         ),
+        replica: replica,
+        originLocations: originLocations,
       ),
     );
   }

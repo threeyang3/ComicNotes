@@ -29,15 +29,7 @@ List<SeriesReadingEdition> seriesReadingEditions(
   final seen = <DocumentId>{};
   for (final entry in entries) {
     if (!seen.add(entry.document.id)) continue;
-    final metadata = storedEditionMetadata(entry);
-    final markets = metadata.labels.where(editionMarkets.contains).toSet();
-    // Keep explicit markets/languages when a publisher normally replaces the
-    // generic identity label. A mixed/uncertain market is never Taiwan-default.
-    final labels = {
-      ...metadata.identity.labels,
-      ...markets,
-      ...metadata.labels.where(const {'简体版', '繁体版'}.contains),
-    }.toList()..sort();
+    final (:labels, :markets) = _readingEditionLabels(entry);
     final key = jsonEncode(labels);
     labelsByEdition[key] = labels;
     byEdition.putIfAbsent(key, () => []).add(entry);
@@ -65,6 +57,23 @@ List<SeriesReadingEdition> seriesReadingEditions(
     return label == 0 ? a.key.compareTo(b.key) : label;
   });
   return List.unmodifiable(groups);
+}
+
+String seriesReadingEditionKey(LibraryEntry entry) =>
+    jsonEncode(_readingEditionLabels(entry).labels);
+
+({List<String> labels, Set<String> markets}) _readingEditionLabels(
+  LibraryEntry entry,
+) {
+  final metadata = storedEditionMetadata(entry);
+  final markets = metadata.labels.where(editionMarkets.contains).toSet();
+  // Keep market and language even when the publisher supplies the identity.
+  final labels = {
+    ...metadata.identity.labels,
+    ...markets,
+    ...metadata.labels.where(const {'简体版', '繁体版'}.contains),
+  }.toList()..sort();
+  return (labels: labels, markets: markets);
 }
 
 SeriesReadingEdition? selectSeriesReadingEdition(

@@ -16,6 +16,7 @@ import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -345,7 +346,7 @@ void main() {
     ('copy by default', false, false),
   ]) {
     testWidgets(
-      'iPad local import honors the selected mode for $route',
+      'Apple local import honors the selected mode for $route',
       (tester) async {
         _view(tester, const Size(820, 1000));
         final folder = Directory(p.join(temporary.path, '漫画原件'));
@@ -370,6 +371,7 @@ void main() {
         final released = <String>[];
         final copied = <String>[];
         const selectionLease = '原件选择';
+        final mac = defaultTargetPlatform == TargetPlatform.macOS;
         messenger.setMockMethodCallHandler(channel, (call) async {
           switch (call.method) {
             case 'ready':
@@ -391,6 +393,11 @@ void main() {
             case 'release':
               released.add(call.arguments as String);
               return null;
+            case 'bookmarkImportFolder':
+              expect(mac && useFolder, isTrue);
+              expect(call.arguments, selectionLease);
+              expect(released, isEmpty);
+              return Uint8List.fromList([1, 2, 3]);
             case 'createOriginalReference':
               final args = call.arguments as Map;
               expect(args['lease'], selectionLease);
@@ -399,7 +406,7 @@ void main() {
               final index = files.indexWhere((file) => file.path == path);
               expect(index, greaterThanOrEqualTo(0));
               final locator =
-                  'ios-bookmark:00000000-0000-4000-8000-00000000000$index';
+                  '${mac ? 'macos' : 'ios'}-bookmark:00000000-0000-4000-8000-00000000000$index';
               originals[locator] = path;
               return locator;
             case 'openOriginalReference':
@@ -459,7 +466,14 @@ void main() {
         if (chooseOriginal) {
           await tester.tap(find.text('直接读取原文件'));
           await tester.pumpAndSettle();
-          expect(find.text('使用原位置。离线阅读取决于原文件是否已下载。'), findsOneWidget);
+          expect(
+            find.text(
+              mac
+                  ? '引用原文件，无需复制。若移动、改名或失去访问权限，可重新关联同一版本。'
+                  : '使用原位置。离线阅读取决于原文件是否已下载。',
+            ),
+            findsOneWidget,
+          );
         }
         await tester.runAsync(
           () => tester.tap(find.text(useFolder ? '导入所选 2 本' : '导入')),
@@ -501,9 +515,89 @@ void main() {
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },
-      variant: const TargetPlatformVariant({TargetPlatform.iOS}),
+      variant: const TargetPlatformVariant({
+        TargetPlatform.iOS,
+        TargetPlatform.macOS,
+      }),
     );
   }
+
+  testWidgets(
+    'Windows rescan remembers reference mode after restart and lists only new imports',
+    (tester) async {
+      _view(tester, const Size(1050, 850));
+      final folder = Directory(p.join(temporary.path, 'originals'));
+      final managed = Directory(p.join(temporary.path, 'documents'));
+      final first = File(p.join(folder.path, '测试漫画 第1卷.cbz'));
+      final second = File(p.join(folder.path, '测试漫画 第2卷.cbz'));
+      var releaseCount = 0;
+      nativeFiles(folder: folder.path, onRelease: () => releaseCount++);
+      await tester.runAsync(() async {
+        await folder.create();
+        await first.writeAsBytes(remoteArchive(count: 1));
+      });
+      final catalog = MemoryLibraryCatalog();
+
+      Future<void> startApp() async {
+        await tester.pumpWidget(
+          ComicNotesApp(catalog: catalog, documentsDirectory: managed.path),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('导入漫画'));
+        await tester.pumpAndSettle();
+      }
+
+      await startApp();
+      await tester.tap(find.text('导入本地文件夹…'));
+      await _until(
+        tester,
+        () => find.text('扫描完成 · 1 本漫画').evaluate().isNotEmpty,
+      );
+      expect(find.text('保存一份本机副本，可离线阅读。'), findsOneWidget);
+      await tester.tap(find.text('直接读取原文件'));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('导入所选 1 本')));
+      await _until(
+        tester,
+        () => find.text('本轮完成 · 已导入 1 本 · 失败 0 次').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.text('完成'));
+      await _until(tester, () => releaseCount == 1);
+      final recorded = catalog.entries.single;
+      expect(recorded.replica?.kind, DocumentReplicaKind.local);
+      expect(recorded.replica?.location, first.path);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => second.writeAsBytes(remoteArchive(count: 2)));
+
+      await startApp();
+      await tester.tap(find.text('重新扫描上次导入的文件夹…'));
+      await _until(
+        tester,
+        () => find.text('扫描完成 · 2 本漫画').evaluate().isNotEmpty,
+      );
+      expect(find.text('重新扫描导入文件夹'), findsOneWidget);
+      expect(find.text('1 本已在书库中，将自动跳过'), findsOneWidget);
+      expect(find.text('引用原文件，无需复制。若移动、改名或失去访问权限，可重新关联同一版本。'), findsOneWidget);
+      await tester.runAsync(() => tester.tap(find.text('导入所选 1 本')));
+      await _until(
+        tester,
+        () => find.text('本轮完成 · 已导入 1 本 · 失败 0 次').evaluate().isNotEmpty,
+      );
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+      expect(catalog.entries, hasLength(2));
+      expect(catalog.browseDocument(recorded.document.id), isNotNull);
+      expect(
+        catalog.entries.map((entry) => entry.replica!.location),
+        unorderedEquals([first.path, second.path]),
+      );
+      expect(await tester.runAsync(managed.exists), isFalse);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
 
   testWidgets('native folder access failure leaves a closable review dialog', (
     tester,

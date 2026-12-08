@@ -7,6 +7,7 @@ import '../library/series_edition_filter.dart';
 import '../library/import_title.dart' show ImportTitle;
 import '../library/publication_names.dart' show publicationFullName;
 import '../library/publication_section.dart';
+import '../library/series_reading_editions.dart' show seriesReadingEditionKey;
 import '../library/volume_display_name.dart'
     show confirmedVolumeNumber, volumeNumber;
 
@@ -69,6 +70,7 @@ class ReaderVolumeSequence {
         null,
         List.unmodifiable(unordered),
         targets,
+        unordered.isNotEmpty,
       );
     }
     final ordered = positions.keys.toList()..sort();
@@ -99,6 +101,8 @@ class ReaderVolumeSequence {
       adjacent(next, forwards: true),
       List.unmodifiable(unordered),
       targets,
+      positions[currentPosition]!.length > 1 ||
+          (next != null && positions[next]!.length > 1),
     );
   }
 
@@ -107,6 +111,7 @@ class ReaderVolumeSequence {
     this.next,
     this.unordered,
     this.volumes,
+    this.hasAmbiguousNextOrder,
   );
 
   final ReaderVolumeTarget? previous;
@@ -117,7 +122,58 @@ class ReaderVolumeSequence {
 
   /// Titles in the current reading sequence, with all files of each title.
   final List<ReaderVolumeTarget> volumes;
+
+  /// The current or next reading slot has no unique order.
+  final bool hasAmbiguousNextOrder;
+
+  LibraryEntry? automaticLocalNext(LibraryEntry current) {
+    final target = next;
+    if (target == null ||
+        hasAmbiguousNextOrder ||
+        target.gap != null ||
+        !_hasLocalReplica(current)) {
+      return null;
+    }
+    final edition = seriesReadingEditionKey(current);
+    if (edition == '[]' &&
+        (target.candidates.length != 1 ||
+            !volumes.any(
+              (volume) =>
+                  volume.candidates.singleOrNull?.document.id ==
+                  current.document.id,
+            ))) {
+      return null;
+    }
+    final sameEdition = target.candidates
+        .where((candidate) => seriesReadingEditionKey(candidate) == edition)
+        .singleOrNull;
+    if (sameEdition == null || !_hasLocalReplica(sameEdition)) return null;
+
+    // A number held only by a different edition cannot fill this edition's gap.
+    final editionSequence = ReaderVolumeSequence(
+      volumes
+          .expand((volume) => volume.candidates)
+          .where((entry) => seriesReadingEditionKey(entry) == edition),
+      current,
+    );
+    final editionNext = editionSequence.next;
+    return !editionSequence.hasAmbiguousNextOrder &&
+            editionNext?.gap == null &&
+            editionNext?.candidates.singleOrNull?.document.id ==
+                sameEdition.document.id
+        ? sameEdition
+        : null;
+  }
 }
+
+bool _hasLocalReplica(LibraryEntry entry) => switch (entry.replica) {
+  DocumentReplica(
+    kind: DocumentReplicaKind.local || DocumentReplicaKind.managedLocal,
+    availability: DocumentAvailability.available,
+  ) =>
+    true,
+  _ => false,
+};
 
 bool _sharesReadingSequence(LibraryEntry current, LibraryEntry entry) {
   final section = PublicationSection.forType(current.publication.type);

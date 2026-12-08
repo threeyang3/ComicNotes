@@ -6,7 +6,7 @@ import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:flutter/services.dart';
 
-/// Keeps durable iPad bookmarks separate from per-open file access leases.
+/// Keeps durable Apple bookmarks separate from per-open file access leases.
 final class IPadOriginalFiles {
   const IPadOriginalFiles({
     this.channel = const MethodChannel('comicnotes/file-access'),
@@ -14,13 +14,14 @@ final class IPadOriginalFiles {
 
   final MethodChannel channel;
 
-  static const _prefix = 'ios-bookmark:';
   static final _locator = RegExp(
-    r'^ios-bookmark:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+    r'^(?:ios|macos)-bookmark:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
     caseSensitive: false,
   );
 
-  static bool isReference(String locator) => locator.startsWith(_prefix);
+  static bool isReference(String locator) =>
+      locator.startsWith('ios-bookmark:') ||
+      locator.startsWith('macos-bookmark:');
 
   Future<String> createReference(String path, String selectionLease) async {
     const message = '无法保存原文件的访问权限。请确认文件可用后重新选择。';
@@ -176,7 +177,9 @@ final class IPadOriginalFiles {
     }
   }
 
-  static const _unavailable = '无法读取原文件。请在「文件」App 中确认它可用，然后重试或重新选择。';
+  static String get _unavailable => Platform.isMacOS
+      ? '无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。'
+      : '无法读取原文件。请在「文件」App 中确认它可用，然后重试或重新选择。';
 
   static SourceException _failure(
     String message, [

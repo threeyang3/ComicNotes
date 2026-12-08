@@ -14,6 +14,8 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'support/counting_local_fingerprints.dart';
+
 const _id = DocumentId('baidu-reading-mobi');
 const _seriesId = SeriesId('baidu-reading-series');
 const _accountSourceId = SourceId('fixture-baidu-account');
@@ -22,6 +24,63 @@ const _pageCount = 32;
 const _savedIndex = 26;
 
 void main() {
+  test(
+    'local MOBI reuses a cold fingerprint and rejects a length change',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'manjian-mobi-fingerprint-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final input = await File(
+        '${directory.path}/local.mobi',
+      ).writeAsBytes(_mobi());
+      final records = Directory('${directory.path}/fingerprints');
+      final firstCache = CountingLocalFingerprints(records);
+      final first = await LocalDocumentFactory(localFingerprints: firstCache)
+          .inspect(
+            id: _id,
+            format: DocumentFormat.mobi,
+            source: await LocalFileDataSource.open(input.path),
+          );
+      addTearDown(first.close);
+      expect(firstCache.hashes, 1);
+      final fingerprint = first.fingerprint;
+      final pages = first.documentPages;
+      await first.close();
+
+      final coldCache = CountingLocalFingerprints(records);
+      final factory = LocalDocumentFactory(localFingerprints: coldCache);
+      final saved = Document(
+        id: _id,
+        format: DocumentFormat.mobi,
+        pageCount: pages.length,
+        fingerprint: fingerprint,
+      );
+      Future<ComicDocument> reopen() async => factory.open(
+        document: saved,
+        source: await LocalFileDataSource.open(input.path),
+        pageMap: pages,
+      );
+      final unchanged = await reopen();
+      addTearDown(unchanged.close);
+      expect(unchanged.fingerprint, fingerprint);
+      expect(
+        unchanged.documentPages.map((page) => page.id),
+        pages.map((page) => page.id),
+      );
+      expect(await unchanged.readPage(26), _imageRecord(26));
+      expect(coldCache.hashes, 0);
+      await unchanged.close();
+
+      final before = await input.stat();
+      await input.writeAsBytes([0], mode: FileMode.append);
+      await input.setLastModified(before.modified);
+      expect(await input.length(), before.size + 1);
+      await expectLater(reopen(), throwsA(isA<ComicDocumentException>()));
+      expect(coldCache.hashes, 1);
+    },
+  );
+
   test(
     'ordinary Baidu reading resumes a verified MOBI by range without the whole-file cache',
     () async {

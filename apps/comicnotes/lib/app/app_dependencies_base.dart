@@ -235,7 +235,7 @@ Future<AppDependencies> openAppDependencies({
     relocateIPadManagedImports(database, catalog, documentsDirectory);
   }
   final sources = SourceRegistry([
-    if (Platform.isIOS)
+    if (Platform.isIOS || Platform.isMacOS)
       const IPadReferencedLocalSource()
     else
       const LocalStorageSource(),
@@ -399,6 +399,9 @@ Future<AppDependencies> openAppDependencies({
   final factory = LocalDocumentFactory(
     capabilities: capabilities,
     pdfCacheDirectory: cachePath(StorageCacheKind.remoteDocuments),
+    localFingerprints: LocalFileFingerprintCache(
+      Directory(p.join(directory.path, 'local-file-fingerprints')),
+    ),
     remoteCacheActivity: cacheActivities[StorageCacheKind.remoteDocuments],
     cacheBudget: cacheBudget,
     mobiContentVersions: MobiContentVersions(
@@ -639,7 +642,10 @@ Future<AppDependencies> openAppDependencies({
         ),
       ),
       attachments: noteAttachments,
-      libraryBackup: LibraryBackup(directory.path),
+      libraryBackup: LibraryBackup(
+        directory.path,
+        beforeCreate: readerPreferences.flush,
+      ),
       localImporter: () => LocalComicImporter(
         catalog: catalog,
         directory: documentsDirectory,

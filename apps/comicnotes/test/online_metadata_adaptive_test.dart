@@ -31,7 +31,7 @@ void main() {
         session.setField(EditorialField.japanesePublisher, null);
         final search = _Search();
         await _mount(tester, session, search, dark: dark, scale: 1.2);
-        expect(search.calls, 0);
+        expect(search.calls, 1);
         expect(
           find.byType(CNDropdownButtonFormField<OnlineMetadataSource>),
           findsOneWidget,
@@ -40,8 +40,6 @@ void main() {
           find.byType(CNDropdownButtonFormField<OnlineEditionScope>),
           findsOneWidget,
         );
-        await tester.tap(find.text('检索'));
-        await tester.pumpAndSettle();
         await tester.tap(find.widgetWithText(ListTile, '测试系列 第1卷'));
         await tester.pumpAndSettle();
         expect(
@@ -97,8 +95,6 @@ void main() {
       );
       final search = _Search()..empty = true;
       await _mount(tester, session, search);
-      await tester.tap(find.text('检索'));
-      await tester.pumpAndSettle();
       final empty = tester.widget<Text>(find.textContaining('没有检索到候选'));
       final context = tester.element(find.byType(OnlineMetadataReviewDialog));
       expect(empty.style?.color, CNPalette.of(context).textSecondary);
@@ -134,7 +130,7 @@ Future<void> _mount(
       home: Scaffold(
         body: Builder(
           builder: (context) => TextButton(
-            onPressed: () => showDialog<bool>(
+            onPressed: () => showDialog<OnlineMetadataReviewResult>(
               context: context,
               builder: (_) => OnlineMetadataReviewDialog(
                 session: session,

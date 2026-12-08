@@ -259,12 +259,20 @@ class PdfComicDocument extends ComicDocument
     required DocumentId id,
     List<DocumentPage> pageMap = const [],
     String? expectedFingerprint,
+    LocalFileFingerprintCache? localFingerprints,
   }) async {
     final String fingerprint;
     try {
-      var computed = expectedFingerprint?.startsWith('pdf-range-v1:') == true
-          ? await _rangeFingerprint(source)
-          : 'pdf-sha256:${await _sha256File(source.identifier)}';
+      final String initial;
+      if (expectedFingerprint?.startsWith('pdf-range-v1:') == true) {
+        initial = await _rangeFingerprint(source);
+      } else {
+        Future<String> compute() => _sha256File(source.identifier);
+        final digest =
+            await (localFingerprints?.sha256For(source, compute) ?? compute());
+        initial = 'pdf-sha256:$digest';
+      }
+      var computed = initial;
       if (expectedFingerprint != null &&
           computed.startsWith('pdf-range-v1:') &&
           expectedFingerprint.startsWith('$computed:')) {

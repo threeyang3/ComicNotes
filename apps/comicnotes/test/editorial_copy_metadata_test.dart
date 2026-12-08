@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:comicnotes/features/editorial/editorial_session.dart';
+import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'editorial_fixture.dart';
@@ -25,7 +27,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   Future<({EditorialSession session, _MetadataNative native, File source})>
-  exportFixture({Map<String, String?> initial = _originalFields}) async {
+  exportFixture({
+    Map<String, String?> initial = _originalFields,
+    bool managedCopy = false,
+  }) async {
     final root = await Directory.systemTemp.createTemp('editorial-metadata-');
     addTearDown(() => root.delete(recursive: true));
     final source = File('${root.path}/source.cbz');
@@ -38,8 +43,24 @@ void main() {
     }
     archive.addFile(ArchiveFile.bytes('ComicInfo.xml', _xml(initial)));
     await source.writeAsBytes(ZipEncoder().encode(archive));
-    final document = await CbzDocument.open(source.path, id: editorialBook);
-    final fixture = EditorialFixture(document: document);
+    final local = managedCopy
+        ? await source.copy('${root.path}/managed.cbz')
+        : source;
+    final document = await CbzDocument.open(local.path, id: editorialBook);
+    final fixture = EditorialFixture(
+      document: document,
+      replica: managedCopy
+          ? DocumentReplica(
+              id: const DocumentReplicaId('managed-copy'),
+              documentId: editorialBook,
+              sourceId: const SourceId('test-local'),
+              locator: SourceLocator(local.path),
+              kind: DocumentReplicaKind.managedLocal,
+              availability: DocumentAvailability.available,
+            )
+          : null,
+      originLocations: managedCopy ? [source.path] : const [],
+    );
     addTearDown(fixture.close);
     final native = _MetadataNative(root, initial);
     return (
@@ -47,12 +68,49 @@ void main() {
         catalog: fixture.catalog,
         document: document,
         native: native,
-        localPath: source.path,
+        localPath: local.path,
       ),
       native: native,
       source: source,
     );
   }
+
+  test(
+    'writes the MangaTag beside the original and protects both files',
+    () async {
+      final fixture = await exportFixture(managedCopy: true);
+      final sourceBytes = await fixture.source.readAsBytes();
+      final session = fixture.session;
+      final approved = EditorialChapter.manual(
+        title: '第一话',
+        pageIndex: 1,
+        pageId: session.document.pageAt(1).id.value,
+      );
+      session.replaceChapters([approved]);
+
+      final output = await session.writeMangaTagBesideOriginal();
+      expect(output, '${fixture.source.path}$mangaTagSidecarSuffix');
+      final sidecar = File(output);
+      final raw = await sidecar.readAsString();
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      expect(data['sha256'], sha256.convert(sourceBytes).toString());
+      expect(data['chapters'].single['start']['index'], 1);
+      expect(
+        await File('${session.localPath}$mangaTagSidecarSuffix').exists(),
+        isFalse,
+      );
+      expect(await fixture.source.readAsBytes(), sourceBytes);
+      expect(await File(session.localPath!).readAsBytes(), sourceBytes);
+
+      session.replaceChapters([approved.copyWith(title: '不应覆盖')]);
+      await expectLater(
+        session.writeMangaTagBesideOriginal(),
+        throwsStateError,
+      );
+      expect(await sidecar.readAsString(), raw);
+      expect(await fixture.source.readAsBytes(), sourceBytes);
+    },
+  );
 
   test(
     'document fields distinguish absent Manga from explicit reading direction',
@@ -208,6 +266,10 @@ class _MetadataNative extends EditorialTestNative {
   bool ignoreEdits = false, omitComicInfo = false, discarded = false;
   void Function(Map<String, String?>)? mutateOutput;
   File get output => File('${root.path}/staged.cbz');
+
+  @override
+  Future<String> fileDigest(String path) async =>
+      (await sha256.bind(File(path).openRead()).first).toString();
 
   @override
   Future<StagedComicCopy> stageCBZ({

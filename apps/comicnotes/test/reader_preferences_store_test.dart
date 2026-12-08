@@ -1,12 +1,62 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:comicnotes/features/folders/folder_settings.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
+import 'package:comicnotes/features/reader/reader_preferences_persistence.dart';
 import 'package:comicnotes_reader/comicnotes_reader.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 
 void main() {
+  test('debounce writes one snapshot with every change in the burst', () async {
+    final directory = await Directory.systemTemp.createTemp('reader-debounce-');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/preferences.json');
+    final started = Completer<void>();
+    var snapshots = 0;
+    var latest = 0;
+    final persistence = ReaderPreferencesPersistence(file, () {
+      snapshots++;
+      if (!started.isCompleted) started.complete();
+      return {'latest': latest};
+    });
+    for (var index = 1; index <= 20; index++) {
+      latest = index;
+      persistence.changed();
+    }
+    expect(snapshots, 0);
+    expect(await file.exists(), isFalse);
+    await started.future.timeout(const Duration(seconds: 5));
+    await persistence.flush();
+    expect(snapshots, 1);
+    expect(jsonDecode(await file.readAsString()), {'latest': 20});
+    expect(File('${file.path}.tmp').existsSync(), isFalse);
+  });
+
+  test(
+    'flush drains changes that arrive while a snapshot is writing',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('reader-flush-');
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      store.rememberLastRead('first');
+      store.save('series', const ReaderPreferences(brightness: .8));
+      final original = store.flush();
+      store.rememberLastRead('second');
+      store.setDefaults(const ReaderPreferences(layout: 'continuous'));
+      await Future.wait([original, store.flush()]);
+      final read = ReaderPreferencesStore(file: file);
+      addTearDown(read.dispose);
+      expect(read.lastReadDocumentId, 'second');
+      expect(read.defaults.layout, 'continuous');
+      expect(read.forSeries('series').brightness, .8);
+      expect(File('${file.path}.tmp').existsSync(), isFalse);
+    },
+  );
+
   test(
     'a split resume half matches the exact document progress after restart',
     () async {
@@ -32,6 +82,7 @@ void main() {
       save('book', 1);
       save('book', 0);
       save('another-book', 1);
+      await store.flush();
 
       final reopened = ReaderPreferencesStore(file: file);
       addTearDown(reopened.dispose);
@@ -66,6 +117,7 @@ void main() {
       );
       expect(resume(), isNull);
       expect(resume(document: 'another-book'), 1);
+      await reopened.flush();
       final reset = ReaderPreferencesStore(file: file);
       addTearDown(reset.dispose);
       expect(
@@ -133,7 +185,7 @@ void main() {
   );
 
   test(
-    'split resume writing validates halves and commits only after persistence',
+    'split resume validates halves and retries a failed snapshot without data loss',
     () async {
       final directory = await Directory.systemTemp.createTemp(
         'reader-split-resume-write-',
@@ -155,9 +207,13 @@ void main() {
 
       expect(() => save(2), throwsRangeError);
       save(0);
-      await Directory('${file.path}.tmp').create();
+      await store.flush();
+      final original = await file.readAsString();
+      final blocked = await Directory('${file.path}.tmp').create();
       expect(() => save(0), returnsNormally);
-      expect(() => save(1), throwsA(isA<FileSystemException>()));
+      save(1);
+      await expectLater(store.flush(), throwsA(isA<FileSystemException>()));
+      expect(await file.readAsString(), original);
       expect(
         store.splitResumeHalf(
           'book',
@@ -165,15 +221,18 @@ void main() {
           pageId: const PageId('spread'),
           progressUpdatedAt: time,
         ),
-        0,
+        1,
       );
       expect(notifications, 0);
+      await blocked.delete();
+      await store.flush();
+      expect(await file.readAsString(), isNot(original));
     },
   );
 
   test(
     'annotation default and explicit series scope survive reload and reset',
-    () {
+    () async {
       final dir = Directory.systemTemp.createTempSync(
         'reader-annotation-display-',
       );
@@ -211,6 +270,7 @@ void main() {
         ReaderAnnotationDisplay.filled,
       );
       store.setDefaultAnnotationDisplay(ReaderAnnotationDisplay.hidden);
+      await store.flush();
 
       final restored = ReaderPreferencesStore(file: file);
       addTearDown(restored.dispose);
@@ -240,6 +300,7 @@ void main() {
       );
 
       restored.reset('pinned');
+      await restored.flush();
       final reset = ReaderPreferencesStore(file: file);
       addTearDown(reset.dispose);
       expect(
@@ -251,7 +312,7 @@ void main() {
 
   test(
     'keeps manual gutter bounds local to the document and physical spread',
-    () {
+    () async {
       final dir = Directory.systemTemp.createTempSync('reader-gutters-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/preferences.json');
@@ -272,6 +333,7 @@ void main() {
         spread,
         const ReaderGutterBounds(.96, .04),
       );
+      await store.flush();
 
       final restored = ReaderPreferencesStore(file: file);
       addTearDown(restored.dispose);
@@ -286,6 +348,7 @@ void main() {
         .04,
       ]);
       restored.saveGutterMark('document-a', spread, null);
+      await restored.flush();
       final reset = ReaderPreferencesStore(file: file);
       addTearDown(reset.dispose);
       expect(reset.gutterMarksForDocument('document-a'), isEmpty);
@@ -295,7 +358,7 @@ void main() {
 
   test(
     'restart isolates rotations by document and stable page, preserving reading defaults and last read',
-    () {
+    () async {
       final dir = Directory.systemTemp.createTempSync('reader-rotations-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/preferences.json');
@@ -309,6 +372,7 @@ void main() {
       store.save('series-a', const ReaderPreferences(doublePage: true));
       store.setDefaults(const ReaderPreferences(layout: 'continuous'));
       store.reset('series-a');
+      await store.flush();
       final restored = ReaderPreferencesStore(file: file);
       expect(restored.lastReadDocumentId, 'document-b');
       expect(restored.forSeries('series-a').layout, 'continuous');
@@ -322,6 +386,7 @@ void main() {
       );
       expect(restored.rotationsForDocument('unrelated'), isEmpty);
       restored.savePageRotation('document-a', page, null);
+      await restored.flush();
       final reset = ReaderPreferencesStore(file: file);
       expect(reset.rotationsForDocument('document-a'), isEmpty);
       expect(reset.rotationsForDocument('document-b')[page]!.quarterTurns, 3);
@@ -363,7 +428,7 @@ void main() {
 
   test(
     'last read survives write failure in memory without losing saved rotation',
-    () {
+    () async {
       final dir = Directory.systemTemp.createTempSync('reader-rotations-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/preferences.json');
@@ -374,19 +439,23 @@ void main() {
         page,
         const ReaderPageRotation(quarterTurns: 1, sourceAspectRatio: .5),
       );
-      file.deleteSync();
-      Directory(file.path).createSync();
+      await store.flush();
+      final blocked = await Directory('${file.path}.tmp').create();
       expect(() => store.rememberLastRead('document'), returnsNormally);
       expect(store.lastReadDocumentId, 'document');
-      expect(
-        () => store.savePageRotation('document', page, null),
-        throwsA(isA<FileSystemException>()),
-      );
+      await expectLater(store.flush(), throwsA(isA<FileSystemException>()));
       expect(store.rotationsForDocument('document')[page]!.quarterTurns, 1);
+      final committed = ReaderPreferencesStore(file: file);
+      addTearDown(committed.dispose);
+      expect(committed.lastReadDocumentId, isNull);
+      expect(committed.rotationsForDocument('document')[page]!.quarterTurns, 1);
+      await blocked.delete();
+      await store.flush();
+      expect(ReaderPreferencesStore(file: file).lastReadDocumentId, 'document');
     },
   );
 
-  test('restart retains defaults and isolates series overrides', () {
+  test('restart retains defaults and isolates series overrides', () async {
     final dir = Directory.systemTemp.createTempSync('reader-settings-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/preferences.json');
@@ -408,6 +477,7 @@ void main() {
         ),
       ),
     );
+    await store.flush();
     final restored = ReaderPreferencesStore(file: file);
     expect(restored.forSeries('a').doublePage, isTrue);
     expect(restored.forSeries('a').coverAlone, isTrue);
@@ -418,6 +488,7 @@ void main() {
     expect(restored.forSeries('b').layout, 'vertical');
     expect(restored.forSeries('b').turnEffect, 'curl');
     restored.reset('a');
+    await restored.flush();
     expect(ReaderPreferencesStore(file: file).forSeries('a').brightness, .5);
   });
   test('invalid preference file does not block opening a comic', () {
@@ -429,7 +500,7 @@ void main() {
 
   test(
     'automatic defaults yield to saved series and explicit global defaults',
-    () {
+    () async {
       const automatic = ReaderPreferences(doublePage: true);
       const stock = ReaderPreferences();
       final dir = Directory.systemTemp.createTempSync('reader-settings-');
@@ -437,6 +508,7 @@ void main() {
       final file = File('${dir.path}/preferences.json');
       final store = ReaderPreferencesStore(file: file);
       store.save('single', stock);
+      await store.flush();
 
       final reopened = ReaderPreferencesStore(file: file);
       expect(
@@ -454,6 +526,7 @@ void main() {
       );
 
       reopened.setDefaults(stock);
+      await reopened.flush();
       final withGlobalDefaults = ReaderPreferencesStore(file: file);
       expect(
         withGlobalDefaults.forSeries('new', automatic: automatic).doublePage,
@@ -529,6 +602,7 @@ void main() {
     expect(phone.forSeries('unsplit').splitWide, isFalse);
 
     phone.rememberLastRead('unsplit');
+    await phone.flush();
     final reopened = openPhoneStore();
     expect(reopened.defaults.splitWide, isTrue);
     expect(
@@ -537,6 +611,7 @@ void main() {
     );
 
     reopened.setDefaults(const ReaderPreferences(doublePage: true));
+    await reopened.flush();
     final withCustomDefaults = openPhoneStore();
     expect(withCustomDefaults.defaults.splitWide, isFalse);
     expect(
@@ -554,53 +629,58 @@ void main() {
     expect(withCustomDefaults.forSeries('unsplit').doublePage, isFalse);
   });
 
-  test('changing global reading defaults keeps existing series overrides', () {
-    final dir = Directory.systemTemp.createTempSync('reader-settings-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/preferences.json');
-    final store = ReaderPreferencesStore(file: file);
-    store.save(
-      'custom',
-      const ReaderPreferences(direction: 'rightToLeft', doublePage: true),
-    );
-    store.setDefaults(
-      const ReaderPreferences(
-        layout: 'continuous',
-        fit: 'width',
-        brightness: .7,
-      ),
-    );
-    final reopened = ReaderPreferencesStore(file: file);
-    expect(reopened.forSeries('custom').direction, 'rightToLeft');
-    expect(reopened.forSeries('custom').doublePage, isTrue);
-    expect(reopened.forSeries('new').layout, 'continuous');
-    expect(reopened.forSeries('new').brightness, .7);
-  });
-
   test(
-    'failed reading preference mutations keep defaults and overrides unchanged',
-    () {
+    'changing global reading defaults keeps existing series overrides',
+    () async {
       final dir = Directory.systemTemp.createTempSync('reader-settings-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/preferences.json');
       final store = ReaderPreferencesStore(file: file);
-      store.save('custom', const ReaderPreferences(direction: 'rightToLeft'));
-      file.deleteSync();
-      Directory(file.path).createSync();
-      expect(
-        () => store.setDefaults(const ReaderPreferences(layout: 'continuous')),
-        throwsA(isA<FileSystemException>()),
+      store.save(
+        'custom',
+        const ReaderPreferences(direction: 'rightToLeft', doublePage: true),
       );
-      expect(
-        () => store.save(
-          'custom',
-          const ReaderPreferences(direction: 'leftToRight'),
+      store.setDefaults(
+        const ReaderPreferences(
+          layout: 'continuous',
+          fit: 'width',
+          brightness: .7,
         ),
-        throwsA(isA<FileSystemException>()),
       );
-      expect(() => store.reset('custom'), throwsA(isA<FileSystemException>()));
-      expect(store.defaults.layout, 'horizontal');
-      expect(store.forSeries('custom').direction, 'rightToLeft');
+      await store.flush();
+      final reopened = ReaderPreferencesStore(file: file);
+      expect(reopened.forSeries('custom').direction, 'rightToLeft');
+      expect(reopened.forSeries('custom').doublePage, isTrue);
+      expect(reopened.forSeries('new').layout, 'continuous');
+      expect(reopened.forSeries('new').brightness, .7);
+    },
+  );
+
+  test(
+    'failed snapshot leaves the committed defaults and overrides intact',
+    () async {
+      final dir = Directory.systemTemp.createTempSync('reader-settings-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/preferences.json');
+      final store = ReaderPreferencesStore(file: file);
+      addTearDown(store.dispose);
+      store.save('custom', const ReaderPreferences(direction: 'rightToLeft'));
+      await store.flush();
+      final committed = await file.readAsString();
+      final blocked = await Directory('${file.path}.tmp').create();
+      store.setDefaults(const ReaderPreferences(layout: 'continuous'));
+      store.save('custom', const ReaderPreferences(direction: 'leftToRight'));
+      store.reset('custom');
+      await expectLater(store.flush(), throwsA(isA<FileSystemException>()));
+      expect(await file.readAsString(), committed);
+      expect(store.defaults.layout, 'continuous');
+      expect(store.forSeries('custom').direction, isNull);
+      await blocked.delete();
+      await store.flush();
+      final restored = ReaderPreferencesStore(file: file);
+      addTearDown(restored.dispose);
+      expect(restored.defaults.layout, 'continuous');
+      expect(restored.forSeries('custom').direction, isNull);
     },
   );
 }

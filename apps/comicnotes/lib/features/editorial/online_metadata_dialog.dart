@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -12,8 +13,9 @@ import 'editorial_session.dart';
 import 'online_metadata_client.dart';
 import 'online_metadata_match.dart';
 
-/// Explicit, draft-only review. Layout follows the dialog's available space,
-/// including keyboard insets, rather than a hardcoded fraction of the screen.
+enum OnlineMetadataReviewResult { saved, draft }
+
+/// Explicit review of selected fields, with the option to save or keep editing.
 class OnlineMetadataReviewDialog extends StatefulWidget {
   const OnlineMetadataReviewDialog({
     super.key,
@@ -39,14 +41,21 @@ class _OnlineMetadataReviewDialogState
   late final String _openedFingerprint;
   late final String _openedRevision;
   late final String _openedDraft;
-  OnlineMetadataSource _source = OnlineMetadataSource.ndl;
-  OnlineEditionScope _scope = OnlineEditionScope.japanese;
+  late final bool _openedWithDraft;
+  late OnlineMetadataSource _source;
+  late OnlineEditionScope _scope;
   List<OnlineMetadataMatch> _matches = const [];
   int? _activeIndex;
   Set<EditorialField> _selected = {};
   bool _busy = false;
   bool _loadingPublisher = false;
-  bool get _working => _busy || _loadingPublisher;
+  bool _saving = false;
+  bool get _working => _busy || _loadingPublisher || _saving;
+  bool get _canAccept =>
+      !_working &&
+      _selected.isNotEmpty &&
+      _activeIndex != null &&
+      !_matches[_activeIndex!].blocked;
   bool _showReview = false;
   bool _hasError = false;
   String? _message;
@@ -58,7 +67,19 @@ class _OnlineMetadataReviewDialogState
     _openedFingerprint = session.document.fingerprint;
     _openedRevision = session.state.revision;
     _openedDraft = jsonEncode(session.history.current.toJson());
+    _openedWithDraft = session.dirty;
+    final suggested = recommendedOnlineMetadataLookup(
+      session.initialEntry,
+      edition: session.displayedFields[EditorialField.edition],
+    );
+    _source = suggested.source;
+    _scope = suggested.scope;
     _query = TextEditingController(text: _initialQuery());
+    if (_query.text.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_search());
+      });
+    }
   }
 
   String _initialQuery() {
@@ -98,7 +119,10 @@ class _OnlineMetadataReviewDialogState
               ? EditorialField.japanesePublisher
               : EditorialField.publisher] ??
           '',
-      edition: fields[EditorialField.edition] ?? '',
+      edition: onlineMetadataEditionLabels(
+        session.initialEntry,
+        edition: fields[EditorialField.edition],
+      ).join(' · '),
     );
   }
 
@@ -230,24 +254,45 @@ class _OnlineMetadataReviewDialogState
     });
   }
 
-  void _apply() {
-    final index = _activeIndex;
-    if (_working || index == null || _selected.isEmpty) return;
+  Future<void> _apply({required bool save}) async {
+    if (!_canAccept) return;
     try {
       if (!session.documentIsCurrent ||
           session.document.fingerprint != _openedFingerprint ||
           session.state.revision != _openedRevision ||
           session.catalog.editorialState(session.id).revision !=
               _openedRevision ||
+          !mapEquals(
+            session.catalog.libraryEditorialFields(session.id),
+            session.expectedLibraryFields,
+          ) ||
           jsonEncode(session.history.current.toJson()) != _openedDraft) {
         throw StateError('书库资料或文件版本已发生变化，请重新打开整理器后检索。');
       }
-      stageOnlineFields(session.history, _matches[index], _scope, _selected);
-      Navigator.pop(context, true);
-    } catch (error) {
+      final content = onlineFieldsContent(
+        session.history.current,
+        _matches[_activeIndex!],
+        _scope,
+        _selected,
+      );
+      if (!save) {
+        session.history.push(content);
+        Navigator.pop(context, OnlineMetadataReviewResult.draft);
+        return;
+      }
       setState(() {
+        _saving = true;
+        _message = null;
+        _hasError = false;
+      });
+      await session.save(proposedContent: content);
+      if (mounted) Navigator.pop(context, OnlineMetadataReviewResult.saved);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
         _hasError = true;
-        _message = '未采用候选：$error';
+        _message = '${save ? '保存未完成' : '未采用候选'}：$error';
       });
     }
   }
@@ -340,10 +385,11 @@ class _OnlineMetadataReviewDialogState
             '${candidate.source.label} · ${candidate.isVolume ? '单行本书目' : '作品级资料'}',
             style: small,
           ),
-          if (match.taiwanVolume && _scope == OnlineEditionScope.japanese)
+          if (match.traditionalChineseVolume &&
+              _scope == OnlineEditionScope.japanese)
             Padding(
               padding: const EdgeInsets.only(top: 6),
-              child: Text('只保存日版出版参考，台版卷名和版本资料保持原样。', style: small),
+              child: Text('所选资料将保存到日版出版参考。', style: small),
             ),
           if (candidate.catalogEdition.isNotEmpty)
             Padding(
@@ -407,7 +453,7 @@ class _OnlineMetadataReviewDialogState
               contentPadding: EdgeInsets.zero,
               dense: true,
               value: _selected.contains(entry.key),
-              onChanged: match.blocked || _loadingPublisher
+              onChanged: match.blocked || _working
                   ? null
                   : (value) => setState(() {
                       if (value == true) {
@@ -515,9 +561,14 @@ class _OnlineMetadataReviewDialogState
                   : (source) {
                       if (source != null && source != _source) {
                         setState(() {
+                          final previous = _source;
                           _source = source;
                           if (source == OnlineMetadataSource.taiwanIsbn) {
                             _scope = OnlineEditionScope.current;
+                            _query.text = _initialQuery();
+                          } else if (previous ==
+                              OnlineMetadataSource.taiwanIsbn) {
+                            _scope = OnlineEditionScope.japanese;
                             _query.text = _initialQuery();
                           }
                           _invalidate();
@@ -594,77 +645,82 @@ class _OnlineMetadataReviewDialogState
   );
 
   @override
-  Widget build(BuildContext context) => CNDialog(
-    title: const Text('在线匹配单本资料'),
-    maxWidth: 920,
-    scrollable: false,
-    content: SizedBox(
-      width: 850,
-      height: 560,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 610;
-          final detailOnly = compact && _showReview;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (!detailOnly) ...[
-                if (constraints.maxHeight >= 330) ...[
-                  Text(
-                    '逐字段确认；日版出版参考与当前文件版别分开保存。',
-                    style: Theme.of(context).textTheme.bodySmall,
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: CNDialog(
+      title: const Text('在线匹配单本资料'),
+      maxWidth: 920,
+      scrollable: false,
+      content: SizedBox(
+        width: 850,
+        height: 560,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 610;
+            final detailOnly = compact && _showReview;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!detailOnly) ...[
+                  if (constraints.maxHeight >= 330) ...[
+                    Text(
+                      '逐字段确认；日版出版参考与当前文件版别分开保存。',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  _controls(),
+                ] else
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: TextButton.icon(
+                      key: const ValueKey('online-back-to-candidates'),
+                      onPressed: () => setState(() => _showReview = false),
+                      icon: const Icon(CupertinoIcons.chevron_left, size: 14),
+                      label: Text('返回候选（${_matches.length}）'),
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                ],
-                _controls(),
-              ] else
-                Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: TextButton.icon(
-                    key: const ValueKey('online-back-to-candidates'),
-                    onPressed: () => setState(() => _showReview = false),
-                    icon: const Icon(CupertinoIcons.chevron_left, size: 14),
-                    label: Text('返回候选（${_matches.length}）'),
+                if (_message case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _lookupStatus(message),
                   ),
+                if (_openedWithDraft && _showReview)
+                  const Text('保存到书库时会一并保存当前整理草稿。'),
+                const Divider(height: 12),
+                Expanded(
+                  child: compact
+                      ? (_showReview ? _reviewPanel() : _candidateList())
+                      : Row(
+                          children: [
+                            SizedBox(width: 280, child: _candidateList()),
+                            const VerticalDivider(width: 12),
+                            Expanded(child: _reviewPanel()),
+                          ],
+                        ),
                 ),
-              if (_message case final message?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: _lookupStatus(message),
-                ),
-              const Divider(height: 12),
-              Expanded(
-                child: compact
-                    ? (_showReview ? _reviewPanel() : _candidateList())
-                    : Row(
-                        children: [
-                          SizedBox(width: 280, child: _candidateList()),
-                          const VerticalDivider(width: 12),
-                          Expanded(child: _reviewPanel()),
-                        ],
-                      ),
-              ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: _canAccept ? () => _apply(save: false) : null,
+          child: const Text('采用到草稿继续编辑'),
+        ),
+        FilledButton.icon(
+          onPressed: _canAccept && !session.state.hasConflicts
+              ? () => _apply(save: true)
+              : null,
+          icon: const Icon(CupertinoIcons.checkmark, size: 16),
+          label: Text(_saving ? '正在保存…' : '采用并保存到书库'),
+        ),
+      ],
     ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context, false),
-        child: const Text('取消'),
-      ),
-      FilledButton.icon(
-        onPressed:
-            _working ||
-                _selected.isEmpty ||
-                _activeIndex == null ||
-                _matches[_activeIndex!].blocked
-            ? null
-            : _apply,
-        icon: const Icon(CupertinoIcons.checkmark, size: 16),
-        label: Text('采用 ${_selected.length} 项到草稿'),
-      ),
-    ],
   );
 }

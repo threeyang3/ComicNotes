@@ -85,6 +85,29 @@ void main() {
   });
 
   test(
+    'saving a reviewed proposal checks series identity after actor lookup',
+    () async {
+      final pending = Completer<void>();
+      native.onIdentity = () => pending.future;
+      final current = session.history.current;
+      final saving = session.save(
+        proposedContent: current.copyWith(
+          metadata: {EditorialField.japaneseIsbn: '9780306406157'},
+        ),
+      );
+      final expected = expectLater(saving, throwsStateError);
+      fixture.catalog.saveSeries(
+        Series(id: editorialSeries, title: '并发改名', author: '手工作者'),
+      );
+      pending.complete();
+      await expected;
+      expect(fixture.catalog.editorialContent(editorialBook), isNull);
+      expect(session.history.current, same(current));
+      expect(session.dirty, isFalse);
+    },
+  );
+
+  test(
     'draft and JSON proposals keep document and content identity boundaries',
     () {
       session.setField(EditorialField.isbn, '9780306406157');

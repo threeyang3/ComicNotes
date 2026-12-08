@@ -16,6 +16,7 @@ import 'library_resource_link_menu.dart';
 import 'library_window_toolbar.dart'
     show LibraryPageHeading, LibraryPageToolsBuilder;
 import 'series_cover.dart';
+import 'series_resume_resolver.dart';
 import 'series_volume_count.dart';
 import 'publication_section.dart';
 import 'publication_status.dart';
@@ -30,6 +31,7 @@ class LibraryHome extends StatelessWidget {
     required this.wantToRead,
     this.covers,
     required this.onRead,
+    this.onReadFromBeginning,
     required this.onShowSeries,
     required this.onToggleWantToRead,
     required this.onShowLibrary,
@@ -57,6 +59,7 @@ class LibraryHome extends StatelessWidget {
   final Set<SeriesId> wantToRead;
   final CoverCache? covers;
   final ValueChanged<LibraryEntry> onRead;
+  final ValueChanged<LibraryEntry>? onReadFromBeginning;
   final ValueChanged<SeriesSummary> onShowSeries, onToggleWantToRead;
   final VoidCallback onShowLibrary, onShowWantToRead, onShowReading;
   final VoidCallback onShowRecentAdded;
@@ -115,18 +118,24 @@ class LibraryHome extends StatelessWidget {
     final available = series
         .where((item) => item.documents.isNotEmpty)
         .toList();
-    final reading = <({SeriesSummary series, LibraryEntry entry})>[];
+    final reading = <({SeriesSummary series, SeriesResume resume})>[];
     final scopes = <SeriesId, SeriesSummary>{};
     for (final summary in available) {
       final selected = selectedReadingScope?.call(summary);
       if (selected != null) scopes[summary.series.id] = selected;
-      final entry = _resumeEntry(scopes[summary.series.id] ?? summary);
-      if (entry != null) reading.add((series: summary, entry: entry));
+      final resume = resolveSeriesResume(selected ?? summary);
+      if (resume != null && resume.canContinue) {
+        reading.add((series: summary, resume: resume));
+      }
     }
     reading.sort((a, b) {
-      final time = b.entry.progress!.updatedAt.compareTo(
-        a.entry.progress!.updatedAt,
-      );
+      final aTime = a.resume.updatedAt;
+      final bTime = b.resume.updatedAt;
+      final time = switch ((aTime, bTime)) {
+        (final a?, final b?) => b.compareTo(a),
+        (null, _) => bTime == null ? 0 : 1,
+        (_, null) => -1,
+      };
       return time != 0
           ? time
           : a.series.series.id.value.compareTo(b.series.series.id.value);
@@ -168,13 +177,14 @@ class LibraryHome extends StatelessWidget {
     Widget poster(
       SeriesSummary summary,
       String section, {
-      LibraryEntry? readingEntry,
+      SeriesResume? resume,
       bool asRow = false,
     }) => _HomePoster(
       key: ValueKey('home-$section:${summary.series.id.value}'),
       section: section,
       summary: summary,
-      readingEntry: readingEntry,
+      readingEntry: resume?.entry,
+      nextVolumeLabel: resume?.nextVolumeLabel,
       readingScope: scopes[summary.series.id],
       covers: covers,
       wanted: wantToRead.contains(summary.series.id),
@@ -188,12 +198,15 @@ class LibraryHome extends StatelessWidget {
       onRead: () {
         final reading =
             scopes[summary.series.id] ?? primarySeriesReadingScope(summary);
+        final target = resume ?? resolveSeriesResume(reading);
+        if (target != null) {
+          _openResume(target);
+          return;
+        }
         onRead(
-          readingEntry ??
-              _resumeEntry(reading) ??
-              (reading.publications.isEmpty
-                  ? reading.documents.first
-                  : firstSeriesEntry(reading)),
+          reading.publications.isEmpty
+              ? reading.documents.first
+              : firstSeriesEntry(reading),
         );
       },
       onShowSeries: () => onShowSeries(summary),
@@ -227,12 +240,12 @@ class LibraryHome extends StatelessWidget {
         children: [
           for (final item in displayedReading.skip(feature == null ? 0 : 1))
             if (refreshedShelves)
-              _resumeCard(context, item.series, item.entry)
+              _resumeCard(context, item.series, item.resume)
             else
               poster(
                 item.series,
                 'reading',
-                readingEntry: item.entry,
+                resume: item.resume,
                 asRow: feature != null,
               ),
         ],
@@ -341,15 +354,17 @@ class LibraryHome extends StatelessWidget {
   Widget _resumeCard(
     BuildContext context,
     SeriesSummary summary,
-    LibraryEntry entry,
+    SeriesResume target,
   ) {
+    final entry = target.entry;
+    final nextVolume = target.nextVolumeLabel;
     final id = summary.series.id.value;
     final title = summary.series.title;
-    final progress = entry.document.pageCount > 0
+    final progress = nextVolume == null && entry.document.pageCount > 0
         ? entry.progressFraction
         : null;
     final volume = _shortVolumeName(entry) ?? _currentVolume(entry, title);
-    final resume = opening ? null : () => onRead(entry);
+    final resume = opening ? null : () => _openResume(target);
     final showPagePosition = progressStyle == HomeProgressStyle.bar;
     final touch = CNTheme.usesTouchLayout(context);
     return KeyedSubtree(
@@ -375,12 +390,14 @@ class LibraryHome extends StatelessWidget {
           alignment: Alignment.topCenter,
         ),
         title: title,
-        subtitle: [
-          if (volume.isNotEmpty) volume,
-          progress == null || (touch && showPagePosition)
-              ? _pagePosition(entry)
-              : '${(progress * 100).round()}%',
-        ].join(' · '),
+        subtitle:
+            nextVolume ??
+            [
+              if (volume.isNotEmpty) volume,
+              progress == null || (touch && showPagePosition)
+                  ? _pagePosition(entry)
+                  : '${(progress * 100).round()}%',
+            ].join(' · '),
         progress: touch && !showPagePosition ? null : progress,
         positionTooltip: !touch && showPagePosition && progress != null
             ? _pagePosition(entry)
@@ -432,10 +449,11 @@ class LibraryHome extends StatelessWidget {
 
   Widget _readingFeature(
     BuildContext context,
-    ({SeriesSummary series, LibraryEntry entry}) feature,
+    ({SeriesSummary series, SeriesResume resume}) feature,
   ) {
     final summary = feature.series;
-    final entry = feature.entry;
+    final entry = feature.resume.entry;
+    final nextVolume = feature.resume.nextVolumeLabel;
     return HomeReadingFeature(
       key: ValueKey('home-reading-feature:${summary.series.id.value}'),
       phone: phone,
@@ -448,11 +466,15 @@ class LibraryHome extends StatelessWidget {
         contain: true,
       ),
       title: summary.series.title,
-      volume: _currentVolume(entry, summary.series.title),
-      position: _pagePosition(entry),
-      progress: entry.document.pageCount > 0 ? entry.progressFraction : null,
+      volume: nextVolume == null
+          ? _currentVolume(entry, summary.series.title)
+          : '',
+      position: nextVolume ?? _pagePosition(entry),
+      progress: nextVolume == null && entry.document.pageCount > 0
+          ? entry.progressFraction
+          : null,
       percentageOnly: progressStyle == HomeProgressStyle.percentage,
-      onContinue: opening ? null : () => onRead(entry),
+      onContinue: opening ? null : () => _openResume(feature.resume),
       onDetails: () => onShowSeries(summary),
       onMenu: (point) => _showHomeSeriesMenu(
         context,
@@ -460,11 +482,18 @@ class LibraryHome extends StatelessWidget {
         summary: summary,
         reading: true,
         wanted: wantToRead.contains(summary.series.id),
-        onRead: opening ? null : () => onRead(entry),
+        onRead: opening ? null : () => _openResume(feature.resume),
         onShowSeries: () => onShowSeries(summary),
         onToggleWantToRead: () => onToggleWantToRead(summary),
       ),
     );
+  }
+
+  void _openResume(SeriesResume target) {
+    final open = target.startsAtBeginning
+        ? onReadFromBeginning ?? onRead
+        : onRead;
+    open(target.entry);
   }
 }
 
@@ -494,20 +523,6 @@ class _CompactSections extends StatelessWidget {
       ],
     );
   }
-}
-
-LibraryEntry? _resumeEntry(SeriesSummary summary) {
-  LibraryEntry? selected;
-  // The most recent edition may still be on the last page.
-  for (final entry in summary.documents) {
-    final progress = entry.progress;
-    if (progress == null || !entry.hasResumePosition) continue;
-    if (selected == null ||
-        progress.updatedAt.isAfter(selected.progress!.updatedAt)) {
-      selected = entry;
-    }
-  }
-  return selected;
 }
 
 DateTime _latestAdded(SeriesSummary summary) => summary.documents
@@ -1049,12 +1064,14 @@ class _HomePoster extends StatelessWidget {
     required this.onShowSeries,
     required this.onToggleWantToRead,
     this.readingEntry,
+    this.nextVolumeLabel,
     this.readingScope,
     this.covers,
   });
   final String section;
   final SeriesSummary summary;
   final LibraryEntry? readingEntry;
+  final String? nextVolumeLabel;
   final SeriesSummary? readingScope;
   final CoverCache? covers;
   final bool wanted, opening, compact, cleanShelf;
@@ -1072,7 +1089,9 @@ class _HomePoster extends StatelessWidget {
     final reading = readingEntry != null;
     final primary = reading ? (opening ? null : onRead) : onShowSeries;
     final volume = volumeDisplayName(entry, includeVolumeTitle: true);
-    final position = reading ? _pagePosition(entry) : '';
+    final position = reading && nextVolumeLabel == null
+        ? _pagePosition(entry)
+        : '';
 
     final percentageMode = progressStyle == HomeProgressStyle.percentage;
     final progressEntry =
@@ -1085,7 +1104,9 @@ class _HomePoster extends StatelessWidget {
         ? null
         : _shortVolumeName(progressEntry);
     final percentage =
-        progressEntry == null || progressEntry.document.pageCount <= 0
+        nextVolumeLabel != null ||
+            progressEntry == null ||
+            progressEntry.document.pageCount <= 0
         ? null
         : '${(progressEntry.progressFraction * 100).round()}%';
     final compactPosition = percentage ?? (reading ? position : null);
@@ -1100,10 +1121,14 @@ class _HomePoster extends StatelessWidget {
 
     String? captionVolume(String? value) =>
         !showComicTitle && value == title ? null : value;
-    final subtitle = reading
-        ? captionVolume(volume)
-        : seriesCollectionCountLabel(summary, volumeCountMode);
-    final caption = [?captionVolume(shortProgressVolume), ?compactPosition];
+    final subtitle =
+        nextVolumeLabel ??
+        (reading
+            ? captionVolume(volume)
+            : seriesCollectionCountLabel(summary, volumeCountMode));
+    final caption = nextVolumeLabel == null
+        ? [?captionVolume(shortProgressVolume), ?compactPosition]
+        : [nextVolumeLabel!];
     final shelfProgress =
         !cleanShelf ||
             (percentageMode && CNTheme.usesTouchLayout(context)) ||
@@ -1151,16 +1176,26 @@ class _HomePoster extends StatelessWidget {
               ? _CompactHomeRow(
                   artwork: artwork,
                   title: title,
-                  subtitle: reading
-                      ? _currentVolume(entry, title)
-                      : seriesCollectionCountLabel(summary, volumeCountMode),
-                  position: percentageMode
+                  subtitle:
+                      nextVolumeLabel ??
+                      (reading
+                          ? _currentVolume(entry, title)
+                          : seriesCollectionCountLabel(
+                              summary,
+                              volumeCountMode,
+                            )),
+                  position: nextVolumeLabel != null
+                      ? null
+                      : percentageMode
                       ? compactPosition
                       : reading
                       ? position
                       : null,
                   progress:
-                      !percentageMode && reading && entry.document.pageCount > 0
+                      nextVolumeLabel == null &&
+                          !percentageMode &&
+                          reading &&
+                          entry.document.pageCount > 0
                       ? entry.progressFraction
                       : null,
                 )

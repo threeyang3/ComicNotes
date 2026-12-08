@@ -187,14 +187,14 @@ class _SettingsPageState extends State<SettingsPage>
     super.dispose();
   }
 
-  void _change(String key, Object? value) {
+  Future<void> _change(String key, Object? value) async {
     try {
-      settings.change(key, value);
-      setState(() => _error = null);
+      await settings.change(key, value);
+      if (mounted) setState(() => _error = null);
     } on FormatException catch (error) {
-      setState(() => _error = error.message);
+      if (mounted) setState(() => _error = error.message);
     } catch (_) {
-      setState(() => _error = '设置未能保存。请检查本机存储权限后重试。');
+      if (mounted) setState(() => _error = '设置未能保存。请检查本机存储权限后重试。');
     }
   }
 

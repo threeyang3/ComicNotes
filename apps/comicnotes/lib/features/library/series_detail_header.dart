@@ -29,6 +29,10 @@ class SeriesDetailHeader extends StatelessWidget {
     required this.summary,
     this.onContinue,
     this.onStart,
+    this.readingTarget,
+    this.readingActionLabel,
+    this.readingPositionLabel,
+    this.additionalAction,
     this.fileAvailability = libraryFileAvailability,
     this.discovery,
     this.onContextMenu,
@@ -57,6 +61,9 @@ class SeriesDetailHeader extends StatelessWidget {
   final SeriesSummary summary;
   final VoidCallback? onContinue;
   final VoidCallback? onStart;
+  final LibraryEntry? readingTarget;
+  final String? readingActionLabel, readingPositionLabel;
+  final Widget? additionalAction;
   final LibraryFileAvailability Function(LibraryEntry) fileAvailability;
   final ComicDiscovery? discovery;
   final ValueChanged<Offset>? onContextMenu;
@@ -136,6 +143,7 @@ class SeriesDetailHeader extends StatelessWidget {
     final originalTitle = series.originalTitle?.trim() ?? '';
     final reading = onContinue ?? onStart;
     final current =
+        readingTarget ??
         summary.lastRead ??
         (summary.publications.isEmpty ? null : firstSeriesEntry(summary));
     final unavailable =
@@ -176,9 +184,8 @@ class SeriesDetailHeader extends StatelessWidget {
                 onPressed: reading,
                 label: unavailable
                     ? '暂不可读'
-                    : onContinue == null
-                    ? '开始阅读'
-                    : '继续阅读',
+                    : readingActionLabel ??
+                          (onContinue == null ? '开始阅读' : '继续阅读'),
                 unavailable: unavailable,
               );
         final secondaryActions = [
@@ -194,8 +201,8 @@ class SeriesDetailHeader extends StatelessWidget {
                 ? MouseCursor.defer
                 : SystemMouseCursors.click,
             child: Text(
-              position,
-              semanticsLabel: positionSemantics,
+              readingPositionLabel ?? position,
+              semanticsLabel: readingPositionLabel ?? positionSemantics,
               style: style,
             ),
           ),
@@ -221,6 +228,10 @@ class SeriesDetailHeader extends StatelessWidget {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: actionButtons,
               ),
+            if (additionalAction case final action?) ...[
+              const SizedBox(height: CNSpace.xs),
+              action,
+            ],
             if (readingAction != null || readingContext != null) ...[
               const SizedBox(height: CNSpace.xs),
               Wrap(

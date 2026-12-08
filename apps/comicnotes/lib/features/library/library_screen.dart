@@ -11,6 +11,7 @@ import '../folders/folder_settings_editor.dart';
 import '../remarks/library_remark_card.dart';
 import '../settings/file_associations.dart';
 import 'local_comic_import.dart';
+import 'local_import_directory.dart';
 import 'ipad_computer_import_dialog.dart';
 import '../documents/document_capabilities.dart';
 import 'local_import_dialog.dart';
@@ -58,6 +59,8 @@ import 'series_chapter_loader.dart';
 import 'series_chapter_panel.dart';
 import 'series_volume_editions.dart';
 import 'series_cover.dart';
+import 'series_reading_editions.dart';
+import 'series_resume_resolver.dart';
 import 'series_cover_picker.dart';
 import 'series_background_picker.dart';
 import 'series_background_selection.dart';
@@ -113,6 +116,7 @@ import '../privacy/privacy_space_dialogs.dart';
 import '../sources/remote_preparation_controller.dart';
 import '../sources/source_errors.dart';
 import 'series_editor.dart';
+import 'series_batch_operations.dart';
 import 'package:flutter/services.dart';
 import 'import_title.dart';
 import 'book_metadata.dart';
@@ -324,6 +328,16 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 ),
               ),
       );
+  late final _localImportDirectory = LocalImportDirectoryStore(
+    _appPreferences.file == null
+        ? null
+        : File(
+            p.join(
+              _appPreferences.file!.parent.path,
+              'local-import-directory.json',
+            ),
+          ),
+  );
   late final _lightNovels =
       widget.lightNovelStore ??
       LightNovelStore(
@@ -545,7 +559,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ? null
             : () => showBackupPanel(
                 context,
-                LibraryBackup(p.dirname(widget.documentsDirectory!)),
+                LibraryBackup(
+                  p.dirname(widget.documentsDirectory!),
+                  beforeCreate: _readerPreferences.flush,
+                ),
                 _downloadBusy,
                 privacy: widget.privacy,
                 parentSettings: true,
@@ -909,7 +926,34 @@ class _LibraryScreenState extends State<LibraryScreen> {
         _fileAvailability(entry) != LibraryFileAvailability.readable) {
       return;
     }
-    await _openEntry(entry, restoreAtStartup: true);
+    final seriesId = entry.series.id;
+    final summary = _catalog.seriesSummaries
+        .where((item) => item.series.id == seriesId)
+        .firstOrNull;
+    final media = switch (PublicationSection.forType(entry.publication.type)) {
+      PublicationSection.artbook => '画集',
+      _ when _lightNovels.isLightNovelSeries(entry.series.id) => '轻小说',
+      _ => null,
+    };
+    final selected = summary == null
+        ? null
+        : _readingScopeFor(summary, media: media);
+    final reading = selected ?? summary;
+    final resume = reading == null
+        ? null
+        : resolveSeriesResume(reading, saved: selected == null ? entry : null);
+    if (resume != null && !resume.canContinue) return;
+    final target =
+        resume?.entry ??
+        (selected?.publications.isNotEmpty == true
+            ? firstSeriesEntry(selected!)
+            : entry);
+    if (_fileAvailability(target) != LibraryFileAvailability.readable) return;
+    await _openEntry(
+      target,
+      targetPageIndex: resume?.startsAtBeginning == true ? 0 : null,
+      restoreAtStartup: true,
+    );
   }
 
   void _cancelStartupRestore() {
@@ -1751,6 +1795,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final importTooltip = artbookShelf ? '导入画集' : '导入漫画';
     Future<void> importFiles() => _importCbz(publicationType: importType);
     Future<void> importFolder() => _importFolder(publicationType: importType);
+    final rescanLocalFolder =
+        _desktopLocalImports && _localImportDirectory.last != null
+        ? _rescanLocalFolder
+        : null;
     Future<void> addPublication() =>
         _addPublication(publicationType: importType);
     late final selectedShelf = _filter.startsWith('shelf:')
@@ -1925,6 +1973,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             importTooltip: importTooltip,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
+            onRescanLocalFolder: rescanLocalFolder,
             onAdd: widget.androidPhone ? addPublication : null,
             onSources: openSources,
             onOnlineCatalogs: openOnlineCatalogs,
@@ -1938,6 +1987,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             importTooltip: importTooltip,
             onOpenLocal: _pickLocalToOpen,
             onImportFolder: importFolder,
+            onRescanLocalFolder: rescanLocalFolder,
             onReceiveFromComputer:
                 Theme.of(context).platform == TargetPlatform.iOS &&
                     widget.documentsDirectory != null
@@ -2298,6 +2348,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           },
         ),
         onRead: _openEntry,
+        onReadFromBeginning: _openFromBeginning,
         onToggleWantToRead: (summary) => _toggleWantToRead(summary.series.id),
         showHeading: touch,
         desktopLayout: desktopLayout,
@@ -2401,6 +2452,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   importTooltip: importTooltip,
                   onOpenLocal: _pickLocalToOpen,
                   onImportFolder: importFolder,
+                  onRescanLocalFolder: rescanLocalFolder,
                   onAdd: addPublication,
                   onSources: openSources,
                   onOnlineCatalogs: openOnlineCatalogs,
@@ -2524,6 +2576,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                                 context,
                                 LibraryBackup(
                                   p.dirname(widget.documentsDirectory!),
+                                  beforeCreate: _readerPreferences.flush,
                                 ),
                                 _downloadBusy,
                                 privacy: widget.privacy,
@@ -2593,6 +2646,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           onOpenNote: _openSearchNote,
                         ),
                         onRead: _openEntry,
+                        onReadFromBeginning: _openFromBeginning,
                         onShowSeries: _showSeries,
                         onToggleWantToRead: (summary) =>
                             _toggleWantToRead(summary.series.id),
@@ -3428,11 +3482,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final removal = _localRemoval;
     if (removal == null) return;
     final imports = removal.importedReplicas(entry.document.id);
-    final hasReference = imports.any(
-      (replica) => IPadOriginalFiles.isReference(replica.location),
-    );
+    final hasReference = imports.any(isReferencedLocalReplica);
     final hasCopy = imports.any(
-      (replica) => !IPadOriginalFiles.isReference(replica.location),
+      (replica) => !isReferencedLocalReplica(replica),
     );
     final confirmed = await cnConfirm(
       context,
@@ -3505,30 +3557,63 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   final _readingScopes =
-      Expando<({SeriesEditionFilter choice, SeriesSummary reading})>();
+      Expando<
+        ({
+          SeriesEditionFilter? choice,
+          String? preferred,
+          SeriesSummary reading,
+        })
+      >();
 
-  SeriesSummary? _selectedReadingScope(SeriesSummary summary) {
-    final scope = (
-      seriesId: summary.series.id.value,
-      media: switch (_filter) {
-        '画集' || '轻小说' => _filter,
-        _ => null,
-      },
-    );
-    final choice = _appPreferences.value.readingEditionFor(scope);
-    if (choice == null) return null;
+  SeriesSummary? _selectedReadingScope(SeriesSummary summary) =>
+      _readingScopeFor(
+        summary,
+        media: switch (_filter) {
+          '画集' || '轻小说' => _filter,
+          _ => null,
+        },
+      );
+
+  SeriesSummary? _readingScopeFor(SeriesSummary summary, {String? media}) {
+    final scope = (seriesId: summary.series.id.value, media: media);
+    final prefs = _appPreferences.value;
+    final choice = prefs.readingEditionFor(scope);
+    final preferred = prefs.seriesReadingEditions[scope.seriesId];
+    final cinematic = prefs.seriesDetailStyle == SeriesDetailStyle.cinematic;
+    if (choice == null && preferred == null && !cinematic) return null;
     final cached = _readingScopes[summary];
-    if (cached != null && cached.choice == choice) return cached.reading;
-    final reading = resourceReadingScope(summary, choice);
-    _readingScopes[summary] = (choice: choice, reading: reading);
+    if (cached != null &&
+        cached.choice == choice &&
+        cached.preferred == preferred) {
+      return cached.reading;
+    }
+    final reading = choice == null
+        ? selectSeriesReadingEdition(
+            seriesReadingEditions(primarySeriesReadingScope(summary).documents),
+            preferredKey: preferred,
+          )?.summary
+        : resourceReadingScope(summary, choice);
+    if (reading == null) return null;
+    _readingScopes[summary] = (
+      choice: choice,
+      preferred: preferred,
+      reading: reading,
+    );
     return reading;
   }
 
   Future<void> _openSeriesReading(SeriesSummary summary) {
     final reading =
         _selectedReadingScope(summary) ?? primarySeriesReadingScope(summary);
-    return _openEntry(reading.lastRead ?? firstSeriesEntry(reading));
+    final resume = resolveSeriesResume(reading);
+    if (resume == null) return _openEntry(firstSeriesEntry(reading));
+    return resume.startsAtBeginning
+        ? _openFromBeginning(resume.entry)
+        : _openEntry(resume.entry);
   }
+
+  Future<void> _openFromBeginning(LibraryEntry entry) =>
+      _openEntry(entry, targetPageIndex: 0);
 
   Future<void> _editBookShelves(LibraryEntry entry) async {
     if (_catalog.shelves.isEmpty) {
@@ -4055,9 +4140,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     readingFilter,
                     catalog: editionCatalog,
                   );
-            final resume = linkedReading == null
-                ? primaryReading.lastRead
-                : primarySeriesReadingScope(linkedReading).lastRead;
             final filteredPublications = volumeSummary.documents
                 .map((entry) => entry.publication.id)
                 .toSet();
@@ -4133,6 +4215,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     _appPreferences.value.seriesDescriptionPosition,
                 readingStyle: _appPreferences.value.volumeReadingStyle,
                 onOpen: open,
+                onOpenFromBeginning: (entry) => open(entry, pageIndex: 0),
                 onRemoveFromPrivacySpace: removeFromPrivacySpace,
                 onLock: widget.privacy!.lock,
               );
@@ -4145,6 +4228,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               if (!canPresent()) return;
               final preparations = widget.preparations;
               final cancellable = preparations?.openRawCancellable;
+              final editorial = EditorialAccessScope.maybeOf(context);
               final selected = await showSeriesChapters(
                 context,
                 summary:
@@ -4152,6 +4236,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     (editionFilter.isExact ? volumeSummary : currentSummary),
                 initialEditionScope: readingScope ?? volumeSummary,
                 initialVolume: entry,
+                onAddDirectory: editorial?.supported == true
+                    ? (dialog, entry) =>
+                          editorial!.edit(dialog, entry.document.id)
+                    : null,
+                onBatchChapters: editorial?.supported == true
+                    ? editorial!.openBatchChapters
+                    : null,
                 loader: SeriesChapterLoader(
                   catalog: catalog,
                   opener: widget.chapterOpener?.call(),
@@ -4168,6 +4259,60 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ModalRoute.of(context)?.isCurrent == true) {
                 await open(selected.entry, pageIndex: selected.pageIndex);
               }
+            }
+
+            final batchOperations = catalog is LibrarySeriesBatchOperations
+                ? catalog as LibrarySeriesBatchOperations
+                : null;
+            bool markVolumes(List<LibraryEntry> entries, bool isRead) {
+              if (!canPresent() || !identical(_catalog, catalog)) return false;
+              try {
+                final ids = entries.map((entry) => entry.document.id);
+                if (batchOperations != null) {
+                  batchOperations.setSeriesDocumentsRead(seriesId, ids, isRead);
+                } else {
+                  for (final id in ids) {
+                    catalog.setDocumentRead(id, isRead);
+                  }
+                }
+              } catch (_) {
+                cnShowNotice(
+                  context,
+                  const CNNotice(
+                    title: '阅读状态未能全部保存，请重试。',
+                    kind: CNNoticeKind.error,
+                  ),
+                  replaceCurrent: true,
+                );
+                return false;
+              }
+              if (context.mounted) refresh(() {});
+              return true;
+            }
+
+            Future<bool> moveVolumes(
+              List<LibraryEntry> entries, {
+              bool merge = false,
+            }) async {
+              if (batchOperations == null) return false;
+              final moved = await transferSeriesVolumes(
+                context,
+                catalog: catalog,
+                operations: batchOperations,
+                source: fullSummary.series,
+                selected: entries,
+                isSeriesVisible: (id) =>
+                    identical(_catalog, catalog) && _publicSeries(id),
+                merge: merge,
+              );
+              if (!moved || !context.mounted) return moved;
+              if (snapshot.read().summary.documents.isEmpty &&
+                  ModalRoute.of(context)?.isCurrent == true) {
+                Navigator.of(context).pop();
+              } else {
+                refresh(() {});
+              }
+              return true;
             }
 
             return SeriesDetailScreen(
@@ -4434,35 +4579,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
               onToggleRead: (entry) {
                 if (_toggleVolumeRead(context, entry)) refresh(() {});
               },
-              onMarkVolumesRead: (entries) {
-                final catalog = _catalog;
-                void markRead() {
-                  for (final entry in entries) {
-                    catalog.setDocumentRead(entry.document.id, true);
-                  }
-                }
-
-                try {
-                  if (catalog is SqliteLibraryCatalog) {
-                    catalog.commitOrganizationChanges(markRead);
-                  } else {
-                    markRead();
-                  }
-                } catch (_) {
-                  cnShowNotice(
-                    context,
-                    const CNNotice(
-                      title: '阅读状态未能全部保存，请重试。',
-                      kind: CNNoticeKind.error,
-                    ),
-                    replaceCurrent: true,
-                  );
-                  if (context.mounted) refresh(() {});
-                  return false;
-                }
-                if (context.mounted) refresh(() {});
-                return true;
-              },
+              onMarkVolumesRead: (entries) => markVolumes(entries, true),
+              onMarkVolumesUnread: batchOperations == null
+                  ? null
+                  : (entries) => markVolumes(entries, false),
               onEdition: (entry) async {
                 if (await editDocumentEdition(context, _catalog, entry) &&
                     context.mounted) {
@@ -4509,6 +4629,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         Navigator.of(context).pop();
                       }
                     },
+              onMoveVolumes: privateWorkspace || batchOperations == null
+                  ? null
+                  : moveVolumes,
+              onMergeSeries:
+                  privateWorkspace ||
+                      batchOperations == null ||
+                      fullSummary.documents.isEmpty
+                  ? null
+                  : () => moveVolumes(fullSummary.documents, merge: true),
               covers: _covers,
               coverRefresh: coverRefresh,
               repairingCovers: repairingCovers,
@@ -4595,6 +4724,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   !storage.availableLocal.contains(entry.document.id),
               canRemoveVolume: (entry) =>
                   storage.downloaded.contains(entry.document.id),
+              canDeleteLocalVolume: (entry) =>
+                  storage.imported.contains(entry.document.id),
               onQueueVolumes: widget.downloadQueue == null
                   ? null
                   : (entries) => _queueSelectedVolumes(
@@ -4609,8 +4740,26 @@ class _LibraryScreenState extends State<LibraryScreen> {
                       widget.offline!,
                       entries,
                     ),
+              onDeleteLocalVolumes: switch (_localRemoval) {
+                final removal? => (entries) async {
+                  try {
+                    return await removeSeriesLocalImports(
+                      context,
+                      removal: removal,
+                      catalog: catalog,
+                      seriesId: seriesId,
+                      selected: entries,
+                      canRemove: () =>
+                          canPresent() && identical(_catalog, catalog),
+                    );
+                  } finally {
+                    _refreshStorage();
+                  }
+                },
+                null => null,
+              },
               onOpen: open,
-              onContinue: resume == null ? null : () => open(resume),
+              onOpenFromBeginning: (entry) => open(entry, pageIndex: 0),
               shelves: shelves,
               seriesShelves: seriesShelves,
               onToggleShelf: (shelfId) {
@@ -4912,6 +5061,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? _localFiles.androidDocumentIdentity
           : null,
       listDirectory: _localFiles.listDirectory,
+      allowPathReference: !temporarySources && _windowsPathReference,
       onMetadata: _bookMetadata.remember,
       temporarySources: temporarySources,
       freshDownload: freshDownload,
@@ -4952,10 +5102,19 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
+  bool get _desktopLocalImports => switch (Theme.of(context).platform) {
+    TargetPlatform.macOS || TargetPlatform.windows => true,
+    _ => false,
+  };
+
+  bool get _windowsPathReference =>
+      Theme.of(context).platform == TargetPlatform.windows;
+
   String? _referenceLease(LocalFileSelection selection) =>
-      Theme.of(context).platform == TargetPlatform.iOS && selection.canReference
-      ? selection.lease
-      : null;
+      switch ((Theme.of(context).platform, selection.canReference)) {
+        (TargetPlatform.iOS || TargetPlatform.macOS, true) => selection.lease,
+        _ => null,
+      };
 
   Future<LibraryEntry?> _readableLocalImport(String path) async {
     if (widget.documentsDirectory == null) return null;
@@ -4977,9 +5136,50 @@ class _LibraryScreenState extends State<LibraryScreen> {
         folder: selection.paths.single,
         referenceLease: _referenceLease(selection),
         publicationType: publicationType,
+        folderSelection: selection,
       );
     } catch (_) {
       if (mounted) _showMessage('无法打开本地文件夹，请重新选择并检查访问权限。');
+    } finally {
+      if (selection != null) await _localFiles.release(selection);
+      _importingLocal = false;
+    }
+  }
+
+  Future<void> _rescanLocalFolder() async {
+    final previous = _localImportDirectory.last;
+    if (_importingLocal || previous == null) return;
+    _cancelStartupRestore();
+    _importingLocal = true;
+    LocalFileSelection? selection;
+    try {
+      final bookmark = previous.bookmark;
+      selection = bookmark == null
+          ? LocalFileSelection([previous.path])
+          : await _localFiles.reopenImportFolder(bookmark);
+      if (!mounted) return;
+      final path = selection?.paths.singleOrNull;
+      if (path == null || !await Directory(path).exists()) {
+        _showMessage('上次导入的文件夹无法访问，请重新选择目录并检查权限。');
+        return;
+      }
+      if (normalizedLocalComicPath(path) != previous.path) {
+        _showMessage('上次导入的文件夹位置已变化，请重新选择目录后再扫描。');
+        return;
+      }
+      if (mounted) {
+        await _importBatch(
+          folder: path,
+          folderSelection: selection,
+          referenceLease: _referenceLease(selection!),
+          publicationType: previous.publicationType,
+          initialMode: previous.mode,
+          initialRecursive: previous.recursive,
+          rescan: true,
+        );
+      }
+    } catch (_) {
+      if (mounted) _showMessage('上次导入的文件夹无法访问，请重新选择目录并检查权限。');
     } finally {
       if (selection != null) await _localFiles.release(selection);
       _importingLocal = false;
@@ -4990,21 +5190,32 @@ class _LibraryScreenState extends State<LibraryScreen> {
     String? folder,
     List<String> files = const [],
     String? referenceLease,
+    LocalFileSelection? folderSelection,
     bool temporarySources = false,
     PublicationType? publicationType,
     ValueChanged<LibraryEntry>? onImported,
+    LocalImportMode initialMode = LocalImportMode.copy,
+    bool initialRecursive = true,
+    bool rescan = false,
   }) async {
     if (widget.documentsDirectory == null) {
       _showMessage('当前预览未配置漫画存储位置');
       return;
     }
     final importer = _localImporter(temporarySources: temporarySources);
+    ({LocalImportMode mode, bool recursive})? importedFolder;
     await showLocalImportDialog(
       context,
       importer: importer,
       folder: folder,
       files: files,
       referenceLease: referenceLease,
+      initialMode: initialMode,
+      initialRecursive: initialRecursive,
+      rescan: rescan,
+      onFolderImported: (mode, recursive) {
+        importedFolder = (mode: mode, recursive: recursive);
+      },
       initialPublicationType: publicationType,
       onImported: onImported == null
           ? null
@@ -5016,6 +5227,27 @@ class _LibraryScreenState extends State<LibraryScreen> {
       onFolderSettings: temporarySources ? null : _folderSettings,
     );
     _rememberImportedFolders(importer);
+    final options = importedFolder;
+    if (mounted && _desktopLocalImports && folder != null && options != null) {
+      try {
+        final bookmark =
+            Theme.of(context).platform == TargetPlatform.macOS &&
+                folderSelection != null
+            ? await _localFiles.bookmarkImportFolder(folderSelection)
+            : null;
+        await _localImportDirectory.remember(
+          LocalImportDirectory(
+            path: normalizedLocalComicPath(folder),
+            mode: options.mode,
+            recursive: options.recursive,
+            publicationType: publicationType,
+            bookmark: bookmark,
+          ),
+        );
+      } catch (_) {
+        if (mounted) _showMessage('漫画已导入，未能保存此文件夹的重扫权限。');
+      }
+    }
     if (mounted) _refreshStorage();
   }
 
@@ -5083,6 +5315,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             folder: folder,
             files: files,
             referenceLease: referenceLease,
+            folderSelection: folder != null ? selection : null,
           );
         }
         return null;
@@ -5113,11 +5346,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         await Future.any([shown.future, closed]);
         return (closed: closed);
       }
-      final existing = referenceLease == null
-          ? null
-          : await _readableLocalImport(path);
+      final canReference = referenceLease != null || _windowsPathReference;
+      final existing = canReference ? await _readableLocalImport(path) : null;
       if (!mounted) return null;
-      if (referenceLease != null && existing == null) {
+      if (canReference && existing == null) {
         final chosen = await chooseLocalImportMode(
           context,
           filename: p.basename(path),
@@ -5125,7 +5357,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (chosen == null || !mounted) return null;
         mode = chosen;
       } else if (existing?.replica case final replica?
-          when IPadOriginalFiles.isReference(replica.location)) {
+          when isReferencedLocalReplica(replica)) {
         mode = LocalImportMode.reference;
       }
       final result = await _importSingle(
@@ -5204,9 +5436,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
           ? null
           : _catalog.browseDocument(reattachTo)?.replica;
       final wasReference =
-          previousReplica != null &&
-          IPadOriginalFiles.isReference(previousReplica.location);
-      if (referenceLease != null) {
+          previousReplica != null && isReferencedLocalReplica(previousReplica);
+      if (referenceLease != null || _windowsPathReference) {
         final chosen = await chooseLocalImportMode(
           context,
           filename: p.basename(path),
@@ -5217,7 +5448,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (chosen == null || !mounted) return;
         mode = chosen;
       } else if (wasReference &&
-          Theme.of(context).platform == TargetPlatform.iOS) {
+          (Theme.of(context).platform == TargetPlatform.iOS ||
+              Theme.of(context).platform == TargetPlatform.macOS)) {
         final copy = await cnConfirm(
           context,
           title: '复制到漫笺？',
@@ -5714,6 +5946,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
       contentSearch: widget.contentSearch,
       preferences: _readerPreferences,
       appPreferences: _appPreferences,
+      editorialSuggestionsForSeries: (seriesId) => editorialSourceSuggestions(
+        widget.sources?.discovery?.store.metadata(seriesId.value),
+      ),
       readingStatistics: _readingStatistics,
       catalog: _catalog,
       annotationStore: widget.annotationStore,
@@ -6272,7 +6507,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
         if (widget.documentsDirectory case final directory?) {
           await showBackupPanel(
             context,
-            LibraryBackup(p.dirname(directory)),
+            LibraryBackup(
+              p.dirname(directory),
+              beforeCreate: _readerPreferences.flush,
+            ),
             _downloadBusy,
             privacy: widget.privacy,
           );

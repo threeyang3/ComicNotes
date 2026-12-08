@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:comicnotes/features/editorial/editorial_dialog.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -50,12 +52,21 @@ void main() {
         ),
       );
       var opens = 0;
+      const bangumi = MetadataSuggestion(
+        EditorialField.originalTitle,
+        '作品の原題',
+        '已关联 Bangumi 资料',
+      );
       final launcher = ReaderLauncher(
         catalog: catalog,
         annotationStore: MemoryAnnotationStore(),
         openDocument: (_) async {
           opens++;
           return document;
+        },
+        editorialSuggestionsForSeries: (id) {
+          expect(id, const SeriesId('series'));
+          return const [bangumi];
         },
       );
       await tester.pumpWidget(
@@ -105,6 +116,17 @@ void main() {
       expect(current().single.title, '文件新目录');
       expect(opens, 1);
       expect(document.closes, 0);
+      await tester.tap(find.byTooltip('导航'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('章节与资料…'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<EditorialDialog>(find.byType(EditorialDialog))
+            .session
+            .suggestions,
+        [bangumi],
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       expect(document.closes, 1);
     },

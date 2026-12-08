@@ -37,6 +37,7 @@ class MediaLibraryScreen extends StatefulWidget {
     this.combineSearchAndStatus = false,
     this.showWantedCategory = true,
     this.onRead,
+    this.onReadFromBeginning,
     this.selectedReadingScope,
     this.singleBooks = false,
     this.bookEditionLabels = const {},
@@ -68,6 +69,7 @@ class MediaLibraryScreen extends StatefulWidget {
   final bool showWantedCategory;
   final ValueChanged<SeriesSummary> onShowSeries;
   final ValueChanged<LibraryEntry>? onRead;
+  final ValueChanged<LibraryEntry>? onReadFromBeginning;
   final SeriesSummary? Function(SeriesSummary)? selectedReadingScope;
   final bool singleBooks;
   final Map<DocumentId, String> bookEditionLabels;
@@ -177,6 +179,10 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             (oldWidget.selectedReadingScope != widget.selectedReadingScope ||
                 oldWidget.preferences.seriesResourceEditions !=
                     widget.preferences.seriesResourceEditions ||
+                oldWidget.preferences.seriesReadingEditions !=
+                    widget.preferences.seriesReadingEditions ||
+                oldWidget.preferences.seriesDetailStyle !=
+                    widget.preferences.seriesDetailStyle ||
                 oldWidget.preferences.readingEditionsWhileFiltering !=
                     widget.preferences.readingEditionsWhileFiltering)) ||
         !mapEquals(oldWidget.bookEditionLabels, widget.bookEditionLabels) ||
@@ -600,7 +606,10 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       if (_shows(MediaLibraryCardField.year)) '${item.year ?? '年份未标注'}',
     ];
     final canRead = !widget.opening && widget.onRead != null;
-    final resume = item.readingEntry.hasResumePosition;
+    final target = item.resume;
+    final readLabel =
+        target?.actionLabel ??
+        (item.readingEntry.hasResumePosition ? '继续阅读' : '打开阅读');
     final progress = item.progress;
     final readButtonSize = Size.square(_readingButtonSize(context));
     final progressLabel = item.completed
@@ -612,7 +621,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
               ? '阅读中 · 页数未知'
               : '阅读中 ${(progress * 100).round()}%'
         : '未读';
-    void read() => widget.onRead?.call(item.readingEntry);
+    void read() {
+      final open = target?.startsAtBeginning == true
+          ? widget.onReadFromBeginning ?? widget.onRead
+          : widget.onRead;
+      open?.call(item.readingEntry);
+    }
+
     Future<void> showMenu(Offset point) async {
       final showBookMenu = widget.onShowBookMenu;
       if (book != null && showBookMenu != null) {
@@ -622,7 +637,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       final command =
           await showLibraryContextMenu<LibraryMenuCommand>(context, point, [
             LibraryMenuCommand(
-              resume ? '继续阅读' : '打开阅读',
+              readLabel,
               CupertinoIcons.book,
               canRead ? read : null,
             ).item(context),
@@ -757,7 +772,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                   if (widget.onRead != null)
                     IconButton(
                       key: ValueKey('media-read-$itemId'),
-                      tooltip: resume ? '继续阅读' : '打开阅读',
+                      tooltip: readLabel,
                       onPressed: canRead ? read : null,
                       style: usesDesktopLibraryChrome(context)
                           ? macLibraryIconStyle(context, size: readButtonSize)

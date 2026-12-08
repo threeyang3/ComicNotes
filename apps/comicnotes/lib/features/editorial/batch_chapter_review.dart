@@ -10,6 +10,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import '../library/volume_display_name.dart';
+import 'batch_chapter_scan.dart';
 import 'chapter_alignment.dart';
 import 'editorial_entry.dart';
 import 'editorial_session.dart';
@@ -37,11 +38,17 @@ class BatchChapterReviewDialog extends StatefulWidget {
 }
 
 class _ReviewRow {
-  _ReviewRow(this.title, {this.printed, this.suggested, this.evidence});
+  _ReviewRow(
+    this.title, {
+    this.printed,
+    this.suggested,
+    this.evidence,
+    this.source,
+  });
 
   String title;
   final int? printed, suggested;
-  final String? evidence;
+  final String? evidence, source;
   int? approved;
   bool ignored = false;
 }
@@ -59,12 +66,23 @@ class _ReviewVolume {
   _ReviewBase? base;
   int? toc;
   final rows = <_ReviewRow>[];
-  String? error, output;
-  bool saved = false, usesNativeToc = false;
+  String? error, output, nativeDirectory;
+  bool saved = false;
   int get approved =>
       rows.where((r) => r.approved != null && !r.ignored).length;
   int get pending => rows.where((r) => r.approved == null && !r.ignored).length;
   bool get ready => approved > 0 && pending == 0;
+  bool get allowsSharedStarts =>
+      entry.document.format == DocumentFormat.epub ||
+      (entry.document.format == DocumentFormat.pdf && nativeDirectory != null);
+  bool get canConfirmAll {
+    final retained = rows.where((row) => !row.ignored).toList();
+    final pages = retained.map((row) => row.approved ?? row.suggested).toList();
+    return pending > 0 &&
+        !pages.contains(null) &&
+        (allowsSharedStarts || pages.toSet().length == pages.length);
+  }
+
   String get status => output != null
       ? '已导出'
       : saved
@@ -201,8 +219,11 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     }
   }
 
-  bool _canScan(_ReviewVolume volume) =>
-      _language != null || volume.entry.document.format == DocumentFormat.epub;
+  bool _canScan(_ReviewVolume volume) => const {
+    DocumentFormat.cbz,
+    DocumentFormat.pdf,
+    DocumentFormat.epub,
+  }.contains(volume.entry.document.format);
 
   Future<void> _scan(
     _ReviewVolume volume, {
@@ -210,50 +231,25 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     bool preferNative = true,
   }) async {
     await _withSession(volume, (session) async {
-      final embedded = preferNative && toc == null
-          ? await session.readEmbeddedEpubChapters()
-          : const <ComicChapter>[];
-      if (embedded.isNotEmpty) {
-        volume
-          ..base = _baseOf(session)
-          ..toc = null
-          ..usesNativeToc = true
-          ..saved = false
-          ..output = null;
-        volume.rows
-          ..clear()
-          ..addAll([
-            for (final chapter in embedded)
-              _ReviewRow(
-                chapter.title,
-                suggested: chapter.pageIndex,
-                evidence: 'EPUB 原生目录',
-              ),
-          ]);
-        return;
-      }
-      final language = _language;
-      if (language == null) {
-        throw StateError('没有可用的 EPUB 原生目录。可以手动添加章节。');
-      }
-      final result = await scanChapterToc(
-        document: session.document,
-        native: widget.native,
-        language: language,
-        tocIndex: toc,
+      final result = await scanBatchChapterDirectory(
+        session,
+        ocrLanguage: _language,
+        toc: toc,
+        tryFileDirectory: preferNative,
       );
       volume.base = _baseOf(session);
-      volume.toc = result.pageIndex ?? toc;
-      volume.usesNativeToc = false;
+      volume.toc = result.toc;
+      volume.nativeDirectory = result.nativeDirectory;
       volume.rows
         ..clear()
         ..addAll([
-          for (final row in result.chapters)
+          for (final row in result.rows)
             _ReviewRow(
-              row.toc.title,
-              printed: row.toc.printedPage,
-              suggested: row.pageIndex,
+              row.title,
+              printed: row.printed,
+              suggested: row.suggested,
               evidence: row.evidence,
+              source: row.source,
             ),
         ]);
       volume.saved = false;
@@ -357,9 +353,10 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
             row.approved!,
             printedPage: row.printed,
             evidence: row.approved == row.suggested ? row.evidence : null,
+            source: row.approved == row.suggested ? row.source : null,
           ),
     ];
-    if (volume.entry.document.format != DocumentFormat.epub &&
+    if (!volume.allowsSharedStarts &&
         approved.map((row) => row.pageIndex).toSet().length !=
             approved.length) {
       throw StateError('有多个章节指向同一文件页，请先核对起始页。');
@@ -430,12 +427,20 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
     );
   }
 
-  void _confirmSuggestions(_ReviewVolume volume) => setState(() {
+  void _confirmSuggestions(_ReviewVolume volume) {
     for (final row in volume.rows) {
       if (!row.ignored && row.approved == null) row.approved = row.suggested;
     }
     volume.saved = false;
     volume.output = null;
+  }
+
+  void _confirmAllAligned() => setState(() {
+    final aligned = _volumes.where((volume) => volume.canConfirmAll).toList();
+    for (final volume in aligned) {
+      _confirmSuggestions(volume);
+    }
+    _message = '已确认 ${aligned.length} 卷的全部对齐项';
   });
 
   @override
@@ -506,6 +511,12 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                     icon: const Icon(CupertinoIcons.search, size: 16),
                     label: const Text('扫描未审核卷'),
                   ),
+                  TextButton(
+                    onPressed: !_busy && _volumes.any((v) => v.canConfirmAll)
+                        ? _confirmAllAligned
+                        : null,
+                    child: const Text('确认全部已对齐卷'),
+                  ),
                 ],
               ),
               if (_operation != null) ...[
@@ -537,8 +548,8 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                 spacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (volume.usesNativeToc)
-                    Text('原生目录 · 排除的条目不会写入新目录', style: style),
+                  if (volume.nativeDirectory case final label?)
+                    Text(label, style: style),
                   if (volume.toc case final toc?)
                     Text('目录：文件第 ${toc + 1} 页', style: style),
                   TextButton(
@@ -568,7 +579,7 @@ class _BatchChapterReviewState extends State<BatchChapterReviewDialog> {
                                   r.suggested != null,
                             )
                         ? null
-                        : () => _confirmSuggestions(volume),
+                        : () => setState(() => _confirmSuggestions(volume)),
                     child: const Text('确认本卷可对齐项'),
                   ),
                 ],
