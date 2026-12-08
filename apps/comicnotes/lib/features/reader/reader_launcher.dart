@@ -1570,6 +1570,31 @@ class ReaderLauncher {
                       );
                     },
                   );
+                  void publishOverlay() {
+                    if (!isCurrentVolume() || !request.isCurrent()) return;
+                    final overlayEntries = <ReaderTranslationOverlayEntry>[];
+                    for (final item in session.entries) {
+                      final translated = (item.effectiveTranslation ?? '')
+                          .trim();
+                      if (translated.isEmpty) continue;
+                      overlayEntries.add(
+                        ReaderTranslationOverlayEntry(
+                          id: item.block.id,
+                          order: overlayEntries.length + 1,
+                          region: item.block.region,
+                          sourceText: item.effectiveSource,
+                          translatedText: translated,
+                          isManualCorrection:
+                              item.translationCorrection != null,
+                        ),
+                      );
+                    }
+                    if (overlayEntries.isNotEmpty) {
+                      request.onOverlayUpdated?.call(overlayEntries);
+                    }
+                  }
+
+                  session.addListener(publishOverlay);
                   NormalizedRect? region;
                   try {
                     region = await showReaderTranslationDialog(
@@ -1577,12 +1602,14 @@ class ReaderLauncher {
                       session,
                     );
                   } catch (_) {
+                    session.removeListener(publishOverlay);
                     session.dispose();
                     if (context.mounted && isCurrentVolume()) {
                       _message(context, '无法打开翻译工具，请检查本机存储后重试。');
                     }
                     return;
                   }
+                  session.removeListener(publishOverlay);
                   if (region != null &&
                       context.mounted &&
                       isCurrentVolume() &&

@@ -12,6 +12,8 @@
 | --- | --- | --- |
 | [《葬送的芙莉莲》作品详情](media/frieren-detail-real.jpg) | 漫笺 1.0 真实书库实拍：14 卷东立台版、正篇/画集切换、版别徽章与聚合目录入口 | 项目首页、说明网站 |
 | [《葬送的芙莉莲》双页阅读](media/frieren-reader-real.jpg) | 漫笺 1.0 实拍：右至左双页漫画阅读、悬浮磨砂控制栏与进度条 | 说明网站 |
+| [日文漫画页内译文气泡（纯净模式）](media/jp-translation-overlay-real.jpg) | 真实日文原版漫画《トモちゃんは女の子！》页内贴合气泡、自适应缩字与悬停角标 | 说明网站、日语阅读辅助指南 |
+| [日文漫画页内双语对照与单气泡折叠](media/jp-translation-bilingual-real.jpg) | 同气泡内日汉双语对照与单气泡独立折叠为序号小徽章 | 说明网站、日语阅读辅助指南 |
 | [日文阅读翻译弹窗](media/japanese-translation-real.jpg) | 漫笺 1.0 实拍：AI / DeepL / Apple 三引擎切换、原译对照、人工修订保留与词句操作 | 说明网站、日语阅读辅助指南 |
 | [真实漫画库海报墙（景深模糊）](media/library-wall-showcase.jpg) | 69 部系列海报墙全景，聚焦当前作品并对周边作品作自然景深模糊 | 说明网站 |
 | [主页续读工作台（景深模糊）](media/home-frieren-real.jpg) | 柔和封面取色续读卡片与阅读统计 | 说明网站 |
