@@ -24,6 +24,7 @@ LibraryEntry _entry(
   String? publicationId,
   String? seriesTitle,
   String? volumeTitle,
+  int? number,
   int addedDay = 1,
   int? readDay,
   int? pageIndex,
@@ -36,6 +37,7 @@ LibraryEntry _entry(
     seriesId: SeriesId(seriesId),
     title: volumeTitle ?? '$documentId 卷册',
     type: type,
+    number: number,
   ),
   document: Document(
     id: DocumentId(documentId),
@@ -184,7 +186,7 @@ void main() {
       await cupertino.load();
     }
   });
-  testWidgets('continue resumes the latest position even for a read volume', (
+  testWidgets('continue prefers unfinished progress in the same edition', (
     tester,
   ) async {
     final resume = _entry(
@@ -193,7 +195,6 @@ void main() {
       publicationId: 'a-publication',
       readDay: 4,
       pageIndex: 6,
-      completed: true,
     );
     final data = summarizeSeries([
       _entry('A', 'a-unread'),
@@ -218,8 +219,8 @@ void main() {
     expect(_key('home-reading:C'), findsNothing);
     expect(_key('home-reading:D'), findsNothing);
     expect(
-      tester.getTopLeft(_key('home-reading:B')).dx,
-      lessThan(tester.getTopLeft(_key('home-reading:A')).dx),
+      tester.getTopLeft(_key('home-reading:A')).dx,
+      lessThan(tester.getTopLeft(_key('home-reading:B')).dx),
     );
     final cover = tester.widget<ComicCover>(
       find.descendant(
@@ -241,6 +242,29 @@ void main() {
     expect(opened, same(resume));
     expect(opened!.progress!.pageIndex, 6);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('completed volume offers the next volume on the home shelf', (
+    tester,
+  ) async {
+    final first = _entry('A', 'one', number: 1, readDay: 7, completed: true);
+    final next = _entry('A', 'two', number: 2);
+    LibraryEntry? opened;
+    await tester.pumpWidget(
+      _app(summarizeSeries([first, next]), onRead: (value) => opened = value),
+    );
+
+    final card = _key('home-reading:A');
+    expect(
+      find.descendant(of: card, matching: find.text('下一卷 · 第 2 卷')),
+      findsOneWidget,
+    );
+    await tester.tap(_key('home-reading-open:A'));
+    expect(opened, same(next));
+
+    final finished = _entry('A', 'two', number: 2, readDay: 8, completed: true);
+    await tester.pumpWidget(_app(summarizeSeries([first, finished])));
+    expect(card, findsNothing);
   });
 
   testWidgets(

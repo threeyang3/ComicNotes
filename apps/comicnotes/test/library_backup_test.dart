@@ -422,7 +422,10 @@ void main() {
         kind: LightNovelNoteKind.note,
         body: 'backup note',
       );
-      final backup = await service.create(destination.path);
+      final backup = await LibraryBackup(
+        service.dataDirectory,
+        beforeCreate: preferences.flush,
+      ).create(destination.path);
       final backupPreferences = File(
         '$backup/reader-preferences.json',
       ).readAsStringSync();
@@ -455,6 +458,7 @@ void main() {
         preferences.epub.bookmarksFor('novel', fingerprint).single.title,
         'published title 7',
       );
+      await preferences.flush();
       preferences.dispose();
       novels.dispose();
       database.dispose();
@@ -493,6 +497,7 @@ void main() {
               .toSet(),
           {'published note 7', 'restored note 2'},
         );
+        await restoredPreferences.flush();
         final reopened = ReaderPreferencesStore(file: prefsFile);
         try {
           expect(

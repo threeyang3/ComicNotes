@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
+import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
 import '../library/volume_display_name.dart';
@@ -12,6 +13,7 @@ typedef EditorialVolumeChoice = ({
   DocumentId? id,
   bool online,
   List<DocumentId> batch,
+  bool batchMetadata,
 });
 
 /// A bounded summary picker: neither rebuilding nor selecting a row reads the
@@ -21,9 +23,11 @@ class EditorialVolumePicker extends StatefulWidget {
     super.key,
     required this.catalog,
     required this.seriesId,
+    this.canBatchMetadata = false,
   });
   final SqliteLibraryCatalog catalog;
   final SeriesId seriesId;
+  final bool canBatchMetadata;
 
   @override
   State<EditorialVolumePicker> createState() => _EditorialVolumePickerState();
@@ -32,7 +36,9 @@ class EditorialVolumePicker extends StatefulWidget {
 class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
   final _search = TextEditingController();
   late final EditorialVolumePager _pager;
-  StreamSubscription<void>? _changes;
+  StreamSubscription<void>? _changes, _chapterChanges;
+  List<LibraryEntry>? _chapterPage;
+  Map<DocumentId, int?> _chapterCounts = const {};
   final _batchIds = <DocumentId>{};
   bool _batch = false;
 
@@ -52,15 +58,43 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
     _changes = widget.catalog.organizationChanges.listen(
       (_) => _pager.reload(),
     );
+    _chapterChanges = widget.catalog.chapterDirectoryChanges.listen((_) {
+      _chapterPage = null;
+      _refresh();
+    });
+    _cacheVisibleChapterCounts();
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (mounted) setState(_cacheVisibleChapterCounts);
+  }
+
+  void _cacheVisibleChapterCounts() {
+    final entries = _pager.items;
+    if (identical(_chapterPage, entries)) return;
+    _chapterPage = entries;
+    _chapterCounts = {
+      for (final entry in entries) entry.document.id: _chapterCount(entry),
+    };
+  }
+
+  int? _chapterCount(LibraryEntry entry) {
+    final document = entry.document;
+    try {
+      final cached = widget.catalog.chapterCache(document.id, offline: true);
+      return cached?.fingerprint == document.fingerprint &&
+              cached?.pageCount == document.pageCount
+          ? cached?.chapters.length
+          : null;
+    } on FormatException {
+      return null;
+    }
   }
 
   @override
   void dispose() {
     unawaited(_changes?.cancel());
+    unawaited(_chapterChanges?.cancel());
     _pager.removeListener(_refresh);
     _pager.dispose();
     _search.dispose();
@@ -74,6 +108,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
       id: entry.document.id,
       online: online,
       batch: const <DocumentId>[],
+      batchMetadata: false,
     ));
   }
 
@@ -89,6 +124,42 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
       _batchIds.add(id);
     }
   });
+
+  bool _canBatch(LibraryEntry entry) =>
+      !entry.document.isReflowableEpub &&
+      const {
+        DocumentFormat.cbz,
+        DocumentFormat.pdf,
+        DocumentFormat.epub,
+      }.contains(entry.document.format);
+
+  void _selectPage() => setState(() {
+    _batchIds.addAll(
+      _pager.items.where(_canBatch).map((entry) => entry.document.id),
+    );
+  });
+
+  void _selectOnlyMissing() => setState(() {
+    _batchIds
+      ..clear()
+      ..addAll([
+        for (final entry in widget.catalog.summariesForSeries(widget.seriesId))
+          if (_canBatch(entry) && (_chapterCount(entry) ?? 0) == 0)
+            entry.document.id,
+      ]);
+  });
+
+  Widget _chapterBadge(DocumentId id, CNPalette palette) {
+    final count = _chapterCounts[id];
+    return CNBadge(
+      label: switch (count) {
+        null => '目录待扫描',
+        0 => '缺目录',
+        _ => '已有目录 $count',
+      },
+      color: (count ?? 0) > 0 ? palette.accent : palette.textSecondary,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -109,6 +180,20 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.canBatchMetadata && !_batch)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: () => Navigator.pop(context, (
+                    id: null as DocumentId?,
+                    online: false,
+                    batch: const <DocumentId>[],
+                    batchMetadata: true,
+                  )),
+                  icon: const Icon(CupertinoIcons.search, size: 16),
+                  label: const Text('批量补全卷册资料'),
+                ),
+              ),
             TextField(
               key: const ValueKey('metadata-volume-search'),
               controller: _search,
@@ -133,6 +218,22 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
               onSubmitted: (_) => _pager.reload(),
             ),
             const SizedBox(height: 6),
+            if (_batch)
+              Wrap(
+                spacing: 8,
+                children: [
+                  TextButton(
+                    onPressed: !_pager.pending && _pager.items.any(_canBatch)
+                        ? _selectPage
+                        : null,
+                    child: const Text('全选当前页'),
+                  ),
+                  TextButton(
+                    onPressed: _pager.pending ? null : _selectOnlyMissing,
+                    child: const Text('仅选缺目录卷'),
+                  ),
+                ],
+              ),
             SizedBox(
               height: 2,
               child: _pager.pending ? const LinearProgressIndicator() : null,
@@ -174,15 +275,13 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                           final entry = _pager.items[index];
                           final id = entry.document.id;
                           final format = entry.document.format;
-                          final batchAllowed =
-                              format == DocumentFormat.cbz ||
-                              format == DocumentFormat.pdf ||
-                              format == DocumentFormat.epub;
+                          final batchAllowed = _canBatch(entry);
                           if (_batch) {
                             return CheckboxListTile(
                               key: ValueKey('batch-volume-${id.value}'),
                               dense: true,
                               controlAffinity: ListTileControlAffinity.leading,
+                              secondary: _chapterBadge(id, palette),
                               value: _batchIds.contains(id),
                               onChanged: batchAllowed && !_pager.pending
                                   ? (_) => _selectBatch(id)
@@ -201,7 +300,9 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                                         format.name.toUpperCase(),
                                         ?entry.edition,
                                       ].join(' · ')
-                                    : '批量目录目前仅支持 CBZ、PDF 和 EPUB',
+                                    : entry.document.isReflowableEpub
+                                    ? '文字 EPUB 使用原生目录'
+                                    : '该格式不支持批量目录',
                               ),
                             );
                           }
@@ -222,6 +323,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                                   ? palette.accent
                                   : palette.textSecondary,
                             ),
+                            trailing: _chapterBadge(id, palette),
                             title: Text(
                               volumeDisplayName(
                                 entry,
@@ -297,6 +399,7 @@ class _EditorialVolumePickerState extends State<EditorialVolumePicker> {
                     id: null as DocumentId?,
                     online: false,
                     batch: _batchIds.toList(),
+                    batchMetadata: false,
                   )),
             child: Text('审核所选 ${_batchIds.length} 卷'),
           )

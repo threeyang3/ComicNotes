@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:comicnotes_core/comicnotes_core.dart' show DocumentFormat;
 import 'package:comicnotes_database/comicnotes_database.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
@@ -15,6 +16,7 @@ import '../folders/folder_settings_scope.dart';
 import '../translation/translation_settings.dart';
 import '../translation/translation_settings_scope.dart';
 import 'chapter_candidates.dart';
+import 'chapter_paste_dialog.dart';
 import 'editorial_ocr_panel.dart';
 import 'editorial_presentation.dart';
 import 'editorial_session.dart';
@@ -485,6 +487,52 @@ class _EditorialDialogState extends State<EditorialDialog> {
     }
   }
 
+  Future<void> _pasteChapters() async {
+    if (_chapterLocked) return;
+    final result = await showChapterPasteDialog(
+      context,
+      document: session.document,
+      canReadImages: session.canReadImages,
+      quarterTurns: widget.quarterTurns,
+    );
+    if (result == null || !mounted || _chapterLocked) return;
+    try {
+      final current = session.history.current.chapters;
+      final next = mergeChapterCandidates(
+        current,
+        result.chapters.map((entry) {
+          final index = entry.filePage - 1;
+          final page = session.document.pageAt(index);
+          return ChapterCandidate(
+            chapter: EditorialChapter.manual(
+              title: entry.title,
+              pageIndex: index,
+              pageId: page.id.value,
+              resource: page.sourceName,
+            ),
+          );
+        }),
+      );
+      if (next.length > maximumEditorialChapters) {
+        throw const FormatException('本卷章节已超过上限，请减少添加数量。');
+      }
+      final added = next.length - current.length;
+      setState(() {
+        if (added > 0) session.replaceChapters(next);
+        _info(added == 0 ? '目录已有这些章节。' : '已将 $added 个章节加入草稿。');
+      });
+      if (result.save && session.dirty) {
+        if (session.state.hasConflicts && !_resolveConflicts) {
+          _error('目录已加入草稿，请先核对并发修订再保存。');
+        } else {
+          await _save();
+        }
+      }
+    } catch (error) {
+      _error(error);
+    }
+  }
+
   Widget _chapterTab() {
     final chapters = session.history.current.chapters;
     final locked = _chapterLocked;
@@ -503,6 +551,12 @@ class _EditorialDialogState extends State<EditorialDialog> {
                 onPressed: locked ? null : () => _editChapter(),
                 icon: const Icon(CupertinoIcons.plus, size: 16),
                 label: const Text('当前页建章节'),
+              ),
+              TextButton.icon(
+                key: const ValueKey('editorial-paste-chapters'),
+                onPressed: locked ? null : _pasteChapters,
+                icon: const Icon(CupertinoIcons.doc_on_clipboard, size: 16),
+                label: const Text('粘贴目录'),
               ),
               TextButton.icon(
                 onPressed: locked
@@ -647,6 +701,11 @@ class _EditorialDialogState extends State<EditorialDialog> {
                   itemCount: _candidates.length,
                   itemBuilder: (context, index) {
                     final candidate = _candidates[index];
+                    final evidence =
+                        candidate.pageReviewed &&
+                            candidate.chapter.source == 'ocr-toc'
+                        ? candidate.chapter.evidence
+                        : null;
                     return CNCheckboxListTile(
                       key: ValueKey('candidate-${candidate.chapter.id}'),
                       dense: true,
@@ -662,9 +721,12 @@ class _EditorialDialogState extends State<EditorialDialog> {
                             }),
                       title: Text(candidate.chapter.title),
                       subtitle: Text(
-                        candidate.pageReviewed
-                            ? '文件第 ${candidate.chapter.pageIndex + 1} 页 · ${editorialChapterSourceLabel(candidate.chapter.source)}'
-                            : '印刷页 ${candidate.printedPage} · 起始页待核对',
+                        [
+                          candidate.pageReviewed
+                              ? '文件第 ${candidate.chapter.pageIndex + 1} 页 · ${editorialChapterSourceLabel(candidate.chapter.source)}'
+                              : '印刷页 ${candidate.printedPage} · 起始页待核对',
+                          ?evidence,
+                        ].join('\n'),
                       ),
                       secondary: IconButton(
                         tooltip: '核对标题与文件页',
@@ -819,13 +881,22 @@ class _EditorialDialogState extends State<EditorialDialog> {
 
   Future<void> _onlineMetadata() async {
     if (_busy || !session.documentIsCurrent) return;
-    final accepted = await _inputDialog<bool>(
+    if (_invalid.isNotEmpty) {
+      _error('请先修正资料中的无效字段。');
+      return;
+    }
+    final accepted = await _inputDialog<OnlineMetadataReviewResult>(
       (_) => OnlineMetadataReviewDialog(session: session),
     );
-    if (accepted == true && mounted) {
+    if (accepted != null && mounted) {
       setState(() {
         _syncControllers();
-        _info('已将在线候选加入整理草稿，请核对字段后保存到书库。');
+        if (accepted == OnlineMetadataReviewResult.saved) {
+          _saved = true;
+          _info('匹配资料已保存到书库。');
+        } else {
+          _info('已将在线候选加入整理草稿。');
+        }
       });
     }
   }
@@ -1209,30 +1280,51 @@ class _EditorialDialogState extends State<EditorialDialog> {
     }
   }
 
-  Future<bool> _previewCopy() async {
-    final fields = session.history.current.metadata.entries
-        .where(
-          (entry) => comicInfoWriteFields({entry.key: entry.value}).isNotEmpty,
-        )
-        .toList();
-    final omitted = session.history.current.metadata.keys.where(
-      (field) => comicInfoWriteFields({
-        field: session.history.current.metadata[field],
-      }).isEmpty,
-    );
+  bool get _canExportCopy =>
+      session.localPath != null &&
+      session.canReadImages &&
+      switch (session.initialEntry.document.format) {
+        DocumentFormat.cbz => _capabilities?.cbzCopy == true,
+        DocumentFormat.pdf => _capabilities?.pdfCopy == true,
+        DocumentFormat.epub => _capabilities?.epubCopy == true,
+        _ => false,
+      };
+
+  Future<bool> _previewCopy(DocumentFormat format) async {
+    final cbz = format == DocumentFormat.cbz;
+    final formatLabel = format.name.toUpperCase();
+    final content = session.history.current;
+    final fields = cbz
+        ? content.metadata.entries
+              .where(
+                (entry) =>
+                    comicInfoWriteFields({entry.key: entry.value}).isNotEmpty,
+              )
+              .toList()
+        : const <MapEntry<EditorialField, String?>>[];
+    final omitted = cbz
+        ? content.metadata.keys.where(
+            (field) =>
+                comicInfoWriteFields({field: content.metadata[field]}).isEmpty,
+          )
+        : const <EditorialField>[];
     return await showDialog<bool>(
           context: context,
           builder: (context) => CNDialog(
-            title: const Text('预览 CBZ 新副本'),
+            title: Text('预览 $formatLabel 新副本'),
             scrollable: false,
             content: SizedBox(
               width: 640,
               height: 440,
               child: ListView(
                 children: [
-                  const Text('原件和书库关联保持原样。新副本保留原图字节、阅读顺序及未修改的资料。'),
+                  Text(
+                    cbz
+                        ? '原件和书库关联保持原样。新副本保留原图字节、阅读顺序及未修改的资料。'
+                        : '原件和书库关联保持原样。新副本保留阅读顺序并写入文件目录，卷册资料将写入兼容侧车。',
+                  ),
                   const SizedBox(height: 12),
-                  if (fields.isEmpty) const Text('没有待写入的资料字段。'),
+                  if (cbz && fields.isEmpty) const Text('没有待写入的资料字段。'),
                   for (final field in fields)
                     ListTile(
                       title: Text(field.key.label),
@@ -1242,18 +1334,18 @@ class _EditorialDialogState extends State<EditorialDialog> {
                     ),
                   const Divider(),
                   Text(
-                    session.history.current.overridesChapters
+                    content.overridesChapters
                         ? '将替换为下列已审核章节：'
-                        : '保留文件原有目录。',
+                        : cbz
+                        ? '保留文件原有目录。'
+                        : '请先核对并添加章节，再生成带目录的新副本。',
                   ),
-                  if (session.history.current.overridesChapters)
-                    for (final chapter in session.history.current.chapters.take(
-                      100,
-                    ))
+                  if (content.overridesChapters)
+                    for (final chapter in content.chapters.take(100))
                       Text(
                         '${_chapterPageLabel(chapter)} · ${chapter.displayTitle}',
                       ),
-                  if (session.history.current.chapters.length > 100)
+                  if (content.chapters.length > 100)
                     const Text('这里只列出前 100 项，全部章节可在编辑器中检查。'),
                   if (omitted.isNotEmpty)
                     Padding(
@@ -1273,7 +1365,9 @@ class _EditorialDialogState extends State<EditorialDialog> {
                 child: const Text('取消'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(context, true),
+                onPressed: cbz || content.overridesChapters
+                    ? () => Navigator.pop(context, true)
+                    : null,
                 child: const Text('生成并校验新副本'),
               ),
             ],
@@ -1349,7 +1443,9 @@ class _EditorialDialogState extends State<EditorialDialog> {
 
   Future<void> _export(String format) async {
     if (_busy || _invalid.isNotEmpty) return;
-    if (format == 'copy' && !await _previewCopy()) return;
+    final documentFormat = session.initialEntry.document.format;
+    final formatLabel = documentFormat.name.toUpperCase();
+    if (format == 'copy' && !await _previewCopy(documentFormat)) return;
     if (!mounted) return;
     setState(() {
       _busy = true;
@@ -1361,7 +1457,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
       String? output;
       if (format == 'copy') {
         final directory = await getDirectoryPath(
-          confirmButtonText: '导出 CBZ 与侧车',
+          confirmButtonText: '导出 $formatLabel 与侧车',
         );
         if (!mounted || _exportCancelled) return;
         if (directory != null) {
@@ -1370,6 +1466,10 @@ class _EditorialDialogState extends State<EditorialDialog> {
             isCurrent: () => mounted && !_exportCancelled,
           );
         }
+      } else if (format == 'original-mangatag') {
+        output = await session.writeMangaTagBesideOriginal(
+          isCurrent: () => mounted && !_exportCancelled,
+        );
       } else {
         final text = format == 'mangatag'
             ? await session.mangaTagJSON(
@@ -1413,7 +1513,7 @@ class _EditorialDialogState extends State<EditorialDialog> {
             output == null
                 ? '已取消导出。'
                 : format == 'copy'
-                ? '已导出 CBZ 和侧车：$output'
+                ? '已导出 $formatLabel 和侧车：$output'
                 : '已导出：$output',
           ),
         );
@@ -1739,12 +1839,17 @@ class _EditorialDialogState extends State<EditorialDialog> {
               const PopupMenuItem(value: 'json', child: Text('导出完整整理 JSON…')),
               if (session.localPath != null)
                 const PopupMenuItem(value: 'mangatag', child: Text('导出兼容侧车…')),
-              if (_capabilities?.cbzCopy == true &&
-                  session.localPath != null &&
-                  session.initialEntry.document.format.name == 'cbz')
+              if (session.localPath != null && session.readable)
                 const PopupMenuItem(
+                  value: 'original-mangatag',
+                  child: Text('在原文件旁写入 .mangatag.json…'),
+                ),
+              if (_canExportCopy)
+                PopupMenuItem(
                   value: 'copy',
-                  child: Text('预览并导出 CBZ 新副本…'),
+                  child: Text(
+                    '预览并导出 ${session.initialEntry.document.format.name.toUpperCase()} 新副本…',
+                  ),
                 ),
               const PopupMenuDivider(),
               const PopupMenuItem(value: 'import', child: Text('导入整理提案…')),

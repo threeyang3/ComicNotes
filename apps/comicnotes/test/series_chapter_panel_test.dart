@@ -21,6 +21,116 @@ import 'fixtures/library_navigation.dart';
 
 void main() {
   testWidgets(
+    'PDF volumes expose bookmarks in the series directory',
+    (tester) async {
+      final volumes = [_pdfVolume(1), _pdfVolume(2)];
+      final catalog = MemoryLibraryCatalog(volumes);
+      final preferences = AppPreferencesStore()
+        ..setStartupPage(AppStartupPage.library)
+        ..setSeriesDetailStyle(SeriesDetailStyle.cinematic);
+      addTearDown(preferences.dispose);
+      final opened = <DocumentId>[];
+      final released = <DocumentId>[];
+      await tester.pumpWidget(
+        ComicNotesApp(
+          catalog: catalog,
+          appPreferences: preferences,
+          openDocument: (id) async {
+            opened.add(id);
+            return _DirectoryDocument(
+              id,
+              ComicChapter(title: 'PDF 书签 ${id.value}', pageIndex: 5),
+              () => released.add(id),
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('media-poster-pdf-series')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('series-chapters-action')));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: find.byType(Dialog), matching: find.text('聚合目录')),
+        findsOneWidget,
+      );
+      expect(find.text('PDF 书签 pdf-1'), findsOneWidget);
+      expect(find.text('PDF 书签 pdf-2'), findsOneWidget);
+      expect(find.text('P.6'), findsNWidgets(2));
+      expect(opened, volumes.map((entry) => entry.document.id).toList());
+      expect(released, opened);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+  );
+
+  testWidgets(
+    'aggregate directory adds one PDF and sends its edition to batch',
+    (tester) async {
+      final first = _pdfVolume(1, edition: '日版');
+      final other = _pdfVolume(2, edition: '台版');
+      final id = first.document.id;
+      final catalog = MemoryLibraryCatalog([first, other]);
+      List<DocumentId>? batch;
+      var edited = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showSeriesChapters(
+                  context,
+                  summary: catalog.seriesSummaries.single,
+                  initialVolume: first,
+                  loader: SeriesChapterLoader(
+                    catalog: catalog,
+                    openDocument: (id) async =>
+                        _DirectoryDocument(id, null, () {}),
+                  ),
+                  onAddDirectory: (_, entry) async {
+                    expect(entry.document.id, id);
+                    edited = true;
+                    catalog.saveChapterCache(
+                      id,
+                      DocumentChapterCacheEntry(
+                        sourceVersion: 'edited',
+                        chapters: [(title: '新增 PDF 章节', pageIndex: 2)],
+                      ),
+                    );
+                    return true;
+                  },
+                  onBatchChapters: (_, entries) async {
+                    batch = entries;
+                    return false;
+                  },
+                ),
+                child: const Text('打开聚合目录'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开聚合目录'));
+      await tester.pumpAndSettle();
+      expect(find.text('此卷没有章节目录'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('series-directory-add:pdf-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(edited, isTrue);
+      expect(find.text('新增 PDF 章节'), findsOneWidget);
+      expect(find.text('P.3'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('series-directory-batch')));
+      await tester.pumpAndSettle();
+      expect(batch, [id]);
+      expect(find.text('新增 PDF 章节'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
     'large directory shows saved chapters while a file is pending',
     (tester) async {
       tester.view.physicalSize = const Size(1200, 850);
@@ -657,10 +767,10 @@ class _CountingChapterCatalog extends MemoryLibraryCatalog {
 class _DirectoryDocument extends ComicDocument implements ComicInfoDocument {
   _DirectoryDocument(
     this.id,
-    ComicChapter chapter,
+    ComicChapter? chapter,
     this.onClose, {
     this.readable = false,
-  }) : embeddedComicInfo = ComicInfo(chapters: [chapter]);
+  }) : embeddedComicInfo = ComicInfo(chapters: [?chapter]);
 
   @override
   final DocumentId id;
@@ -705,4 +815,23 @@ class _DirectoryDocument extends ComicDocument implements ComicInfoDocument {
       : throw StateError('Chapter view requested page $index');
   @override
   void close() => onClose();
+}
+
+LibraryEntry _pdfVolume(int number, {String? edition}) {
+  final series = Series(id: const SeriesId('pdf-series'), title: 'PDF 漫画');
+  return LibraryEntry(
+    series: series,
+    publication: Publication(
+      id: PublicationId('pdf-publication-$number'),
+      seriesId: series.id,
+      title: '第 $number 卷',
+      number: number,
+    ),
+    document: Document(
+      id: DocumentId('pdf-$number'),
+      format: DocumentFormat.pdf,
+      pageCount: 20,
+    ),
+    edition: edition,
+  );
 }

@@ -266,6 +266,7 @@ class WikipediaPublicationService {
     WikipediaPublicationPreview preview, {
     WikipediaPublicationRange? range,
     String? userLabel,
+    bool notify = true,
   }) {
     if (range == null
         ? preview.result.ranges.isNotEmpty
@@ -288,6 +289,7 @@ class WikipediaPublicationService {
       seriesId,
       _fromPreview(preview, confirmed, userLabel?.trim()),
       adoptedAt: _now().toUtc(),
+      notify: notify,
     );
     _refreshRequests.remove(seriesId);
   }
@@ -414,6 +416,7 @@ class WikipediaPublicationService {
     String seriesId,
     WikipediaPublicationReference reference, {
     DateTime? adoptedAt,
+    bool notify = true,
   }) {
     final stored = _storedData(seriesId);
     final extra = _extraData(stored);
@@ -426,7 +429,7 @@ class WikipediaPublicationService {
       ..._referenceData(reference),
       if (adoptedAt != null && adoptedAt != reference.fetchedAt)
         'adoptedAt': adoptedAt.toIso8601String(),
-    });
+    }, notify: notify);
   }
 
   Map<String, dynamic> _referenceData(
@@ -452,7 +455,11 @@ class WikipediaPublicationService {
     if (data['moegirlLink'] case final Object link) 'moegirlLink': link,
   };
 
-  void _persist(String seriesId, Map<String, dynamic> data) {
+  void _persist(
+    String seriesId,
+    Map<String, dynamic> data, {
+    bool notify = true,
+  }) {
     _database.execute('SAVEPOINT adopt_publication_reference');
     var changed = false;
     try {
@@ -477,7 +484,7 @@ class WikipediaPublicationService {
       _database.execute('RELEASE adopt_publication_reference');
       rethrow;
     }
-    if (changed) onOrganizationChanged?.call();
+    if (changed && notify) onOrganizationChanged?.call();
   }
 }
 

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:comicnotes/app/comicnotes_app.dart';
 import 'package:comicnotes/features/library/library_resource_link.dart';
@@ -17,8 +18,43 @@ import 'package:image/image.dart' as img;
 
 import 'fixtures/library_navigation.dart';
 import 'remote_fixture.dart';
+import 'support/widget_io.dart';
 
 void main() {
+  testWidgets('graceful exit flushes the pending reader snapshot', (
+    tester,
+  ) async {
+    _inbox(tester);
+    final directory = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('reader-exit-'),
+    ))!;
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/reader-preferences.json');
+    final preferences = ReaderPreferencesStore(file: file);
+    addTearDown(preferences.dispose);
+    await tester.pumpWidget(
+      ComicNotesApp(
+        catalog: MemoryLibraryCatalog(),
+        readerPreferences: preferences,
+      ),
+    );
+    await tester.pumpAndSettle();
+    preferences.rememberLastRead('recent');
+    preferences.setDefaults(const ReaderPreferences(layout: 'continuous'));
+    expect(file.existsSync(), isFalse);
+
+    final lifecycle =
+        tester.state(find.byType(ComicNotesApp)) as WidgetsBindingObserver;
+    final exit = await finishWidgetIO(tester, lifecycle.didRequestAppExit());
+
+    expect(exit, AppExitResponse.exit);
+    final reopened = ReaderPreferencesStore(file: file);
+    addTearDown(reopened.dispose);
+    expect(reopened.lastReadDocumentId, 'recent');
+    expect(reopened.defaults.layout, 'continuous');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('restart restores the last opened volume and its stable page', (
     tester,
   ) async {
@@ -32,6 +68,8 @@ void main() {
     final initialReader = ReaderPreferencesStore(file: readerFile)
       ..setDefaults(const ReaderPreferences(doublePage: false))
       ..rememberLastRead('first');
+    addTearDown(initialReader.dispose);
+    await finishWidgetIO(tester, initialReader.flush());
     final catalog = MemoryLibraryCatalog([
       _entry('first', 1, page: 1),
       _entry('second', 2),
@@ -45,6 +83,7 @@ void main() {
     final app = AppPreferencesStore(file: initialApp.file);
     addTearDown(app.dispose);
     final reader = ReaderPreferencesStore(file: initialReader.file);
+    addTearDown(reader.dispose);
     await _mount(tester, catalog, app, reader, open);
     await _waitForReader(tester, 'first');
     expect(_reader(tester).initialPage, 1);
@@ -66,10 +105,12 @@ void main() {
     expect(opened, [const DocumentId('first'), const DocumentId('second')]);
     expect(find.byType(ComicReaderScreen), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
+    await finishWidgetIO(tester, reader.flush());
 
     final reopenedApp = AppPreferencesStore(file: appFile);
     addTearDown(reopenedApp.dispose);
     final reopenedReader = ReaderPreferencesStore(file: readerFile);
+    addTearDown(reopenedReader.dispose);
     await _mount(tester, catalog, reopenedApp, reopenedReader, open);
     await _waitForReader(tester, 'second');
     expect(_reader(tester).initialPage, 1);
@@ -101,6 +142,30 @@ void main() {
     await _waitForReader(tester, 'second');
     expect(_reader(tester).initialPage, 2);
     expect(reader.lastReadDocumentId, 'second');
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cold start advances from a completed volume to page one', (
+    tester,
+  ) async {
+    _viewport(tester);
+    _inbox(tester);
+    final opened = <DocumentId>[];
+    final catalog = MemoryLibraryCatalog([
+      _entry('first', 1, page: 2, completed: true),
+      _entry('second', 2),
+    ]);
+    final reader = ReaderPreferencesStore()..rememberLastRead('first');
+    addTearDown(reader.dispose);
+    await _mount(tester, catalog, _preferences(), reader, (id) async {
+      opened.add(id);
+      return _Document(id);
+    });
+    await _waitForReader(tester, 'second');
+    expect(opened, [const DocumentId('second')]);
+    expect(_reader(tester).initialPage, 0);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
@@ -543,6 +608,7 @@ LibraryEntry _entry(
   String id,
   int number, {
   int? page,
+  bool completed = false,
   bool unavailable = false,
   String? origin,
   String? managedPath,
@@ -568,7 +634,8 @@ LibraryEntry _entry(
         : DocumentProgress(
             documentId: documentId,
             pageId: PageId('$id-$page'),
-            pageIndex: 0,
+            pageIndex: completed ? page : 0,
+            completed: completed,
             updatedAt: DateTime.utc(2026, number, 1),
           ),
     originLocations: [?origin],

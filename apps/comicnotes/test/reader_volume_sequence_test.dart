@@ -137,6 +137,35 @@ void main() {
     );
   });
 
+  test('automatic local continuation requires a unique exact edition', () {
+    final current = _entry('one', number: 1, edition: '台版', local: true);
+    final same = _entry('two', number: 2, edition: '臺版', local: true);
+    final duplicate = _entry('dup', number: 2, edition: '台版', local: true);
+    final foreign = _entry('jp', number: 2, edition: '日版', local: true);
+    final remote = _entry('remote', number: 2, edition: '台版');
+    final missing = _entry('four', number: 4, edition: '台版', local: true);
+    final third = _entry('third', number: 3, edition: '台版', local: true);
+    final reorderedForeign = _entry(
+      'jp-later',
+      number: 2,
+      order: 10,
+      edition: '日版',
+      local: true,
+    );
+
+    LibraryEntry? next(List<LibraryEntry> candidates) =>
+        ReaderVolumeSequence(candidates, current).automaticLocalNext(current);
+
+    expect(next([same, foreign]), same);
+    expect(next([same, duplicate]), isNull);
+    expect(next([foreign]), isNull);
+    expect(next([remote]), isNull);
+    expect(next([missing]), isNull);
+    final sequence = ReaderVolumeSequence([third, reorderedForeign], current);
+    expect(sequence.next?.gap, isNull);
+    expect(sequence.automaticLocalNext(current), isNull);
+  });
+
   test(
     'respects an explicitly cleared edition and normalizes known labels',
     () {
@@ -227,6 +256,7 @@ void main() {
 
     final fromOne = ReaderVolumeSequence(entries, current);
     expect(fromOne.next, isNull);
+    expect(fromOne.hasAmbiguousNextOrder, isTrue);
     expect(
       fromOne.unordered.map((target) => target.candidates.single),
       unorderedEquals([two, tied, filenameOnly]),
@@ -235,10 +265,12 @@ void main() {
     final unpositioned = ReaderVolumeSequence(entries, filenameOnly);
     expect(unpositioned.previous, isNull);
     expect(unpositioned.next, isNull);
+    expect(unpositioned.hasAmbiguousNextOrder, isTrue);
     expect(
       unpositioned.unordered.map((target) => target.candidates.single),
       unorderedEquals([current, two, tied, four]),
     );
+    expect(ReaderVolumeSequence(entries, two).hasAmbiguousNextOrder, isTrue);
   });
 
   test('formats legacy imported names without assigning a reading order', () {
@@ -287,6 +319,7 @@ LibraryEntry _entry(
   PublicationType type = PublicationType.volume,
   String? edition,
   bool editionIsManual = false,
+  bool local = false,
   Series? series,
 }) {
   final work = series ?? _series;
@@ -308,5 +341,13 @@ LibraryEntry _entry(
     ),
     edition: edition,
     editionIsManual: editionIsManual,
+    replica: local
+        ? DocumentReplica(
+            id: DocumentReplicaId('replica-$id'),
+            documentId: DocumentId(id),
+            sourceId: const SourceId('local'),
+            locator: SourceLocator(id),
+          )
+        : null,
   );
 }

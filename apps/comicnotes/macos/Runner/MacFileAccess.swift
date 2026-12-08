@@ -8,11 +8,15 @@ final class MacFileAccess {
   private let inbox: ManjianLocalFilesInbox
   private let channel: FlutterMethodChannel
   private let fileIO: ManjianCoordinatedLocalFiles
+  private let originals: IPadOriginalFiles
 
   init(messenger: FlutterBinaryMessenger, window: NSWindow, inbox: ManjianLocalFilesInbox) {
     self.window = window
     self.inbox = inbox
     fileIO = ManjianCoordinatedLocalFiles(managedRoots: Self.managedRoots())
+    let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true).appendingPathComponent("Library")
+    originals = IPadOriginalFiles(libraryDirectory: library)
     channel = FlutterMethodChannel(name: "comicnotes/file-access", binaryMessenger: messenger)
     inbox.bind { [weak self] message in self?.channel.invokeMethod("open", arguments: message) }
     channel.setMethodCallHandler { [weak self] call, result in
@@ -43,6 +47,84 @@ final class MacFileAccess {
         if let error { result(FlutterError(code: "file_copy_failed", message: error.localizedDescription, details: nil)) }
         else { result(nil) }
       }
+    case "createOriginalReference", "openOriginalSelection":
+      guard let args = call.arguments as? [String: String],
+            let path = args["path"], let lease = args["lease"],
+            let selection = inbox.selection(for: lease) else {
+        result(Self.originalError()); return
+      }
+      if call.method == "createOriginalReference" {
+        originals.create(path: path, selection: selection) { outcome in
+          switch outcome {
+          case .success(let locator): result(locator)
+          case .failure(let error): result(Self.originalError(error))
+          }
+        }
+      } else {
+        originals.openSelection(path: path, selection: selection) { Self.completeOpen($0, result) }
+      }
+    case "openOriginalReference":
+      guard let locator = call.arguments as? String else { result(Self.originalError()); return }
+      originals.open(locator) { Self.completeOpen($0, result) }
+    case "readOriginalReference":
+      guard let args = call.arguments as? [String: Any], let lease = args["lease"] as? String,
+            let offset = args["offset"] as? Int, let count = args["length"] as? Int,
+            offset >= 0, count >= 0 else { result(Self.originalError()); return }
+      originals.read(lease, offset: offset, length: count) { outcome in
+        switch outcome {
+        case .success(let data): result(FlutterStandardTypedData(bytes: data))
+        case .failure(let error): result(Self.originalError(error))
+        }
+      }
+    case "closeOriginalReference":
+      guard let lease = call.arguments as? String else { result(Self.originalError()); return }
+      originals.close(lease) { _ in result(nil) }
+    case "forgetOriginalReference":
+      guard let locator = call.arguments as? String else { result(Self.originalError()); return }
+      originals.forget(locator) { outcome in
+        switch outcome {
+        case .success: result(nil)
+        case .failure(let error): result(Self.originalError(error))
+        }
+      }
+    case "bookmarkImportFolder":
+      guard let lease = call.arguments as? String,
+            let selection = inbox.selection(for: lease),
+            let item = selection.items.first, selection.items.count == 1,
+            selection.canReference else { result(Self.folderError()); return }
+      DispatchQueue.global(qos: .userInitiated).async {
+        // Hold the original picker scope while obtaining durable access.
+        let data = withExtendedLifetime(selection) {
+          guard (try? item.url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            return nil as Data?
+          }
+          return try? item.url.bookmarkData(options: .withSecurityScope,
+                                            includingResourceValuesForKeys: nil, relativeTo: nil)
+        }
+        DispatchQueue.main.async {
+          if let data { result(FlutterStandardTypedData(bytes: data)) }
+          else { result(Self.folderError()) }
+        }
+      }
+    case "reopenImportFolder":
+      guard let bookmark = call.arguments as? FlutterStandardTypedData,
+            bookmark.data.count <= 1024 * 1024 else { result(Self.folderError()); return }
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        var stale = false
+        let url = try? URL(resolvingBookmarkData: bookmark.data,
+                           options: [.withoutUI, .withSecurityScope], relativeTo: nil,
+                           bookmarkDataIsStale: &stale)
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let url,
+                let retained = self.inbox.retain([url], canReference: true),
+                let lease = retained["lease"] as? String else { result(Self.folderError()); return }
+          guard (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            self.inbox.release(lease)
+            result(Self.folderError()); return
+          }
+          result(retained)
+        }
+      }
     case "ready": result(inbox.ready())
     case "pause": inbox.pause(); result(nil)
     case "release":
@@ -66,7 +148,8 @@ final class MacFileAccess {
       let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
         guard let self else { result(nil); return }
         self.picker = nil
-        result(response == .OK ? self.inbox.retain(panel.urls) : nil)
+        let canReference = panel.urls.allSatisfy { IPadOriginalFiles.isDurableSelection($0) }
+        result(response == .OK ? self.inbox.retain(panel.urls, canReference: canReference) : nil)
       }
       if let window { panel.beginSheetModal(for: window, completionHandler: completion) }
       else { panel.begin(completionHandler: completion) }
@@ -87,6 +170,25 @@ final class MacFileAccess {
       }
     default: result(FlutterMethodNotImplemented)
     }
+  }
+
+  private static func completeOpen(_ outcome: Result<IPadOriginalFiles.OpenedFile, Error>,
+                                   _ result: FlutterResult) {
+    switch outcome {
+    case .success(let file): result(["path": file.path, "lease": file.lease, "size": file.size])
+    case .failure(let error): result(originalError(error))
+    }
+  }
+
+  private static func originalError(_ error: Error? = nil) -> FlutterError {
+    if let error, case IPadOriginalFiles.ReadError.changed = error {
+      return FlutterError(code: "original_changed", message: "原文件在阅读期间发生变化。", details: nil)
+    }
+    return FlutterError(code: "original_unavailable", message: "无法读取原文件或保存访问权限，请重新选择。", details: nil)
+  }
+
+  private static func folderError() -> FlutterError {
+    FlutterError(code: "import_folder_unavailable", message: "无法打开上次导入的文件夹，请检查位置和访问权限。", details: nil)
   }
 
   private static func managedRoots() -> [URL] {

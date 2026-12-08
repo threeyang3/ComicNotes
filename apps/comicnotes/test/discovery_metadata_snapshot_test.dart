@@ -112,6 +112,84 @@ void main() {
       );
     },
   );
+
+  test(
+    'field preview and explicit adoption protect manual and cleared values',
+    () {
+      const id = 'protected';
+      _insertMetadata(
+        db,
+        id,
+        jsonEncode({
+          'id': 10,
+          'tags': ['收藏的旧标签'],
+          'publicationStatus': 'ongoing',
+        }),
+      );
+      db.execute(
+        "UPDATE series SET author='手工作者', publication_status='ongoing' WHERE id=?",
+        [id],
+      );
+      for (final field in ['author', 'description']) {
+        db.execute('INSERT INTO series_field_locks VALUES (?,?)', [id, field]);
+      }
+      final candidate = {
+        'id': 11,
+        'author': '在线作者',
+        'summary': '在线简介',
+        'name': '漫画の原題',
+        'tags': ['新的标签'],
+        'publicationStatus': 'completed',
+      };
+      final preview = store.seriesMetadataPreview(id, candidate);
+      expect(preview[SeriesMetadataField.author]?.current, '手工作者');
+      expect(preview[SeriesMetadataField.author]?.locked, isTrue);
+      expect(preview[SeriesMetadataField.description]?.current, isNull);
+      expect(
+        preview[SeriesMetadataField.description]?.selectedByDefault,
+        isFalse,
+      );
+      expect(
+        preview[SeriesMetadataField.originalTitle]?.selectedByDefault,
+        isTrue,
+      );
+      expect(preview[SeriesMetadataField.tags]?.current, ['收藏的旧标签']);
+
+      Map<String, Object?> row() =>
+          db.select('SELECT * FROM series WHERE id=?', [id]).single;
+      expect(
+        store.applyMetadata(
+          id,
+          candidate,
+          fields: {
+            SeriesMetadataField.author,
+            SeriesMetadataField.description,
+            SeriesMetadataField.originalTitle,
+          },
+        ),
+        isTrue,
+      );
+      expect(row()['author'], '手工作者');
+      expect(row()['description'], isNull);
+      expect(row()['original_title'], '漫画の原題');
+      expect(row()['publication_status'], 'ongoing');
+      expect(store.metadata(id)?['tags'], ['收藏的旧标签']);
+      expect(store.metadata(id)?['id'], 11);
+
+      expect(
+        store.applyMetadata(
+          id,
+          candidate,
+          fields: {SeriesMetadataField.author, SeriesMetadataField.tags},
+          overwriteFields: {SeriesMetadataField.author},
+        ),
+        isTrue,
+      );
+      expect(row()['author'], '在线作者');
+      expect(row()['description'], isNull);
+      expect(store.metadata(id)?['tags'], ['新的标签']);
+    },
+  );
 }
 
 void _insertMetadata(Database db, String id, String data) {

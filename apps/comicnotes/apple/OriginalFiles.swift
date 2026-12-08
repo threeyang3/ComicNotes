@@ -4,7 +4,15 @@ import Foundation
 /// Application Support so an in-app library restore can keep current grants
 /// without exporting the credentials as part of the snapshot.
 final class IPadOriginalFiles {
+  #if os(macOS)
+  private static let locatorPrefix = "macos-bookmark:"
+  private static let bookmarkOptions: URL.BookmarkCreationOptions = [.withSecurityScope, .securityScopeAllowOnlyReadAccess]
+  private static let resolveOptions: URL.BookmarkResolutionOptions = [.withoutUI, .withSecurityScope]
+  #else
   private static let locatorPrefix = "ios-bookmark:"
+  private static let bookmarkOptions: URL.BookmarkCreationOptions = [.minimalBookmark]
+  private static let resolveOptions: URL.BookmarkResolutionOptions = [.withoutUI]
+  #endif
   private static let maximumReadSize = 8 * 1024 * 1024
   private let worker = DispatchQueue(label: "com.manjian.original-files", qos: .userInitiated)
   private let directory: URL
@@ -142,7 +150,7 @@ final class IPadOriginalFiles {
       let recordURL = try self.recordURL(locator)
       var record = try JSONDecoder().decode(Bookmark.self, from: Data(contentsOf: recordURL))
       var stale = false
-      let anchor = try URL(resolvingBookmarkData: record.data, options: [.withoutUI],
+      let anchor = try URL(resolvingBookmarkData: record.data, options: Self.resolveOptions,
                            relativeTo: nil, bookmarkDataIsStale: &stale)
       let access = try Access(anchor, container: self.container)
       let target = try self.target(at: anchor, child: record.child)
@@ -328,7 +336,7 @@ final class IPadOriginalFiles {
   }
 
   private static func bookmark(for url: URL) throws -> Data {
-    try url.bookmarkData(options: [.minimalBookmark], includingResourceValuesForKeys: nil, relativeTo: nil)
+    try url.bookmarkData(options: Self.bookmarkOptions, includingResourceValuesForKeys: nil, relativeTo: nil)
   }
 
   private func recordURL(_ locator: String) throws -> URL {

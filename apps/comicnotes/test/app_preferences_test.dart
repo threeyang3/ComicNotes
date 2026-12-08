@@ -14,6 +14,7 @@ void main() {
     addTearDown(preferences.dispose);
     expect(preferences.value.showArtbookSection, isTrue);
     expect(preferences.value.showLightNovelSection, isTrue);
+    expect(preferences.value.continueOnLocalVolumeEndTurn, isTrue);
 
     preferences.setShowArtbookSection(false);
     expect(preferences.value.showArtbookSection, isFalse);
@@ -69,6 +70,7 @@ void main() {
     preferences.setSidebarIconsOnly(true);
     preferences.setSidebarShelvesExpanded(false);
     preferences.setReaderControlsAutoHideSeconds(10);
+    preferences.setContinueOnLocalVolumeEndTurn(false);
     preferences.setNoteGalleryLayout(NoteGalleryLayout.masonry);
     preferences.setNoteGalleryCardWidth(220);
     preferences.setAutomaticCacheLimitMiB(2048);
@@ -145,6 +147,7 @@ void main() {
     expect(reopened.value.sidebarIconsOnly, isTrue);
     expect(reopened.value.sidebarShelvesExpanded, isFalse);
     expect(reopened.value.readerControlsAutoHideSeconds, 10);
+    expect(reopened.value.continueOnLocalVolumeEndTurn, isFalse);
     expect(
       reopened.value.seriesReadingStatusSource,
       SeriesReadingStatusSource.bangumi,

@@ -240,7 +240,9 @@ class _ImportModePicker extends StatelessWidget {
       Text(
         mode == LocalImportMode.copy
             ? '保存一份本机副本，可离线阅读。'
-            : '使用原位置。离线阅读取决于原文件是否已下载。',
+            : Theme.of(context).platform == TargetPlatform.iOS
+            ? '使用原位置。离线阅读取决于原文件是否已下载。'
+            : '引用原文件，无需复制。若移动、改名或失去访问权限，可重新关联同一版本。',
         style: Theme.of(context).textTheme.bodySmall,
       ),
     ],
@@ -253,6 +255,10 @@ Future<void> showLocalImportDialog(
   String? folder,
   List<String> files = const [],
   String? referenceLease,
+  LocalImportMode initialMode = LocalImportMode.copy,
+  bool initialRecursive = true,
+  bool rescan = false,
+  void Function(LocalImportMode mode, bool recursive)? onFolderImported,
   VoidCallback? onChanged,
   ValueChanged<LocalComicImportResult>? onImported,
   bool includeExisting = false,
@@ -266,6 +272,10 @@ Future<void> showLocalImportDialog(
     folder: folder,
     files: files,
     referenceLease: referenceLease,
+    initialMode: initialMode,
+    initialRecursive: initialRecursive,
+    rescan: rescan,
+    onFolderImported: onFolderImported,
     onChanged: onChanged,
     onImported: onImported,
     includeExisting: includeExisting,
@@ -280,6 +290,10 @@ class _LocalImportDialog extends StatefulWidget {
     this.folder,
     required this.files,
     this.referenceLease,
+    required this.initialMode,
+    required this.initialRecursive,
+    required this.rescan,
+    this.onFolderImported,
     this.onChanged,
     this.onImported,
     this.includeExisting = false,
@@ -290,11 +304,16 @@ class _LocalImportDialog extends StatefulWidget {
   final String? folder;
   final List<String> files;
   final String? referenceLease;
+  final LocalImportMode initialMode;
+  final bool initialRecursive, rescan;
+  final void Function(LocalImportMode, bool)? onFolderImported;
   final VoidCallback? onChanged;
   final ValueChanged<LocalComicImportResult>? onImported;
   final bool includeExisting;
   final PublicationType? initialPublicationType;
   final Future<void> Function(String)? onFolderSettings;
+  bool get canReference =>
+      referenceLease != null || importer.allowPathReference;
   @override
   State<_LocalImportDialog> createState() => _LocalImportDialogState();
 }
@@ -304,17 +323,21 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
   final _results = <String, String>{};
   final _completed = <String>{};
   CancellationController? _scan;
-  bool _recursive = true, _running = false, _stop = false;
+  late bool _recursive = widget.initialRecursive;
+  bool _running = false, _stop = false;
   int _imported = 0, _skipped = 0, _failed = 0;
   String _query = '', _status = '';
   List<String> _issues = [];
-  LocalImportMode _mode = LocalImportMode.copy;
+  late LocalImportMode _mode = widget.canReference
+      ? widget.initialMode
+      : LocalImportMode.copy;
 
   Future<bool> _isReadable(DocumentId id, {LocalImportMode? mode}) =>
       widget.importer.isReadable(
         id,
-        mode: widget.referenceLease == null ? null : mode ?? _mode,
+        mode: widget.canReference && !widget.rescan ? mode ?? _mode : null,
         verifyOriginal: false,
+        keepRegisteredBookmarks: widget.rescan,
       );
 
   Future<LocalImportCandidate> _prepareItem(
@@ -483,6 +506,9 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
           _skipped++;
         } else {
           _imported++;
+          if (_imported == 1 && widget.folder != null) {
+            widget.onFolderImported?.call(_mode, _recursive);
+          }
         }
         _results[item.path] = result.existing ? '已在书库中' : '已导入';
         widget.onImported?.call(result);
@@ -593,7 +619,13 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
     return PopScope(
       canPop: !busy,
       child: CNDialog(
-        title: Text(widget.folder == null ? '导入本地漫画' : '导入本地文件夹'),
+        title: Text(
+          widget.rescan
+              ? '重新扫描导入文件夹'
+              : widget.folder == null
+              ? '导入本地漫画'
+              : '导入本地文件夹',
+        ),
         maxWidth: 760,
         scrollable: false,
         content: SizedBox(
@@ -632,7 +664,7 @@ class _LocalImportDialogState extends State<_LocalImportDialog> {
                   ],
                 ),
               ],
-              if (widget.referenceLease != null)
+              if (widget.canReference)
                 _ImportModePicker(
                   mode: _mode,
                   onChanged: busy || _completed.isNotEmpty ? null : _selectMode,

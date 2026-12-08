@@ -17,12 +17,37 @@ class ChapterCandidate {
       ChapterCandidate(chapter: value, printedPage: printedPage);
 }
 
-final _heading = RegExp(
-  r'(?:第\s*[0-9０-９一二三四五六七八九十百千零〇两]+\s*[话話章回]|'
-  r'(?:chapter|chap\.?|episode)\s*[0-9]+|序章|终章|終章|番外篇?)',
+const _chapterNumber = r'[0-9０-９一二三四五六七八九十百千零〇两]+';
+const _chapterNumberWithPart = '$_chapterNumber(?:[.．]$_chapterNumber)?';
+const _numberedHeading =
+    r'第\s*'
+    '$_chapterNumberWithPart'
+    r'\s*[话話章回幕节節]|'
+    r'(?:[话話章回幕节節]|その|[#＃])\s*'
+    '$_chapterNumberWithPart|'
+    r'(?:(?:chapter|chap\.?|ch\.?|episode)\s*|c)'
+    '$_chapterNumberWithPart';
+const _namedHeading =
+    r'序章|[终終]章|番外(?:篇)?|特[别別]篇|[附後后]記|附[录錄]|'
+    r'(?:extra|prologue|epilogue)(?![a-zA-Z])';
+
+const chapterHeadingPattern = '(?:$_numberedHeading|$_namedHeading)';
+
+final _heading = RegExp('^$chapterHeadingPattern', caseSensitive: false);
+final _fileHeading = RegExp(
+  r'(?:^|[\s/_.·-]|[\[【(（])('
+  '$chapterHeadingPattern)',
   caseSensitive: false,
 );
 final _toc = RegExp(r'^(.+?)(?:\.{2,}|…+|·{2,}|\s{2,})\s*(\d{1,5})\s*$');
+final _imagePageSuffix = RegExp(
+  r'(?:\s*[_ .-]+(?:page|p)?\s*[0-9０-９]{1,5}|[\[（(][0-9０-９]+[\]）)])$',
+  caseSensitive: false,
+);
+final _barePageCounter = RegExp(
+  r'^(?:ch\.?|c)[0-9０-９]+$',
+  caseSensitive: false,
+);
 
 List<ChapterCandidate> ocrChapterCandidates(
   Iterable<String> lines,
@@ -60,17 +85,25 @@ List<ChapterCandidate> ocrChapterCandidates(
 List<ChapterCandidate> filenameChapterCandidates(ComicDocument document) {
   final seen = <String>{};
   final result = <ChapterCandidate>[];
-  for (var i = 0; i < document.pageCount; i++) {
+  var bareCounters = 0;
+  for (var i = 0; i < document.pageCount && result.length < 512; i++) {
     final page = document.pageAt(i);
     final components = page.sourceName.replaceAll('\\', '/').split('/');
     // Prefer a chapter folder over an individual image filename. This prevents
     // one chapter proposal per image in a correctly named chapter directory.
     final parent = components.length > 1
-        ? components.reversed.skip(1).where(_heading.hasMatch).firstOrNull
+        ? components.reversed.skip(1).where(_fileHeading.hasMatch).firstOrNull
         : null;
     final file = components.last.replaceFirst(RegExp(r'\.[^.]+$'), '');
-    final title = parent ?? (_heading.hasMatch(file) ? file : null);
-    if (title == null || !seen.add(title) || result.length >= 512) continue;
+    if (parent == null && _barePageCounter.hasMatch(file)) bareCounters++;
+    final match = _fileHeading.firstMatch(file);
+    final title =
+        parent ??
+        (match == null
+            ? null
+            : file.substring(0, match.end) +
+                  file.substring(match.end).replaceFirst(_imagePageSuffix, ''));
+    if (title == null || !seen.add(title.trim().toLowerCase())) continue;
     result.add(
       ChapterCandidate(
         chapter: EditorialChapter(
@@ -84,6 +117,13 @@ List<ChapterCandidate> filenameChapterCandidates(ComicDocument document) {
         ),
       ),
     );
+  }
+  // A flat archive named c001.png, c002.png, ... uses these tokens as
+  // image numbers. Sparse chapter-start filenames still make candidates.
+  if (bareCounters >= 3 &&
+      bareCounters == result.length &&
+      (result.length == 512 || bareCounters * 2 >= document.pageCount)) {
+    return const [];
   }
   return result;
 }

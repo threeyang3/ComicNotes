@@ -6,6 +6,7 @@ import 'package:comicnotes/features/notes/note_editor.dart';
 import 'package:comicnotes/features/reader/reader_launcher.dart';
 import 'package:comicnotes/features/reader/reader_preferences_store.dart';
 import 'package:comicnotes/features/reading_stats/reading_statistics_store.dart';
+import 'package:comicnotes/features/settings/app_preferences.dart';
 import 'package:comicnotes_annotations/comicnotes_annotations.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
@@ -19,6 +20,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:sqlite3/sqlite3.dart';
+
+import 'support/widget_io.dart';
 
 void main() {
   testWidgets('spread actions save one durable note with both visual pages', (
@@ -279,6 +282,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
 
+      await finishWidgetIO(tester, preferences.flush());
       final restored = ReaderPreferencesStore(file: file);
       final reopened = _Fixture([
         _VolumeDocument('first', 1),
@@ -318,6 +322,11 @@ void main() {
     final fixture = _Fixture([_VolumeDocument('first', 1)]);
     await fixture.mount(tester, preferences: preferences);
     await _chooseReaderMenu(tester, '阅读', '设为全局默认');
+    await _pumpUntil(
+      tester,
+      () => find.text('阅读设置未能保存，请检查本机存储权限。').evaluate().isNotEmpty,
+      'write failure feedback',
+    );
 
     expect(find.byKey(const ValueKey('reader-reading-panel')), findsNothing);
     expect(find.text('已设为全局默认'), findsNothing);
@@ -339,10 +348,9 @@ void main() {
       final first = _VolumeDocument('first', 1);
       final second = _VolumeDocument('second', 2);
       final fixture = _Fixture([first, second]);
-      await fixture.mount(
-        tester,
-        preferences: ReaderPreferencesStore(file: file),
-      );
+      final preferences = ReaderPreferencesStore(file: file);
+      addTearDown(preferences.dispose);
+      await fixture.mount(tester, preferences: preferences);
       await tester.tap(find.byTooltip('阅读'));
       await tester.pumpAndSettle();
       for (final label in ['连续滚动', '从右向左']) {
@@ -351,6 +359,7 @@ void main() {
         await tester.pumpAndSettle();
       }
       await _completeReaderPanel(tester, 'reader-reading-panel');
+      await finishWidgetIO(tester, preferences.flush());
       final saved = ReaderPreferencesStore(file: file).forSeries('series');
       expect(saved.layout, 'continuous');
       expect(saved.direction, 'rightToLeft');
@@ -942,13 +951,63 @@ void main() {
     },
   );
 
+  testWidgets('turning past the last page opens the only same local edition', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1, edition: '台版', resumePage: 2);
+    final next = _VolumeDocument('next', 2, edition: '台版');
+    final other = _VolumeDocument('other', 2, edition: '日版');
+    final fixture = _Fixture([first, next, other], localReplicas: true);
+    final opened = <DocumentId>[];
+    await fixture.mount(
+      tester,
+      openVolumeDocument: (id, _) async {
+        opened.add(id);
+        return fixture.document(id);
+      },
+    );
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await _waitForDocument(tester, next);
+    expect(opened, [next.id]);
+    expect(find.text('本卷已读完'), findsNothing);
+    expect(find.textContaining('已进入 第 2 卷'), findsOneWidget);
+    expect(fixture.progress(other), isNull);
+  });
+
+  testWidgets('Reading panel can disable automatic local continuation', (
+    tester,
+  ) async {
+    final first = _VolumeDocument('first', 1, resumePage: 2);
+    final next = _VolumeDocument('next', 2);
+    final fixture = _Fixture([first, next], localReplicas: true);
+    final app = AppPreferencesStore();
+    addTearDown(app.dispose);
+    await fixture.mount(tester, appPreferences: app);
+    expect(app.value.continueOnLocalVolumeEndTurn, isTrue);
+
+    await tester.tap(find.byTooltip('阅读'));
+    await tester.pumpAndSettle();
+    final toggle = find.text(continueOnLocalVolumeEndTurnLabel);
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.value.continueOnLocalVolumeEndTurn, isFalse);
+    await _completeReaderPanel(tester, 'reader-reading-panel');
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(_reader(tester).document.id, first.id);
+    expect(find.text('本卷已读完'), findsOneWidget);
+  });
+
   testWidgets('a gap and different editions require an explicit choice', (
     tester,
   ) async {
     final first = _VolumeDocument('first', 2, edition: '台版', resumePage: 2);
     final japanese = _VolumeDocument('japanese', 4, edition: '日版');
     final colored = _VolumeDocument('colored', 4, edition: '彩版');
-    final fixture = _Fixture([first, japanese, colored]);
+    final fixture = _Fixture([first, japanese, colored], localReplicas: true);
     final opened = <DocumentId>[];
     await fixture.mount(
       tester,
@@ -959,7 +1018,11 @@ void main() {
     );
     expect(find.textContaining('下个已入库卷册：第 4 卷'), findsOneWidget);
     expect(find.textContaining('未登记第 3 卷'), findsOneWidget);
-    await tester.tap(find.text('继续阅读下一本'));
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    await tester.pumpAndSettle();
+    expect(find.text('本卷已读完'), findsOneWidget);
+    expect(opened, isEmpty);
+    await tester.tap(find.text('继续阅读下一本').last);
     await tester.pumpAndSettle();
     expect(find.text('选择下一卷版本'), findsOneWidget);
     expect(opened, isEmpty);
@@ -1191,8 +1254,11 @@ Future<void> _pumpUntil(
 }
 
 class _Fixture {
-  _Fixture(this.documents, {MemoryAnnotationStore? notes})
-    : notes = notes ?? MemoryAnnotationStore() {
+  _Fixture(
+    this.documents, {
+    MemoryAnnotationStore? notes,
+    bool localReplicas = false,
+  }) : notes = notes ?? MemoryAnnotationStore() {
     final series = Series(id: const SeriesId('series'), title: 'Test Series');
     catalog = MemoryLibraryCatalog([
       for (final document in documents)
@@ -1212,6 +1278,14 @@ class _Fixture {
           ),
           edition: document.edition,
           editionIsManual: true,
+          replica: localReplicas
+              ? DocumentReplica(
+                  id: DocumentReplicaId('local-${document.id.value}'),
+                  documentId: document.id,
+                  sourceId: const SourceId('local'),
+                  locator: SourceLocator(document.id.value),
+                )
+              : null,
           progress: document.resumePage == null
               ? null
               : DocumentProgress(
@@ -1242,6 +1316,7 @@ class _Fixture {
     Size size = const Size(1400, 1000),
     bool iPhone = false,
     ReaderPreferencesStore? preferences,
+    AppPreferencesStore? appPreferences,
     ReadingStatisticsStore? readingStatistics,
     NoteAttachments? attachments,
     VoidCallback? onReturnHome,
@@ -1259,6 +1334,7 @@ class _Fixture {
       openDocument: (id) async => document(id),
       openVolumeDocument: openVolumeDocument,
       preferences: preferences,
+      appPreferences: appPreferences,
       readingStatistics: readingStatistics,
       attachments: attachments,
     );

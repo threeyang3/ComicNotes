@@ -42,6 +42,7 @@ import '../documents/local_document_factory.dart';
 import '../documents/quark_reader_preview.dart';
 import '../../platform/ipad_original_files.dart';
 import '../sources/source_errors.dart';
+import 'reader_mark_chapter.dart';
 import 'reader_preferences_store.dart';
 import 'epub_reader_screen.dart';
 import '../light_novel/light_novel_store.dart';
@@ -76,6 +77,7 @@ class ReaderLauncher {
     this.lightNovels,
     this.contentSearch,
     this.privacy,
+    this.editorialSuggestionsForSeries,
     this.iPhone = false,
   }) : _isTemporary = false;
 
@@ -94,6 +96,7 @@ class ReaderLauncher {
        lightNovels = null,
        contentSearch = null,
        privacy = null,
+       editorialSuggestionsForSeries = null,
        _isTemporary = true;
 
   final bool _isTemporary;
@@ -105,6 +108,8 @@ class ReaderLauncher {
   final LightNovelStore? lightNovels;
   final ContentSearchStore? contentSearch;
   final PrivacySpaceController? privacy;
+  final List<MetadataSuggestion> Function(SeriesId)?
+  editorialSuggestionsForSeries;
   final LibraryCatalog catalog;
   final AnnotationStore annotationStore;
   final Future<ComicDocument> Function(DocumentId) openDocument;
@@ -388,6 +393,7 @@ class ReaderLauncher {
       StateSetter refresh, {
       required _ReaderVolume current,
       ReaderVolumeTarget? target,
+      LibraryEntry? automaticTarget,
       ({LibraryEntry entry, Annotation annotation})? annotationTarget,
       List<ReaderVolumeTarget> volumes = const [],
       String pickerTitle = '选择下一卷版本',
@@ -407,6 +413,9 @@ class ReaderLauncher {
         if (annotationTarget != null) {
           candidate = annotationTarget.entry;
           publication = candidate.publication.id;
+        } else if (automaticTarget != null) {
+          candidate = automaticTarget;
+          publication = target!.publication.id;
         } else {
           final selection = target == null
               ? await (_usesNovelEditions(current.entry)
@@ -458,9 +467,18 @@ class ReaderLauncher {
           return;
         }
         if (latest.document.id == current.entry.document.id) return;
-        final start = annotationTarget == null && latest.isRead
-            ? await _restartChoice(readerContext, _volumeTitle(latest))
-            : false;
+        final start = switch ((
+          latest.isRead,
+          annotationTarget,
+          automaticTarget,
+        )) {
+          (true, null, null) => await _restartChoice(
+            readerContext,
+            _volumeTitle(latest),
+          ),
+          (true, null, _) => true,
+          _ => false,
+        };
         if (start == null ||
             !readerContext.mounted ||
             !onReader(readerContext)) {
@@ -528,6 +546,13 @@ class ReaderLauncher {
           pending = null;
         });
         onSourceLocationChanged?.call();
+        if (automaticTarget != null && readerContext.mounted) {
+          cnShowNotice(
+            readerContext,
+            CNNotice(title: '已进入 $title', kind: CNNoticeKind.success),
+            fallbackDuration: const Duration(seconds: 2),
+          );
+        }
       } finally {
         if (!committed) await prepared?.closeIfUnhanded();
         switching = false;
@@ -623,6 +648,16 @@ class ReaderLauncher {
       }
     }
 
+    ReaderVolumeSequence sequenceFor(LibraryEntry current) =>
+        ReaderVolumeSequence(
+          _seriesEntries(current.series.id).where(
+            (entry) =>
+                !_usesNovelEditions(current) ||
+                entry.document.format == DocumentFormat.epub,
+          ),
+          current,
+        );
+
     try {
       beginLoading();
       final viewport = MediaQuery.sizeOf(context);
@@ -660,16 +695,9 @@ class ReaderLauncher {
         builder: (_) => StatefulBuilder(
           builder: (readerContext, refresh) {
             final current = volume!;
-            final sequence = ReaderVolumeSequence(
-              _seriesEntries(current.entry.series.id).where(
-                (entry) =>
-                    !_usesNovelEditions(current.entry) ||
-                    entry.document.format == DocumentFormat.epub,
-              ),
-              current.entry,
-            );
+            final sequence = sequenceFor(current.entry);
             final previous = sequence.previous;
-            final next = sequence.next;
+            final next = sequence.hasAmbiguousNextOrder ? null : sequence.next;
             final canChoose =
                 sequence.volumes.length > 1 ||
                 sequence.volumes.single.candidates.length > 1;
@@ -687,6 +715,34 @@ class ReaderLauncher {
                 return _volumeTitle(target.candidates.single);
               }
               return '${target.title} · 选择版本';
+            }
+
+            bool continueAutomatically() {
+              if (switching ||
+                  !identical(volume, current) ||
+                  !onReader(readerContext)) {
+                return true;
+              }
+              final activeEntry = _entry(current.entry.document.id);
+              if (activeEntry == null) return false;
+              final sequence = sequenceFor(activeEntry);
+              final next = sequence.next;
+              final candidate = sequence.automaticLocalNext(activeEntry);
+              if (next == null ||
+                  candidate == null ||
+                  failed.contains(next.publication.id)) {
+                return false;
+              }
+              unawaited(
+                switchVolume(
+                  readerContext,
+                  refresh,
+                  current: current,
+                  target: next,
+                  automaticTarget: candidate,
+                ),
+              );
+              return true;
             }
 
             current.handedToReader = true;
@@ -714,8 +770,13 @@ class ReaderLauncher {
                   '当前未登记第 $first 卷',
                 (first: final first, last: final last) =>
                   '当前未登记第 $first–$last 卷',
+                null when sequence.hasAmbiguousNextOrder => '无法确定下一卷的卷序，请选择卷册。',
                 null => null,
               },
+              onAutomaticEndTurn:
+                  current.preview == null && current.remoteOpenClock == null
+                  ? continueAutomatically
+                  : null,
               onPrevious: previous == null
                   ? null
                   : () => unawaited(
@@ -821,6 +882,7 @@ class ReaderLauncher {
       pending?.cancel();
       finishLoading();
       await volume?.closeIfUnhanded();
+      await preferences?.flushBestEffort();
     }
   }
 
@@ -1393,6 +1455,7 @@ class ReaderLauncher {
     String? previousTitle,
     String? nextTitle,
     String? nextWarning,
+    bool Function()? onAutomaticEndTurn,
     VoidCallback? onPrevious,
     VoidCallback? onNext,
     VoidCallback? onChoose,
@@ -1410,9 +1473,14 @@ class ReaderLauncher {
     final previewLabel = preview?.format == DocumentFormat.mobi
         ? '夸克 MOBI 按页读取'
         : '夸克 PDF 预览';
-    void updatePreferences(VoidCallback save) {
+    Future<void> useAsDefaults(ReaderPreferences value) async {
       try {
-        save();
+        await savedPreferences!.commitDefaults((_) => value);
+        if (!context.mounted) return;
+        cnShowNotice(
+          context,
+          const CNNotice(title: '已设为全局默认', kind: CNNoticeKind.success),
+        );
       } catch (_) {
         if (context.mounted) _message(context, '阅读设置未能保存，请检查本机存储权限。');
       }
@@ -1451,17 +1519,13 @@ class ReaderLauncher {
       );
       volume.completedReading = finished;
       if (opened.epubPublication == null) {
-        try {
-          savedPreferences?.saveSplitResumeHalf(
-            entry.document.id.value,
-            fingerprint: opened.fingerprint,
-            pageId: pageId,
-            progressUpdatedAt: updatedAt,
-            halfFromLeft: splitHalfFromLeft,
-          );
-        } on FileSystemException {
-          // The library still records the source page if local state cannot be saved.
-        }
+        savedPreferences?.saveSplitResumeHalf(
+          entry.document.id.value,
+          fingerprint: opened.fingerprint,
+          pageId: pageId,
+          progressUpdatedAt: updatedAt,
+          halfFromLeft: splitHalfFromLeft,
+        );
       }
     }
 
@@ -1628,6 +1692,20 @@ class ReaderLauncher {
                   opened,
                 )
               : null,
+          onMarkChapter:
+              libraryTools &&
+                  catalog is SqliteLibraryCatalog &&
+                  entry.document.format != DocumentFormat.remotePages &&
+                  !entry.document.isReflowableEpub
+              ? (page) => isCurrentVolume()
+                    ? markReaderChapter(
+                        context,
+                        catalog: catalog as SqliteLibraryCatalog,
+                        document: opened,
+                        pageIndex: page,
+                      )
+                    : Future.value(false)
+              : null,
           onEditDocument:
               preview == null &&
                   catalog is SqliteLibraryCatalog &&
@@ -1645,6 +1723,12 @@ class ReaderLauncher {
                         document: opened,
                         native: NativeEditorial(),
                         localPath: localPath,
+                        suggestions:
+                            editorialSuggestionsForSeries?.call(
+                              _entry(entry.document.id)?.series.id ??
+                                  entry.series.id,
+                            ) ??
+                            const [],
                       ),
                       pageIndex: page,
                       quarterTurns: turns,
@@ -1675,53 +1759,30 @@ class ReaderLauncher {
               const {},
           onGutterMarkChanged: savedPreferences == null
               ? null
-              : (spread, bounds) => updatePreferences(
-                  () => savedPreferences.saveGutterMark(
-                    entry.document.id.value,
-                    spread,
-                    bounds,
-                  ),
+              : (spread, bounds) => savedPreferences.saveGutterMark(
+                  entry.document.id.value,
+                  spread,
+                  bounds,
                 ),
           onPageRotationChanged: savedPreferences == null
               ? null
-              : (page, rotation) => updatePreferences(
-                  () => savedPreferences.savePageRotation(
-                    entry.document.id.value,
-                    page,
-                    rotation,
-                  ),
+              : (page, rotation) => savedPreferences.savePageRotation(
+                  entry.document.id.value,
+                  page,
+                  rotation,
                 ),
           onPreferencesChanged: savedPreferences == null
               ? null
-              : (value) => updatePreferences(
-                  () => savedPreferences.save(seriesId, value),
-                ),
+              : (value) => savedPreferences.save(seriesId, value),
           onAnnotationDisplayChanged: savedPreferences == null
               ? null
-              : (mode) => updatePreferences(
-                  () => savedPreferences.setSeriesAnnotationDisplay(
-                    seriesId,
-                    mode,
-                  ),
-                ),
-          onSetDefaults: savedPreferences == null
-              ? null
-              : (value) => updatePreferences(() {
-                  savedPreferences.setDefaults(value);
-                  if (context.mounted) {
-                    cnShowNotice(
-                      context,
-                      const CNNotice(
-                        title: '已设为全局默认',
-                        kind: CNNoticeKind.success,
-                      ),
-                    );
-                  }
-                }),
+              : (mode) =>
+                    savedPreferences.setSeriesAnnotationDisplay(seriesId, mode),
+          onSetDefaults: savedPreferences == null ? null : useAsDefaults,
           onResetPreferences: savedPreferences == null
               ? null
               : () {
-                  updatePreferences(() => savedPreferences.reset(seriesId));
+                  savedPreferences.reset(seriesId);
                   return _preferencesFor(
                     entry,
                     opened,
@@ -1735,6 +1796,25 @@ class ReaderLauncher {
           nextVolumeWarning: nextWarning,
           onChooseVolume: onChoose,
           showVolumeEnd: !_isTemporary,
+          continueOnEndTurn:
+              onAutomaticEndTurn != null &&
+              (appPreferences?.value.continueOnLocalVolumeEndTurn ?? true),
+          onAutomaticEndTurn: onAutomaticEndTurn,
+          continueOnEndTurnPreference: switch (appPreferences) {
+            final store? when libraryTools => (
+              read: () => store.value.continueOnLocalVolumeEndTurn,
+              write: (value) {
+                try {
+                  store.setContinueOnLocalVolumeEndTurn(value);
+                } on FileSystemException {
+                  if (context.mounted) {
+                    _message(context, '阅读设置未能保存，请检查本机存储权限。');
+                  }
+                }
+              },
+            ),
+            _ => null,
+          },
           onReturnHome: onReturnHome,
           onReadingPausedChanged: activity?.setComicReaderPaused,
           volumeLoadingLabel: loadingLabel,

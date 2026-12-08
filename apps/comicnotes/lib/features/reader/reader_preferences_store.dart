@@ -1,4 +1,5 @@
 import 'dart:ui' show Size;
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:comicnotes_core/comicnotes_core.dart';
@@ -8,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:sqlite3/sqlite3.dart';
 import '../folders/folder_settings.dart';
 import 'epub_reader_state.dart';
+import 'reader_preferences_persistence.dart';
 
 typedef _SplitResumeHalf = ({
   String fingerprint,
@@ -153,11 +155,17 @@ class ReaderPreferencesStore extends ChangeNotifier {
       json: _embeddedEpub,
       database: database,
       onPersist: database == null
-          ? (snapshot) => _persist(_defaults, _series, epubSnapshot: snapshot)
+          ? (snapshot) {
+              _embeddedEpub = snapshot;
+              _persist();
+            }
           : null,
     );
   }
   final File? file;
+  late final ReaderPreferencesPersistence? _persistence = file == null
+      ? null
+      : ReaderPreferencesPersistence(file!, _snapshot);
   Object? _embeddedEpub;
   late final EpubReaderStateStore epub;
   // The serialized stock defaults identify older files with no user override.
@@ -181,6 +189,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
   }
 
   ReaderPreferences? _defaults;
+  Future<void> _defaultCommit = Future.value();
   final _series = <String, ReaderPreferences>{};
   ReaderAnnotationDisplay _defaultAnnotationDisplay =
       ReaderAnnotationDisplay.filled;
@@ -200,11 +209,7 @@ class ReaderPreferencesStore extends ChangeNotifier {
   void rememberLastRead(String id) {
     if (id.isEmpty || id == _lastReadDocumentId) return;
     _lastReadDocumentId = id;
-    try {
-      _persist(_defaults, _series);
-    } on FileSystemException {
-      // The current process can still resume this document.
-    }
+    _persist();
   }
 
   /// A local refinement of the exact page-level progress event that saved it.
@@ -256,8 +261,8 @@ class ReaderPreferencesStore extends ChangeNotifier {
     } else {
       next[documentId] = saved;
     }
-    _persist(_defaults, _series, splitResumeHalves: next);
     _splitResumeHalves = next;
+    _persist();
   }
 
   Map<PageId, ReaderPageRotation> rotationsForDocument(String id) =>
@@ -282,10 +287,10 @@ class ReaderPreferencesStore extends ChangeNotifier {
     } else {
       next[documentId] = pages;
     }
-    _persist(_defaults, _series, rotations: next);
     _pageRotations
       ..clear()
       ..addAll(next);
+    _persist();
   }
 
   Map<String, ReaderGutterBounds> gutterMarksForDocument(String id) =>
@@ -308,10 +313,10 @@ class ReaderPreferencesStore extends ChangeNotifier {
     } else {
       marks[documentId] = spreads;
     }
-    _persist(_defaults, _series, gutterMarks: marks);
     _gutterMarks
       ..clear()
       ..addAll(marks);
+    _persist();
   }
 
   ReaderPreferences forSeries(
@@ -386,10 +391,10 @@ class ReaderPreferencesStore extends ChangeNotifier {
     } else {
       next[location.key] = (location: location, settings: settings);
     }
-    _persist(_defaults, _series, folders: next);
     _folders
       ..clear()
       ..addAll(next);
+    _persist();
     notifyListeners();
   }
 
@@ -413,137 +418,151 @@ class ReaderPreferencesStore extends ChangeNotifier {
       ..._documentFolders,
       for (final item in changed) item.key: item.value,
     };
-    _persist(_defaults, _series, documentFolders: next);
     _documentFolders
       ..clear()
       ..addAll(next);
+    _persist();
     notifyListeners();
   }
 
   ReaderPreferences get defaults => (_defaults ?? _deviceDefaults)
       .withAnnotationDisplay(_defaultAnnotationDisplay);
   void save(String id, ReaderPreferences value) {
-    _persist(_defaults, {..._series, id: value});
+    if (_series[id] == value) return;
     _series[id] = value;
+    _persist();
   }
 
   void setDefaults(ReaderPreferences value) {
-    _persist(value, _series, defaultAnnotationDisplay: value.annotationDisplay);
     _defaults = value;
     _defaultAnnotationDisplay = value.annotationDisplay;
+    _persist();
     notifyListeners();
+  }
+
+  /// An explicit settings submission reports success only after its snapshot
+  /// reaches disk. Earlier settings submissions settle before computing it.
+  Future<void> commitDefaults(
+    ReaderPreferences Function(ReaderPreferences) change, {
+    bool annotationOnly = false,
+  }) {
+    final commit = _defaultCommit.then((_) async {
+      final previous = _defaults;
+      final previousMode = _defaultAnnotationDisplay;
+      final next = change(defaults);
+      final nextDefaults = annotationOnly ? previous : next;
+      _defaults = nextDefaults;
+      _defaultAnnotationDisplay = next.annotationDisplay;
+      _persist();
+      try {
+        await _persistence?.flush(drain: false);
+      } on FileSystemException {
+        if (identical(_defaults, nextDefaults) &&
+            _defaultAnnotationDisplay == next.annotationDisplay) {
+          _defaults = previous;
+          _defaultAnnotationDisplay = previousMode;
+          _persist();
+        }
+        rethrow;
+      }
+      if (!hasListeners) return;
+      notifyListeners();
+    });
+    _defaultCommit = commit.then<void>((_) {}, onError: (Object _) {});
+    return commit;
   }
 
   /// Changing annotation visibility alone keeps automatic reading defaults.
   void setDefaultAnnotationDisplay(ReaderAnnotationDisplay mode) {
     if (mode == _defaultAnnotationDisplay) return;
-    _persist(_defaults, _series, defaultAnnotationDisplay: mode);
     _defaultAnnotationDisplay = mode;
+    _persist();
     notifyListeners();
   }
 
   /// Only an explicit choice in the reader creates a series override.
   void setSeriesAnnotationDisplay(String id, ReaderAnnotationDisplay mode) {
     if (_seriesAnnotationDisplays[id] == mode) return;
-    final next = {..._seriesAnnotationDisplays, id: mode};
-    _persist(_defaults, _series, seriesAnnotationDisplays: next);
     _seriesAnnotationDisplays[id] = mode;
+    _persist();
   }
 
   void reset(String id) {
-    final next = Map<String, ReaderPreferences>.of(_series)..remove(id);
-    final modes = {..._seriesAnnotationDisplays}..remove(id);
-    _persist(_defaults, next, seriesAnnotationDisplays: modes);
     _series.remove(id);
     _seriesAnnotationDisplays.remove(id);
+    _persist();
   }
 
-  void _persist(
-    ReaderPreferences? defaults,
-    Map<String, ReaderPreferences> series, {
-    ReaderAnnotationDisplay? defaultAnnotationDisplay,
-    Map<String, ReaderAnnotationDisplay>? seriesAnnotationDisplays,
-    Map<String, Map<PageId, ReaderPageRotation>>? rotations,
-    Map<String, Map<String, ReaderGutterBounds>>? gutterMarks,
-    Map<String, ({FolderLocation location, FolderSettings settings})>? folders,
-    Map<String, FolderLocation>? documentFolders,
-    Map<String, _SplitResumeHalf>? splitResumeHalves,
-    Map<String, Object?>? epubSnapshot,
-  }) {
-    if (file == null) return;
-    final halves = splitResumeHalves ?? _splitResumeHalves;
-    file!.parent.createSync(recursive: true);
-    final temporary = File('${file!.path}.tmp');
-    try {
-      temporary.writeAsStringSync(
-        jsonEncode({
-          'version': 3,
-          if (!epub.hasDatabaseSnapshot)
-            'epub': epubSnapshot ?? _embeddedEpub ?? epub.toJson(),
-          'hasCustomDefaults': defaults != null,
-          'defaults': {
-            ...(defaults ?? _stockDefaults).toJson(),
-            'annotationDisplay':
-                (defaultAnnotationDisplay ?? _defaultAnnotationDisplay).name,
-          },
-          'series': series.map(
-            (key, value) =>
-                MapEntry(key, value.toJson()..remove('annotationDisplay')),
-          ),
-          'seriesAnnotationDisplays':
-              (seriesAnnotationDisplays ?? _seriesAnnotationDisplays).map(
-                (key, value) => MapEntry(key, value.name),
-              ),
-          'folders': [
-            for (final item in (folders ?? _folders).values)
-              {
-                'location': item.location.toJson(),
-                'settings': item.settings.toJson(),
-              },
-          ],
-          // A folder's ancestor chain is shared by all its books. Do not copy
-          // long source paths into every binding in a large imported library.
-          'folderLocations': {
-            for (final location in (documentFolders ?? _documentFolders).values)
-              location.key: location.toJson(),
-          }.values.toList(),
-          'documentFolders': (documentFolders ?? _documentFolders).map(
-            (key, value) => MapEntry(key, value.key),
-          ),
-          if (_lastReadDocumentId != null)
-            'lastReadDocumentId': _lastReadDocumentId,
-          if (halves.isNotEmpty)
-            'splitResumeHalves': halves.map(
-              (id, resume) => MapEntry(id, {
-                'fingerprint': resume.fingerprint,
-                'pageId': resume.pageId.value,
-                'progressMicros': resume.progressMicros,
-                'halfFromLeft': resume.halfFromLeft,
-              }),
-            ),
-          'gutterMarks': (gutterMarks ?? _gutterMarks).map(
-            (document, spreads) => MapEntry(
-              document,
-              spreads.map(
-                (spread, bounds) => MapEntry(spread, bounds.toJson()),
-              ),
-            ),
-          ),
-          'pageRotations': (rotations ?? _pageRotations).map(
-            (document, pages) => MapEntry(
-              document,
-              pages.map(
-                (page, rotation) => MapEntry(page.value, rotation.toJson()),
-              ),
-            ),
-          ),
-        }),
-        flush: true,
-      );
-      temporary.renameSync(file!.path);
-      if (epubSnapshot != null) _embeddedEpub = epubSnapshot;
-    } finally {
-      if (temporary.existsSync()) temporary.deleteSync();
-    }
+  void _persist() => _persistence?.changed();
+
+  Future<void> flush() async {
+    await _defaultCommit;
+    await _persistence?.flush();
   }
+
+  Future<void> flushBestEffort() async {
+    await _defaultCommit;
+    await _persistence?.flushBestEffort();
+  }
+
+  @override
+  void dispose() {
+    unawaited(flushBestEffort());
+    super.dispose();
+  }
+
+  Map<String, Object?> _snapshot() => {
+    'version': 3,
+    if (!epub.hasDatabaseSnapshot) 'epub': _embeddedEpub ?? epub.toJson(),
+    'hasCustomDefaults': _defaults != null,
+    'defaults': {
+      ...(_defaults ?? _stockDefaults).toJson(),
+      'annotationDisplay': _defaultAnnotationDisplay.name,
+    },
+    'series': _series.map(
+      (key, value) =>
+          MapEntry(key, value.toJson()..remove('annotationDisplay')),
+    ),
+    'seriesAnnotationDisplays': _seriesAnnotationDisplays.map(
+      (key, value) => MapEntry(key, value.name),
+    ),
+    'folders': [
+      for (final item in _folders.values)
+        {
+          'location': item.location.toJson(),
+          'settings': item.settings.toJson(),
+        },
+    ],
+    // A folder's ancestor chain is shared by all its books. Do not copy
+    // long source paths into every binding in a large imported library.
+    'folderLocations': {
+      for (final location in _documentFolders.values)
+        location.key: location.toJson(),
+    }.values.toList(),
+    'documentFolders': _documentFolders.map(
+      (key, value) => MapEntry(key, value.key),
+    ),
+    if (_lastReadDocumentId != null) 'lastReadDocumentId': _lastReadDocumentId,
+    if (_splitResumeHalves.isNotEmpty)
+      'splitResumeHalves': _splitResumeHalves.map(
+        (id, resume) => MapEntry(id, {
+          'fingerprint': resume.fingerprint,
+          'pageId': resume.pageId.value,
+          'progressMicros': resume.progressMicros,
+          'halfFromLeft': resume.halfFromLeft,
+        }),
+      ),
+    'gutterMarks': _gutterMarks.map(
+      (document, spreads) => MapEntry(
+        document,
+        spreads.map((spread, bounds) => MapEntry(spread, bounds.toJson())),
+      ),
+    ),
+    'pageRotations': _pageRotations.map(
+      (document, pages) => MapEntry(
+        document,
+        pages.map((page, rotation) => MapEntry(page.value, rotation.toJson())),
+      ),
+    ),
+  };
 }

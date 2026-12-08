@@ -58,7 +58,7 @@ class AppDelegate: FlutterAppDelegate {
     let files = urls.filter { $0.isFileURL }
     if !files.isEmpty {
       libraryWindow?.showLibrary()
-      Self.localFiles.receive(files)
+      Self.localFiles.receive(files, canReference: files.allSatisfy { IPadOriginalFiles.isDurableSelection($0) })
     }
     let other = urls.filter { !$0.isFileURL && $0.scheme?.lowercased() != "manjian" }
     if !other.isEmpty { super.application(application, open: other) }

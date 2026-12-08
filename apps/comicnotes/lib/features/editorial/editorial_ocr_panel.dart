@@ -8,6 +8,7 @@ import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'chapter_alignment.dart';
 import 'chapter_candidates.dart';
 import 'editorial_session.dart';
 import '../translation/japanese_text_selection.dart';
@@ -197,6 +198,63 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
       if (_ownedRequest == request) _ownedRequest = null;
       if (mounted) setState(() => _recognizing = false);
     }
+  }
+
+  Future<void> _reviewCandidates(OcrResult result) async {
+    if (_recognizing || _language == null) return;
+    final session = widget.session;
+    final document = session.document;
+    final toc = parseChapterTocBoxes(result.lines);
+    if (toc.isEmpty) {
+      widget.onCandidates(
+        ocrChapterCandidates(
+          result.lines.map((line) => line.text),
+          document,
+          _page,
+        ),
+      );
+      return;
+    }
+    final tocPage = _page;
+    final language = _language!;
+    final generation = _generation;
+    bool active() => mounted && generation == _generation;
+    setState(() => _recognizing = true);
+    late List<AlignedChapter> aligned;
+    try {
+      aligned = await probeAndAlignChapterToc(
+        toc,
+        pageCount: document.pageCount,
+        tocIndex: tocPage,
+        read: (index) async {
+          if (!active()) throw StateError('页码核对已取消。');
+          final bytes = await document.readPage(index);
+          if (!active()) throw StateError('页码核对已取消。');
+          final request = _ownedRequest = generateUuidV4();
+          try {
+            final probe = await session.native.recognize(
+              bytes: bytes,
+              language: language,
+              requestId: request,
+            );
+            return probe.lines;
+          } finally {
+            if (_ownedRequest == request) _ownedRequest = null;
+          }
+        },
+      );
+    } catch (_) {
+      if (!active()) return;
+      aligned = toc.map(AlignedChapter.new).toList();
+    } finally {
+      if (mounted) setState(() => _recognizing = false);
+    }
+    if (!active()) return;
+    if (!session.documentIsCurrent) {
+      setState(() => _error = '本卷文件已变化，请重新打开整理器后核对目录。');
+      return;
+    }
+    widget.onCandidates(alignedTocCandidates(document, tocPage, aligned));
   }
 
   @override
@@ -475,13 +533,9 @@ class _EditorialOcrPanelState extends State<EditorialOcrPanel> {
                               child: const Text('创建章节'),
                             ),
                             TextButton(
-                              onPressed: () => widget.onCandidates(
-                                ocrChapterCandidates(
-                                  result.lines.map((line) => line.text),
-                                  widget.session.document,
-                                  _page,
-                                ),
-                              ),
+                              onPressed: _recognizing
+                                  ? null
+                                  : () => _reviewCandidates(result),
                               child: const Text('审核章节候选'),
                             ),
                             if (result.languages.any(

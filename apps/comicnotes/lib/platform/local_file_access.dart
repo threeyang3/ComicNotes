@@ -113,6 +113,17 @@ class LocalFileAccess {
     }
   }
 
+  Future<Uint8List?> bookmarkImportFolder(LocalFileSelection selection) async {
+    final lease = selection.lease;
+    if (lease == null || !selection.canReference) return null;
+    return channel.invokeMethod<Uint8List>('bookmarkImportFolder', lease);
+  }
+
+  Future<LocalFileSelection?> reopenImportFolder(Uint8List bookmark) async =>
+      LocalFileSelection.decode(
+        await channel.invokeMethod<Object?>('reopenImportFolder', bookmark),
+      );
+
   Future<void> copyFile(String source, String target) async {
     try {
       await channel.invokeMethod<void>('copyFile', {

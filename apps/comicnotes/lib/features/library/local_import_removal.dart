@@ -8,6 +8,7 @@ import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:path/path.dart' as p;
 
 import '../../platform/ipad_original_files.dart';
+import 'local_import_mode.dart';
 
 class LocalImportRemovalResult {
   const LocalImportRemovalResult({
@@ -86,7 +87,9 @@ class LocalImportRemoval {
         unlocks.add(usage.deleting(replica.id));
       }
       for (final replica in imports) {
-        final owned = await _ownedPath(replica.location);
+        final owned = isReferencedLocalReplica(replica)
+            ? null
+            : await _ownedPath(replica.location);
         var removedFile = false;
         if (owned != null) {
           try {

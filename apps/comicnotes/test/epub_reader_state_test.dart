@@ -24,7 +24,7 @@ void main() {
     pageCount: 11,
   );
 
-  test('EPUB and comic preferences share one atomic backed-up file', () {
+  test('EPUB and comic preferences share one atomic backed-up file', () async {
     final directory = Directory.systemTemp.createTempSync('epub-preferences-');
     addTearDown(() => directory.deleteSync(recursive: true));
     final file = File('${directory.path}/reader-preferences.json');
@@ -45,6 +45,7 @@ void main() {
     preferences.setDefaults(const ReaderPreferences(doublePage: true));
     preferences.epub.saveLocation('novel', 'revision', second);
     preferences.reset('unrelated');
+    await preferences.flush();
 
     final restored = ReaderPreferencesStore(file: file);
     addTearDown(restored.dispose);
@@ -79,7 +80,7 @@ void main() {
 
   test(
     'SQLite migrates old EPUB settings and commits only the changed location',
-    () {
+    () async {
       final directory = Directory.systemTemp.createTempSync(
         'epub-position-db-',
       );
@@ -94,6 +95,7 @@ void main() {
         location: first,
       );
       legacy.epub.saveSettings(legacy.epub.settings.copyWith(fontSize: 28));
+      await legacy.flush();
       legacy.dispose();
       final before = file.readAsStringSync();
       final path = '${directory.path}/library.sqlite';
@@ -152,6 +154,7 @@ void main() {
         bookmark.id,
       );
       reopened.save('comics', const ReaderPreferences(brightness: .6));
+      await reopened.flush();
       expect(
         (jsonDecode(file.readAsStringSync()) as Map).containsKey('epub'),
         isFalse,

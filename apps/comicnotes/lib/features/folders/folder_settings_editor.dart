@@ -148,6 +148,7 @@ Future<bool> editFolderSettings(
             .firstOrNull,
       ),
     );
+    await store.flush();
     return true;
   } on FileSystemException {
     if (context.mounted) {

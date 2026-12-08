@@ -3,6 +3,8 @@ import 'reader_line_enhancement.dart';
 
 export 'reader_line_enhancement.dart' show ReaderLineEnhancement;
 
+const continueOnLocalVolumeEndTurnLabel = '翻过本卷末页自动进入下一卷';
+
 /// Serializable reading defaults; null direction follows the document metadata.
 class ReaderPreferences {
   const ReaderPreferences({

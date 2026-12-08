@@ -189,6 +189,7 @@ class AppPreferences {
     this.showArtbookSection = true,
     this.showLightNovelSection = true,
     this.readerControlsAutoHideSeconds = defaultReaderControlsAutoHideSeconds,
+    this.continueOnLocalVolumeEndTurn = true,
     this.noteGalleryLayout = NoteGalleryLayout.grid,
     this.noteGalleryGroupByWork = false,
     this.noteGalleryCardWidth = 280,
@@ -263,6 +264,7 @@ class AppPreferences {
   final bool showArtbookSection;
   final bool showLightNovelSection;
   final int readerControlsAutoHideSeconds;
+  final bool continueOnLocalVolumeEndTurn;
   final NoteGalleryLayout noteGalleryLayout;
   final bool noteGalleryGroupByWork;
   final double noteGalleryCardWidth;
@@ -317,6 +319,7 @@ class AppPreferences {
     bool? showArtbookSection,
     bool? showLightNovelSection,
     int? readerControlsAutoHideSeconds,
+    bool? continueOnLocalVolumeEndTurn,
     NoteGalleryLayout? noteGalleryLayout,
     bool? noteGalleryGroupByWork,
     double? noteGalleryCardWidth,
@@ -379,6 +382,8 @@ class AppPreferences {
     showLightNovelSection: showLightNovelSection ?? this.showLightNovelSection,
     readerControlsAutoHideSeconds:
         readerControlsAutoHideSeconds ?? this.readerControlsAutoHideSeconds,
+    continueOnLocalVolumeEndTurn:
+        continueOnLocalVolumeEndTurn ?? this.continueOnLocalVolumeEndTurn,
     noteGalleryLayout: noteGalleryLayout ?? this.noteGalleryLayout,
     noteGalleryGroupByWork:
         noteGalleryGroupByWork ?? this.noteGalleryGroupByWork,
@@ -443,6 +448,7 @@ class AppPreferences {
     showArtbookSection: showArtbookSection,
     showLightNovelSection: showLightNovelSection,
     readerControlsAutoHideSeconds: readerControlsAutoHideSeconds,
+    continueOnLocalVolumeEndTurn: continueOnLocalVolumeEndTurn,
     noteGalleryLayout: noteGalleryLayout,
     noteGalleryGroupByWork: noteGalleryGroupByWork,
     noteGalleryCardWidth: noteGalleryCardWidth,
@@ -594,6 +600,7 @@ class AppPreferences {
     readerControlsAutoHideSeconds: _readReaderControlsAutoHideSeconds(
       json['readerControlsAutoHideSeconds'],
     ),
+    continueOnLocalVolumeEndTurn: json['continueOnLocalVolumeEndTurn'] != false,
     noteGalleryLayout:
         NoteGalleryLayout.values
             .where((value) => value.name == json['noteGalleryLayout'])
@@ -860,6 +867,7 @@ class AppPreferences {
     'showArtbookSection': showArtbookSection,
     'showLightNovelSection': showLightNovelSection,
     'readerControlsAutoHideSeconds': readerControlsAutoHideSeconds,
+    'continueOnLocalVolumeEndTurn': continueOnLocalVolumeEndTurn,
     'noteGalleryLayout': noteGalleryLayout.name,
     'noteGalleryGroupByWork': noteGalleryGroupByWork,
     'noteGalleryCardWidth': noteGalleryCardWidth,
@@ -1086,6 +1094,8 @@ class AppPreferencesStore extends ChangeNotifier {
           AppPreferences._readReaderControlsAutoHideSeconds(value),
     ),
   );
+  void setContinueOnLocalVolumeEndTurn(bool value) =>
+      _save(_value.copyWith(continueOnLocalVolumeEndTurn: value));
   void setNoteGalleryLayout(NoteGalleryLayout value) =>
       _save(_value.copyWith(noteGalleryLayout: value));
   void setNoteGalleryGroupByWork(bool value) =>
@@ -1183,6 +1193,8 @@ class AppPreferencesStore extends ChangeNotifier {
         next.showLightNovelSection == _value.showLightNovelSection &&
         next.readerControlsAutoHideSeconds ==
             _value.readerControlsAutoHideSeconds &&
+        next.continueOnLocalVolumeEndTurn ==
+            _value.continueOnLocalVolumeEndTurn &&
         next.noteGalleryLayout == _value.noteGalleryLayout &&
         next.noteGalleryGroupByWork == _value.noteGalleryGroupByWork &&
         next.noteGalleryCardWidth == _value.noteGalleryCardWidth &&

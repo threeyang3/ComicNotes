@@ -25,6 +25,36 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Reading settings can turn off local volume continuation', (
+    tester,
+  ) async {
+    _viewport(tester, const Size(900, 780));
+    final app = AppPreferencesStore();
+    final reader = ReaderPreferencesStore();
+    addTearDown(app.dispose);
+    addTearDown(reader.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SettingsPage(
+            appPreferences: app,
+            readerPreferences: reader,
+            initialCategory: SettingsCategory.reading,
+          ),
+        ),
+      ),
+    );
+    final toggle = find.byKey(
+      const ValueKey('setting-continueOnLocalVolumeEndTurn'),
+    );
+    await tester.ensureVisible(toggle);
+    expect(tester.widget<Switch>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(app.value.continueOnLocalVolumeEndTurn, isFalse);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+  });
+
   testWidgets('settings records and uses a replacement search shortcut', (
     tester,
   ) async {

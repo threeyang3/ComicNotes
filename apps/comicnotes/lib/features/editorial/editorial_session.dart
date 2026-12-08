@@ -7,6 +7,7 @@ import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_editorial_native/comicnotes_editorial_native.dart';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:path/path.dart' as p;
 
 import '../documents/local_document_factory.dart';
@@ -208,9 +209,14 @@ class EditorialSession {
     return true;
   }
 
-  Future<void> save({bool resolveConflicts = false}) async {
-    if (history.current.overridesChapters ||
-        history.current.chapters.isNotEmpty) {
+  Future<void> save({
+    bool resolveConflicts = false,
+    EditorialContent? proposedContent,
+  }) async {
+    final content = proposedContent ?? history.current;
+    final revision = state.revision;
+    final libraryFields = expectedLibraryFields;
+    if (content.overridesChapters || content.chapters.isNotEmpty) {
       _requirePageChapters();
     }
     // Obtaining a device actor may await a platform call: recheck the document
@@ -221,21 +227,25 @@ class EditorialSession {
         current.document.pageCount != document.pageCount) {
       throw StateError('保存期间文件版本变化；没有把旧章节绑定到新页面。');
     }
+    if (proposedContent != null &&
+        !mapEquals(catalog.libraryEditorialFields(id), libraryFields)) {
+      throw StateError('系列或卷册资料已变化，请重新载入后比较。');
+    }
     final changes = <EditorialField, String?>{
-      for (final item in history.current.metadata.entries)
+      for (final item in content.metadata.entries)
         if (item.key.hasLibraryField &&
             (item.key != EditorialField.edition ||
-                item.value != expectedLibraryFields[item.key] ||
-                history.current.provenance[item.key] == '用户手动编辑'))
+                item.value != libraryFields[item.key] ||
+                content.provenance[item.key] == '用户手动编辑'))
           item.key: item.value,
     };
     state = catalog.saveEditorial(
       id,
-      history.current,
+      content,
       actor: actor,
-      expectedRevision: state.revision,
+      expectedRevision: revision,
       libraryChanges: changes,
-      expectedLibraryFields: expectedLibraryFields,
+      expectedLibraryFields: libraryFields,
       resolveConflicts: resolveConflicts,
     );
     history.push(state.heads.single.content);
@@ -307,11 +317,18 @@ class EditorialSession {
   /// MangaTag v1 is a compatibility projection, not a deletion/sync protocol.
   /// An exact file hash is mandatory before emitting a .mangatag.json sidecar.
   Future<String> mangaTagJSON({bool Function()? isCurrent}) async {
+    final path = localPath;
+    if (path == null) {
+      throw StateError('兼容侧车需要可校验的本地副本；远端书目可导出完整章节 JSON。');
+    }
+    return _mangaTagAt(path, isCurrent);
+  }
+
+  Future<String> _mangaTagAt(String path, bool Function()? isCurrent) async {
     _ensureExportActive(isCurrent);
     final snapshot = _exportSnapshot();
-    final path = localPath;
-    if (path == null || !await File(path).exists()) {
-      throw StateError('兼容侧车需要可校验的本地副本；远端书目可导出完整章节 JSON。');
+    if (!await File(path).exists()) {
+      throw StateError('找不到可校验的本地文件，请检查原文件位置或读取权限。');
     }
     if (document.fingerprint.startsWith('pdf-range-v1:')) {
       throw StateError('此 PDF 目前只有抽样内容指纹；兼容侧车需要完整内容核验。请先导出库内 JSON。');
@@ -330,7 +347,17 @@ class EditorialSession {
     } finally {
       await verified.close();
     }
-    final digest = await native.fileDigest(path);
+    final digest = Platform.isAndroid || Platform.isLinux
+        ? (await sha256
+                  .bind(
+                    File(path).openRead().map((bytes) {
+                      _ensureExportActive(isCurrent);
+                      return bytes;
+                    }),
+                  )
+                  .first)
+              .toString()
+        : await native.fileDigest(path);
     final after = await File(path).stat();
     if (before.size != after.size ||
         before.modified != after.modified ||
@@ -340,6 +367,61 @@ class EditorialSession {
     _checkExportSnapshot(snapshot);
     _ensureExportActive(isCurrent);
     return _encodeMangaTag(snapshot.content, digest);
+  }
+
+  /// Writes a new companion to the exact original path. A managed copy's
+  /// original import location is preferred when it is still recorded.
+  Future<String> writeMangaTagBesideOriginal({
+    bool Function()? isCurrent,
+  }) async {
+    final copy = localPath;
+    if (copy == null || !p.isAbsolute(copy) || !readable) {
+      throw StateError('当前没有可以写入侧车的本地文件位置。');
+    }
+    final origin =
+        initialEntry.replica?.kind == DocumentReplicaKind.managedLocal
+        ? localMangaTagCompanionBases(
+            copy,
+            format: initialEntry.document.format.name,
+            origins: initialEntry.originLocations,
+          ).skip(1).firstOrNull
+        : null;
+    final path = origin ?? copy;
+    final destination = File('$path$mangaTagSidecarSuffix');
+    if (await FileSystemEntity.type(destination.path, followLinks: false) !=
+        FileSystemEntityType.notFound) {
+      throw StateError('原文件旁已有同名侧车。可使用“导出兼容侧车”另存。');
+    }
+
+    final snapshot = _exportSnapshot();
+    final before = await File(path).stat();
+    final text = await _mangaTagAt(path, isCurrent);
+    final directory = await Directory(p.dirname(path)).createTemp('.mangatag-');
+    try {
+      final pending = await File(
+        p.join(directory.path, 'sidecar.json'),
+      ).writeAsString(text, flush: true);
+      final after = await File(path).stat();
+      _ensureExportActive(isCurrent);
+      if (before.size != after.size ||
+          before.modified != after.modified ||
+          before.changed != after.changed) {
+        throw StateError('原文件在校验后变化，未写入侧车。');
+      }
+      // Exclusive reservation prevents replacing a sidecar independently
+      // written by another window while the original was being verified.
+      await destination.create(exclusive: true);
+      try {
+        _checkExportSnapshot(snapshot);
+        _ensureExportActive(isCurrent);
+        return (await pending.rename(destination.path)).path;
+      } catch (_) {
+        await destination.delete();
+        rethrow;
+      }
+    } finally {
+      await directory.delete(recursive: true);
+    }
   }
 
   String _encodeMangaTag(

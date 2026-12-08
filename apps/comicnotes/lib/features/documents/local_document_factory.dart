@@ -24,6 +24,7 @@ class LocalDocumentFactory
     this.cacheBudget,
     this.temporaryDirectory,
     this.mobiContentVersions,
+    this.localFingerprints,
     this.capabilities = DocumentCapabilities.all,
   });
   final String? pdfCacheDirectory;
@@ -31,6 +32,7 @@ class LocalDocumentFactory
   final DiskCacheBudget? cacheBudget;
   final Directory? temporaryDirectory;
   final MobiContentVersions? mobiContentVersions;
+  final LocalFileFingerprintCache? localFingerprints;
   final DocumentCapabilities capabilities;
 
   @override
@@ -55,9 +57,15 @@ class LocalDocumentFactory
         pageMap: pageMap,
         expectedFingerprint: document.fingerprint,
       ),
-      DocumentFormat.mobi
-          when source is! LocalFileDataSource &&
-              source is! IPadOriginalDataSource =>
+      DocumentFormat.mobi when source is LocalFileDataSource =>
+        MobiComicDocument.openSource(
+          source,
+          id: document.id,
+          pageMap: pageMap,
+          expectedFingerprint: document.fingerprint,
+          localFingerprints: localFingerprints,
+        ),
+      DocumentFormat.mobi when source is! IPadOriginalDataSource =>
         _openRemoteMobi(source, document, pageMap),
       _ => const DefaultDocumentFactory().open(
         document: document,
@@ -200,6 +208,7 @@ class LocalDocumentFactory
         id: id,
         pageMap: pageMap,
         expectedFingerprint: expectedFingerprint,
+        localFingerprints: localFingerprints,
       );
     }
     if (source is IPadOriginalDataSource ||
@@ -440,7 +449,7 @@ class LocalDocumentFactory
 
   /// Validate an authorized original without creating an archive or sidecar.
   static Future<ImportedComicDocument> inspectOriginal({
-    required IPadOriginalDataSource source,
+    required RandomAccessDataSource source,
     required String locator,
     required DocumentId id,
     required DocumentFormat format,

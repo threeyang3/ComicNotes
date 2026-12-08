@@ -41,6 +41,7 @@ Future<void> showBackupPanel(
         : LibraryBackup(
             backup.dataDirectory,
             allowProtectedAccess: () => privacy.unlocked,
+            beforeCreate: backup.beforeCreate,
           );
     if (platform == TargetPlatform.iOS || usesAndroidDocuments) {
       return await showDialog<void>(

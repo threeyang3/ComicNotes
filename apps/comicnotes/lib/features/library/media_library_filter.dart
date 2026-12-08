@@ -6,6 +6,7 @@ import 'edition_tags.dart' show editionLabelsForEntry;
 import 'publication_section.dart';
 import 'publication_status.dart';
 import 'series_cover.dart';
+import 'series_resume_resolver.dart';
 import 'volume_display_name.dart';
 
 enum MediaLibraryCategory {
@@ -198,8 +199,11 @@ class MediaLibraryItem {
           summary.series.coverUri?.scheme == 'file'
       ? summary.series.coverUri
       : coverEntry.publication.coverUri;
+  late final SeriesResume? resume = book == null
+      ? resolveSeriesResume(_reading)
+      : null;
   late final LibraryEntry readingEntry =
-      book ?? _reading.lastRead ?? firstSeriesEntry(_reading);
+      book ?? resume?.entry ?? firstSeriesEntry(_reading);
   DateTime? get readAt => (book ?? _reading.lastRead)?.progress?.updatedAt;
   int? get year => publicationDate?.year;
 

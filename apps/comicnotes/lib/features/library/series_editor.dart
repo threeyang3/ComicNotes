@@ -59,6 +59,14 @@ Future<bool> editSeries(
     return text.isEmpty ? null : text;
   }
 
+  String? editedOriginalTitle(String? input) {
+    final text = input?.trim() ?? '';
+    if (text == (series.originalTitle?.trim() ?? '')) {
+      return catalog.findSeries(series.id)?.originalTitle;
+    }
+    return text.isEmpty ? null : text;
+  }
+
   if (CNNativeForms.available) {
     final values = await CNNativeForms.show(
       title: '编辑系列',
@@ -68,6 +76,11 @@ Future<bool> editSeries(
           'label': '系列名称',
           'value': series.title,
           'required': true,
+        },
+        {
+          'id': 'originalTitle',
+          'label': '原文名',
+          'value': series.originalTitle ?? '',
         },
         {'id': 'author', 'label': '作者', 'value': series.author ?? ''},
         if (canEditStatus)
@@ -117,7 +130,7 @@ Future<bool> editSeries(
         author: values['author'] as String?,
         description: editedDescription(values['description'] as String?),
         sortTitle: series.sortTitle,
-        originalTitle: series.originalTitle,
+        originalTitle: editedOriginalTitle(values['originalTitle'] as String?),
         coverUri: coverUri(),
         publicationStatus: editedStatus(),
         createdAt: series.createdAt,
@@ -126,6 +139,7 @@ Future<bool> editSeries(
     return true;
   }
   final name = TextEditingController(text: series.title);
+  final originalTitle = TextEditingController(text: series.originalTitle);
   final author = TextEditingController(text: series.author);
   final description = TextEditingController(text: series.description);
   final form = GlobalKey<FormState>();
@@ -147,6 +161,11 @@ Future<bool> editSeries(
                   decoration: const InputDecoration(labelText: '系列名称'),
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? '请输入系列名称' : null,
+                ),
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: originalTitle,
+                  decoration: const InputDecoration(labelText: '原文名（可选）'),
                 ),
                 const SizedBox(height: 14),
                 CNDropdownButtonFormField<String>(
@@ -226,7 +245,7 @@ Future<bool> editSeries(
                 author: author.text.trim().isEmpty ? null : author.text.trim(),
                 description: editedDescription(description.text),
                 sortTitle: series.sortTitle,
-                originalTitle: series.originalTitle,
+                originalTitle: editedOriginalTitle(originalTitle.text),
                 coverUri: coverUri(),
                 publicationStatus: editedStatus(),
                 createdAt: series.createdAt,
@@ -242,22 +261,13 @@ Future<bool> editSeries(
   // Wait for the dialog's reverse animation before disposing field controllers.
   await Future<void>.delayed(const Duration(milliseconds: 250));
   name.dispose();
+  originalTitle.dispose();
   author.dispose();
   description.dispose();
   return saved ?? false;
 }
 
-Future<bool> moveToSeries(
-  BuildContext context,
-  LibraryCatalog catalog,
-  LibraryEntry entry, {
-  bool Function(SeriesId)? isSeriesVisible,
-}) async {
-  if (isSeriesVisible?.call(entry.series.id) == false) return false;
-  final choices = catalog.seriesSummaries
-      .map((s) => s.series)
-      .where((series) => isSeriesVisible?.call(series.id) ?? true)
-      .toList();
+Map<SeriesId, String> seriesTargetLabels(List<Series> choices) {
   final counts = <String, int>{};
   for (final series in choices) {
     counts.update(series.title, (count) => count + 1, ifAbsent: () => 1);
@@ -280,6 +290,21 @@ Future<bool> moveToSeries(
     }
     labels[series.id] = label;
   }
+  return labels;
+}
+
+Future<bool> moveToSeries(
+  BuildContext context,
+  LibraryCatalog catalog,
+  LibraryEntry entry, {
+  bool Function(SeriesId)? isSeriesVisible,
+}) async {
+  if (isSeriesVisible?.call(entry.series.id) == false) return false;
+  final choices = catalog.seriesSummaries
+      .map((s) => s.series)
+      .where((series) => isSeriesVisible?.call(series.id) ?? true)
+      .toList();
+  final labels = seriesTargetLabels(choices);
   if (CNNativeForms.available) {
     final values = await const MethodChannel('comicnotes/series-editor')
         .invokeMapMethod<String, dynamic>('move', {

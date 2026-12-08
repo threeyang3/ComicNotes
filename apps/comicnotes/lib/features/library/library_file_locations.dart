@@ -3,8 +3,8 @@ import 'package:comicnotes_design/comicnotes_design.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 
-import '../../platform/ipad_original_files.dart';
 import '../../platform/local_file_access.dart';
+import 'local_import_mode.dart';
 import 'volume_display_name.dart';
 
 enum LibraryFileAvailability { readable, noReadableCopy, disconnected }
@@ -52,6 +52,8 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
     final origins = entry.originLocations.where(
       (location) => !LocalFileAccess.isAndroidDocumentIdentity(location),
     );
+    final replica = entry.replica;
+    final reference = replica != null && isReferencedLocalReplica(replica);
     final device = switch (Theme.of(context).platform) {
       TargetPlatform.iOS => '这台 iPad',
       TargetPlatform.android when CNTheme.usesTouchLayout(context) => '此设备',
@@ -67,8 +69,10 @@ Future<LibraryFileLocationAction?> showLibraryFileLocations(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              IPadOriginalFiles.isReference(entry.replica?.location ?? '')
-                  ? '暂时无法读取原文件。请在「文件」中确认原件可用，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
+              reference
+                  ? Theme.of(context).platform == TargetPlatform.iOS
+                        ? '暂时无法读取原文件。请在「文件」中确认原件可用，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
+                        : '暂时无法读取原文件。请检查文件位置和访问权限，或重新选择同一版本的文件。书库记录、笔记和阅读进度仍保留。'
                   : availability == LibraryFileAvailability.disconnected
                   ? '来源账号未连接，$device 暂无可读文件。'
                   : entry.isSyncedOnly

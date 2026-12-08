@@ -2262,7 +2262,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
     let title: String
     let detail: String
     let action: String
-    let chapterPage: Int?
+    let isCurrentChapter: Bool
   }
   private struct NoteScope {
     let label: String
@@ -2300,7 +2300,8 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       guard let title = item["title"] as? String, let page = item["page"] as? Int,
             page >= 0, page < pageCount else { return nil }
       return Destination(
-        title: title, detail: "第 \(page + 1) 页", action: String(page), chapterPage: page)
+        title: title, detail: "第 \(page + 1) 页", action: String(page),
+        isCurrentChapter: item["selected"] as? Bool == true)
     }
   }
 
@@ -2319,7 +2320,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       (rows as? [[String: Any]] ?? []).compactMap { item in
         guard let title = item["title"] as? String, let detail = item["detail"] as? String,
               let action = item["action"] as? String, !action.isEmpty else { return nil }
-        return Destination(title: title, detail: detail, action: action, chapterPage: nil)
+        return Destination(title: title, detail: detail, action: action, isCurrentChapter: false)
       }
     }
     pageCount = count
@@ -2494,7 +2495,7 @@ private final class ManjianReaderNavigator: NSView, NSTableViewDataSource, NSTab
       : showingPages ? "页面书签" : sections.label(forSegment: sections.selectedSegment)
     table.setAccessibilityLabel(label)
     table.reloadData()
-    let row = destinations.firstIndex { $0.chapterPage == currentPage }
+    let row = destinations.firstIndex { $0.isCurrentChapter }
     if let row, (0..<table.numberOfRows).contains(row) {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
       table.scrollRowToVisible(row)

@@ -8,6 +8,7 @@ import '../settings/app_preferences.dart';
 import 'bangumi_collection_panel.dart';
 import 'bangumi_match_dialog.dart';
 import 'comic_discovery.dart';
+import 'discovery_store.dart';
 import 'series_metadata.dart';
 
 Future<bool> openSeriesMetadataLink(Uri link) async {
@@ -192,22 +193,34 @@ enum SeriesMetadataAction {
         final original = previous == null
             ? ''
             : SeriesMetadata(previous).originalTitle;
-        final selected = await showBangumiMatchDialog(
+        final adoptCoverByDefault = model.store.defaultsToBangumiCover(
+          seriesId,
+        );
+        final selected = await showBangumiMatchSelection(
           context,
           title: original.isEmpty ? title : original,
           search: (query) => model.searchMetadata(query, refresh: true),
+          adoptCoverByDefault: adoptCoverByDefault,
           initialResults: this == match
               ? model.initialMatchCandidates(seriesId, title.trim())
               : null,
         );
         if (selected != null && context.mounted) {
-          final applied = await model.bindMetadata(seriesId, selected);
+          final applied = await model.bindMetadata(
+            seriesId,
+            selected.metadata,
+            adoptCover: selected.adoptCover,
+            overwriteFields: {
+              if (selected.adoptCover && !adoptCoverByDefault)
+                SeriesMetadataField.cover,
+            },
+          );
           if (!context.mounted || applied == null) return;
           _showResult(
             context,
             applied: applied,
             title: '已匹配 Bangumi 资料',
-            detail: selected.title,
+            detail: model.error ?? selected.metadata.title,
             error: model.error ?? '匹配未完成，请重试。',
           );
         }

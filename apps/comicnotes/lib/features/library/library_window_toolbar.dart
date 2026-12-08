@@ -83,6 +83,7 @@ class PhoneLibraryTools extends StatelessWidget {
     this.onImport,
     this.onOpenLocal,
     this.onImportFolder,
+    this.onRescanLocalFolder,
     this.onAdd,
     this.onSources,
     this.onOnlineCatalogs,
@@ -95,6 +96,7 @@ class PhoneLibraryTools extends StatelessWidget {
 
   final VoidCallback? onSearch, onShelves, onStatistics, onCloseSearch;
   final VoidCallback? onImport, onOpenLocal, onImportFolder, onSources;
+  final VoidCallback? onRescanLocalFolder;
   final VoidCallback? onOnlineCatalogs, onWebComics;
   final VoidCallback? onAdd;
   final Widget? search;
@@ -180,6 +182,7 @@ class PhoneLibraryTools extends StatelessWidget {
                 onImport: importFiles,
                 onOpenLocal: onOpenLocal,
                 onImportFolder: onImportFolder,
+                onRescanLocalFolder: onRescanLocalFolder,
                 onAdd: onAdd,
                 onSources: onSources,
                 onOnlineCatalogs: onOnlineCatalogs,
@@ -209,6 +212,7 @@ class LibraryPageTools extends StatelessWidget {
     required this.onImport,
     this.onOpenLocal,
     required this.onImportFolder,
+    this.onRescanLocalFolder,
     required this.onAdd,
     required this.onSources,
     this.onOnlineCatalogs,
@@ -223,6 +227,7 @@ class LibraryPageTools extends StatelessWidget {
 
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
+  final VoidCallback? onRescanLocalFolder;
   final VoidCallback? onSources, onReceiveFromComputer, onSearch, onOpenLocal;
   final VoidCallback? onOnlineCatalogs, onWebComics;
   final List<Widget> actions;
@@ -268,6 +273,7 @@ class LibraryPageTools extends StatelessWidget {
         onImport: onImport,
         onOpenLocal: onOpenLocal,
         onImportFolder: onImportFolder,
+        onRescanLocalFolder: onRescanLocalFolder,
         onAdd: onAdd,
         onSources: onSources,
         onOnlineCatalogs: onOnlineCatalogs,
@@ -423,6 +429,7 @@ Widget _importMenu({
   required VoidCallback onImport,
   VoidCallback? onOpenLocal,
   VoidCallback? onImportFolder,
+  VoidCallback? onRescanLocalFolder,
   VoidCallback? onAdd,
   required VoidCallback? onSources,
   VoidCallback? onOnlineCatalogs,
@@ -448,6 +455,8 @@ Widget _importMenu({
         onImport();
       case 'folder':
         onImportFolder?.call();
+      case 'rescanLocalFolder':
+        onRescanLocalFolder?.call();
       case 'computer':
         onReceiveFromComputer?.call();
       case 'record':
@@ -466,6 +475,11 @@ Widget _importMenu({
     const PopupMenuItem(value: 'local', child: Text('导入本地文件…')),
     if (onImportFolder != null)
       const PopupMenuItem(value: 'folder', child: Text('导入本地文件夹…')),
+    if (onRescanLocalFolder != null)
+      const PopupMenuItem(
+        value: 'rescanLocalFolder',
+        child: Text('重新扫描上次导入的文件夹…'),
+      ),
     if (onReceiveFromComputer != null)
       const PopupMenuItem(value: 'computer', child: Text('从电脑接收…')),
     if (onSources != null)
@@ -525,6 +539,7 @@ class LibraryWindowToolbar extends StatelessWidget
     required this.onImport,
     this.onOpenLocal,
     required this.onImportFolder,
+    this.onRescanLocalFolder,
     required this.onAdd,
     required this.onSources,
     this.onOnlineCatalogs,
@@ -545,6 +560,7 @@ class LibraryWindowToolbar extends StatelessWidget
   final ValueListenable<LibraryWindowCount?>? liveCount;
   final bool collapsed;
   final VoidCallback onToggleSidebar, onImport, onImportFolder, onAdd;
+  final VoidCallback? onRescanLocalFolder;
   final VoidCallback? onSources, onOpenLocal;
   final VoidCallback? onOnlineCatalogs, onWebComics;
   final VoidCallback? onSearch;
@@ -644,6 +660,7 @@ class LibraryWindowToolbar extends StatelessWidget
       onImport: onImport,
       onOpenLocal: onOpenLocal,
       onImportFolder: onImportFolder,
+      onRescanLocalFolder: onRescanLocalFolder,
       onAdd: onAdd,
       onSources: onSources,
       onOnlineCatalogs: onOnlineCatalogs,

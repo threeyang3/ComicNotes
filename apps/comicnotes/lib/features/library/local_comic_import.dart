@@ -24,15 +24,16 @@ import 'edition_tags.dart'
         editionWithDirectoryHints;
 import 'epub_import_title.dart';
 import 'import_title.dart';
+import 'local_import_mode.dart';
 import 'local_import_publication.dart';
 import 'local_import_series.dart';
 import 'publication_names.dart' show originalVolumeFilename;
 import 'series_chapter_loader.dart' show chapterCacheEntry;
 import 'volume_display_name.dart' show volumeNumber;
 
-const localComicExtensions = {'cbz', 'epub', 'pdf', 'mobi'};
+export 'local_import_mode.dart';
 
-enum LocalImportMode { copy, reference }
+const localComicExtensions = {'cbz', 'epub', 'pdf', 'mobi'};
 
 bool localImportTypeUsesNumber(PublicationType type) =>
     type == PublicationType.volume || type == PublicationType.chapter;
@@ -265,6 +266,7 @@ class LocalComicImporter {
     this.onImported,
     this.replicaStore,
     this.originalFiles = const IPadOriginalFiles(),
+    this.allowPathReference = false,
     this.temporarySources = false,
     this.freshDownload = false,
     this.batchSeriesMetadata,
@@ -323,6 +325,7 @@ class LocalComicImporter {
   final void Function(LibraryEntry, String)? onImported;
   final DocumentReplicaStore? replicaStore;
   final IPadOriginalFiles originalFiles;
+  final bool allowPathReference;
   final bool temporarySources;
 
   /// Website archives have a unique staging path and no prior path claims.
@@ -656,6 +659,7 @@ class LocalComicImporter {
     DocumentId id, {
     LocalImportMode? mode,
     bool verifyOriginal = true,
+    bool keepRegisteredBookmarks = false,
   }) async {
     final replicas =
         replicaStore?.replicasForDocument(id) ??
@@ -665,13 +669,17 @@ class LocalComicImporter {
           replica.availability != DocumentAvailability.available) {
         continue;
       }
-      final reference = IPadOriginalFiles.isReference(replica.location);
+      final reference = isReferencedLocalReplica(replica);
+      final bookmarked = IPadOriginalFiles.isReference(replica.location);
       if (mode != null && (mode == LocalImportMode.reference) != reference) {
         continue;
       }
       // A preflight listing must not make File Provider materialize books.
-      if (reference && !verifyOriginal) continue;
-      if (reference
+      if (bookmarked && !verifyOriginal) {
+        if (keepRegisteredBookmarks) return true;
+        continue;
+      }
+      if (bookmarked
           ? await originalFiles.isReadable(replica.location)
           : await File(replica.location).exists()) {
         return true;
@@ -731,24 +739,44 @@ class LocalComicImporter {
         if (temporarySources) {
           throw const ComicDocumentException('接收的文件需要复制到漫笺。');
         }
-        if (selectionLease == null) {
-          throw const ComicDocumentException('请从「文件」重新选择原文件，以保存访问授权。');
+        if (selectionLease != null) {
+          originalReference = await originalFiles.createReference(
+            origin,
+            selectionLease,
+          );
+          cancellation?.throwIfCancelled();
+          imported = await LocalDocumentFactory.inspectOriginal(
+            source: await originalFiles.openReference(
+              originalReference,
+              cancellation: cancellation,
+            ),
+            locator: originalReference,
+            id: id,
+            format: format,
+            capabilities: capabilities,
+          );
+        } else {
+          if (!allowPathReference ||
+              !p.isAbsolute(selectedPath) ||
+              LocalFileAccess.isAndroidSelection(selectedPath)) {
+            throw const ComicDocumentException('请从系统文件选择器重新选择原文件，以保存访问授权。');
+          }
+          if (await FileSystemEntity.type(origin, followLinks: false) !=
+              FileSystemEntityType.file) {
+            throw const ComicDocumentException('找不到可引用的普通文件，请检查文件位置和访问权限。');
+          }
+          cancellation?.throwIfCancelled();
+          imported = await LocalDocumentFactory.inspectOriginal(
+            source: await const LocalStorageSource().openRandomAccess(
+              SourceLocator(origin),
+              cancellation: cancellation,
+            ),
+            locator: origin,
+            id: id,
+            format: format,
+            capabilities: capabilities,
+          );
         }
-        originalReference = await originalFiles.createReference(
-          origin,
-          selectionLease,
-        );
-        cancellation?.throwIfCancelled();
-        imported = await LocalDocumentFactory.inspectOriginal(
-          source: await originalFiles.openReference(
-            originalReference,
-            cancellation: cancellation,
-          ),
-          locator: originalReference,
-          id: id,
-          format: format,
-          capabilities: capabilities,
-        );
       } else {
         imported = importCopy == null
             ? await LocalDocumentFactory.importCopy(

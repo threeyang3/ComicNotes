@@ -8,21 +8,38 @@ class LocalFileDataSource
     implements
         SynchronousRandomAccessDataSource,
         CancellableRandomAccessDataSource {
-  LocalFileDataSource._(this._file, this._handle, this._length);
+  LocalFileDataSource._(
+    this._file,
+    this._handle,
+    this._length,
+    this.openingStat,
+  );
 
   final File _file;
   final RandomAccessFile _handle;
   final int _length;
+
+  /// Path metadata observed immediately before opening the file handle.
+  /// Null reads as an unverified stamp if the path stat and handle disagree.
+  final FileStat? openingStat;
   bool _closed = false;
   bool _closing = false;
   Future<void> _readQueue = Future<void>.value();
 
   static Future<LocalFileDataSource> open(String path) async {
     final file = File(path);
+    final stat = await file.stat();
     final handle = await file.open();
     try {
       final length = await handle.length();
-      return LocalFileDataSource._(file, handle, length);
+      return LocalFileDataSource._(
+        file,
+        handle,
+        length,
+        stat.type == FileSystemEntityType.file && stat.size == length
+            ? stat
+            : null,
+      );
     } catch (_) {
       await handle.close();
       rethrow;

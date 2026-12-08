@@ -1,16 +1,69 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:archive/archive.dart';
+import 'package:comicnotes/features/documents/pdf_comic_document.dart';
 import 'package:comicnotes/features/library/series_chapter_loader.dart';
 import 'package:comicnotes_application/comicnotes_application.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:comicnotes_sources/comicnotes_sources.dart';
 import 'package:comicnotes_sources/comicnotes_sources_testing.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test(
+    'PDF chapter loading reads native bookmarks without rendering pages',
+    () async {
+      final working = await Directory.systemTemp.createTemp(
+        'pdf-series-chapters-',
+      );
+      addTearDown(() => working.delete(recursive: true));
+      const channel = MethodChannel('comicnotes/pdf');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'open' => {
+            'handle': 'directory-pdf',
+            'pageCount': 10,
+            'chapters': [
+              {'title': '正常书签', 'page': 4},
+              {'title': '越界书签', 'page': 10},
+            ],
+          },
+          'close' => true,
+          _ => throw StateError('Directory requested ${call.method}'),
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      const input = '%PDF-test';
+      final file = await File(
+        '${working.path}/volume.pdf',
+      ).writeAsString(input);
+      final chapters = await loadSeriesVolumeChapters(
+        const DocumentId('pdf-bookmarks'),
+        openDocument: (id) async => PdfComicDocument.open(
+          await LocalFileDataSource.open(file.path),
+          id: id,
+        ),
+        cancellation: CancellationController().token,
+      );
+
+      expect(chapters.single.title, '正常书签');
+      expect(chapters.single.pageIndex, 4);
+      expect(calls, ['open', 'close']);
+      expect(await file.readAsString(), input);
+    },
+  );
+
   test('reads remote chapter metadata and releases its source', () async {
     final random = Random(42);
     final archive = Archive();

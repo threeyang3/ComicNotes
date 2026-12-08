@@ -19,7 +19,7 @@ void main() {
 
   test(
     'catalogue contains unique keys and both presenters use the same validation',
-    () {
+    () async {
       final keys = settingsSections
           .expand((section) => section.items)
           .map((item) => item.id)
@@ -32,7 +32,7 @@ void main() {
       final settings = SettingsMutations(app, reader);
       reader.save('special', const ReaderPreferences(fit: 'height'));
       settings.change('appearance', 'dark');
-      settings.change('reader.fit', 'width');
+      await settings.change('reader.fit', 'width');
       expect(app.value.theme, ThemeMode.dark);
       expect(reader.defaults.fit, 'width');
       expect(reader.forSeries('special').fit, 'height');

@@ -116,4 +116,32 @@ void main() {
       expect(rows.every((r) => r.pageIndex == null), isTrue);
     },
   );
+
+  test('wide OCR probes find anchor offsets and narrow later reads', () async {
+    final toc = [
+      for (final (index, printed) in [20, 55, 90, 125, 160, 195].indexed)
+        (title: '第${index + 1}話', printedPage: printed),
+    ];
+    for (final offset in [-8, 12, 16]) {
+      final pages = {
+        for (final row in toc) row.printedPage + offset: row.title,
+      };
+      final read = <int>[];
+      final aligned = await probeAndAlignChapterToc(
+        toc,
+        pageCount: 230,
+        tocIndex: 1,
+        read: (page) async {
+          read.add(page);
+          return [if (pages[page] case final heading?) _line(heading)];
+        },
+      );
+      expect(aligned.map((row) => row.pageIndex), pages.keys);
+      expect(read, read.toSet().toList());
+      expect(
+        read.where((page) => page >= 150),
+        hasLength(lessThanOrEqualTo(10)),
+      );
+    }
+  });
 }

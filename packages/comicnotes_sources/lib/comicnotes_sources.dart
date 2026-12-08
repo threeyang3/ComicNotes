@@ -6,6 +6,7 @@ export 'src/persistent_range_cache.dart';
 export 'src/cancellation.dart';
 export 'src/in_flight_source_requests.dart';
 export 'src/local_file_data_source.dart';
+export 'src/local_file_fingerprint_cache.dart';
 export 'src/local_storage_source.dart';
 export 'src/onedrive_auth.dart';
 export 'src/onedrive_storage_source.dart';

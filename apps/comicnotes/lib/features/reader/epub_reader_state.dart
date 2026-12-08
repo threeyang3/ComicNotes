@@ -194,8 +194,8 @@ class EpubReaderBookmark {
 
 /// Bounded EPUB state embedded in the existing reader-preferences.json backup.
 ///
-/// The owner commits each edit before publishing it in memory. Production
-/// SQLite stores frequent locations separately from other preferences.
+/// Production SQLite commits edits independently of other preferences. A
+/// file-backed owner can queue the snapshot for a later atomic write.
 class EpubReaderStateStore {
   EpubReaderStateStore({
     Object? json,

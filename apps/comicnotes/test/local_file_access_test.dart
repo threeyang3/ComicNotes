@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:comicnotes/features/library/local_import_directory.dart';
+import 'package:comicnotes/features/library/local_import_mode.dart';
 import 'package:comicnotes/platform/local_file_access.dart';
 import 'package:comicnotes/features/settings/file_associations.dart';
 import 'package:comicnotes_design/comicnotes_design.dart';
@@ -112,6 +114,71 @@ void main() {
       expect(calls, ['pickFolder', 'listDirectory', 'copyFile']);
       await access.release(selected);
       expect(calls.last, 'release');
+    },
+  );
+
+  test(
+    'remembers a macOS folder grant and reopens it under a new lease',
+    () async {
+      final workspace = await Directory.systemTemp.createTemp(
+        'manjian-folder-grant-',
+      );
+      addTearDown(() => workspace.delete(recursive: true));
+      final file = File('${workspace.path}/local-import-directory.json');
+      final bookmark = Uint8List.fromList([3, 1, 2]);
+      final events = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        events.add(call.method);
+        switch (call.method) {
+          case 'bookmarkImportFolder':
+            expect(call.arguments, 'original');
+            return bookmark;
+          case 'reopenImportFolder':
+            expect(call.arguments, bookmark);
+            return {
+              'paths': [workspace.path],
+              'lease': 'reopened',
+              'canReference': true,
+            };
+          case 'release':
+            events.add(call.arguments as String);
+            return null;
+        }
+        fail('Unexpected native call ${call.method}');
+      });
+      final access = LocalFileAccess();
+      final selected = LocalFileSelection(
+        [workspace.path],
+        lease: 'original',
+        canReference: true,
+      );
+      final store = LocalImportDirectoryStore(file);
+      await store.remember(
+        LocalImportDirectory(
+          path: workspace.path,
+          mode: LocalImportMode.reference,
+          recursive: false,
+          bookmark: await access.bookmarkImportFolder(selected),
+        ),
+      );
+      await access.release(selected);
+
+      final restored = LocalImportDirectoryStore(file).last!;
+      expect(restored.mode, LocalImportMode.reference);
+      expect(restored.recursive, isFalse);
+      final reopened = (await access.reopenImportFolder(restored.bookmark!))!;
+      expect(reopened.paths, [workspace.path]);
+      expect(reopened.lease, 'reopened');
+      expect(reopened.canReference, isTrue);
+      await access.release(reopened);
+      expect(events, [
+        'bookmarkImportFolder',
+        'release',
+        'original',
+        'reopenImportFolder',
+        'release',
+        'reopened',
+      ]);
     },
   );
 

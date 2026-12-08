@@ -27,6 +27,7 @@ import 'sqlite_catalog_store.dart';
 import 'catalog_sync_scope.dart';
 
 part 'sqlite_editorial_catalog.dart';
+part 'sqlite_series_batch.dart';
 
 typedef _RemoteVersionKey = ({
   String provider,
@@ -50,7 +51,7 @@ typedef ManagedComicArchive = ({
 });
 
 class SqliteLibraryCatalog
-    with ShelfBatchOperations
+    with ShelfBatchOperations, _SqliteSeriesBatch
     implements
         LibraryCatalog,
         LibrarySummaryQueries,

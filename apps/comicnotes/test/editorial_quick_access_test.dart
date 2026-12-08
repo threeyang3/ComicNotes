@@ -1,10 +1,14 @@
+import 'package:comicnotes/features/editorial/batch_chapter_review.dart';
 import 'package:comicnotes/features/editorial/editorial_catalog_document.dart';
+import 'package:comicnotes/features/editorial/editorial_dialog.dart';
 import 'package:comicnotes/features/editorial/editorial_quick_access.dart';
+import 'package:comicnotes/features/editorial/editorial_session.dart';
 import 'package:comicnotes/features/editorial/online_metadata_client.dart';
 import 'package:comicnotes/features/editorial/online_metadata_match.dart';
 import 'package:comicnotes/features/library/library_screen.dart';
 import 'package:comicnotes_core/comicnotes_core.dart';
 import 'package:comicnotes_database/comicnotes_database.dart';
+import 'package:comicnotes_documents/comicnotes_documents.dart';
 import 'package:comicnotes_library/comicnotes_library.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -93,20 +97,15 @@ void main() {
         await tester.tap(find.text('在线匹配本卷'));
         await tester.pumpAndSettle();
         expect(opens, 0);
-        expect(search.calls, 0);
-        await tester.tap(find.text('检索'));
-        await tester.pumpAndSettle();
         expect(search.calls, 1);
         await tester.tap(find.text('测试系列 第1卷'));
         await tester.pumpAndSettle();
-        final adopt = find.textContaining('项到草稿');
+        final adopt = find.text('采用并保存到书库');
         await tester.ensureVisible(adopt);
+        expect(fixture.catalog.editorialContent(editorialBook), isNull);
         await tester.tap(adopt);
         await tester.pumpAndSettle();
-        expect(find.text('保存匹配的卷册资料'), findsOneWidget);
-        expect(fixture.catalog.editorialContent(editorialBook), isNull);
-        await tester.tap(find.text('保存到书库'));
-        await tester.pumpAndSettle();
+        expect(find.text('保存匹配的卷册资料'), findsNothing);
         final content = fixture.catalog.editorialContent(editorialBook)!;
         expect(content.metadata[EditorialField.japaneseIsbn], '9780306406157');
         expect(content.metadata[EditorialField.japanesePublisher], '日本出版社');
@@ -164,6 +163,44 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'the aggregate directory opens the chapter editor and batch review',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = EditorialFixture(document: _WithoutChapters());
+      addTearDown(fixture.close);
+      await _mount(tester, fixture, _Search(), EditorialTestNative(), () {});
+      final chapters = find.byKey(const ValueKey('series-chapters-action'));
+      await tester.ensureVisible(chapters.first);
+      await tester.tap(chapters.first);
+      await tester.pumpAndSettle();
+      final add = find.byKey(
+        const ValueKey('series-directory-add:editorial-book'),
+      );
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      final editor = tester.widget<EditorialDialog>(
+        find.byType(EditorialDialog),
+      );
+      expect(editor.session.id, editorialBook);
+      expect(editor.startInMetadata, isFalse);
+      await tester.tap(find.text('关闭'));
+      await tester.pumpAndSettle();
+      expect(add, findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('series-directory-batch')));
+      await tester.pumpAndSettle();
+      final review = tester.widget<BatchChapterReviewDialog>(
+        find.byType(BatchChapterReviewDialog),
+      );
+      expect(review.ids, [editorialBook]);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'iPad keeps work, link and volume commands in their own menus',
@@ -232,7 +269,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.iOS),
   );
 
-  testWidgets('failed save keeps the candidate draft available for retry', (
+  testWidgets('failed save keeps the selected candidate available for retry', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1000, 900);
@@ -262,18 +299,14 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('在线匹配本卷'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('检索'));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('测试系列 第1卷'));
     await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('项到草稿'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存到书库'));
+    await tester.tap(find.text('采用并保存到书库'));
     await tester.pumpAndSettle();
     expect(find.textContaining('保存未完成'), findsOneWidget);
     expect(fixture.catalog.editorialContent(editorialBook), isNull);
     rejectSave = false;
-    await tester.tap(find.text('保存到书库'));
+    await tester.tap(find.text('采用并保存到书库'));
     await tester.pumpAndSettle();
     expect(
       fixture.catalog
@@ -284,6 +317,62 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'keep editing opens the metadata tab with cached Bangumi suggestions',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final fixture = EditorialFixture();
+      addTearDown(fixture.close);
+      const suggestion = MetadataSuggestion(
+        EditorialField.originalTitle,
+        '作品の原題',
+        '已关联 Bangumi 资料',
+      );
+      await _mount(
+        tester,
+        fixture,
+        _Search(),
+        EditorialTestNative(),
+        () => throw StateError('Unexpected comic file open'),
+        editorialSuggestionsForSeries: (id) {
+          expect(id, editorialSeries);
+          return const [suggestion];
+        },
+      );
+      await _openVolumeEditor(tester);
+      await tester.tap(
+        find.byKey(const ValueKey('metadata-volume-editorial-book')),
+      );
+      await tester.pump();
+      await tester.tap(find.text('在线匹配本卷'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('测试系列 第1卷'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('采用到草稿继续编辑'));
+      await tester.pumpAndSettle();
+      final editor = tester.widget<EditorialDialog>(
+        find.byType(EditorialDialog),
+      );
+      expect(editor.startInMetadata, isTrue);
+      expect(editor.session.suggestions, [suggestion]);
+      expect(
+        editor.session.history.current.metadata[EditorialField.japaneseIsbn],
+        '9780306406157',
+      );
+      expect(fixture.catalog.editorialContent(editorialBook), isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+}
+
+class _WithoutChapters extends EditorialTestDocument {
+  @override
+  ComicInfo get embeddedComicInfo => const ComicInfo();
 }
 
 Future<void> _mount(
@@ -291,14 +380,16 @@ Future<void> _mount(
   EditorialFixture fixture,
   _Search search,
   EditorialTestNative native,
-  VoidCallback onOpen,
-) async {
+  VoidCallback onOpen, {
+  List<MetadataSuggestion> Function(SeriesId)? editorialSuggestionsForSeries,
+}) async {
   await tester.pumpWidget(
     MaterialApp(
       builder: (context, child) => EditorialAccessScope(
         catalog: fixture.catalog,
         native: native,
         searcher: search,
+        editorialSuggestionsForSeries: editorialSuggestionsForSeries,
         onChanged: () {},
         openDocument: (_) async {
           onOpen();

@@ -97,6 +97,18 @@ class ReaderNavigatorNotes {
 
 enum ReaderNavigatorAction { editDocument }
 
+int? readerChapterIndexForPage(List<ComicChapter> chapters, int page) {
+  int? active;
+  var start = -1;
+  for (final (index, chapter) in chapters.indexed) {
+    if (chapter.pageIndex <= page && chapter.pageIndex > start) {
+      active = index;
+      start = chapter.pageIndex;
+    }
+  }
+  return active;
+}
+
 /// Uses existing page metadata only; opening navigation never fetches images.
 class ReaderNavigator extends StatefulWidget {
   const ReaderNavigator({
@@ -210,6 +222,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
         widget.chapters ??
         widget.document.embeddedComicInfo?.chapters ??
         const [];
+    final activeChapter = readerChapterIndexForPage(chapters, widget.page);
     final pagesTab = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -326,8 +339,7 @@ class _ReaderNavigatorState extends State<ReaderNavigator> {
                                   itemBuilder: (context, index) {
                                     final chapter = chapters[index];
                                     return ListTile(
-                                      selected:
-                                          chapter.pageIndex == widget.page,
+                                      selected: index == activeChapter,
                                       dense: true,
                                       title: Text(chapter.title),
                                       trailing: Text(

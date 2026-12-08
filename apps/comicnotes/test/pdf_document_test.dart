@@ -15,6 +15,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import 'support/counting_local_fingerprints.dart';
+
 const _fingerprintRange = 64 * 1024;
 const _remoteFileSize = 512 * 1024;
 
@@ -26,6 +28,7 @@ void main() {
   late List<MethodCall> calls;
   setUp(() async {
     directory = await Directory.systemTemp.createTemp('manjian-pdf-test-');
+    addTearDown(() => directory.delete(recursive: true));
     input = await File(
       '${directory.path}/sample.pdf',
     ).writeAsString('%PDF-test');
@@ -48,7 +51,56 @@ void main() {
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
-    await directory.delete(recursive: true);
+  });
+
+  test('local PDF reuses a cold cache and rehashes a same-size edit', () async {
+    const id = DocumentId('cached-local-pdf');
+    final records = Directory(p.join(directory.path, 'fingerprints'));
+    final firstCache = CountingLocalFingerprints(records);
+    final first = await LocalDocumentFactory(localFingerprints: firstCache)
+        .inspect(
+          id: id,
+          format: DocumentFormat.pdf,
+          source: await LocalFileDataSource.open(input.path),
+        );
+    addTearDown(first.close);
+    expect(firstCache.hashes, 1);
+    final fingerprint = first.fingerprint;
+    final pages = first.documentPages;
+    await first.close();
+
+    final coldCache = CountingLocalFingerprints(records);
+    final factory = LocalDocumentFactory(localFingerprints: coldCache);
+    final saved = Document(
+      id: id,
+      format: DocumentFormat.pdf,
+      pageCount: pages.length,
+      fingerprint: fingerprint,
+    );
+    Future<ComicDocument> reopen() async => factory.open(
+      document: saved,
+      source: await LocalFileDataSource.open(input.path),
+      pageMap: pages,
+    );
+    final unchanged = await reopen();
+    addTearDown(unchanged.close);
+    expect(unchanged.fingerprint, fingerprint);
+    expect(
+      unchanged.documentPages.map((page) => page.id),
+      pages.map((page) => page.id),
+    );
+    expect(coldCache.hashes, 0);
+    await unchanged.close();
+
+    final before = await input.stat();
+    await input.writeAsString('%PDF-next');
+    await input.setLastModified(
+      before.modified.add(const Duration(seconds: 2)),
+    );
+    expect(await input.length(), before.size);
+    await expectLater(reopen(), throwsA(isA<ComicDocumentException>()));
+    expect(coldCache.hashes, 1);
+    expect(calls.where((call) => call.method == 'open'), hasLength(2));
   });
 
   test(

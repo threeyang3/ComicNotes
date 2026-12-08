@@ -23,7 +23,6 @@ void main() {
     f = _Fixture();
     await f.init();
   });
-  tearDown(() async => f.dispose());
 
   test(
     'owned import deletion preserves original, download, notes and catalog after reopen',
@@ -103,6 +102,30 @@ void main() {
     expect(await _digest(File(f.imported.location)), importedDigest);
     expect(await alias.exists(), isTrue);
   });
+
+  test(
+    'a referenced original inside the managed folder is detached intact',
+    () async {
+      final reference = await f.original.copy(
+        p.join(f.documents.path, 'referenced-original.cbz'),
+      );
+      final digest = await _digest(reference);
+      f.replicas.saveReplica(
+        DocumentReplica(
+          id: const DocumentReplicaId('reference-in-managed-directory'),
+          documentId: f.id,
+          sourceId: const SourceId('local'),
+          location: reference.path,
+          kind: DocumentReplicaKind.local,
+        ),
+      );
+      final result = await f.service.remove(f.id);
+      expect(result.deletedFiles, 1);
+      expect(result.detachedFiles, 1);
+      expect(await _digest(reference), digest);
+      expect(f.service.importedReplicas(f.id), isEmpty);
+    },
+  );
 
   test('every imported replica is locked before any file is deleted', () async {
     final secondFile = await f.original.copy(
@@ -271,7 +294,8 @@ class _Fixture {
   final usage = ReplicaUsage();
   late Directory root, documents;
   late File original;
-  late Database db;
+  Database? _db;
+  Database get db => _db!;
   late SqliteLibraryCatalog catalog;
   late SqliteDocumentStore replicas;
   late SqliteAnnotationStore annotations;
@@ -290,6 +314,10 @@ class _Fixture {
     final temporary = await Directory.systemTemp.createTemp(
       'manjian-local-removal-',
     );
+    addTearDown(() async {
+      _db?.dispose();
+      await temporary.delete(recursive: true);
+    });
     root = Directory(await temporary.resolveSymbolicLinks());
     documents = await Directory(p.join(root.path, 'documents')).create();
     final external = await Directory(
@@ -373,7 +401,7 @@ class _Fixture {
   }
 
   void _open() {
-    db = sqlite3.open(p.join(root.path, 'catalog.sqlite'));
+    _db = sqlite3.open(p.join(root.path, 'catalog.sqlite'));
     catalog = SqliteLibraryCatalog(db);
     replicas = SqliteDocumentStore(db);
     annotations = SqliteAnnotationStore(db);
@@ -382,12 +410,8 @@ class _Fixture {
 
   void reopen() {
     db.dispose();
+    _db = null;
     _open();
-  }
-
-  Future<void> dispose() async {
-    db.dispose();
-    await root.delete(recursive: true);
   }
 
   DocumentReplica addImport(String identity, String location) {

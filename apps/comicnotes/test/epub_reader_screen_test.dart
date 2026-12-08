@@ -24,6 +24,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/widget_io.dart';
+
 const _first = EpubReaderLocation(
   cfi: 'epubcfi(/6/2[first]!/4/2/1:12)',
   href: 'OPS/first.xhtml',
@@ -574,6 +576,7 @@ void main() {
             .location,
         _second,
       );
+      await finishWidgetIO(tester, preferences.flush());
       final reopened = ReaderPreferencesStore(file: file);
       addTearDown(reopened.dispose);
       expect(
@@ -611,6 +614,7 @@ void main() {
         store.bookmarksFor(document.id.value, document.fingerprint),
         isEmpty,
       );
+      await finishWidgetIO(tester, preferences.flush());
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
     },

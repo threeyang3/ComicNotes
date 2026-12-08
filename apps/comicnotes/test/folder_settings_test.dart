@@ -145,7 +145,7 @@ void main() {
 
   test(
     'restart keeps folder identities, clear inheritance and document origins',
-    () {
+    () async {
       final dir = Directory.systemTemp.createTempSync('folder-settings-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final file = File('${dir.path}/preferences.json');
@@ -166,6 +166,7 @@ void main() {
       store.rememberDocumentFolders({'one': child, 'two': child});
       store.rememberLastRead('one');
       store.save('override', const ReaderPreferences(doublePage: true));
+      await store.flush();
       final restored = ReaderPreferencesStore(file: file);
       expect(restored.folderForDocument('one')!.key, child.key);
       expect(restored.folderForDocument('two')!.ancestors, ['parent']);
@@ -180,6 +181,7 @@ void main() {
       );
       expect(restored.lastReadDocumentId, 'one');
       restored.saveFolder(child, const FolderSettings());
+      await restored.flush();
       expect(
         ReaderPreferencesStore(file: file).inheritedFolderSettings(child).cover,
         FolderCoverPolicy.leftHalf,
@@ -259,31 +261,36 @@ void main() {
     },
   );
 
-  test('failed save preserves prior folder settings and bindings', () {
+  test('failed flush preserves saved folder settings and bindings', () async {
     final dir = Directory.systemTemp.createTempSync('folder-settings-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/preferences.json');
     final store = ReaderPreferencesStore(file: file);
+    addTearDown(store.dispose);
     final old = FolderLocation.local('/旧目录');
+    final next = FolderLocation.local('/新目录');
     store.saveFolder(
       old,
       const FolderSettings(cover: FolderCoverPolicy.leftHalf),
     );
     store.rememberDocumentFolder('book', old);
-    file.deleteSync();
-    Directory(file.path).createSync();
+    await store.flush();
+    final blocked = await Directory('${file.path}.tmp').create();
+    store.saveFolder(old, const FolderSettings());
+    store.rememberDocumentFolder('book', next);
+    await expectLater(store.flush(), throwsA(isA<FileSystemException>()));
+    final committed = ReaderPreferencesStore(file: file);
+    addTearDown(committed.dispose);
     expect(
-      () => store.saveFolder(old, const FolderSettings()),
-      throwsA(isA<FileSystemException>()),
-    );
-    expect(
-      () => store.rememberDocumentFolder('book', FolderLocation.local('/新目录')),
-      throwsA(isA<FileSystemException>()),
-    );
-    expect(
-      store.inheritedFolderSettings(old).cover,
+      committed.inheritedFolderSettings(old).cover,
       FolderCoverPolicy.leftHalf,
     );
-    expect(store.folderForDocument('book')!.key, old.key);
+    expect(committed.folderForDocument('book')!.key, old.key);
+    await blocked.delete();
+    await store.flush();
+    final retried = ReaderPreferencesStore(file: file);
+    addTearDown(retried.dispose);
+    expect(retried.inheritedFolderSettings(old).isEmpty, isTrue);
+    expect(retried.folderForDocument('book')!.key, next.key);
   });
 }
