@@ -599,8 +599,9 @@ void main() {
             catalog: controller.catalog,
           );
           controller.attachReadingData(data);
-          addTearDown(() {
+          addTearDown(() async {
             controller.attachReadingData(null);
+            await preferences.flushBestEffort();
             data.dispose();
             preferences.dispose();
             notes.dispose();
